@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "starlarkreference",
+    srcs = [
+        "language.go",
+        "pages.go",
+        "reference.go",
+        "spec.go",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/docs/internal/starlarkreference",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/scriptrt",
+        "//internal/worker",
+        "//moduleloader",
+        "//modules",
+        "//modules/builtins",
+        "//modules/workflows",
+        "//third_party/starlark-go/starlark",
+    ],
+)
+
+go_test(
+    name = "starlarkreference_test",
+    srcs = ["reference_test.go"],
+    data = ["//third_party/starlark-go/doc:spec.md"],
+    embed = [":starlarkreference"],
+    x_defs = {
+        "github.com/NVIDIA/Maestro/docs/internal/starlarkreference.specRunfilePath": "$(rlocationpath //third_party/starlark-go/doc:spec.md)",
+    },
+    deps = [
+        "//internal/scriptrt",
+        "//third_party/starlark-go/starlark",
+        "@rules_go//go/runfiles",
+    ],
+)

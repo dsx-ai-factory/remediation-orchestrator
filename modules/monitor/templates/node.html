@@ -1,0 +1,716 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+{{$canWorkflowOperate := hasPermission "workflow:operate"}} {{$canREPLWrite := hasPermission "repl:write"}} {{if or $canWorkflowOperate $canREPLWrite}}
+<nve-button popovertarget="node-actions-dropdown">
+    Node Actions
+    <nve-icon
+        name="caret"
+        direction="down"
+        size="sm"
+    ></nve-icon>
+</nve-button>
+<nve-dropdown id="node-actions-dropdown">
+    <nve-menu>
+        {{if $canWorkflowOperate}}
+        <nve-menu-item onclick="openRestartModal()"
+            ><nve-icon
+                name="refresh"
+                size="sm"
+            ></nve-icon>
+            Restart Breakfix Workflow...</nve-menu-item
+        >
+        <nve-menu-item onclick="openCancelModal()"
+            ><nve-icon
+                name="cancel"
+                size="sm"
+            ></nve-icon>
+            Cancel Breakfix Workflow...</nve-menu-item
+        >
+        {{end}} {{if $canREPLWrite}}
+        <nve-menu-item onclick="executeBashScript()"
+            ><nve-icon
+                name="terminal"
+                size="sm"
+            ></nve-icon>
+            Execute Bash on Node...</nve-menu-item
+        >
+        <nve-menu-item onclick="openDrainModal()"
+            ><nve-icon
+                name="hand"
+                size="sm"
+            ></nve-icon>
+            Drain for Breakfix...</nve-menu-item
+        >
+        {{if .Node.TeleportConsoleConfigured}}
+        <span
+            {{if
+            not
+            .Node.TeleportConsoleURL}}
+            interestfor="teleport-console-tooltip"
+            data-tooltip-content="Teleport console unavailable for this node. Possible causes: node not found in node registry, no Teleport identifier populated, or user not authenticated."
+            {{end}}
+            ><nve-menu-item
+                {{if
+                .Node.TeleportConsoleURL}}onclick="window.open('{{.Node.TeleportConsoleURL}}', '_blank')"
+                {{else}}disabled{{end}}
+                ><nve-icon
+                    name="terminal"
+                    size="sm"
+                ></nve-icon>
+                Teleport Console...</nve-menu-item
+            ></span
+        >
+        {{end}}{{end}}
+    </nve-menu>
+</nve-dropdown>
+{{end}} {{if and .Node.TeleportConsoleConfigured (not .Node.TeleportConsoleURL)}}
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        window.maestro.useSharedTooltip({ id: 'teleport-console-tooltip', position: 'right', contentMaxWidth: '300px' })
+    })
+</script>
+{{end}} {{end}} {{define "content"}} {{$canREPLWrite := hasPermission "repl:write"}} {{$canWorkflowOperate := hasPermission "workflow:operate"}}
+<!-- REPL Starlark template literals must remain unindented. -->
+<!-- prettier-ignore -->
+<script>
+        const NodeID = '{{.Node.NodeID}}'
+        const NodeHostname = '{{.Node.Hostname}}'
+        const Datacenter = '{{.Node.Datacenter}}'
+        const ClusterID = '{{.Node.ClusterID}}'
+        const LastSeen = '{{.Node.LastSeen}}'
+        const LastSeenStrAgo = '{{.Node.LastSeenStrAgo}}'
+        const BreakfixState = '{{.Node.BreakfixState}}'
+        const Reason = '{{.Node.Reason}}'
+        const ReasonUpdatedAgo = '{{.Node.ReasonUpdatedAgo}}'
+        const Reservation = '{{.Node.Reservation}}'
+        const SlurmState = '{{.Node.SlurmState}}'
+        const WorkflowID = '{{.Node.WorkflowID}}'
+        const BreakfixID = '{{.Node.BreakfixID}}'
+
+        // Include URL query params in tab switch requests so table state is preserved
+        document.addEventListener('htmx:configRequest', function (event) {
+            // Only intercept requests to tab endpoints
+            if (event.detail.path && event.detail.path.includes('/tab/')) {
+                // Get current URL params (which include table state like page, sort, filters)
+                const currentParams = new URLSearchParams(window.location.search)
+                // Merge them into the request parameters
+                for (const [key, value] of currentParams.entries()) {
+                    if (!event.detail.parameters[key]) {
+                        event.detail.parameters[key] = value
+                    }
+                }
+            }
+        })
+
+        {{if $canREPLWrite}}
+        function executeInRepl(scriptText, confirmFirst = true, redirectInSameTab = false) {
+            if (confirmFirst) {
+                if (
+                    !window.confirm(`This will execute a starlark script in REPL, which may affect node state. Are you sure you want to do this?\n\n${scriptText}`)
+                ) {
+                    return
+                }
+            }
+
+            const headers = new Headers({ 'Content-Type': 'application/x-www-form-urlencoded' })
+            const formData = new URLSearchParams({ initialMessage: scriptText, cluster_id: ClusterID, datacenter_id: Datacenter })
+
+            window.maestro.fetch('/debug/repl', {
+                method: 'POST',
+                body: formData,
+                headers: headers,
+            }).then((response) => {
+                if (!response.ok) {
+                    console.error('Failed to create a REPL session')
+                    console.error(response)
+                    return
+                }
+
+                const redirectUrl = response.headers.get('HX-Redirect')
+                if (!redirectUrl) {
+                    console.error('No redirect URL returned from /debug/repl')
+                    return
+                }
+
+                if (redirectInSameTab) {
+                    window.location.href = redirectUrl
+                } else {
+                    window.open(redirectUrl, '_blank')
+                }
+            })
+        }
+
+        async function executeBashScript() {
+            const result = await maestro.displayModal({
+                title: 'Execute Bash on Node',
+                content: `
+                    <div nve-layout="column gap:sm">
+                        <p nve-text="body">Execute a bash command in a REPL session on node <code nve-text="code">${NodeHostname}</code>.</p>
+                        <p nve-text="body sm muted">Leave blank to open an interactive REPL session without running an initial command.</p>
+                    </div>
+                `,
+                formContent: `
+                    <nve-input style="width: 100%">
+                        <label>Bash Command</label>
+                        <input type="text" name="command" placeholder="e.g., nvidia-smi" />
+                    </nve-input>
+                `,
+                buttons: [{ label: 'Execute', color: 'danger', value: 'execute' }],
+                cancelLabel: 'Cancel',
+            })
+
+            if (!result.confirmed) return
+
+            maestro.ampli.nodeAction({ operation: 'execute_bash', 'Cluster ID': ClusterID })
+
+            const initialBashCommand = result.form.command || ''
+            let initialBashCommandScriptLine = ``
+            if (initialBashCommand.trim() !== '') {
+                initialBashCommandScriptLine = `
+# Execute initial bash command on node
+print(bash("${initialBashCommand.replace(/"/g, '\\"')}"))`
+            }
+
+            const bashScript = `# Define node information as REPL globals
+node_id = "${NodeID}"
+node_hostname = "${NodeHostname}"
+node_last_seen = "${LastSeen}"
+node_last_seen_str_ago = "${LastSeenStrAgo}"
+node_breakfix_state = "${BreakfixState}"
+node_reason = "${Reason}"
+node_reason_updated_ago = "${ReasonUpdatedAgo}"
+node_reservation = "${Reservation}"
+node_slurm_state = "${SlurmState}"
+node_workflow_id = "${WorkflowID}"
+node_breakfix_id = "${BreakfixID}"
+
+# Look up node from node registry
+datacenter_node = noderegistry.get_node_by_hostname(cluster_id(), node_hostname)
+datacenter_node_id = datacenter_node.datacenter_node_id if datacenter_node else None
+print("datacenter_node: " + ("found" if datacenter_node else "not found in node registry"))
+
+# Define bash wrapper for subsequent bash commands in REPL session
+def bash(command_string):
+    return command.execute(datacenter_node_id, command_string)
+${initialBashCommandScriptLine}`
+
+            executeInRepl(bashScript, false, true)
+        }
+        {{end}}
+
+        {{if $canWorkflowOperate}}
+        const workflowActions = {
+            restart: {
+                title: 'Terminate and Restart Breakfix Workflow',
+                content: '<p nve-text="body">Stop the current workflow run and start a new one using the latest script.</p>',
+                button: 'Restart',
+                cancelLabel: 'Cancel',
+                endpoint: '/api/v1/script/command',
+                successMsg: 'Restart signal sent',
+                errorMsg: 'Failed to restart workflow',
+                buildForm: function buildRestartForm(reason) {
+                    const fd = new FormData()
+                    fd.append('workflow_id', WorkflowID)
+                    fd.append('run_id', '')
+                    fd.append('command', 'restart-with-latest')
+                    fd.append('reason', reason)
+                    return fd
+                },
+            },
+            cancel: {
+                title: 'Cancel Breakfix Workflow',
+                content: '<p nve-text="body">Cancel the current workflow run.</p>',
+                button: 'Cancel Workflow',
+                cancelLabel: 'Close',
+                endpoint: '/api/v1/workflow/cancel',
+                successMsg: 'Workflow cancelled',
+                errorMsg: 'Failed to cancel workflow',
+                buildForm: function buildCancelForm(reason) {
+                    const fd = new FormData()
+                    fd.append('workflow_id', WorkflowID)
+                    fd.append('reason', reason)
+                    return fd
+                },
+            },
+        }
+
+        async function openWorkflowActionModal(action) {
+            const cfg = workflowActions[action]
+            const result = await maestro.displayModal({
+                title: cfg.title,
+                content: cfg.content,
+                formContent: `
+                    <nve-input>
+                        <label slot="label">Operation Reason <span style="color:var(--nve-ref-color-red-tomato-600)">*</span></label>
+                        <input type="text" name="reason" placeholder="Enter reason for this operation..." required />
+                    </nve-input>
+                `,
+                buttons: [{ label: cfg.button, color: 'danger', value: action }],
+                cancelLabel: cfg.cancelLabel,
+            })
+
+            if (!result.confirmed) return
+
+            maestro.ampli.nodeAction({ operation: action, 'Cluster ID': ClusterID })
+
+            try {
+                const response = await window.maestro.fetch(cfg.endpoint, {
+                    method: 'POST',
+                    body: cfg.buildForm(result.form.reason),
+                })
+
+                if (response.ok) {
+                    maestro.displayNotification({ title: cfg.successMsg, type: 'success' })
+                } else {
+                    const text = await response.text()
+                    maestro.displayError({ title: cfg.errorMsg, error: new Error(`${response.status}: ${text}`) })
+                }
+            } catch (err) {
+                maestro.displayError({ title: cfg.errorMsg, error: err })
+            }
+        }
+
+        function openRestartModal() {
+            return openWorkflowActionModal('restart')
+        }
+        function openCancelModal() {
+            return openWorkflowActionModal('cancel')
+        }
+        {{end}}
+
+        {{if $canREPLWrite}}
+        async function openDrainModal() {
+            if (!ClusterID) {
+                maestro.displayError({
+                    title: 'Cannot drain node',
+                    error: new Error('ClusterID is not available for this node. The node may not have history events yet.'),
+                })
+                return
+            }
+
+            const result = await maestro.displayModal({
+                title: 'Drain for Breakfix',
+                content: `
+                    <div nve-layout="column gap:md">
+                        <p nve-text="body">This will drain the node in Slurm, which triggers the breakfix workflow automatically.</p>
+                        <nve-alert-group status="accent">
+                            <nve-alert>
+                                <span nve-text="label sm semibold">Timing</span>
+                                <span slot="content">The workflow may take a few minutes to start after draining (due to sync intervals).</span>
+                            </nve-alert>
+                        </nve-alert-group>
+                        <nve-alert-group status="warning">
+                            <nve-alert>
+                                <span nve-text="label sm semibold">Note</span>
+                                <span slot="content">Nodes with certain drain reason tags (e.g., <code nve-text="code sm">[M]</code> for manual handling) may be excluded from automatic breakfix.</span>
+                            </nve-alert>
+                        </nve-alert-group>
+                    </div>
+                `,
+                formContent: `
+                    <nve-input style="width: 100%">
+                        <label>Drain Reason</label>
+                        <input type="text" name="reason" placeholder="e.g., Manual triage requested" />
+                    </nve-input>
+                `,
+                buttons: [{ label: 'Drain for Breakfix', color: 'danger', value: 'drain' }],
+                cancelLabel: 'Cancel',
+            })
+
+            if (!result.confirmed) return
+
+            maestro.ampli.nodeAction({ operation: 'drain', 'Cluster ID': ClusterID })
+
+            const reason = result.form.reason || 'Manual drain via UI'
+            const escapedReason = reason.replace(/"/g, '\\"')
+            const drainScript = `slurm.drain_node("${ClusterID}", "${NodeID}", "${escapedReason}")`
+
+            try {
+                const headers = new Headers({ 'Content-Type': 'application/x-www-form-urlencoded' })
+                const formData = new URLSearchParams({ initialMessage: drainScript, cluster_id: ClusterID, datacenter_id: Datacenter })
+
+                const response = await window.maestro.fetch('/debug/repl', {
+                    method: 'POST',
+                    body: formData,
+                    headers: headers,
+                    redirect: 'manual',
+                })
+
+                if (response.type === 'opaqueredirect' || response.status === 303 || response.ok) {
+                    const replUrl = response.headers.get('HX-Redirect') || response.headers.get('Location')
+                    if (replUrl) {
+                        maestro.displayNotification({ title: 'Drain command sent', description: 'Opening REPL session...', type: 'success' })
+                        window.open(replUrl, '_blank')
+                    } else {
+                        maestro.displayNotification({ title: 'Drain command sent', type: 'success' })
+                    }
+                } else {
+                    throw new Error(`HTTP ${response.status}`)
+                }
+            } catch (err) {
+                maestro.displayError({ title: 'Failed to drain node', error: err })
+            }
+        }
+        {{end}}
+</script>
+
+<style>
+    dl {
+        display: grid;
+        grid-template-columns: 120px 1fr;
+        grid-auto-rows: min-content;
+        gap: var(--nve-ref-space-xs);
+        align-items: start;
+    }
+    dl dd,
+    dl dt {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--nve-ref-space-xs);
+        flex-wrap: wrap;
+        word-break: break-word;
+        overflow-wrap: anywhere;
+    }
+    /* Keep Node Info + SLURM side-by-side: SLURM must be allowed to shrink (min-width: 0) so the
+       row does not wrap just because the Reason string is long. Narrow screens stack via wrap. */
+    .monitor-node-top-cards {
+        display: flex;
+        flex-wrap: nowrap;
+        align-items: flex-start;
+        gap: var(--nve-ref-space-md);
+        min-width: 0;
+    }
+    .monitor-node-info-card {
+        flex: 0 1 auto;
+        width: max-content;
+        min-width: min(400px, 100%);
+        max-width: 100%;
+    }
+    .monitor-node-slurm-card {
+        flex: 0 1 auto;
+        width: max-content;
+        min-width: min(300px, 100%);
+        max-width: 100%;
+    }
+    @media (max-width: 720px) {
+        .monitor-node-top-cards {
+            flex-wrap: wrap;
+        }
+        .monitor-node-slurm-card {
+            flex: 1 1 100%;
+        }
+    }
+</style>
+
+<div nve-layout="column gap:md">
+    <!-- Hidden input for nodeId that will be included in HTMX requests -->
+    <input
+        type="hidden"
+        class="filter-input"
+        name="nodeId"
+        value="{{.Node.NodeID}}"
+    />
+
+    <!-- Info and SLURM Cards -->
+    <section
+        class="monitor-node-top-cards"
+        nve-layout="row gap:md"
+        style="align-items: start; flex-wrap: wrap"
+    >
+        <nve-card class="monitor-node-info-card">
+            <nve-card-header>
+                <h2 nve-text="heading sm medium">Node Info</h2>
+            </nve-card-header>
+            <nve-card-content> {{template "info_box" .}} </nve-card-content>
+        </nve-card>
+        {{if .Node.SlurmState}}
+        <nve-card class="monitor-node-slurm-card">
+            <nve-card-header>
+                <h2 nve-text="heading sm medium">SLURM</h2>
+            </nve-card-header>
+            <nve-card-content> {{template "slurm_panel" .}} </nve-card-content>
+        </nve-card>
+        {{end}}
+    </section>
+
+    <!-- Tabular Section with History and Config -->
+    <div style="position: relative; width: 100%">
+        <!-- Loading indicator for tab switching -->
+        <div
+            id="loading-indicator-node-tabs-{{.Node.NodeID}}"
+            nve-layout="row gap:sm align:vertical-center"
+            class="htmx-indicator"
+            style="
+                position: absolute;
+                top: var(--nve-ref-space-md);
+                right: var(--nve-ref-space-md);
+                z-index: 10;
+                opacity: 0;
+                transition: opacity 150ms ease-in-out;
+                pointer-events: none;
+            "
+        >
+            <nve-progress-ring size="xs"></nve-progress-ring>
+            <span nve-text="body sm muted">Loading...</span>
+        </div>
+        <div id="tabs-node-tabs-{{.Node.NodeID}}">
+            {{if .TabsNav}} {{.TabsNav}} {{end}}
+            <div
+                id="tab-content-node-tabs-{{.Node.NodeID}}"
+                nve-layout="column pad:md gap:md align:horizontal-stretch"
+            >
+                {{if .TabContent}} {{.TabContent}} {{end}}
+            </div>
+        </div>
+    </div>
+</div>
+{{end}} {{define "info_box"}}
+<div style="display: flex; gap: var(--nve-ref-size-400)">
+    <dl style="display: grid; grid-template-columns: auto 1fr; gap: var(--nve-ref-size-100) var(--nve-ref-size-300); align-items: center; flex: 1 1 auto">
+        <dt nve-text="body sm muted medium">Hostname</dt>
+        <dd
+            nve-text="body sm"
+            style="margin: 0"
+            >{{.Node.Hostname}}</dd
+        >
+        <dt nve-text="body sm muted medium">Datacenter</dt>
+        <dd
+            nve-text="body sm"
+            style="margin: 0"
+            >{{.Node.Datacenter}}</dd
+        >
+        <dt nve-text="body sm muted medium">Breakfix State</dt>
+        <dd
+            nve-text="body sm"
+            style="margin: 0"
+            >{{.Node.BreakfixStateBadge}}</dd
+        >
+        <dt nve-text="body sm muted medium">Last Updated</dt>
+        <dd
+            nve-text="body sm"
+            style="margin: 0"
+            >{{ renderTime .Node.LastSeen }} ({{ .Node.LastSeenStrAgo }} ago)</dd
+        >
+        <dt nve-text="body sm muted medium">Jira Issue</dt>
+        <dd
+            nve-text="body sm"
+            style="margin: 0; display: flex; align-items: center; gap: var(--nve-ref-size-100)"
+        >
+            {{if .Node.Issues}} {{with index .Node.Issues 0}} {{if .URL}}<a
+                href="{{.URL}}"
+                target="_blank"
+                nve-text="link body sm"
+                >{{.IssueKey}}</a
+            >{{else}}<span>{{.IssueKey}}</span>{{end}}<maestro-ticket-status-tag
+                status="{{.Status}}"
+                ticket-id="{{.IssueKey}}"
+            ></maestro-ticket-status-tag
+            >{{end}} {{else}} N/A {{end}}
+        </dd>
+    </dl>
+    {{if .Node.HistoricalSerials}}
+    <div style="border-left: 1px solid var(--nve-ref-border-color); padding-left: var(--nve-ref-size-400)">
+        <h3
+            nve-text="label sm medium muted"
+            style="margin: 0 0 var(--nve-ref-size-200) 0"
+            >Serial Numbers</h3
+        >
+        <div style="display: grid; grid-template-columns: auto auto; gap: 4px 12px; align-items: baseline">
+            {{range $i, $s := .Node.HistoricalSerials}}<strong
+                nve-text="body sm"
+                style="font-family: var(--nve-ref-font-family-roboto-mono) !important"
+                >{{$s.Serial}}</strong
+            ><span nve-text="body sm muted">{{renderDate $s.FirstSeen}} - {{if eq $i 0}}NOW{{else}}{{renderDate $s.LastSeen}}{{end}}</span>{{end}}
+        </div>
+    </div>
+    {{end}}
+</div>
+{{end}} {{define "history_tab"}}
+<!-- History Tab -->
+{{.Node.Timeline}}
+
+<!-- Node history table styles for older session indicators -->
+<style>
+    /* Muted row styling for older session rows - uses grayscale filter for desaturation */
+    #table-node-history-table nve-grid-row.row-muted {
+        filter: grayscale(0.75);
+        transition: filter 0.15s ease;
+    }
+    #table-node-history-table nve-grid-row.row-muted:hover {
+        filter: grayscale(0);
+    }
+    /* Old session indicator icon - hidden by default, shown only for muted rows */
+    #table-node-history-table .old-session-icon {
+        display: none;
+        margin-left: 6px;
+        cursor: help;
+    }
+    #table-node-history-table nve-grid-row.row-muted .old-session-icon {
+        display: inline;
+    }
+</style>
+
+<!-- History Table -->
+{{.HistoryTableHTML}}
+<script type="module">
+    // Initialize tooltip for "older session" indicator icons in the history table
+    window.maestro.useSharedTooltip({ id: 'old-session-tooltip', alignment: 'start' })
+</script>
+<a
+    href="{{.FullHistoryURL}}"
+    target="_blank"
+    nve-text="link body sm"
+    style="text-align: center"
+    >View full history ↗</a
+>
+{{end}} {{define "slurm_panel"}}
+<dl
+    style="
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: var(--nve-ref-size-100) var(--nve-ref-size-300);
+        align-items: start;
+        min-width: 0;
+        width: 100%;
+    "
+>
+    <dt nve-text="body sm muted medium">State</dt>
+    <dd
+        nve-text="body sm{{if not .Node.SlurmStates}} muted{{end}}"
+        style="margin: 0"
+        >{{if .Node.SlurmStates}}{{FormatSlurmState .Node.SlurmStates}}{{else}}N/A{{end}}</dd
+    >
+    <dt nve-text="body sm muted medium">Reservations</dt>
+    <dd
+        nve-text="body sm{{if not .Node.SlurmReservations}} muted{{end}}"
+        style="margin: 0"
+        >{{if .Node.SlurmReservations}}{{FormatSlurmReservations .Node.SlurmReservations}}{{else}}N/A{{end}}</dd
+    >
+    <dt nve-text="body sm muted medium">Partitions</dt>
+    <dd
+        nve-text="body sm{{if not .Node.SlurmPartitions}} muted{{end}}"
+        style="margin: 0"
+        >{{if .Node.SlurmPartitions}}{{FormatSlurmPartitions .Node.SlurmPartitions}}{{else}}N/A{{end}}</dd
+    >
+    <dt nve-text="body sm muted medium">Last Busy At</dt>
+    <dd
+        nve-text="body sm{{if .Node.SlurmLastBusyAt.IsZero}} muted{{end}}"
+        style="margin: 0"
+        >{{if not .Node.SlurmLastBusyAt.IsZero}}{{renderTime .Node.SlurmLastBusyAt}}{{else}}N/A{{end}}</dd
+    >
+    <!-- Reason: keep one line so the SLURM card does not grow vertically (original issue: card layout /
+         wrapping). Tooltip shows full text only when the line is truncated (useSharedTooltip
+         showOnlyWhenTruncated: scrollWidth > clientWidth). -->
+    <dt nve-text="body sm muted medium">Reason</dt>
+    <dd
+        nve-text="body sm{{if not .Node.Reason}} muted{{end}}"
+        style="margin: 0; min-width: 0"
+    >
+        {{if .Node.Reason}}
+        <div
+            id="slurm-reason-tooltip-source-{{.Node.NodeID}}"
+            hidden
+        >
+            {{.Node.Reason}}
+        </div>
+        <div
+            nve-layout="row gap:xs"
+            style="width: 100%; align-items: center; min-width: 0"
+        >
+            <span
+                nve-text="body sm truncate"
+                style="flex: 1 1 auto; min-width: 0; cursor: default"
+                popovertarget="slurm-reason-tooltip"
+                data-tooltip-content-id="slurm-reason-tooltip-source-{{.Node.NodeID}}"
+                >{{.Node.Reason}}</span
+            >
+            <nve-copy-button
+                container="flat"
+                onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                value="{{.Node.Reason}}"
+                aria-label="Copy Reason"
+                style="flex-shrink: 0"
+            ></nve-copy-button>
+        </div>
+        {{else}}N/A{{end}}
+    </dd>
+    <dt nve-text="body sm muted medium">Reason Updated</dt>
+    <dd
+        nve-text="body sm{{if .Node.ReasonChangedAt.IsZero}} muted{{end}}"
+        style="margin: 0"
+        >{{if not .Node.ReasonChangedAt.IsZero}}{{renderTime .Node.ReasonChangedAt}}{{else}}N/A{{end}}</dd
+    >
+</dl>
+{{if .Node.SlurmDataAge}}
+<div style="width: fit-content; margin-top: var(--nve-ref-space-sm)">
+    <nve-alert-group>
+        <nve-alert>
+            <span nve-text="label sm emphasis">Data Freshness</span>
+            <div
+                slot="content"
+                nve-text="body sm muted"
+                nve-layout="column gap:xxs align:stretch"
+            >
+                <p nve-text="body sm"
+                    ><strong>Cache age:</strong> {{.Node.SlurmDataAge}}{{if .Node.SlurmSyncInterval}} (syncs every {{.Node.SlurmSyncInterval}}){{end}}</p
+                >
+                <p nve-text="body sm">For real-time state: <code nve-text="code sm">scontrol show node {{.Node.NodeID}}</code></p>
+            </div>
+        </nve-alert>
+    </nve-alert-group>
+</div>
+{{end}}
+<script type="module">
+    window.maestro.useSharedTooltip({
+        id: 'slurm-reason-tooltip',
+        contentMaxWidth: 'min(560px, 90vw)',
+        showOnlyWhenTruncated: true,
+        alignment: 'start',
+    })
+</script>
+{{end}} {{define "config_tab"}} {{if .ConfigData}}
+<nve-codeblock
+    language="toml"
+    style="--white-space: pre-wrap"
+    >{{.ConfigData}}</nve-codeblock
+>
+{{else}}
+<span
+    nve-text="body sm muted"
+    style="font-style: italic"
+    >No configuration data available</span
+>
+{{end}} {{end}} {{define "workflow_timeline_tab"}} {{if .Node.WorkflowID}}
+<div
+    id="workflow-timeline-root"
+    style="height: 100%; width: 100%; min-height: 800px"
+    data-workflow-id="{{.Node.WorkflowID}}"
+    {{if
+    hasPermission
+    `site:admin`}}data-temporal-ui-base-url="{{.TemporalUIBaseURL}}"
+    {{end}}
+>
+    <!-- React app will render here -->
+    <nve-progress-ring></nve-progress-ring>
+    <span nve-text="body muted">Loading Workflow Timeline...</span>
+</div>
+<script
+    type="module"
+    src="{{staticBundle `script_workflow_timeline.jsx`}}"
+></script>
+{{else}}
+<span
+    nve-text="body sm muted"
+    style="font-style: italic"
+    >No workflow ID available</span
+>
+{{end}} {{end}}

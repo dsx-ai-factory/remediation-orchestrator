@@ -1,0 +1,550 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<main
+    id="agent-detail-container"
+    nve-layout="grid"
+    class="agent-detail-layout"
+    {{if
+    eq
+    .Status
+    `running`}}
+    hx-get="/debug/agents/{{.WorkflowID}}?run_id={{.RunID}}"
+    hx-trigger="every 5s"
+    hx-swap="morph:outerHTML"
+    hx-select="#agent-detail-container"
+    {{end}}
+>
+    <!-- Left Column: Info, Tools, Errors, Controls -->
+    <div
+        class="agent-detail-sidebar"
+        nve-layout="pad:md span:12 @lg|span:4"
+    >
+        <div nve-layout="column gap:sm">
+            <!-- Final Result Section (if workflow has ended) -->
+            {{if .Info.Result}}
+            <nve-alert-group
+                status="{{if eq .Status `completed`}}success{{else if eq .Status `timed_out`}}warning{{else if or (eq .Status `terminated`) (eq .Status `canceled`)}}warning{{else}}danger{{end}}"
+            >
+                <nve-alert>
+                    {{if eq .Status `completed`}}Workflow Completed{{else if eq .Status `timed_out`}}Workflow Timed Out{{else if eq .Status
+                    `terminated`}}Workflow Terminated{{else if eq .Status `canceled`}}Workflow Canceled{{else}}Workflow Failed{{end}}
+                    <div
+                        slot="content"
+                        nve-layout="column gap:xs"
+                    >
+                        <!-- Choice Made -->
+                        <div nve-layout="row gap:xs align:vertical-center">
+                            <span nve-text="label">Choice Made:</span>
+                            <maestro-agent-choice choice="{{.Info.Result.Choice}}"></maestro-agent-choice>
+                        </div>
+
+                        <!-- Description -->
+                        {{if .Info.Result.Description}}
+                        <div nve-text="body">{{.Info.Result.Description}}</div>
+                        {{end}}
+                    </div>
+                </nve-alert>
+            </nve-alert-group>
+            {{end}}
+
+            <!-- Error Display (shown if there are any errors) -->
+            {{if or .Info.LastError (and .Info.Result (gt .Info.Result.TotalErrors 0))}}
+            <nve-alert-group status="danger">
+                <nve-alert>
+                    Error Info
+                    <div
+                        slot="content"
+                        nve-layout="column gap:xs"
+                    >
+                        {{if .Info.Result}}
+                        <div nve-layout="row gap:xs align:vertical-center">
+                            <span nve-text="label">Total Errors:</span>
+                            <span nve-text="body semibold">{{.Info.Result.TotalErrors}}</span>
+                        </div>
+                        {{end}} {{if .Info.LastError}}
+                        <div nve-layout="column gap:xs">
+                            <span nve-text="label">Last Error:</span>
+                            <code
+                                nve-text="code"
+                                style="word-break: break-word; white-space: pre-wrap"
+                                >{{.Info.LastError}}</code
+                            >
+                        </div>
+                        {{end}}
+                    </div>
+                </nve-alert>
+            </nve-alert-group>
+            {{end}}
+
+            <!-- Auto-refresh indicator (only shown when running) -->
+            {{if eq .Status `running`}}
+            <nve-card>
+                <nve-card-content>
+                    <div nve-layout="row align:center gap:sm">
+                        <nve-progress-ring
+                            status="accent"
+                            size="sm"
+                        ></nve-progress-ring>
+                        <div nve-text="body muted">Auto-refreshing every 5 seconds...</div>
+                    </div>
+                </nve-card-content>
+            </nve-card>
+            {{end}}
+
+            <!-- Header Section -->
+            <nve-card>
+                <nve-card-header>
+                    <div nve-layout="row gap:xs align:vertical-center align:wrap">
+                        <h2 nve-text="heading sm semibold">Agent Workflow</h2>
+                        <nve-badge color="purple-plum">{{.AgentLabel}}</nve-badge>
+                        <maestro-temporal-status-tag status="{{.Status}}"></maestro-temporal-status-tag>
+                        {{if .Info.WaitingForApproval}}
+                        <nve-badge status="pending">Waiting for Approval</nve-badge>
+                        {{end}}
+                    </div>
+                </nve-card-header>
+                <nve-card-content>
+                    <div nve-layout="column gap:sm">
+                        <!-- Workflow IDs -->
+                        <div
+                            nve-layout="column gap:xs"
+                            style="width: 100%"
+                        >
+                            <div
+                                nve-layout="row gap:xs align:vertical-center"
+                                style="width: 100%; overflow: hidden"
+                            >
+                                <div
+                                    nve-text="label xs muted"
+                                    style="flex-shrink: 0"
+                                    >Workflow:</div
+                                >
+                                <div style="flex: 1; min-width: 0; overflow: hidden">
+                                    {{if and (hasPermission `site:admin`) .TemporalUIBasePath}}<a
+                                        href="{{.TemporalUIBasePath}}workflows/{{.WorkflowID}}/{{.RunID}}/history"
+                                        target="_blank"
+                                        nve-text="body link truncate"
+                                        style="display: block"
+                                        >{{.WorkflowID}}/{{.RunID}}</a
+                                    >{{else}}<span
+                                        nve-text="body truncate"
+                                        style="display: block"
+                                        >{{.WorkflowID}}/{{.RunID}}</span
+                                    >{{end}}
+                                </div>
+                                <nve-copy-button
+                                    container="flat"
+                                    onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                                    value="{{.WorkflowID}}/{{.RunID}}"
+                                    aria-label="Copy Workflow ID"
+                                    style="flex-shrink: 0"
+                                ></nve-copy-button>
+                            </div>
+                            {{if .ParentWorkflowID}}
+                            <div
+                                nve-layout="row gap:xs align:vertical-center"
+                                style="width: 100%; overflow: hidden"
+                            >
+                                <div
+                                    nve-text="label xs muted"
+                                    style="flex-shrink: 0"
+                                    >Parent:</div
+                                >
+                                <div style="flex: 1; min-width: 0; overflow: hidden">
+                                    <a
+                                        href="/script/timeline?workflow_id={{.ParentWorkflowID}}{{if .ParentRunID}}&run_id={{.ParentRunID}}{{end}}"
+                                        nve-text="body link truncate"
+                                        style="display: block"
+                                        >{{.ParentWorkflowID}}{{if .ParentRunID}}/{{.ParentRunID}}{{end}}</a
+                                    >
+                                </div>
+                                <nve-copy-button
+                                    container="flat"
+                                    onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                                    value="{{.ParentWorkflowID}}{{if .ParentRunID}}/{{.ParentRunID}}{{end}}"
+                                    aria-label="Copy Parent Workflow ID"
+                                    style="flex-shrink: 0"
+                                ></nve-copy-button>
+                            </div>
+                            {{end}}
+                        </div>
+
+                        <nve-divider></nve-divider>
+
+                        <!-- Iteration Info -->
+                        <div nve-layout="column gap:sm">
+                            <div nve-layout="row gap:md align:wrap">
+                                <div nve-layout="column gap:xxs">
+                                    <div nve-text="label xs muted">Iteration</div>
+                                    <div nve-text="body semibold">{{.Info.Iteration}} / {{.Info.MaxIterations}}</div>
+                                </div>
+                                <div nve-layout="column gap:xxs">
+                                    <div nve-text="label xs muted">Started</div>
+                                    {{renderTime .StartTime}}
+                                </div>
+                                <div nve-layout="column gap:xxs">
+                                    <div nve-text="label xs muted">Last Update</div>
+                                    {{renderTime .LastUpdate}}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </nve-card-content>
+            </nve-card>
+
+            <!-- Available Choices -->
+            {{if .Info.Choices}}
+            <nve-card>
+                <nve-card-header>
+                    <div nve-layout="row gap:xs align:vertical-center">
+                        <h3 nve-text="heading sm semibold">Available Choices</h3>
+                        <div
+                            nve-layout="row align:vertical-center"
+                            nve-text="body muted"
+                            >(from&nbsp;<nve-badge color="purple-violet">system</nve-badge>&nbsp;message)</div
+                        >
+                    </div>
+                </nve-card-header>
+                <nve-card-content>
+                    <div nve-layout="column gap:xs">
+                        {{range $choice, $desc := .Info.Choices}}
+                        <div nve-layout="row gap:xs align:vertical-center align:wrap">
+                            <maestro-agent-choice choice="{{$choice}}"></maestro-agent-choice>
+                            <span nve-text="body sm muted">{{$desc}}</span>
+                        </div>
+                        {{end}}
+                    </div>
+                </nve-card-content>
+            </nve-card>
+            {{end}}
+
+            <!-- Tools -->
+            {{if .Tools}}
+            <nve-card>
+                <nve-card-header>
+                    <div nve-layout="row gap:xs align:vertical-center">
+                        <h3 nve-text="heading sm semibold">Available Tools</h3>
+                        <div
+                            nve-layout="row align:vertical-center"
+                            nve-text="body muted"
+                            >(from&nbsp;<nve-badge color="purple-violet">system</nve-badge>&nbsp;message)</div
+                        >
+                    </div>
+                </nve-card-header>
+                <nve-card-content>
+                    <div nve-layout="column gap:sm">
+                        {{range .Tools}}
+                        <div nve-layout="column gap:xxs">
+                            <code nve-text="code">{{.Name}}</code>
+                            {{if .Description}}
+                            <div nve-text="body sm muted">{{.Description}}</div>
+                            {{else}}
+                            <div nve-text="body sm muted">No description available</div>
+                            {{end}}
+                        </div>
+                        {{end}}
+                    </div>
+                </nve-card-content>
+            </nve-card>
+            {{end}}
+
+            <!-- Approval Controls (if waiting) -->
+            {{if and (hasPermission `workflow:admin`) .Info.WaitingForApproval (eq .Status `running`)}}
+            <nve-alert-group status="warning">
+                <nve-alert>
+                    Agent is waiting for approval to execute the latest code
+                    <div
+                        slot="actions"
+                        nve-layout="row gap:sm"
+                    >
+                        <nve-button
+                            interaction="emphasis"
+                            onclick="sendApproval('approve')"
+                        >
+                            <nve-icon name="check"></nve-icon>
+                            Approve
+                        </nve-button>
+                        <nve-button
+                            interaction="destructive"
+                            onclick="sendApproval('deny')"
+                        >
+                            <nve-icon name="cancel"></nve-icon>
+                            Deny
+                        </nve-button>
+                    </div>
+                </nve-alert>
+            </nve-alert-group>
+            {{end}}
+        </div>
+    </div>
+
+    <!-- Right Column: Conversation History -->
+    <div
+        class="agent-detail-conversation"
+        nve-layout="column pad:md span:12 @lg|span:8"
+    >
+        <nve-card class="conversation-card">
+            <nve-card-header>
+                <h3 nve-text="heading sm semibold">Conversation History</h3>
+            </nve-card-header>
+            <nve-card-content>
+                <div
+                    id="messages-container"
+                    nve-layout="column gap:md"
+                >
+                    {{if .Messages}} {{range .Messages}} {{if eq .Label `system`}}
+                    <!-- System message in accordion -->
+                    <nve-accordion-group
+                        container="flat"
+                        behavior-expand
+                    >
+                        <nve-accordion
+                            container="flat"
+                            behavior-expand
+                        >
+                            <nve-accordion-header>
+                                <div
+                                    slot="prefix"
+                                    nve-layout="row gap:sm align:vertical-center"
+                                >
+                                    <nve-badge color="purple-violet">{{.Label}}</nve-badge>
+                                    {{if .Time}}
+                                    <time-renderer
+                                        timestamp="{{.Time}}"
+                                        format="full"
+                                        nve-text="body"
+                                    ></time-renderer>
+                                    {{end}}
+                                </div>
+                            </nve-accordion-header>
+                            <nve-accordion-content>
+                                <nve-chat-message color="purple-violet">
+                                    <div class="maestro-markdown">{{.ContentHTML}}</div>
+                                </nve-chat-message>
+                            </nve-accordion-content>
+                        </nve-accordion>
+                    </nve-accordion-group>
+                    {{else}}
+                    <!-- Regular message with header and chat bubble -->
+                    <div
+                        class="agent-message-wrapper"
+                        nve-layout="column gap:xs"
+                    >
+                        <div nve-layout="row gap:sm align:vertical-center align:space-between">
+                            <nve-badge
+                                {{if
+                                eq
+                                .Label
+                                `agent`}}color="green-grass"
+                                {{else
+                                if
+                                eq
+                                .Label
+                                `prompt`}}color="blue-cobalt"
+                                {{else}}color="gray-denim"
+                                {{end}}
+                            >
+                                {{.Label}}
+                            </nve-badge>
+                            {{if .Time}}
+                            <time-renderer
+                                timestamp="{{.Time}}"
+                                format="full"
+                                nve-text="body"
+                            ></time-renderer>
+                            {{end}}
+                        </div>
+                        <maestro-clamp max-height="1200">
+                            <nve-chat-message
+                                {{if
+                                eq
+                                .Label
+                                `agent`}}color="green-grass"
+                                {{else
+                                if
+                                eq
+                                .Label
+                                `prompt`}}color="blue-cobalt"
+                                {{else}}color="gray-slate"
+                                {{end}}
+                            >
+                                <div class="maestro-markdown">{{.ContentHTML}}</div>
+                            </nve-chat-message>
+                        </maestro-clamp>
+                    </div>
+                    {{end}} {{end}} {{else}}
+                    <div nve-layout="row align:center pad:lg">
+                        <div nve-text="body muted">No messages yet</div>
+                    </div>
+                    {{end}} {{if .ReflectionGaps}}
+                    <div
+                        class="agent-message-wrapper"
+                        nve-layout="column gap:xs"
+                    >
+                        <div nve-layout="row gap:sm align:vertical-center">
+                            <nve-badge color="gray-denim">capability gaps</nve-badge>
+                            {{if .ReflectionGaps.Confidence}}
+                            <span nve-text="body sm muted">confidence: {{.ReflectionGaps.Confidence}}</span>
+                            {{end}}
+                        </div>
+                        <maestro-clamp max-height="1200">
+                            <nve-chat-message color="gray-slate">
+                                <div nve-layout="column gap:sm">
+                                    {{range .ReflectionGaps.Gaps}}
+                                    <div nve-layout="column gap:xxs">
+                                        <div nve-layout="row gap:xs align:vertical-center align:wrap">
+                                            <nve-badge color="gray-denim">{{.Kind}}</nve-badge>
+                                            <span nve-text="body sm">{{.What}}</span>
+                                        </div>
+                                        {{if .Where}}
+                                        <div nve-text="body sm muted">where: {{.Where}}</div>
+                                        {{end}} {{if .Payoff}}
+                                        <div nve-text="body sm muted">payoff: {{.Payoff}}</div>
+                                        {{end}}
+                                    </div>
+                                    {{end}}
+                                </div>
+                            </nve-chat-message>
+                        </maestro-clamp>
+                    </div>
+                    {{end}} {{if .ReflectionHandoff}}
+                    <div
+                        class="agent-message-wrapper"
+                        nve-layout="column gap:xs"
+                    >
+                        <div nve-layout="row gap:sm align:vertical-center">
+                            <nve-badge color="gray-denim">next steps for a human</nve-badge>
+                        </div>
+                        <maestro-clamp max-height="1200">
+                            <nve-chat-message color="gray-slate">
+                                <div nve-layout="column gap:sm">
+                                    {{if .ReflectionHandoff.Hypothesis}}
+                                    <div nve-text="body sm">
+                                        <span nve-text="label">Hypothesis:</span>
+                                        {{.ReflectionHandoff.Hypothesis}}
+                                    </div>
+                                    {{end}} {{range .ReflectionHandoff.Steps}}
+                                    <div nve-layout="column gap:xxs">
+                                        <div nve-layout="row gap:xs align:vertical-center align:wrap">
+                                            <span nve-text="body sm semibold">{{.Intent}}</span>
+                                            {{if .Risk}}<nve-badge color="gray-denim">{{.Risk}}</nve-badge>{{end}} {{if .Reversible}}<nve-badge
+                                                color="gray-denim"
+                                                >{{.Reversible}}</nve-badge
+                                            >{{end}}
+                                        </div>
+                                        <code nve-text="code">{{.Command}}</code>
+                                        {{if .ExpectedOutput}}
+                                        <div nve-text="body sm muted">expect: {{.ExpectedOutput}}</div>
+                                        {{end}} {{if .Why}}
+                                        <div nve-text="body sm muted">why: {{.Why}}</div>
+                                        {{end}}
+                                    </div>
+                                    {{end}}
+                                </div>
+                            </nve-chat-message>
+                        </maestro-clamp>
+                    </div>
+                    {{end}}
+                </div>
+            </nve-card-content>
+        </nve-card>
+    </div>
+</main>
+
+<style>
+    /* Layout for agent detail page - uses NVE grid with responsive spans */
+    .agent-detail-layout {
+        flex: 1;
+        min-height: 0; /* Allow flex item to shrink below content size */
+    }
+
+    .agent-detail-sidebar,
+    .agent-detail-conversation {
+        overflow-y: scroll;
+        height: 100%;
+    }
+
+    /* Sidebar cards and alerts take full width */
+    .agent-detail-sidebar nve-card,
+    .agent-detail-sidebar nve-alert-group {
+        width: 100%;
+    }
+
+    /* Constrain conversation column - min-width:0 allows shrink; overflow-y:auto so it scrolls independently and we can restore position */
+    .agent-detail-conversation {
+        min-width: 0;
+        overflow-x: hidden;
+        overflow-y: auto;
+    }
+
+    /* Constrain all descendants to prevent codeblock overflow from expanding the card */
+    .agent-detail-conversation nve-card,
+    .agent-detail-conversation nve-card-content,
+    .agent-detail-conversation nve-chat-message,
+    .agent-detail-conversation .maestro-markdown {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .agent-message-wrapper {
+        width: 100%;
+        min-width: 0;
+    }
+
+    /* Stack columns on narrow screens (below lg = 1024px) */
+    @media (max-width: 1023px) {
+        .agent-detail-layout {
+            flex: none;
+        }
+
+        .agent-detail-sidebar,
+        .agent-detail-conversation {
+            height: auto;
+            overflow-y: visible;
+        }
+    }
+</style>
+
+<script>
+    const workflowID = '{{.WorkflowID}}'
+    const runID = '{{.RunID}}'
+
+    // Send approval/denial signal
+    async function sendApproval(decision) {
+        try {
+            const response = await window.maestro.fetch(`/debug/agents/${workflowID}/approve`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: new URLSearchParams({ decision, run_id: runID }),
+            })
+
+            if (!response.ok) {
+                console.error('Failed to send approval:', await response.text())
+            }
+            // htmx will handle the refresh automatically, no need to reload
+        } catch (error) {
+            console.error('Error sending approval:', error)
+        }
+    }
+
+    // Initialize on page load
+    document.addEventListener('DOMContentLoaded', () => {
+        // Scroll messages to bottom
+        const messagesContainer = document.getElementById('messages-container')
+        if (messagesContainer) {
+            messagesContainer.scrollTop = messagesContainer.scrollHeight
+        }
+    })
+</script>
+{{end}}

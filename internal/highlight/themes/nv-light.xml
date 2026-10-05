@@ -1,0 +1,60 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<style name="nvidia-light">
+  <!-- Main background and text -->
+  <entry type="Background" style="bg:#ffffff"/> <!-- nv-gray-000 -->
+  <entry type="Text" style="#202020"/> <!-- nv-gray-900 -->
+  
+  <!-- Keywords and operators - NVIDIA brand green and blue -->
+  <entry type="Keyword" style="#57920d"/> <!-- nv-green-600 -->
+  <entry type="KeywordNamespace" style="#2378ca"/> <!-- nv-blue-500 -->
+  <entry type="Operator" style="#57920d"/> <!-- nv-green-600 -->
+  
+  <!-- Variable and function names - darker colors for contrast -->
+  <entry type="Name" style="#343434"/> <!-- nv-gray-700 -->
+  <entry type="NameFunction" style="#407015"/> <!-- nv-green-700 -->
+  <entry type="NameClass" style="#2a63ba"/> <!-- nv-blue-600 -->
+  <entry type="NameAttribute" style="#013076"/> <!-- nv-blue-700 -->
+  
+  <!-- Constants, tags, and special uses -->
+  <entry type="NameConstant" style="#8c3ca0"/> <!-- nv-purple-600 -->
+  <entry type="NameTag" style="#5a066d"/> <!-- nv-purple-700 -->
+  <entry type="NameDecorator" style="#006b5e"/> <!-- nv-teal-600 -->
+  <entry type="NameException" style="#b6251b"/> <!-- nv-red-600 -->
+  <entry type="NameOther" style="#008471"/> <!-- nv-teal-500 -->
+  
+  <!-- Strings and literals -->
+  <entry type="LiteralString" style="#a96700"/> <!-- nv-yellow-500 -->
+  <entry type="LiteralStringEscape" style="#924c00"/> <!-- nv-yellow-600 -->
+  <entry type="LiteralNumber" style="#a05ab4"/> <!-- nv-purple-500 -->
+  <entry type="LiteralDate" style="#924c00"/> <!-- nv-yellow-600 -->
+  <entry type="Literal" style="#a05ab4"/> <!-- nv-purple-500 -->
+  
+  <!-- Comments and documentation -->
+  <entry type="Comment" style="#767676"/> <!-- nv-gray-500 -->
+  
+  <!-- Punctuation and structure -->
+  <entry type="Punctuation" style="#5e5e5e"/> <!-- nv-gray-600 -->
+  
+  <!-- Generic formatting -->
+  <entry type="GenericDeleted" style="#dc3528"/> <!-- nv-red-500 -->
+  <entry type="GenericEmph" style="italic"/>
+  <entry type="GenericInserted" style="#76b900"/> <!-- nv-brand-brand -->
+  <entry type="GenericStrong" style="bold"/>
+  <entry type="GenericSubheading" style="#3a96d9"/> <!-- nv-blue-400 -->
+  
+  <!-- Error highlighting -->
+  <entry type="Error" style="#b6251b bg:#ffefed"/> <!-- nv-red-600 on nv-red-050 -->
+  
+  <!-- Line highlight and line numbers - subtle background colors -->
+  <entry type="LineHighlight" style="bg:#f2f2f2"/> <!-- nv-gray-050 -->
+  <entry type="LineNumbers" style="#8f8f8f"/> <!-- nv-gray-400 -->
+</style>

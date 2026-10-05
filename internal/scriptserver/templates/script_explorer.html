@@ -1,0 +1,756 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<script
+    type="application/json"
+    id="maestro-caps-data"
+>
+    {{userCapabilitiesJSON}}
+</script>
+<script>
+    window.maestroCaps = JSON.parse(document.getElementById('maestro-caps-data').textContent)
+</script>
+<script
+    type="module"
+    src="{{staticBundle `script_explorer.ts`}}"
+></script>
+<style>
+    .script-viewer-root {
+        display: flex;
+        flex-direction: row;
+        width: 100%;
+        height: calc(100vh - 0.5rem);
+        min-height: 0;
+        overflow: hidden;
+    }
+    .script-viewer-left-stack {
+        display: flex;
+        flex-direction: column;
+        width: 350px;
+        flex-shrink: 0;
+        height: 100%;
+        min-height: 0;
+    }
+    .script-viewer-left-panel-scripts,
+    .script-viewer-left-panel-versions {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+    }
+    .script-viewer-left-stack nve-page-panel-content {
+        --padding: var(--nve-ref-size-100) var(--nve-ref-size-100);
+    }
+    .script-viewer-main {
+        flex: 1;
+        min-width: 0;
+        width: 100%;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+    .script-viewer-top-bar {
+        flex-shrink: 0;
+        border-bottom: 1px solid var(--nve-ref-border-color);
+        background: var(--nve-ref-color-gray-denim-200, #1e1e1e);
+    }
+    .script-viewer-top-bar dd {
+        margin: 0;
+        white-space: nowrap;
+    }
+    .script-viewer-version-link {
+        text-decoration: none;
+        color: inherit;
+        display: block;
+    }
+    .script-viewer-editor-wrapper {
+        flex: 1;
+        min-height: 0;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+    }
+    .script-viewer-editor-wrapper nve-monaco-editor {
+        flex: 1;
+        min-height: 0;
+        display: block;
+    }
+    #script-main-content-loading {
+        background: var(--nve-ref-color-gray-denim-200, #1e1e1e);
+    }
+</style>
+<div
+    id="script-explorer"
+    class="script-viewer-root"
+>
+    {{template "explorer_content" .}}
+</div>
+<script>
+    function toggleTagEditor(scriptId) {
+        const editor = document.getElementById('tag-editor-' + scriptId)
+        if (editor) {
+            editor.classList.toggle('hidden')
+            if (!editor.classList.contains('hidden')) {
+                const input = editor.querySelector('.tag-input')
+                if (input) {
+                    setTimeout(function () {
+                        input.focus()
+                    }, 0)
+                }
+            }
+        }
+    }
+    document.addEventListener('tag-editor-cancel', function (e) {
+        const tagEditor = e.target
+        if (tagEditor && tagEditor.getAttribute) {
+            const scriptId = tagEditor.getAttribute('script-id')
+            if (scriptId) {
+                const panel = document.getElementById('tag-editor-' + scriptId)
+                if (panel) {
+                    panel.classList.add('hidden')
+                }
+            }
+        }
+    })
+    function setupDialogValidation() {
+        var dialog = document.querySelector('#global-dialogs nve-dialog:last-child')
+        if (!dialog) return
+        var form = dialog.querySelector('form')
+        var footer = dialog.querySelector('nve-dialog-footer')
+        if (!form || !footer) return
+        var submitBtn = footer.querySelector('nve-button[container="solid"]')
+        var confirmInput = form.querySelector('input[name="confirm"]')
+        var errorEl = form.querySelector('.js-confirm-error')
+        var nveInput = confirmInput ? confirmInput.closest('nve-input') : null
+        if (!submitBtn || !confirmInput) return
+        submitBtn.style.opacity = '0.5'
+        submitBtn.style.cursor = 'not-allowed'
+        form.addEventListener(
+            'submit',
+            function (e) {
+                if (confirmInput.value.toLowerCase() !== 'confirm') {
+                    e.stopImmediatePropagation()
+                    e.preventDefault()
+                    if (errorEl) {
+                        errorEl.style.display = ''
+                        errorEl.setAttribute('status', 'error')
+                    }
+                    if (nveInput) nveInput.setAttribute('status', 'error')
+                    confirmInput.focus()
+                }
+            },
+            true
+        )
+        confirmInput.addEventListener('input', function () {
+            var isValid = this.value.toLowerCase() === 'confirm'
+            submitBtn.style.opacity = isValid ? '' : '0.5'
+            submitBtn.style.cursor = isValid ? '' : 'not-allowed'
+            if (isValid) {
+                if (errorEl) {
+                    errorEl.style.display = 'none'
+                    errorEl.removeAttribute('status')
+                }
+                if (nveInput) nveInput.removeAttribute('status')
+            }
+        })
+        confirmInput.addEventListener('blur', function () {
+            var isValid = this.value.toLowerCase() === 'confirm'
+            if (!isValid && this.value.length > 0) {
+                if (errorEl) {
+                    errorEl.style.display = ''
+                    errorEl.setAttribute('status', 'error')
+                }
+                if (nveInput) nveInput.setAttribute('status', 'error')
+            }
+        })
+    }
+    async function clearStableApi(scriptName) {
+        try {
+            var response = await window.maestro.fetch('/api/v1/scripts/' + encodeURIComponent(scriptName) + '/clear-stable', { method: 'POST' })
+            if (!response.ok) {
+                var text = await response.text()
+                throw new Error(response.status + ': ' + text)
+            }
+        } catch (err) {
+            maestro.displayError({ title: 'Failed to clear Blue Deployment', error: err instanceof Error ? err : new Error(String(err)) })
+            throw err
+        }
+    }
+    async function showBlueGreenSplitModal({ defaultPct, title, buttonLabel, contentExtra, rangeDisabled, onSubmit }) {
+        var pct = defaultPct != null ? defaultPct : 100
+        var ticks = ''
+        for (var i = 0; i <= 100; i += 10) ticks += '<option value="' + i + '"></option>'
+        var disabledAttr = rangeDisabled ? ' disabled' : ''
+        var modalPromise = maestro.displayModal({
+            title: title,
+            content:
+                '<p nve-text="body">Adjust the traffic split between the <strong style="color:var(--blue-deployment)">Blue Deployment</strong> and <strong style="color:var(--green-deployment)">Green Deployment</strong> versions.' +
+                (contentExtra ? ' ' + contentExtra : '') +
+                '</p>',
+            formContent:
+                '<nve-range id="range-slider-split" style="width: 100%; --accent-color: var(--blue-deployment); --track-background: var(--green-deployment);">' +
+                '<label>Blue / Green Deployment Split</label>' +
+                '<input type="range" name="percentage" value="' +
+                pct +
+                '" min="0" max="100" step="1" list="split-ticks"' +
+                disabledAttr +
+                ' onpointerdown="event.stopPropagation()" ' +
+                "oninput=\"var c=this.closest('nve-range');c.querySelector('.js-stable-val').textContent=this.value;c.querySelector('.js-latest-val').textContent=100-this.value\" />" +
+                '<datalist id="split-ticks">' +
+                ticks +
+                '</datalist>' +
+                '<nve-control-message nve-text="body sm"><div><strong style="color:var(--blue-deployment)">Blue Deployment</strong>: <span class="js-stable-val">' +
+                pct +
+                '</span>% · <strong style="color:var(--green-deployment)">Green Deployment</strong>: <span class="js-latest-val">' +
+                (100 - pct) +
+                '</span>%</div></nve-control-message>' +
+                '</nve-range>' +
+                '<nve-input style="width: 100%; margin-top: var(--nve-ref-space-sm); --label-text-transform: none;"><label>Type "confirm" to proceed</label><input type="text" name="confirm" autocomplete="off" />' +
+                '<nve-control-message class="js-confirm-error" style="display:none">Type "confirm" to proceed</nve-control-message></nve-input>',
+            buttons: [{ label: buttonLabel, value: 'confirm', color: 'accent' }],
+            cancelLabel: 'Cancel',
+            onSubmit: onSubmit,
+        })
+        await new Promise(function (r) {
+            requestAnimationFrame(function () {
+                requestAnimationFrame(r)
+            })
+        })
+        setupDialogValidation()
+        return await modalPromise
+    }
+    async function openUpdateSplitModal(versionId, designation, currentPercentage, scriptName) {
+        var isBlue = designation === 'stable'
+        var roleName = isBlue ? 'Blue' : 'Green'
+        var roleColor = isBlue ? 'var(--blue-deployment)' : 'var(--green-deployment)'
+        var callout = 'This version will remain the <strong style="color:' + roleColor + '">' + roleName + ' Deployment</strong>.'
+        var bluePct = isBlue ? currentPercentage : 100 - currentPercentage
+        var title = 'Edit ' + roleName + ' Deployment'
+        var result = await showBlueGreenSplitModal({
+            defaultPct: bluePct,
+            title: title,
+            buttonLabel: title,
+            contentExtra: callout,
+            onSubmit: async function (form) {
+                var sliderVal = parseInt(form.percentage || '0', 10)
+                var percentage = isBlue ? sliderVal : 100 - sliderVal
+                var formData = new FormData()
+                formData.append('designation', designation)
+                formData.append('percentage', String(percentage))
+                try {
+                    var response = await window.maestro.fetch('/api/v1/script/version/' + versionId + '/update-percentage', {
+                        method: 'POST',
+                        body: formData,
+                    })
+                    if (!response.ok) {
+                        var text = await response.text()
+                        throw new Error(response.status + ': ' + text)
+                    }
+                } catch (err) {
+                    maestro.displayError({ title: 'Failed to update split', error: err instanceof Error ? err : new Error(String(err)) })
+                    throw err
+                }
+                return 'Traffic split updated'
+            },
+        })
+        if (result.confirmed) {
+            maestro.displayNotification({ title: result.result, type: 'success' })
+            await window.refreshVersions()
+        }
+    }
+    async function setStableDesignation(versionId, defaultPct, scriptName, isLatest) {
+        var callout = isLatest
+            ? 'As this is the <strong><maestro-latest-script-tag readonly></maestro-latest-script-tag></strong> version, it will be set as the <strong style="color:var(--blue-deployment)">Blue Deployment</strong> at 100% traffic.'
+            : 'The <strong><maestro-latest-script-tag readonly></maestro-latest-script-tag></strong> script version will be designated as the <strong style="color:var(--green-deployment)">Green Deployment</strong> if it is not already.'
+        var result = await showBlueGreenSplitModal({
+            defaultPct: isLatest ? 100 : defaultPct,
+            title: 'Set as Blue Deployment',
+            buttonLabel: 'Set as Blue Deployment',
+            contentExtra: callout,
+            rangeDisabled: isLatest,
+            onSubmit: async function (form) {
+                var percentage = form.percentage || '0'
+                var formData = new FormData()
+                formData.append('percentage', percentage)
+                try {
+                    formData.append('designation', 'stable')
+                    var response = await window.maestro.fetch('/api/v1/script/version/' + versionId + '/update-percentage', {
+                        method: 'POST',
+                        body: formData,
+                        redirect: 'manual',
+                    })
+                    if (!response.ok && response.type !== 'opaqueredirect') {
+                        var text = await response.text()
+                        throw new Error(response.status + ': ' + text)
+                    }
+                } catch (err) {
+                    maestro.displayError({ title: 'Failed to set Blue Deployment', error: err instanceof Error ? err : new Error(String(err)) })
+                    throw err
+                }
+                return 'Version set as Blue Deployment'
+            },
+        })
+        if (result.confirmed) {
+            maestro.displayNotification({ title: result.result, type: 'success' })
+            await window.refreshVersions()
+        }
+    }
+    async function clearStableDesignation(scriptName) {
+        var result = await maestro.displayModal({
+            title: 'Clear Blue Deployment',
+            content:
+                '<p nve-text="body">Are you sure you wish to clear the <strong style="color:var(--blue-deployment)">Blue Deployment</strong> designation? This will also clear the <strong style="color:var(--green-deployment)">Green Deployment</strong>, which will mean 100% of traffic will go to the <strong><maestro-latest-script-tag size="xs" readonly></maestro-latest-script-tag></strong> script.</p>',
+            buttons: [{ label: 'Clear Blue Deployment', color: 'danger', value: 'confirm' }],
+            cancelLabel: 'Cancel',
+            onSubmit: async function () {
+                await clearStableApi(scriptName)
+            },
+        })
+        if (result.confirmed) {
+            maestro.displayNotification({ title: 'Blue Deployment cleared', type: 'success' })
+            await window.refreshVersions()
+        }
+    }
+    async function clearGreenDesignation(scriptName) {
+        var result = await maestro.displayModal({
+            title: 'Clear Green Deployment',
+            content:
+                '<p nve-text="body">Are you sure you wish to clear the <strong style="color:var(--green-deployment)">Green Deployment</strong> designation? This will also clear the <strong style="color:var(--blue-deployment)">Blue Deployment</strong>, which will mean 100% of traffic will go to the <strong><maestro-latest-script-tag size="xs" readonly></maestro-latest-script-tag></strong> script.</p>',
+            buttons: [{ label: 'Clear Green Deployment', color: 'danger', value: 'confirm' }],
+            cancelLabel: 'Cancel',
+            onSubmit: async function () {
+                await clearStableApi(scriptName)
+            },
+        })
+        if (result.confirmed) {
+            maestro.displayNotification({ title: 'Green Deployment cleared', type: 'success' })
+            await window.refreshVersions()
+        }
+    }
+</script>
+{{end}} {{define "explorer_content"}}
+<!-- Left: two stacked panels for Scripts and Versions -->
+<div
+    slot="left"
+    class="script-viewer-left-stack"
+>
+    <nve-page-panel
+        size="md"
+        class="script-viewer-left-panel-scripts"
+    >
+        <nve-page-panel-header>Scripts</nve-page-panel-header>
+        <nve-page-panel-content>
+            <nve-button
+                id="register-script-btn"
+                container="flat"
+                size="sm"
+                style="width: 100%; margin-bottom: var(--nve-ref-size-100)"
+                onclick="registerNewScript()"
+            >
+                New Script
+            </nve-button>
+            <div id="scripts-list">
+                <nve-tree
+                    behavior-expand
+                    behavior-select
+                    selectable="single"
+                >
+                    {{template "scripts_list" .}}
+                </nve-tree>
+            </div>
+        </nve-page-panel-content>
+    </nve-page-panel>
+    <script>
+        // Register a new Starlark script for the current tenant. Uses
+        // window.maestro.fetch so the POST carries the tenant, so the script
+        // lands in this tenant's registry (scripts are per-tenant) and becomes
+        // selectable in the screen test form. On any failure the dialog reopens
+        // pre-filled so the user does not lose what they typed.
+        function escapeForScriptForm(value) {
+            return String(value == null ? '' : value)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+        }
+        async function registerNewScript(initialName, initialContent) {
+            const result = await window.maestro.displayModal({
+                title: 'Register script',
+                formContent:
+                    '<nve-input><label slot="label">Script name</label>' +
+                    '<input name="name" placeholder="my_validator.star" value="' +
+                    escapeForScriptForm(initialName) +
+                    '" /></nve-input>' +
+                    '<nve-textarea><label slot="label">Script contents</label>' +
+                    '<textarea name="content" rows="16" placeholder="def validate_group(node_group):&#10;    ...">' +
+                    escapeForScriptForm(initialContent) +
+                    '</textarea></nve-textarea>',
+                buttons: [{ label: 'Register', color: 'brand', value: 'register' }],
+            })
+            if (!result.confirmed) return
+            const name = (result.form.name || '').trim()
+            const content = result.form.content || ''
+            if (!name || !content.trim()) {
+                window.maestro.displayNotification({
+                    title: 'Name and contents are required',
+                    type: 'error',
+                })
+                return registerNewScript(name, content)
+            }
+            let response
+            try {
+                response = await window.maestro.fetch('/api/v1/script/batch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        scripts: [{ name: name, content: content }],
+                    }),
+                })
+            } catch (err) {
+                window.maestro.displayNotification({
+                    title: 'Failed to register script',
+                    description: err instanceof Error ? err.message : String(err),
+                    type: 'error',
+                })
+                return registerNewScript(name, content)
+            }
+            if (!response.ok) {
+                const message = await response.text()
+                window.maestro.displayNotification({
+                    title: 'Failed to register script',
+                    description: message,
+                    type: 'error',
+                })
+                return registerNewScript(name, content)
+            }
+            window.maestro.displayNotification({
+                title: 'Script registered',
+                type: 'success',
+            })
+            location.reload()
+        }
+        // Mirror API enforcement: hide the register action from users without
+        // script write access (POST /api/v1/script/batch requires script:write).
+        if (!window.maestroCaps || !window.maestroCaps['script:write']) {
+            var registerScriptBtn = document.getElementById('register-script-btn')
+            if (registerScriptBtn) registerScriptBtn.style.display = 'none'
+        }
+    </script>
+    <nve-page-panel
+        size="md"
+        class="script-viewer-left-panel-versions"
+    >
+        <nve-page-panel-header>Versions</nve-page-panel-header>
+        <nve-page-panel-content>
+            <div id="versions-list">
+                <p
+                    id="versions-empty"
+                    nve-text="body sm muted"
+                    style="padding: var(--nve-ref-space-sm)"
+                    >Select a script</p
+                >
+                <div
+                    id="versions-loading"
+                    nve-layout="row gap:sm align:center align:vertical-center pad:lg"
+                    nve-text="body sm muted"
+                    style="display: none"
+                >
+                    <nve-progress-ring size="sm"></nve-progress-ring>
+                    <span>Loading versions…</span>
+                </div>
+                <nve-tree
+                    behavior-expand
+                    behavior-select
+                    selectable="single"
+                    id="versions-items"
+                    style="display: none"
+                ></nve-tree>
+            </div>
+        </nve-page-panel-content>
+    </nve-page-panel>
+</div>
+
+<!-- Main: top bar (fixed) + editor (own scroll) -->
+<main
+    id="script-main"
+    class="script-viewer-main"
+>
+    {{template "script_main_content" .}}
+</main>
+{{end}} {{define "script_main_content"}}
+<!-- Top bar -->
+<div
+    class="script-viewer-top-bar"
+    style="display: flex; align-items: flex-start; padding: var(--nve-ref-space-sm); gap: var(--nve-ref-space-lg)"
+>
+    <div
+        nve-layout="column gap:xs"
+        style="flex: 1; min-width: 0"
+    >
+        <dl
+            nve-layout="row align:vertical-center"
+            style="margin: 0; flex-wrap: wrap; column-gap: var(--nve-ref-space-md); row-gap: var(--nve-ref-space-sm)"
+        >
+            <span
+                id="current-file"
+                nve-text="body lg semibold"
+                style="white-space: nowrap"
+                >{{if .Script}}{{.SelectedScript}}{{else}}-{{end}}</span
+            >
+            <div
+                nve-layout="row gap:xs align:vertical-center"
+                style="white-space: nowrap"
+            >
+                <dt nve-text="body sm muted">Updated:</dt>
+                <dd
+                    id="file-updated"
+                    nve-text="body sm"
+                    >{{if .Script}}<time-renderer timestamp="{{.Script.CreatedAt}}"></time-renderer>{{else}}-{{end}}</dd
+                >
+                {{$showLatestBadge := false}} {{if .Script}}{{if .Versions}}{{if eq (index .Versions 0).ID.String $.SelectedVersion}}{{$showLatestBadge =
+                true}}{{end}}{{end}}{{end}}
+                <maestro-latest-script-tag
+                    id="latest-badge"
+                    {{if
+                    not
+                    $showLatestBadge}}style="display:none"
+                    {{end}}
+                ></maestro-latest-script-tag>
+            </div>
+            <div
+                nve-layout="row gap:xs align:vertical-center"
+                style="white-space: nowrap"
+            >
+                <dt nve-text="body sm muted">Version:</dt>
+                <dd
+                    id="file-version"
+                    nve-text="body sm"
+                    >{{if .Script}}{{.Script.ID}}{{else}}-{{end}}</dd
+                >
+            </div>
+            <div
+                nve-layout="row gap:xs align:vertical-center"
+                style="white-space: nowrap"
+            >
+                <dt nve-text="body sm muted">Hash:</dt>
+                <dd
+                    id="file-hash"
+                    nve-text="body sm"
+                    style="font-family: monospace"
+                    >{{if .Script}}{{.Script.ContentsSHA256}}{{else}}-{{end}}</dd
+                >
+            </div>
+        </dl>
+        <div
+            nve-layout="row gap:lg align:vertical-center"
+            style="overflow-x: auto; flex-wrap: nowrap"
+        >
+            <div
+                nve-layout="row gap:xs align:vertical-center"
+                style="white-space: nowrap"
+            >
+                <dt nve-text="body sm muted">Tags:</dt>
+                <dd
+                    id="file-tags"
+                    nve-text="body sm"
+                    >{{if .Script}}{{if .Script.Tags}}{{range .Script.Tags}}<nve-tag
+                        readonly
+                        color="gray-slate"
+                        >{{.}}</nve-tag
+                    >
+                    {{end}}{{else}}-{{end}}{{else}}-{{end}}</dd
+                >
+            </div>
+            <!-- Populated by script_explorer.ts, gated on the script:admin
+                 capability (window.maestroCaps) so the UI mirrors API enforcement. -->
+            <span id="edit-tags-container"></span>
+        </div>
+    </div>
+    <span
+        id="blue-green-actions"
+        data-testid="blue-green-actions"
+        style="flex-shrink: 0; white-space: nowrap"
+    ></span>
+</div>
+
+<div
+    id="tag-editor-container"
+    style="flex-shrink: 0"
+>
+    {{if .Script}}
+    <div
+        id="tag-editor-{{.Script.ID}}"
+        class="hidden"
+        style="padding: var(--nve-ref-space-sm); border-bottom: 1px solid var(--nve-ref-border-color)"
+    >
+        <tag-editor
+            script-id="{{.Script.ID}}"
+            data-tags="{{range $index, $tag := .Script.Tags}}{{if $index}},{{end}}{{$tag}}{{end}}"
+            action="/api/v1/script/{{.Script.ID}}/tags"
+        ></tag-editor>
+    </div>
+    {{end}}
+</div>
+
+<!-- Editor: placeholder, loading, or single Monaco editor (client-driven or server-rendered) -->
+<div
+    class="script-viewer-editor-wrapper"
+    data-testid="code-panel"
+>
+    <maestro-empty-state
+        id="script-main-placeholder"
+        icon-name="code"
+        heading="No Script Selected"
+        description="Select a script from the left panel to view its contents and manage versions."
+        style="background: var(--nve-ref-color-gray-denim-200, #1e1e1e); {{if .Script}}display: none;{{end}}"
+    ></maestro-empty-state>
+    <div
+        id="script-main-content-loading"
+        nve-layout="row gap:sm align:center align:vertical-center pad:lg"
+        nve-text="body sm muted"
+        style="height: 100%; {{if .Script}}display: none;{{else}}display: none;{{end}}"
+    >
+        <nve-progress-ring size="sm"></nve-progress-ring>
+        <span>Loading script…</span>
+    </div>
+    <nve-monaco-editor
+        id="script-explorer-code-editor"
+        style="{{if not .Script}}display: none;{{end}} height: 100%;"
+    ></nve-monaco-editor>
+    {{if .Script}}
+    <script type="module">
+        (function () {
+            var el = document.getElementById('script-explorer-code-editor');
+            var scriptContents = {{.ScriptContentsJSON}};
+            function setContent(target) {
+                if (!target.editor || !target.monaco || typeof scriptContents !== 'string') return;
+                var model = target.monaco.editor.createModel(scriptContents, 'python');
+                target.editor.setModel(model);
+                target.editor.updateOptions({ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false });
+            }
+            function init() {
+                if (!el) return;
+                if (el.editor && el.monaco) { setContent(el); return; }
+                el.addEventListener('ready', function onReady(ev) { el.removeEventListener('ready', onReady); setContent(ev.target); });
+            }
+            if (typeof customElements !== 'undefined' && customElements.get('nve-monaco-editor')) {
+                requestAnimationFrame(init);
+            } else if (typeof customElements !== 'undefined') {
+                customElements.whenDefined('nve-monaco-editor').then(function () { requestAnimationFrame(init); });
+            } else {
+                requestAnimationFrame(function run() {
+                    if (typeof customElements !== 'undefined' && customElements.get('nve-monaco-editor')) requestAnimationFrame(init);
+                    else if (typeof customElements !== 'undefined') customElements.whenDefined('nve-monaco-editor').then(function () { requestAnimationFrame(init); });
+                    else requestAnimationFrame(run);
+                });
+            }
+        })();
+    </script>
+    {{end}}
+</div>
+{{end}} {{define "scripts_list"}} {{range .Scripts}}
+<nve-tree-node
+    data-testid="script-item"
+    {{if
+    eq
+    .Name
+    $.SelectedScript}}selected{{end}}
+>
+    <a
+        href="/script/{{.Name}}"
+        class="script-viewer-file-link"
+        data-script-name="{{.Name}}"
+        >{{.Name}}</a
+    >
+</nve-tree-node>
+{{end}} {{end}} {{define "versions_list"}} {{if .SelectedScript}} {{$latestId := ""}}{{if .Versions}}{{$latestId = (index .Versions 0).ID.String}}{{end}}{{range
+.Versions}}
+<a
+    class="script-viewer-version-link"
+    href="/script/{{$.SelectedScript}}/{{.ID}}"
+    data-version-id="{{.ID}}"
+    style="display: flex; align-items: center; gap: var(--nve-ref-space-xs)"
+>
+    <div
+        nve-layout="column gap:xxs"
+        style="flex: 1; min-width: 0"
+    >
+        <div nve-text="body sm"><time-renderer timestamp="{{.CreatedAt}}"></time-renderer></div>
+        {{if .CreatedBy}}<div nve-text="body sm muted">by {{.CreatedBy}}</div>{{end}}
+        <div
+            nve-text="body sm muted"
+            style="font-family: monospace"
+            >{{.ID}}</div
+        >
+        {{if .Tags}}
+        <div nve-layout="row gap:xxs align:wrap"> {{range .Tags}}<nve-tag color="gray-slate">{{.}}</nve-tag>{{end}} </div>
+        {{end}} {{if gt .ActiveWorkflowCount 0}}<div nve-text="body sm">{{.ActiveWorkflowCount}} active workflow{{if ne .ActiveWorkflowCount 1}}s{{end}}</div
+        >{{end}} {{if or (eq .Designation "stable") (eq .Designation "latest")}}
+        <div nve-text="body sm"
+            >{{if eq .Designation "stable"}}<strong style="color: var(--blue-deployment)">Blue Deployment</strong>{{else}}<strong
+                style="color: var(--green-deployment)"
+                >Green Deployment</strong
+            >{{end}}: {{.TrafficPercentage}}%</div
+        >
+        {{end}} </div
+    >{{if eq .ID.String $latestId}}<maestro-latest-script-tag size="sm"></maestro-latest-script-tag>{{end}}
+</a>
+{{end}} {{else}}
+<p
+    nve-text="body sm muted"
+    style="padding: var(--nve-ref-space-sm)"
+    >Select a script</p
+>
+{{end}} {{end}} {{define "code_viewer"}}
+<nve-monaco-editor id="code-editor-{{.Script.ID}}"></nve-monaco-editor>
+<script type="module">
+    (function () {
+        var el = document.getElementById('code-editor-{{.Script.ID}}');
+        /* eslint-disable-next-line no-unused-vars -- Go template injects script contents */
+        var scriptContents = {{.ScriptContentsJSON}};
+        function setContent(target) {
+            if (!target.editor || !target.monaco || typeof scriptContents !== 'string') return;
+            var model = target.monaco.editor.createModel(scriptContents, 'python');
+            target.editor.setModel(model);
+            target.editor.updateOptions({ readOnly: true, minimap: { enabled: false }, scrollBeyondLastLine: false });
+        }
+        function init() {
+            if (!el) return;
+            if (el.editor && el.monaco) {
+                setContent(el);
+                return;
+            }
+            el.addEventListener('ready', function onReady(ev) {
+                el.removeEventListener('ready', onReady);
+                setContent(ev.target);
+            });
+        }
+        function run() {
+            if (typeof customElements !== 'undefined' && customElements.get('nve-monaco-editor')) {
+                requestAnimationFrame(init);
+            } else {
+                if (typeof customElements !== 'undefined') {
+                    customElements.whenDefined('nve-monaco-editor').then(function () {
+                        requestAnimationFrame(init);
+                    });
+                } else {
+                    requestAnimationFrame(run);
+                }
+            }
+        }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', run);
+        } else {
+            run();
+        }
+    })();
+</script>
+{{end}}

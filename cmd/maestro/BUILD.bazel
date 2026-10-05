@@ -1,0 +1,144 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+load("//rules/go:defs.bzl", "go_binary", "go_test")
+
+# Package frontend production assets into an OCI layer at /var/static.
+# This is separate from the Go binary so ibazel doesn't watch JS/TS/CSS files.
+pkg_tar(
+    name = "static_layer",
+    srcs = ["//internal/staticfiles:frontend"],
+    package_dir = "/var/static",
+)
+
+go_library(
+    name = "maestro_lib",
+    srcs = [
+        "callhome.go",
+        "main.go",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/cmd/maestro",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config",
+        "//internal/agentrelay/callhome",
+        "//internal/artifacts/registry",
+        "//internal/auth",
+        "//internal/auth/authz",
+        "//internal/auth/profile",
+        "//internal/auth/session",
+        "//internal/core",
+        "//internal/debug",
+        "//internal/docserver",
+        "//internal/htmlutil",
+        "//internal/identity",
+        "//internal/loglevels",
+        "//internal/mcpserver",
+        "//internal/onboarding",
+        "//internal/replserver",
+        "//internal/router",
+        "//internal/scriptbundleapi",
+        "//internal/scriptbundleplan",
+        "//internal/scriptbundlerelease",
+        "//internal/scriptindexer",
+        "//internal/scriptrt",
+        "//internal/scriptserver",
+        "//internal/scriptworkflow",
+        "//internal/secrets",
+        "//internal/smokescripts",
+        "//internal/smoketeststore",
+        "//internal/staticfiles",
+        "//internal/statusserver",
+        "//internal/store",
+        "//internal/store/pgxstore",
+        "//internal/telemetry",
+        "//internal/temporalindexer",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/tenantmanager",
+        "//internal/tenantreaper",
+        "//internal/tenantstore",
+        "//internal/toposort",
+        "//internal/worker",
+        "//internal/workflowexec",
+        "//internal/workflowserver",
+        "//moduleloader",
+        "//modules/history",
+        "//modules/noderegistry",
+        "//modules/slurm",
+        "//modules/slurm/slurmseed",
+        "//modules/ssh",
+        "//schema",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_kimmachinegun_automemlimit//memlimit",
+        "@com_github_klauspost_compress//gzhttp",
+        "@com_github_lmittmann_tint//:tint",
+        "@com_github_oklog_run//:run",
+        "@com_github_peterbourgon_ff_v3//ffcli",
+        "@com_github_prometheus_client_golang//prometheus/promhttp",
+        "@io_opentelemetry_go_contrib_instrumentation_google_golang_org_grpc_otelgrpc//:otelgrpc",
+        "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//interceptor",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//worker",
+        "@io_temporal_go_sdk//workflow",
+        "@io_temporal_go_sdk_contrib_opentelemetry//:opentelemetry",
+        "@io_temporal_go_sdk_contrib_resourcetuner//:resourcetuner",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials",
+    ],
+)
+
+go_binary(
+    name = "maestro",
+    base_image = "//validation/images/debian_curl:noble",
+    # lakehouse pulls the Zerobus SDK (cgo); the image must be built on the cgo
+    # platform or the SDK's wrapper symbols are dropped at compile time.
+    cgo = True,  # keep
+    embed = [":maestro_lib"],
+    oci = True,
+    push_to_registry = False,  # Exclude from oci-push CI job (has own push in ci/maestro.yml)
+    tars = [":static_layer"],
+    visibility = ["//visibility:public"],
+)
+
+go_binary(
+    name = "maestro_race",
+    embed = [":maestro_lib"],
+    race = "on",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "maestro_test",
+    srcs = ["main_test.go"],
+    embed = [":maestro_lib"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//config",
+        "//internal/auth",
+        "//internal/dbtest",
+        "//internal/scriptrt",
+        "//internal/tenant",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_tern_v2//migrate",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)

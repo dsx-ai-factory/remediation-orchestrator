@@ -1,0 +1,282 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package slurm
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"time"
+
+	"github.com/NVIDIA/Maestro/internal/tenant"
+)
+
+type ModuleConfig struct {
+	SyncInterval      string   `toml:"sync_interval" json:"sync_interval,omitempty"`
+	SyncEnabled       bool     `toml:"sync_enabled" json:"sync_enabled,omitempty"`
+	TopologyEnabled   bool     `toml:"topology_enabled" json:"topology_enabled,omitempty"`       // If true, the module will sync the topology of the cluster.
+	TopologyName      string   `toml:"topology_name" json:"topology_name,omitempty"`             // A bare `scontrol show topology` prints nothing when the cluster defines several topologies.
+	BreakfixBatchSize int      `toml:"breakfix_batch_size" json:"breakfix_batch_size,omitempty"` // TODO: remove this
+	ManagedClusterIDs []string `toml:"managed_cluster_ids" json:"managed_cluster_ids,omitempty"` // deprecated: use cluster_id instead. Only one value is now allowed
+	ClusterID         string   `toml:"cluster_id" json:"cluster_id,omitempty"`                   // replaces ManagedClusterIDs
+
+	FilterAvailableNodesByReservation    bool     `toml:"filter_available_nodes_by_reservation" json:"filter_available_nodes_by_reservation,omitempty"`
+	AllowedReservationsForAvailableNodes []string `toml:"allowed_reservations_for_available_nodes" json:"allowed_reservations_for_available_nodes,omitempty"`
+	// MultipleReservationMetric configures metric classification. An omitted config emits zero.
+	MultipleReservationMetric MultipleReservationMetricConfig `toml:"multiple_reservation_metric" json:"multiple_reservation_metric,omitempty"`
+	// ScontrolNodeTag specifies a node tag to filter for nodes that have scontrol available.
+	ScontrolNodeTag string `toml:"scontrol_node_tag" json:"scontrol_node_tag,omitempty"`
+
+	// UseSudo runs scontrol through sudo when set.
+	// Optional; defaults to true when omitted.
+	UseSudo *bool `toml:"use_sudo" json:"use_sudo,omitempty"`
+
+	// ExcludeFromSyncNodeIDRegex specifies a regex to filter for nodes that should be excluded when populating the slurm table.
+	ExcludeFromSyncNodeIDRegex string `toml:"exclude_from_sync_node_id_regex" json:"exclude_from_sync_node_id_regex,omitempty"`
+
+	// RackNamingPattern defines how to parse rack information from node IDs for the racks UI
+	RackNamingPattern RackNamingConfig `toml:"rack_naming_pattern" json:"rack_naming_pattern,omitempty"`
+
+	// SlurmUpdatesPerSecond defines how many starlark functions that write to Slurm can be
+	// performed per second. If set to 0, no rate limiting is done. The default is 0.
+	SlurmUpdatesPerSecond float64 `toml:"slurm_updates_per_second" json:"slurm_updates_per_second,omitempty"`
+
+	// DisableRateLimiter, if true, totally disables the rate limiter, including the creation
+	// of the rate limiter workflow on startup, and the signal exchange during slurm calls.
+	// This is in contrast to setting SlurmUpdatesPerSecond to 0, since that still exercises
+	// the rate limiter logic, it is just configured to always allow rate limit requests.
+	//
+	// This should generally not be enabled, and is only to simplify initial multi-tenancy work.
+	DisableRateLimiter bool `toml:"disable_rate_limiter" json:"disable_rate_limiter,omitempty"`
+
+	// SkipRealSync skips real SSH sync and operates purely off DB state.
+	// For use in legacy integration tests only.
+	SkipRealSync bool `toml:"skip_real_sync" json:"skip_real_sync,omitempty"`
+
+	// PollingIntervalOverride sets a fixed retry interval for the activities
+	// that poll until a node reaches a state, a node's reservations end, or
+	// the Slurm DB syncs. This is typically used with integration testing.
+	// Not in the onboarding form because only test configs set it.
+	PollingIntervalOverride string `toml:"polling_interval_override" json:"polling_interval_override,omitempty"`
+}
+
+// MultipleReservationMetricConfig controls which Slurm reservations contribute to
+// the multiple-reservation node metric.
+type MultipleReservationMetricConfig struct {
+	// AutomationReservations are exact reservation names that opt nodes into conflict counting.
+	// The metric only counts nodes with a matching reservation; when this list is empty,
+	// the metric is still emitted but always has a value of zero.
+	AutomationReservations []string `toml:"automation_reservations" json:"automation_reservations,omitempty"`
+	// AllowedOverlapReservations are exact reservation names excluded from conflict counting.
+	AllowedOverlapReservations []string `toml:"allowed_overlap_reservations" json:"allowed_overlap_reservations,omitempty"`
+	// AllowedOverlapReservationPrefixes exclude matching reservation-name prefixes from conflict counting.
+	AllowedOverlapReservationPrefixes []string `toml:"allowed_overlap_reservation_prefixes" json:"allowed_overlap_reservation_prefixes,omitempty"`
+}
+
+// Validate checks that a partially configured metric cannot silently emit misleading values.
+func (mc MultipleReservationMetricConfig) Validate() error {
+	configured := len(mc.AutomationReservations) > 0 || len(mc.AllowedOverlapReservations) > 0 || len(mc.AllowedOverlapReservationPrefixes) > 0
+	if !configured {
+		return nil
+	}
+	if len(mc.AutomationReservations) == 0 {
+		return errors.New("automation_reservations must be provided when the metric is configured")
+	}
+
+	reservationLists := []struct {
+		field        string
+		reservations []string
+	}{
+		{field: "automation_reservations", reservations: mc.AutomationReservations},
+		{field: "allowed_overlap_reservations", reservations: mc.AllowedOverlapReservations},
+		{field: "allowed_overlap_reservation_prefixes", reservations: mc.AllowedOverlapReservationPrefixes},
+	}
+	for _, reservationList := range reservationLists {
+		for _, reservation := range reservationList.reservations {
+			if !slurmReservationNamePattern.MatchString(reservation) {
+				return fmt.Errorf("%s contains invalid reservation name or prefix %q", reservationList.field, reservation)
+			}
+		}
+	}
+
+	return nil
+}
+
+// Dependencies declares the modules a slurm tenant requires for the
+// onboarding wizard's stage-order topological sort and the create-time
+// dependency check. Slurm activities call into command (shell execution),
+// noderegistry (cluster inventory), ssh (transport for control-plane
+// commands), history (incident audit trail), and metrics (workflow
+// telemetry counters), so a tenant configured for slurm without them is
+// structurally incomplete.
+func (ModuleConfig) Dependencies() []string {
+	return []string{"history", "command", "noderegistry", "ssh", "metrics"}
+}
+
+// RackNamingConfig defines how to parse domain, rack, and node information from node IDs.
+type RackNamingConfig struct {
+	// NodeIDPattern is the regex used to extract the optional domain name, rack name, and node index.
+	// Match group positions are configured by the fields below.
+	NodeIDPattern string `toml:"node_id_pattern" json:"node_id_pattern,omitempty"`
+	// RackNameMatchGroup is the regex match group index for the full rack name (e.g., "nvl72001")
+	RackNameMatchGroup int `toml:"rack_name_match_group" json:"rack_name_match_group,omitempty"`
+	// DomainNameMatchGroup is the optional regex match group index for the domain name.
+	// When omitted, the rack name remains the domain name for flat topologies.
+	DomainNameMatchGroup int `toml:"domain_name_match_group" json:"domain_name_match_group,omitempty"`
+	// NodeIndexMatchGroup is the regex match group index for the node index
+	NodeIndexMatchGroup int `toml:"node_index_match_group" json:"node_index_match_group,omitempty"`
+	// NodesPerRack is the number of nodes per rack
+	NodesPerRack int `toml:"nodes_per_rack" json:"nodes_per_rack,omitempty"`
+}
+
+// RackNamingConfigFromParsedConfig extracts [modules.slurm.rack_naming_pattern]
+// from a tenant ParsedConfig. Returns zero value when absent or incomplete.
+func RackNamingConfigFromParsedConfig(pc *tenant.ParsedConfig) RackNamingConfig {
+	if pc == nil {
+		return RackNamingConfig{}
+	}
+	slurmRaw, ok := pc.Modules["slurm"]
+	if !ok {
+		return RackNamingConfig{}
+	}
+	slurmMap, ok := slurmRaw.(map[string]any)
+	if !ok {
+		return RackNamingConfig{}
+	}
+	rackRaw, ok := slurmMap["rack_naming_pattern"]
+	if !ok {
+		return RackNamingConfig{}
+	}
+	rackMap, ok := rackRaw.(map[string]any)
+	if !ok {
+		return RackNamingConfig{}
+	}
+	return RackNamingConfig{
+		NodeIDPattern:        stringFromConfigValue(rackMap["node_id_pattern"]),
+		DomainNameMatchGroup: intFromConfigValue(rackMap["domain_name_match_group"]),
+		RackNameMatchGroup:   intFromConfigValue(rackMap["rack_name_match_group"]),
+		NodeIndexMatchGroup:  intFromConfigValue(rackMap["node_index_match_group"]),
+		NodesPerRack:         intFromConfigValue(rackMap["nodes_per_rack"]),
+	}
+}
+
+func stringFromConfigValue(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func intFromConfigValue(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int32:
+		return int(n)
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
+}
+
+// Validate returns true if rack naming pattern is fully configured
+func (sc RackNamingConfig) Validate() bool {
+	nodeIDRegex, err := regexp.Compile(sc.NodeIDPattern)
+	if err != nil {
+		return false
+	}
+
+	if sc.RackNameMatchGroup <= 0 || sc.NodeIndexMatchGroup <= 0 || sc.NodesPerRack <= 0 || sc.DomainNameMatchGroup < 0 {
+		return false
+	}
+	if sc.RackNameMatchGroup > nodeIDRegex.NumSubexp() || sc.NodeIndexMatchGroup > nodeIDRegex.NumSubexp() {
+		return false
+	}
+	return sc.DomainNameMatchGroup <= nodeIDRegex.NumSubexp()
+}
+
+func (sc ModuleConfig) Validate() error {
+	_, err := time.ParseDuration(sc.SyncInterval)
+	if err != nil {
+		return fmt.Errorf("failed to parse sync interval: %w", err)
+	}
+	if sc.PollingIntervalOverride != "" {
+		if _, err := time.ParseDuration(sc.PollingIntervalOverride); err != nil {
+			return fmt.Errorf("failed to parse polling interval override: %w", err)
+		}
+	}
+
+	// Validate rack naming pattern if any field is set - must have all or none
+	rn := sc.RackNamingPattern
+	hasAnyRackNamingField := rn.NodeIDPattern != "" || rn.DomainNameMatchGroup > 0 || rn.RackNameMatchGroup > 0 || rn.NodeIndexMatchGroup > 0 || rn.NodesPerRack > 0
+	if hasAnyRackNamingField && !rn.Validate() {
+		return errors.New("rack_naming_pattern must specify valid node_id_pattern, rack_name_match_group, node_index_match_group, and nodes_per_rack values; domain_name_match_group is optional")
+	}
+
+	if sc.ClusterID == "" && len(sc.ManagedClusterIDs) == 0 {
+		return fmt.Errorf("at least one of cluster_id or managed_cluster_ids must be specified")
+	}
+	// Slurm now has one active cluster per module; managed_cluster_ids is only a deprecated single-value alias.
+	if len(sc.ManagedClusterIDs) > 1 {
+		return fmt.Errorf("managed_cluster_ids must specify at most one clusterID (deprecated: use cluster_id)")
+	}
+	if (len(sc.ClusterID) > 0) && (len(sc.ManagedClusterIDs) == 1) && (sc.ManagedClusterIDs[0] != sc.ClusterID) {
+		return fmt.Errorf("if both are specified, cluster_id and the first element of managed_cluster_ids must match (got %s and %s)", sc.ClusterID, sc.ManagedClusterIDs[0])
+	}
+	if sc.ResolveClusterID() == "" {
+		return fmt.Errorf("cluster_id (or the managed_cluster_ids entry) must not be empty")
+	}
+
+	if sc.BreakfixBatchSize <= 0 {
+		return fmt.Errorf("breakfix batch size must be greater than 0")
+	}
+
+	if sc.ExcludeFromSyncNodeIDRegex != "" {
+		_, err := regexp.Compile(sc.ExcludeFromSyncNodeIDRegex)
+		if err != nil {
+			return fmt.Errorf("failed to compile exclude_node_name_regex: %w", err)
+		}
+	}
+
+	// Validate reservation configuration for available nodes
+	if !sc.FilterAvailableNodesByReservation && len(sc.AllowedReservationsForAvailableNodes) > 0 {
+		return fmt.Errorf("When FilterAvailableNodesByReservation is false, AllowedReservationsForAvailableNodes can not be provided")
+	}
+	if err := sc.MultipleReservationMetric.Validate(); err != nil {
+		return fmt.Errorf("multiple_reservation_metric: %w", err)
+	}
+
+	if sc.ScontrolNodeTag == "" {
+		return fmt.Errorf("scontrol_node_tag must be provided")
+	}
+
+	if sc.SlurmUpdatesPerSecond < 0 {
+		return fmt.Errorf("slurm_calls_per_second must be 0 or greater")
+	}
+
+	return nil
+}
+
+func (sc *ModuleConfig) ResolveClusterID() string {
+	clusterID := sc.ClusterID
+	if clusterID == "" && len(sc.ManagedClusterIDs) == 1 {
+		clusterID = sc.ManagedClusterIDs[0]
+	}
+	return clusterID
+}
+
+func (sc *ModuleConfig) UseSudoEnabled() bool {
+	if sc.UseSudo == nil {
+		return true
+	}
+	return *sc.UseSudo
+}

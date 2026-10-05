@@ -1,0 +1,301 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.0.0/definitions/results.json",
+    "title": "Results",
+    "description": "Test results organized hierarchically with optional per-host breakdown.",
+    "type": "object",
+    "required": ["tests"],
+    "additionalProperties": false,
+    "properties": {
+        "status_message": {
+            "description": "Descriptive message about the test outcome",
+            "type": "string",
+            "examples": [
+                "All tests passed successfully",
+                "GPU bandwidth exceeded baseline by 15%",
+                "3 of 16 hosts failed bandwidth requirements",
+                "Test timed out after 3600 seconds"
+            ]
+        },
+        "host_results": {
+            "description": "Per-host result breakdown. ONLY include when there's host-specific variation to report (multi-host tests or single-host with retries). For simple single-host tests, use top-level status/message only.",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["hostname", "status"],
+                "additionalProperties": false,
+                "properties": {
+                    "hostname": {
+                        "description": "Name of the host",
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "PASS",
+                            "FAIL",
+                            "ERROR",
+                            "TIMEOUT",
+                            "SKIPPED",
+                            "ABORTED"
+                        ]
+                    },
+                    "message": {
+                        "type": "string",
+                        "description": "Host-specific outcome message"
+                    },
+                    "test_duration_seconds": {
+                        "description": "Duration of test execution on this host",
+                        "type": "number",
+                        "minimum": 0
+                    },
+                    "failure_category": {
+                        "description": "Category of failure for analytics",
+                        "type": "string",
+                        "examples": [
+                            "bandwidth_threshold",
+                            "timeout_error",
+                            "connection_error",
+                            "hardware_error"
+                        ]
+                    },
+                    "failed_at": {
+                        "description": "When/where this host failed (if applicable)",
+                        "type": "object",
+                        "properties": {
+                            "test": { "type": "string" },
+                            "iteration": { "type": "integer" },
+                            "timestamp": {
+                                "type": "string",
+                                "format": "date-time"
+                            }
+                        }
+                    }
+                }
+            },
+            "examples": [
+                [
+                    {
+                        "hostname": "dgx-01",
+                        "status": "PASS",
+                        "test_duration_seconds": 360.5
+                    },
+                    {
+                        "hostname": "dgx-02",
+                        "status": "FAIL",
+                        "message": "Bandwidth 145 GB/s below threshold",
+                        "failure_category": "bandwidth_threshold",
+                        "test_duration_seconds": 145.2,
+                        "failed_at": {
+                            "test": "nccl_bandwidth",
+                            "iteration": 1
+                        }
+                    },
+                    {
+                        "hostname": "dgx-03",
+                        "status": "PASS",
+                        "test_duration_seconds": 355.8
+                    }
+                ]
+            ]
+        },
+        "tests": {
+            "description": "Hierarchical test results",
+            "type": "array",
+            "items": {
+                "$ref": "#/definitions/test_result"
+            }
+        }
+    },
+    "definitions": {
+        "test_result": {
+            "type": "object",
+            "required": ["test_name", "status"],
+            "additionalProperties": false,
+            "properties": {
+                "test_name": { "type": "string" },
+                "test_id": { "type": "string" },
+                "test_type": {
+                    "type": "string",
+                    "examples": [
+                        "test",
+                        "suite",
+                        "subtest",
+                        "benchmark",
+                        "diagnostic"
+                    ]
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "PASS",
+                        "FAIL",
+                        "ERROR",
+                        "TIMEOUT",
+                        "SKIPPED",
+                        "ABORTED"
+                    ]
+                },
+                "start_time": { "type": "string", "format": "date-time" },
+                "end_time": { "type": "string", "format": "date-time" },
+                "duration_seconds": { "type": "number", "minimum": 0 },
+                "message": { "type": "string" },
+                "tags": {
+                    "description": "Categorization tags for filtering, grouping, and reporting",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9_]+$",
+                        "maxLength": 64
+                    },
+                    "uniqueItems": true,
+                    "examples": [
+                        ["vital_check", "gpu_health"],
+                        ["performance_baseline", "nccl"],
+                        ["firmware_validation"],
+                        ["workload_simulation", "nemotron"],
+                        ["critical", "optional", "informational"]
+                    ]
+                },
+                "error": {
+                    "$ref": "error.json"
+                },
+                "metrics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "metric.json"
+                    }
+                },
+                "raw_output": {
+                    "$ref": "raw_output.json"
+                },
+                "subtests": {
+                    "description": "Nested subtests for hierarchical test suites",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/test_result"
+                    }
+                },
+                "artifact_ids": {
+                    "description": "List of artifact IDs produced by this test",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "examples": [
+                        [
+                            "550e8400-e29b-41d4-a716-446655440000",
+                            "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
+                        ]
+                    ]
+                },
+                "per_host_results": {
+                    "description": "Results broken down by host (for multi-host tests)",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["hostname", "status"],
+                        "additionalProperties": false,
+                        "properties": {
+                            "hostname": {
+                                "description": "Name of the host",
+                                "type": "string"
+                            },
+                            "status": {
+                                "type": "string",
+                                "enum": [
+                                    "PASS",
+                                    "FAIL",
+                                    "ERROR",
+                                    "TIMEOUT",
+                                    "SKIPPED",
+                                    "ABORTED"
+                                ]
+                            },
+                            "metrics": {
+                                "type": "array",
+                                "items": { "$ref": "metric.json" }
+                            },
+                            "message": { "type": "string" },
+                            "duration_seconds": {
+                                "type": "number",
+                                "minimum": 0
+                            }
+                        }
+                    },
+                    "examples": [
+                        [
+                            {
+                                "hostname": "dgx-01",
+                                "status": "PASS",
+                                "duration_seconds": 45.2
+                            },
+                            {
+                                "hostname": "dgx-02",
+                                "status": "FAIL",
+                                "message": "Bandwidth below threshold"
+                            }
+                        ]
+                    ]
+                },
+                "artifacts": {
+                    "description": "Test-specific artifacts",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["id", "name", "type"],
+                        "properties": {
+                            "id": {
+                                "description": "Unique identifier for this artifact",
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            "name": { "type": "string" },
+                            "type": {
+                                "type": "string",
+                                "examples": [
+                                    "log",
+                                    "test_output",
+                                    "trace",
+                                    "data"
+                                ]
+                            },
+                            "location": {
+                                "type": "string",
+                                "format": "uri-reference"
+                            },
+                            "inline_content": { "type": "string" }
+                        }
+                    }
+                },
+                "runtime_metadata": {
+                    "description": "Test framework runtime information for reproducibility",
+                    "type": "object",
+                    "additionalProperties": true,
+                    "examples": [
+                        {
+                            "framework": "NVSSVT",
+                            "framework_version": "5.10.0",
+                            "platform": "GB200",
+                            "target_baseboard": "NVIDIA HGX",
+                            "total_execution_time": "1.49 minutes"
+                        },
+                        {
+                            "framework": "custom_test",
+                            "version": "1.2.3",
+                            "container": "nvcr.io/test:latest"
+                        }
+                    ]
+                },
+                "orchestration": {
+                    "$ref": "orchestration.json"
+                },
+                "extensions": {
+                    "description": "Extension point for test-specific custom data",
+                    "type": "object"
+                }
+            }
+        }
+    }
+}

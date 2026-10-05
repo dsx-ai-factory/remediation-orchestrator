@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "agent",
+    srcs = [
+        "agent.go",
+        "agent_dashboard_ui.go",
+        "agent_hydration.go",
+        "agent_metrics.go",
+        "agent_ui.go",
+        "agent_workflow.go",
+        "config.go",
+        "index_store.go",
+        "param_extraction.go",
+        "reflection.go",
+        "ui_registry.go",
+        "utils.go",
+        "validation.go",
+    ],
+    embedsrcs = [
+        "templates/agent_list.html",
+        "templates/agent_detail.html",
+        "templates/agents_dashboard.html",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/agent",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/core",
+        "//internal/htmlutil",
+        "//internal/md",
+        "//internal/pgxutil",
+        "//internal/router",
+        "//internal/scriptrt",
+        "//internal/scriptworkflow",
+        "//internal/starlarkutil",
+        "//internal/store",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/wfutil",
+        "//internal/worker",
+        "//internal/workflowexec",
+        "//internal/workflownames",
+        "//modules/llm",
+        "//modules/metrics",
+        "//modules/slurm/slurmutil",
+        "//third_party/starlark-go/starlark",
+        "//third_party/starlark-go/syntax",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "agent_test",
+    srcs = [
+        "agent_hydration_test.go",
+        "agent_test.go",
+        "agent_ui_test.go",
+        "config_test.go",
+        "index_store_test.go",
+        "param_extraction_test.go",
+        "reflection_test.go",
+        "test_helpers_test.go",
+        "utils_test.go",
+    ],
+    embed = [":agent"],
+    tags = ["cpu:2"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/dbtest",
+        "//internal/router",
+        "//internal/scriptrt",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//third_party/starlark-go/starlark",
+        "//third_party/starlark-go/syntax",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/agent_detail.html",
+        "templates/agent_list.html",
+        "templates/agents_dashboard.html",
+    ],
+)
+
+js_library(
+    name = "agent_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+)

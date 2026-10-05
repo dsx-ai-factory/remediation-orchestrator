@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "signalstore",
+    srcs = [
+        "init.go",
+        "moduleconfig.go",
+        "signalstore.go",
+        "ui.go",
+        "ui_registry.go",
+        "workflow_signal.go",
+    ],
+    embedsrcs = [
+        "templates/signals.html",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/signalstore",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/htmlutil",
+        "//internal/pgxutil",
+        "//internal/scriptrt",
+        "//internal/signalstore",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/worker",
+        "//modules",
+        "//modules/metrics",
+        "//modules/slurm/slurmutil",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+filegroup(
+    name = "templates",
+    srcs = ["templates/signals.html"],
+)
+
+js_library(
+    name = "signalstore_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+)
+
+go_test(
+    name = "signalstore_test",
+    srcs = [
+        "tenant_fetch_test.go",
+        "workflow_signal_test.go",
+    ],
+    embed = [":signalstore"],
+    deps = [
+        "//internal/scriptrt",
+        "//internal/signalstore",
+        "//internal/temporalutil",
+        "//internal/tenantfetchtest",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

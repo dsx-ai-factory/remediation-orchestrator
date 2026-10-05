@@ -1,0 +1,34 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+/*
+ * Row-link. When a table sets `rowHref`, every cell without its own per-column
+ * link wraps its content in an anchor to the row URL (the same per-cell anchor
+ * mechanism as a column `href`, applied to the whole row). Each anchor fills its
+ * cell so the pointer + click cover the whole column, not just the text width;
+ * color is inherited so cells don't all turn link-blue.
+ */
+.datatable-row-link {
+    display: block;
+    width: 100%;
+    color: inherit;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+/*
+ * Hover affordance via nve-grid's own interaction state (group headers opt out
+ * with --interaction-state-ratio: 0; linked data rows opt in).
+ */
+.datatable-linked-row:hover nve-grid-cell {
+    --interaction-state-ratio: 1;
+}

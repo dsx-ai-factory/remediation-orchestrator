@@ -1,0 +1,45 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+{{if not .ConfigError}}
+<nve-badge color="blue-cobalt">{{.TotalDomains}} Domain(s)</nve-badge>
+<nve-badge color="green-grass">{{.TotalNodes}} GPU Nodes</nve-badge>
+<nve-badge color="gray-slate">Label: {{.DomainLabel}}</nve-badge>
+<span
+    style="margin-left: auto"
+    nve-text="body sm muted"
+    >Last updated: {{renderTime .LastUpdated}}</span
+>
+{{end}} {{end}} {{define "content"}} {{if .ConfigError}}
+<nve-alert-group status="warning">
+    <nve-alert>
+        <span nve-text="label sm semibold">Configuration Required</span>
+        <div
+            slot="content"
+            nve-layout="column gap:sm"
+        >
+            <p nve-text="body sm">{{.ErrorMessage}}</p>
+            <div>
+                <p nve-text="body sm semibold">Example configuration:</p>
+                <nve-codeblock
+                    language="toml"
+                    style="--white-space: pre-wrap; margin-top: var(--nve-ref-space-xs)"
+                    >[modules.kubernetes] domain_label_key = "nvidia.com/gpu.clique"</nve-codeblock
+                >
+            </div>
+        </div>
+    </nve-alert>
+</nve-alert-group>
+{{else}}
+<script type="module">
+    maestro.useSharedTooltip({ id: 'rack-node-tooltip', contentMaxWidth: '400px' })
+</script>
+{{.Table}} {{end}} {{end}}

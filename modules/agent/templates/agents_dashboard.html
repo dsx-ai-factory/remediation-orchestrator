@@ -1,0 +1,338 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<nve-select
+    fit-content
+    style="margin-left: auto"
+>
+    <select
+        id="period-select"
+        name="period"
+        class="filter-input"
+        aria-label="Time period"
+        hx-get="/debug/agents/dashboard?page=1"
+        hx-target="#table-content-agent-dashboard-table"
+        hx-trigger="period-changed"
+        hx-include=".filter-input"
+    >
+        <option value="7d">Last 7 days</option>
+        <option
+            value="30d"
+            selected
+            >Last 30 days</option
+        >
+        <option value="90d">Last 90 days</option>
+        <option value="180d">Last 6 months</option>
+    </select>
+</nve-select>
+{{end}} {{define "content"}}
+
+<style>
+    #table-agent-dashboard-table .agent-dashboard-tool-path-column {
+        contain: inline-size;
+        max-width: 100%;
+        overflow: hidden;
+    }
+</style>
+
+<!-- Duration Stats Chart -->
+<div
+    id="duration-chart"
+    style="width: 100%"
+></div>
+
+<!-- Choice Distribution Charts Row -->
+<div
+    nve-layout="row gap:sm"
+    style="width: 100%"
+>
+    <!-- Choice Distribution Chart (Pie) -->
+    <div
+        id="choice-chart"
+        style="width: 450px; flex-shrink: 0"
+    ></div>
+    <!-- Choice Distribution Over Time Chart (Bar) -->
+    <div
+        id="choice-over-time-chart"
+        style="flex: 1"
+    ></div>
+</div>
+
+{{.TableHTML}}
+
+<script type="module">
+    import { LineChart, PieChart, BarChart } from '{{staticBundle `charts/index.ts`}}'
+    ;(function () {
+        // Map of choice label -> description, populated from choice stats API
+        const choiceDescriptions = {}
+
+        const periodConfig = {
+            '7d': { label: '(last 7 days)' },
+            '30d': { label: '(last 30 days)' },
+            '90d': { label: '(last 90 days)' },
+            '180d': { label: '(last 6 months)' },
+        }
+
+        // All chart periods use daily granularity
+        const chartTimeUnit = 'day'
+        const chartIntervalMs = 24 * 60 * 60 * 1000
+
+        // Read initial period from URL query param, falling back to 30d
+        function getInitialPeriod() {
+            const params = new URLSearchParams(window.location.search)
+            const p = params.get('period')
+            return periodConfig[p] ? p : '30d'
+        }
+
+        const periodSelect = document.getElementById('period-select')
+
+        // Set dropdown to match URL on load.
+        // Must update both .value AND the selected attribute so nve-select
+        // picks up the correct state when the web component upgrades.
+        const initialPeriod = getInitialPeriod()
+        periodSelect.value = initialPeriod
+        for (const option of periodSelect.options) {
+            option.toggleAttribute('selected', option.value === initialPeriod)
+        }
+
+        function getSelectedPeriod() {
+            return periodSelect.value
+        }
+
+        function getPeriodLabel() {
+            const cfg = periodConfig[getSelectedPeriod()]
+            return cfg ? cfg.label : '(last 30 days)'
+        }
+
+        function buildQueryString() {
+            return `?period=${getSelectedPeriod()}`
+        }
+
+        function persistPeriodToURL() {
+            const url = new URL(window.location)
+            const period = getSelectedPeriod()
+            if (period === '30d') {
+                url.searchParams.delete('period')
+            } else {
+                url.searchParams.set('period', period)
+            }
+            window.history.replaceState({}, '', url)
+        }
+
+        let durationChart = null
+        let choiceChart = null
+        let choiceOverTimeChart = null
+
+        function initDurationChart() {
+            durationChart = new LineChart({
+                container: document.getElementById('duration-chart'),
+                title: 'Agent Run Duration Over Time',
+                subtitle: getPeriodLabel(),
+                datasets: null,
+                xAxisType: 'time',
+                xAxisTimeUnit: chartTimeUnit,
+                yAxisLabel: 'Duration',
+                valueFormatter: (value) => `${value} min`,
+                showLegend: true,
+                valueIntervalMs: chartIntervalMs,
+                renderHeaderContentFromData: (datasets) => {
+                    const overall = datasets.overallStats
+                    if (!overall) return ''
+                    const fmt = (v) => v.toFixed(1)
+                    const period = getSelectedPeriod()
+                    return `
+                        <nve-badge color="green-grass">${period} Mean: ${fmt(overall.mean)} min</nve-badge>
+                        <nve-badge color="teal-cyan">${period} P50: ${fmt(overall.p50)} min</nve-badge>
+                        <nve-badge color="pink-rose">${period} P90: ${fmt(overall.p90)} min</nve-badge>
+                        <nve-badge color="yellow-amber">${period} P95: ${fmt(overall.p95)} min</nve-badge>
+                        <nve-badge>${overall.totalRuns.toLocaleString()} runs</nve-badge>
+                    `
+                },
+            })
+        }
+
+        function initChoiceChart() {
+            choiceChart = new PieChart({
+                container: document.getElementById('choice-chart'),
+                title: 'Choice Distribution',
+                subtitle: getPeriodLabel(),
+                data: null,
+                showLegend: true,
+                useBrandColors: true,
+                renderTooltip: (item, index, total) => {
+                    const percentage = total > 0 ? ((item.value / total) * 100).toFixed(1) : 0
+                    const description = item.metadata?.description
+                    return `<div nve-layout="column gap:xs">
+                        <span nve-text="body sm medium">${item.label}</span>
+                        ${description ? `<span nve-text="body sm muted">${description}</span>` : ''}
+                        <span nve-text="body sm">Count: <strong>${item.value.toLocaleString()}</strong> of ${total.toLocaleString()} (${percentage}%)</span>
+                    </div>`
+                },
+                renderLegendItemContent: (item) => {
+                    const content = document.createElement('span')
+                    content.setAttribute('nve-text', 'body sm medium')
+                    content.innerHTML = `<maestro-agent-choice choice="${item.label}"></maestro-agent-choice>`
+                    return content
+                },
+            })
+        }
+
+        function initChoiceOverTimeChart() {
+            choiceOverTimeChart = new BarChart({
+                container: document.getElementById('choice-over-time-chart'),
+                title: 'Choice Distribution Over Time',
+                subtitle: getPeriodLabel(),
+                datasets: null,
+                xAxisTimeUnit: chartTimeUnit,
+                yAxisLabel: 'Count',
+                showLegend: true,
+                stacked: true,
+                valueIntervalMs: chartIntervalMs,
+                renderLegendItemContent: (dataset) => {
+                    const content = document.createElement('span')
+                    content.setAttribute('nve-text', 'body sm medium')
+                    content.innerHTML = `<maestro-agent-choice choice="${dataset.label}"></maestro-agent-choice>`
+                    const desc = choiceDescriptions[dataset.label]
+                    if (desc) {
+                        content.setAttribute('interestfor', 'bar-legend-tooltip')
+                        content.setAttribute('data-tooltip-content', desc)
+                    }
+                    return content
+                },
+            })
+        }
+
+        async function updateDurationData() {
+            await durationChart.update(async () => {
+                const response = await window.maestro.fetch(`/debug/agents/dashboard/duration_stats${buildQueryString()}`)
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`)
+                }
+                const data = await response.json()
+
+                const meanData = data.timestamps.map((timestamp, i) => ({
+                    x: new Date(timestamp),
+                    y: data.mean_minutes[i],
+                }))
+                const p50Data = data.timestamps.map((timestamp, i) => ({
+                    x: new Date(timestamp),
+                    y: data.p50_minutes[i],
+                }))
+                const p90Data = data.timestamps.map((timestamp, i) => ({
+                    x: new Date(timestamp),
+                    y: data.p90_minutes[i],
+                }))
+                const p95Data = data.timestamps.map((timestamp, i) => ({
+                    x: new Date(timestamp),
+                    y: data.p95_minutes[i],
+                }))
+
+                const datasets = [
+                    { label: 'Mean', data: meanData },
+                    { label: 'P50', data: p50Data },
+                    { label: 'P90', data: p90Data },
+                    { label: 'P95', data: p95Data },
+                ]
+
+                datasets.overallStats = {
+                    mean: data.overall_mean_minutes,
+                    p50: data.overall_p50_minutes,
+                    p90: data.overall_p90_minutes,
+                    p95: data.overall_p95_minutes,
+                    totalRuns: data.total_runs,
+                }
+
+                return datasets
+            })
+        }
+
+        async function updateChoiceData() {
+            await choiceChart.update(async () => {
+                const response = await window.maestro.fetch(`/debug/agents/dashboard/choice_stats${buildQueryString()}`)
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`)
+                }
+                const data = await response.json()
+
+                // Populate descriptions map for use by other charts (e.g. bar chart legend)
+                data.labels.forEach((label, i) => {
+                    if (data.descriptions[i]) {
+                        choiceDescriptions[label] = data.descriptions[i]
+                    }
+                })
+
+                return data.labels.map((label, i) => ({
+                    label: label,
+                    value: data.values[i],
+                    metadata: { description: data.descriptions[i] },
+                }))
+            })
+        }
+
+        async function updateChoiceOverTimeData() {
+            await choiceOverTimeChart.update(async () => {
+                const response = await window.maestro.fetch(`/debug/agents/dashboard/choice_over_time_stats${buildQueryString()}`)
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`)
+                }
+                const data = await response.json()
+                return data.datasets.map((ds) => ({
+                    label: ds.label,
+                    data: ds.data.map((point) => ({
+                        x: new Date(point.x),
+                        y: point.y,
+                    })),
+                }))
+            })
+        }
+
+        async function refreshAllData() {
+            persistPeriodToURL()
+
+            const label = getPeriodLabel()
+            durationChart.setSubtitle(label)
+            choiceChart.setSubtitle(label)
+            choiceOverTimeChart.setSubtitle(label)
+
+            // Trigger HTMX table refresh
+            htmx.trigger(periodSelect, 'period-changed')
+
+            await Promise.all([updateDurationData(), updateChoiceData(), updateChoiceOverTimeData()])
+
+            // Chart updates re-render legends with new interestfor elements; rescan so nve-tooltip picks them up
+            window.maestro.refreshSharedTooltips()
+        }
+
+        persistPeriodToURL()
+
+        // Initialize all charts
+        initDurationChart()
+        initChoiceChart()
+        initChoiceOverTimeChart()
+
+        // Fetch initial data
+        updateDurationData()
+        updateChoiceData()
+        updateChoiceOverTimeData()
+
+        // Wire up period dropdown
+        periodSelect.addEventListener('change', refreshAllData)
+
+        // Listen for timezone changes
+        window.addEventListener('timezone-changed', refreshAllData)
+    })()
+
+    // Initialize shared tooltip for tool tags
+    window.maestro.useSharedTooltip({ id: 'maestro-tag-with-tooltip-shared-tooltip', contentMaxWidth: '450px' })
+    // Initialize shared tooltip for bar chart legend choice descriptions
+    window.maestro.useSharedTooltip({ id: 'bar-legend-tooltip', contentMaxWidth: '400px' })
+</script>
+{{end}}

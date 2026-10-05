@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "slack",
+    srcs = ["slack.go"],
+    importpath = "github.com/NVIDIA/Maestro/modules/slack",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/scriptrt",
+        "//internal/temporalutil",
+        "//internal/worker",
+        "//third_party/starlark-go/starlark",
+        "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+# Configuration test for Slack module
+go_test(
+    name = "config_test",
+    srcs = ["config_test.go"],
+    embed = [":slack"],
+)
+
+# Core functionality test for Slack module
+go_test(
+    name = "functionality_test",
+    srcs = ["functionality_test.go"],
+    embed = [":slack"],
+    deps = [
+        "//internal/temporalutil",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "slack_test",
+    srcs = [
+        "config_test.go",
+        "functionality_test.go",
+    ],
+    embed = [":slack"],
+    deps = [
+        "//internal/scriptrt",
+        "//internal/temporalutil",
+        "//third_party/starlark-go/starlark",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

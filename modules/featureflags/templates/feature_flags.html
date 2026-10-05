@@ -1,0 +1,597 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+{{if hasPermission "featureflag:admin"}}
+<nve-button id="create-flag-button"><nve-icon name="add"></nve-icon> Create</nve-button>
+{{end}}
+<span
+    style="margin-left: auto"
+    nve-text="body sm muted"
+    >Last updated: {{renderTime .LastUpdated}}</span
+>
+{{end}}{{define "content"}}
+<script type="module">
+    window.maestro.useSharedTooltip({ id: 'system-flag-tooltip' })
+</script>
+
+<!-- Tabs -->
+<nve-tabs
+    behavior-select
+    id="feature-flags-tabs"
+    class="feature-flags-tabs-spacing"
+>
+    <nve-tabs-item
+        id="tab-feature-flags"
+        selected
+        >Feature flags</nve-tabs-item
+    >
+    <nve-tabs-item id="tab-lookup">Lookup workflow featureflags</nve-tabs-item>
+</nve-tabs>
+
+<!-- Feature flags table: same container as before, size unchanged -->
+<div
+    class="mb-density-lg"
+    id="feature-flags-container"
+>
+    {{.Table}}
+</div>
+
+<!-- Lookup panel: same width as feature flags container -->
+<div
+    id="tab-panel-lookup"
+    hidden
+    class="feature-flags-lookup-panel"
+    nve-layout="column gap:lg"
+    style="width: 100%"
+>
+    <nve-card style="width: 100%">
+        <nve-card-header>
+            <h3 nve-text="heading sm">Lookup feature flags by workflow ID</h3>
+            <div nve-layout="column gap:xs">
+                <span nve-text="body sm muted">Each running workflow keeps its own in-memory copy of feature flags, loaded at startup.</span>
+                <span nve-text="body sm muted"
+                    >This tool shows that copy for a given workflow—including any flags the workflow set itself. Values can differ from the Feature flags tab if
+                    a flag was changed recently and the workflow has not received the update yet.</span
+                >
+            </div>
+        </nve-card-header>
+        <nve-card-content>
+            <div
+                nve-layout="column gap:xs"
+                style="width: 100%"
+            >
+                <div
+                    nve-layout="row gap:md align:vertical-center"
+                    style="width: 100%"
+                >
+                    <nve-input style="flex: 1; min-width: 280px">
+                        <label nve-text="label">Workflow ID</label>
+                        <input
+                            type="text"
+                            id="workflow-id-input"
+                            placeholder="e.g. my-workflow or namespace/workflow-id"
+                            autocomplete="off"
+                        />
+                    </nve-input>
+                    <nve-button
+                        id="lookup-button"
+                        type="button"
+                    >
+                        <nve-icon name="search"></nve-icon>
+                        Lookup
+                    </nve-button>
+                </div>
+            </div>
+        </nve-card-content>
+    </nve-card>
+
+    <nve-alert-group
+        id="ambient-lookup-error"
+        hidden
+        status="danger"
+    >
+        <nve-alert id="ambient-lookup-error-message"></nve-alert>
+    </nve-alert-group>
+    <nve-alert-group
+        id="ambient-lookup-warning"
+        hidden
+        status="warning"
+    >
+        <nve-alert id="ambient-lookup-warning-message"></nve-alert>
+    </nve-alert-group>
+
+    <div
+        id="ambient-lookup-result"
+        hidden
+        nve-layout="column gap:md"
+        style="width: 100%"
+    >
+        <nve-card style="width: 100%">
+            <nve-card-header>
+                <h3 nve-text="heading sm">Result</h3>
+            </nve-card-header>
+            <nve-card-content>
+                <dl
+                    nve-layout="column gap:xs"
+                    style="width: 100%"
+                >
+                    <div nve-layout="row gap:sm">
+                        <dt
+                            nve-text="label muted"
+                            style="min-width: 140px"
+                            >Workflow ID</dt
+                        >
+                        <dd
+                            nve-text="body"
+                            id="result-workflow-id"
+                        ></dd>
+                    </div>
+                    <div nve-layout="row gap:sm">
+                        <dt
+                            nve-text="label muted"
+                            style="min-width: 140px"
+                            >Run ID</dt
+                        >
+                        <dd
+                            nve-text="body"
+                            id="result-run-id"
+                        ></dd>
+                    </div>
+                    <div nve-layout="row gap:sm">
+                        <dt
+                            nve-text="label muted"
+                            style="min-width: 140px"
+                            >Has feature flags</dt
+                        >
+                        <dd
+                            nve-text="body"
+                            id="result-has-ambient-flags"
+                        ></dd>
+                    </div>
+                    <div nve-layout="row gap:sm">
+                        <dt
+                            nve-text="label muted"
+                            style="min-width: 140px"
+                            >Queried at</dt
+                        >
+                        <dd
+                            nve-text="body"
+                            id="result-queried-at"
+                        ></dd>
+                    </div>
+                    <div nve-layout="row gap:sm">
+                        <dt
+                            nve-text="label muted"
+                            style="min-width: 140px"
+                            >Total flags returned</dt
+                        >
+                        <dd
+                            nve-text="body"
+                            id="result-total-flags"
+                        ></dd>
+                    </div>
+                </dl>
+            </nve-card-content>
+        </nve-card>
+
+        <nve-card
+            id="ambient-flags-table-card"
+            style="width: 100%"
+        >
+            <nve-card-header>
+                <h3 nve-text="heading sm">Feature flags</h3>
+            </nve-card-header>
+            <nve-card-content style="padding: 0">
+                <div
+                    id="ambient-flags-empty"
+                    hidden
+                    nve-layout="column gap:sm pad:md align:center"
+                >
+                    <span nve-text="body muted">No feature flags for this workflow.</span>
+                </div>
+                <!-- Custom nve-grid (not htmlutil.Table): data is loaded client-side from the ambient-state API and rendered in JS; htmlutil.Table is for server-rendered, HTMX-driven tables. -->
+                <nve-grid
+                    id="ambient-flags-grid"
+                    stripe
+                    container="flat"
+                    hidden
+                    style="min-height: 80px"
+                >
+                    <nve-grid-header>
+                        <nve-grid-column><span nve-text="truncate">Flag Name</span></nve-grid-column>
+                        <nve-grid-column><span nve-text="truncate">Value</span></nve-grid-column>
+                    </nve-grid-header>
+                </nve-grid>
+            </nve-card-content>
+        </nve-card>
+    </div>
+
+    <nve-alert-group
+        id="ambient-lookup-notice"
+        status="warning"
+        hidden
+    >
+        <nve-alert>
+            <strong>Heads up:</strong> Values shown are the workflow's in-memory (ambient) view. They can lag behind in-store flags until the workflow receives
+            an update signal.
+        </nve-alert>
+    </nve-alert-group>
+</div>
+
+<script>
+    ;(function () {
+        const tabFlags = document.getElementById('tab-feature-flags')
+        const tabLookup = document.getElementById('tab-lookup')
+        const panelTable = document.getElementById('feature-flags-container')
+        const panelLookup = document.getElementById('tab-panel-lookup')
+
+        function showFeatureFlags() {
+            if (panelTable) panelTable.hidden = false
+            if (panelLookup) panelLookup.hidden = true
+        }
+        function showLookup() {
+            if (panelTable) panelTable.hidden = true
+            if (panelLookup) panelLookup.hidden = false
+        }
+
+        if (tabFlags) tabFlags.addEventListener('click', showFeatureFlags)
+        if (tabLookup) tabLookup.addEventListener('click', showLookup)
+    })()
+</script>
+
+<style>
+    .ambient-value-enabled {
+        color: var(--nve-ref-color-green-jade-800, #0d7d40);
+        font-weight: 500;
+    }
+    .ambient-value-disabled {
+        color: var(--nve-ref-color-neutral-800, #374151);
+    }
+    /* Smaller, consistent gap between tabs and content (same for table and lookup) */
+    .feature-flags-tabs-spacing {
+        border-bottom: 1px solid var(--nve-ref-border-color);
+        margin-bottom: var(--nve-ref-space-sm, 12px);
+    }
+    /* Lookup panel: same width as feature flags container (full content width) */
+    .feature-flags-lookup-panel {
+        padding: 0;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+    }
+</style>
+<script>
+    ;(function () {
+        const workflowIdInput = document.getElementById('workflow-id-input')
+        const lookupButton = document.getElementById('lookup-button')
+        const errorGroup = document.getElementById('ambient-lookup-error')
+        const errorMessage = document.getElementById('ambient-lookup-error-message')
+        const warningGroup = document.getElementById('ambient-lookup-warning')
+        const warningMessage = document.getElementById('ambient-lookup-warning-message')
+        const resultSection = document.getElementById('ambient-lookup-result')
+        const noticeGroup = document.getElementById('ambient-lookup-notice')
+        const resultWorkflowId = document.getElementById('result-workflow-id')
+        const resultRunId = document.getElementById('result-run-id')
+        const resultHasAmbientFlags = document.getElementById('result-has-ambient-flags')
+        const resultQueriedAt = document.getElementById('result-queried-at')
+        const resultTotalFlags = document.getElementById('result-total-flags')
+        const flagsEmpty = document.getElementById('ambient-flags-empty')
+        const flagsGrid = document.getElementById('ambient-flags-grid')
+
+        function showError(message) {
+            warningGroup.hidden = true
+            errorMessage.textContent = message
+            errorGroup.hidden = false
+            resultSection.hidden = true
+            if (noticeGroup) noticeGroup.hidden = true
+        }
+        function showWarning(message) {
+            errorGroup.hidden = true
+            warningMessage.textContent = message
+            warningGroup.hidden = false
+            resultSection.hidden = true
+            if (noticeGroup) noticeGroup.hidden = true
+        }
+        function hideError() {
+            errorGroup.hidden = true
+            warningGroup.hidden = true
+        }
+        function setLoading(loading) {
+            lookupButton.disabled = loading
+            if (loading) lookupButton.setAttribute('loading', '')
+            else lookupButton.removeAttribute('loading')
+        }
+        function formatQueriedAt(isoString) {
+            if (!isoString) return '—'
+            try {
+                const date = new Date(isoString)
+                return date.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium' })
+            } catch {
+                return isoString
+            }
+        }
+        function renderFlagsTable(flags) {
+            while (flagsGrid.children.length > 1) flagsGrid.removeChild(flagsGrid.lastChild)
+            if (!flags || flags.length === 0) {
+                flagsEmpty.hidden = false
+                flagsGrid.hidden = true
+                return
+            }
+            flagsEmpty.hidden = true
+            flagsGrid.hidden = false
+            flags.forEach(function (flag) {
+                const row = document.createElement('nve-grid-row')
+                const valueClass = flag.enabled ? 'ambient-value-enabled' : 'ambient-value-disabled'
+                const valueText = flag.enabled ? 'Enabled' : 'Disabled'
+                row.innerHTML =
+                    '<nve-grid-cell nve-text="truncate">' +
+                    escapeHtml(flag.flag_name) +
+                    '</nve-grid-cell>' +
+                    '<nve-grid-cell nve-text="body"><span class="' +
+                    valueClass +
+                    '">' +
+                    valueText +
+                    '</span></nve-grid-cell>'
+                flagsGrid.appendChild(row)
+            })
+        }
+        function escapeHtml(text) {
+            const div = document.createElement('div')
+            div.textContent = text
+            return div.innerHTML
+        }
+
+        lookupButton.addEventListener('click', async function () {
+            const workflowId = workflowIdInput.value.trim()
+            if (!workflowId) {
+                showError('Workflow ID is required.')
+                return
+            }
+            hideError()
+            setLoading(true)
+            const url = '/api/v1/feature-flags/ambient-state/' + encodeURIComponent(workflowId)
+            try {
+                const response = await maestro.fetch(url)
+                const text = await response.text()
+                if (!response.ok) {
+                    const isNoAmbientHandlers = response.status === 400 && text.indexOf('does not expose ambient flag query handlers') !== -1
+                    if (isNoAmbientHandlers) showWarning(text || 'Workflow does not expose feature flag query handlers.')
+                    else showError('Request failed (' + response.status + '): ' + (text || response.statusText))
+                    return
+                }
+                let data
+                try {
+                    data = JSON.parse(text)
+                } catch {
+                    showError('Invalid JSON in response.')
+                    return
+                }
+                resultWorkflowId.textContent = data.workflow_id || '—'
+                resultRunId.textContent = data.run_id || '—'
+                resultHasAmbientFlags.textContent = data.flags && data.flags.length > 0 ? 'Yes' : 'No'
+                resultQueriedAt.textContent = formatQueriedAt(data.queried_at)
+                resultTotalFlags.textContent = data.flags ? String(data.flags.length) : '0'
+                renderFlagsTable(data.flags || [])
+                resultSection.hidden = false
+                if (noticeGroup) noticeGroup.hidden = false
+            } catch (err) {
+                showError('Network or other error: ' + (err.message || String(err)))
+            } finally {
+                setLoading(false)
+            }
+        })
+    })()
+</script>
+
+{{if hasPermission "featureflag:admin"}}
+<script>
+    // Handle create flag button click
+    document.getElementById('create-flag-button').addEventListener('click', async function () {
+        const result = await maestro.displayModal({
+            title: 'Create Feature Flag',
+            formContent: `
+                <nve-input style="width: 100%">
+                    <label>Flag Name</label>
+                    <input
+                        type="text"
+                        name="flag_name"
+                        placeholder="e.g., enable_new_feature"
+                        required
+                        pattern="[a-zA-Z_][a-zA-Z0-9_]*"
+                        title="Flag name must start with a letter or underscore and contain only letters, numbers, and underscores"
+                    />
+                </nve-input>
+                <div nve-layout="row gap:sm align:center">
+                    <nve-switch>
+                        <input type="checkbox" name="enabled" />
+                    </nve-switch>
+                    <label>Enable flag immediately</label>
+                </div>
+            `,
+            buttons: [{ label: 'Create Flag', value: 'create', color: 'brand' }],
+            cancelLabel: 'Cancel',
+        })
+
+        if (!result.confirmed) return
+
+        const flagName = result.form.flag_name?.trim()
+        const enabled = result.form.enabled === 'on'
+
+        console.log('FormData raw:', result.form)
+        console.log('Creating flag:', { flag_name: flagName, enabled: enabled })
+
+        try {
+            const response = await maestro.fetch('/api/v1/feature-flags', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    flag_name: flagName,
+                    enabled: enabled,
+                }),
+            })
+
+            if (!response.ok) {
+                const errorText = await response.text()
+                throw new Error(errorText || 'Failed to create feature flag')
+            }
+
+            maestro.displayNotification({ title: `Feature flag "${flagName}" created`, type: 'success' })
+
+            // Refresh the table to show the new flag
+            if (window.maestroTables && window.maestroTables['feature-flags-table']) {
+                await window.maestroTables['feature-flags-table'].refresh()
+            } else {
+                // Fallback to full page reload if table not available
+                window.location.reload()
+            }
+        } catch (error) {
+            maestro.displayNotification({ title: 'Error creating flag', description: error.message, type: 'error' })
+        }
+    })
+
+    // Handle feature flag switch changes
+    async function handleSwitchChange(toggle) {
+        const flagName = toggle.dataset.flagName
+        const endpoint = toggle.dataset.endpoint
+        if (!flagName || !endpoint) {
+            console.error('Missing flag name or endpoint')
+            return
+        }
+
+        const input = toggle.querySelector('input[type="checkbox"]')
+        const newChecked = input ? input.checked : toggle.checked
+        const oldChecked = !newChecked
+
+        toggle.setAttribute('disabled', '')
+
+        try {
+            const response = await maestro.fetch(endpoint, {
+                method: 'PUT',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ enabled: newChecked }),
+            })
+
+            if (!response.ok) {
+                const errorText = await response.text()
+                throw new Error(errorText || 'Failed to update')
+            }
+
+            const responseData = await response.json()
+
+            maestro.displayNotification({ title: `Feature flag "${flagName}" ${newChecked ? 'enabled' : 'disabled'}`, type: 'success' })
+
+            const row = toggle.closest('nve-grid-row')
+            if (row && responseData) {
+                if (responseData.updated_by) {
+                    const updatedByEl = row.querySelector('[data-field="updated_by"]')
+                    if (updatedByEl) updatedByEl.textContent = responseData.updated_by
+                }
+                if (responseData.updated_at) {
+                    const updatedAtEl = row.querySelector('time-renderer[data-field="updated_at"]')
+                    if (updatedAtEl) updatedAtEl.setAttribute('timestamp', responseData.updated_at)
+                }
+            }
+        } catch (error) {
+            if (input) {
+                input.checked = oldChecked
+            } else {
+                toggle.checked = oldChecked
+            }
+            maestro.displayNotification({ title: `Error updating "${flagName}"`, description: error.message, type: 'error' })
+        } finally {
+            toggle.removeAttribute('disabled')
+        }
+    }
+
+    // Use event delegation on the container so listeners work after HTMX re-renders
+    document.getElementById('feature-flags-container').addEventListener('change', function (event) {
+        const toggle = event.target.closest('nve-switch[data-feature-flag]')
+        if (toggle) {
+            handleSwitchChange(toggle)
+        }
+    })
+
+    // Handle feature flag deletion
+    async function handleDeleteFlag(event) {
+        const button = event.currentTarget
+        if (!button) {
+            console.error('No button found')
+            return
+        }
+
+        const flagName = button.dataset.flagName
+        const endpoint = button.dataset.endpoint
+
+        if (!flagName || !endpoint) {
+            console.error('Missing flag name or endpoint')
+            return
+        }
+
+        // The button lives in the shared dropdown (document.body), not inside
+        // the grid row, so find the row by flag name in the table container.
+        const container = document.getElementById('feature-flags-container')
+        const toggle = container?.querySelector(`nve-switch[data-flag-name="${flagName}"]`)
+        const row = toggle?.closest('nve-grid-row')
+        const input = toggle?.querySelector('input[type="checkbox"]')
+        const isEnabled = input ? input.checked : (toggle?.checked ?? false)
+
+        // Check if flag is enabled and show alert
+        if (isEnabled) {
+            alert(`Cannot delete "${flagName}": Please disable the feature flag before deleting it.`)
+            return
+        }
+
+        // Confirm deletion
+        const result = await maestro.displayModal({
+            title: 'Delete Feature Flag',
+            content: `<p nve-text="body">Are you sure you want to delete <strong>"${flagName}"</strong>?</p>`,
+            buttons: [{ label: 'Delete', value: 'delete', color: 'danger' }],
+            cancelLabel: 'Cancel',
+        })
+        if (!result.confirmed) return
+
+        button.setAttribute('disabled', '')
+
+        try {
+            const response = await maestro.fetch(endpoint, {
+                method: 'DELETE',
+            })
+
+            if (!response.ok) {
+                const errorText = await response.text()
+                throw new Error(errorText || 'Failed to delete')
+            }
+
+            if (row) {
+                row.remove()
+            }
+            maestro.displayNotification({ title: `Feature flag "${flagName}" deleted`, type: 'success' })
+        } catch (error) {
+            maestro.displayNotification({ title: `Error deleting "${flagName}"`, description: error.message, type: 'error' })
+            button.removeAttribute('disabled')
+        }
+    }
+
+    // Use event delegation on document for delete buttons — the shared dropdown
+    // is appended to document.body (outside feature-flags-container), so we must
+    // listen there to catch clicks on context-menu items.
+    document.addEventListener('click', function (event) {
+        const button = event.target.closest('[data-delete-flag]')
+        if (button) {
+            handleDeleteFlag({ currentTarget: button })
+        }
+    })
+</script>
+{{end}}{{end}}

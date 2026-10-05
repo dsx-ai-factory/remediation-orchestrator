@@ -1,0 +1,15 @@
+{
+    "extends": "../../tsconfig.base.json",
+    "compilerOptions": {
+        "lib": ["ES2023", "DOM", "DOM.Iterable"],
+        "jsx": "react-jsx",
+        "module": "nodenext",
+        "allowJs": true,
+        "esModuleInterop": true,
+        "declaration": true,
+        "emitDeclarationOnly": true,
+        "sourceMap": true
+    },
+    "include": ["**/*.ts", "**/*.tsx", "**/*.d.ts"],
+    "exclude": ["node_modules", "dist", "out"]
+}

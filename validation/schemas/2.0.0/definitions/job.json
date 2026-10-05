@@ -1,0 +1,48 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.0.0/definitions/job.json",
+    "title": "Job",
+    "description": "Slurm job with required ID and optional metadata for correlation and reporting",
+    "type": "object",
+    "required": ["id"],
+    "additionalProperties": false,
+    "properties": {
+        "id": {
+            "description": "Slurm job ID",
+            "type": "integer",
+            "examples": [9316082944, 12345678, 42]
+        },
+        "status": {
+            "description": "Job completion status from Slurm",
+            "type": "string",
+            "enum": [
+                "PENDING",
+                "RUNNING",
+                "COMPLETED",
+                "FAILED",
+                "CANCELLED",
+                "TIMEOUT"
+            ]
+        },
+        "start_time": {
+            "description": "Job start time",
+            "type": "string",
+            "format": "date-time"
+        },
+        "end_time": {
+            "description": "Job end time",
+            "type": "string",
+            "format": "date-time"
+        },
+        "nodes": {
+            "description": "Nodes allocated to this job",
+            "type": "array",
+            "items": { "type": "string" },
+            "examples": [["node-001", "node-002"], ["dgx-a100-001"]]
+        },
+        "exit_code": {
+            "description": "Job exit code",
+            "type": "integer"
+        }
+    }
+}

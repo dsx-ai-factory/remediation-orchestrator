@@ -1,0 +1,441 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+module(
+    name = "nv_maestro",
+    version = "0.0.0",
+)
+
+bazel_dep(name = "aspect_bazel_lib", version = "2.22.5")
+bazel_dep(name = "aspect_rules_jest", version = "0.24.3")
+bazel_dep(name = "aspect_rules_js", version = "2.9.2")
+bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "container_structure_test", version = "1.21.1")
+bazel_dep(name = "gazelle", version = "0.45.0")
+bazel_dep(name = "rules_distroless", version = "0.5.3")
+
+# NOTE (ted): When updating rules_go, please verify that the go.goroot value in .vscode/settings.json still matches the go-sdk path in bazel-out
+# You may also need to regenerate the patch file in third_party/rules_go/add_xunit_viewer_to_go_test_generate.sh
+bazel_dep(name = "rules_go", version = "0.59.0")
+
+# Patch rules_go to add xunit-viewer integration for test output formatting
+single_version_override(
+    module_name = "rules_go",
+    patch_strip = 1,
+    patches = [
+        "//third_party/rules_go:add_xunit_viewer_to_go_test.patch",
+        "//third_party/rules_go:strip_illegal_xml_chars.patch",
+        "//third_party/rules_go:go_1_27_cgo.patch",
+    ],
+)
+
+bazel_dep(name = "hermetic_cc_toolchain", version = "4.3.0")
+
+# Zig-based C cross-compiler for CGO Linux builds (used by patched Dex)
+zig_toolchains = use_extension("@hermetic_cc_toolchain//toolchain:ext.bzl", "toolchains", dev_dependency = True)
+use_repo(zig_toolchains, "zig_sdk")
+
+register_toolchains(
+    "@zig_sdk//toolchain:linux_amd64_gnu.2.28",
+    "@zig_sdk//toolchain:linux_arm64_gnu.2.28",
+    dev_dependency = True,
+)
+
+bazel_dep(name = "rules_java", version = "9.3.0")
+bazel_dep(name = "rules_jvm_external", version = "6.8")
+bazel_dep(name = "rules_oci", version = "2.2.6")
+bazel_dep(name = "rules_pkg", version = "1.1.0")
+bazel_dep(name = "platforms", version = "1.0.0")
+bazel_dep(name = "protobuf", version = "29.0")
+bazel_dep(name = "rules_nodejs", version = "6.4.0")
+bazel_dep(name = "aspect_rules_ts", version = "3.6.3")
+bazel_dep(name = "rules_shell", version = "0.6.1")
+bazel_dep(name = "ape", version = "1.1.0")
+
+embedded_postgres_non_module_deps = use_extension("//third_party/embedded_postgres:extensions.bzl", "non_module_deps")
+use_repo(
+    embedded_postgres_non_module_deps,
+    "embedded_postgres_darwin_amd64",
+    "embedded_postgres_darwin_arm64",
+    "embedded_postgres_linux_amd64",
+    "embedded_postgres_linux_arm64",
+)
+
+bazel_lib_toolchains = use_extension("@aspect_bazel_lib//lib:extensions.bzl", "toolchains")
+bazel_lib_toolchains.jq()
+use_repo(bazel_lib_toolchains, "jq_toolchains", "yq_darwin_arm64", "yq_linux_amd64", "yq_toolchains")
+
+go_sdk = use_extension("@rules_go//go:extensions.bzl", "go_sdk")
+go_sdk.from_file(
+    go_mod = "//:go.mod",
+)
+
+go_deps = use_extension("@gazelle//:extensions.bzl", "go_deps")
+go_deps.from_file(go_mod = "//:go.mod")
+use_repo(
+    go_deps,
+    "com_github_alecthomas_chroma_v2",
+    "com_github_alecthomas_kong",
+    "com_github_araddon_dateparse",
+    "com_github_aws_aws_sdk_go",
+    "com_github_aws_aws_sdk_go_v2",
+    "com_github_aws_aws_sdk_go_v2_config",
+    "com_github_aws_aws_sdk_go_v2_credentials",
+    "com_github_aws_aws_sdk_go_v2_service_autoscaling",
+    "com_github_aws_aws_sdk_go_v2_service_ec2",
+    "com_github_aws_aws_sdk_go_v2_service_health",
+    "com_github_aws_aws_sdk_go_v2_service_s3",
+    "com_github_aws_aws_sdk_go_v2_service_sts",
+    "com_github_aws_aws_sdk_go_v2_service_support",
+    "com_github_aws_smithy_go",
+    "com_github_aws_smithy_go_metrics_smithyotelmetrics",
+    "com_github_azure_azure_sdk_for_go_sdk_azcore",
+    "com_github_azure_azure_sdk_for_go_sdk_azidentity",
+    "com_github_bazelbuild_buildtools",
+    "com_github_bmatcuk_doublestar_v4",
+    "com_github_buildkite_shellwords",
+    "com_github_burntsushi_toml",
+    "com_github_cenkalti_backoff_v4",
+    "com_github_chzyer_readline",
+    "com_github_containerd_errdefs",
+    "com_github_coreos_go_oidc_v3",
+    "com_github_ctreminiom_go_atlassian_v2",
+    "com_github_danielgtaylor_huma_v2",
+    "com_github_databricks_zerobus_sdk_go",
+    "com_github_dexidp_dex",
+    "com_github_dexidp_dex_api_v2",
+    "com_github_eclipse_paho_mqtt_golang",
+    "com_github_exaring_otelpgx",
+    "com_github_fergusstrange_embedded_postgres",
+    "com_github_firebird_dc_firebird_proto_contracts",
+    "com_github_go_chi_chi_v5",
+    "com_github_go_chi_httplog_v3",
+    "com_github_golang_jwt_jwt_v4",
+    "com_github_golang_protobuf",
+    "com_github_google_go_cmp",
+    "com_github_google_uuid",
+    "com_github_gowebpki_jcs",
+    "com_github_gravitational_teleport_api",
+    "com_github_grpc_ecosystem_go_grpc_prometheus",
+    "com_github_invopop_jsonschema",
+    "com_github_jackc_pglogrepl",
+    "com_github_jackc_pgx_v5",
+    "com_github_jackc_tern_v2",
+    "com_github_johannesboyne_gofakes3",
+    "com_github_jonboulle_clockwork",
+    "com_github_kimmachinegun_automemlimit",
+    "com_github_kinbiko_jsonassert",
+    "com_github_klauspost_compress",
+    "com_github_lmittmann_tint",
+    "com_github_masterminds_sprig_v3",
+    "com_github_moby_moby_api",
+    "com_github_moby_moby_client",
+    "com_github_mochi_mqtt_server_v2",
+    "com_github_modelcontextprotocol_go_sdk",
+    "com_github_nebius_gosdk",
+    "com_github_neilotoole_slogt",
+    "com_github_nvidia_infra_controller_rest_api",
+    "com_github_nvidia_nvsentinel_data_models",
+    "com_github_oklog_run",
+    "com_github_oracle_oci_go_sdk_v65",
+    "com_github_peterbourgon_ff_v3",
+    "com_github_pkg_sftp",
+    "com_github_prometheus_client_golang",
+    "com_github_quasilyte_go_ruleguard",
+    "com_github_quasilyte_go_ruleguard_dsl",
+    "com_github_robfig_cron_v3",
+    "com_github_sebdah_goldie_v2",
+    "com_github_sourcegraph_conc",
+    "com_github_spf13_afero",
+    "com_github_spf13_cobra",
+    "com_github_stmcginnis_gofish",
+    "com_github_stretchr_testify",
+    "com_github_swaggo_http_swagger_v2",
+    "com_github_swaggo_swag",
+    "com_github_tdewolff_minify_v2",
+    "com_github_testcontainers_testcontainers_go",
+    "com_github_tidwall_gjson",
+    "com_github_urfave_cli_v2",
+    "com_github_vgarvardt_pgx_google_uuid_v5",
+    "com_github_xeipuuv_gojsonschema",
+    "com_github_xi2_xz",
+    "com_github_yuin_goldmark",
+    "com_google_cloud_go_compute",
+    "com_google_cloud_go_iam",
+    "com_google_cloud_go_logging",
+    "com_google_cloud_go_storage",
+    "com_jaytaylor_html2text",
+    "dev_abhg_go_goldmark_toc",
+    "in_gopkg_yaml_v3",
+    "io_k8s_api",
+    "io_k8s_apiextensions_apiserver",
+    "io_k8s_apimachinery",
+    "io_k8s_cli_runtime",
+    "io_k8s_client_go",
+    "io_k8s_sigs_yaml",
+    "io_opentelemetry_go_contrib_instrumentation_google_golang_org_grpc_otelgrpc",
+    "io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp",
+    "io_opentelemetry_go_contrib_instrumentation_runtime",
+    "io_opentelemetry_go_otel",
+    "io_opentelemetry_go_otel_exporters_otlp_otlpmetric_otlpmetrichttp",
+    "io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracehttp",
+    "io_opentelemetry_go_otel_exporters_prometheus",
+    "io_opentelemetry_go_otel_metric",
+    "io_opentelemetry_go_otel_sdk",
+    "io_opentelemetry_go_otel_sdk_metric",
+    "io_opentelemetry_go_otel_trace",
+    "io_temporal_go_api",
+    "io_temporal_go_sdk",
+    "io_temporal_go_sdk_contrib_opentelemetry",
+    "io_temporal_go_sdk_contrib_resourcetuner",
+    "io_temporal_go_sdk_contrib_tools_workflowcheck",
+    "io_temporal_go_server",
+    "org_golang_google_api",
+    "org_golang_google_grpc",
+    "org_golang_google_protobuf",
+    "org_golang_x_crypto",
+    "org_golang_x_mod",
+    "org_golang_x_net",
+    "org_golang_x_oauth2",
+    "org_golang_x_sync",
+    "org_golang_x_sys",
+    "org_golang_x_term",
+    "org_golang_x_text",
+    "org_golang_x_tools",
+)
+
+# Dependency overrides belong to the consuming root module. Keep Maestro's
+# own build settings out of transitive extension usages.
+go_deps_root = use_extension("@gazelle//:extensions.bzl", "go_deps", dev_dependency = True)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "github.com/firebird-dc/firebird-proto-contracts",
+)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "github.com/dexidp/dex",
+)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "github.com/dexidp/dex/api/v2",
+)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "go.etcd.io/etcd/api/v3",
+)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "go.temporal.io/server",
+)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "github.com/cncf/xds/go",
+)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "go.temporal.io/api",
+)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "github.com/containerd/cgroups/v3",
+)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "github.com/gravitational/teleport/api",
+)
+go_deps_root.module_override(
+    patch_strip = 1,
+    patches = ["//bazel/patches:zerobus-sdk-go.patch"],
+    path = "github.com/databricks/zerobus-sdk/go",
+)
+go_deps_root.module_override(
+    patch_strip = 1,
+    patches = [
+        "//third_party/io_temporal_go_sdk:workflow_replayer_isolated_cache.patch",
+    ],
+    path = "go.temporal.io/sdk",
+)
+go_deps_root.module_override(
+    patch_strip = 1,
+    patches = [
+        "//third_party/com_github_ctreminiom_go_atlassian_v2:models_issue_v3_attachments.patch",
+        "//third_party/com_github_ctreminiom_go_atlassian_v2:models_request_scheme_more_fields.patch",
+        "//third_party/com_github_ctreminiom_go_atlassian_v2:models_jira_changelog_nullable.patch",
+        "//third_party/com_github_ctreminiom_go_atlassian_v2:models_jira_comment_v3_properties.patch",
+        "//third_party/com_github_ctreminiom_go_atlassian_v2:models_jira_comment_v2_properties.patch",
+    ],
+    path = "github.com/ctreminiom/go-atlassian/v2",
+)
+go_deps_root.module_override(
+    patch_strip = 1,
+    patches = [
+        "//third_party/dex:microsoft-groupmember-scope.patch",
+    ],
+    path = "github.com/dexidp/dex",
+)
+
+# Test Image Base Layers
+oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
+oci.pull(
+    name = "ubuntu_24_04_amd64",
+    digest = "sha256:a08e551cb33850e4740772b38217fc1796a66da2506d312abe51acda354ff061",
+    image = "public.ecr.aws/docker/library/ubuntu",
+    platforms = [
+        "linux/amd64",
+    ],
+)
+oci.pull(
+    name = "ubuntu_24_04_arm64",
+    digest = "sha256:a08e551cb33850e4740772b38217fc1796a66da2506d312abe51acda354ff061",
+    image = "public.ecr.aws/docker/library/ubuntu",
+    platforms = [
+        "linux/arm64/v8",
+    ],
+)
+use_repo(
+    oci,
+    "ubuntu_24_04_amd64",
+    "ubuntu_24_04_amd64_linux_amd64",
+    "ubuntu_24_04_arm64",
+    "ubuntu_24_04_arm64_linux_arm64_v8",
+)
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node", dev_dependency = True)
+node.toolchain(node_version_from_nvmrc = ".nvmrc")
+use_repo(node, "nodejs_toolchains")
+use_repo(node, "nodejs_darwin_amd64")
+use_repo(node, "nodejs_darwin_arm64")
+use_repo(node, "nodejs_linux_amd64")
+use_repo(node, "nodejs_linux_arm64")
+
+npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm", dev_dependency = True)
+use_repo(npm, "npm", "npm_playwright_test")
+
+# Uses the pnpm-lock.yaml file to automate creation of npm_import rules
+npm.npm_translate_lock(
+    # Creates a new repository named "@npm" - you could choose any name you like
+    name = "npm",
+    generate_bzl_library_targets = True,
+    lifecycle_hooks_exclude = [
+        "postman-code-generators",
+    ],
+    npmrc = "@@//:.npmrc",
+    pnpm_lock = "//:pnpm-lock.yaml",
+    public_hoist_packages = {
+        "typescript-eslint": [""],
+        # Mermaid's langium dependency needs these hoisted
+        "vscode-jsonrpc@8.2.1": [""],
+        "vscode-languageserver-protocol@3.17.5": [""],
+        "vscode-languageserver-types@3.17.5": [""],
+        "@chevrotain/regexp-to-ast@11.0.3": [""],
+        # docusaurus-openapi-docs imports these but doesn't declare them as deps
+        "@docusaurus/plugin-content-docs@3.10.2": ["docs"],
+        "@docusaurus/theme-common@3.10.2": ["docs"],
+    },
+    # use_home_npmrc = True,
+    # Recommended attribute that also checks the .bazelignore file
+    verify_node_modules_ignored = "//:.bazelignore",
+)
+
+# Separate npm dependencies for playwright tests
+npm.npm_translate_lock(
+    name = "npm_playwright_test",
+    bins = {
+        # derived from "bin" attribute in node_modules/http-server/package.json
+        "playwright": [
+            "playwright=./bin/playwright",
+        ],
+    },
+    generate_bzl_library_targets = True,
+    npmrc = "@@//:.npmrc",
+    pnpm_lock = "//ui-test:pnpm-lock.yaml",
+    verify_node_modules_ignored = "//:.bazelignore",
+)
+
+pnpm = use_extension("@aspect_rules_js//npm:extensions.bzl", "pnpm")
+
+# Allows developers to use the matching pnpm version, for example:
+# bazel run -- @pnpm --dir $PWD install
+use_repo(pnpm, "pnpm")
+
+# typescript toolchains
+rules_ts_ext = use_extension("@aspect_rules_ts//ts:extensions.bzl", "ext", dev_dependency = True)
+rules_ts_ext.deps(
+    ts_version_from = "//:package.json",
+)
+use_repo(rules_ts_ext, "npm_typescript")
+
+# Public Debian CA bundle consumed by //rules/oci:cacerts.
+http_archive(
+    name = "ca-certificates",
+    build_file_content = "exports_files(['data.tar.xz'])",
+    sha256 = "b2d488ad4d8d8adb3ba319fc9cb2cf9909fc42cb82ad239a26c570a2e749c389",
+    type = ".deb",
+    urls = ["https://snapshot.debian.org/archive/debian/20231106T210201Z/pool/main/c/ca-certificates/ca-certificates_20210119_all.deb"],
+)
+
+apt = use_extension("@rules_distroless//apt:extensions.bzl", "apt")
+apt.install(
+    name = "debian_curl_index_noble_amd64",
+    lock = "@@//validation/images/debian_curl/apt:packages_noble_amd64.lock.json",
+    manifest = "//validation/images/debian_curl/apt:packages_noble_amd64.yaml",
+)
+apt.install(
+    name = "debian_curl_index_noble_arm64",
+    lock = "@@//validation/images/debian_curl/apt:packages_noble_arm64.lock.json",
+    manifest = "//validation/images/debian_curl/apt:packages_noble_arm64.yaml",
+)
+use_repo(
+    apt,
+    "debian_curl_index_noble_amd64",
+    "debian_curl_index_noble_arm64",
+)
+
+# Java
+maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
+maven.install(
+    name = "maestro_maven",
+    artifacts = [
+        "org.openapitools:openapi-generator-cli:7.14.0",
+    ],
+    known_contributing_modules = [
+        "nv_maestro",
+    ],
+    lock_file = "//third_party/java:maven_install.json",
+)
+use_repo(maven, maven = "maestro_maven")
+
+# Toolchain and execution platform used by the projected GitHub RBE configuration.
+bazel_dep(name = "toolchains_buildbuddy", version = "0.0.4")
+
+buildbuddy = use_extension("@toolchains_buildbuddy//:extensions.bzl", "buildbuddy")
+buildbuddy.platform(buildbuddy_container_image = "UBUNTU24_04_IMAGE")
+
+register_toolchains("@toolchains_buildbuddy//toolchains/cc:ubuntu_gcc_x86_64")

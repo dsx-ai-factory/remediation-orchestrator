@@ -1,0 +1,498 @@
+[
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "allowedValues": [
+                {
+                    "avatarUrls": {
+                        "16x16": "https://jira.example.com/rest/api/3/universal_avatar/view/type/project/avatar/20002?size=xsmall",
+                        "24x24": "https://jira.example.com/rest/api/3/universal_avatar/view/type/project/avatar/20002?size=small",
+                        "32x32": "https://jira.example.com/rest/api/3/universal_avatar/view/type/project/avatar/20002?size=medium",
+                        "48x48": "https://jira.example.com/rest/api/3/universal_avatar/view/type/project/avatar/20002"
+                    },
+                    "id": "20001",
+                    "key": "DEMO",
+                    "name": "Example Support",
+                    "projectTypeKey": "service_desk",
+                    "self": "https://jira.example.com/rest/api/3/project/20001",
+                    "simplified": false
+                }
+            ],
+            "fieldId": "project",
+            "key": "project",
+            "name": "Project",
+            "operations": ["set"],
+            "required": true,
+            "schema": {
+                "type": "project",
+                "system": "project"
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "jira.field_id": { "type": "string", "value": "project" },
+                "KEY": { "type": "string", "value": "project" }
+            },
+            "content": {
+                "application/vnd.atlassian.jira.project+json": {
+                    "type": "map[string]interface {}",
+                    "value": {
+                        "key": { "type": "string", "value": "DEMO" }
+                    }
+                },
+                "text/plain": { "type": "string", "value": "DEMO" }
+            }
+        }
+    },
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "allowedValues": [
+                {
+                    "avatarId": 20003,
+                    "description": "",
+                    "hierarchyLevel": 0,
+                    "iconUrl": "https://jira.example.com/rest/api/2/universal_avatar/view/type/issuetype/avatar/20003?size=medium",
+                    "id": "20004",
+                    "name": "Example Support Request",
+                    "self": "https://jira.example.com/rest/api/3/issuetype/20004",
+                    "subtask": false
+                }
+            ],
+            "fieldId": "issuetype",
+            "key": "issuetype",
+            "name": "Issue Type",
+            "operations": ["set"],
+            "required": true,
+            "schema": {
+                "type": "issuetype",
+                "system": "issuetype"
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "KEY": { "type": "string", "value": "issuetype" }
+            },
+            "content": {
+                "text/plain": {
+                    "type": "string",
+                    "value": "Example Support Request"
+                }
+            }
+        }
+    },
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "fieldId": "customfield_20005",
+            "key": "customfield_20005",
+            "name": "Request Type",
+            "operations": ["set"],
+            "schema": {
+                "type": "sd-customerrequesttype",
+                "custom": "com.atlassian.servicedesk:vp-origin",
+                "customId": 20005
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "KEY": { "type": "string", "value": "Request Type" }
+            },
+            "content": {
+                "text/plain": { "type": "string", "value": "20006" }
+            }
+        }
+    },
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "fieldId": "summary",
+            "key": "summary",
+            "name": "Summary",
+            "operations": ["set"],
+            "required": true,
+            "schema": {
+                "type": "string",
+                "system": "summary"
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "KEY": { "type": "string", "value": "summary" }
+            },
+            "content": {
+                "text/plain": {
+                    "type": "string",
+                    "value": "Example support request"
+                }
+            }
+        }
+    },
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "fieldId": "customfield_20007",
+            "key": "customfield_20007",
+            "name": "Asset Name",
+            "operations": ["set"],
+            "schema": {
+                "type": "string",
+                "custom": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+                "customId": 20007
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "KEY": { "type": "string", "value": "asset name" }
+            },
+            "content": {
+                "text/plain": { "type": "string", "value": "compute-node-0001" }
+            }
+        }
+    },
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "fieldId": "customfield_20008",
+            "key": "customfield_20008",
+            "name": "Asset ID",
+            "operations": ["set"],
+            "schema": {
+                "type": "string",
+                "custom": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+                "customId": 20008
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "KEY": { "type": "string", "value": "asset id" }
+            },
+            "content": {
+                "text/plain": { "type": "string", "value": "node-0001" }
+            }
+        }
+    },
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "allowedValues": [
+                {
+                    "id": "21001",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21001",
+                    "value": "Example Cloud - Region Alpha"
+                },
+                {
+                    "id": "21002",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21002",
+                    "value": "Example Cloud - Region Bravo"
+                },
+                {
+                    "id": "21003",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21003",
+                    "value": "Example Cloud - Region Charlie"
+                },
+                {
+                    "id": "21004",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21004",
+                    "value": "Example Cloud - Region Delta"
+                },
+                {
+                    "id": "21005",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21005",
+                    "value": "Example Cloud - Region Echo"
+                },
+                {
+                    "id": "21006",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21006",
+                    "value": "Example Cloud - Region Foxtrot"
+                },
+                {
+                    "id": "21007",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21007",
+                    "value": "Example Cloud - Region Golf"
+                },
+                {
+                    "id": "21008",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21008",
+                    "value": "Example Cloud - Region Hotel"
+                },
+                {
+                    "id": "21009",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21009",
+                    "value": "Example Cloud - Region India"
+                },
+                {
+                    "id": "21010",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21010",
+                    "value": "Example Cloud - Region Juliett"
+                },
+                {
+                    "id": "21011",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21011",
+                    "value": "Example Cloud - Region Kilo"
+                },
+                {
+                    "id": "21012",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21012",
+                    "value": "Example Cloud - Region Lima"
+                },
+                {
+                    "id": "21013",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21013",
+                    "value": "Example Cloud - Region Mike"
+                },
+                {
+                    "id": "21014",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21014",
+                    "value": "Example Cloud - Region November"
+                },
+                {
+                    "id": "21015",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21015",
+                    "value": "Example Cloud - Region Oscar"
+                },
+                {
+                    "id": "21016",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21016",
+                    "value": "Example Cloud - Region Papa"
+                },
+                {
+                    "id": "21017",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21017",
+                    "value": "Example Cloud - Region Quebec"
+                },
+                {
+                    "id": "21018",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21018",
+                    "value": "Example Cloud - Region Romeo"
+                },
+                {
+                    "id": "21019",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21019",
+                    "value": "Example Cloud - Region Sierra"
+                },
+                {
+                    "id": "21020",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21020",
+                    "value": "Example Cloud - Region Tango"
+                },
+                {
+                    "id": "21021",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21021",
+                    "value": "Example Cloud - Region Uniform"
+                },
+                {
+                    "id": "21022",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21022",
+                    "value": "Example Cloud - Region Victor"
+                },
+                {
+                    "id": "21023",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21023",
+                    "value": "Example Cloud - Region Whiskey"
+                },
+                {
+                    "id": "21024",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21024",
+                    "value": "Example Cloud - Region X-ray"
+                },
+                {
+                    "id": "21025",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21025",
+                    "value": "Example Cloud - Region Yankee"
+                },
+                {
+                    "id": "21026",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21026",
+                    "value": "Example Cloud - Region Zulu"
+                }
+            ],
+            "fieldId": "customfield_20009",
+            "key": "customfield_20009",
+            "name": "Service Region",
+            "operations": ["add", "set", "remove"],
+            "schema": {
+                "type": "array",
+                "items": "option",
+                "custom": "com.atlassian.jira.plugin.system.customfieldtypes:multiselect",
+                "customId": 20009
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "KEY": { "type": "string", "value": "Service Region" }
+            },
+            "content": {
+                "text/plain": {
+                    "type": "string",
+                    "value": "Example Cloud - Region Whiskey"
+                }
+            }
+        }
+    },
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "fieldId": "customfield_20010",
+            "key": "customfield_20010",
+            "name": "Correlation ID",
+            "operations": ["set"],
+            "schema": {
+                "type": "string",
+                "custom": "com.atlassian.jira.plugin.system.customfieldtypes:textfield",
+                "customId": 20010
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "KEY": { "type": "string", "value": "Correlation ID" }
+            },
+            "content": {
+                "text/plain": {
+                    "type": "string",
+                    "value": "correlation-0001"
+                }
+            }
+        }
+    },
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "fieldId": "description",
+            "key": "description",
+            "name": "Description",
+            "operations": ["set"],
+            "schema": {
+                "type": "string",
+                "system": "description"
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "KEY": { "type": "string", "value": "description" }
+            },
+            "content": {
+                "text/plain": {
+                    "type": "string",
+                    "value": "Example support request description."
+                }
+            }
+        }
+    },
+    {
+        "canMerge": true,
+        "currentValue": null,
+        "meta": {
+            "allowedValues": [
+                {
+                    "description": "Example component Alpha",
+                    "id": "22001",
+                    "name": "Component Alpha",
+                    "self": "https://jira.example.com/rest/api/3/component/22001"
+                },
+                {
+                    "description": "Example component Bravo",
+                    "id": "22002",
+                    "name": "Component Bravo",
+                    "self": "https://jira.example.com/rest/api/3/component/22002"
+                },
+                {
+                    "description": "Example component Charlie",
+                    "id": "22003",
+                    "name": "Component Charlie",
+                    "self": "https://jira.example.com/rest/api/3/component/22003"
+                },
+                {
+                    "description": "Example component Delta",
+                    "id": "22004",
+                    "name": "Component Delta",
+                    "self": "https://jira.example.com/rest/api/3/component/22004"
+                },
+                {
+                    "description": "Example component Echo",
+                    "id": "22005",
+                    "name": "Component Echo",
+                    "self": "https://jira.example.com/rest/api/3/component/22005"
+                },
+                {
+                    "description": "Example component Foxtrot",
+                    "id": "22006",
+                    "name": "Component Foxtrot",
+                    "self": "https://jira.example.com/rest/api/3/component/22006"
+                },
+                {
+                    "description": "Example component Golf",
+                    "id": "22007",
+                    "name": "Component Golf",
+                    "self": "https://jira.example.com/rest/api/3/component/22007"
+                },
+                {
+                    "description": "Example component Hotel",
+                    "id": "22008",
+                    "name": "Component Hotel",
+                    "self": "https://jira.example.com/rest/api/3/component/22008"
+                },
+                {
+                    "description": "Example component India",
+                    "id": "22009",
+                    "name": "Component India",
+                    "self": "https://jira.example.com/rest/api/3/component/22009"
+                },
+                {
+                    "description": "Example component Juliett",
+                    "id": "22010",
+                    "name": "Component Juliett",
+                    "self": "https://jira.example.com/rest/api/3/component/22010"
+                },
+                {
+                    "description": "Example component Kilo",
+                    "id": "22011",
+                    "name": "Component Kilo",
+                    "self": "https://jira.example.com/rest/api/3/component/22011"
+                },
+                {
+                    "description": "Example component Lima",
+                    "id": "22012",
+                    "name": "Component Lima",
+                    "self": "https://jira.example.com/rest/api/3/component/22012"
+                }
+            ],
+            "fieldId": "components",
+            "key": "components",
+            "name": "Components",
+            "operations": ["add", "set", "remove"],
+            "schema": {
+                "type": "array",
+                "items": "component",
+                "system": "components"
+            }
+        },
+        "rev": {
+            "headers": {
+                "ELEMENT": { "type": "string", "value": "field" },
+                "KEY": { "type": "string", "value": "components" }
+            },
+            "content": {
+                "text/plain": { "type": "string", "value": "Component Foxtrot" }
+            }
+        }
+    }
+]

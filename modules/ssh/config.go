@@ -1,0 +1,225 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package ssh
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"strconv"
+	"time"
+)
+
+const (
+	defaultGroupName                    = "maestro-svc-users"
+	defaultExecutionManagementDirectory = "/tmp/maestro_svc-maestro-ssh-sudo"
+	defaultPort                         = 22
+	defaultConnectTimeout               = 30 * time.Second
+	defaultAgentDialTimeout             = 5 * time.Second
+	defaultCommandRetryWait             = 30 * time.Second
+)
+
+const (
+	clientOptionsNameDefault        = "default"
+	clientOptionsNameTeleportDirect = "teleport_direct_connection"
+)
+
+// ClientOptions defines the configuration for the SSH client.
+type ClientOptions struct {
+	User            string  `toml:"user,omitempty" json:"user,omitempty"` // Overrides ModuleConfig.User for this connection profile.
+	Password        string  `toml:"password,omitempty" json:"password,omitempty"`
+	IdentityFile    string  `toml:"identity_file,omitempty" json:"identity_file,omitempty"`
+	CertificateFile string  `toml:"certificate_file,omitempty" json:"certificate_file,omitempty"`
+	KnownHostsFile  *string `toml:"known_hosts_file,omitempty" json:"known_hosts_file,omitempty"`
+	// HostKeyAlias    string  `toml:"host_key_alias,omitempty" json:"host_key_alias,omitempty"` // Might need this if we want to use Teleport's known_hosts file in the future.
+	Port int `toml:"port,omitempty" json:"port,omitempty"`
+}
+
+// TeleportConfig defines the configuration for Teleport-based SSH connections.
+type TeleportConfig struct {
+	IdentityPath string            `toml:"identity_path" json:"identity_path,omitempty"` // Path to the Teleport identity file.
+	ProxyAddress string            `toml:"proxy_address" json:"proxy_address,omitempty"` // Teleport proxy address (e.g., "teleport.example.com:443").
+	Labels       map[string]string `toml:"labels" json:"labels,omitempty"`               // Label filters for node resolution. If empty, connects directly by hostname.
+	Jumpbox      string            `toml:"jumpbox" json:"jumpbox,omitempty"`             // Hostname of the Teleport jumpbox. If empty, uses the SSH jumpbox value before the first dot.
+}
+
+// ClusterName returns the cluster name (host portion) from the proxy address.
+// For example, "teleport.example.com:443" returns "teleport.example.com".
+func (tc TeleportConfig) ClusterName() string {
+	host, _, err := net.SplitHostPort(tc.ProxyAddress)
+	if err != nil {
+		// If no port, return as-is
+		return tc.ProxyAddress
+	}
+	return host
+}
+
+// ModuleConfig defines the configuration for the SSH module.
+type ModuleConfig struct {
+	User                         string         `toml:"user" json:"user,omitempty"`                                                     // Username for SSH authentication.
+	GroupName                    string         `toml:"group_name" json:"group_name,omitempty"`                                         // Group name to set as the default group when executing commands.
+	UseSSHAgent                  bool           `toml:"use_ssh_agent" json:"use_ssh_agent,omitempty"`                                   // Whether to use ssh-agent for authentication.
+	Password                     string         `toml:"password" json:"password,omitempty"`                                             // Password for authentication (if not using agent or key).
+	PrivateKeyPath               string         `toml:"private_key_path" json:"private_key_path,omitempty"`                             // Path to the private key file for authentication.
+	AllowInsecureHostKey         bool           `toml:"allow_insecure_host_key" json:"allow_insecure_host_key,omitempty"`               // If true, host key will not be verified. Use with caution.
+	KnownHostsFile               string         `toml:"known_hosts_file,omitempty" json:"known_hosts_file,omitempty"`                   // Path to a known_hosts file for host key verification.
+	ExecutionManagementDirectory string         `toml:"execution_management_directory" json:"execution_management_directory,omitempty"` // Directory on the remote host for storing execution management files.
+	Jumpbox                      string         `toml:"jumpbox" json:"jumpbox,omitempty"`                                               // If provided, route connections through this jumpbox.
+	JumpboxClusterID             string         `toml:"jumpbox_cluster_id" json:"jumpbox_cluster_id,omitempty"`                         // Cluster ID for looking up jumpbox's cached Teleport node ID.
+	JumpboxToWorkerOptions       string         `toml:"jumpbox_to_worker_options" json:"jumpbox_to_worker_options,omitempty"`           // Named client_options profile to use for the jumpbox -> worker hop. If unset, uses client_options.default.
+	ConnectTimeout               time.Duration  `toml:"connect_timeout,omitempty" json:"connect_timeout,omitempty"`                     // Timeout for establishing the SSH connection.
+	AgentDialTimeout             time.Duration  `toml:"agent_dial_timeout,omitempty" json:"agent_dial_timeout,omitempty"`               // Timeout for dialing the SSH agent socket.
+	DefaultPort                  string         `toml:"default_port,omitempty" json:"default_port,omitempty"`                           // Port for the SSH server.
+	SmokeTestHost                string         `toml:"smoke_test_host,omitempty" json:"smoke_test_host,omitempty"`                     // Host the ssh.connectivity onboarding smoke test connects to. Not used by runtime SSH operations.
+	CommandRetryWait             time.Duration  `toml:"command_retry_wait,omitempty" json:"command_retry_wait,omitempty"`               // Wait between attempts to launch a command or read its output. Provided so tests against an SSH simulator need not wait. Not in the onboarding form because only test configs set it.
+	DialAddress                  string         `toml:"dial_address,omitempty" json:"dial_address,omitempty"`                           // If set, direct connections dial this host:port and commands receive the target in MAESTRO_TARGET_NODE unless the script set it. Jumpbox and Teleport connections still dial their own addresses. Provided for testing against one SSH simulator. Not in the onboarding form because only test configs set it.
+	Teleport                     TeleportConfig `toml:"teleport" json:"teleport,omitempty"`                                             // Teleport configuration for proxy-based SSH connections.
+
+	ClientOptions map[string]*ClientOptions `toml:"client_options,omitempty" json:"client_options,omitempty"` // Named client options for the SSH connection.
+}
+
+// Validate checks if the ModuleConfig is valid.
+func (mc ModuleConfig) Validate() error {
+	_, err := mc.normalize()
+	return err
+}
+
+// Dependencies declares the modules an ssh tenant must also configure. The
+// ssh.connectivity smoke test calls command.execute against the configured
+// host to verify command transport, and scriptrt resolves the command module
+// name at load time. ssh also resolves Teleport node IDs and jumpbox routing
+// through noderegistry at runtime (see NewModule). Both must be loaded
+// alongside ssh.
+func (ModuleConfig) Dependencies() []string {
+	return []string{"command", "noderegistry"}
+}
+
+// normalize creates a new, more focused ModuleConfig, mapping deprecated fields to the new ones.
+func (mc ModuleConfig) normalize() (*ModuleConfig, error) {
+	if mc.User == "" {
+		return nil, errors.New("ssh config: user is required")
+	}
+
+	normalizedCfg := &ModuleConfig{
+		// Primary fields
+		User:                         mc.User,
+		GroupName:                    mc.GroupName,
+		ExecutionManagementDirectory: mc.ExecutionManagementDirectory,
+		Teleport:                     mc.Teleport,
+		ClientOptions:                mc.ClientOptions,
+		ConnectTimeout:               mc.ConnectTimeout,
+		CommandRetryWait:             mc.CommandRetryWait,
+		DialAddress:                  mc.DialAddress,
+
+		// Jumpbox fields
+		Jumpbox:                mc.Jumpbox,
+		JumpboxClusterID:       mc.JumpboxClusterID, // TODO: remove
+		JumpboxToWorkerOptions: mc.JumpboxToWorkerOptions,
+
+		// SSH-Agent fields
+		UseSSHAgent:      mc.UseSSHAgent,
+		AgentDialTimeout: mc.AgentDialTimeout,
+	}
+
+	if normalizedCfg.ExecutionManagementDirectory == "" {
+		normalizedCfg.ExecutionManagementDirectory = defaultExecutionManagementDirectory
+	}
+	if normalizedCfg.GroupName == "" {
+		normalizedCfg.GroupName = defaultGroupName
+	}
+	if normalizedCfg.ConnectTimeout == 0 {
+		normalizedCfg.ConnectTimeout = defaultConnectTimeout
+	}
+	if normalizedCfg.AgentDialTimeout == 0 {
+		normalizedCfg.AgentDialTimeout = defaultAgentDialTimeout
+	}
+	if normalizedCfg.CommandRetryWait == 0 {
+		normalizedCfg.CommandRetryWait = defaultCommandRetryWait
+	}
+
+	if len(normalizedCfg.ClientOptions) == 0 {
+		port := defaultPort
+		if mc.DefaultPort != "" {
+			parsedPort, err := strconv.Atoi(mc.DefaultPort)
+			if err != nil {
+				return nil, fmt.Errorf("ssh config: default_port must be a valid integer: %w", err)
+			}
+			if parsedPort <= 0 || parsedPort > 65535 {
+				return nil, errors.New("ssh config: default_port must be between 1 and 65535")
+			}
+			port = parsedPort
+		}
+		knownHostsFile := mc.KnownHostsFile
+		if !mc.AllowInsecureHostKey && knownHostsFile == "" {
+			return nil, errors.New("ssh config: known_hosts_file is required when allow_insecure_host_key is false")
+		}
+		defaultClientOptionsFromLegacyFields := &ClientOptions{
+			Password:       mc.Password,
+			IdentityFile:   mc.PrivateKeyPath,
+			KnownHostsFile: &knownHostsFile,
+			Port:           port,
+		}
+		normalizedCfg.ClientOptions = map[string]*ClientOptions{
+			clientOptionsNameDefault: defaultClientOptionsFromLegacyFields,
+		}
+	} else {
+		var defaultClientOptions *ClientOptions
+		for clientOptionsName, clientOptions := range normalizedCfg.ClientOptions {
+			if clientOptions.Port == 0 {
+				clientOptions.Port = defaultPort
+			}
+			if clientOptions.KnownHostsFile == nil {
+				// A missing known_hosts_file is treated as an explicit empty
+				// string: host key verification is skipped for this profile.
+				// Warn so an operator who forgot the field can spot the
+				// implicit downgrade in logs.
+				slog.Warn("ssh client_options has no known_hosts_file; host key verification is disabled for this profile",
+					"profile", clientOptionsName)
+				empty := ""
+				clientOptions.KnownHostsFile = &empty
+			}
+			if clientOptions.CertificateFile != "" && clientOptions.IdentityFile == "" {
+				return nil, errors.New("ssh config: client_options." + clientOptionsName + ".certificate_file requires identity_file")
+			}
+			if clientOptionsName == clientOptionsNameDefault {
+				defaultClientOptions = clientOptions
+			}
+		}
+		if defaultClientOptions == nil {
+			return nil, errors.New("ssh config: client_options.default is required")
+		}
+		// Check if there's any conflicts with the legacy fields
+		if mc.Password != "" && mc.Password != defaultClientOptions.Password {
+			return nil, errors.New("ssh config: client_options.default.password conflicts with legacy password field")
+		}
+		if mc.PrivateKeyPath != "" && mc.PrivateKeyPath != defaultClientOptions.IdentityFile {
+			return nil, errors.New("ssh config: client_options.default.identity_file conflicts with legacy private_key_path field")
+		}
+		if mc.AllowInsecureHostKey && *defaultClientOptions.KnownHostsFile != "" {
+			return nil, errors.New("ssh config: client_options.default.known_hosts_file conflicts with legacy allow_insecure_host_key field")
+		}
+		if mc.KnownHostsFile != "" && *defaultClientOptions.KnownHostsFile == "" {
+			return nil, errors.New("ssh config: client_options.default.known_hosts_file conflicts with legacy known_hosts_file field")
+		}
+	}
+
+	if normalizedCfg.JumpboxToWorkerOptions != "" {
+		if normalizedCfg.Jumpbox == "" {
+			return nil, errors.New("ssh config: jumpbox_to_worker_options requires jumpbox to be set")
+		}
+		if _, ok := normalizedCfg.ClientOptions[normalizedCfg.JumpboxToWorkerOptions]; !ok {
+			return nil, errors.New("ssh config: jumpbox_to_worker_options references unknown client_options profile: " + normalizedCfg.JumpboxToWorkerOptions)
+		}
+	}
+
+	return normalizedCfg, nil
+}

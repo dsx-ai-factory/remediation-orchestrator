@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+name: Documentation or evaluation question
+description: Ask a non-security question or report unclear preview documentation.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Questions and documentation feedback are welcome under the
+        [private-preview feedback policy](https://github.com/NVIDIA/Maestro/blob/main/CONTRIBUTING.md).
+        No response timeframe is guaranteed. Omit secrets, internal endpoints, confidential information, personal data, and production data.
+        Report vulnerabilities privately through [SECURITY.md](https://github.com/NVIDIA/Maestro/blob/main/SECURITY.md).
+  - type: input
+    id: document
+    attributes:
+      label: Document or snapshot commit
+      description: Link the relevant document or provide the snapshot commit being evaluated.
+  - type: textarea
+    id: question
+    attributes:
+      label: Question or documentation gap
+    validations:
+      required: true
+  - type: textarea
+    id: attempted
+    attributes:
+      label: What you have tried or read

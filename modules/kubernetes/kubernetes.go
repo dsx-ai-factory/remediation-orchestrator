@@ -1,0 +1,1540 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package kubernetes
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
+
+	"github.com/NVIDIA/Maestro/internal/store"
+	"github.com/NVIDIA/Maestro/internal/worker"
+	coreV1 "k8s.io/api/core/v1"
+	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/NVIDIA/Maestro/internal/core"
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/NVIDIA/Maestro/modules/signalstore"
+	"github.com/NVIDIA/Maestro/modules/workflows"
+)
+
+const (
+	ModuleName = "kubernetes"
+
+	SyncNodesAndTriggerWorkflowsName   = "kubernetes/sync_nodes_and_trigger"
+	SyncAllNodesAndTriggerWorkflowName = "kubernetes/sync_all_nodes_and_trigger"
+	SyncNodesScheduleID                = "kubernetes/sync_nodes"
+
+	defaultCRStatusPollingInterval = "30s"
+	maxExecTimeout                 = 24 * time.Hour
+)
+
+type Module struct {
+	config       *ModuleConfig
+	acts         *Activities
+	syncInterval time.Duration
+
+	removeTaintFn                temporalutil.ExecuteActivityFunc[removeTaintArgs, removeTaintResult]
+	uncordonFn                   temporalutil.ExecuteActivityFunc[uncordonArgs, uncordonResult]
+	markCRCompleteFn             temporalutil.ExecuteActivityFunc[markCRCompleteArgs, markCRCompleteResult]
+	updateCRStatusFn             temporalutil.ExecuteActivityFunc[updateCRStatusArgs, updateCRStatusResult]
+	getCRStatusFn                temporalutil.ExecuteActivityFunc[getCRStatusArgs, getCRStatusResult]
+	getCRFn                      temporalutil.ExecuteActivityFunc[getCRArgs, getCRResult]
+	setCRStatusConditionFn       temporalutil.ExecuteActivityFunc[setCRStatusConditionArgs, setCRStatusConditionResult]
+	updateCRMetadataFn           temporalutil.ExecuteActivityFunc[updateCRMetadataArgs, updateCRMetadataResult]
+	createMaintenanceRequestFn   temporalutil.ExecuteActivityFunc[createMaintenanceRequestArgs, createMaintenanceRequestResult]
+	deleteMaintenanceRequestFn   temporalutil.ExecuteActivityFunc[deleteMaintenanceRequestArgs, deleteMaintenanceRequestResult]
+	executeOnNodeFn              temporalutil.ExecuteActivityFunc[executeOnNodeArgs, executeOnNodeResult]
+	createPodFn                  temporalutil.ExecuteActivityFunc[createPodArgs, createPodResult]
+	execInPodFn                  temporalutil.ExecuteActivityFunc[execInPodArgs, execInPodResult]
+	deletePodFn                  temporalutil.ExecuteActivityFunc[deletePodArgs, deletePodResult]
+	listNodePodsFn               temporalutil.ExecuteActivityFunc[listNodePodsArgs, listNodePodsResult]
+	getSessionPodFn              temporalutil.ExecuteActivityFunc[getSessionPodArgs, getSessionPodResult]
+	listNodesFn                  temporalutil.ExecuteActivityFunc[listNodesArgs, listNodesResult]
+	getNodeFn                    temporalutil.ExecuteActivityFunc[getNodeArgs, getNodeResult]
+	setNodeStatusConditionFn     temporalutil.ExecuteActivityFunc[setNodeStatusConditionArgs, setNodeStatusConditionResult]
+	removeNodeStatusConditionFn  temporalutil.ExecuteActivityFunc[removeNodeStatusConditionArgs, removeNodeStatusConditionResult]
+	setNodeLabelFn               temporalutil.ExecuteActivityFunc[setNodeLabelArgs, setNodeLabelResult]
+	removeNodeLabelFn            temporalutil.ExecuteActivityFunc[removeNodeLabelArgs, removeNodeLabelResult]
+	listCRsFn                    temporalutil.ExecuteActivityFunc[listCRsArgs, listCRsResult]
+	createIdleBlockerPodFn       temporalutil.ExecuteActivityFunc[createIdleBlockerPodArgs, createIdleBlockerPodResult]
+	deleteIdleBlockerPodFn       temporalutil.ExecuteActivityFunc[deleteIdleBlockerPodArgs, deleteIdleBlockerPodResult]
+	listIdleBlockerPodsFn        temporalutil.ExecuteActivityFunc[listIdleBlockerPodsArgs, listIdleBlockerPodsResult]
+	reconcileIdleBlockerIntentFn temporalutil.ExecuteActivityFunc[reconcileIdleBlockerIntentArgs, reconcileIdleBlockerIntentResult]
+	checkConnectivityFn          temporalutil.ExecuteActivityFunc[checkConnectivityArgs, checkConnectivityResult]
+
+	syncNodesToDBFn                temporalutil.ExecuteActivityFunc[syncNodesToDBArgs, syncNodesToDBResult]
+	getClustersFromConfigFn        temporalutil.ExecuteActivityFunc[getClustersFromConfigArgs, getClustersFromConfigResult]
+	triggerOnTaintFn               temporalutil.ExecuteActivityFunc[triggerOnTaintArgs, triggerOnTaintResult]
+	triggerOnCordonFn              temporalutil.ExecuteActivityFunc[triggerOnCordonArgs, triggerOnCordonResult]
+	triggerOnCRCreatedFn           temporalutil.ExecuteActivityFunc[triggerOnCRCreatedArgs, triggerOnCRCreatedResult]
+	triggerOnExternalRemediationFn temporalutil.ExecuteActivityFunc[triggerOnExternalRemediationArgs, triggerOnExternalRemediationResult]
+
+	crPollerReg            *signalstore.PollerRegistration
+	createCRSignalFn       signalstore.CreatePollerSignalFunc
+	removeCRSignalFn       signalstore.RemovePollerSignalFunc
+	tenantWorkflowExecutor *workflowexec.TenantExecutor
+}
+
+// NewModule returns a new kubernetes module. This module is a WIP.
+// We may or may not use what is here right now.
+func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error), p *pgxpool.Pool, ssModule *signalstore.Module, tenantWorkflowExecutor *workflowexec.TenantExecutor) (*Module, error) {
+	if tenantWorkflowExecutor == nil {
+		return nil, fmt.Errorf("tenant workflow executor is required")
+	}
+	acts := &Activities{
+		kubeConfigPath:       mc.KubeConfigPath,
+		domainLabelKey:       mc.DomainLabelKey,
+		allowedClusterNames:  newAllowedClusterNames(mc.ClusterNames),
+		store:                s,
+		executeWorkflow:      executeWorkflow,
+		p:                    p,
+		idleBlockerEnabled:   mc.IdleBlockerEnabled,
+		idleBlockerNamespace: mc.IdleBlockerNamespaceOrDefault(),
+	}
+
+	km := &Module{
+		config:                 mc,
+		acts:                   acts,
+		tenantWorkflowExecutor: tenantWorkflowExecutor,
+	}
+
+	km.removeTaintFn = temporalutil.RegisterActivity(w, ModuleName, "remove_taint", acts.removeTaint, temporalutil.DefaultFastTimeout)
+	km.uncordonFn = temporalutil.RegisterActivity(w, ModuleName, "uncordon", acts.uncordon, temporalutil.DefaultFastTimeout)
+	km.markCRCompleteFn = temporalutil.RegisterActivity(w, ModuleName, "mark_cr_complete", acts.markCRComplete, temporalutil.DefaultFastTimeout)
+	km.updateCRStatusFn = temporalutil.RegisterActivity(w, ModuleName, "update_cr_status", acts.updateCRStatus, temporalutil.DefaultFastTimeout)
+	km.getCRStatusFn = temporalutil.RegisterActivity(w, ModuleName, "get_cr_status", acts.getCRStatus, temporalutil.DefaultFastTimeout)
+	km.getCRFn = temporalutil.RegisterActivity(w, ModuleName, "get_cr", acts.getCR, temporalutil.DefaultFastTimeout)
+	km.setCRStatusConditionFn = temporalutil.RegisterActivity(w, ModuleName, "set_cr_status_condition", acts.setCRStatusCondition, temporalutil.DefaultFastTimeout)
+	km.updateCRMetadataFn = temporalutil.RegisterActivity(w, ModuleName, "update_cr_metadata", acts.updateCRMetadata, temporalutil.DefaultFastTimeout)
+	km.createMaintenanceRequestFn = temporalutil.RegisterActivity(w, ModuleName, "create_maintenance_request", acts.createMaintenanceRequest, temporalutil.DefaultFastTimeout)
+	km.deleteMaintenanceRequestFn = temporalutil.RegisterActivity(w, ModuleName, "delete_maintenance_request", acts.deleteMaintenanceRequest, temporalutil.DefaultFastTimeout)
+
+	// Long-running pod execution activity with heartbeat support.
+	// - StartToClose: Max duration for a single activity attempt (will retry if exceeded while pod is running)
+	// - ScheduleToClose: Total time allowed including retries
+	// - HeartbeatTimeout: Expect heartbeats to detect worker failures
+	runPodTimeout := temporalutil.Timeout{
+		StartToClose:     10 * time.Minute,
+		ScheduleToClose:  24 * time.Hour,
+		HeartbeatTimeout: 2 * time.Minute,
+	}
+	runPodRetryPolicy := temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
+		NonRetryableErrorTypes: []string{
+			nonRetryableErrorTypeUserTimeout,
+		},
+	})
+	km.executeOnNodeFn = temporalutil.RegisterActivity(w, ModuleName, "execute_on_node", acts.executeOnNode, runPodTimeout, runPodRetryPolicy)
+
+	// Session pod activities: create a long-running pod, exec commands in it, then clean up.
+	createPodTimeout := temporalutil.Timeout{
+		StartToClose:    10 * time.Minute,
+		ScheduleToClose: 30 * time.Minute,
+	}
+	km.createPodFn = temporalutil.RegisterActivity(w, ModuleName, "create_pod", acts.createPod, createPodTimeout)
+
+	// Exec can run long commands (e.g. field diags ~1h, DCGM ~30m). StartToClose must
+	// accommodate the longest single command; ScheduleToClose covers retries.
+	execInPodTimeout := temporalutil.Timeout{
+		StartToClose:     maxExecTimeout,
+		ScheduleToClose:  maxExecTimeout * 3,
+		HeartbeatTimeout: 2 * time.Minute,
+	}
+	execInPodRetryPolicy := temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
+		NonRetryableErrorTypes: []string{
+			nonRetryableErrorTypeUserTimeout,
+		},
+	})
+	km.execInPodFn = temporalutil.RegisterActivity(w, ModuleName, "exec_in_pod", acts.execInPod, execInPodTimeout, execInPodRetryPolicy)
+	km.deletePodFn = temporalutil.RegisterActivity(w, ModuleName, "delete_pod", acts.deletePod, temporalutil.DefaultFastTimeout)
+	km.listNodePodsFn = temporalutil.RegisterActivity(w, ModuleName, "list_node_pods", acts.listNodePods, temporalutil.DefaultFastTimeout)
+	km.getSessionPodFn = temporalutil.RegisterActivity(w, ModuleName, "get_session_pod", acts.getSessionPod, temporalutil.DefaultFastTimeout)
+
+	km.listNodesFn = temporalutil.RegisterActivity(w, ModuleName, "list_nodes", acts.listNodes, temporalutil.DefaultFastTimeout)
+	km.getNodeFn = temporalutil.RegisterActivity(w, ModuleName, "get_node", acts.getNode, temporalutil.DefaultFastTimeout)
+	km.setNodeStatusConditionFn = temporalutil.RegisterActivity(w, ModuleName, "set_node_status_condition", acts.setNodeStatusCondition, temporalutil.DefaultFastTimeout)
+	km.removeNodeStatusConditionFn = temporalutil.RegisterActivity(w, ModuleName, "remove_node_status_condition", acts.removeNodeStatusCondition, temporalutil.DefaultFastTimeout)
+	km.setNodeLabelFn = temporalutil.RegisterActivity(w, ModuleName, "set_node_label", acts.setNodeLabel, temporalutil.DefaultFastTimeout)
+	km.removeNodeLabelFn = temporalutil.RegisterActivity(w, ModuleName, "remove_node_label", acts.removeNodeLabel, temporalutil.DefaultFastTimeout)
+	km.listCRsFn = temporalutil.RegisterActivity(w, ModuleName, "list_crs", acts.listCRs, temporalutil.DefaultFastTimeout)
+	km.createIdleBlockerPodFn = temporalutil.RegisterActivity(w, ModuleName, "create_idle_blocker_pod", acts.createIdleBlockerPod, createPodTimeout)
+	km.deleteIdleBlockerPodFn = temporalutil.RegisterActivity(w, ModuleName, "delete_idle_blocker_pod", acts.deleteIdleBlockerPod, temporalutil.DefaultFastTimeout)
+	km.listIdleBlockerPodsFn = temporalutil.RegisterActivity(w, ModuleName, "list_idle_blocker_pods", acts.listIdleBlockerPods, temporalutil.DefaultFastTimeout)
+	km.reconcileIdleBlockerIntentFn = temporalutil.RegisterActivity(w, ModuleName, "reconcile_idle_blocker_intent", acts.reconcileIdleBlockerIntent, createPodTimeout)
+	km.checkConnectivityFn = temporalutil.RegisterActivity(w, ModuleName, "check_connectivity", acts.checkConnectivity, temporalutil.DefaultFastTimeout)
+
+	km.syncNodesToDBFn = temporalutil.RegisterActivity(w, ModuleName, "sync_nodes_to_db", acts.syncNodesToDB, temporalutil.DefaultFastTimeout)
+	km.getClustersFromConfigFn = temporalutil.RegisterActivity(w, ModuleName, "get_clusters_from_config", acts.getClustersFromConfig, temporalutil.DefaultFastTimeout)
+	km.triggerOnTaintFn = temporalutil.RegisterActivity(w, ModuleName, "trigger_on_taint_workflows", acts.triggerOnTaintWorkflows, temporalutil.DefaultFastTimeout)
+	km.triggerOnCordonFn = temporalutil.RegisterActivity(w, ModuleName, "trigger_on_cordon_workflows", acts.triggerOnCordonWorkflows, temporalutil.DefaultFastTimeout)
+	km.triggerOnCRCreatedFn = temporalutil.RegisterActivity(w, ModuleName, "trigger_on_cr_created_workflows", acts.triggerOnCRCreatedWorkflows, temporalutil.DefaultFastTimeout)
+	km.triggerOnExternalRemediationFn = temporalutil.RegisterActivity(w, ModuleName, "trigger_on_external_remediation_workflows", acts.triggerOnExternalRemediationWorkflows, temporalutil.DefaultFastTimeout)
+
+	// Schedule created by moduleloader via ScheduleSpecs.
+	w.RegisterWorkflow(SyncNodesAndTriggerWorkflowsName, km.syncNodesAndTrigger)
+	w.RegisterWorkflow(SyncAllNodesAndTriggerWorkflowName, km.syncAllNodesAndTrigger)
+
+	syncInterval, err := time.ParseDuration(mc.SyncNodesInterval)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't parse poll nodes interval: %w", err)
+	}
+	km.syncInterval = syncInterval
+
+	if ssModule != nil {
+		crPollingIntervalStr := mc.CRStatusPollingInterval
+		if crPollingIntervalStr == "" {
+			crPollingIntervalStr = defaultCRStatusPollingInterval
+		}
+		crPollingInterval, _ := time.ParseDuration(crPollingIntervalStr)
+		reg := ssModule.RegisterPollerWorkflow(
+			w, ModuleName, "cr_status_change",
+			km.crStatusChangeFilter(), crPollingInterval, nil,
+		)
+		km.crPollerReg = reg
+		km.createCRSignalFn = reg.CreateSignalFn
+		km.removeCRSignalFn = reg.RemoveSignalFn
+	}
+
+	return km, nil
+}
+
+func (m *Module) crStatusChangeFilter() signalstore.SignalFilterFunc {
+	return func(ctx workflow.Context, args signalstore.SignalFilterArgs) (*signalstore.SignalFilterResult, error) {
+		var result signalstore.SignalFilterResult
+		for _, signal := range args.Signals {
+			clusterName, _ := signal.Metadata["cluster"].(string)
+			crName, _ := signal.Metadata["cr_name"].(string)
+			field, _ := signal.Metadata["field"].(string)
+			value, _ := signal.Metadata["value"].(string)
+			if clusterName == "" || crName == "" || field == "" || value == "" {
+				continue
+			}
+
+			gvrGroup, _ := signal.Metadata["gvr_group"].(string)
+			gvrVersion, _ := signal.Metadata["gvr_version"].(string)
+			gvrResource, _ := signal.Metadata["gvr_resource"].(string)
+			gvr := &GVR{GroupVersionResource: schema.GroupVersionResource{Group: gvrGroup, Version: gvrVersion, Resource: gvrResource}}
+
+			v := workflow.GetVersion(ctx, "kubernetes-cr-status-filter-use-get-cr", workflow.DefaultVersion, 1)
+			if v == workflow.DefaultVersion {
+				readResult, err := m.getCRStatusFn(ctx, getCRStatusArgs{
+					ClusterName: clusterName,
+					CRName:      crName,
+					GVR:         gvr,
+					Field:       field,
+				}).Get(ctx)
+				if err != nil {
+					continue
+				}
+				if readResult.Found && readResult.Value == value {
+					result.Filtered = append(result.Filtered, signal)
+				}
+			} else {
+				crResult, err := m.getCRFn(ctx, getCRArgs{
+					ClusterName: clusterName,
+					CRName:      crName,
+					GVR:         gvr,
+				}).Get(ctx)
+				if err != nil {
+					continue
+				}
+				status, _ := crResult.Object["status"].(map[string]interface{})
+				if status != nil {
+					if fieldVal, _ := status[field].(string); fieldVal == value {
+						result.Filtered = append(result.Filtered, signal)
+					}
+				}
+			}
+		}
+		return &result, nil
+	}
+}
+
+func (m *Module) Doc() string {
+	return "This module provides functionality for interacting with Kubernetes clusters."
+}
+
+func (m *Module) StarTypes() []scriptrt.StarType {
+	return []scriptrt.StarType{
+		scriptrt.MakeStarType("A Kubernetes GroupVersionResource for specifying CR types", &GVR{}),
+		scriptrt.MakeStarType("Result of running a command in a Kubernetes pod", &RunPodResult{}),
+		scriptrt.MakeStarType("A node in a Kubernetes cluster", &NodeInfo{}),
+		scriptrt.MakeStarType("List of nodes returned by list_nodes", &NodeList{}),
+		scriptrt.MakeStarType("A Kubernetes status condition", &Condition{}),
+		scriptrt.MakeStarType("A custom resource with status details", &CRInfo{}),
+		scriptrt.MakeStarType("List of custom resources returned by list_crs", &CRList{}),
+		scriptrt.MakeStarType("Handle to a session pod created by create_pod", &PodHandle{}),
+		scriptrt.MakeStarType("Result of executing a command in a pod via exec_in_pod", &ExecResult{}),
+		scriptrt.MakeStarType("Details about a maestro session pod", &SessionPodDetail{}),
+		scriptrt.MakeStarType("List of session pods returned by list_session_pods", &SessionPodList{}),
+	}
+}
+
+func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"check_connectivity": scriptrt.MakeStarFn(
+			"Verify Kubernetes server discovery and bounded node and pod list access for one configured context.",
+			[]scriptrt.Param{},
+			[]scriptrt.Return{
+				{Name: "result", Doc: "Dictionary containing cluster_name, server_version, node_count, and pod_count."},
+			},
+			func(ctx workflow.Context) (map[string]any, error) {
+				clusterNames, err := m.config.GetClusterNames(ctx)
+				if err != nil {
+					return nil, err
+				}
+
+				clusterName, err := singleConnectivityClusterName(clusterNames)
+				if err != nil {
+					return nil, err
+				}
+				result, err := m.checkConnectivityFn(ctx, checkConnectivityArgs{ClusterName: clusterName}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"cluster_name":   result.ClusterName,
+					"server_version": result.ServerVersion,
+					"node_count":     result.NodeCount,
+					"pod_count":      result.PodCount,
+				}, nil
+			},
+		),
+		"remove_taint": scriptrt.MakeStarFn(
+			"Removes a taint from a node. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node."},
+				{Name: "key", Doc: "The key of the taint to remove."},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, cluster, nodeName string, key string) error {
+				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
+				if !ok {
+					return fmt.Errorf("cannot call remove_taint from outside temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+
+				if _, err := m.removeTaintFn(ctx, removeTaintArgs{
+					ClusterName: cluster,
+					NodeName:    nodeName,
+					TaintKey:    key,
+				}).Get(ctx); err != nil {
+					return err
+				}
+
+				return nil
+			},
+		),
+		"uncordon": scriptrt.MakeStarFn(
+			"Uncordon a node. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node."},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, cluster, nodeName string) error {
+				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
+				if !ok {
+					return fmt.Errorf("cannot call uncordon from outside temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+
+				if _, err := m.uncordonFn(ctx, uncordonArgs{
+					ClusterName: cluster,
+					NodeName:    nodeName,
+				}).Get(ctx); err != nil {
+					return err
+				}
+
+				return nil
+			},
+		),
+		"mark_cr_complete": scriptrt.MakeStarFn(
+			"Mark a CR as complete by setting completionTime on it. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "cr_name", Doc: "The name of the CR to mark complete."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, cluster, crName string, gvr *GVR) error {
+				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
+				if !ok {
+					return fmt.Errorf("cannot call mark_cr_complete from outside temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+
+				if _, err := m.markCRCompleteFn(ctx, markCRCompleteArgs{
+					ClusterName: cluster,
+					CRName:      crName,
+					GVR:         gvr,
+				}).Get(ctx); err != nil {
+					return err
+				}
+
+				return nil
+			},
+		),
+		"update_cr_status": scriptrt.MakeStarFn(
+			"Update a field in a CR's status subresource. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "cr_name", Doc: "The name of the CR to update."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "field", Doc: "The status field name to update (e.g. 'phase', 'trackingId')."},
+				{Name: "value", Doc: "The string value to set."},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, cluster, crName string, gvr *GVR, field, value string) error {
+				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
+				if !ok {
+					return fmt.Errorf("cannot call update_cr_status from outside temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+
+				if _, err := m.updateCRStatusFn(ctx, updateCRStatusArgs{
+					ClusterName: cluster,
+					CRName:      crName,
+					GVR:         gvr,
+					Field:       field,
+					Value:       value,
+				}).Get(ctx); err != nil {
+					return err
+				}
+
+				return nil
+			},
+		),
+		"get_cr": scriptrt.MakeStarFn(
+			"Fetch a CR and return it as a dict. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "cr_name", Doc: "The name of the CR to read."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+			},
+			[]scriptrt.Return{
+				{Name: "cr", Doc: "The CR as a dict (e.g. cr['spec']['action'], cr['status']['phase'])."},
+			},
+			func(ctx workflow.Context, cluster, crName string, gvr *GVR) (map[string]any, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				result, err := m.getCRFn(ctx, getCRArgs{
+					ClusterName: cluster,
+					CRName:      crName,
+					GVR:         gvr,
+				}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return result.Object, nil
+			},
+		),
+		"set_cr_condition": scriptrt.MakeStarFn(
+			"Set a Kubernetes-style status condition on a CR. Upserts by condition type. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "cr_name", Doc: "The name of the CR to update."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "type", Doc: "The condition type (e.g. 'ActionComplete')."},
+				{Name: "status", Doc: "The condition status: 'True', 'False', or 'Unknown'."},
+				{Name: "reason", Doc: "Machine-readable reason (e.g. 'ActionFinished')."},
+				{Name: "message", Doc: "Human-readable message describing the condition."},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, cluster, crName string, gvr *GVR, condType, status, reason, message string) error {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+				if _, err := m.setCRStatusConditionFn(ctx, setCRStatusConditionArgs{
+					ClusterName: cluster,
+					CRName:      crName,
+					GVR:         gvr,
+					Condition: metaV1.Condition{
+						Type:    condType,
+						Status:  metaV1.ConditionStatus(status),
+						Reason:  reason,
+						Message: message,
+					},
+				}).Get(ctx); err != nil {
+					return err
+				}
+
+				return nil
+			},
+		),
+		"wait_for_cr_change": scriptrt.MakeStarFn(
+			"Wait for a CR status field to reach a specific value. Blocks until the condition is met. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "cr_name", Doc: "The name of the CR to watch."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "field", Doc: "The status field to watch (e.g. 'phase')."},
+				{Name: "value", Doc: "The value to wait for (e.g. 'READY')."},
+				{Name: "timeout", Doc: "Timeout as a duration string (e.g. '168h' for 7 days). Defaults to 7 days.", Optional: true, Default: "168h"},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, cluster, crName string, gvr *GVR, field, value, timeoutStr string) error {
+				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
+				if !ok {
+					return fmt.Errorf("cannot call wait_for_cr_change from outside temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+
+				if m.createCRSignalFn == nil {
+					return fmt.Errorf("wait_for_cr_change requires the signalstore module to be enabled")
+				}
+
+				timeout, err := time.ParseDuration(timeoutStr)
+				if err != nil {
+					return fmt.Errorf("invalid timeout %q: %w", timeoutStr, err)
+				}
+
+				result, err := m.createCRSignalFn(ctx, signalstore.CreatePollerSignalArgs{
+					Metadata: map[string]any{
+						"cluster":      cluster,
+						"cr_name":      crName,
+						"gvr_group":    gvr.Group,
+						"gvr_version":  gvr.Version,
+						"gvr_resource": gvr.Resource,
+						"field":        field,
+						"value":        value,
+					},
+				}).Get(ctx)
+				if err != nil {
+					return fmt.Errorf("failed to create CR change signal: %w", err)
+				}
+
+				signalName := result.SignalName
+				defer func() {
+					_, _ = m.removeCRSignalFn(ctx, signalstore.RemoveSignalArgs{SignalName: signalName}).Get(ctx)
+				}()
+
+				ok, _ = workflow.GetSignalChannel(ctx, signalName).ReceiveWithTimeout(ctx, timeout, nil)
+				if !ok {
+					return fmt.Errorf("timeout waiting for CR %q field %q to reach %q", crName, field, value)
+				}
+				return nil
+			},
+		),
+		"update_cr_metadata": scriptrt.MakeStarFn(
+			"Update metadata on a CR (finalizers, labels, annotations). Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "cr_name", Doc: "The name of the CR."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR (created via k8s.gvr())."},
+				{Name: "add_finalizers", Doc: "List of finalizers to add.", Optional: true, Default: []string{}},
+				{Name: "remove_finalizers", Doc: "List of finalizers to remove.", Optional: true, Default: []string{}},
+				{Name: "labels", Doc: "Labels to add or update.", Optional: true, Default: map[string]string{}},
+				{Name: "annotations", Doc: "Annotations to add or update.", Optional: true, Default: map[string]string{}},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, cluster, crName string, gvr *GVR, addFinalizers, removeFinalizers []string, labels, annotations map[string]string) error {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+				if _, err := m.updateCRMetadataFn(ctx, updateCRMetadataArgs{
+					ClusterName:      cluster,
+					CRName:           crName,
+					GVR:              gvr,
+					AddFinalizers:    addFinalizers,
+					RemoveFinalizers: removeFinalizers,
+					Labels:           labels,
+					Annotations:      annotations,
+				}).Get(ctx); err != nil {
+					return err
+				}
+
+				return nil
+			},
+		),
+		"on_taint": scriptrt.MakeStarFn(
+			"Trigger a workflow when a node has a taint. Cannot be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "name", Doc: "A name for this on_taint entrypoint. This will be used in the workflow ID."},
+				{Name: "workflow", Doc: "The workflow object."},
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "taint_key", Doc: "The key of the taint to trigger on.", Optional: true, Default: ""},
+				{Name: "args", Doc: "The arguments to pass to the workflow.", Optional: true, Default: map[string]any{}},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, name string, wf *workflows.Workflow, cluster, taintKey string, args map[string]any) error {
+				if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
+					return fmt.Errorf("cannot call on_taint in a temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowed(cluster); validationErr != nil {
+					return validationErr
+				}
+
+				opts := map[string]any{
+					"opts": onTaintOpts{
+						ClusterName: cluster,
+						TaintKey:    taintKey,
+					},
+				}
+
+				return core.RegisterEntrypoint(s, wf.Spec, name, scriptrt.EntrypointTypeOnTaintNode, args, opts)
+			},
+			scriptrt.AllowDuringValidation(),
+		),
+		"on_cordon": scriptrt.MakeStarFn(
+			"Trigger a workflow when a node is cordoned. Cannot be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "name", Doc: "A name for this on_cordon entrypoint. This will be used in the workflow ID."},
+				{Name: "workflow", Doc: "The workflow object."},
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "args", Doc: "The arguments to pass to the workflow.", Optional: true, Default: map[string]any{}},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, name string, wf *workflows.Workflow, cluster string, args map[string]any) error {
+				if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
+					return fmt.Errorf("cannot call on_cordon in a temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowed(cluster); validationErr != nil {
+					return validationErr
+				}
+
+				opts := map[string]any{
+					"opts": onCordonOpts{
+						ClusterName: cluster,
+					},
+				}
+
+				return core.RegisterEntrypoint(s, wf.Spec, name, scriptrt.EntrypointTypeOnCordonNode, args, opts)
+			},
+			scriptrt.AllowDuringValidation(),
+		),
+		"on_cr_created": scriptrt.MakeStarFn(
+			"Trigger a workflow when a CR is created. Cannot be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "name", Doc: "A name for this on_cr_created entrypoint. This will be used in the workflow ID."},
+				{Name: "workflow", Doc: "The workflow object."},
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR to watch (created via k8s.gvr())."},
+				{Name: "args", Doc: "Additional arguments to pass to the workflow.", Optional: true, Default: map[string]any{}},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, name string, wf *workflows.Workflow, cluster string, gvr *GVR, args map[string]any) error {
+				if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
+					return fmt.Errorf("cannot call on_cr_created in a temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowed(cluster); validationErr != nil {
+					return validationErr
+				}
+				if gvr == nil {
+					return fmt.Errorf("gvr is required")
+				}
+
+				opts := map[string]any{
+					"opts": onCRCreatedOpts{
+						ClusterName: cluster,
+						GVR:         gvr,
+					},
+				}
+
+				return core.RegisterEntrypoint(s, wf.Spec, name, scriptrt.EntrypointTypeOnCRCreated, args, opts)
+			},
+			scriptrt.AllowDuringValidation(),
+		),
+		"on_external_remediation": scriptrt.MakeStarFn(
+			"Trigger a workflow when an NVSentinel ExternalRemediationRequest is ready for external remediation. Cannot be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "name", Doc: "A name for this on_external_remediation entrypoint. This will be used in the workflow ID."},
+				{Name: "workflow", Doc: "The workflow object."},
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the ExternalRemediationRequest CR (created via kubernetes.gvr() or kubernetes.external_remediation_gvr)."},
+				{Name: "args", Doc: "Additional arguments to pass to the workflow.", Optional: true, Default: map[string]any{}},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, name string, wf *workflows.Workflow, cluster string, gvr *GVR, args map[string]any) error {
+				if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
+					return fmt.Errorf("cannot call on_external_remediation in a temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowed(cluster); validationErr != nil {
+					return validationErr
+				}
+				if gvr == nil {
+					return fmt.Errorf("gvr is required")
+				}
+
+				opts := map[string]any{
+					"opts": onExternalRemediationOpts{
+						ClusterName: cluster,
+						GVR:         gvr,
+					},
+				}
+
+				return core.RegisterEntrypoint(s, wf.Spec, name, scriptrt.EntrypointTypeOnExternalRemediation, args, opts)
+			},
+			scriptrt.AllowDuringValidation(),
+		),
+		"on_external_remediation_all_configured_clusters": scriptrt.MakeStarFn(
+			"Trigger a workflow for ExternalRemediationRequests from every cluster configured for the Kubernetes module. Cannot be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "name", Doc: "A name for this entrypoint. This will be used in the workflow ID."},
+				{Name: "workflow", Doc: "The workflow object."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the ExternalRemediationRequest CR (created via kubernetes.gvr() or kubernetes.external_remediation_gvr)."},
+				{Name: "args", Doc: "Additional arguments to pass to the workflow.", Optional: true, Default: map[string]any{}},
+			},
+			[]scriptrt.Return{},
+			func(t *starlark.Thread, name string, wf *workflows.Workflow, gvr *GVR, args map[string]any) error {
+				if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
+					return fmt.Errorf("cannot call on_external_remediation_all_configured_clusters in a temporal workflow")
+				}
+				if gvr == nil {
+					return fmt.Errorf("gvr is required")
+				}
+
+				opts := map[string]any{
+					"opts": onExternalRemediationOpts{
+						AllConfiguredClusters: true,
+						GVR:                   gvr,
+					},
+				}
+
+				return core.RegisterEntrypoint(s, wf.Spec, name, scriptrt.EntrypointTypeOnExternalRemediation, args, opts)
+			},
+			scriptrt.AllowDuringValidation(),
+		),
+		"create_maintenance_request": scriptrt.MakeStarFn(
+			"Create an NVSentinel MaintenanceRequest to take a node offline for externally initiated maintenance. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "name", Doc: "The name of the MaintenanceRequest CR."},
+				{Name: "health_event", Doc: "The NVSentinel HealthEvent payload describing the maintenance and requested action."},
+				{Name: "start_time", Doc: "The maintenance window start time in RFC3339 format."},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, cluster, name string, healthEvent map[string]any, startTime string) error {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+				if _, err := m.createMaintenanceRequestFn(ctx, createMaintenanceRequestArgs{
+					ClusterName: cluster,
+					Name:        name,
+					HealthEvent: healthEvent,
+					StartTime:   startTime,
+				}).Get(ctx); err != nil {
+					return err
+				}
+				return nil
+			},
+		),
+		"delete_maintenance_request": scriptrt.MakeStarFn(
+			"Delete an NVSentinel MaintenanceRequest, signaling that externally initiated maintenance has ended. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "name", Doc: "The name of the MaintenanceRequest CR."},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, cluster, name string) error {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+				if _, err := m.deleteMaintenanceRequestFn(ctx, deleteMaintenanceRequestArgs{
+					ClusterName: cluster,
+					Name:        name,
+				}).Get(ctx); err != nil {
+					return err
+				}
+				return nil
+			},
+		),
+		"maintenance_request_gvr": scriptrt.MakeStarValue(
+			"The default GroupVersionResource for NVSentinel MaintenanceRequest CRs.",
+			DefaultMaintenanceRequestGVR(),
+		),
+		"external_remediation_gvr": scriptrt.MakeStarValue(
+			"The default GroupVersionResource for NVSentinel ExternalRemediationRequest CRs.",
+			DefaultExternalRemediationGVR(),
+		),
+		"gvr": scriptrt.MakeStarFn(
+			"Create a GroupVersionResource for specifying a Kubernetes CR type.",
+			[]scriptrt.Param{
+				{Name: "group", Doc: "The API group (e.g., 'workflow.example.com')."},
+				{Name: "version", Doc: "The API version (e.g., 'v1alpha1')."},
+				{Name: "resource", Doc: "The resource name in plural form (e.g., 'nodeactions')."},
+			},
+			[]scriptrt.Return{
+				{Name: "gvr", Doc: "The GVR instance."},
+			},
+			func(t *starlark.Thread, group, version, resource string) (*GVR, error) {
+				return &GVR{
+					GroupVersionResource: schema.GroupVersionResource{
+						Group:    group,
+						Version:  version,
+						Resource: resource,
+					},
+				}, nil
+			},
+			scriptrt.AllowDuringValidation(),
+		),
+		"run_pod": scriptrt.MakeStarFn(
+			"Run a command in an ephemeral pod on a specific node. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "namespace", Doc: "The namespace for the pod."},
+				{Name: "node", Doc: "The name of the node to run on."},
+				{Name: "command", Doc: "The command to execute."},
+				{Name: "timeout", Doc: "Timeout for the command execution as a duration string (e.g. '5m', '1h'). Defaults to 5m.", Optional: true, Default: "5m"},
+				{Name: "image", Doc: "The container image to use. Defaults to busybox:latest.", Optional: true, Default: "busybox:latest"},
+				{Name: "args", Doc: "Arguments to pass to the command.", Optional: true, Default: []string{}},
+				{Name: "env", Doc: "Environment variables as a dict.", Optional: true, Default: map[string]string{}},
+			},
+			[]scriptrt.Return{
+				{Name: "result", Doc: "RunPodResult with exit_code, logs, and termination_message."},
+			},
+			func(t *starlark.Thread, cluster, namespace, node, command, timeoutStr, image string, args []string, env map[string]string) (*RunPodResult, error) {
+				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
+				if !ok {
+					return nil, fmt.Errorf("cannot call run_pod from outside temporal workflow")
+				}
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+
+				timeout, err := time.ParseDuration(timeoutStr)
+				if err != nil {
+					return nil, fmt.Errorf("invalid timeout duration %q: %w", timeoutStr, err)
+				}
+
+				result, err := m.executeOnNodeFn(ctx, executeOnNodeArgs{
+					ClusterName: cluster,
+					Namespace:   namespace,
+					NodeName:    node,
+					Image:       image,
+					Command:     command,
+					Args:        args,
+					Timeout:     timeout,
+					Environment: env,
+				}).Get(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("failed to run pod on node %s: %w", node, err)
+				}
+
+				return &RunPodResult{
+					ExitCode:           result.ExitCode,
+					Logs:               result.Logs,
+					TerminationMessage: result.TerminationMessage,
+				}, nil
+			},
+		),
+		"list_nodes": scriptrt.MakeStarFn(
+			"List all nodes in a cluster, including provider IDs, boot IDs, and NodeConditions. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+			},
+			[]scriptrt.Return{
+				{Name: "nodes", Doc: "List of NodeInfo objects with name, cluster, provider ID, boot ID, taints, unschedulable status, and conditions."},
+			},
+			func(ctx workflow.Context, cluster string) (*NodeList, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				result, err := m.listNodesFn(ctx, listNodesArgs{
+					ClusterName: cluster,
+				}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &NodeList{Nodes: result.Nodes}, nil
+			},
+		),
+		"get_node": scriptrt.MakeStarFn(
+			"Get a single node by name, including its provider ID, boot ID, and NodeConditions. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node."},
+			},
+			[]scriptrt.Return{
+				{Name: "node", Doc: "NodeInfo with name, cluster, provider ID, boot ID, taints, unschedulable status, and conditions."},
+			},
+			func(ctx workflow.Context, cluster, node string) (*NodeInfo, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				result, err := m.getNodeFn(ctx, getNodeArgs{
+					ClusterName: cluster,
+					NodeName:    node,
+				}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return nodeInfoFromNode(result.Node), nil
+			},
+		),
+		"set_node_status_condition": scriptrt.MakeStarFn(
+			"Add or update a Kubernetes Node status condition. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node."},
+				{Name: "condition_type", Doc: "The Node condition type."},
+				{Name: "status", Doc: "The condition status: True, False, or Unknown."},
+				{Name: "reason", Doc: "The machine-readable reason for the condition.", Optional: true, Default: ""},
+				{Name: "message", Doc: "The human-readable condition message.", Optional: true, Default: ""},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, cluster, node, conditionType, status, reason, message string) error {
+				conditionStatus := coreV1.ConditionStatus(status)
+				switch conditionStatus {
+				case coreV1.ConditionTrue, coreV1.ConditionFalse, coreV1.ConditionUnknown:
+				default:
+					return fmt.Errorf("invalid condition status %q: must be True, False, or Unknown", status)
+				}
+
+				_, err := m.setNodeStatusConditionFn(ctx, setNodeStatusConditionArgs{
+					ClusterName:   cluster,
+					NodeName:      node,
+					ConditionType: coreV1.NodeConditionType(conditionType),
+					Status:        conditionStatus,
+					Reason:        reason,
+					Message:       message,
+				}).Get(ctx)
+				return err
+			},
+		),
+		"remove_node_status_condition": scriptrt.MakeStarFn(
+			"Remove a Kubernetes Node status condition by type. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node."},
+				{Name: "condition_type", Doc: "The Node condition type to remove."},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, cluster, node, conditionType string) error {
+				_, err := m.removeNodeStatusConditionFn(ctx, removeNodeStatusConditionArgs{
+					ClusterName:   cluster,
+					NodeName:      node,
+					ConditionType: coreV1.NodeConditionType(conditionType),
+				}).Get(ctx)
+				return err
+			},
+		),
+		"set_node_label": scriptrt.MakeStarFn(
+			"Add or update a label on a Kubernetes Node. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node."},
+				{Name: "key", Doc: "The label key."},
+				{Name: "value", Doc: "The label value."},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, cluster, node, key, value string) error {
+				_, err := m.setNodeLabelFn(ctx, setNodeLabelArgs{
+					ClusterName: cluster,
+					NodeName:    node,
+					Key:         key,
+					Value:       value,
+				}).Get(ctx)
+				return err
+			},
+		),
+		"remove_node_label": scriptrt.MakeStarFn(
+			"Remove a label from a Kubernetes Node. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node."},
+				{Name: "key", Doc: "The label key to remove."},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, cluster, node, key string) error {
+				_, err := m.removeNodeLabelFn(ctx, removeNodeLabelArgs{
+					ClusterName: cluster,
+					NodeName:    node,
+					Key:         key,
+				}).Get(ctx)
+				return err
+			},
+		),
+		"list_crs": scriptrt.MakeStarFn(
+			"List all custom resources of a given type in a cluster. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "gvr", Doc: "The GroupVersionResource of the CR type (created via k8s.gvr())."},
+			},
+			[]scriptrt.Return{
+				{Name: "crs", Doc: "List of CRDetail objects with name, node, status fields, and completion time."},
+			},
+			func(ctx workflow.Context, cluster string, gvr *GVR) (*CRList, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				result, err := m.listCRsFn(ctx, listCRsArgs{
+					ClusterName: cluster,
+					GVR:         gvr,
+				}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &CRList{CRs: result.CRs}, nil
+			},
+		),
+		"create_pod": scriptrt.MakeStarFn(
+			"Create a long-running pod on a specific node for running commands via exec_in_pod. The pod is automatically deleted after the TTL expires. Call delete_pod when done to clean up early.",
+			[]scriptrt.Param{
+				{Name: "name", Doc: "A name for this pod session. Used in the pod name for identification. Must be unique within a workflow run."},
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "namespace", Doc: "The namespace for the pod."},
+				{Name: "node", Doc: "The name of the node to schedule on."},
+				{Name: "image", Doc: "The container image to use.", Optional: true, Default: "busybox:latest"},
+				{Name: "env", Doc: "Environment variables as a dict.", Optional: true, Default: map[string]string{}},
+				{Name: "ttl", Doc: "Time-to-live for the pod as a duration string (e.g. '4h', '168h'). Pod exits after this duration. Defaults to 168h (7 days).", Optional: true, Default: "168h"},
+				{Name: "gpu_count", Doc: "Number of nvidia.com/gpu to request on the container. Required for nvidia-smi or CUDA access. Defaults to 0 (no GPU).", Optional: true, Default: int64(0)},
+			},
+			[]scriptrt.Return{
+				{Name: "pod", Doc: "PodHandle with pod_name for use with exec_in_pod and delete_pod."},
+			},
+			func(ctx workflow.Context, name, cluster, namespace, node, image string, env map[string]string, ttlStr string, gpuCount int64) (*PodHandle, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				ttl, err := time.ParseDuration(ttlStr)
+				if err != nil {
+					return nil, fmt.Errorf("invalid ttl duration %q: %w", ttlStr, err)
+				}
+
+				result, err := m.createPodFn(ctx, createPodArgs{
+					ClusterName: cluster,
+					Namespace:   namespace,
+					NodeName:    node,
+					Name:        name,
+					Image:       image,
+					Environment: env,
+					TTL:         ttl,
+					GPUCount:    gpuCount,
+				}).Get(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("failed to create pod on node %s: %w", node, err)
+				}
+
+				return &PodHandle{
+					PodName:   result.PodName,
+					Cluster:   cluster,
+					Namespace: namespace,
+				}, nil
+			},
+		),
+		"pod_handle": scriptrt.MakeStarFn(
+			"Create a PodHandle for an existing pod. Use this to exec or delete pods not created by create_pod.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "namespace", Doc: "The namespace of the pod."},
+				{Name: "pod_name", Doc: "The name of the pod."},
+			},
+			[]scriptrt.Return{
+				{Name: "pod", Doc: "PodHandle for use with exec, delete_pod, and describe_pod."},
+			},
+			func(ctx workflow.Context, cluster, namespace, podName string) (*PodHandle, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				return &PodHandle{
+					PodName:   podName,
+					Cluster:   cluster,
+					Namespace: namespace,
+				}, nil
+			},
+		),
+		"exec_in_pod": scriptrt.MakeStarFn(
+			"Execute a command in a running pod. Returns stdout, stderr, and exit code.",
+			[]scriptrt.Param{
+				{Name: "pod", Doc: "The PodHandle from create_pod or pod_handle."},
+				{Name: "command", Doc: "The command to execute."},
+				{Name: "args", Doc: "Arguments to pass to the command.", Optional: true, Default: []string{}},
+				{Name: "timeout", Doc: "Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m.", Optional: true, Default: "5m"},
+			},
+			[]scriptrt.Return{
+				{Name: "result", Doc: "ExecResult with exit_code, stdout, and stderr."},
+			},
+			func(ctx workflow.Context, pod *PodHandle, command string, args []string, timeoutStr string) (*ExecResult, error) {
+				timeout, err := time.ParseDuration(timeoutStr)
+				if err != nil {
+					return nil, fmt.Errorf("invalid timeout duration %q: %w", timeoutStr, err)
+				}
+				if timeout > maxExecTimeout {
+					return nil, fmt.Errorf("timeout %v exceeds maximum allowed duration of %v", timeout, maxExecTimeout)
+				}
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, pod.Cluster); validationErr != nil {
+					return nil, validationErr
+				}
+
+				result, err := m.execInPodFn(ctx, execInPodArgs{
+					ClusterName: pod.Cluster,
+					Namespace:   pod.Namespace,
+					PodName:     pod.PodName,
+					Command:     command,
+					Args:        args,
+					Timeout:     timeout,
+				}).Get(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("failed to exec in pod %s: %w", pod.PodName, err)
+				}
+
+				return &ExecResult{
+					ExitCode: result.ExitCode,
+					Stdout:   result.Stdout,
+					Stderr:   result.Stderr,
+				}, nil
+			},
+		),
+		"delete_pod": scriptrt.MakeStarFn(
+			"Delete a pod. Waits for full deletion by default. Safe to call if the pod has already been deleted.",
+			[]scriptrt.Param{
+				{Name: "pod", Doc: "The PodHandle from create_pod or pod_handle."},
+				{Name: "wait", Doc: "Wait for the pod to be fully deleted before returning. Defaults to True.", Optional: true, Default: true},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, pod *PodHandle, wait bool) error {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, pod.Cluster); validationErr != nil {
+					return validationErr
+				}
+				_, err := m.deletePodFn(ctx, deletePodArgs{
+					ClusterName:     pod.Cluster,
+					Namespace:       pod.Namespace,
+					PodName:         pod.PodName,
+					WaitForDeletion: wait,
+				}).Get(ctx)
+				return err
+			},
+		),
+		"list_node_pods": scriptrt.MakeStarFn(
+			"List all maestro session pods on a specific node.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "namespace", Doc: "The namespace to list pods in."},
+				{Name: "node", Doc: "The name of the node."},
+			},
+			[]scriptrt.Return{
+				{Name: "pods", Doc: "SessionPodList with a list of SessionPodDetail objects."},
+			},
+			func(ctx workflow.Context, cluster, namespace, node string) (*SessionPodList, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				result, err := m.listNodePodsFn(ctx, listNodePodsArgs{
+					ClusterName: cluster,
+					Namespace:   namespace,
+					NodeName:    node,
+				}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				details := make([]*SessionPodDetail, 0, len(result.Pods))
+				for _, p := range result.Pods {
+					details = append(details, sessionPodDetailFromPod(&p))
+				}
+				return &SessionPodList{Pods: details}, nil
+			},
+		),
+		"describe_pod": scriptrt.MakeStarFn(
+			"Get details about a pod.",
+			[]scriptrt.Param{
+				{Name: "pod", Doc: "The PodHandle from create_pod or pod_handle."},
+			},
+			[]scriptrt.Return{
+				{Name: "details", Doc: "SessionPodDetail with name, node, phase, image, and other metadata."},
+			},
+			func(ctx workflow.Context, pod *PodHandle) (*SessionPodDetail, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, pod.Cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				result, err := m.getSessionPodFn(ctx, getSessionPodArgs{
+					ClusterName: pod.Cluster,
+					Namespace:   pod.Namespace,
+					PodName:     pod.PodName,
+				}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return sessionPodDetailFromPod(&result.Pod), nil
+			},
+		),
+		"create_idle_blocker_pod": scriptrt.MakeStarFn(
+			"Create a minimal pod pinned to a node that prevents the node from appearing idle. The pod persists until deleted. Idempotent: returns the existing pod if one is already present on the node. Intent is keyed to the node's Kubernetes UID.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node to schedule on."},
+				{Name: "namespace", Doc: "The namespace for the pod. Defaults to the tenant idle_blocker_namespace setting (\"default\" when unset).", Optional: true, Default: ""},
+				{Name: "image", Doc: "The container image to use.", Optional: true, Default: defaultIdleBlockerImage},
+			},
+			[]scriptrt.Return{
+				{Name: "pod", Doc: "PodHandle for use with delete_pod or delete_idle_blocker_pod."},
+			},
+			func(ctx workflow.Context, cluster, node, namespace, image string) (*PodHandle, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				if namespace == "" {
+					ns, err := m.config.GetIdleBlockerNamespace(ctx)
+					if err != nil {
+						return nil, err
+					}
+					namespace = ns
+				}
+				result, err := m.createIdleBlockerPodFn(ctx, createIdleBlockerPodArgs{
+					ClusterName: cluster,
+					Namespace:   namespace,
+					NodeName:    node,
+					Image:       image,
+				}).Get(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("failed to create idle-blocker pod on node %s: %w", node, err)
+				}
+
+				return &PodHandle{
+					PodName:   result.PodName,
+					Cluster:   cluster,
+					Namespace: namespace,
+				}, nil
+			},
+		),
+		"delete_idle_blocker_pod": scriptrt.MakeStarFn(
+			"Delete the idle-blocker pod on a node and mark the intent released for the current node's Kubernetes UID. Sync does not recreate the pod for that UID. Safe to call if the pod has already been deleted.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node the idle-blocker pod is pinned to."},
+				{Name: "namespace", Doc: "The namespace of the pod. Defaults to the stored intent namespace or tenant idle_blocker_namespace setting.", Optional: true, Default: ""},
+				{Name: "wait", Doc: "Wait for the pod to be fully deleted before returning. Defaults to True.", Optional: true, Default: true},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, cluster, node, namespace string, wait bool) error {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return validationErr
+				}
+				_, err := m.deleteIdleBlockerPodFn(ctx, deleteIdleBlockerPodArgs{
+					ClusterName:     cluster,
+					Namespace:       namespace,
+					NodeName:        node,
+					WaitForDeletion: wait,
+				}).Get(ctx)
+				return err
+			},
+		),
+		"list_idle_blocker_pods": scriptrt.MakeStarFn(
+			"List idle-blocker pods on a specific node.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "The name of the cluster."},
+				{Name: "node", Doc: "The name of the node."},
+				{Name: "namespace", Doc: "The namespace to list pods in. Defaults to the stored intent namespace or tenant idle_blocker_namespace setting.", Optional: true, Default: ""},
+			},
+			[]scriptrt.Return{
+				{Name: "pods", Doc: "SessionPodList with idle-blocker pod details."},
+			},
+			func(ctx workflow.Context, cluster, node, namespace string) (*SessionPodList, error) {
+				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
+					return nil, validationErr
+				}
+				result, err := m.listIdleBlockerPodsFn(ctx, listIdleBlockerPodsArgs{
+					ClusterName: cluster,
+					Namespace:   namespace,
+					NodeName:    node,
+				}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				details := make([]*SessionPodDetail, 0, len(result.Pods))
+				for i := range result.Pods {
+					details = append(details, sessionPodDetailFromPod(&result.Pods[i]))
+				}
+				return &SessionPodList{Pods: details}, nil
+			},
+		),
+	}
+}
+
+// RunPodResult is the Starlark-exposed result type for kubernetes.run_pod().
+type RunPodResult struct {
+	ExitCode           int
+	Logs               string
+	TerminationMessage string
+}
+
+func (r *RunPodResult) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"exit_code":           scriptrt.MakeStarValue("Exit code of the command", r.ExitCode),
+		"logs":                scriptrt.MakeStarValue("Pod logs (stdout and stderr combined)", r.Logs),
+		"termination_message": scriptrt.MakeStarValue("Container termination error message", r.TerminationMessage),
+	}
+}
+
+// NodeInfo is the Starlark-exposed type for individual node details.
+type NodeInfo struct {
+	UID           string
+	Name          string
+	Cluster       string
+	ProviderID    string
+	BootID        string
+	InternalIP    string
+	Unschedulable bool
+	Taints        []*Taint
+	Conditions    []*Condition
+}
+
+func (n *NodeInfo) Attrs() scriptrt.StarDict {
+	taintKeys := make([]string, 0, len(n.Taints))
+	for _, t := range n.Taints {
+		taintKeys = append(taintKeys, t.Key)
+	}
+	return scriptrt.StarDict{
+		"uid":           scriptrt.MakeStarValue("The Kubernetes UID of the node.", n.UID),
+		"name":          scriptrt.MakeStarValue("The name of the node.", n.Name),
+		"cluster":       scriptrt.MakeStarValue("The cluster the node belongs to.", n.Cluster),
+		"provider_id":   scriptrt.MakeStarValue("The cloud provider ID reported by Kubernetes.", n.ProviderID),
+		"boot_id":       scriptrt.MakeStarValue("The boot ID reported by the node.", n.BootID),
+		"internal_ip":   scriptrt.MakeStarValue("The node's internal IP address, if known.", n.InternalIP),
+		"unschedulable": scriptrt.MakeStarValue("Whether the node is cordoned.", n.Unschedulable),
+		"taints":        scriptrt.MakeStarValue("Taint keys on the node.", taintKeys),
+		"conditions":    scriptrt.MakeStarValue("Kubernetes NodeConditions on the node.", n.Conditions),
+	}
+}
+
+// NodeList is the Starlark-exposed result type for kubernetes.list_nodes().
+type NodeList struct {
+	Nodes []*Node
+}
+
+func (nl *NodeList) Attrs() scriptrt.StarDict {
+	infos := make([]*NodeInfo, 0, len(nl.Nodes))
+	for _, n := range nl.Nodes {
+		infos = append(infos, nodeInfoFromNode(n))
+	}
+	return scriptrt.StarDict{
+		"nodes": scriptrt.MakeStarValue("List of nodes in the cluster.", infos),
+	}
+}
+
+func nodeInfoFromNode(n *Node) *NodeInfo {
+	conditions := make([]*Condition, 0, len(n.Conditions))
+	for i := range n.Conditions {
+		nc := n.Conditions[i]
+		conditions = append(conditions, &Condition{Condition: metaV1.Condition{
+			Type:               string(nc.Type),
+			Status:             metaV1.ConditionStatus(nc.Status),
+			Reason:             nc.Reason,
+			Message:            nc.Message,
+			LastTransitionTime: nc.LastTransitionTime,
+		}})
+	}
+	internalIP := ""
+	if n.InternalIP.IsValid() {
+		internalIP = n.InternalIP.String()
+	}
+	return &NodeInfo{
+		UID:           n.UID,
+		Name:          n.Name,
+		Cluster:       n.Cluster,
+		ProviderID:    n.ProviderID,
+		BootID:        n.BootID,
+		InternalIP:    internalIP,
+		Unschedulable: n.Unschedulable,
+		Taints:        n.Taints,
+		Conditions:    conditions,
+	}
+}
+
+// Condition wraps metaV1.Condition to expose it as a Starlark type.
+type Condition struct {
+	metaV1.Condition
+}
+
+func (c *Condition) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"type":                 scriptrt.MakeStarValue("The condition type.", c.Type),
+		"status":               scriptrt.MakeStarValue("The condition status: True, False, or Unknown.", string(c.Status)),
+		"reason":               scriptrt.MakeStarValue("Machine-readable reason.", c.Reason),
+		"message":              scriptrt.MakeStarValue("Human-readable message.", c.Message),
+		"last_transition_time": scriptrt.MakeStarValue("When the condition last transitioned.", c.LastTransitionTime.Format(time.RFC3339)),
+	}
+}
+
+// CRInfo is the Starlark-exposed type for individual CR details.
+type CRInfo struct {
+	Name           string
+	NodeName       string
+	Conditions     []*Condition
+	CompletionTime string
+	CreatedAt      string
+}
+
+func (c *CRInfo) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"name":            scriptrt.MakeStarValue("The name of the CR.", c.Name),
+		"node_name":       scriptrt.MakeStarValue("The node associated with this CR.", c.NodeName),
+		"conditions":      scriptrt.MakeStarValue("Kubernetes status conditions on the CR.", c.Conditions),
+		"completion_time": scriptrt.MakeStarValue("When the CR was marked complete, or empty string.", c.CompletionTime),
+		"created_at":      scriptrt.MakeStarValue("When the CR was created (RFC3339).", c.CreatedAt),
+	}
+}
+
+// CRList is the Starlark-exposed result type for kubernetes.list_crs().
+type CRList struct {
+	CRs []*CRDetail
+}
+
+func (cl *CRList) Attrs() scriptrt.StarDict {
+	infos := make([]*CRInfo, 0, len(cl.CRs))
+	for _, cr := range cl.CRs {
+		conditions := make([]*Condition, 0, len(cr.Conditions))
+		for i := range cr.Conditions {
+			conditions = append(conditions, &Condition{Condition: cr.Conditions[i]})
+		}
+		infos = append(infos, &CRInfo{
+			Name:           cr.Name,
+			NodeName:       cr.NodeName,
+			Conditions:     conditions,
+			CompletionTime: cr.CompletionTime,
+			CreatedAt:      cr.CreatedAt,
+		})
+	}
+	return scriptrt.StarDict{
+		"crs": scriptrt.MakeStarValue("List of custom resources.", infos),
+	}
+}
+
+func (m *Module) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {
+	specs := []client.ScheduleOptions{{
+		ID: SyncNodesScheduleID,
+		Spec: client.ScheduleSpec{
+			Intervals: []client.ScheduleIntervalSpec{{Every: m.syncInterval}},
+		},
+		Action: &client.ScheduleWorkflowAction{
+			ID:        SyncNodesScheduleID,
+			Workflow:  SyncAllNodesAndTriggerWorkflowName,
+			TaskQueue: taskQueue,
+		},
+	}}
+	if m.crPollerReg != nil {
+		specs = append(specs, m.crPollerReg.ScheduleOptions(taskQueue))
+	}
+	return specs
+}
+
+// PodHandle is the Starlark-exposed type for referencing a session pod.
+type PodHandle struct {
+	PodName   string
+	Cluster   string
+	Namespace string
+}
+
+func (p *PodHandle) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"pod_name":  scriptrt.MakeStarValue("The name of the pod.", p.PodName),
+		"cluster":   scriptrt.MakeStarValue("The cluster the pod is running in.", p.Cluster),
+		"namespace": scriptrt.MakeStarValue("The namespace of the pod.", p.Namespace),
+	}
+}
+
+// ExecResult is the Starlark-exposed result type for kubernetes.exec_in_pod().
+type ExecResult struct {
+	ExitCode int
+	Stdout   string
+	Stderr   string
+}
+
+func (r *ExecResult) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"exit_code": scriptrt.MakeStarValue("Exit code of the command.", r.ExitCode),
+		"stdout":    scriptrt.MakeStarValue("Standard output of the command.", r.Stdout),
+		"stderr":    scriptrt.MakeStarValue("Standard error of the command.", r.Stderr),
+	}
+}
+
+// SessionPodDetail is the Starlark-exposed type for session pod details.
+type SessionPodDetail struct {
+	Name       string
+	Namespace  string
+	NodeName   string
+	Phase      string
+	Session    string
+	WorkflowID string
+	RunID      string
+	Image      string
+	CreatedAt  time.Time
+}
+
+func (s *SessionPodDetail) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"name":        scriptrt.MakeStarValue("Pod name.", s.Name),
+		"namespace":   scriptrt.MakeStarValue("Pod namespace.", s.Namespace),
+		"node_name":   scriptrt.MakeStarValue("Node the pod is running on.", s.NodeName),
+		"phase":       scriptrt.MakeStarValue("Pod phase (Pending, Running, Succeeded, Failed).", s.Phase),
+		"session":     scriptrt.MakeStarValue("Session name passed to create_pod.", s.Session),
+		"workflow_id": scriptrt.MakeStarValue("Temporal workflow ID that created this pod.", s.WorkflowID),
+		"run_id":      scriptrt.MakeStarValue("Temporal workflow run ID.", s.RunID),
+		"image":       scriptrt.MakeStarValue("Container image.", s.Image),
+		"created_at":  scriptrt.MakeStarValue("Pod creation timestamp.", s.CreatedAt),
+	}
+}
+
+// SessionPodList is the Starlark-exposed result type for kubernetes.list_session_pods().
+type SessionPodList struct {
+	Pods []*SessionPodDetail
+}
+
+func (l *SessionPodList) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"pods": scriptrt.MakeStarValue("List of session pod details.", l.Pods),
+	}
+}
+
+func sessionPodDetailFromPod(p *coreV1.Pod) *SessionPodDetail {
+	image := ""
+	if len(p.Spec.Containers) > 0 {
+		image = p.Spec.Containers[0].Image
+	}
+	return &SessionPodDetail{
+		Name:       p.Name,
+		Namespace:  p.Namespace,
+		NodeName:   p.Spec.NodeName,
+		Phase:      string(p.Status.Phase),
+		Session:    p.Labels["maestro.nvidia.com/session"],
+		WorkflowID: p.Annotations["maestro.nvidia.com/workflow-id"],
+		RunID:      p.Annotations["maestro.nvidia.com/run-id"],
+		Image:      image,
+		CreatedAt:  p.CreationTimestamp.Time,
+	}
+}
+
+// GetActivities returns the module's Activities for use as a TopologyProvider.
+func (m *Module) GetActivities() *Activities {
+	return m.acts
+}
+
+// KubeConfigPath returns the path to the kubeconfig file configured for this module.
+func (m *Module) KubeConfigPath() string {
+	if m == nil || m.config == nil {
+		return ""
+	}
+	return m.config.KubeConfigPath
+}

@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+diff --git a/internal/internal_worker.go b/internal/internal_worker.go
+index 7b45787..ecbd601 100644
+--- a/internal/internal_worker.go
++++ b/internal/internal_worker.go
+@@ -1792 +1792 @@ func (aw *WorkflowReplayer) replayWorkflowHistoryRoot(
+-	cache := NewWorkerCache()
++	cache := newWorkerCache(&sharedWorkerCache{}, &sync.Mutex{}, 0)
+diff --git a/internal/internal_worker_cache.go b/internal/internal_worker_cache.go
+index fd0d36e..a5457e6 100644
+--- a/internal/internal_worker_cache.go
++++ b/internal/internal_worker_cache.go
+@@ -69 +69,2 @@ func NewWorkerCache() *WorkerCache {
+-// This private version allows us to test functionality without affecting the global shared cache
++// newWorkerCache creates a cache backed by the provided store. Replayers use it to isolate
++// one-shot execution state from live workers, and tests use it to avoid global cache state.

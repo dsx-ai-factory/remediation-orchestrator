@@ -1,0 +1,4 @@
+{
+    "mlx_device.StatusReport.timestamp": "Time when the status was checked, in RFC3339 format.",
+    "forge.ManagedHostNetworkConfigResponse.ntp_servers": "Site-level NTP server IPs. If empty, the agent may use its configured fallback."
+}

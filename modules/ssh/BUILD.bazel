@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "ssh",
+    srcs = [
+        "cancellation.go",
+        "config.go",
+        "exec.go",
+        "init.go",
+        "metrics.go",
+        "smoketest.go",
+        "ssh.go",
+    ],
+    embedsrcs = ["smoketest.star"],  # keep
+    importpath = "github.com/NVIDIA/Maestro/modules/ssh",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/identity",
+        "//internal/scriptrt",
+        "//internal/secrets",
+        "//internal/temporalutil",
+        "//internal/tenantcontext",
+        "//internal/worker",
+        "//modules",
+        "//modules/command",
+        "//modules/featureflags",
+        "//modules/noderegistry",
+        "@com_github_burntsushi_toml//:toml",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_gravitational_teleport_api//client",
+        "@com_github_gravitational_teleport_api//client/proxy",
+        "@com_github_gravitational_teleport_api//types",
+        "@com_github_pkg_sftp//:sftp",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_x_crypto//ssh",
+        "@org_golang_x_crypto//ssh/agent",
+        "@org_golang_x_crypto//ssh/knownhosts",
+    ],
+)

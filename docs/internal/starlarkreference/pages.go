@@ -1,0 +1,559 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package starlarkreference
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+)
+
+const (
+	gitlabEditBaseURL            = "https://github.com/NVIDIA/Maestro/edit/main/"
+	pageGeneratorSourcePath      = "docs/internal/starlarkreference/pages.go"
+	referenceGeneratorSourcePath = "docs/internal/starlarkreference/reference.go"
+	coreBuiltinDocsSourcePath    = "internal/scriptrt/core_builtin_docs.go"
+)
+
+type generatedPage struct {
+	content    string
+	sourcePath string
+}
+
+func WriteJSON(path string, ref *Reference) error {
+	data, err := Marshal(ref)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create JSON output directory: %w", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+func WritePages(outDir string, ref *Reference) error {
+	if outDir == "" {
+		return fmt.Errorf("docs output directory is required")
+	}
+	if ref == nil {
+		return fmt.Errorf("reference is required")
+	}
+	if err := os.RemoveAll(outDir); err != nil {
+		return fmt.Errorf("clean docs output directory: %w", err)
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return fmt.Errorf("create docs output directory: %w", err)
+	}
+
+	files := map[string]string{
+		"_category_.json":         categoryPage("Starlark", 2),
+		"globals/_category_.json": categoryPage("Globals", 2),
+		"modules/_category_.json": categoryPage("Modules", 3),
+		"types/_category_.json":   categoryPage("Types", 4),
+	}
+	pages := map[string]generatedPage{
+		"overview.mdx": {
+			content:    overviewPage(ref),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"globals/overview.mdx": {
+			content:    globalsOverviewPage(),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"globals/constants.mdx": {
+			content:    constantsPage(ref.Language.Constants),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"globals/language-functions.mdx": {
+			content:    languageFunctionsPage(ref.Language.Functions),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"globals/maestro.mdx": {
+			content:    maestroGlobalsPage(ref.MaestroGlobals),
+			sourcePath: referenceGeneratorSourcePath,
+		},
+		"modules/overview.mdx": {
+			content:    modulesOverviewPage(ref.CoreModules, ref.MaestroModules),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"types/overview.mdx": {
+			content:    typesOverviewPage(ref.Language.Types, allMaestroTypes(ref)),
+			sourcePath: pageGeneratorSourcePath,
+		},
+	}
+
+	for i, module := range ref.CoreModules {
+		if err := addGeneratedPage(pages, fmt.Sprintf("modules/%s.mdx", pageName(module.Name)), generatedPage{
+			content:    modulePage(module, i+2, false),
+			sourcePath: coreBuiltinDocsSourcePath,
+		}); err != nil {
+			return err
+		}
+	}
+	for i, module := range ref.MaestroModules {
+		if err := addGeneratedPage(pages, fmt.Sprintf("modules/%s.mdx", pageName(module.Name)), generatedPage{
+			content:    modulePage(module, len(ref.CoreModules)+i+2, true),
+			sourcePath: moduleSourcePath(module),
+		}); err != nil {
+			return err
+		}
+	}
+	for i, typ := range ref.Language.Types {
+		if err := addGeneratedPage(pages, fmt.Sprintf("types/%s.mdx", pageName(typ.Name)), generatedPage{
+			content:    languageTypePage(typ, i+2),
+			sourcePath: pageGeneratorSourcePath,
+		}); err != nil {
+			return err
+		}
+	}
+	for i, typ := range allMaestroTypes(ref) {
+		if typ.Location == nil {
+			return fmt.Errorf("Maestro type %q has no source location", typ.Name)
+		}
+		if err := addGeneratedPage(pages, fmt.Sprintf("types/%s.mdx", pageName(typ.Name)), generatedPage{
+			content:    maestroTypePage(typ, len(ref.Language.Types)+i+2),
+			sourcePath: typ.Location.File,
+		}); err != nil {
+			return err
+		}
+	}
+
+	for name, page := range pages {
+		content, err := page.withEditURL()
+		if err != nil {
+			return fmt.Errorf("render %s: %w", name, err)
+		}
+		files[name] = content
+	}
+
+	for name, content := range files {
+		path := filepath.Join(outDir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return fmt.Errorf("create docs output directory: %w", err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return fmt.Errorf("write %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+func addGeneratedPage(pages map[string]generatedPage, name string, page generatedPage) error {
+	if _, ok := pages[name]; ok {
+		return fmt.Errorf("duplicate generated page path %q", name)
+	}
+	pages[name] = page
+	return nil
+}
+
+func allMaestroTypes(ref *Reference) []scriptrt.StarTypeDoc {
+	types := make([]scriptrt.StarTypeDoc, 0, len(ref.MaestroGlobals.Types))
+	types = append(types, ref.MaestroGlobals.Types...)
+	for _, module := range ref.MaestroModules {
+		types = append(types, module.Types...)
+	}
+	return types
+}
+
+func moduleSourcePath(module scriptrt.StarModuleDoc) string {
+	for _, fn := range module.Functions {
+		if fn.Location != nil {
+			return fn.Location.File
+		}
+	}
+	for _, constant := range module.Constants {
+		if constant.Location != nil {
+			return constant.Location.File
+		}
+	}
+	for _, typ := range module.Types {
+		if typ.Location != nil {
+			return typ.Location.File
+		}
+	}
+	return referenceGeneratorSourcePath
+}
+
+func (page generatedPage) withEditURL() (string, error) {
+	const frontMatterStart = "---\n"
+	if !strings.HasPrefix(page.content, frontMatterStart) {
+		return "", fmt.Errorf("page has no front matter")
+	}
+	frontMatter := fmt.Sprintf("%scustom_edit_url: %s%s\n", frontMatterStart, gitlabEditBaseURL, page.sourcePath)
+	return strings.Replace(page.content, frontMatterStart, frontMatter, 1), nil
+}
+
+func categoryPage(label string, position int) string {
+	return fmt.Sprintf(`{
+  "label": "%s",
+  "position": %d
+}
+`, label, position)
+}
+
+func overviewPage(ref *Reference) string {
+	var b strings.Builder
+	b.WriteString(`---
+sidebar_position: 1
+sidebar_label: Overview
+pagination_label: Starlark overview
+slug: /reference/starlark/
+---
+
+# Starlark Reference
+
+Use this reference to look up the globals, modules, and types available inside Maestro workflow scripts.
+
+## Globals
+
+Top-level names available without loading a module.
+
+- [Constants](./globals/constants)
+- [Language functions](./globals/language-functions)
+- [Maestro globals](./globals/maestro)
+
+## Modules
+
+Starlark modules available through load().
+
+`)
+	for _, module := range ref.CoreModules {
+		fmt.Fprintf(&b, "- [%s](./modules/%s)\n", module.Name, pageName(module.Name))
+	}
+	for _, module := range ref.MaestroModules {
+		fmt.Fprintf(&b, "- [%s](./modules/%s)\n", module.Name, pageName(module.Name))
+	}
+	b.WriteString(`
+## Types
+
+Language value types and Maestro values returned by globals.
+
+`)
+	writeTypeLinks(&b, "./types/", ref.Language.Types, allMaestroTypes(ref))
+	return b.String()
+}
+
+func globalsOverviewPage() string {
+	return `---
+sidebar_position: 1
+sidebar_label: Overview
+pagination_label: Globals overview
+slug: /reference/starlark/globals/
+---
+
+# Globals
+
+Top-level Starlark names available in Maestro workflow scripts.
+
+## Language
+
+- [Constants](./constants)
+- [Language functions](./language-functions)
+
+## Maestro
+
+- [Maestro globals](./maestro)
+`
+}
+
+func constantsPage(constants []LanguageSymbol) string {
+	var b strings.Builder
+	b.WriteString(`---
+sidebar_position: 2
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# Constants
+
+Values available in every Starlark file.
+
+`)
+	writeMemberList(&b, languageMemberNames(constants))
+	for _, constant := range constants {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"language-constant\" name=\"%s\" />\n\n", constant.Name, mdxAttr(constant.Name))
+	}
+	return b.String()
+}
+
+func languageFunctionsPage(functions []LanguageSymbol) string {
+	var b strings.Builder
+	b.WriteString(`---
+sidebar_position: 3
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# Language Functions
+
+Functions provided by the Starlark language runtime.
+
+`)
+	writeMemberList(&b, languageMemberNames(functions))
+	for _, fn := range functions {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"language-function\" name=\"%s\" />\n\n", fn.Name, mdxAttr(fn.Name))
+	}
+	return b.String()
+}
+
+func maestroGlobalsPage(module scriptrt.StarModuleDoc) string {
+	var b strings.Builder
+	b.WriteString(`---
+sidebar_position: 4
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# Maestro Globals
+
+Maestro-specific globals available without loading a module.
+
+`)
+	writeMemberList(&b, functionMemberNames(module.Functions))
+	for _, fn := range module.Functions {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"maestro-function\" name=\"%s\" />\n\n", fn.Name, mdxAttr(fn.Name))
+	}
+	return b.String()
+}
+
+func modulesOverviewPage(coreModules []scriptrt.StarModuleDoc, maestroModules []scriptrt.StarModuleDoc) string {
+	var b strings.Builder
+	b.WriteString(`---
+sidebar_position: 1
+sidebar_label: Overview
+pagination_label: Modules overview
+slug: /reference/starlark/modules/
+---
+
+# Modules
+
+Modules available to Maestro workflow scripts.
+
+`)
+	if len(coreModules) > 0 {
+		b.WriteString("## Core Modules\n\n")
+		for _, module := range coreModules {
+			fmt.Fprintf(&b, "- [%s](./%s): %s\n", module.Name, pageName(module.Name), mdxText(module.Doc))
+		}
+		b.WriteString("\n")
+	}
+	if len(maestroModules) > 0 {
+		b.WriteString("## Maestro Modules\n\n")
+	}
+	for _, module := range maestroModules {
+		fmt.Fprintf(&b, "- [%s](./%s): %s\n", module.Name, pageName(module.Name), mdxText(module.Doc))
+	}
+	return b.String()
+}
+
+func modulePage(module scriptrt.StarModuleDoc, position int, isMaestro bool) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `---
+sidebar_position: %d
+sidebar_label: %s
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# %s
+
+`, position, module.Name, module.Name)
+	if isMaestro {
+		b.WriteString(`:::warning
+
+Maestro is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
+
+:::
+
+`)
+	}
+	if isMaestro && !module.AutoLoaded {
+		b.WriteString(`:::note
+
+This module must be enabled in your Maestro config before it is available to scripts.
+
+:::
+
+`)
+	}
+	fmt.Fprintf(&b, "%s\n\n", mdxText(module.Doc))
+
+	writeMemberList(&b, moduleMemberNames(module))
+	for _, constant := range module.Constants {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"module-constant\" moduleName=\"%s\" name=\"%s\" />\n\n", constant.Name, mdxAttr(module.Name), mdxAttr(constant.Name))
+	}
+	for _, fn := range module.Functions {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"module-function\" moduleName=\"%s\" name=\"%s\" />\n\n", fn.Name, mdxAttr(module.Name), mdxAttr(fn.Name))
+	}
+	return b.String()
+}
+
+func typesOverviewPage(languageTypes []LanguageType, maestroTypes []scriptrt.StarTypeDoc) string {
+	var b strings.Builder
+	b.WriteString(`---
+sidebar_position: 1
+sidebar_label: Overview
+pagination_label: Types overview
+slug: /reference/starlark/types/
+---
+
+# Types
+
+Language value types and Maestro values returned by workflow globals.
+
+`)
+	writeTypeLinks(&b, "./", languageTypes, maestroTypes)
+	return b.String()
+}
+
+func languageTypePage(typ LanguageType, position int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `---
+sidebar_position: %d
+sidebar_label: %s
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# %s
+
+%s
+
+`, position, typ.Name, typ.Name, mdxText(typ.Description))
+
+	writeMemberList(&b, languageMemberNames(typ.Methods))
+	for _, method := range typ.Methods {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"language-type-method\" typeName=\"%s\" name=\"%s\" />\n\n", method.Name, mdxAttr(typ.Name), mdxAttr(method.Name))
+	}
+	return b.String()
+}
+
+func maestroTypePage(typ scriptrt.StarTypeDoc, position int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `---
+sidebar_position: %d
+sidebar_label: %s
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# %s
+
+%s
+
+`, position, typ.Name, typ.Name, mdxText(typ.Doc))
+
+	writeMemberList(&b, typeMemberNames(typ))
+	for _, attr := range typ.Attributes {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"maestro-type-attribute\" typeName=\"%s\" name=\"%s\" />\n\n", attr.Name, mdxAttr(typ.Name), mdxAttr(attr.Name))
+	}
+	for _, fn := range typ.Functions {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"maestro-type-method\" typeName=\"%s\" name=\"%s\" />\n\n", fn.Name, mdxAttr(typ.Name), mdxAttr(fn.Name))
+	}
+	return b.String()
+}
+
+func writeTypeLinks(b *strings.Builder, prefix string, languageTypes []LanguageType, maestroTypes []scriptrt.StarTypeDoc) {
+	b.WriteString("## Language Types\n\n")
+	for _, typ := range languageTypes {
+		fmt.Fprintf(b, "- [%s](%s%s): %s\n", typ.Name, prefix, pageName(typ.Name), mdxText(typ.Description))
+	}
+
+	b.WriteString("\n## Maestro Types\n\n")
+	for _, typ := range maestroTypes {
+		fmt.Fprintf(b, "- [%s](%s%s): %s\n", typ.Name, prefix, pageName(typ.Name), mdxText(typ.Doc))
+	}
+}
+
+func writeMemberList(b *strings.Builder, names []string) {
+	b.WriteString("## Members\n\n")
+	if len(names) == 0 {
+		b.WriteString("No members.\n\n")
+		return
+	}
+	for _, name := range names {
+		fmt.Fprintf(b, "- [%s](#%s)\n", name, anchorName(name))
+	}
+	b.WriteString("\n")
+}
+
+func languageMemberNames(symbols []LanguageSymbol) []string {
+	names := make([]string, 0, len(symbols))
+	for _, symbol := range symbols {
+		names = append(names, symbol.Name)
+	}
+	return names
+}
+
+func functionMemberNames(functions []scriptrt.StarFnDoc) []string {
+	names := make([]string, 0, len(functions))
+	for _, fn := range functions {
+		names = append(names, fn.Name)
+	}
+	return names
+}
+
+func moduleMemberNames(module scriptrt.StarModuleDoc) []string {
+	names := make([]string, 0, len(module.Constants)+len(module.Functions))
+	for _, constant := range module.Constants {
+		names = append(names, constant.Name)
+	}
+	for _, fn := range module.Functions {
+		names = append(names, fn.Name)
+	}
+	return names
+}
+
+func typeMemberNames(typ scriptrt.StarTypeDoc) []string {
+	names := make([]string, 0, len(typ.Attributes)+len(typ.Functions))
+	for _, attr := range typ.Attributes {
+		names = append(names, attr.Name)
+	}
+	for _, fn := range typ.Functions {
+		names = append(names, fn.Name)
+	}
+	return names
+}
+
+func mdxText(s string) string {
+	replacer := strings.NewReplacer(
+		"\\", "\\\\",
+		"{", "\\{",
+		"}", "\\}",
+		"<", "&lt;",
+		">", "&gt;",
+	)
+	return replacer.Replace(s)
+}
+
+func mdxAttr(s string) string {
+	replacer := strings.NewReplacer(
+		"&", "&amp;",
+		"\"", "&quot;",
+		"<", "&lt;",
+		">", "&gt;",
+	)
+	return replacer.Replace(s)
+}
+
+func pageName(s string) string {
+	return strings.ToLower(strings.ReplaceAll(s, " ", "-"))
+}
+
+func anchorName(s string) string {
+	return pageName(s)
+}

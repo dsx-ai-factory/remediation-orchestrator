@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "providerrecidivism",
+    srcs = [
+        "module.go",
+        "ui.go",
+    ],
+    embedsrcs = [
+        "templates/provider_recidivism.html",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/providerrecidivism",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/htmlutil",
+        "//internal/scriptrt",
+        "//internal/worker",
+        "//modules/slurm/slurmutil",
+        "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)
+
+go_test(
+    name = "providerrecidivism_test",
+    srcs = [
+        "aggregation_test.go",
+        "module_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":providerrecidivism"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/dbtest",
+        "//internal/router/routertest",
+        "//internal/staticurl",
+        "//internal/worker",
+        "//modules/history",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)
+
+filegroup(
+    name = "templates",
+    srcs = ["templates/provider_recidivism.html"],
+)
+
+js_library(
+    name = "providerrecidivism_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+)

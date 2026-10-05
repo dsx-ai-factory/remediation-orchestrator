@@ -1,0 +1,429 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package monitor
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/neilotoole/slogt"
+
+	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/NVIDIA/Maestro/modules/history"
+)
+
+func TestGetNode(t *testing.T) {
+	ctx := context.Background()
+
+	pool := dbtest.NewMaestroTestDB(t)
+	hm, err := history.NewModule(&history.ModuleConfig{}, "http://localhost:4444/", pool, worker.NewMockWorker(), slogt.New(t))
+	if err != nil {
+		t.Fatalf("couldn't initialize test history module: %v", err)
+	}
+
+	baseTime := time.Now()
+	err = hm.BatchInsert(ctx, []*history.NodeHistory{
+		{
+			Hostname:   "test-node",
+			CreatedAt:  baseTime,
+			OccurredAt: baseTime,
+			EventType:  history.ENTERED_BREAKFIX,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"reason": "unable to create sensor cache file"},
+		},
+		{
+			Hostname:   "test-node",
+			CreatedAt:  baseTime.Add(1 * time.Hour),
+			OccurredAt: baseTime.Add(1 * time.Hour),
+			EventType:  history.DIAGNOSED,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"component": "nvswitch"},
+		},
+		{
+			Hostname:   "test-node",
+			CreatedAt:  baseTime.Add(5 * time.Hour),
+			OccurredAt: baseTime.Add(5 * time.Hour),
+			EventType:  history.ASSIGNED_TO_ENGINEER,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"reason": "failure to upload logs"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to insert test data: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		nodeID  string
+		wantErr bool
+		check   func(*testing.T, *Node)
+	}{
+		{
+			name:   "get node info",
+			nodeID: "test-node",
+			check: func(t *testing.T, node *Node) {
+				if node.NodeID != "test-node" {
+					t.Errorf("expected node ID test-node, got %s", node.NodeID)
+				}
+				if node.BreakfixState != history.ASSIGNED_TO_ENGINEER {
+					t.Errorf("expected breakfix state ASSIGNED_TO_ENGINEER, got %s", node.BreakfixState)
+				}
+				if node.Hostname != "test-node" {
+					t.Errorf("expected hostname test-node, got %s", node.Hostname)
+				}
+				if len(node.History.Events) != 3 {
+					t.Errorf("expected 3 history entries, got %d", len(node.History.Events))
+				}
+			},
+		},
+		{
+			name:   "different node ID",
+			nodeID: "other-node",
+			check: func(t *testing.T, node *Node) {
+				if node.NodeID != "other-node" {
+					t.Errorf("expected node ID other-node, got %s", node.NodeID)
+				}
+				if node.Hostname != "" {
+					t.Errorf("expected node ID other-node not found, got %s", node.NodeID)
+				}
+				if len(node.History.Events) != 0 {
+					t.Errorf("expected 0 history entries, got %d", len(node.History.Events))
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Create a minimal Module for testing
+			m := &Module{history: hm}
+			node, err := m.getNode(ctx, tt.nodeID)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("getNode() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			if tt.check != nil {
+				tt.check(t, node)
+			}
+		})
+	}
+}
+
+func TestGetNodeHistory(t *testing.T) {
+	ctx := context.Background()
+
+	t.Helper()
+	pool := dbtest.NewMaestroTestDB(t)
+	hm, err := history.NewModule(&history.ModuleConfig{}, "http://localhost:4444/", pool, worker.NewMockWorker(), slogt.New(t))
+	if err != nil {
+		t.Fatalf("couldn't initialize test history module: %v", err)
+	}
+
+	baseTime := time.Now()
+	err = hm.BatchInsert(ctx, []*history.NodeHistory{
+		{
+			Hostname:   "node-001",
+			CreatedAt:  baseTime,
+			OccurredAt: baseTime,
+			EventType:  history.ENTERED_BREAKFIX,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"reason": "unable to create sensor cache file"},
+		},
+		{
+			Hostname:   "node-001",
+			CreatedAt:  baseTime.Add(1 * time.Hour),
+			OccurredAt: baseTime.Add(1 * time.Hour),
+			EventType:  history.DIAGNOSED,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"component": "nvswitch"},
+		},
+		{
+			Hostname:   "node-001",
+			CreatedAt:  baseTime.Add(2 * time.Hour),
+			OccurredAt: baseTime.Add(2 * time.Hour),
+			EventType:  history.EXITED_BREAKFIX,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"hostname": "node-001"},
+		},
+		{
+			Hostname:   "node-001",
+			CreatedAt:  baseTime.Add(5 * time.Hour),
+			OccurredAt: baseTime.Add(5 * time.Hour),
+			EventType:  history.ENTERED_BREAKFIX,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"reason": "ib_interface_error"},
+		},
+		{
+			Hostname:   "node-001",
+			CreatedAt:  baseTime.Add(5*time.Hour + 10*time.Minute),
+			OccurredAt: baseTime.Add(5*time.Hour + 10*time.Minute),
+			EventType:  history.ASSIGNED_TO_ENGINEER,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"reason": "failure to upload logs"},
+		},
+		// node-002
+		{
+			Hostname:   "node-002",
+			CreatedAt:  baseTime,
+			OccurredAt: baseTime,
+			EventType:  history.ENTERED_BREAKFIX,
+			Tags:       map[string]string{"reason": "reboot issued : reboot timed out"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to insert test data: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		nodeID  string
+		wantErr bool
+		check   func(*testing.T, []NodeHistoryEntry)
+	}{
+		{
+			name:   "get node history",
+			nodeID: "node-001",
+			check: func(t *testing.T, events []NodeHistoryEntry) {
+				if len(events) != 5 {
+					t.Errorf("expected 5 history entries, got %d", len(events))
+				}
+				// Check first entry
+				if events[0].EventType != string(history.ASSIGNED_TO_ENGINEER) {
+					t.Errorf("expected first event %s, got %s", history.ASSIGNED_TO_ENGINEER, events[0].EventType)
+				}
+				if events[0].Details != "failure to upload logs" {
+					t.Errorf("expected first details 'failure to upload logs', got %s", events[0].Details)
+				}
+			},
+		},
+		{
+			name:   "get node history",
+			nodeID: "node-002",
+			check: func(t *testing.T, events []NodeHistoryEntry) {
+				if len(events) != 1 {
+					t.Errorf("expected 1 history entries, got %d", len(events))
+				}
+				// Check first entry
+				if events[0].EventType != string(history.ENTERED_BREAKFIX) {
+					t.Errorf("expected first event %s, got %s", history.ASSIGNED_TO_ENGINEER, events[0].EventType)
+				}
+				if events[0].Details != "reboot issued : reboot timed out" {
+					t.Errorf("expected first details 'reboot issued : reboot timed out', got %s", events[0].Details)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &Module{history: hm}
+			node, err := m.getNodeHistory(ctx, tt.nodeID)
+			historyEvents := node.History.Events
+			if (err != nil) != tt.wantErr {
+				t.Errorf("getNodeHistory() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			if !tt.wantErr && tt.check != nil {
+				tt.check(t, historyEvents)
+			}
+		})
+	}
+}
+
+func TestParseNodeIssues(t *testing.T) {
+	jiraBase := "https://jira.example.com/browse/"
+	tests := []struct {
+		name   string
+		events []NodeHistoryEntry
+		want   []NodeJiraIssue
+	}{
+		{
+			name: "OPS- issue",
+			events: []NodeHistoryEntry{{
+				IssueKey: "OPS-123",
+				Status:   "Open",
+			}},
+			want: []NodeJiraIssue{{
+				IssueKey: "OPS-123",
+				Status:   "Open",
+				URL:      jiraBase + "OPS-123",
+			}},
+		},
+		{
+			name: "PLATFORM- issue",
+			events: []NodeHistoryEntry{{
+				IssueKey: "PLATFORM-456",
+				Status:   "In Progress",
+			}},
+			want: []NodeJiraIssue{{
+				IssueKey: "PLATFORM-456",
+				Status:   "In Progress",
+				URL:      jiraBase + "PLATFORM-456",
+			}},
+		},
+		{
+			name: "other prefix",
+			events: []NodeHistoryEntry{{
+				IssueKey: "FOO-999",
+				Resolved: "maybe",
+			}},
+			want: []NodeJiraIssue{{
+				IssueKey: "FOO-999",
+				Status:   "Resolved: maybe",
+				URL:      "",
+			}},
+		},
+		{
+			name: "empty IssueKey",
+			events: []NodeHistoryEntry{{
+				IssueKey: "",
+			}},
+			want: []NodeJiraIssue{},
+		},
+	}
+
+	m := &Module{ticketPrefixURLMap: map[string]ticketSettings{
+		"OPS":      {BaseURL: jiraBase, Prefix: "OPS"},
+		"PLATFORM": {BaseURL: jiraBase, Prefix: "PLATFORM"},
+	}}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := m.parseNodeIssues(tt.events)
+			if err != nil {
+				t.Fatalf("parseNodeIssues() error = %v", err)
+			}
+			if len(got) != len(tt.want) {
+				t.Errorf("expected %d issues, got %d", len(tt.want), len(got))
+				return
+			}
+			for i := range got {
+				if got[i] != tt.want[i] {
+					t.Errorf("issue[%d] = %+v, want %+v", i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestResolveSerialToHostname(t *testing.T) {
+	ctx := context.Background()
+
+	pool := dbtest.NewMaestroTestDB(t)
+	hm, err := history.NewModule(&history.ModuleConfig{}, "http://localhost:4444/", pool, worker.NewMockWorker(), slogt.New(t))
+	if err != nil {
+		t.Fatalf("couldn't initialize test history module: %v", err)
+	}
+
+	baseTime := time.Now()
+	err = hm.BatchInsert(ctx, []*history.NodeHistory{
+		{
+			Hostname:   "node-with-serial",
+			CreatedAt:  baseTime,
+			OccurredAt: baseTime,
+			EventType:  history.ENTERED_BREAKFIX,
+			WorkflowID: "wf-1",
+			Tags:       map[string]string{"serial": "SN-ABC123"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to insert test data: %v", err)
+	}
+
+	m := &Module{history: hm}
+
+	t.Run("found", func(t *testing.T) {
+		hostname, err := m.resolveSerialToHostname(ctx, "SN-ABC123")
+		if err != nil {
+			t.Fatalf("resolveSerialToHostname() unexpected error: %v", err)
+		}
+		if hostname != "node-with-serial" {
+			t.Errorf("expected hostname 'node-with-serial', got %q", hostname)
+		}
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		_, err := m.resolveSerialToHostname(ctx, "SN-NONEXISTENT")
+		if err == nil {
+			t.Fatal("resolveSerialToHostname() expected error, got nil")
+		}
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("expected ErrNotFound, got %v", err)
+		}
+	})
+}
+
+func TestNodeHistoryTable_CSVExport(t *testing.T) {
+	ctx := context.Background()
+
+	pool := dbtest.NewMaestroTestDB(t)
+	logger := slogt.New(t)
+	hm, err := history.NewModule(&history.ModuleConfig{}, "http://localhost:4444/", pool, worker.NewMockWorker(), logger)
+	if err != nil {
+		t.Fatalf("couldn't initialize test history module: %v", err)
+	}
+
+	baseTime := time.Now()
+	err = hm.BatchInsert(ctx, []*history.NodeHistory{
+		{
+			Hostname:   "test-node",
+			CreatedAt:  baseTime,
+			OccurredAt: baseTime,
+			EventType:  history.ENTERED_BREAKFIX,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"reason": "disk_failure"},
+		},
+		{
+			Hostname:   "test-node",
+			CreatedAt:  baseTime.Add(1 * time.Hour),
+			OccurredAt: baseTime.Add(1 * time.Hour),
+			EventType:  history.ASSIGNED_TO_ENGINEER,
+			WorkflowID: "test-workflow",
+			Tags:       map[string]string{"ticket": "OPS-101", "status": "OPEN"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to insert test data: %v", err)
+	}
+
+	// Create monitor module
+	mc := &ModuleConfig{}
+	m, err := NewModule(mc, "test-datacenter", hm, nil, nil, "", "", logger)
+	if err != nil {
+		t.Fatalf("failed to create monitor module: %v", err)
+	}
+
+	// Create tenant context
+	tc := &tenant.TenantContext{
+		Datacenter: "test",
+		EnvColor:   "#76b900",
+	}
+
+	// Test CSV export endpoint (now handled by monitorNode with format=csv)
+	req := httptest.NewRequest(http.MethodGet, "/monitor/node?nodeId=test-node&format=csv", nil)
+	req = req.WithContext(tenant.NewContext(ctx, tc))
+	rec := httptest.NewRecorder()
+
+	m.monitorNode(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected status %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Header().Get("Content-Type"), "text/csv") {
+		t.Errorf("expected CSV Content-Type, got %s", rec.Header().Get("Content-Type"))
+	}
+}

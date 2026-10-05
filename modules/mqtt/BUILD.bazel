@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "mqtt",
+    srcs = [
+        "activities.go",
+        "config.go",
+        "eventsource.go",
+        "machine_state.go",
+        "machine_state_subscriber.go",
+        "mqtt.go",
+        "registry.go",
+        "tls.go",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/mqtt",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/core",
+        "//internal/scriptrt",
+        "//internal/signalstore",
+        "//internal/ssaauth",
+        "//internal/temporalutil",
+        "//internal/worker",
+        "//modules/patterns",
+        "//modules/signalstore",
+        "//modules/workflows",
+        "//third_party/starlark-go/starlark",
+        "@com_github_eclipse_paho_mqtt_golang//:paho_mqtt_golang",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "mqtt_test",
+    srcs = [
+        "activities_test.go",
+        "config_test.go",
+        "machine_state_test.go",
+        "mocks_test.go",
+        "mqtt_test.go",
+        "registry_test.go",
+        "tls_test.go",
+    ],
+    embed = [":mqtt"],
+    deps = [
+        "//internal/core",
+        "//internal/scriptrt",
+        "//internal/signalstore",
+        "//internal/temporalutil",
+        "//internal/tenantcontext",
+        "//internal/worker",
+        "//modules/signalstore",
+        "//modules/workflows",
+        "@com_github_eclipse_paho_mqtt_golang//:paho_mqtt_golang",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_opentelemetry_go_otel_sdk_metric//:metric",
+        "@io_opentelemetry_go_otel_sdk_metric//metricdata",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//client",
+    ],
+)

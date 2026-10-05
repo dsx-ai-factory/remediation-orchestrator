@@ -1,0 +1,70 @@
+{
+    "description": "Edge case: Function errors cascading through workflow, including uncaught failures",
+    "workflow_run": {
+        "workflow_id": "on_drain_node_cw_pdx_break_fix_entry.star_break_fix_entry-10.65.255.65-gpu-h100-0084",
+        "run_id": "01989a2a-8364-7690-8aa4-97325ef8e38a",
+        "script_name": "cw_pdx_break_fix_entry.star",
+        "status": "FAILED",
+        "started_at": "2025-08-11T17:25:34.180431327Z",
+        "completed_at": "2025-08-11T17:25:40.851869122Z"
+    },
+    "events": [
+        {
+            "sequence_id": 7,
+            "type": "FunctionCall",
+            "details": {
+                "functionName": "break_fix_entry",
+                "args": [
+                    {
+                        "node_id": "10.65.255.65-gpu-h100-0084",
+                        "cluster_id": "10.65.255.65"
+                    }
+                ],
+                "kwargs": { "dry_run": false },
+                "position": "cw_pdx_break_fix_entry.star:1"
+            },
+            "timing": { "timestamp": "2025-08-11T17:25:34.627308205Z" }
+        },
+        {
+            "sequence_id": 102,
+            "type": "FunctionCall",
+            "details": {
+                "functionName": "slurm.add_tag_to_drain_reason",
+                "args": [
+                    "10.65.255.65",
+                    "10.65.255.65-gpu-h100-0084",
+                    "A",
+                    "In DCA Triage"
+                ],
+                "kwargs": {},
+                "position": "cw_pdx_break_fix_entry.star:45"
+            },
+            "timing": { "timestamp": "2025-08-11T17:25:40.851869122Z" }
+        },
+        {
+            "sequence_id": 121,
+            "type": "FunctionError",
+            "details": {
+                "functionName": "slurm.add_tag_to_drain_reason",
+                "error": "error in slurm.add_tag_to_drain_reason: failed to get current drain reason: slurm_load_node error: Zero Bytes were transmitted or received\n",
+                "functionCallSequenceID": 102
+            },
+            "timing": { "timestamp": "2025-08-11T17:25:40.851869122Z" }
+        },
+        {
+            "sequence_id": 122,
+            "type": "FunctionError",
+            "details": {
+                "functionName": "break_fix_entry",
+                "error": "error in slurm.add_tag_to_drain_reason: failed to get current drain reason: slurm_load_node error: Zero Bytes were transmitted or received\n",
+                "functionCallSequenceID": 7
+            },
+            "timing": { "timestamp": "2025-08-11T17:25:40.851869122Z" }
+        }
+    ],
+    "test_scenarios": [
+        "Function error propagation through call chain",
+        "Network connectivity failures in external service calls",
+        "Early workflow termination due to infrastructure errors"
+    ]
+}

@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_test(
+    name = "filetransfer_test",
+    srcs = [
+        "upload_directory_metrics_test.go",
+        "upload_directory_script_test.go",
+        "upload_directory_test.go",
+    ],
+    embed = [":filetransfer"],
+    deps = [
+        "//internal/scriptrt",
+        "//modules/command",
+        "//modules/objectstore",
+        "//third_party/starlark-go/starlark",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_library(
+    name = "filetransfer",
+    srcs = [
+        "filetransfer.go",
+        "upload_directory.go",
+    ],
+    embedsrcs = [
+        "clear_uploaded_directory.sh",
+        "upload_directory.sh",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/filetransfer",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/scriptrt",
+        "//modules/command",
+        "//modules/objectstore",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

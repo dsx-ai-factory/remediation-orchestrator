@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "featureflags",
+    srcs = [
+        "config.go",
+        "consistency_checker.go",
+        "featureflags.go",
+        "featureflags_ui.go",
+        "init.go",
+        "metrics.go",
+        "mock_featureflags.go",
+        "ui_registry.go",
+    ],
+    embedsrcs = ["templates/feature_flags.html"],
+    importpath = "github.com/NVIDIA/Maestro/modules/featureflags",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/core",
+        "//internal/htmlutil",
+        "//internal/router",
+        "//internal/scriptrt",
+        "//internal/scriptworkflow",
+        "//internal/store",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/worker",
+        "//modules",
+        "//modules/metrics",
+        "//third_party/starlark-go/starlark",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "featureflags_test",
+    srcs = [
+        "ambient_state_test.go",
+        "consistency_check_test.go",
+        "featureflags_test.go",
+        "featureflags_ui_test.go",
+        "mock_featureflags_test.go",
+        "mock_temporal_client_test.go",
+    ],
+    embed = [":featureflags"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/dbtest",
+        "//internal/scriptrt",
+        "//internal/store",
+        "//internal/store/mockstore",
+        "//internal/store/pgxstore",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/worker",
+        "//modules/metrics",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//stdlib",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_otel_metric//:metric",
+        "@io_opentelemetry_go_otel_metric//noop",
+        "@io_opentelemetry_go_otel_sdk_metric//:metric",
+        "@io_opentelemetry_go_otel_sdk_metric//metricdata",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//operatorservice/v1:operatorservice",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_grpc//:grpc",
+    ],
+)
+
+filegroup(
+    name = "templates",
+    srcs = ["templates/feature_flags.html"],
+)
+
+js_library(
+    name = "featureflags_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+)

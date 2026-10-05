@@ -1,0 +1,94 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.1.0/definitions/error.json",
+    "title": "Error",
+    "description": "Execution error that prevented test completion.",
+    "type": "object",
+    "required": ["category", "message"],
+    "additionalProperties": false,
+    "properties": {
+        "category": {
+            "description": "Error category for systematic handling",
+            "type": "string",
+            "enum": [
+                "setup_error",
+                "execution_error",
+                "infrastructure_error",
+                "timeout_error",
+                "configuration_error",
+                "resource_error",
+                "network_error",
+                "permission_error",
+                "unknown_error",
+                "other_error"
+            ]
+        },
+        "subcategory": {
+            "description": "More specific error subcategory for detailed classification",
+            "type": "string",
+            "examples": [
+                "threshold_not_met",
+                "insufficient_memory",
+                "connection_refused",
+                "driver_mismatch",
+                "gpu_not_found",
+                "network_timeout",
+                "authentication_failed"
+            ]
+        },
+        "severity": {
+            "description": "Error severity level",
+            "type": "string",
+            "enum": ["debug", "info", "warning", "error", "critical"],
+            "default": "error"
+        },
+        "message": {
+            "description": "Human-readable error message",
+            "type": "string"
+        },
+        "details": {
+            "description": "Additional technical details or context",
+            "type": "string"
+        },
+        "code": {
+            "description": "Error code if applicable",
+            "type": "string"
+        },
+        "exit_code": {
+            "description": "Process exit code if applicable",
+            "type": "integer"
+        },
+        "retryable": {
+            "description": "Whether this error is potentially retryable",
+            "type": "boolean",
+            "default": false
+        },
+        "remediation": {
+            "description": "Suggested remediation or troubleshooting steps",
+            "type": "string",
+            "examples": [
+                "Check if GPU drivers are installed",
+                "Verify network connectivity to all nodes",
+                "Ensure sufficient disk space in /tmp",
+                "Try increasing timeout value",
+                "See MOP-12345 for detailed recovery procedure"
+            ]
+        },
+        "timestamp": {
+            "description": "When the error occurred",
+            "type": "string",
+            "format": "date-time"
+        },
+        "context": {
+            "description": "Additional context about when/where error occurred",
+            "type": "object",
+            "examples": [
+                {
+                    "phase": "initialization",
+                    "node": "node-001",
+                    "attempt": 2
+                }
+            ]
+        }
+    }
+}

@@ -1,0 +1,779 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package scriptserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/neilotoole/slogt"
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/client"
+
+	"github.com/NVIDIA/Maestro/internal/auth/authz"
+	"github.com/NVIDIA/Maestro/internal/auth/rbac"
+	"github.com/NVIDIA/Maestro/internal/core"
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/NVIDIA/Maestro/internal/store"
+	"github.com/NVIDIA/Maestro/internal/store/mockstore"
+	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/NVIDIA/Maestro/internal/tenantmanager"
+	"github.com/NVIDIA/Maestro/internal/tenantstore"
+	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/NVIDIA/Maestro/modules/workflows"
+)
+
+func TestWriteScriptMutationErrorManagedConflict(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	writeScriptMutationError(recorder, store.ErrScriptsManaged)
+
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusConflict)
+	}
+	if got := strings.TrimSpace(recorder.Body.String()); got != "legacy script writes are disabled for this tenant" {
+		t.Fatalf("body = %q", got)
+	}
+}
+
+func testScriptServerMux(ss *ScriptServer) *http.ServeMux {
+	mux := http.NewServeMux()
+	authMux := authz.NewAuthorizedMux(mux, authz.NewAllowAllAuthorizer())
+	ss.RegisterRoutes(authMux)
+	return mux
+}
+
+func setupScriptServerTest(t *testing.T) (*ScriptServer, *mockstore.MockStore, *http.ServeMux) {
+	t.Helper()
+
+	logger := slogt.New(t)
+	rt := scriptrt.NewRuntime(logger)
+	mockStore := mockstore.NewMockStore(mockstore.MockStoreData{})
+	rt.LoadModules(scriptrt.NewModules(scriptrt.WithBuiltin(workflows.NewModule(mockStore))))
+
+	mockTenantStore := tenantstore.NewMockTenantStore()
+	mockTenantStore.UpsertDefaultTenant(context.Background(), tenant.DefaultTenantUUID, "default", "")
+	tm := tenantmanager.NewTenantManager(mockTenantStore)
+	maestro := core.New(mockStore, rt, worker.NewMockWorker(), nil, workflowexec.NewTenantExecutor(workflowexec.ModeSingle))
+	ss, err := NewScriptServer(logger, "", "", maestro, func(ctx context.Context, tenantID string, _ tenant.ConfigRef) (string, error) {
+		return tm.GetDynamicConfig(ctx, tenantID)
+	}, nil)
+	if err != nil {
+		t.Fatalf("failed to create script server: %v", err)
+	}
+
+	mux := testScriptServerMux(ss)
+	return ss, mockStore, mux
+}
+
+type fakeLaunchClient struct {
+	client.Client
+}
+
+func (fakeLaunchClient) DescribeWorkflowExecution(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+	return nil, serviceerror.NewNotFound("workflow not found")
+}
+
+func (fakeLaunchClient) ExecuteWorkflow(_ context.Context, opts client.StartWorkflowOptions, _ any, _ ...any) (client.WorkflowRun, error) {
+	return fakeWorkflowRun{id: opts.ID}, nil
+}
+
+type fakeWorkflowRun struct {
+	client.WorkflowRun
+	id string
+}
+
+func (r fakeWorkflowRun) GetID() string { return r.id }
+
+func TestWorkflowPagesUseTenantTemporalUIBaseURL(t *testing.T) {
+	serverTemporalUIBaseURL := "https://server.example/temporal/namespaces/default/"
+	tenantTemporalUIBaseURL := "https://tenant.example/temporal/namespaces/default/"
+	ss := &ScriptServer{
+		temporalUIBaseURL: serverTemporalUIBaseURL,
+	}
+
+	tests := []struct {
+		name    string
+		path    string
+		handler http.HandlerFunc
+	}{
+		{
+			name:    "analysis",
+			path:    "/script/analysis?workflow_id=workflow-id&run_id=run-id",
+			handler: ss.getWorkflowAnalysisPageHandler,
+		},
+		{
+			name:    "debug",
+			path:    "/script/debug?workflow_id=workflow-id&run_id=run-id",
+			handler: ss.getWorkflowDebugPageHandler,
+		},
+		{
+			name:    "timeline",
+			path:    "/script/timeline?workflow_id=workflow-id&run_id=run-id",
+			handler: ss.getWorkflowTimelinePageHandler,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{
+				TemporalUIBaseURL: tenantTemporalUIBaseURL,
+			})
+			ctx = rbac.ContextWithScopeChecker(ctx, func(_ context.Context, scope string) bool {
+				return scope == rbac.ScopeSiteAdmin
+			})
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, test.path, nil)
+			recorder := httptest.NewRecorder()
+
+			test.handler.ServeHTTP(recorder, req)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+			}
+			body := recorder.Body.String()
+			if !strings.Contains(body, `data-temporal-ui-base-url="`+tenantTemporalUIBaseURL+`"`) {
+				t.Errorf("body does not contain tenant Temporal UI base URL")
+			}
+			if strings.Contains(body, serverTemporalUIBaseURL) {
+				t.Errorf("body contains server Temporal UI base URL")
+			}
+		})
+	}
+}
+
+func TestWorkflowAnalysisPageAllowsMissingWorkflowID(t *testing.T) {
+	ss := &ScriptServer{}
+	req := httptest.NewRequest(http.MethodGet, "/script/analysis", nil)
+	recorder := httptest.NewRecorder()
+
+	ss.getWorkflowAnalysisPageHandler(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", recorder.Code, http.StatusOK, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), `id="workflow-analysis-root"`) {
+		t.Error("body does not contain the workflow analysis root")
+	}
+}
+
+func TestAddNewScript(t *testing.T) {
+	logger := slogt.New(t)
+	rt := scriptrt.NewRuntime(logger)
+	mockStore := mockstore.NewMockStore(mockstore.MockStoreData{})
+	rt.LoadModules(scriptrt.NewModules(scriptrt.WithBuiltin(workflows.NewModule(mockStore))))
+
+	maestro := core.New(mockStore, rt, worker.NewMockWorker(), nil, workflowexec.NewTenantExecutor(workflowexec.ModeSingle))
+	mockTenantStore := tenantstore.NewMockTenantStore()
+	mockTenantStore.UpsertDefaultTenant(context.Background(), tenant.DefaultTenantUUID, "default", "")
+	tm := tenantmanager.NewTenantManager(mockTenantStore)
+	ss, err := NewScriptServer(logger, "", "", maestro, func(ctx context.Context, tenantID string, _ tenant.ConfigRef) (string, error) {
+		return tm.GetDynamicConfig(ctx, tenantID)
+	}, nil)
+	if err != nil {
+		t.Fatalf("failed to create script server: %v", err)
+	}
+
+	testCases := []struct {
+		scriptName       string
+		scriptContents   string
+		expectedResponse int
+	}{
+		{
+			scriptName: "valid.star",
+			scriptContents: `
+def main():
+	print("Hello, world!")
+
+wf = register_workflow(main)
+`,
+			expectedResponse: http.StatusOK,
+		},
+		{
+			scriptName: "invalid_args.star",
+			scriptContents: `
+def main():
+	print("Hello, world!")
+
+wf = register_workflow(main, "invalid_args")
+`,
+			expectedResponse: http.StatusBadRequest,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.scriptName, func(t *testing.T) {
+			mux := testScriptServerMux(ss)
+
+			req := httptest.NewRequest("POST", "/api/v1/script/"+tc.scriptName, strings.NewReader(tc.scriptContents))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != tc.expectedResponse {
+				t.Fatalf("expected response code %d, got %d: %v", tc.expectedResponse, rec.Code, rec.Body.String())
+			}
+
+			if rec.Code == http.StatusOK {
+				if _, err := mockStore.GetLatestVersionOfScript(context.Background(), tc.scriptName); err != nil {
+					t.Fatalf("failed to get script: %v", err)
+				}
+			} else {
+				if _, err := mockStore.GetLatestVersionOfScript(context.Background(), tc.scriptName); err == nil {
+					t.Fatalf("expected script to not be found")
+				}
+			}
+		})
+	}
+}
+
+func TestAddNewScript_MissingLoadDependencyReturnsBadRequest(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+
+	req := httptest.NewRequest("POST", "/api/v1/script/test.star", strings.NewReader(`load("missing_dep.star", "x")`+"\n"))
+	req.Header.Set("Content-Type", "text/plain")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected response code %d, got %d: %v", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+}
+
+func TestAddNewScriptsBatch_MissingDependencyReturnsBadRequest(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+
+	body := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{
+				Name:    "a.star",
+				Content: `load("missing_dep.star", "x")` + "\n",
+			},
+		},
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("failed to marshal request: %v", err)
+	}
+
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected response code %d, got %d: %v", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+}
+
+func TestAddNewScriptsBatch_CycleInBatchReturnsBadRequest(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+
+	body := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{
+				Name:    "a.star",
+				Content: `load("b.star", "x")` + "\n",
+			},
+			{
+				Name:    "b.star",
+				Content: `load("a.star", "y")` + "\n",
+			},
+		},
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("failed to marshal request: %v", err)
+	}
+
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected response code %d, got %d: %v", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "cycle detected") {
+		t.Fatalf("expected cycle error, got: %v", rec.Body.String())
+	}
+}
+
+func TestAddNewScriptsBatch_AppliesTopologicalOrderAndPersistsDeps(t *testing.T) {
+	_, st, mux := setupScriptServerTest(t)
+
+	body := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{
+				Name:    "b.star",
+				Content: "load(\"c.star\", \"C\")\nB = C + 1\n",
+			},
+			{
+				Name:    "a.star",
+				Content: "load(\"b.star\", \"B\")\nA = B + 1\n",
+			},
+			{
+				Name:    "c.star",
+				Content: "C = 1\n",
+			},
+		},
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("failed to marshal request: %v", err)
+	}
+
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected response code %d, got %d: %v", http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	var resp AddNewScriptsBatchResponse
+	err = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if err != nil {
+		t.Fatalf("failed to unmarshal response: %v; body=%s", err, rec.Body.String())
+	}
+	if wantApplied := []string{"c.star", "b.star", "a.star"}; !reflect.DeepEqual(resp.Applied, wantApplied) {
+		t.Fatalf("applied order mismatch: got %v, want %v", resp.Applied, wantApplied)
+	}
+
+	latestA, err := st.GetLatestVersionOfScript(context.Background(), "a.star")
+	if err != nil {
+		t.Fatalf("missing a.star: %v", err)
+	}
+	latestB, err := st.GetLatestVersionOfScript(context.Background(), "b.star")
+	if err != nil {
+		t.Fatalf("missing b.star: %v", err)
+	}
+	latestC, err := st.GetLatestVersionOfScript(context.Background(), "c.star")
+	if err != nil {
+		t.Fatalf("missing c.star: %v", err)
+	}
+
+	depsA, err := st.GetScriptDependencies(context.Background(), latestA.ID)
+	if err != nil {
+		t.Fatalf("failed to get deps for a.star: %v", err)
+	}
+	if len(depsA) != 1 || depsA[0].Name != "b.star" || depsA[0].DependencyScriptID != latestB.ID {
+		t.Fatalf("a.star deps mismatch: got %v, want pinned b.star=%s", depsA, latestB.ID)
+	}
+
+	depsB, err := st.GetScriptDependencies(context.Background(), latestB.ID)
+	if err != nil {
+		t.Fatalf("failed to get deps for b.star: %v", err)
+	}
+	if len(depsB) != 1 || depsB[0].Name != "c.star" || depsB[0].DependencyScriptID != latestC.ID {
+		t.Fatalf("b.star deps mismatch: got %v, want pinned c.star=%s", depsB, latestC.ID)
+	}
+
+	depsC, err := st.GetScriptDependencies(context.Background(), latestC.ID)
+	if err != nil {
+		t.Fatalf("failed to get deps for c.star: %v", err)
+	}
+	if len(depsC) != 0 {
+		t.Fatalf("c.star should have no deps, got %v", depsC)
+	}
+}
+
+func TestAddNewScriptsBatch_PinsDepsAcrossUtilityUpdates(t *testing.T) {
+	_, st, mux := setupScriptServerTest(t)
+
+	postBatch := func(scripts []AddNewScriptsBatchScript) {
+		t.Helper()
+		body, _ := json.Marshal(AddNewScriptsBatchRequest{Scripts: scripts})
+		req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("batch upload failed: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	postBatch([]AddNewScriptsBatchScript{
+		{Name: "tools.star", Content: "TOOL = 1\n"},
+		{Name: "root.star", Content: "load(\"tools.star\", \"TOOL\")\nROOT = TOOL\n"},
+	})
+
+	rootV1, err := st.GetLatestVersionOfScript(context.Background(), "root.star")
+	if err != nil {
+		t.Fatalf("missing root.star v1: %v", err)
+	}
+	toolsV1, err := st.GetLatestVersionOfScript(context.Background(), "tools.star")
+	if err != nil {
+		t.Fatalf("missing tools.star v1: %v", err)
+	}
+
+	postBatch([]AddNewScriptsBatchScript{
+		{Name: "tools.star", Content: "TOOL = 2\n"},
+	})
+
+	toolsV2, err := st.GetLatestVersionOfScript(context.Background(), "tools.star")
+	if err != nil {
+		t.Fatalf("missing tools.star v2: %v", err)
+	}
+	if toolsV2.ID == toolsV1.ID {
+		t.Fatalf("expected new tools.star id, got the old one")
+	}
+
+	rootDeps, err := st.GetScriptDependencies(context.Background(), rootV1.ID)
+	if err != nil {
+		t.Fatalf("failed to get root deps: %v", err)
+	}
+	if len(rootDeps) != 1 || rootDeps[0].Name != "tools.star" || rootDeps[0].DependencyScriptID != toolsV1.ID {
+		t.Fatalf("root.star v1 should still pin tools.star=%s, got %v", toolsV1.ID, rootDeps)
+	}
+}
+
+func TestAddNewScriptsBatch_ReuploadsSameContentRootWhenDependencyChanges(t *testing.T) {
+	_, st, mux := setupScriptServerTest(t)
+
+	postBatch := func(scripts []AddNewScriptsBatchScript) {
+		t.Helper()
+		body, _ := json.Marshal(AddNewScriptsBatchRequest{Scripts: scripts})
+		req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("batch upload failed: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+
+	rootContents := "load(\"tools.star\", \"TOOL\")\nROOT = TOOL\n"
+	postBatch([]AddNewScriptsBatchScript{
+		{Name: "tools.star", Content: "TOOL = 1\n"},
+		{Name: "root.star", Content: rootContents},
+	})
+
+	rootV1, err := st.GetLatestVersionOfScript(context.Background(), "root.star")
+	if err != nil {
+		t.Fatalf("missing root.star v1: %v", err)
+	}
+	toolsV1, err := st.GetLatestVersionOfScript(context.Background(), "tools.star")
+	if err != nil {
+		t.Fatalf("missing tools.star v1: %v", err)
+	}
+
+	postBatch([]AddNewScriptsBatchScript{
+		{Name: "tools.star", Content: "TOOL = 2\n"},
+		{Name: "root.star", Content: rootContents},
+	})
+
+	rootV2, err := st.GetLatestVersionOfScript(context.Background(), "root.star")
+	if err != nil {
+		t.Fatalf("missing root.star v2: %v", err)
+	}
+	if rootV2.ID == rootV1.ID {
+		t.Fatalf("expected a new root.star version")
+	}
+	toolsV2, err := st.GetLatestVersionOfScript(context.Background(), "tools.star")
+	if err != nil {
+		t.Fatalf("missing tools.star v2: %v", err)
+	}
+	if toolsV2.ID == toolsV1.ID {
+		t.Fatalf("expected a new tools.star version")
+	}
+
+	rootV1Deps, err := st.GetScriptDependencies(context.Background(), rootV1.ID)
+	if err != nil {
+		t.Fatalf("failed to get root v1 deps: %v", err)
+	}
+	if len(rootV1Deps) != 1 || rootV1Deps[0].DependencyScriptID != toolsV1.ID {
+		t.Fatalf("root.star v1 deps mismatch: got %v, want tools v1 %s", rootV1Deps, toolsV1.ID)
+	}
+	rootV2Deps, err := st.GetScriptDependencies(context.Background(), rootV2.ID)
+	if err != nil {
+		t.Fatalf("failed to get root v2 deps: %v", err)
+	}
+	if len(rootV2Deps) != 1 || rootV2Deps[0].DependencyScriptID != toolsV2.ID {
+		t.Fatalf("root.star v2 deps mismatch: got %v, want tools v2 %s", rootV2Deps, toolsV2.ID)
+	}
+}
+
+func TestAddNewScript_ReuploadsSameContentWhenDependencyChanges(t *testing.T) {
+	_, st, mux := setupScriptServerTest(t)
+
+	postScript := func(name, content string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/api/v1/script/"+name, strings.NewReader(content))
+		req.Header.Set("Content-Type", "text/plain")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := postScript("tools.star", "TOOL = 1\n"); rec.Code != http.StatusOK {
+		t.Fatalf("tools v1 upload failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rootContents := "load(\"tools.star\", \"TOOL\")\nROOT = TOOL\n"
+	if rec := postScript("root.star", rootContents); rec.Code != http.StatusOK {
+		t.Fatalf("root v1 upload failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rootV1, err := st.GetLatestVersionOfScript(context.Background(), "root.star")
+	if err != nil {
+		t.Fatalf("missing root.star v1: %v", err)
+	}
+
+	if rec := postScript("tools.star", "TOOL = 2\n"); rec.Code != http.StatusOK {
+		t.Fatalf("tools v2 upload failed: %d %s", rec.Code, rec.Body.String())
+	}
+	toolsV2, err := st.GetLatestVersionOfScript(context.Background(), "tools.star")
+	if err != nil {
+		t.Fatalf("missing tools.star v2: %v", err)
+	}
+
+	if rec := postScript("root.star", rootContents); rec.Code != http.StatusOK {
+		t.Fatalf("same-content root upload should repin deps: %d %s", rec.Code, rec.Body.String())
+	}
+	rootV2, err := st.GetLatestVersionOfScript(context.Background(), "root.star")
+	if err != nil {
+		t.Fatalf("missing root.star v2: %v", err)
+	}
+	if rootV2.ID == rootV1.ID {
+		t.Fatalf("expected a new root.star version")
+	}
+
+	rootV2Deps, err := st.GetScriptDependencies(context.Background(), rootV2.ID)
+	if err != nil {
+		t.Fatalf("failed to get root v2 deps: %v", err)
+	}
+	if len(rootV2Deps) != 1 || rootV2Deps[0].DependencyScriptID != toolsV2.ID {
+		t.Fatalf("root.star v2 deps mismatch: got %v, want tools v2 %s", rootV2Deps, toolsV2.ID)
+	}
+}
+
+func TestAddNewScriptsBatch_DuplicateNameReturnsBadRequest(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+
+	body := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{Name: "a.star", Content: "x = 1\n"},
+			{Name: "a.star", Content: "x = 2\n"},
+		},
+	}
+	b, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected %d, got %d: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "duplicate script name") {
+		t.Fatalf("expected duplicate name error, got: %s", rec.Body.String())
+	}
+}
+
+func TestAddNewScriptsBatch_EmptyNameReturnsBadRequest(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+
+	body := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{Name: "", Content: "x = 1\n"},
+		},
+	}
+	b, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected %d, got %d: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+}
+
+func TestAddNewScriptsBatch_InvalidNamePeriodCountReturnsBadRequest(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+
+	body := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{Name: "a.b.star", Content: "x = 1\n"},
+		},
+	}
+	b, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected %d, got %d: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "exactly one period") {
+		t.Fatalf("expected period-count error, got: %s", rec.Body.String())
+	}
+}
+
+func TestAddNewScriptsBatch_InvalidLoadNameReturnsBadRequest(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+
+	body := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{Name: "a.star", Content: "load(\"../bad.star\", \"x\")\n"},
+		},
+	}
+	b, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected %d, got %d: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "invalid load() script name") {
+		t.Fatalf("expected invalid load name error, got: %s", rec.Body.String())
+	}
+}
+
+func TestAddNewScriptsBatch_SelfLoadReturnsBadRequest(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+
+	body := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{Name: "a.star", Content: "load(\"a.star\", \"x\")\n"},
+		},
+	}
+	b, _ := json.Marshal(body)
+
+	req := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected %d, got %d: %s", http.StatusBadRequest, rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "cannot load itself") {
+		t.Fatalf("expected self-load error, got: %s", rec.Body.String())
+	}
+}
+
+func TestAddNewScriptsBatch_IdenticalToCurrentScriptIsIdempotent(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+
+	// First apply a batch successfully.
+	body1 := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{Name: "a.star", Content: "X = 1\n"},
+		},
+	}
+	b1, _ := json.Marshal(body1)
+	req1 := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b1))
+	req1.Header.Set("Content-Type", "application/json")
+	rec1 := httptest.NewRecorder()
+	mux.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("expected first apply OK, got %d: %s", rec1.Code, rec1.Body.String())
+	}
+
+	body2 := AddNewScriptsBatchRequest{
+		Scripts: []AddNewScriptsBatchScript{
+			{Name: "a.star", Content: "X = 1\n"},
+		},
+	}
+	b2, _ := json.Marshal(body2)
+	req2 := httptest.NewRequest("POST", "/api/v1/script/batch", bytes.NewReader(b2))
+	req2.Header.Set("Content-Type", "application/json")
+	rec2 := httptest.NewRecorder()
+	mux.ServeHTTP(rec2, req2)
+
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected %d, got %d: %s", http.StatusOK, rec2.Code, rec2.Body.String())
+	}
+
+	var resp AddNewScriptsBatchResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if len(resp.Applied) != 1 || resp.Applied[0] != "a.star" {
+		t.Fatalf("expected applied=[a.star], got %v", resp.Applied)
+	}
+}
+
+func TestExecuteScriptEntrypointBodyLimit(t *testing.T) {
+	ss, _, mux := setupScriptServerTest(t)
+	ss.m.Client = fakeLaunchClient{}
+
+	script := `
+def main(payload):
+    """Accept a payload from the request body.
+
+    Args:
+        payload: string, data from the request body.
+    """
+    return len(payload)
+
+wf = register_workflow(main)
+`
+	uploadReq := httptest.NewRequest(http.MethodPost, "/api/v1/script/body_limit.star", strings.NewReader(script))
+	uploadRec := httptest.NewRecorder()
+	mux.ServeHTTP(uploadRec, uploadReq)
+	if uploadRec.Code != http.StatusOK {
+		t.Fatalf("upload status = %d, want %d: %s", uploadRec.Code, http.StatusOK, uploadRec.Body.String())
+	}
+
+	largeArgs, err := json.Marshal(map[string]string{"payload": strings.Repeat("x", 128<<10)})
+	if err != nil {
+		t.Fatalf("failed to marshal args: %v", err)
+	}
+
+	tests := []struct {
+		name       string
+		body       []byte
+		wantStatus int
+	}{
+		{
+			name:       "body over 64 KB starts the workflow",
+			body:       largeArgs,
+			wantStatus: http.StatusAccepted,
+		},
+		{
+			name:       "body over 1 MB is rejected",
+			body:       bytes.Repeat([]byte("x"), maxEntrypointRequestBytes+1),
+			wantStatus: http.StatusRequestEntityTooLarge,
+		},
+		{
+			name:       "invalid JSON is rejected",
+			body:       []byte("{"),
+			wantStatus: http.StatusBadRequest,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/script/body_limit.star/main", bytes.NewReader(test.body))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != test.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", rec.Code, test.wantStatus, rec.Body.String())
+			}
+		})
+	}
+}

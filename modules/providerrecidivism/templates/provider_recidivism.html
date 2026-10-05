@@ -1,0 +1,215 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<span
+    style="margin-left: auto"
+    nve-text="body sm muted"
+    >Last updated: {{renderTime .LastUpdated}}</span
+>
+{{end}} {{define "content"}}
+<style>
+    /* Hide the built-in filter row for the provider recidivism table */
+    #table-provider-recidivism .filter-row {
+        display: none;
+    }
+</style>
+<div class="flex justify-between items-center">
+    <div class="flex items-start gap-md">
+        <div class="flex flex-col gap-sm">
+            <form
+                class="flex items-center gap-sm text-sm"
+                action="/provider_recidivism"
+                method="GET"
+            >
+                <label
+                    for="days-input"
+                    class="px-sm py-xs bg-nv-blue-100 dark:bg-nv-blue-900 text-nv-blue-800 dark:text-nv-blue-100 rounded-md flex items-center gap-xs"
+                >
+                    <span>Showing last</span>
+                    <input
+                        id="days-input"
+                        name="days"
+                        type="number"
+                        min="1"
+                        value="{{.Days}}"
+                        readonly
+                        class="w-16 text-center rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 filter-input"
+                    />
+                    <span>day(s)</span>
+                </label>
+                <input
+                    id="base-url-input"
+                    name="base_url"
+                    type="hidden"
+                    value="{{.BaseURL}}"
+                    class="filter-input"
+                />
+                <!-- Include current failure_group filter and page sizing when reloading the full page -->
+                <input
+                    type="hidden"
+                    name="filter_failure_group"
+                    id="form_filter_failure_group"
+                    value=""
+                />
+                <input
+                    type="hidden"
+                    name="page_size"
+                    id="form_page_size"
+                    value=""
+                />
+                <input
+                    type="hidden"
+                    name="page"
+                    value="1"
+                />
+                <!--
+                    <button type="submit" class="ml-sm px-md py-xs rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700">Query</button>
+                    -->
+            </form>
+        </div>
+    </div>
+    <div class="text-sm text-gray-600 dark:text-gray-400"> Last updated: {{ renderTime .LastUpdated }} </div>
+</div>
+
+<div>
+    <!-- Summary messages aligned with table (hostname column) -->
+    <div class="mb-sm text-sm text-gray-800 dark:text-gray-200">
+        Total unique nodes sent_to_provider in last {{.Days}} days: <span class="font-medium">{{.UniqueNodes}}</span>
+    </div>
+    <div class="mb-xs text-sm text-gray-800 dark:text-gray-200">
+        Total ASSIGNED_TO_PROVIDER events in last {{.Days}} days: <span class="font-medium">{{.TotalEvents}}</span>
+    </div>
+</div>
+<div>
+    <!-- Hidden filter driver for failure_group (HTMX target). Keeping it outside the table for stability -->
+    <input
+        type="hidden"
+        id="filter_failure_group"
+        name="filter_failure_group"
+        class="filter-input"
+        hx-get="/provider_recidivism?page=1"
+        hx-target="#table-content-provider-recidivism"
+        hx-trigger="change"
+        hx-include="#filter_failure_group,#days-input,#base-url-input"
+    />
+
+    <!-- Failure group quick filter (radio) -->
+    <div class="mb-md text-sm text-gray-800 dark:text-gray-200">
+        <fieldset class="space-y-1">
+            <legend class="font-medium mb-xs">Failure group</legend>
+            <label class="flex items-start gap-sm">
+                <input
+                    type="radio"
+                    name="failure_group_choice"
+                    value="all"
+                    onchange="
+                        (function (v) {
+                            var s = document.getElementById('filter_failure_group')
+                            if (s) {
+                                s.value = ''
+                                s.dispatchEvent(new Event('change', { bubbles: true }))
+                            }
+                        })(this.value)
+                    "
+                />
+                <span>show all nodes</span>
+            </label>
+            <label class="flex items-start gap-sm">
+                <input
+                    type="radio"
+                    name="failure_group_choice"
+                    value="different"
+                    onchange="
+                        (function (v) {
+                            var s = document.getElementById('filter_failure_group')
+                            if (s) {
+                                s.value = v === 'all' ? '' : v
+                                s.dispatchEvent(new Event('change', { bubbles: true }))
+                            }
+                        })(this.value)
+                    "
+                />
+                <span>nodes that recycled to provider with different failures</span>
+            </label>
+            <label class="flex items-start gap-sm">
+                <input
+                    type="radio"
+                    name="failure_group_choice"
+                    value="same"
+                    onchange="
+                        (function (v) {
+                            var s = document.getElementById('filter_failure_group')
+                            if (s) {
+                                s.value = v === 'all' ? '' : v
+                                s.dispatchEvent(new Event('change', { bubbles: true }))
+                            }
+                        })(this.value)
+                    "
+                />
+                <span>nodes that recycled to provider with same failures</span>
+            </label>
+            <label class="flex items-start gap-sm">
+                <input
+                    type="radio"
+                    name="failure_group_choice"
+                    value="unknown"
+                    onchange="
+                        (function (v) {
+                            var s = document.getElementById('filter_failure_group')
+                            if (s) {
+                                s.value = v === 'all' ? '' : v
+                                s.dispatchEvent(new Event('change', { bubbles: true }))
+                            }
+                        })(this.value)
+                    "
+                />
+                <span>nodes that recycled to provider with unknown failures</span>
+            </label>
+        </fieldset>
+    </div>
+</div>
+
+{{.Table}}
+
+<script>
+    ;(function syncRadioWithSelect() {
+        var s = document.getElementById('filter_failure_group')
+        var v = s ? s.value : ''
+        var selector = v ? 'input[name="failure_group_choice"][value="' + v + '"]' : 'input[name="failure_group_choice"][value="all"]'
+        var r = document.querySelector(selector)
+        if (r) r.checked = true
+    })()
+    // Keep filter and current page size across full-page Query submits
+    ;(function syncFormHiddenFilter() {
+        var s = document.getElementById('filter_failure_group')
+        var f = document.getElementById('form_filter_failure_group')
+        var ps = document.getElementById('form_page_size')
+        var tablePs = document.getElementById('page-size-provider-recidivism')
+        if (f && s) {
+            f.value = s.value || ''
+        }
+        if (ps && tablePs) {
+            ps.value = tablePs.value || ''
+        }
+        var form = document.querySelector('form[action="/provider_recidivism"]')
+        if (form) {
+            form.addEventListener('submit', function () {
+                if (f && s) {
+                    f.value = s.value || ''
+                }
+                if (ps && tablePs) {
+                    ps.value = tablePs.value || ''
+                }
+            })
+        }
+    })()
+</script>
+{{end}}

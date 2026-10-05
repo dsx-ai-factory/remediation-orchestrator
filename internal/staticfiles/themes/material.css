@@ -1,0 +1,124 @@
+/* Material theme - Material Design color palette */
+/* Source: https://github.com/uiwjs/react-codemirror/tree/master/themes/material */
+/* Copyright (c) 2021 uiw */
+/* SPDX-License-Identifier: MIT */
+
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+div[data-theme="material"] .cm-editor {
+    @apply bg-[#FAFAFA] dark:bg-[#2e3235] text-[#90A4AE] dark:text-[#bdbdbd];
+
+    .material-style-annotation {
+        @apply text-[#E53935] dark:text-[#ff5f52];
+    }
+
+    .material-style-angle-bracket {
+        @apply text-[#90A4AE] dark:text-[#606f7a];
+    }
+
+    .material-style-atom {
+        @apply text-[#90A4AE] dark:text-[#56c8d8];
+    }
+
+    .material-style-comment {
+        @apply text-[#90A4AE] dark:text-[#707d8b] italic;
+    }
+
+    .material-style-constant {
+        @apply text-[#39ADB5] dark:text-[#facf4e];
+    }
+
+    .material-style-content-separator {
+        @apply text-[#90A4AE] dark:text-[#56c8d8];
+    }
+
+    .material-style-definition {
+        @apply text-[#90A4AE] dark:text-[#fa5788];
+    }
+
+    .material-style-emphasis {
+        @apply italic text-[#39ADB5] dark:text-[#99d066];
+    }
+
+    .material-style-function {
+        @apply text-[#6182B8] dark:text-[#56c8d8];
+    }
+
+    .material-style-heading {
+        @apply font-bold text-[#39ADB5] dark:text-[#facf4e];
+    }
+
+    .material-style-invalid {
+        @apply text-[#E5393570] dark:text-[#606f7a] border-b border-dotted border-[#E53935] dark:border-[#ff5f52];
+    }
+
+    .material-style-keyword {
+        @apply text-[#39ADB5] dark:text-[#cf6edf];
+    }
+
+    .material-style-link {
+        @apply underline text-[#39ADB5] dark:text-[#56c8d8];
+    }
+
+    .material-style-meta {
+        @apply text-[#90A4AE] dark:text-[#707d8b];
+    }
+
+    .material-style-monospace {
+        @apply text-[#90A4AE] dark:text-[#bdbdbd];
+    }
+
+    .material-style-number {
+        @apply text-[#F76D47] dark:text-[#ffad42];
+    }
+
+    .material-style-operator {
+        @apply text-[#39ADB5] dark:text-[#7186f0];
+    }
+
+    .material-style-property {
+        @apply text-[#6182B8] dark:text-[#facf4e];
+    }
+
+    .material-style-regexp {
+        @apply text-[#91B859] dark:text-[#ff5f52];
+    }
+
+    .material-style-strong {
+        @apply font-bold text-[#39ADB5] dark:text-[#ff5f52];
+    }
+
+    .material-style-strikethrough {
+        @apply line-through;
+    }
+
+    .material-style-string {
+        @apply text-[#91B859] dark:text-[#99d066];
+    }
+
+    .material-style-tag {
+        @apply text-[#39ADB5] dark:text-[#99d066];
+    }
+
+    .material-style-type {
+        @apply text-[#E2931D] dark:text-[#ffad42];
+    }
+
+    .material-style-variable {
+        @apply text-[#90A4AE] dark:text-[#56c8d8];
+    }
+}

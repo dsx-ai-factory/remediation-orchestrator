@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_binary", "go_test")
+
+go_library(
+    name = "agent_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/NVIDIA/Maestro/cmd/agent",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/agentrelay",
+        "//internal/agentrelay/callhome",
+        "//internal/agentrelay/callhome/v1:callhome",
+        "//internal/ssaauth",
+        "@com_github_prometheus_client_golang//prometheus",
+        "@com_github_prometheus_client_golang//prometheus/promhttp",
+        "@io_opentelemetry_go_otel_exporters_prometheus//:prometheus",
+        "@io_opentelemetry_go_otel_sdk_metric//:metric",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//keepalive",
+    ],
+)
+
+go_binary(
+    name = "agent",
+    base_image = "//validation/images/debian_curl:noble",
+    embed = [":agent_lib"],
+    oci = True,
+    # This image is published by the dedicated Maestro image job, which supplies
+    # its DSX repository at release time.
+    push_to_registry = False,
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "agent_test",
+    srcs = ["main_test.go"],
+    embed = [":agent_lib"],
+    deps = [
+        "@com_github_neilotoole_slogt//:slogt",
+        "@org_golang_google_grpc//:grpc",
+    ],
+)

@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+diff --git a/pkg/infra/models/jira_changelog.go b/pkg/infra/models/jira_changelog.go
+index 7eb5459..fa6dd9e 100644
+--- a/pkg/infra/models/jira_changelog.go
++++ b/pkg/infra/models/jira_changelog.go
+@@ -30,11 +30,11 @@ type IssueChangelogAuthor struct {
+ 
+ // IssueChangelogHistoryItemScheme represents an item in a history of an issue's changelog in Jira.
+ type IssueChangelogHistoryItemScheme struct {
+-	Field      string `json:"field,omitempty"`      // The field of the item.
+-	Fieldtype  string `json:"fieldtype,omitempty"`  // The type of the field.
+-	FieldID    string `json:"fieldId,omitempty"`    // The ID of the field.
+-	From       string `json:"from,omitempty"`       // The previous value of the field.
+-	FromString string `json:"fromString,omitempty"` // The previous value of the field as a string.
+-	To         string `json:"to,omitempty"`         // The new value of the field.
+-	ToString   string `json:"toString,omitempty"`   // The new value of the field as a string.
++	Field      string  `json:"field,omitempty"`      // The field of the item.
++	Fieldtype  string  `json:"fieldtype,omitempty"`  // The type of the field.
++	FieldID    string  `json:"fieldId,omitempty"`    // The ID of the field.
++	From       *string `json:"from,omitempty"`       // The previous value of the field.
++	FromString *string `json:"fromString,omitempty"` // The previous value of the field as a string.
++	To         *string `json:"to,omitempty"`         // The new value of the field.
++	ToString   *string `json:"toString,omitempty"`   // The new value of the field as a string.
+ }

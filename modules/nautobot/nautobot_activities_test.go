@@ -1,0 +1,374 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package nautobot
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/NVIDIA/Maestro/internal/core"
+	"github.com/NVIDIA/Maestro/internal/store"
+	"github.com/NVIDIA/Maestro/internal/store/mockstore"
+	"github.com/NVIDIA/Maestro/internal/temporaltest"
+	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/NVIDIA/Maestro/internal/workflowexec"
+)
+
+func setupTestActivities(t *testing.T) (*nautobotActivities, func()) {
+	mockServer := NewNautobotMockServer(t)
+	server := mockServer.Start()
+	activities := &nautobotActivities{
+		url: server.URL,
+		client: &http.Client{
+			Transport: authRoundTripper{
+				rt:    http.DefaultTransport,
+				token: "testtoken0123456789012345678901234567890",
+			},
+			Timeout: 5 * time.Second,
+		},
+		pollInterval: time.Second,
+	}
+	return activities, mockServer.Close
+}
+
+func TestDcimGet(t *testing.T) {
+	activities, cleanup := setupTestActivities(t)
+	defer cleanup()
+	ctx := context.Background()
+	result, err := activities.dcimGet(ctx, dcimGetArgs{Id: "device-1"})
+	if err != nil {
+		t.Fatalf("get failed: %v", err)
+	}
+	if result.Data.Device.Name != "test-device-1" {
+		t.Errorf("unexpected device result: %+v", result)
+	}
+	if result.Data.Device.ObjectType != "DeviceType" {
+		t.Errorf("unexpected object type: %q", result.Data.Device.ObjectType)
+	}
+	if result.Data.Device.CustomFields.ResourceInfo.Id != "instance-1" {
+		t.Errorf("unexpected instance id: %q", result.Data.Device.CustomFields.ResourceInfo.Id)
+	}
+}
+
+func TestDcimSearch(t *testing.T) {
+	activities, cleanup := setupTestActivities(t)
+	defer cleanup()
+	ctx := context.Background()
+	result, err := activities.dcimSearch(ctx, dcimSearchArgs{Search: "test-device"})
+	if err != nil {
+		t.Fatalf("dcimSearch failed: %v", err)
+	}
+	if len(result.Devices) != 1 || result.Devices[0].Name != "test-device-1" {
+		t.Errorf("unexpected device result: %+v", result.Devices)
+	}
+	if result.Devices[0].ObjectType != "DeviceType" {
+		t.Errorf("unexpected object type: %q", result.Devices[0].ObjectType)
+	}
+	if result.Devices[0].CustomFields.ResourceInfo.Id != "instance-1" {
+		t.Errorf("unexpected instance id: %q", result.Devices[0].CustomFields.ResourceInfo.Id)
+	}
+}
+
+func TestGetStatuses(t *testing.T) {
+	activities, cleanup := setupTestActivities(t)
+	defer cleanup()
+	ctx := context.Background()
+	result, err := activities.getStatuses(ctx, getStatusesArgs{})
+	if err != nil {
+		t.Fatalf("getStatuses failed: %v", err)
+	}
+	if len(result.Data.Statuses) != 2 {
+		t.Errorf("expected 2 statuses, got %d", len(result.Data.Statuses))
+	}
+	for _, status := range result.Data.Statuses {
+		if status.Name != "Active" && status.Name != "Offline" {
+			t.Errorf("unexpected status name: %s", status.Name)
+		}
+	}
+}
+
+func TestGetTags(t *testing.T) {
+	activities, cleanup := setupTestActivities(t)
+	defer cleanup()
+	ctx := context.Background()
+	result, err := activities.getTags(ctx, getTagsArgs{})
+	if err != nil {
+		t.Fatalf("getTags failed: %v", err)
+	}
+	if len(result.Data.Tags) != 2 {
+		t.Errorf("expected 2 tags, got %d", len(result.Data.Tags))
+	}
+}
+
+func TestGetNvlinkDomains(t *testing.T) {
+	activities, cleanup := setupTestActivities(t)
+	defer cleanup()
+	ctx := context.Background()
+	result, err := activities.getNvlinkDomains(ctx, GetNvlinkDomainsArgs{})
+	if err != nil {
+		t.Fatalf("getNvlinkDomains failed: %v", err)
+	}
+	if len(result.Data.NvlinkDomains) != 1 || result.Data.NvlinkDomains[0].Name != "test-domain" || len(result.Data.NvlinkDomains[0].Members) != 1 {
+		t.Errorf("unexpected domain result: %+v", result.Data.NvlinkDomains)
+	}
+	if result.Data.NvlinkDomains[0].ObjectType != "NVLinkDomainType" {
+		t.Errorf("unexpected object type: %q", result.Data.NvlinkDomains[0].ObjectType)
+	}
+	if result.Data.NvlinkDomains[0].Members[0].ObjectType != "DeviceType" {
+		t.Errorf("unexpected member object type: %q", result.Data.NvlinkDomains[0].Members[0].ObjectType)
+	}
+	if result.Data.NvlinkDomains[0].Members[0].CustomFields.ResourceInfo.Id != "instance-1" {
+		t.Errorf("unexpected member instance id: %q", result.Data.NvlinkDomains[0].Members[0].CustomFields.ResourceInfo.Id)
+	}
+	if result.Data.NvlinkDomains[0].Members[0].Name != "test-device-1" {
+		t.Errorf("unexpected member result: %+v", result.Data.NvlinkDomains[0].Members)
+	}
+	if result.Data.NvlinkDomains[0].Members[0].Status.Name != "Active" {
+		t.Errorf("unexpected device status: %+v", result.Data.NvlinkDomains[0].Members[0].Status)
+	}
+}
+
+func TestProcessDeviceCallbacks(t *testing.T) {
+	activities, cleanup := setupTestActivities(t)
+	defer cleanup()
+
+	ctx := context.Background()
+
+	// Create a mock store and add test data
+	mockStore := mockstore.NewMockStore(mockstore.MockStoreData{})
+
+	// Add a test script
+	_, err := mockStore.AddNewScript(ctx, "test_script", "test content", store.DefaultUser)
+	if err != nil {
+		t.Fatalf("failed to add test script: %v", err)
+	}
+
+	m := core.New(mockStore, nil, worker.NewMockWorker(), temporaltest.SetupInProcessTestTemporal(t).GetClient(), workflowexec.NewTenantExecutor(workflowexec.ModeSingle))
+	activities.store = m.Store
+	activities.taskQueue = m.Worker.TaskQueue()
+	activities.executeWorkflow = m.ExecuteWorkflow
+	activities.executeFnForScript = m.ExecuteFnForScript
+
+	// Test processing callbacks
+	result, err := activities.processCallbacks(ctx, processCallbacksArgs{})
+	if err != nil {
+		t.Fatalf("processCallbacks failed: %v", err)
+	}
+
+	if len(result.Errors) > 0 {
+		t.Errorf("expected no errors, got %d errors: %v", len(result.Errors), result.Errors)
+	}
+}
+
+func TestCallNautobotErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		fn   func(*nautobotActivities) error
+	}{
+		{"NonOK", func(a *nautobotActivities) error {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(500)
+				if _, err := w.Write([]byte("error")); err != nil {
+					t.Fatalf("failed to write error: %v", err)
+				}
+			}))
+			defer server.Close()
+			a.url = server.URL
+			_, err := a.callNautobot(context.Background(), "/bad", "GET", nil)
+			return err
+		}},
+		{"BodyReadError", func(a *nautobotActivities) error {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Length", "1")
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				err := conn.Close()
+				if err != nil {
+					t.Fatalf("failed to close connection: %v", err)
+				}
+			}))
+			defer server.Close()
+			a.url = server.URL
+			_, err := a.callNautobot(context.Background(), "/bad", "GET", nil)
+			return err
+		}},
+		{"InvalidEndpointPath", func(a *nautobotActivities) error {
+			_, err := a.callNautobot(context.Background(), "badpath", "GET", nil)
+			return err
+		}},
+		{"Redirect", func(a *nautobotActivities) error {
+			_, err := a.callNautobot(context.Background(), "/redirect", "GET", nil)
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			activities, cleanup := setupTestActivities(t)
+			defer cleanup()
+			err := tt.fn(activities)
+			if err == nil {
+				t.Errorf("expected error in %s", tt.name)
+			}
+		})
+	}
+}
+
+// Helper for add/remove tag and update status tests
+func runTagAndStatusTests(t *testing.T, name string, endpoint string, getObj func(context.Context) *Filterable, addTag func(context.Context, string) error, removeTag func(context.Context, string) error, updateStatus func(context.Context, string) error) {
+	t.Run(name+"_AddRemoveTag", func(t *testing.T) {
+		tests := []struct {
+			testName string
+			tag      string
+			action   string // "add" or "remove"
+			wantErr  string
+		}{
+			{"add new tag", "another-tag", "add", "tag another-tag not found"},
+			{"add existing tag", "test-tag", "add", ""},
+			{"add new-tag", "new-tag", "add", ""},
+			{"remove existing tag", "test-tag", "remove", ""},
+			{"remove non-existent tag", "missing-tag", "remove", "tag missing-tag not found"},
+		}
+		ctx := context.Background()
+		for _, tt := range tests {
+			t.Run(tt.testName, func(t *testing.T) {
+				var err error
+				if tt.action == "add" {
+					err = addTag(ctx, tt.tag)
+				} else {
+					err = removeTag(ctx, tt.tag)
+				}
+				if tt.wantErr == "" && err != nil {
+					t.Errorf("unexpected error: %v", err)
+				}
+				if tt.wantErr != "" && (err == nil || err.Error() != tt.wantErr) {
+					t.Errorf("expected error %q, got %v", tt.wantErr, err)
+				}
+				// Check tags after update
+				filterable := getObj(ctx)
+				tagNames := make(map[string]struct{})
+				for _, tag := range filterable.Tags {
+					tagNames[tag.Name] = struct{}{}
+				}
+				if tt.action == "add" && tt.wantErr == "" && tt.tag != "another-tag" {
+					if _, ok := tagNames[tt.tag]; !ok {
+						t.Errorf("tag %q not found after add", tt.tag)
+					}
+				}
+				if tt.action == "remove" && tt.wantErr == "" {
+					if _, ok := tagNames[tt.tag]; ok {
+						t.Errorf("tag %q still present after remove", tt.tag)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run(name+"_UpdateStatus", func(t *testing.T) {
+		statuses := []string{"Offline", "Active"}
+		ctx := context.Background()
+		for _, status := range statuses {
+			t.Run("update status to "+status, func(t *testing.T) {
+				err := updateStatus(ctx, status)
+				if err != nil {
+					t.Fatalf("updateStatus to %s failed: %v", status, err)
+				}
+				filterable := getObj(ctx)
+				if filterable.Status.Name != status {
+					t.Errorf("expected status %q, got %q", status, filterable.Status.Name)
+				}
+			})
+		}
+	})
+}
+
+func TestDeviceTagAndStatus(t *testing.T) {
+	activities, cleanup := setupTestActivities(t)
+	defer cleanup()
+	endpoint := dcimDevicesPath + "device-1"
+	runTagAndStatusTests(
+		t,
+		"Device",
+		endpoint,
+		func(ctx context.Context) *Filterable {
+			result, err := activities.dcimGet(ctx, dcimGetArgs{Id: "device-1"})
+			if err != nil {
+				t.Fatalf("dcimGet failed: %v", err)
+			}
+			return &Filterable{
+				Id:         result.Data.Device.Id,
+				Tags:       result.Data.Device.Tags,
+				Status:     result.Data.Device.Status,
+				ObjectType: result.Data.Device.ObjectType,
+				Name:       result.Data.Device.Name,
+			}
+		},
+		func(ctx context.Context, tag string) error {
+			_, err := activities.addTag(ctx, tagArgs{Endpoint: endpoint, Tag: tag})
+			return err
+		},
+		func(ctx context.Context, tag string) error {
+			_, err := activities.removeTag(ctx, tagArgs{Endpoint: endpoint, Tag: tag})
+			return err
+		},
+		func(ctx context.Context, status string) error {
+			_, err := activities.updateStatus(ctx, updateStatusArgs{Endpoint: endpoint, Status: status})
+			return err
+		},
+	)
+}
+
+func TestDomainTagAndStatus(t *testing.T) {
+	activities, cleanup := setupTestActivities(t)
+	defer cleanup()
+	endpoint := nvlinkDomainsPath + "domain-1"
+	runTagAndStatusTests(
+		t,
+		"Domain",
+		endpoint,
+		func(ctx context.Context) *Filterable {
+			result, err := activities.getNvlinkDomains(ctx, GetNvlinkDomainsArgs{})
+			if err != nil {
+				t.Fatalf("getNvlinkDomains failed: %v", err)
+			}
+			var domain *NvlinkDomain
+			for i := range result.Data.NvlinkDomains {
+				if result.Data.NvlinkDomains[i].Id == "domain-1" {
+					domain = &result.Data.NvlinkDomains[i]
+					break
+				}
+			}
+			if domain == nil {
+				t.Fatalf("domain %s not found", "domain-1")
+			}
+			return &Filterable{
+				Id:         domain.Id,
+				Tags:       domain.Tags,
+				Status:     domain.Status,
+				ObjectType: domain.ObjectType,
+				Name:       domain.Name,
+			}
+		},
+		func(ctx context.Context, tag string) error {
+			_, err := activities.addTag(ctx, tagArgs{Endpoint: endpoint, Tag: tag})
+			return err
+		},
+		func(ctx context.Context, tag string) error {
+			_, err := activities.removeTag(ctx, tagArgs{Endpoint: endpoint, Tag: tag})
+			return err
+		},
+		func(ctx context.Context, status string) error {
+			_, err := activities.updateStatus(ctx, updateStatusArgs{Endpoint: endpoint, Status: status})
+			return err
+		},
+	)
+}

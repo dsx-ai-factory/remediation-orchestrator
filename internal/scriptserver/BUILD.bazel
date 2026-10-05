@@ -1,0 +1,112 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "scriptserver",
+    srcs = [
+        "blue_green_handlers.go",
+        "blue_green_template_helpers.go",
+        "bulk_cancel_workflow.go",
+        "bulk_restart_workflow.go",
+        "bulk_terminate_workflow.go",
+        "script_explorer.go",
+        "script_explorer_api.go",
+        "script_server.go",
+        "test_data.go",
+    ],
+    embedsrcs = [
+        "templates/script_debug.html",
+        "templates/script_detail.html",
+        "templates/script_explorer.html",
+        "templates/script_timeline.html",
+        "templates/script_analysis.html",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/internal/scriptserver",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/core",
+        "//internal/highlight",
+        "//internal/htmlutil",
+        "//internal/router",
+        "//internal/scriptrt",
+        "//internal/scriptworkflow",
+        "//internal/store",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/toposort",
+        "//internal/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = ["//internal/scriptserver:templates"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "scriptserver_test",
+    srcs = [
+        "script_server_test.go",
+        "tenant_fetch_test.go",
+    ],
+    embed = [":scriptserver"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/core",
+        "//internal/scriptrt",
+        "//internal/store",
+        "//internal/store/mockstore",
+        "//internal/tenant",
+        "//internal/tenantfetchtest",
+        "//internal/tenantmanager",
+        "//internal/tenantstore",
+        "//internal/worker",
+        "//internal/workflowexec",
+        "//modules/workflows",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//client",
+    ],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/script_analysis.html",
+        "templates/script_debug.html",
+        "templates/script_detail.html",
+        "templates/script_explorer.html",
+        "templates/script_timeline.html",
+    ],
+)
+
+js_library(
+    name = "scriptserver_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+)

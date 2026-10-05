@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_test(
+    name = "enroot_test",
+    srcs = [
+        "attempt_test.go",
+        "result_test.go",
+        "run_test.go",
+        "script_test.go",
+        "upload_handoff_test.go",
+        "validation_test.go",
+    ],
+    embed = [":enroot"],
+    deps = [
+        "//internal/scriptrt",
+        "//modules/command",
+        "//modules/filetransfer",
+        "//third_party/starlark-go/starlark",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_library(
+    name = "enroot",
+    srcs = [
+        "attempt.go",
+        "cleanup.go",
+        "config.go",
+        "enroot.go",
+        "paths.go",
+        "result.go",
+        "run.go",
+        "upload_handoff.go",
+        "validation.go",
+    ],
+    embedsrcs = [
+        "attempt.sh",
+        "cleanup.sh",
+        "upload_handoff.sh",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/enroot",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/scriptrt",
+        "//modules/command",
+        "//modules/filetransfer",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "messaging",
+    srcs = [
+        "author.go",
+        "messaging.go",
+        "option.go",
+        "revision.go",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/messaging",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/scriptrt",
+        "//internal/wfutil",
+        "//third_party/starlark-go/starlark",
+    ],
+)
+
+go_test(
+    name = "messaging_test",
+    srcs = ["revision_test.go"],
+    embed = [":messaging"],
+    deps = [
+        "//internal/scriptrt",
+        "//third_party/starlark-go/starlark",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)

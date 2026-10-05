@@ -1,0 +1,270 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package objectstore
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/log"
+	"go.temporal.io/sdk/temporal"
+
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+)
+
+const (
+	activity_GetFile = "get_file"
+	s3Prefix         = "s3://"
+)
+
+type objectStoreActivities struct {
+	objectStoreProvider ObjectStoreProvider
+	bucketName          string
+	fileSourceName      string
+}
+
+func newActivity(objectStoreProvider ObjectStoreProvider, bucketName, fileSourceName string) *objectStoreActivities {
+	return &objectStoreActivities{
+		objectStoreProvider: objectStoreProvider,
+		bucketName:          bucketName,
+		fileSourceName:      fileSourceName,
+	}
+}
+
+type (
+	getFileArgs struct {
+		FilePath string `json:"file_path"`
+	}
+	getFileResult struct {
+		File *scriptrt.File `json:"file"`
+	}
+)
+
+func (sa *objectStoreActivities) getFile(ctx context.Context, args getFileArgs) (*getFileResult, error) {
+	l := activity.GetLogger(ctx)
+
+	bucketName, filePath, err := parsePath(args.FilePath, sa.bucketName)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"failed to parse file path",
+			"InvalidFilePath",
+			err,
+		)
+	}
+
+	l = log.With(l, "BucketName", bucketName, "FilePath", filePath)
+
+	l.Info("Fetching metadata of file")
+	exists, size, err := sa.objectStoreProvider.ObjectExists(ctx, bucketName, filePath)
+	if err != nil {
+		return nil, fmt.Errorf("checking file exists: %w", err)
+	}
+
+	if !exists {
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("file %q does not exist", filePath),
+			"FileNotFound",
+			nil,
+		)
+	}
+
+	fd := &fileDetails{
+		bucketName:     bucketName,
+		filePath:       filePath,
+		fileSourceName: sa.fileSourceName,
+	}
+	return &getFileResult{
+		File: &scriptrt.File{
+			Name:                 fd.Name(),
+			FileSource:           fd.FileSourceName(),
+			FileSourceInternalID: fd.InternalID(),
+			Size:                 size,
+		},
+	}, nil
+}
+
+type (
+	ListArgs struct {
+		Prefix string `json:"prefix"`
+	}
+	ListResult struct {
+		Objects []string `json:"objects"`
+	}
+)
+
+func (sa *objectStoreActivities) list(ctx context.Context, args ListArgs) (*ListResult, error) {
+	l := activity.GetLogger(ctx)
+
+	bucketName, prefix, err := parsePath(args.Prefix, sa.bucketName)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"failed to parse prefix",
+			"InvalidPrefix",
+			err,
+		)
+	}
+
+	l = log.With(l, "BucketName", bucketName, "Prefix", prefix)
+
+	l.Info("listing objects")
+	objects, err := sa.objectStoreProvider.List(ctx, bucketName, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("listing objects: %w", err)
+	}
+
+	return &ListResult{Objects: objects}, nil
+}
+
+type (
+	UploadFileArgs struct {
+		File   *scriptrt.File `json:"file"`
+		Prefix string         `json:"prefix"`
+	}
+	UploadFileResult struct {
+		FilePath string `json:"file_path"`
+	}
+)
+
+func (sa *objectStoreActivities) uploadFile(ctx context.Context, args UploadFileArgs) (*UploadFileResult, error) {
+	l := activity.GetLogger(ctx)
+
+	bucketName, filePath, err := parsePath(args.Prefix, sa.bucketName)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"failed to parse prefix",
+			"InvalidPrefix",
+			err,
+		)
+	}
+	filePath = filePath + "/" + filepath.Base(args.File.Name)
+	if filePath == "/" {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"file path is empty",
+			"InvalidFilePath",
+			nil,
+		)
+	}
+
+	l = log.With(l, "BucketName", bucketName, "FilePath", filePath)
+
+	l.Info("opening source file")
+	reader, err := args.File.Open(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading file: %w", err)
+	}
+
+	l.Info("uploading file")
+	err = sa.objectStoreProvider.Upload(ctx, bucketName, filePath, reader)
+	if err != nil {
+		return nil, fmt.Errorf("uploading file: %w", err)
+	}
+
+	return &UploadFileResult{FilePath: filePath}, nil
+}
+
+type (
+	CreateReadOnlyPresignedRequestArgs struct {
+		Path     string
+		Duration time.Duration
+	}
+	CreateReadOnlyPresignedRequestResult struct {
+		Request *PresignedRequest
+	}
+)
+
+func (sa *objectStoreActivities) createReadOnlyPresignedRequest(ctx context.Context, args CreateReadOnlyPresignedRequestArgs) (*CreateReadOnlyPresignedRequestResult, error) {
+	l := activity.GetLogger(ctx)
+
+	bucketName, path, err := parsePath(args.Path, sa.bucketName)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"failed to parse prefix",
+			"InvalidPrefix",
+			err,
+		)
+	}
+
+	if args.Duration == 0 {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"duration is required",
+			"InvalidDuration",
+			nil,
+		)
+	}
+
+	l = log.With(l, "BucketName", bucketName, "Path", path, "Duration", args.Duration)
+
+	l.Info("creating read-only presigned URL")
+	request, err := sa.objectStoreProvider.CreateReadOnlyPresignedURL(ctx, bucketName, path, args.Duration, slog.New(scriptrt.NewWorkflowSlogHandler(l)))
+	if err != nil {
+		return nil, fmt.Errorf("creating read-only presigned URL: %w", err)
+	}
+
+	return &CreateReadOnlyPresignedRequestResult{Request: request}, nil
+}
+
+type (
+	CreateWritePresignedPostArgs struct {
+		Path     string
+		Duration time.Duration
+	}
+	CreateWritePresignedPostResult struct {
+		Post *PresignedPost
+	}
+)
+
+func (sa *objectStoreActivities) createWritePresignedPost(ctx context.Context, args CreateWritePresignedPostArgs) (*CreateWritePresignedPostResult, error) {
+	l := activity.GetLogger(ctx)
+
+	bucketName, path, err := parsePath(args.Path, sa.bucketName)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"failed to parse prefix",
+			"InvalidPrefix",
+			err,
+		)
+	}
+
+	if args.Duration == 0 {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"duration is required",
+			"InvalidDuration",
+			nil,
+		)
+	}
+
+	l = log.With(l, "Duration", args.Duration)
+
+	l.Info("creating write presigned post")
+	post, err := sa.objectStoreProvider.CreateWritePresignedPost(ctx, bucketName, path, args.Duration, slog.New(scriptrt.NewWorkflowSlogHandler(l)))
+	if err != nil {
+		return nil, fmt.Errorf("creating write presigned post: %w", err)
+	}
+
+	return &CreateWritePresignedPostResult{Post: post}, nil
+}
+
+func parsePath(path, defaultBucketName string) (string, string, error) {
+	if strings.HasPrefix(path, s3Prefix) {
+		path2 := strings.Split(path, s3Prefix)[1]
+		parts := strings.Split(path2, "/")
+		if len(parts) > 1 {
+			return parts[0], strings.Join(parts[1:], "/"), nil
+		}
+		return "", "", fmt.Errorf("invalid path: %q", path)
+	}
+	return defaultBucketName, path, nil
+}

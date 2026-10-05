@@ -1,0 +1,204 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package metrics
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/NVIDIA/Maestro/internal/telemetry"
+	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/NVIDIA/Maestro/internal/worker"
+)
+
+// datacenter_name carries the tenant's configured datacenter, which is neither
+// the tenant's identity nor unique across tenants. tenant is emitted alongside
+// it so consumers can attribute a script metric to the tenant that recorded it.
+func TestScriptMetricsEmitTenantAlongsideDatacenterName(t *testing.T) {
+	tenantcontext.ConfigureMetricTenant("configured-default", "", "")
+	t.Cleanup(func() { tenantcontext.ConfigureMetricTenant("", "", "") })
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	reader := sdkmetric.NewManualReader()
+	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+
+	m := NewModule(worker.NewMockWorker(), meterProvider, "test-datacenter", logger)
+	ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), tenant.DefaultTenantUUID.String())
+	ctx = tenantcontext.WithTenantIDInContext(ctx, tenant.DefaultTenantID)
+
+	if _, err := m.IncrementIntCounter(ctx, IncrementIntCounterArgs{
+		CounterName:        "maestro_test_counter",
+		CounterDescription: "counter used to assert label injection",
+		IncrementValue:     1,
+	}); err != nil {
+		t.Fatalf("IncrementIntCounter() error = %v", err)
+	}
+	if _, err := m.RecordFloatHistogram(ctx, RecordFloatHistogramArgs{
+		HistogramName:        "maestro_test_histogram",
+		HistogramDescription: "histogram used to assert label injection",
+		HistogramBoundaries:  []float64{1},
+		Value:                1,
+	}); err != nil {
+		t.Fatalf("RecordFloatHistogram() error = %v", err)
+	}
+	// The gauge writes a companion "<name>_last_updated_timestamp" series, so
+	// both halves have to carry the label or the freshness join in the alerts
+	// drops the tenant dimension.
+	if _, err := m.SetIntGauge(ctx, SetIntGaugeArgs{
+		GaugeName:        "maestro_test_gauge",
+		GaugeDescription: "gauge used to assert label injection",
+		GaugeValue:       1,
+	}); err != nil {
+		t.Fatalf("SetIntGauge() error = %v", err)
+	}
+
+	assertTenantAndDatacenter(t, collectMetricAttrs(t, reader), "configured-default", []string{
+		"maestro_test_counter",
+		"maestro_test_histogram",
+		"maestro_test_gauge",
+		"maestro_test_gauge" + telemetry.TimestampMetricSuffix,
+	})
+}
+
+// Post-gate script runs bypass activity scheduling and record straight from the
+// workflow goroutine via tenantAttrFromWorkflow, which reads propagated
+// workflow context values rather than an activity context. That is a separate
+// code path from the activity entry points, so it is asserted separately.
+func TestScriptMetricsEmitTenantFromWorkflowBypassPaths(t *testing.T) {
+	tenantcontext.ConfigureMetricTenant("configured-default", "", "")
+	t.Cleanup(func() { tenantcontext.ConfigureMetricTenant("", "", "") })
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	reader := sdkmetric.NewManualReader()
+	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+
+	m := NewModule(worker.NewMockWorker(), meterProvider, "test-datacenter", logger)
+
+	// The bypass helpers resolve instruments from the defined map rather than
+	// registering them, so each has to be defined before it can be recorded.
+	if err := m.DefineIntCounter("maestro_bypass_counter", "counter used to assert label injection"); err != nil {
+		t.Fatalf("DefineIntCounter() error = %v", err)
+	}
+	if err := m.DefineFloatHistogram("maestro_bypass_histogram", "histogram used to assert label injection", []float64{1}); err != nil {
+		t.Fatalf("DefineFloatHistogram() error = %v", err)
+	}
+	if err := m.DefineIntGauge("maestro_bypass_gauge", "gauge used to assert label injection"); err != nil {
+		t.Fatalf("DefineIntGauge() error = %v", err)
+	}
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	workflowFn := func(ctx workflow.Context) error {
+		ctx = tenantcontext.WithTenantUUID(ctx, tenant.DefaultTenantUUID.String())
+		ctx = tenantcontext.WithTenantID(ctx, tenant.DefaultTenantID)
+
+		if _, err := m.incrementIntCounterBypass(ctx, IncrementIntCounterArgs{
+			CounterName:    "maestro_bypass_counter",
+			IncrementValue: 1,
+		}); err != nil {
+			return err
+		}
+		if _, err := m.recordFloatHistogramBypass(ctx, RecordFloatHistogramArgs{
+			HistogramName: "maestro_bypass_histogram",
+			Value:         1,
+		}); err != nil {
+			return err
+		}
+		_, err := m.setIntGaugeBypass(ctx, SetIntGaugeArgs{
+			GaugeName:  "maestro_bypass_gauge",
+			GaugeValue: 1,
+		})
+		return err
+	}
+
+	env.ExecuteWorkflow(workflowFn)
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("workflow error = %v", err)
+	}
+
+	assertTenantAndDatacenter(t, collectMetricAttrs(t, reader), "configured-default", []string{
+		"maestro_bypass_counter",
+		"maestro_bypass_histogram",
+		"maestro_bypass_gauge",
+		"maestro_bypass_gauge" + telemetry.TimestampMetricSuffix,
+	})
+}
+
+// collectMetricAttrs flushes the reader and returns the attribute set of each
+// collected metric's first data point, keyed by metric name.
+func collectMetricAttrs(t *testing.T, reader *sdkmetric.ManualReader) map[string]map[string]string {
+	t.Helper()
+
+	var resourceMetrics metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &resourceMetrics); err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+
+	seen := map[string]map[string]string{}
+	for _, scopeMetrics := range resourceMetrics.ScopeMetrics {
+		for _, collected := range scopeMetrics.Metrics {
+			var points []attribute.Set
+			switch data := collected.Data.(type) {
+			case metricdata.Sum[int64]:
+				for _, dp := range data.DataPoints {
+					points = append(points, dp.Attributes)
+				}
+			case metricdata.Histogram[float64]:
+				for _, dp := range data.DataPoints {
+					points = append(points, dp.Attributes)
+				}
+			case metricdata.Gauge[int64]:
+				for _, dp := range data.DataPoints {
+					points = append(points, dp.Attributes)
+				}
+			case metricdata.Gauge[float64]:
+				for _, dp := range data.DataPoints {
+					points = append(points, dp.Attributes)
+				}
+			default:
+				t.Fatalf("%s has unexpected data type %T", collected.Name, collected.Data)
+			}
+			if len(points) == 0 {
+				t.Fatalf("%s collected no data points", collected.Name)
+			}
+			attrs := map[string]string{}
+			for _, attr := range points[0].ToSlice() {
+				attrs[string(attr.Key)] = attr.Value.AsString()
+			}
+			seen[collected.Name] = attrs
+		}
+	}
+	return seen
+}
+
+func assertTenantAndDatacenter(t *testing.T, seen map[string]map[string]string, wantTenant string, names []string) {
+	t.Helper()
+
+	for _, name := range names {
+		attrs, ok := seen[name]
+		if !ok {
+			t.Fatalf("metric %s not collected", name)
+		}
+		if got := attrs["tenant"]; got != wantTenant {
+			t.Errorf("%s tenant = %q, want %q", name, got, wantTenant)
+		}
+		if got := attrs["datacenter_name"]; got != "test-datacenter" {
+			t.Errorf("%s datacenter_name = %q, want %q", name, got, "test-datacenter")
+		}
+	}
+}

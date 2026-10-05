@@ -1,0 +1,213 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+services:
+    # Ultimately, Maestro depends on two core dependencies:
+    # - A Postgres database
+    # - Temporal
+
+    # ----- MAESTRO'S DATABASE -----
+
+    maestro-postgresql:
+        image: postgres:16.4
+        environment:
+            - POSTGRES_USER=maestro
+            - POSTGRES_PASSWORD=maestro
+        ports:
+            - 5432:5432
+        volumes:
+            - maestro-pg-data:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U maestro']
+            interval: 3s
+            timeout: 5s
+            retries: 5
+
+    # ----- TEMPORAL -----
+
+    temporal:
+        image: temporalio/auto-setup:1.28.0
+        environment:
+            - DB=postgres12
+            - DB_PORT=5432
+            - POSTGRES_SEEDS=temporal-postgresql
+            - POSTGRES_USER=temporal
+            - POSTGRES_PWD=temporal
+        ports:
+            - 7233:7233
+        depends_on:
+            temporal-postgresql:
+                condition: service_healthy
+        healthcheck:
+            test:
+                [
+                    'CMD-SHELL',
+                    'temporal --address temporal:7233 workflow list --limit 1',
+                ]
+            interval: 3s
+            timeout: 5s
+            start_period: 5s
+            retries: 5
+
+    temporal-postgresql:
+        image: postgres:16.4
+        environment:
+            - POSTGRES_USER=temporal
+            - POSTGRES_PASSWORD=temporal
+        ports:
+            - 5433:5432
+        volumes:
+            - temporal-pg-data:/var/lib/postgresql/data
+        healthcheck:
+            test: ['CMD-SHELL', 'pg_isready -U temporal']
+            interval: 3s
+            timeout: 5s
+            retries: 5
+
+    temporal-ui:
+        depends_on:
+            temporal:
+                condition: service_healthy
+        environment:
+            - TEMPORAL_CSRF_COOKIE_INSECURE=true
+            - TEMPORAL_ADDRESS=temporal:7233
+        image: temporalio/ui:2.39.0
+        ports:
+            - 8080:8080
+
+    temporal-admin-tools:
+        depends_on:
+            temporal:
+                condition: service_healthy
+        environment:
+            - TEMPORAL_ADDRESS=temporal:7233
+        image: temporalio/admin-tools:1.28
+        command:
+            [
+                '/bin/sh',
+                '-c',
+                'for attr in CreatedBy ScriptWorkflowName Hostname ClusterID TenantUUID; do temporal operator search-attribute create --name="$$attr" --type="Keyword" || { status="$$?"; temporal operator search-attribute list | grep -q "$$attr" || exit "$$status"; }; done',
+            ]
+        entrypoint: ['']
+
+    # ----- OTLP (traces/metrics) -----
+
+    otel-lgtm:
+        # image: grafana/otel-lgtm
+        image: grafana/otel-lgtm:0.11.5
+        ports:
+            - 3000:3000 # Grafana UI
+            - 4318:4318 # endpoint for otel traces/metrics over HTTP
+
+    # ----- RustFS (S3-compatible object storage) -----
+
+    rustfs:
+        image: rustfs/rustfs:1.0.0@sha256:8cc9801755448b71a786705ce76692c77e14936cccd87cf2fc31842e58f4d1ff
+        command: /data
+        environment:
+            - RUSTFS_ACCESS_KEY=maestro-access-key
+            - RUSTFS_SECRET_KEY=maestro-secret-key
+            - RUSTFS_CONSOLE_ENABLE=true
+        ports:
+            - 9000:9000 # API endpoint
+            - 9001:9001 # Console UI
+        volumes:
+            - rustfs-data:/data
+        healthcheck:
+            test: ['CMD', 'curl', '-f', 'http://localhost:9000/health']
+            interval: 5s
+            timeout: 5s
+            retries: 5
+            start_period: 10s
+
+    rustfs-init:
+        image: public.ecr.aws/aws-cli/aws-cli:2.31.1@sha256:703a169d6c8ba6e11eb52fb12a5cba8d5ff6926415afce2d95df578ef3bf9d1d
+        depends_on:
+            rustfs:
+                condition: service_healthy
+        environment:
+            - AWS_ACCESS_KEY_ID=maestro-access-key
+            - AWS_SECRET_ACCESS_KEY=maestro-secret-key
+            - AWS_DEFAULT_REGION=us-east-1
+            - AWS_EC2_METADATA_DISABLED=true
+        entrypoint: ['/bin/sh', '-ec']
+        command:
+            - |
+                for bucket in maestro wfrun hobbits; do
+                    aws --endpoint-url http://rustfs:9000 s3api head-bucket --bucket "$$bucket" 2>/dev/null ||
+                        aws --endpoint-url http://rustfs:9000 s3api create-bucket --bucket "$$bucket"
+                done
+
+    # ----- MQTT Broker -----
+    # Optional: not started by default. Only needed if you run the `mqtt` module
+    # (see [modules.mqtt] in local_config). To include:
+    #   docker compose -f docker-compose.yml --profile mqtt up
+    mosquitto:
+        profiles:
+            - mqtt
+        image: eclipse-mosquitto:2
+        ports:
+            - 1883:1883
+        volumes:
+            - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+        healthcheck:
+            test: ['CMD-SHELL', 'mosquitto_pub -t /healthcheck -m ok -i healthcheck']
+            interval: 5s
+            timeout: 5s
+            retries: 5
+
+    # ----- Vite (frontend dev server) -----
+    # Optional: not started by default. To include: docker compose --profile frontend up
+    # Serves Maestro static assets from the current workspace so you don't need to run
+    # `bazel run //internal/staticfiles:dev` when Maestro runs on the host.
+    # Run compose from repo root so the workspace mount (../..) resolves correctly.
+    # Dependencies come from the workspace install. This container has no npm registry
+    # access, and its pnpm would want a different store than the workspace one, so it
+    # verifies node_modules rather than trying to install into it.
+    maestro-vite:
+        profiles:
+            - frontend
+        image: node:20-bookworm-slim
+        working_dir: /workspace
+        command:
+            - /bin/sh
+            - -c
+            - |
+                set -eu
+                test -f node_modules/@nvidia-elements/core/package.json || {
+                    echo "maestro-vite: node_modules is missing @nvidia-elements/core. Install dependencies at the repository root inside the devcontainer (see LOCAL_DEVELOPMENT.md), then restart this service." >&2
+                    exit 1
+                }
+                exec node node_modules/vite/bin/vite.js --config internal/staticfiles/vite.config.ts --host 0.0.0.0
+        ports:
+            - 5173:5173
+        environment:
+            # Pass through host env; defaults used when unset
+            - MAESTRO_FRONTEND_DEV_SERVER_HOST=${MAESTRO_FRONTEND_DEV_SERVER_HOST:-localhost}
+            - MAESTRO_FRONTEND_DEV_SERVER_PORT=${MAESTRO_FRONTEND_DEV_SERVER_PORT:-5173}
+        volumes:
+            - ../..:/workspace
+        healthcheck:
+            test:
+                [
+                    'CMD-SHELL',
+                    'node -e "require(\"http\").get(\"http://localhost:5173/htmx-setup.ts\", r => { r.resume(); process.exit(r.statusCode === 200 ? 0 : 1); }).on(\"error\", () => process.exit(1))"',
+                ]
+            interval: 5s
+            timeout: 5s
+            start_period: 30s
+            retries: 5
+
+volumes:
+    # Named so `docker compose down` keeps Postgres and RustFS data.
+    # `docker compose down --volumes` deletes them.
+    maestro-pg-data:
+    temporal-pg-data:
+    rustfs-data:

@@ -1,0 +1,118 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package jira
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
+
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/NVIDIA/Maestro/internal/wfutil"
+	"github.com/NVIDIA/Maestro/modules/atlassian"
+	"github.com/NVIDIA/Maestro/modules/messaging"
+)
+
+func fieldSchemaFormat(schema *models.IssueFieldSchemaScheme) string {
+	f := schema.Custom
+	if f == "" {
+		f = schema.System
+	}
+	return FormatJiraJsonPrefix + "." + f + "+json"
+}
+
+func fieldIDForRevision(rev *messaging.Revision) string {
+	switch rev.Element() {
+	case messaging.ElementAttachment:
+		return "attachment"
+	case messaging.ElementComment:
+		return "comment"
+	case messaging.ElementField:
+		if k, ok := rev.Key(); ok {
+			return k
+		}
+		return ""
+	case messaging.ElementLink:
+		return "RemoteWorkItemLink"
+	case messaging.ElementAssignment:
+		return "assignee"
+	case messaging.ElementMessage:
+		return "summary"
+	case messaging.ElementStatus:
+		return "status"
+	default:
+		return ""
+	}
+}
+
+type standardIdentifiers struct {
+	ID          string `json:"id,omitempty"`
+	AccountID   string `json:"accountId,omitempty"`
+	Value       string `json:"value,omitempty"`
+	Name        string `json:"name,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
+	Key         string `json:"key,omitempty"`
+}
+
+func (i standardIdentifiers) Empty() bool {
+	return i.ID == "" && i.AccountID == "" && i.Value == "" && i.Name == "" && i.DisplayName == "" && i.Key == ""
+}
+
+func getStandardIDs(v any) (standardIdentifiers, error) {
+	return atlassian.CoerceViaJSONTo[standardIdentifiers](v)
+}
+
+func attachmentToFile(connectionName string, attachment *models.IssueAttachmentScheme) *scriptrt.File {
+	return scriptrt.NewFileWithSize(
+		attachment.Filename,
+		fmt.Sprintf("%s:%s", ModuleName, connectionName),
+		attachment.Content,
+		int64(attachment.Size))
+}
+
+func isMediaNodeWithID(n *models.CommentNodeScheme) bool {
+	if n.Type != "media" {
+		return false
+	}
+	t, _ := n.Attrs["type"].(string)
+	return t == "file" || t == "image"
+}
+
+func commentNodeMediaIDs(node *models.CommentNodeScheme) []string {
+	mediaIDs := make(map[string]struct{})
+	var visit func(n *models.CommentNodeScheme)
+	visit = func(n *models.CommentNodeScheme) {
+		if isMediaNodeWithID(n) {
+			if s, ok := n.Attrs["id"].(string); ok {
+				mediaIDs[s] = struct{}{}
+			}
+		}
+		for _, c := range n.Content {
+			visit(c)
+		}
+	}
+	visit(node)
+	return slices.Collect(wfutil.DeterministicKeys(mediaIDs))
+}
+
+func visitCommentMediaNodes(node *models.CommentNodeScheme, fn func(n *models.CommentNodeScheme)) {
+	var visit func(n *models.CommentNodeScheme)
+	visit = func(n *models.CommentNodeScheme) {
+		if isMediaNodeWithID(n) {
+			fn(n)
+		}
+		for _, c := range n.Content {
+			visit(c)
+		}
+	}
+	visit(node)
+}

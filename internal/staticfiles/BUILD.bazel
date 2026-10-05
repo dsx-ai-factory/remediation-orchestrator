@@ -1,0 +1,443 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_jest//jest:defs.bzl", "jest_test")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@aspect_rules_ts//ts:defs.bzl", "ts_config", "ts_project")
+load("@npm//:vite/package_json.bzl", vite_bin = "bin")
+load("@rules_go//go:def.bzl", "go_library")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "staticfiles",
+    srcs = [
+        "manifest.go",
+        "static.go",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/internal/staticfiles",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/staticurl",
+        "@com_github_klauspost_compress//gzhttp",
+    ],
+)
+
+# TS/TSX sources shared by typecheck and frontend build
+filegroup(
+    name = "ts_srcs",
+    srcs = glob(
+        [
+            "*.ts",
+            "*.tsx",
+            "*.d.ts",
+            "charts/**/*.ts",
+            "components/**/*.ts",
+            "components/**/*.tsx",
+            "screen_test/**/*.ts",
+            "screen_test/**/*.tsx",
+            "themes/**/*.js",
+        ],
+        exclude = [
+            "*.test.ts",
+            "**/*.test.ts",
+        ],
+    ),
+)
+
+# Test sources kept separate so they don't end up in the frontend bundle
+# or in the production typecheck.
+filegroup(
+    name = "ts_test_srcs",
+    srcs = [
+        "components/charts/chart-config.ts",
+        "components/charts/chart-types.ts",
+        "components/charts/useChartTheme.ts",
+        "pct_gauge_helpers.test.ts",
+        "pct_gauge_helpers.ts",
+        "screen_test/compare-config.test.ts",
+        "screen_test/compare-config.ts",
+    ],
+)
+
+ts_config(
+    name = "tsconfig_tests",
+    src = "tsconfig.test.json",
+    deps = [":tsconfig"],
+)
+
+ts_config(
+    name = "tsconfig_typecheck",
+    src = "tsconfig.typecheck.json",
+    deps = [":tsconfig"],
+)
+
+ts_project(
+    name = "staticfiles_tests",
+    srcs = [":ts_test_srcs"],
+    args = ["--pretty"],
+    transpiler = "tsc",
+    tsconfig = ":tsconfig_tests",
+    deps = [
+        "//:node_modules/@jest/globals",
+        "//:node_modules/@types/react",
+        "//:node_modules/react",
+    ],
+)
+
+jest_test(
+    name = "staticfiles_jest",
+    config = "jest.config.mjs",
+    data = [
+        "package.json",
+        "timeline_utils.js",
+        "timeline_utils.test.js",
+        "workflow_analysis_client.js",
+        "workflow_analysis_client.test.js",
+        "workflow_analysis_model.js",
+        "workflow_analysis_model.test.js",
+        "workflow_timeline_model.js",
+        "workflow_timeline_model.test.js",
+        ":staticfiles_tests",
+    ],
+    node_modules = "//:node_modules",
+    node_options = [
+        "--experimental-vm-modules",
+    ],
+)
+
+# Expose the typescript sources as a library
+js_library(
+    name = "ts_srcs_js_library",
+    srcs = [":ts_srcs"],
+    visibility = ["//visibility:public"],
+)
+
+# CSS co-located with components/ — needed by external consumers that import
+# components/* files (e.g., baggins viewer) since vite resolves CSS imports
+# relative to the .tsx files.
+js_library(
+    name = "components_css",
+    srcs = glob(["components/**/*.css"]),
+    visibility = ["//visibility:public"],
+)
+
+# All JS/TS/CSS source files for the frontend build
+filegroup(
+    name = "frontend_srcs",
+    srcs = glob(
+        [
+            "*.js",
+            "*.jsx",
+            "*.css",
+            "components/**/*.css",
+            "themes/**/*.css",
+            "global_web_components/**/*.ts",
+            "global_web_components/**/*.css",
+            "third_party/**/*.js",
+        ],
+        exclude = ["*.test.js"],
+    ) + [
+        ":ts_srcs",
+    ],
+)
+
+vite_bin.vite(
+    name = "frontend",
+    srcs = [
+        ":all_templates",
+        ":frontend_srcs",
+        "//:node_modules/@amplitude/analytics-browser",
+        "//:node_modules/@codemirror/autocomplete",
+        "//:node_modules/@codemirror/commands",
+        "//:node_modules/@codemirror/lang-python",
+        "//:node_modules/@codemirror/language",
+        "//:node_modules/@codemirror/lint",
+        "//:node_modules/@codemirror/search",
+        "//:node_modules/@codemirror/state",
+        "//:node_modules/@codemirror/view",
+        "//:node_modules/@lezer/highlight",
+        "//:node_modules/@nvidia-elements/code",
+        "//:node_modules/@nvidia-elements/core",
+        "//:node_modules/@nvidia-elements/monaco",
+        "//:node_modules/@nvidia-elements/styles",
+        "//:node_modules/@nvidia-elements/themes",
+        "//:node_modules/@nvidia/foundations-tailwind-plugin",
+        "//:node_modules/@sgratzl/chartjs-chart-boxplot",
+        "//:node_modules/@tailwindcss/vite",
+        "//:node_modules/@vitejs/plugin-react",
+        "//:node_modules/chart.js",
+        "//:node_modules/chartjs-chart-error-bars",
+        "//:node_modules/htmx.org",
+        "//:node_modules/idiomorph",
+        "//:node_modules/react",
+        "//:node_modules/react-chartjs-2",
+        "//:node_modules/react-dom",
+        "//:node_modules/rollup-plugin-visualizer",
+        "//:node_modules/tailwindcss",
+        "//:node_modules/vite",
+        "//:node_modules/vite-plugin-compression2",
+        "//:tsconfig_base",
+    ],
+    args = ["build --config vite.config.ts"],
+    chdir = package_name(),
+    out_dirs = ["dist"],
+    tags = ["no-sandbox"],
+    visibility = ["//visibility:public"],
+)
+
+# View bundle visualizer report: bazel run //internal/staticfiles:show-bundle-report
+sh_binary(
+    name = "show-bundle-report",
+    srcs = ["show-bundle-report.sh"],
+    data = [":frontend"],
+    tags = ["no-sandbox"],
+)
+
+# Dev server - run with: bazel run //internal/staticfiles:dev
+vite_bin.vite_binary(
+    name = "dev",
+    chdir = package_name(),
+    data = [
+        ":all_templates",
+        ":frontend_srcs",
+        "//:node_modules/@amplitude/analytics-browser",
+        "//:node_modules/@codemirror/autocomplete",
+        "//:node_modules/@codemirror/commands",
+        "//:node_modules/@codemirror/lang-python",
+        "//:node_modules/@codemirror/language",
+        "//:node_modules/@codemirror/lint",
+        "//:node_modules/@codemirror/search",
+        "//:node_modules/@codemirror/state",
+        "//:node_modules/@codemirror/view",
+        "//:node_modules/@lezer/highlight",
+        "//:node_modules/@nvidia-elements/code",
+        "//:node_modules/@nvidia-elements/core",
+        "//:node_modules/@nvidia-elements/monaco",
+        "//:node_modules/@nvidia-elements/styles",
+        "//:node_modules/@nvidia-elements/themes",
+        "//:node_modules/@nvidia/foundations-tailwind-plugin",
+        "//:node_modules/@sgratzl/chartjs-chart-boxplot",
+        "//:node_modules/@tailwindcss/vite",
+        "//:node_modules/@vitejs/plugin-react",
+        "//:node_modules/chart.js",
+        "//:node_modules/chartjs-chart-error-bars",
+        "//:node_modules/htmx.org",
+        "//:node_modules/idiomorph",
+        "//:node_modules/react",
+        "//:node_modules/react-dom",
+        "//:node_modules/rollup-plugin-visualizer",
+        "//:node_modules/tailwindcss",
+        "//:node_modules/vite",
+        "//:node_modules/vite-plugin-compression2",
+        "@pnpm",
+    ],
+    env = {"PNPM_BIN": "$(rootpath @pnpm)"},
+    fixed_args = ["--config vite.config.ts"],
+    tags = ["no-sandbox"],
+)
+
+filegroup(
+    name = "tailwind_css_files",
+    srcs = glob(["themes/*.css"]) + [
+        "maestro-markdown.css",
+        "tailwind.css",
+        "//:node_modules/@nvidia-elements/styles",
+        "//:node_modules/@nvidia-elements/themes",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+js_library(
+    name = "tailwind_srcs_js_library",
+    srcs = [
+        ":tailwind_css_files",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "tailwind_srcs",
+    srcs = [
+        ":all_templates",
+        ":tailwind_css_files",
+        "//:node_modules/@nvidia-elements/themes",
+        "//:node_modules/@nvidia/foundations-tailwind-plugin",
+        "//:node_modules/tailwindcss",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "global_web_components_srcs",
+    srcs = glob([
+        "global_web_components/**/*.ts",
+        "global_web_components/**/*.css",
+    ]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "common_third_party_js",
+    srcs = [
+        "third_party/clsx.js",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+js_library(
+    name = "common_third_party_js_library",
+    srcs = [
+        ":common_third_party_js",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "js",
+    srcs = [
+        "bundle.js",
+        "maestro_repl.jsx",
+        "polyfills.js",
+        "raw_workflow_event_details.jsx",
+        "read_only_starlark_editor.jsx",
+        "screen_test_form.jsx",
+        "screen_test_metrics.tsx",
+        "screen_test_metrics_compare.tsx",
+        "screen_test_outliers.tsx",
+        "screen_test_status.tsx",
+        "screen_test_touchless_pipeline.tsx",
+        "script_explorer.ts",
+        "script_workflow_analysis.jsx",
+        "script_workflow_debug.jsx",
+        "script_workflow_timeline.jsx",
+        "timeline_utils.js",
+        "workflow_analysis_client.js",
+        "workflow_analysis_model.js",
+        "workflow_timeline_model.js",
+        ":common_third_party_js",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+js_library(
+    name = "staticfiles_embedsrcs_eslint",
+    srcs = [
+        ":frontend_srcs",
+        ":js",
+        ":tailwind_srcs",
+    ] + glob(["*.test.js"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        "//:node_modules/@codemirror/autocomplete",
+        "//:node_modules/@codemirror/commands",
+        "//:node_modules/@codemirror/lang-python",
+        "//:node_modules/@codemirror/language",
+        "//:node_modules/@codemirror/lint",
+        "//:node_modules/@codemirror/search",
+        "//:node_modules/@codemirror/state",
+        "//:node_modules/@codemirror/view",
+        "//:node_modules/@types/react",
+        "//:node_modules/@types/react-dom",
+        "//:node_modules/react",
+        "//:node_modules/react-dom",
+        "//internal/staticfiles:tailwind_srcs_js_library",
+    ],
+)
+
+copy_to_bin(
+    name = "js_copy_to_bin",
+    srcs = [
+        ":js",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "all_templates",
+    srcs = [
+        ":js_copy_to_bin",
+        "//internal/artifacts/registry:templates_copy_to_bin",
+        "//internal/docserver:templates_copy_to_bin",
+        "//internal/htmlutil:templates_copy_to_bin",
+        "//internal/replserver:templates_copy_to_bin",
+        "//internal/scriptserver:templates_copy_to_bin",
+        "//internal/workflowserver:templates_copy_to_bin",
+        "//modules/agent:templates_copy_to_bin",
+        "//modules/healthmonitor:templates_copy_to_bin",
+        "//modules/history:templates_copy_to_bin",
+        "//modules/slurm:templates_copy_to_bin",
+        "//modules/temporal:templates_copy_to_bin",
+        "//ui/webcomponents:ts_copy_to_bin",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# typescript config for rules_ts
+ts_config(
+    name = "tsconfig",
+    src = "tsconfig.json",
+    visibility = ["//visibility:public"],
+    deps = ["//:tsconfig_base"],
+)
+
+# Type-check only; Vite handles the actual JS compilation.
+ts_project(
+    name = "typecheck",
+    srcs = [":ts_srcs"],
+    allow_js = True,
+    args = ["--pretty"],
+    no_emit = True,
+    transpiler = "tsc",
+    tsconfig = ":tsconfig_typecheck",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":tailwind_srcs_js_library",
+        "//:node_modules/@amplitude/analytics-browser",
+        "//:node_modules/@codemirror/autocomplete",
+        "//:node_modules/@codemirror/commands",
+        "//:node_modules/@codemirror/lang-python",
+        "//:node_modules/@codemirror/language",
+        "//:node_modules/@codemirror/lint",
+        "//:node_modules/@codemirror/search",
+        "//:node_modules/@codemirror/state",
+        "//:node_modules/@codemirror/view",
+        "//:node_modules/@lezer/highlight",
+        "//:node_modules/@nvidia-elements/code",
+        "//:node_modules/@nvidia-elements/core",
+        "//:node_modules/@sgratzl/chartjs-chart-boxplot",
+        "//:node_modules/@tailwindcss/vite",
+        "//:node_modules/@types/node",
+        "//:node_modules/@types/react",
+        "//:node_modules/@types/react-dom",
+        "//:node_modules/@vitejs/plugin-react",
+        "//:node_modules/chart.js",
+        "//:node_modules/chartjs-chart-error-bars",
+        "//:node_modules/react",
+        "//:node_modules/react-chartjs-2",
+        "//:node_modules/react-dom",
+        "//:node_modules/rollup-plugin-visualizer",
+        "//:node_modules/vite",
+        "//:node_modules/vite-plugin-compression2",
+    ],
+)
+
+js_library(
+    name = "tsconfig_bin",
+    srcs = ["tsconfig.json"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "staticfiles_test",
+    srcs = ["manifest_test.go"],
+    embed = [":staticfiles"],
+)

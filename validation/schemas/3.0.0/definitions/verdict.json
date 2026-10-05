@@ -1,0 +1,49 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/verdict.json",
+    "title": "Verdict",
+    "description": "What came of evaluating one result's measurements against its criteria, plus the metadata needed to act on that. A verdict is about the test rather than about an entity: it says a measurement over these targets held or did not. A test spanning five nodes yields one measurement and one verdict, and which of the five to blame cannot be divided out of it; that judgment is made elsewhere, from this and other evidence. Where a test framework does have a view about a single unit, it says so in a result whose targets are that one unit, and the verdict on that result is as close as this contract comes to a statement about the unit itself. A verdict is written once a run has reached an end state, which is why it always says how the run ended and when that was settled. A run still in flight has no verdict at all rather than an empty one, so a reader never has to tell a verdict that says nothing from a verdict that has not been reached. Partial records are expressed by the absence, not by a hollow object.",
+    "type": "object",
+    "required": ["execution_state", "decided_at"],
+    "properties": {
+        "status": {
+            "description": "Whether the test met its bar. PASS means every BLOCKING criterion held; FAIL means at least one did not. Absent when nothing was evaluated: when the run did not complete, execution_state says why, and on a COMPLETED run a missing status means the test had no criteria to apply, so it is unjudged rather than passed. A status is only permitted alongside the measurements and evaluations it was drawn from, which the enclosing result enforces in both directions; what those evaluations add up to remains the test framework's judgment, since re-deriving it here would mean re-implementing every test framework.",
+            "type": "string",
+            "enum": ["PASS", "FAIL"]
+        },
+        "execution_state": {
+            "description": "Whether the run happened at all. This answers one question only, and deliberately not two: COMPLETED means the harness ran and produced measurements, and is the correct value for a test that ran perfectly well and missed its bar. ERRORED means it started and did not reach the point of producing measurements. It is named apart from the status values on purpose: a test that ran and missed its bar is a FAIL, not an error, and collapsing the two would lose the difference between broken hardware and a broken harness. SKIPPED means it was never attempted, because a precondition did not hold or the test framework was told to leave it out, and is what distinguishes a test deliberately not run from one that ran and broke. CANCELLED means it was stopped before it could finish. Anything other than COMPLETED means nothing was measured and nothing was evaluated, so status is absent.",
+            "type": "string",
+            "enum": ["COMPLETED", "ERRORED", "SKIPPED", "CANCELLED"]
+        },
+        "evaluations": {
+            "description": "The criteria applied to this result, by reference, each with what it concluded.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "evaluation.json"
+            }
+        },
+        "reason_code": {
+            "description": "Short machine-readable code for the outcome, used for filtering and routing and as the normalized failure signature that a have-I-seen-this-before lookup matches on. Use unknown to hand classification explicitly to the consumer rather than guessing.",
+            "type": "string",
+            "examples": ["nccl_algbw_below_floor", "unknown"]
+        },
+        "note": {
+            "description": "Free text explaining this verdict, for when the status and reason code do not carry it. For humans; nothing routes on it.",
+            "type": "string"
+        },
+        "decided_at": {
+            "description": "When this verdict was settled. Required, because a verdict exists only once a run has ended, and a conclusion whose time is unknown cannot be ordered against the other things a consumer knows.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "is_retryable": {
+            "description": "Whether re-running this test could plausibly change the outcome. A hardware fault sets false; a transient or a timeout sets true. Absent when the test framework has no view, which is not the same as false.",
+            "type": "boolean"
+        },
+        "error": {
+            "$ref": "error.json"
+        }
+    }
+}

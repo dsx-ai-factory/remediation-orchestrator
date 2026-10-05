@@ -1,0 +1,357 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<style>
+    .current-row {
+        --background: var(--nve-sys-interaction-highlighted-muted-background);
+        background: var(--nve-sys-interaction-highlighted-muted-background);
+    }
+</style>
+<main
+    nve-layout="column gap:lg pad:lg align:horizontal-stretch"
+    style="padding-top: 0"
+>
+    <div nve-layout="row gap:sm align:vertical-center">
+        <a
+            href="/tenants"
+            nve-text="link"
+            >Tenants</a
+        >
+        <nve-icon
+            name="caret"
+            direction="right"
+            size="sm"
+        ></nve-icon>
+        <span nve-text="heading sm semibold">{{derefString .Tenant.ID}}</span>
+    </div>
+
+    {{if .ConfigProblems}}
+    <nve-alert-group status="warning">
+        <nve-alert>
+            <span nve-text="label sm semibold">Tenant configuration has errors</span>
+            <div
+                slot="content"
+                nve-layout="column gap:xs"
+            >
+                <ul nve-text="list">
+                    {{range .ConfigProblems}}<li>{{.}}</li>{{end}}
+                </ul>
+            </div>
+        </nve-alert>
+    </nve-alert-group>
+    {{end}}
+
+    <nve-card>
+        <nve-card-header>
+            <div nve-layout="row gap:sm align:vertical-center">
+                <h2 nve-text="heading sm medium">Tenant Details</h2>
+                {{$tenantStatus := printf "%s" .Tenant.Status}} {{if or (eq $tenantStatus "active") (eq $tenantStatus "activated") (eq $tenantStatus "passed")
+                (eq $tenantStatus "success")}}
+                <nve-badge status="success">{{titleCase .Tenant.Status}}</nve-badge>
+                {{else if or (eq $tenantStatus "failed") (eq $tenantStatus "error_create") (eq $tenantStatus "error_fatal") (eq $tenantStatus "conn_error") (eq
+                $tenantStatus "error")}}
+                <nve-badge status="danger">{{titleCase .Tenant.Status}}</nve-badge>
+                {{else if or (eq $tenantStatus "validating") (eq $tenantStatus "creating") (eq $tenantStatus "in_progress") (eq $tenantStatus
+                "conn_in_progress")}}
+                <nve-badge status="warning">{{titleCase .Tenant.Status}}</nve-badge>
+                {{else if or (eq $tenantStatus "pending") (eq $tenantStatus "registered") (eq $tenantStatus "conn_configured") (eq $tenantStatus
+                "activate_ready")}}
+                <nve-badge status="pending">{{titleCase .Tenant.Status}}</nve-badge>
+                {{else if or (eq $tenantStatus "suspended") (eq $tenantStatus "user_cancelled") (eq $tenantStatus "deleted")}}
+                <nve-badge status="ignored">{{titleCase .Tenant.Status}}</nve-badge>
+                {{else}}
+                <nve-badge status="unknown">{{titleCase .Tenant.Status}}</nve-badge>
+                {{end}} {{if and (eq $tenantStatus "active") .CanDeactivate}}
+                <div class="ml-auto">
+                    <nve-button
+                        id="deactivate-tenant-btn"
+                        size="sm"
+                        interaction="destructive"
+                    >
+                        Deactivate
+                    </nve-button>
+                </div>
+                {{end}}
+            </div>
+        </nve-card-header>
+        <nve-card-content nve-layout="column gap:lg">
+            <div nve-layout="grid gap:md span-items:2 @lg|span-items:3">
+                <div nve-layout="column gap:xxs">
+                    <span
+                        nve-text="muted uppercase bold"
+                        style="font-size: 0.7rem; letter-spacing: 0.05em"
+                        >UUID</span
+                    >
+                    <span nve-text="body">{{.Tenant.UUID}}</span>
+                </div>
+                <div nve-layout="column gap:xxs">
+                    <span
+                        nve-text="muted uppercase bold"
+                        style="font-size: 0.7rem; letter-spacing: 0.05em"
+                        >ID</span
+                    >
+                    <span nve-text="body">{{derefString .Tenant.ID}}</span>
+                </div>
+                <div nve-layout="column gap:xxs">
+                    <span
+                        nve-text="muted uppercase bold"
+                        style="font-size: 0.7rem; letter-spacing: 0.05em"
+                        >Display Name</span
+                    >
+                    <span nve-text="body">{{derefString .Tenant.DisplayName}}</span>
+                </div>
+                <div nve-layout="column gap:xxs">
+                    <span
+                        nve-text="muted uppercase bold"
+                        style="font-size: 0.7rem; letter-spacing: 0.05em"
+                        >Cluster Type</span
+                    >
+                    <span nve-text="body">{{derefString .Tenant.ClusterType}}</span>
+                </div>
+                <div nve-layout="column gap:xxs">
+                    <span
+                        nve-text="muted uppercase bold"
+                        style="font-size: 0.7rem; letter-spacing: 0.05em"
+                        >Created By</span
+                    >
+                    <span nve-text="body">{{derefString .Tenant.CreatedBy}}</span>
+                </div>
+                <div nve-layout="column gap:xxs">
+                    <span
+                        nve-text="muted uppercase bold"
+                        style="font-size: 0.7rem; letter-spacing: 0.05em"
+                        >Created At</span
+                    >
+                    <span nve-text="body">{{renderTime .Tenant.CreatedAt}}</span>
+                </div>
+                <div nve-layout="column gap:xxs">
+                    <span
+                        nve-text="muted uppercase bold"
+                        style="font-size: 0.7rem; letter-spacing: 0.05em"
+                        >Updated At</span
+                    >
+                    <span nve-text="body">{{renderTime .Tenant.UpdatedAt}}</span>
+                </div>
+            </div>
+            <nve-divider></nve-divider>
+            {{.StatusHistoryTable}}
+        </nve-card-content>
+    </nve-card>
+
+    <nve-card>
+        <nve-card-header>
+            <div nve-layout="row gap:sm align:vertical-center">
+                <h2 nve-text="heading sm medium">Configuration</h2>
+                {{if .ActiveConfig}} {{$validationStatus := printf "%s" .ActiveConfig.ValidationStatus}} {{if or (eq $validationStatus "active") (eq
+                $validationStatus "activated") (eq $validationStatus "passed") (eq $validationStatus "success")}}
+                <nve-badge status="success">{{.ActiveConfig.ValidationStatus}}</nve-badge>
+                {{else if or (eq $validationStatus "failed") (eq $validationStatus "error_create") (eq $validationStatus "error_fatal") (eq $validationStatus
+                "conn_error") (eq $validationStatus "error")}}
+                <nve-badge status="danger">{{.ActiveConfig.ValidationStatus}}</nve-badge>
+                {{else if or (eq $validationStatus "validating") (eq $validationStatus "creating") (eq $validationStatus "in_progress") (eq $validationStatus
+                "conn_in_progress")}}
+                <nve-badge status="warning">{{.ActiveConfig.ValidationStatus}}</nve-badge>
+                {{else if or (eq $validationStatus "pending") (eq $validationStatus "registered") (eq $validationStatus "conn_configured") (eq $validationStatus
+                "activate_ready")}}
+                <nve-badge status="pending">{{.ActiveConfig.ValidationStatus}}</nve-badge>
+                {{else if or (eq $validationStatus "suspended") (eq $validationStatus "user_cancelled") (eq $validationStatus "deleted")}}
+                <nve-badge status="ignored">{{.ActiveConfig.ValidationStatus}}</nve-badge>
+                {{else}}
+                <nve-badge status="unknown">{{.ActiveConfig.ValidationStatus}}</nve-badge>
+                {{end}} {{if hasPermission `tenant:write`}}
+                <div style="margin-left: auto">
+                    <nve-button
+                        id="config-edit-btn"
+                        size="sm"
+                    >
+                        <nve-icon name="edit"></nve-icon>
+                        Edit
+                    </nve-button>
+                </div>
+                {{end}} {{end}}
+            </div>
+        </nve-card-header>
+        <nve-card-content nve-layout="column gap:lg">
+            {{if .ActiveConfig}} {{if hasPermission `tenant:write`}}
+            <div id="config-view">
+                <nve-codeblock
+                    language="toml"
+                    style="--white-space: pre-wrap"
+                    >{{.ActiveConfig.ConfigTOML}}</nve-codeblock
+                >
+            </div>
+            {{else}}
+            <p nve-text="body muted"> Configuration content requires tenant write access. </p>
+            {{end}} {{else}}
+            <p nve-text="body muted">No active configuration.</p>
+            {{end}}
+            <nve-divider></nve-divider>
+            {{.ConfigHistoryTable}}
+        </nve-card-content>
+    </nve-card>
+
+    {{if .ActiveConfig}}
+    <nve-card>
+        <nve-card-header>
+            <div nve-layout="row gap:sm align:vertical-center">
+                <h2 nve-text="heading sm medium">Smoke Tests</h2>
+                <span
+                    nve-text="muted"
+                    style="font-size: 0.85rem"
+                    >Active config v{{.ActiveConfig.Version}}</span
+                >
+            </div>
+        </nve-card-header>
+        <nve-card-content nve-layout="column gap:md">
+            {{if .SmokeTestResultsErr}}
+            <nve-alert
+                status="warning"
+                title="Smoke-test results unavailable"
+            >
+                Couldn't load smoke-test results for this config. Try refreshing the page; if the problem persists, check the server logs.
+            </nve-alert>
+            {{else if .SmokeTestResults}}
+            <nve-accordion-group
+                container="flat"
+                behavior-expand
+            >
+                {{range .SmokeTestResults}} {{template "smoke_test_status" .}} {{end}}
+            </nve-accordion-group>
+            {{else}}
+            <p nve-text="body muted">No smoke-test results recorded for this config.</p>
+            {{end}}
+        </nve-card-content>
+    </nve-card>
+
+    <script>
+        document.getElementById(`config-edit-btn`)?.addEventListener(`click`, function openConfigEditor() {
+            window.location.assign(`/onboarding/edit/{{.Tenant.UUID}}`)
+        })
+    </script>
+
+    {{end}}
+    <script>
+        const tenantLifecycle = {
+            tenantUUID: `{{.Tenant.UUID}}`,
+
+            deactivate: async function deactivate() {
+                const button = document.getElementById(`deactivate-tenant-btn`)
+                const { confirmed } = await maestro.displayModal({
+                    title: `Deactivate tenant`,
+                    content: `<div nve-layout="column gap:sm"><p nve-text="body">This tenant will stop receiving scheduled workflow executions.</p><p nve-text="body">Its tenant-owned schedules will be removed by the schedule reconciler.</p></div>`,
+                    buttons: [{ label: `Deactivate`, value: `deactivate`, color: `danger` }],
+                    cancelLabel: `Cancel`,
+                })
+                if (!confirmed) {
+                    return
+                }
+
+                button.setAttribute(`disabled`, ``)
+                try {
+                    const response = await maestro.fetch(`/api/v1/tenant/${this.tenantUUID}/deactivate`, { method: `POST` })
+                    if (!response.ok) {
+                        throw new Error((await response.text()) || `Failed to deactivate tenant`)
+                    }
+                    maestro.displayNotification({
+                        title: `Tenant deactivated`,
+                        description: `Tenant-owned schedules are queued for cleanup`,
+                        type: `success`,
+                    })
+                    window.location.reload()
+                } catch (err) {
+                    maestro.displayNotification({
+                        title: `Failed to deactivate tenant`,
+                        description: err.message,
+                        type: `error`,
+                    })
+                    button.removeAttribute(`disabled`)
+                }
+            },
+        }
+        document.getElementById(`deactivate-tenant-btn`)?.addEventListener(`click`, () => tenantLifecycle.deactivate())
+    </script>
+</main>
+{{end}} {{/* smoke_test_status renders one row of the smoke-test result table. Expected data shape is smokeTestResultDTO (see smoketest_runner.go): SmokeTestID,
+ModuleName, DisplayName, Status, Message, Details (map), EvidenceURL. The onboarding wizard currently inlines equivalent markup in its JS; keep both sides in
+sync when changing fields or status semantics. */}} {{define "smoke_test_status"}}
+<nve-accordion
+    container="flat"
+    behavior-expand
+>
+    <nve-accordion-header>
+        <div
+            slot="prefix"
+            nve-layout="row gap:sm align:vertical-center"
+        >
+            {{if eq .Status "passed"}}
+            <nve-badge status="success">Passed</nve-badge>
+            {{else if eq .Status "failed"}}
+            <nve-badge status="danger">Failed</nve-badge>
+            {{else if eq .Status "pending"}}
+            <nve-badge status="warning">Pending</nve-badge>
+            {{else if eq .Status "never_run"}}
+            <nve-badge status="unknown">Never Run</nve-badge>
+            {{else}}
+            <nve-badge status="unknown">{{titleCase .Status}}</nve-badge>
+            {{end}}
+            <span nve-text="body semibold">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.SmokeTestID}}{{end}}</span>
+            {{if .ModuleName}}
+            <span nve-text="body sm muted">{{.ModuleName}}</span>
+            {{end}}
+        </div>
+        {{if .Message}}
+        <span
+            slot="suffix"
+            nve-text="body sm muted"
+            >{{.Message}}</span
+        >
+        {{end}}
+    </nve-accordion-header>
+    <nve-accordion-content>
+        <div nve-layout="column gap:sm pad:md">
+            {{if .Details}}
+            <div nve-layout="column gap:xxs">
+                <span nve-text="body sm muted">Details</span>
+                <div nve-layout="grid gap:xs span-items:2">
+                    {{range $k, $v := .Details}}
+                    <span nve-text="body semibold">{{$k}}</span>
+                    <span
+                        nve-text="body"
+                        style="word-break: break-all"
+                        >{{$v}}</span
+                    >
+                    {{end}}
+                </div>
+            </div>
+            {{end}} {{if .EvidenceURL}}
+            <div>
+                <a
+                    href="{{.EvidenceURL}}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    nve-text="link"
+                >
+                    Open full run
+                    <nve-icon
+                        name="link"
+                        size="sm"
+                    ></nve-icon>
+                </a>
+            </div>
+            {{else if eq .Status "never_run"}}
+            <p nve-text="body muted">This check has not been dispatched yet.</p>
+            {{else if not .Details}}
+            <p nve-text="body muted">No additional diagnostics recorded.</p>
+            {{end}}
+        </div>
+    </nve-accordion-content>
+</nve-accordion>
+{{end}}

@@ -1,0 +1,69 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<main class="flex flex-col p-density-lg">
+    <div class="flex justify-between items-center mb-density-lg">
+        <div class="flex items-center gap-density-md">
+            <a
+                href="/debug/modelrec"
+                class="text-blue-600 hover:text-blue-800 underline"
+                >← Back to Model Recommendations</a
+            >
+        </div>
+        <div class="text-sm text-gray-600 dark:text-gray-400"> Created: {{ renderTime .Recommendation.CreatedAt }} </div>
+    </div>
+
+    <!-- Recommendation Details -->
+    <div class="grid grid-cols-1 gap-density-lg">
+        <!-- Basic Info -->
+        <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-density-lg">
+            <h2 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-density-md">Basic Information</h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-density-md">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">ID</label>
+                    <p class="mt-density-xs text-sm text-gray-900 dark:text-gray-100 font-mono">{{.Recommendation.ID}}</p>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Model Name</label>
+                    <p class="mt-density-xs text-sm text-gray-900 dark:text-gray-100">{{.Recommendation.ModelName}}</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Filepath -->
+        <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-density-lg">
+            <h2 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-density-md">Filepath</h2>
+            <div class="bg-gray-50 dark:bg-gray-700 rounded p-density-md">
+                <code class="text-sm text-gray-900 dark:text-gray-100 break-all">{{.Recommendation.Filepath}}</code>
+            </div>
+        </div>
+
+        <!-- Prompt -->
+        <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-density-lg">
+            <h2 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-density-md">Prompt</h2>
+            <div class="bg-gray-50 dark:bg-gray-700 rounded p-density-md">
+                <pre class="text-sm text-gray-900 dark:text-gray-100 whitespace-pre-wrap">{{.Recommendation.Prompt}}</pre>
+            </div>
+        </div>
+
+        <!-- LLM Summary -->
+        <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-density-lg">
+            <h2 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-density-md">LLM Summary</h2>
+            <div
+                class="bg-gray-50 dark:bg-gray-700 rounded p-density-md"
+                style="min-height: 400px"
+            >
+                <pre class="text-sm text-gray-900 dark:text-gray-100 whitespace-pre-wrap">{{.Recommendation.LLMSummary}}</pre>
+            </div>
+        </div>
+    </div>
+</main>
+{{end}}

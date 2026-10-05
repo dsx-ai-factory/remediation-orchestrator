@@ -1,0 +1,417 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package objectstore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"time"
+
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/NVIDIA/Maestro/internal/worker"
+)
+
+const (
+	MaxPresignedDuration = 7 * 24 * time.Hour
+
+	backendS3  = "s3"
+	backendGCS = "gcs"
+)
+
+type ModuleConfig struct {
+	// Backend selects the storage backend: "s3" (default) or "gcs".
+	Backend string `toml:"backend"`
+
+	// S3 Credentials
+	AccessKeyID     string `toml:"access_key_id"`
+	SecretAccessKey string `toml:"secret_access_key"`
+
+	// General
+	BucketName string `toml:"bucket_name"`
+
+	// S3 Client Options (optional)
+	BaseEndpoint                string `toml:"base_endpoint"`
+	Region                      string `toml:"region"`
+	DisableIntegrityProtections bool   `toml:"disable_integrity_protections"`
+
+	// GCS Signing Options (optional)
+	SignerServiceAccountEmail string `toml:"signer_service_account_email"`
+}
+
+func (mc ModuleConfig) Validate() error {
+	if mc.BucketName == "" {
+		return errors.New("bucket name must be specified")
+	}
+
+	switch mc.backend() {
+	case backendS3:
+		if mc.SignerServiceAccountEmail != "" {
+			return errors.New("signer service account email is only supported for gcs backend")
+		}
+		if mc.AccessKeyID == "" {
+			return errors.New("access key id must be specified")
+		}
+		if mc.SecretAccessKey == "" {
+			return errors.New("secret access key must be specified")
+		}
+		if mc.BaseEndpoint == "" {
+			return errors.New("endpoint must be specified")
+		}
+	case backendGCS:
+		// GCS uses default Google credentials; no extra config needed.
+	default:
+		return fmt.Errorf("unsupported backend: %s", mc.Backend)
+	}
+
+	return nil
+}
+
+func (mc ModuleConfig) backend() string {
+	if mc.Backend == "" {
+		return backendS3
+	}
+	return mc.Backend
+}
+
+type Module struct {
+	activity                         *objectStoreActivities
+	fileSourceName                   string
+	fileSource                       scriptrt.FileSource
+	getFileFn                        temporalutil.ExecuteActivityFunc[getFileArgs, getFileResult]
+	listFn                           temporalutil.ExecuteActivityFunc[ListArgs, ListResult]
+	uploadFileFn                     temporalutil.ExecuteActivityFunc[UploadFileArgs, UploadFileResult]
+	createReadOnlyPresignedRequestFn temporalutil.ExecuteActivityFunc[CreateReadOnlyPresignedRequestArgs, CreateReadOnlyPresignedRequestResult]
+	createWritePresignedPostFn       temporalutil.ExecuteActivityFunc[CreateWritePresignedPostArgs, CreateWritePresignedPostResult]
+}
+
+func NewModule(moduleName string, mc *ModuleConfig, w worker.Worker) (*Module, error) {
+	if err := mc.Validate(); err != nil {
+		return nil, err
+	}
+
+	objectStoreProvider := newTenantScopedObjectStoreProvider(newLazyObjectStoreProvider(mc))
+
+	fileSourceName := moduleName
+	if moduleName == "objectstore" {
+		// hardcoding the file source name to "ObjectStoreFileSource" when module name is "objectstore" for backwards compatibility
+		fileSourceName = "ObjectStoreFileSource"
+	}
+
+	activity := newActivity(objectStoreProvider, mc.BucketName, fileSourceName)
+	fs := newFileSource(objectStoreProvider)
+
+	m := &Module{
+		activity:       activity,
+		fileSourceName: fileSourceName,
+		fileSource:     fs,
+	}
+
+	m.getFileFn = temporalutil.RegisterActivity(w, moduleName, "get_file", activity.getFile, temporalutil.DefaultSlowTimeout)
+	m.listFn = temporalutil.RegisterActivity(w, moduleName, "list", activity.list, temporalutil.DefaultFastTimeout)
+	m.uploadFileFn = temporalutil.RegisterActivity(w, moduleName, "upload_file", activity.uploadFile, temporalutil.DefaultSlowTimeout)
+	m.createReadOnlyPresignedRequestFn = temporalutil.RegisterActivity(w, moduleName, "create_read_only_presigned_url", activity.createReadOnlyPresignedRequest, temporalutil.DefaultSlowTimeout)
+	m.createWritePresignedPostFn = temporalutil.RegisterActivity(w, moduleName, "create_write_presigned_post", activity.createWritePresignedPost, temporalutil.DefaultSlowTimeout)
+
+	return m, nil
+}
+
+func (m *Module) FileSourceSpecs() []scriptrt.FileSourceSpec {
+	return []scriptrt.FileSourceSpec{{Name: m.fileSourceName, Source: m.fileSource}}
+}
+
+func (m *Module) Doc() string {
+	return "This module provides utilities for interacting with object storage."
+}
+
+func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"get_file": scriptrt.MakeStarFn(
+			"Get a file from object storage.",
+			[]scriptrt.Param{
+				{Name: "file_path", Doc: "The path to the file in object storage."},
+			},
+			[]scriptrt.Return{
+				{Name: "file", Doc: "The file object."},
+			},
+			func(ctx workflow.Context, filePath string) (*scriptrt.File, error) {
+				result, err := m.GetFile(ctx, filePath)
+				if err != nil {
+					return nil, fmt.Errorf("failed to get file: %w", err)
+				}
+				return result.File, nil
+			},
+		),
+		"list": scriptrt.MakeStarFn(
+			"List objects in object storage.",
+			[]scriptrt.Param{
+				{Name: "prefix", Doc: "The prefix to list objects for."},
+			},
+			[]scriptrt.Return{
+				{Name: "files", Doc: "The list of file paths."},
+			},
+			func(ctx workflow.Context, prefix string) ([]string, error) {
+				result, err := m.List(ctx, prefix)
+				if err != nil {
+					return nil, fmt.Errorf("failed to list objects: %w", err)
+				}
+
+				return result.Objects, nil
+			},
+		),
+		"upload_file": scriptrt.MakeStarFn(
+			"Upload a file to object storage.",
+			[]scriptrt.Param{
+				{Name: "file", Doc: "The file object."},
+				{Name: "prefix", Doc: "The path to the file in object storage."},
+			},
+			[]scriptrt.Return{
+				{Name: "file_path", Doc: "The path to the file in object storage."},
+			},
+			func(ctx workflow.Context, file *scriptrt.File, prefix string) (string, error) {
+				result, err := m.UploadFile(ctx, file, prefix)
+				if err != nil {
+					return "", fmt.Errorf("failed to upload file: %w", err)
+				}
+				return result.FilePath, nil
+			},
+		),
+		"create_read_only_presigned_request": scriptrt.MakeStarFn(
+			"Create a read-only presigned request for a file in object storage.",
+			[]scriptrt.Param{
+				{Name: "file_path", Doc: "The path to the file in object storage which should be readable via the generated presigned URL."},
+				{Name: "duration", Doc: "The Go-style duration for which the presigned URL should be valid. Duration cannot exceed '168h' or 7 days. Default value is '1h'.", Optional: true, Default: "1h"},
+			},
+			[]scriptrt.Return{
+				{Name: "request", Doc: "The presigned request for the file."},
+			},
+			func(ctx workflow.Context, path string, duration string) (*PresignedRequest, error) {
+				d, err := validatePresignedURLDuration(duration)
+				if err != nil {
+					return nil, err
+				}
+
+				request, err := m.CreateReadOnlyPresignedURL(ctx, path, d)
+				if err != nil {
+					return nil, fmt.Errorf("failed to create read-only presigned URL: %w", err)
+				}
+				return request, nil
+			},
+		),
+		"create_write_presigned_post": scriptrt.MakeStarFn(
+			"Create a write presigned post request, which allows uploading multiple files in object storage.",
+			[]scriptrt.Param{
+				{Name: "path", Doc: "The object storage path where files will be uploaded to using the generated presigned post."},
+				{Name: "duration", Doc: "The Go-style duration for which the presigned post should be valid. Duration cannot exceed '168h' or 7 days. Default value is '1h'.", Optional: true, Default: "1h"},
+			},
+			[]scriptrt.Return{
+				{Name: "post", Doc: "The presigned post."},
+			},
+			func(ctx workflow.Context, path string, duration string) (*PresignedPost, error) {
+				d, err := validatePresignedURLDuration(duration)
+				if err != nil {
+					return nil, err
+				}
+
+				post, err := m.CreateWritePresignedPost(ctx, path, d)
+				if err != nil {
+					return nil, fmt.Errorf("failed to create write presigned post: %w", err)
+				}
+				return post, nil
+			},
+		),
+	}
+}
+
+func (m *Module) StarTypes() []scriptrt.StarType {
+	return []scriptrt.StarType{
+		scriptrt.MakeStarType("A presigned request for a file in object storage.", &PresignedRequest{}),
+		scriptrt.MakeStarType("A presigned post for uploading multiple files in object storage.", &PresignedPost{}),
+	}
+}
+
+func (m *Module) GetFile(ctx workflow.Context, filePath string) (*getFileResult, error) {
+	result, err := m.getFileFn(ctx, getFileArgs{FilePath: filePath}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get file: %w", err)
+	}
+
+	return result, nil
+}
+
+func (m *Module) List(ctx workflow.Context, prefix string) (*ListResult, error) {
+	result, err := m.listFn(ctx, ListArgs{Prefix: prefix}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list objects: %w", err)
+	}
+	return result, nil
+}
+
+func (m *Module) UploadFile(ctx workflow.Context, file *scriptrt.File, prefix string) (*UploadFileResult, error) {
+	result, err := m.uploadFileFn(ctx, UploadFileArgs{File: file, Prefix: prefix}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to upload file: %w", err)
+	}
+	return result, nil
+}
+
+// CreateFile is used by other modules that want to create a durable `*scriptrt.File` from a `io.ReadCloser`.
+func (m *Module) CreateFile(ctx context.Context, bucketPath string, fileContents io.ReadCloser) (*scriptrt.File, error) {
+	bucketName, filePath, err := parsePath(bucketPath, m.activity.bucketName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse path: %w", err)
+	}
+
+	err = m.activity.objectStoreProvider.Upload(ctx, bucketName, filePath, fileContents)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create file: %w", err)
+	}
+
+	result, err := m.activity.getFile(ctx, getFileArgs{FilePath: bucketPath})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get created file: %w", err)
+	}
+
+	return result.File, nil
+}
+
+// DownloadFile downloads a file from object storage and returns the path to the temp file.
+// This function is used by other modules that want to download a file from object storage.
+func (m *Module) DownloadFile(ctx context.Context, filePath string) (string, error) {
+	result, err := m.activity.getFile(ctx, getFileArgs{FilePath: filePath})
+	if err != nil {
+		return "", fmt.Errorf("failed to get file: %w", err)
+	}
+
+	// Create temp file
+	tmpFile, err := os.CreateTemp("", "objectstore-*")
+	if err != nil {
+		return "", fmt.Errorf("failed to create temp file: %w", err)
+	}
+	defer tmpFile.Close()
+
+	// Open the file and write its contents to temp file
+	contents, err := result.File.Open(ctx)
+	if err != nil {
+		return "", fmt.Errorf("failed to open file: %w", err)
+	}
+	defer contents.Close()
+
+	_, err = io.Copy(tmpFile, contents)
+	if err != nil {
+		return "", fmt.Errorf("failed to write to temp file: %w", err)
+	}
+	return tmpFile.Name(), nil
+}
+
+func validatePresignedURLDuration(duration string) (time.Duration, error) {
+	d, err := time.ParseDuration(duration)
+	if err != nil {
+		return 0, fmt.Errorf("failed to parse duration: %w", err)
+	}
+
+	if d <= 0 {
+		return 0, fmt.Errorf("duration must be greater than 0")
+	} else if d > MaxPresignedDuration {
+		return 0, fmt.Errorf("duration cannot exceed %s", MaxPresignedDuration)
+	}
+
+	return d, nil
+}
+
+// CreateReadOnlyPresignedURLDirect generates a presigned URL bypassing Temporal activities.
+func (m *Module) CreateReadOnlyPresignedURLDirect(ctx context.Context, path string, duration time.Duration, l *slog.Logger) (*PresignedRequest, error) {
+	if path == "" {
+		return nil, fmt.Errorf("path is required")
+	}
+
+	if duration <= 0 || duration > MaxPresignedDuration {
+		return nil, fmt.Errorf("duration must be between 0 and %s", MaxPresignedDuration)
+	}
+
+	bucketName, objectKey, err := parsePath(path, m.activity.bucketName)
+	if err != nil {
+		return nil, fmt.Errorf("parsing object path: %w", err)
+	}
+
+	return m.activity.objectStoreProvider.CreateReadOnlyPresignedURL(ctx, bucketName, objectKey, duration, l)
+}
+
+// CreateReadOnlyPresignedURL creates a presigned request that allows read access to a path in object storage.
+func (m *Module) CreateReadOnlyPresignedURL(ctx workflow.Context, path string, duration time.Duration) (*PresignedRequest, error) {
+	if path == "" {
+		return nil, fmt.Errorf("path is required")
+	}
+
+	result, err := m.createReadOnlyPresignedRequestFn(ctx, CreateReadOnlyPresignedRequestArgs{Path: path, Duration: duration}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create read-only presigned URL: %w", err)
+	}
+
+	return result.Request, nil
+}
+
+// CreateWritePresignedPost creates a presigned post that allows uploading multiple files to a path in object storage.
+func (m *Module) CreateWritePresignedPost(ctx workflow.Context, path string, duration time.Duration) (*PresignedPost, error) {
+	if path == "" {
+		return nil, fmt.Errorf("path is required")
+	}
+
+	result, err := m.createWritePresignedPostFn(ctx, CreateWritePresignedPostArgs{Path: path, Duration: duration}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create write presigned post: %w", err)
+	}
+
+	return result.Post, nil
+}
+
+type PresignedRequest struct {
+	URL          string
+	Method       string
+	SignedHeader map[string][]string
+}
+
+func (r *PresignedRequest) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"url":           scriptrt.MakeStarValue("The presigned URL.", r.URL),
+		"method":        scriptrt.MakeStarValue("The method of the presigned URL.", r.Method),
+		"signed_header": scriptrt.MakeStarValue("The signed header of the presigned URL.", r.SignedHeader),
+	}
+}
+
+type PresignedPost struct {
+	URL    string
+	Fields map[string]string
+}
+
+func (r *PresignedPost) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"url":    scriptrt.MakeStarValue("The presigned URL.", r.URL),
+		"fields": scriptrt.MakeStarValue("The fields of the presigned post.", r.Fields),
+	}
+}
+
+func newProvider(ctx context.Context, mc *ModuleConfig) (ObjectStoreProvider, error) {
+	switch mc.backend() {
+	case backendS3:
+		return newS3ObjectStoreProviderFromConfig(ctx, mc)
+	case backendGCS:
+		return newGCSObjectStoreProviderFromConfig(ctx, mc)
+	default:
+		return nil, fmt.Errorf("unsupported backend: %s", mc.Backend)
+	}
+}

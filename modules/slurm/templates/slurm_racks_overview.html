@@ -1,0 +1,333 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+{{if not .ConfigError}}
+<span
+    style="margin-left: auto"
+    nve-text="body sm muted"
+    >Last updated: {{renderTime .LastUpdated}}</span
+>
+{{end}} {{end}} {{define "content"}} {{if .ConfigError}}
+<!-- Configuration Error Message -->
+<nve-alert-group status="warning">
+    <nve-alert>
+        <span nve-text="label sm semibold">Configuration Required</span>
+        <div
+            slot="content"
+            nve-layout="column gap:sm"
+        >
+            <p nve-text="body sm">{{.ErrorMessage}}</p>
+            <div nve-layout="column gap:xs align:horizontal-stretch">
+                <p nve-text="body sm semibold">Example configuration:</p>
+                <!-- prettier-ignore -->
+                <nve-codeblock language="toml" style="--white-space: pre-wrap; width: fit-content; min-width: 50%; max-width: 100%">[modules.slurm.rack_naming_pattern]
+node_id_pattern = "(nvl72\\d+)-T(\\d+)"
+rack_name_match_group = 1
+domain_name_match_group = 0
+node_index_match_group = 2
+nodes_per_rack = 18</nve-codeblock>
+            </div>
+            <p nve-text="body sm muted">
+                <strong>About this page:</strong> This page provides a visual rack-level health overview for GPU clusters (such as GB200). It displays all nodes
+                within each rack, making it easy to quickly identify racks with degraded or failing nodes.
+            </p>
+        </div>
+    </nve-alert>
+</nve-alert-group>
+{{else}}
+
+<script type="module">
+    maestro.useSharedTooltip({ id: 'reservation-tooltip', contentMaxWidth: '400px' })
+    maestro.useSharedTooltip({ id: 'rack-node-tooltip', contentMaxWidth: '400px' })
+</script>
+
+<!-- Charts Row: Health Distribution + Reservation Distribution -->
+<!-- Charts are loaded lazily via separate API endpoints -->
+<div
+    nve-layout="row gap:md"
+    style="margin-bottom: var(--nve-ref-space-md)"
+>
+    <div
+        id="histogramContainer"
+        style="flex: 1; max-width: 500px"
+    ></div>
+    <div
+        id="reservationContainer"
+        style="flex: 1; max-width: 550px"
+    ></div>
+</div>
+
+<script type="module">
+    import { BarChart, PieChart } from '{{staticBundle `charts/index.ts`}}'
+
+    // Helper to get health-based bar color
+    function getHealthColor(unhealthyCount) {
+        const style = getComputedStyle(document.documentElement)
+        if (unhealthyCount === 0) {
+            return style.getPropertyValue('--nve-ref-color-green-grass-900').trim() || '#22c55e'
+        } else if (unhealthyCount <= 2) {
+            return style.getPropertyValue('--nve-ref-color-yellow-amber-900').trim() || '#eab308'
+        } else {
+            return style.getPropertyValue('--nve-ref-color-red-cardinal-900').trim() || '#ef4444'
+        }
+    }
+
+    // Store distribution data for click handlers
+    let distributionData = []
+
+    // Rack Health Distribution Histogram - lazy loaded
+    const histogramChart = new BarChart({
+        container: document.getElementById('histogramContainer'),
+        title: 'Racks by Unhealthy Node Count',
+        height: 200,
+        showLegend: false,
+        xAxisType: 'category',
+        xAxisLabel: 'Unhealthy Nodes per Rack',
+        yAxisLabel: 'Number of Racks',
+        datasets: null,
+        getBarColor: (point) => {
+            const count = parseInt(point.x, 10)
+            return getHealthColor(count)
+        },
+        onClick: (point, index) => {
+            if (distributionData[index]) {
+                const unhealthyCount = distributionData[index].unhealthyCount
+                const inp = document.querySelector('input[name="filter_unhealthy_count"]')
+                if (inp) {
+                    inp.value = '=' + unhealthyCount
+                    htmx.trigger(inp, 'filter-apply')
+                }
+            }
+        },
+        renderTooltip: (point, index, datasetIndex, total) => {
+            const count = parseInt(point.x, 10)
+            const title = `${count} Unhealthy Node${count === 1 ? '' : 's'}`
+            const totalRacks = distributionData.reduce((sum, d) => sum + d.rackCount, 0)
+            const pct = totalRacks > 0 ? ((point.y / totalRacks) * 100).toFixed(1) : '0'
+            return `<div nve-layout="column gap:xs">
+                <span nve-text="body sm medium">${title}</span>
+                <span nve-text="body sm">${point.y} rack${point.y === 1 ? '' : 's'} (${pct}%)</span>
+                <span nve-text="body sm muted">Click to filter</span>
+            </div>`
+        },
+        renderHeaderContentFromData: (datasets) => {
+            const totalRacks = distributionData.reduce((sum, d) => sum + d.rackCount, 0)
+            return `<nve-badge>${totalRacks} racks</nve-badge>`
+        },
+    })
+
+    // Reservation Distribution Pie Chart - lazy loaded
+    const reservationChart = new PieChart({
+        container: document.getElementById('reservationContainer'),
+        title: 'Nodes by Reservation',
+        height: 200,
+        showLegend: true,
+        data: null,
+        onClick: (item) => {
+            const inp = document.querySelector('input[name="filter_reservation"]')
+            if (inp) {
+                inp.value = item.label
+                htmx.trigger(inp, 'filter-apply')
+            }
+        },
+        renderTooltip: (item, index, total) => {
+            const pct = total > 0 ? ((item.value / total) * 100).toFixed(1) : '0'
+            return `<div nve-layout="column gap:xs">
+                <span nve-text="body sm medium">${item.label}</span>
+                <span nve-text="body sm">${item.value} nodes (${pct}%)</span>
+                <span nve-text="body sm muted">Click to filter</span>
+            </div>`
+        },
+        renderHeaderContentFromData: (data) => {
+            const total = data.reduce((sum, item) => sum + item.value, 0)
+            return `<nve-badge>${total} nodes</nve-badge>`
+        },
+    })
+
+    // Fetch data lazily (in parallel)
+    histogramChart.update(async () => {
+        const response = await maestro.fetch('/slurm/racks/distribution')
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        distributionData = (await response.json()) ?? []
+        return [
+            {
+                label: 'Racks',
+                data: distributionData.map((d) => ({
+                    x: d.unhealthyCount.toString(),
+                    y: d.rackCount,
+                })),
+            },
+        ]
+    })
+
+    reservationChart.update(async () => {
+        const response = await maestro.fetch('/slurm/racks/reservations')
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const data = (await response.json()) ?? []
+        return data.map((d) => ({
+            label: d.reservation,
+            value: d.nodeCount,
+            metadata: d,
+        }))
+    })
+</script>
+
+<div
+    id="domain-state-chips"
+    nve-layout="row gap:xs align:vertical-center align:wrap"
+    style="margin-bottom: 8px"
+>
+    <span nve-text="body sm muted">Domain state:</span>
+    <nve-button
+        data-state=""
+        size="sm"
+        >All <nve-badge>{{index .DomainStateCounts "all"}}</nve-badge></nve-button
+    >
+    <nve-button
+        data-state="healthy"
+        size="sm"
+        container="flat"
+        >healthy <nve-badge>{{index .DomainStateCounts "healthy"}}</nve-badge></nve-button
+    >
+    <nve-button
+        data-state="degraded"
+        size="sm"
+        container="flat"
+        >degraded <nve-badge>{{index .DomainStateCounts "degraded"}}</nve-badge></nve-button
+    >
+    <nve-button
+        data-state="draining"
+        size="sm"
+        container="flat"
+        >draining <nve-badge>{{index .DomainStateCounts "draining"}}</nve-badge></nve-button
+    >
+    <nve-button
+        data-state="with_provider"
+        size="sm"
+        container="flat"
+        >with_provider <nve-badge>{{index .DomainStateCounts "with_provider"}}</nve-badge></nve-button
+    >
+    <nve-button
+        data-state="unknown"
+        size="sm"
+        container="flat"
+        >unknown <nve-badge>{{index .DomainStateCounts "unknown"}}</nve-badge></nve-button
+    >
+</div>
+<script type="module">
+    const chips = document.querySelectorAll('#domain-state-chips nve-button')
+    const setActive = (s) => chips.forEach((c) => c.setAttribute('container', (c.dataset.state || '') === (s || '') ? 'filled' : 'flat'))
+    setActive(new URL(location).searchParams.get('filter_domain_state') || '')
+    chips.forEach((c) =>
+        c.addEventListener('click', () => {
+            const sel = document.querySelector('select[name="filter_domain_state"]')
+            if (sel) {
+                sel.value = c.dataset.state
+                htmx.trigger(sel, 'change')
+                setActive(c.dataset.state)
+            }
+        })
+    )
+</script>
+
+<!-- Racks Table -->
+{{.Table}}
+
+<!-- Modal for editing rack metadata -->
+<script type="module">
+    const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+    const rowHtml = (k = '', v = '') => `
+        <div data-md-row class="flex gap-2 items-center">
+            <nve-input style="flex:1"><input data-md-k value="${escapeHtml(k)}" placeholder="key" /></nve-input>
+            <nve-input style="flex:2"><input data-md-v value="${escapeHtml(v)}" placeholder="value" /></nve-input>
+            <nve-icon-button data-md-rm type="button" container="flat" aria-label="Remove row" title="Remove row"><nve-icon name="cancel"></nve-icon></nve-icon-button>
+        </div>`
+
+    document.addEventListener('click', (e) => {
+        if (e.target.closest('[data-md-add]')) {
+            e.preventDefault()
+            document.getElementById('md-rows').insertAdjacentHTML('beforeend', rowHtml())
+        } else if (e.target.closest('[data-md-rm]')) {
+            e.preventDefault()
+            e.target.closest('[data-md-row]').remove()
+        }
+    })
+
+    document.addEventListener('click', async (e) => {
+        const b = e.target.closest('[data-edit-md]')
+        if (!b) return
+        const { clusterId, rackName, metadata } = b.dataset
+        const initial =
+            Object.entries(JSON.parse(metadata || '{}'))
+                .map(([k, v]) => rowHtml(k, typeof v === 'string' ? v : JSON.stringify(v)))
+                .join('') || rowHtml()
+
+        const result = await maestro.displayModal({
+            title: 'Edit Slurm Rack Metadata',
+            content: `
+                <div nve-layout="column gap:xs">
+                    <p nve-text="body sm">
+                        Editing metadata for rack <code>${escapeHtml(rackName)}</code>.
+                    </p>
+                    <p nve-text="body sm">
+                        All keys (e.g. <code>bug_id</code>, <code>issue_category</code>) are
+                        free-form operator context and surface as badges in the Metadata column,
+                        except these two reserved keys:
+                    </p>
+                    <ul nve-text="body sm" style="margin: 0; padding-left: 1.25rem">
+                        <li>
+                            <code>state_locked</code>: if <code>true</code>, the domain state sync
+                            workflow stops auto-updating this rack's state.
+                        </li>
+                        <li>
+                            <code>state_since</code>: timestamp set by the domain state sync
+                            workflow whenever the rack's state changes.
+                        </li>
+                    </ul>
+                </div>
+            `,
+            formContent: `
+                <div nve-layout="column gap:sm">
+                    <label nve-text="body sm">Metadata</label>
+                    <div id="md-rows" nve-layout="column gap:xs">${initial}</div>
+                    <nve-button data-md-add type="button" container="flat" style="align-self:flex-start"><nve-icon name="add"></nve-icon>Add row</nve-button>
+                </div>
+            `,
+            buttons: [{ label: 'Save', value: 'save', color: 'brand' }],
+            cancelLabel: 'Cancel',
+            onSubmit: async () => {
+                const obj = {}
+                document.querySelectorAll('#md-rows [data-md-row]').forEach((r) => {
+                    const k = r.querySelector('[data-md-k]').value.trim()
+                    if (!k) return
+                    const raw = r.querySelector('[data-md-v]').value
+                    try {
+                        obj[k] = JSON.parse(raw)
+                    } catch {
+                        obj[k] = raw
+                    }
+                })
+                const body = JSON.stringify(obj)
+                const r = await maestro.fetch(`/slurm/racks/${encodeURIComponent(clusterId)}/${encodeURIComponent(rackName)}/metadata`, { method: 'PUT', body })
+                if (!r.ok) {
+                    const errText = await r.text()
+                    maestro.displayNotification({ title: 'Save failed', description: errText, type: 'error' })
+                    throw new Error(errText)
+                }
+            },
+        })
+
+        if (result.confirmed) {
+            location.reload()
+        }
+    })
+</script>
+{{end}} {{end}}

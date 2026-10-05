@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+name: Feature request
+description: Suggest an improvement to the private-preview evaluation experience.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Maestro is in private preview and is currently not accepting contributions.
+        Suggestions do not guarantee adoption, a release commitment, or a response timeframe.
+        Read the [proposal policy](https://github.com/NVIDIA/Maestro/blob/main/CONTRIBUTING.md) before preparing changes.
+        Do not include confidential plans, internal endpoints, credentials, personal data, or production data.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or evaluation use case
+      description: Explain what you are trying to evaluate and what is missing.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: Describe the desired behavior and how it fits the included preview.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered

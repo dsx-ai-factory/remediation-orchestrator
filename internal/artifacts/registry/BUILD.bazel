@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@container_structure_test//:defs.bzl", "container_structure_test")
+load("@rules_go//go:def.bzl", "go_library")
+load("@rules_oci//oci:defs.bzl", "oci_image")
+load("//internal/artifacts:defs.bzl", "BINARY_SUFFIX", "CONTAINER_HOST_BINARY_PATH_PREFIX", "DEFAULT_HOST_BINARY_PLATFORMS")
+load("//rules/go:defs.bzl", "go_test")
+load("//rules/go/private:data_binaries.bzl", "data_binaries_tar")
+load(":defs.bzl", "structure_test_config")
+
+# Host binaries collected via aspect - add new ones here
+_HOST_BINARIES = ["//internal/artifacts/examples/hello:hello_bin"]
+
+go_library(
+    name = "registry",
+    srcs = [
+        "disk_store.go",
+        "filesource.go",
+        "registry.go",
+        "runfiles.go",
+        "store.go",
+        "ui.go",
+    ],
+    data = _HOST_BINARIES,
+    embedsrcs = ["templates/artifacts_list.html"],
+    importpath = "github.com/NVIDIA/Maestro/internal/artifacts/registry",
+    visibility = ["//visibility:public"],
+    x_defs = {
+        "binaryPaths": " ".join(["$(rlocationpaths {})".format(b) for b in _HOST_BINARIES]),
+        "binarySuffix": BINARY_SUFFIX,
+        "containerHostBinaryPathPrefix": CONTAINER_HOST_BINARY_PATH_PREFIX,
+        "platforms": " ".join([p.split(":")[-1] for p in DEFAULT_HOST_BINARY_PLATFORMS]),
+    },
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/htmlutil",
+        "//internal/scriptrt",
+        "@rules_go//go/runfiles",
+    ],
+)
+
+go_test(
+    name = "registry_test",
+    srcs = [
+        "disk_store_test.go",
+        "registry_test.go",
+    ],
+    embed = [":registry"],
+    deps = ["//internal/scriptrt"],
+)
+
+# Expand host binaries to all platform variants for structure tests
+_HOST_BINARY_VARIANTS = [
+    base + "_" + platform.split(":")[-1]
+    for base in _HOST_BINARIES
+    for platform in DEFAULT_HOST_BINARY_PLATFORMS
+]
+
+structure_test_config(
+    name = "structure_test_config",
+    binaries = _HOST_BINARY_VARIANTS,
+)
+
+# Create tar layer from host binaries for test image
+data_binaries_tar(
+    name = "host_binaries_layer",
+    target = ":registry",
+)
+
+# NOTE(G3): This image is purely for testing purposes to verify paths are correct in the container
+oci_image(
+    name = "registry_image",
+    architecture = "amd64",
+    os = "linux",
+    tars = [":host_binaries_layer"],
+    visibility = ["//visibility:public"],
+)
+
+container_structure_test(
+    name = "registry_image_test",
+    size = "large",
+    configs = [":structure_test_config"],
+    image = ":registry_image",
+    tags = ["no-remote"],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "templates",
+    srcs = ["templates/artifacts_list.html"],
+)
+
+js_library(
+    name = "registry_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+)

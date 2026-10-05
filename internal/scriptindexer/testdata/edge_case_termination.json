@@ -1,0 +1,54 @@
+{
+    "description": "Edge case: Clean termination with proper cleanup and final states",
+    "workflow_run": {
+        "workflow_id": "on_drain_node_break_fix.star_break_fix_entry-10.65.34.60-example-dc-h100-001-329-026",
+        "run_id": "0197cf85-5342-7a55-b819-178a277804c6",
+        "script_name": "break_fix.star",
+        "status": "TERMINATED",
+        "started_at": "2025-07-03T09:01:50.786678162Z",
+        "completed_at": "2025-07-03T09:01:51.015311847Z"
+    },
+    "events": [
+        {
+            "sequence_id": 1,
+            "type": "ActivityStart",
+            "details": {
+                "activityType": "scriptserver/get_workflow_logs_url",
+                "args": [
+                    {
+                        "WorkflowID": "ReplayId",
+                        "RunID": "0197cf85-5342-7a55-b819-178a277804c6"
+                    }
+                ]
+            },
+            "timing": { "timestamp": "2025-07-03T09:01:50.867313235Z" }
+        },
+        {
+            "sequence_id": 2,
+            "type": "ActivityComplete",
+            "details": {
+                "activityType": "scriptserver/get_workflow_logs_url",
+                "result": {
+                    "WorkflowLogsURL": "https://logs.example.com/..."
+                },
+                "activityStartSequenceID": 1
+            },
+            "timing": { "timestamp": "2025-07-03T09:01:51.015311847Z" }
+        },
+        {
+            "sequence_id": 3,
+            "type": "ActivityStart",
+            "details": {
+                "activityType": "scriptserver/get-latest-script",
+                "args": [{ "Name": "break_fix.star" }]
+            },
+            "timing": { "timestamp": "2025-07-03T09:01:51.015311847Z" }
+        }
+    ],
+    "test_scenarios": [
+        "Clean workflow termination with proper cleanup",
+        "Very short workflow duration (< 1 second)",
+        "Minimal event sequences before termination",
+        "Activities that don't get completion events due to early termination"
+    ]
+}

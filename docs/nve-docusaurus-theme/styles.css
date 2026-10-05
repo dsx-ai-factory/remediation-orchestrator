@@ -1,0 +1,65 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@import '@nvidia-elements/themes/fonts/inter.css';
+@import '@nvidia-elements/themes/bundles/index.css';
+@import '@nvidia-elements/styles/typography.css';
+@import '@nvidia-elements/styles/layout.css';
+
+/* NVE-backed Docusaurus theme adapter.
+   Keep the existing docs appearance while making Docusaurus consume the same
+   theme state and font tokens as NVIDIA Elements. */
+:root,
+html[nve-theme*='light'] {
+    --maestro-docs-brand: #76b900;
+    --maestro-docs-brand-dark: #6aa700;
+    --maestro-docs-brand-darker: #639d00;
+    --maestro-docs-brand-darkest: #528200;
+    --maestro-docs-brand-light: #82cb00;
+    --maestro-docs-brand-lighter: #89d400;
+    --maestro-docs-brand-lightest: #9af000;
+    --maestro-docs-code-line-bg: rgba(0, 0, 0, 0.1);
+
+    --ifm-font-family-base: var(--nve-ref-font-family, 'NVIDIA Sans', 'NVIDIA Sans Fallback', system-ui, sans-serif);
+    --ifm-color-primary: var(--maestro-docs-brand);
+    --ifm-color-primary-dark: var(--maestro-docs-brand-dark);
+    --ifm-color-primary-darker: var(--maestro-docs-brand-darker);
+    --ifm-color-primary-darkest: var(--maestro-docs-brand-darkest);
+    --ifm-color-primary-light: var(--maestro-docs-brand-light);
+    --ifm-color-primary-lighter: var(--maestro-docs-brand-lighter);
+    --ifm-color-primary-lightest: var(--maestro-docs-brand-lightest);
+    --ifm-background-color: var(--nve-sys-layer-shell-background);
+    --ifm-background-surface-color: var(--nve-sys-layer-container-background);
+    --ifm-font-color-base: var(--nve-sys-text-color);
+    --ifm-heading-color: var(--nve-sys-text-emphasis-color);
+    --ifm-heading-font-weight: var(--nve-ref-font-weight-medium, 500);
+    --ifm-code-font-size: 95%;
+    --docusaurus-highlighted-code-line-bg: var(--maestro-docs-code-line-bg);
+}
+
+[data-theme='dark'],
+html[nve-theme*='dark'] {
+    --maestro-docs-code-line-bg: rgba(0, 0, 0, 0.3);
+    --ifm-background-color: var(--nve-sys-layer-shell-background);
+    --ifm-background-surface-color: var(--nve-sys-layer-container-background);
+    --ifm-font-color-base: var(--nve-sys-text-color);
+    --ifm-heading-color: var(--nve-sys-text-emphasis-color);
+}
+
+.docs-wrapper main[class*='docMainContainer'] {
+    background: var(--nve-sys-layer-shell-background);
+    color: var(--nve-sys-layer-shell-color);
+}
+
+.docs-wrapper .theme-doc-sidebar-container {
+    background: var(--nve-sys-layer-shell-accent-background);
+}

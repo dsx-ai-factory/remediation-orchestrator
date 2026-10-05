@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@npm//:defs.bzl", "npm_link_all_packages")
+
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:yq.bzl", "yq")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@aspect_rules_ts//ts:defs.bzl", "ts_config")
+load("@rules_go//go:def.bzl", "go_library")
+
+ts_config(
+    name = "tsconfig_base",
+    src = "tsconfig.base.json",
+    visibility = ["//visibility:public"],
+)
+
+js_library(
+    name = "tsconfig_base_bin",
+    srcs = ["tsconfig.base.json"],
+    visibility = ["//visibility:public"],
+)
+
+go_library(
+    name = "maestro",
+    srcs = ["main.go"],
+    importpath = "github.com/NVIDIA/Maestro",
+    visibility = ["//visibility:public"],
+)
+
+exports_files(["replay-cache.lock.json"])
+
+exports_files(
+    ["logo.svg"],
+    visibility = ["//visibility:public"],
+)
+
+yq(
+    name = "docker-compose.quickstart",
+    srcs = ["docker-compose.yml"],
+    outs = ["docker-compose.generated.yml"],
+    expression = """
+        ... comments="" |
+        del(.services.["otel-lgtm"], .services.rustfs, .services.["rustfs-init"], .services.["maestro-vite"]) |
+        .services = {"maestro": {
+            "image": "maestro:latest",
+            "ports": ["6787:6787"],
+            "environment": [
+                "MAESTRO_DB_CONNECTION_STRING=user=maestro password=maestro host=maestro-postgresql port=5432 dbname=maestro",
+                "MAESTRO_TEMPORAL_URI=temporal:7233",
+                "MAESTRO_HOST=localhost:6787"
+            ],
+            "depends_on": {
+                "maestro-postgresql": {"condition": "service_started"},
+                "temporal": {"condition": "service_healthy"}
+            }
+        }} * .services
+    """,
+    visibility = ["//visibility:public"],
+)
+
+npm_link_all_packages(name = "node_modules")
+
+exports_files([
+    "MODULE.bazel",
+    "go.mod",
+    "go.sum",
+    "package.json",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+])

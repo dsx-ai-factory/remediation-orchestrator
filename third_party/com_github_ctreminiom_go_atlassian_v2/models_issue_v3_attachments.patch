@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+diff --git a/pkg/infra/models/jira_issue_v3.go b/pkg/infra/models/jira_issue_v3.go
+index 709b0ba..2b99438 100644
+--- a/pkg/infra/models/jira_issue_v3.go
++++ b/pkg/infra/models/jira_issue_v3.go
+@@ -131,7 +131,7 @@ type IssueFieldsScheme struct {
+ 	Comment                  *IssueCommentPageScheme    `json:"comment,omitempty"`                  // The comments on the issue.
+ 	Subtasks                 []*IssueScheme             `json:"subtasks,omitempty"`                 // The subtasks of the issue.
+ 	Security                 *SecurityScheme            `json:"security,omitempty"`                 // The security level of the issue.
+-	Attachment               []*AttachmentScheme        `json:"attachment,omitempty"`               // The attachments of the issue.
++	Attachment               []*IssueAttachmentScheme   `json:"attachment,omitempty"`               // The attachments of the issue.
+ 	Worklog                  *IssueWorklogADFPageScheme `json:"worklog,omitempty"`                  // The worklog of the issue.
+ 	DueDate                  *DateScheme                `json:"duedate,omitempty"`                  // The due date of the issue.
+ }

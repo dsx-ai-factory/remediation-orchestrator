@@ -1,0 +1,164 @@
+{{ define "content" }}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<script type="module">
+    window.maestro.useSharedTooltip({ id: 'workflow-error-tooltip', style: '--width: 300px;' })
+    window.maestro.useSharedTooltip({ id: 'indexing-error-tooltip' })
+    window.maestro.useSharedTooltip({ id: 'workflow-version-tooltip', style: '--width: 250px;' })
+    window.maestro.useSharedTooltip({ id: 'latest-function-tooltip', style: '--width: 250px;' })
+</script>
+
+<script>
+    const bulkOperationConfigs = {
+        restart: {
+            title: 'Restart Workflows',
+            description: 'Are you sure you want to restart? This will restart selected workflows with the latest script version.',
+            confirmLabel: 'Restart',
+            confirmColor: 'brand',
+            apiPath: '/api/v1/script/bulk_restart_workflow',
+            progressTitle: 'Bulk Restart',
+            async: true,
+        },
+        cancel: {
+            title: 'Cancel Workflows',
+            description: 'Are you sure you want to cancel? This will gracefully cancel selected workflows.',
+            confirmLabel: 'Confirm',
+            confirmColor: 'warning',
+            cancelLabel: 'Back',
+            apiPath: '/api/v1/script/bulk_cancel_workflow',
+            progressTitle: 'Bulk Cancel',
+            async: true,
+        },
+        terminate: {
+            title: 'Terminate Workflows',
+            description: 'Are you sure you want to terminate? This will immediately terminate selected workflows. Use with caution!',
+            confirmLabel: 'Terminate',
+            confirmColor: 'danger',
+            apiPath: '/api/v1/script/bulk_terminate_workflow',
+            progressTitle: 'Bulk Terminate',
+            async: true,
+        },
+        reindex: {
+            title: 'Reindex Workflows',
+            description: 'Are you sure you want to reindex? This will re-process and update the indexed data for selected workflows.',
+            confirmLabel: 'Reindex',
+            confirmColor: 'neutral',
+            apiPath: '/api/v1/indexer/bulk_reindex',
+            progressTitle: 'Bulk Reindex',
+            async: true,
+        },
+        skip: {
+            title: 'Skip Indexing for Workflows',
+            description:
+                'Are you sure you want to skip indexing for selected workflows? <br><br>They will no longer be picked up by automated indexing and show status updates on this page. Manual re-indexing can still be performed for these workflows from the UI.',
+            confirmLabel: 'Skip Indexing',
+            confirmColor: 'danger',
+            apiPath: '/api/v1/indexer/bulk_skip_indexing',
+            async: false,
+        },
+    }
+
+    window.showBulkOperationModal = async function (operation, selectedRows) {
+        const operationConfig = bulkOperationConfigs[operation]
+
+        const modalOptions = {
+            title: operationConfig.title,
+            content: `
+                <p nve-text="body">${operationConfig.description}</p>
+                <p nve-text="body"><strong>${selectedRows.length}</strong> ${maestro.pluralize('workflow', selectedRows.length)} will be affected.</p>
+            `,
+            formContent: `
+                <nve-textarea>
+                    <label slot="label">Operation Reason <span style="color:var(--nve-ref-color-red-tomato-600)">*</span></label>
+                    <textarea name="reason" placeholder="Enter reason for this operation..." required></textarea>
+                </nve-textarea>
+            `,
+            buttons: [{ label: operationConfig.confirmLabel, color: operationConfig.confirmColor, value: operation }],
+        }
+
+        if (operationConfig.cancelLabel) {
+            modalOptions.cancelLabel = operationConfig.cancelLabel
+        }
+
+        const result = await maestro.displayModal(modalOptions)
+
+        if (!result.confirmed) return
+
+        await handleBulkOperation(operation, selectedRows, result.form.reason)
+    }
+
+    window.handleBulkOperation = async function (operation, selectedRows, reason) {
+        const operationConfig = bulkOperationConfigs[operation]
+
+        const workflows = selectedRows.map((row) => ({
+            workflow_id: row.id,
+            run_id: row.secondary,
+        }))
+
+        // Non-async operations are handled by the server-side handler
+        if (operationConfig.async === false) {
+            const response = await maestro.fetch(operationConfig.apiPath, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ workflows, reason }),
+            })
+
+            if (!response.ok) {
+                maestro.displayError({
+                    title: `Failed: ${operationConfig.progressTitle || operationConfig.title}`,
+                    error: new Error(await response.text()),
+                })
+                return
+            }
+
+            const result = await response.json()
+            const table = maestro.Table.get('workflow-runs-table')
+            table?.clearSelections()
+
+            await maestro.displayModal({
+                title: `${operationConfig.title} Results`,
+                content: `
+                    <p nve-text="body"><strong>${result.updated_count}</strong> ${maestro.pluralize('workflow', result.updated_count)} updated.</p>
+                    ${result.not_found > 0 ? `<p nve-text="body muted">${result.not_found} ${maestro.pluralize('workflow', result.not_found)} not found.</p>` : ''}
+                `,
+                cancelLabel: 'Close',
+            })
+            return
+        }
+
+        // Async operations are handled by the client-side handler
+        await maestro.startBulkOperation({
+            apiPath: operationConfig.apiPath,
+            operation: operation,
+            workflows: workflows,
+            reason: reason,
+            progressTitle: operationConfig.progressTitle,
+            failureTitle: 'Failed to start bulk operation',
+            temporalUIBasePath: '{{if hasPermission `site:admin`}}{{temporalUIBaseURL}}{{end}}',
+            clearSelectionTableId: 'workflow-runs-table',
+        })
+    }
+
+    {{if not .AuthEnforced}}
+    // reveal terminate when RBAC is not configured (AllowAll authorizer).
+    document.addEventListener('DOMContentLoaded', function () {
+        const urlParams = new URLSearchParams(window.location.search)
+        if (urlParams.get('admin') === 'true') {
+            const terminateBtn = document.getElementById('bulk-action-workflow-runs-table-terminate')
+            if (terminateBtn) {
+                terminateBtn.style.display = ''
+            }
+        }
+    })
+    {{end}}
+</script>
+
+{{.TableHTML}} {{ end }}

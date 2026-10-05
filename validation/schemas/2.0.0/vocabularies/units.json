@@ -1,0 +1,326 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.0.0/vocabularies/units.json",
+    "title": "Units Vocabulary",
+    "description": "Standard units of measurement with SI prefixes",
+    "definitions": {
+        "unit": {
+            "oneOf": [
+                {
+                    "description": "Standard time units",
+                    "type": "string",
+                    "enum": [
+                        "ns",
+                        "μs",
+                        "us",
+                        "ms",
+                        "s",
+                        "sec",
+                        "second",
+                        "seconds",
+                        "min",
+                        "minute",
+                        "minutes",
+                        "h",
+                        "hour",
+                        "hours",
+                        "d",
+                        "day",
+                        "days"
+                    ]
+                },
+                {
+                    "description": "Data size units",
+                    "type": "string",
+                    "enum": [
+                        "bit",
+                        "bits",
+                        "B",
+                        "byte",
+                        "bytes",
+                        "KB",
+                        "kilobyte",
+                        "kilobytes",
+                        "KiB",
+                        "kibibyte",
+                        "kibibytes",
+                        "MB",
+                        "megabyte",
+                        "megabytes",
+                        "MiB",
+                        "mebibyte",
+                        "mebibytes",
+                        "GB",
+                        "gigabyte",
+                        "gigabytes",
+                        "GiB",
+                        "gibibyte",
+                        "gibibytes",
+                        "TB",
+                        "terabyte",
+                        "terabytes",
+                        "TiB",
+                        "tebibyte",
+                        "tebibytes",
+                        "PB",
+                        "petabyte",
+                        "petabytes",
+                        "PiB",
+                        "pebibyte",
+                        "pebibytes",
+                        "EB",
+                        "exabyte",
+                        "exabytes",
+                        "EiB",
+                        "exbibyte",
+                        "exbibytes"
+                    ]
+                },
+                {
+                    "description": "Data rate/bandwidth units",
+                    "type": "string",
+                    "enum": [
+                        "bps",
+                        "bit/s",
+                        "bits/s",
+                        "Bps",
+                        "B/s",
+                        "byte/s",
+                        "bytes/s",
+                        "Kbps",
+                        "Kb/s",
+                        "kbit/s",
+                        "kbits/s",
+                        "KBps",
+                        "KB/s",
+                        "kB/s",
+                        "kilobyte/s",
+                        "kilobytes/s",
+                        "Mbps",
+                        "Mb/s",
+                        "Mbit/s",
+                        "Mbits/s",
+                        "MBps",
+                        "MB/s",
+                        "megabyte/s",
+                        "megabytes/s",
+                        "Gbps",
+                        "Gb/s",
+                        "Gbit/s",
+                        "Gbits/s",
+                        "GBps",
+                        "GB/s",
+                        "gigabyte/s",
+                        "gigabytes/s",
+                        "Tbps",
+                        "Tb/s",
+                        "Tbit/s",
+                        "Tbits/s",
+                        "TBps",
+                        "TB/s",
+                        "terabyte/s",
+                        "terabytes/s",
+                        "Pbps",
+                        "Pb/s",
+                        "Pbit/s",
+                        "Pbits/s",
+                        "PBps",
+                        "PB/s",
+                        "petabyte/s",
+                        "petabytes/s"
+                    ]
+                },
+                {
+                    "description": "Compute performance units",
+                    "type": "string",
+                    "enum": [
+                        "FLOP",
+                        "FLOPS",
+                        "FLOPs",
+                        "KFLOP",
+                        "KFLOPS",
+                        "KFLOPs",
+                        "kFLOPS",
+                        "MFLOP",
+                        "MFLOPS",
+                        "MFLOPs",
+                        "MFLOP/s",
+                        "GFLOP",
+                        "GFLOPS",
+                        "GFLOPs",
+                        "GFLOP/s",
+                        "TFLOP",
+                        "TFLOPS",
+                        "TFLOPs",
+                        "TFLOP/s",
+                        "TFLOP/s/GPU",
+                        "PFLOP",
+                        "PFLOPS",
+                        "PFLOPs",
+                        "PFLOP/s",
+                        "EFLOP",
+                        "EFLOPS",
+                        "EFLOPs",
+                        "EFLOP/s",
+                        "IPS",
+                        "KIPS",
+                        "MIPS",
+                        "GIPS",
+                        "TIPS"
+                    ]
+                },
+                {
+                    "description": "Frequency units",
+                    "type": "string",
+                    "enum": [
+                        "Hz",
+                        "hertz",
+                        "KHz",
+                        "kHz",
+                        "kilohertz",
+                        "MHz",
+                        "megahertz",
+                        "GHz",
+                        "gigahertz",
+                        "THz",
+                        "terahertz"
+                    ]
+                },
+                {
+                    "description": "Power units",
+                    "type": "string",
+                    "enum": [
+                        "mW",
+                        "milliwatt",
+                        "milliwatts",
+                        "W",
+                        "watt",
+                        "watts",
+                        "KW",
+                        "kW",
+                        "kilowatt",
+                        "kilowatts",
+                        "MW",
+                        "megawatt",
+                        "megawatts",
+                        "GW",
+                        "gigawatt",
+                        "gigawatts"
+                    ]
+                },
+                {
+                    "description": "Temperature units",
+                    "type": "string",
+                    "enum": [
+                        "C",
+                        "°C",
+                        "celsius",
+                        "Celsius",
+                        "F",
+                        "°F",
+                        "fahrenheit",
+                        "Fahrenheit",
+                        "K",
+                        "kelvin",
+                        "Kelvin"
+                    ]
+                },
+                {
+                    "description": "Percentage",
+                    "type": "string",
+                    "enum": ["%", "percent", "percentage"]
+                },
+                {
+                    "description": "Count units",
+                    "type": "string",
+                    "enum": [
+                        "count",
+                        "items",
+                        "operations",
+                        "ops",
+                        "transactions",
+                        "requests",
+                        "messages",
+                        "packets",
+                        "frames",
+                        "events",
+                        "samples"
+                    ]
+                },
+                {
+                    "description": "IOPS units",
+                    "type": "string",
+                    "enum": [
+                        "IOPS",
+                        "IOPs",
+                        "IO/s",
+                        "KIOPS",
+                        "KIOPs",
+                        "kIOPS",
+                        "MIOPS",
+                        "MIOPs",
+                        "MOPS",
+                        "GIOPS",
+                        "GIOPs",
+                        "GOPS"
+                    ]
+                },
+                {
+                    "description": "Latency specific units",
+                    "type": "string",
+                    "enum": ["cycles", "clock_cycles", "hops", "round_trips"]
+                },
+                {
+                    "description": "Memory/Cache units",
+                    "type": "string",
+                    "enum": [
+                        "cache_lines",
+                        "pages",
+                        "blocks",
+                        "cache_misses",
+                        "cache_hits",
+                        "page_faults",
+                        "TLB_misses"
+                    ]
+                },
+                {
+                    "description": "Network specific units",
+                    "type": "string",
+                    "enum": [
+                        "MTU",
+                        "MSS",
+                        "RTT",
+                        "packets/s",
+                        "pps",
+                        "PPS",
+                        "frames/s",
+                        "fps",
+                        "FPS"
+                    ]
+                },
+                {
+                    "description": "Dimensionless/Ratio units",
+                    "type": "string",
+                    "enum": [
+                        "ratio",
+                        "factor",
+                        "multiplier",
+                        "score",
+                        "index",
+                        "coefficient"
+                    ]
+                },
+                {
+                    "description": "Custom unit with description",
+                    "type": "object",
+                    "required": ["unit", "unit_type", "description"],
+                    "properties": {
+                        "unit": { "type": "string" },
+                        "unit_type": { "type": "string", "const": "custom" },
+                        "description": { "type": "string" }
+                    }
+                }
+            ]
+        }
+    }
+}

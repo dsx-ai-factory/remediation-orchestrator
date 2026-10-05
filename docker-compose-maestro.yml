@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Extends docker-compose.yml to run the maestro OCI image against local dependencies so that we can test the container closer to as it appears in prod.
+#
+# Usage:
+#   1. Build and load the image:  bazel run //cmd/maestro:maestro.image.local_load
+#   2. Start everything:          docker compose -f docker-compose.yml -f docker-compose-maestro.yml up maestro
+#   3. Visit:                     http://localhost:6887
+
+services:
+    maestro:
+        image: maestro:latest
+        ports:
+            - 6887:6787
+        environment:
+            # Pass through host env vars needed by config TOML (e.g. {env:USER})
+            - USER
+            - MAESTRO_DB_CONNECTION_STRING=user=maestro password=maestro host=maestro-postgresql port=5432 dbname=maestro
+            - MAESTRO_TEMPORAL_URI=temporal:7233
+            - MAESTRO_OPEN_TELEMETRY_METRICS_DESTINATION=otel-lgtm:4318
+            - MAESTRO_OPEN_TELEMETRY_TRACES_DESTINATION=otel-lgtm:4318
+            - MAESTRO_HOST=localhost:6887
+            - MAESTRO_ENABLE_ONBOARDING_UI=true
+            - MAESTRO_ENABLE_DYNAMIC_MODULES=true
+        volumes:
+            - ~/.ssh/known_hosts:/root/.ssh/known_hosts:ro
+            - ~/.kube:/root/.kube:ro
+        depends_on:
+            maestro-postgresql:
+                condition: service_started
+            temporal:
+                condition: service_healthy

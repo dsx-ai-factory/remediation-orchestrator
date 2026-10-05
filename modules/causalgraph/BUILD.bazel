@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "causalgraph",
+    srcs = [
+        "agent_functions.go",
+        "agent_subgraph.go",
+        "agent_subgraph_detail.go",
+        "agent_subgraph_store.go",
+        "builder.go",
+        "call_context.go",
+        "calltree.go",
+        "classifier.go",
+        "function_call_details.go",
+        "graph.go",
+        "inferred_outcome.go",
+        "llm_classifier.go",
+        "module.go",
+        "role_identity.go",
+        "store.go",
+        "subcommand.go",
+        "target_pruning.go",
+        "types.go",
+        "util.go",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/causalgraph",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/scriptrt",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/workflownames",
+        "//modules/llm",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)
+
+go_test(
+    name = "causalgraph_test",
+    srcs = [
+        "builder_test.go",
+        "calltree_test.go",
+        "characterization_cache_test.go",
+        "characterization_contract_test.go",
+        "characterization_graph_test.go",
+        "characterization_identity_test.go",
+        "characterization_prompt_test.go",
+        "classifier_test.go",
+        "config_surface_test.go",
+        "function_call_details_test.go",
+        "generic_defaults_test.go",
+        "graph_test.go",
+        "inferred_outcome_test.go",
+        "llm_classifier_test.go",
+        "role_identity_test.go",
+        "store_test.go",
+        "util_test.go",
+    ],
+    embed = [":causalgraph"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//internal/dbtest",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/workflownames",
+        "//modules/llm",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)

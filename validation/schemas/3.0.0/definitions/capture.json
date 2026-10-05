@@ -1,0 +1,20 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/dispatch-contract/3.0.0/definitions/capture.json",
+    "title": "Capture",
+    "description": "Where the answer goes, and how the test framework should deliver the answer. A dispatch that commissions work without saying where to put the result is incomplete: the requester would have nowhere to look and the test framework would have to invent a destination. Capture is declared once per test_invocation body rather than once per invocation, because the results and evidence of one run land together.",
+    "type": "object",
+    "required": ["output_sink"],
+    "properties": {
+        "output_sink": {
+            "description": "Where the test framework writes results and evidence. Required, because a run whose output has no declared destination cannot be collected, and a test framework must not have to invent a destination of its own. Typically an object-store prefix the requester has already granted the test framework write access to.",
+            "type": "string",
+            "examples": ["s3://results/2026-09/9f2c14e3-aa11/"]
+        },
+        "delivery": {
+            "description": "Whether the requester waits for the record. AWAIT returns the test decision record inline on this exchange. DETACH acknowledges the dispatch immediately and delivers the record later as a separate message carrying the same correlation_id, as a run measured in hours requires. Absent leaves the choice to the test framework.",
+            "type": "string",
+            "enum": ["AWAIT", "DETACH"]
+        }
+    }
+}

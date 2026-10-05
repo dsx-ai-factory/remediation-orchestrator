@@ -1,0 +1,105 @@
+/* Tokyo theme - Tokyo Night/Day theme */
+/* Source: https://github.com/uiwjs/react-codemirror/tree/master/themes/tokyo-night */
+/*         https://github.com/uiwjs/react-codemirror/tree/master/themes/tokyo-night-day */
+/* Copyright (c) 2021 uiw */
+/* SPDX-License-Identifier: MIT */
+
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+div[data-theme="tokyo"] .cm-editor {
+    @apply bg-[#e1e2e7] dark:bg-[#1a1b26] text-[#3760bf] dark:text-[#787c99];
+
+    .tokyo-style-atom {
+        @apply text-[#3760bf] dark:text-[#c0caf5];
+    }
+
+    .tokyo-style-class {
+        @apply text-[#3760bf] dark:text-[#c0caf5];
+    }
+
+    .tokyo-style-comment {
+        @apply text-[#848cb5] dark:text-[#444b6a];
+    }
+
+    .tokyo-style-constant {
+        @apply text-[#3760bf] dark:text-[#bb9af7];
+    }
+
+    .tokyo-style-definition {
+        @apply text-[#3760bf] dark:text-[#c0caf5];
+    }
+
+    .tokyo-style-emphasis {
+        @apply italic;
+    }
+
+    .tokyo-style-function {
+        @apply text-[#3760bf] dark:text-[#7aa2f7];
+    }
+
+    .tokyo-style-heading {
+        @apply font-bold text-[#b15c00] dark:text-[#89ddff];
+    }
+
+    .tokyo-style-invalid {
+        @apply text-[#f52a65] dark:text-[#ff5370];
+    }
+
+    .tokyo-style-keyword {
+        @apply text-[#007197] dark:text-[#bb9af7];
+    }
+
+    .tokyo-style-link {
+        @apply underline;
+    }
+
+    .tokyo-style-name {
+        @apply text-[#3760bf] dark:text-[#c0caf5];
+    }
+
+    .tokyo-style-number {
+        @apply text-[#b15c00] dark:text-[#ff9e64];
+    }
+
+    .tokyo-style-operator {
+        @apply text-[#007197] dark:text-[#bb9af7];
+    }
+
+    .tokyo-style-property {
+        @apply text-[#3760bf] dark:text-[#7aa2f7];
+    }
+
+    .tokyo-style-regexp {
+        @apply text-[#587539] dark:text-[#b4f9f8];
+    }
+
+    .tokyo-style-strong {
+        @apply font-bold;
+    }
+
+    .tokyo-style-strikethrough {
+        @apply line-through;
+    }
+
+    .tokyo-style-string {
+        @apply text-[#587539] dark:text-[#9ece6a];
+    }
+
+    .tokyo-style-type {
+        @apply text-[#007197] dark:text-[#0db9d7];
+    }
+}

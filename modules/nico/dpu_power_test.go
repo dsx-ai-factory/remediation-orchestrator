@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package nico
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	nicopb "github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1"
+	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/NVIDIA/Maestro/internal/worker/workertest"
+)
+
+func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
+	tests := []struct {
+		name                string
+		noAdmin             bool
+		assigned            bool
+		wrongRelation       bool
+		ambiguous           bool
+		missingDpu          bool
+		conflictingRelation bool
+		readErr             error
+		siteID              string
+		expectedSiteID      string
+		acknowledged        bool
+		powerErr            error
+		wantError           string
+		wantDispatch        int
+	}{
+		{name: "admin transport required", siteID: dpuTestSiteID, noAdmin: true, wantError: "admin gRPC client not configured"},
+		{name: "unassigned DPU via gRPC only", siteID: dpuTestSiteID, wantDispatch: 1},
+		{name: "attached instance blocked", siteID: dpuTestSiteID, assigned: true, wantError: "attached or ambiguous instance"},
+		{name: "acknowledgement cannot permit attached restart", siteID: dpuTestSiteID, assigned: true, acknowledged: true, wantError: "does not support attached-instance"},
+		{name: "multiple attached instances", siteID: dpuTestSiteID, ambiguous: true, wantError: "attached or ambiguous instance"},
+		{name: "missing DPU", siteID: dpuTestSiteID, missingDpu: true, wantError: "identity is missing"},
+		{name: "conflicting host relations", siteID: dpuTestSiteID, conflictingRelation: true, wantError: "host relation"},
+		{name: "failed read prevents dispatch", siteID: dpuTestSiteID, readErr: status.Error(codes.Unavailable, "read failed"), wantError: "read failed"},
+		{name: "wrong host relation", siteID: dpuTestSiteID, wrongRelation: true, wantError: "host relation"},
+		{name: "missing configured site", wantError: "configured NICo site"},
+		{name: "wrong requested site", siteID: dpuTestSiteID, expectedSiteID: "other-site", wantError: "configured NICo site"},
+		{name: "ambiguous dispatch surfaces without a retry", siteID: dpuTestSiteID, powerErr: status.Error(codes.DeadlineExceeded, "response lost"), wantError: "response lost", wantDispatch: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dispatched := 0
+			conn, err := grpc.NewClient("passthrough:///unused",
+				grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})),
+				grpc.WithUnaryInterceptor(func(_ context.Context, method string, request, response any, _ *grpc.ClientConn, _ grpc.UnaryInvoker, _ ...grpc.CallOption) error {
+					switch method {
+					case nicopb.Forge_FindMachinesByIds_FullMethodName:
+						if tt.readErr != nil {
+							return tt.readErr
+						}
+						hostID := "host-1"
+						if tt.wrongRelation {
+							hostID = "other-host"
+						}
+						response.(*nicopb.MachineList).Machines = []*nicopb.Machine{
+							{Id: &nicopb.MachineId{Id: "host-1"}, MachineType: nicopb.MachineType_HOST},
+							{Id: &nicopb.MachineId{Id: "dpu-1"}, MachineType: nicopb.MachineType_DPU, Status: &nicopb.MachineStatus{AssociatedHostMachineId: &nicopb.MachineId{Id: hostID}}},
+						}
+						if tt.missingDpu {
+							response.(*nicopb.MachineList).Machines = response.(*nicopb.MachineList).Machines[:1]
+						}
+						if tt.conflictingRelation {
+							response.(*nicopb.MachineList).Machines[1].AssociatedHostMachineId = &nicopb.MachineId{Id: "other-host"}
+						}
+					case nicopb.Forge_FindInstanceByMachineID_FullMethodName:
+						if tt.assigned || tt.ambiguous {
+							response.(*nicopb.InstanceList).Instances = []*nicopb.Instance{{Id: &nicopb.InstanceId{Value: "instance-1"}, Config: &nicopb.InstanceConfig{Tenant: &nicopb.TenantConfig{TenantOrganizationId: "tenant-1"}}}}
+						}
+						if tt.ambiguous {
+							response.(*nicopb.InstanceList).Instances = append(response.(*nicopb.InstanceList).Instances, &nicopb.Instance{})
+						}
+					case nicopb.Forge_AdminPowerControl_FullMethodName:
+						dispatched++
+						power := request.(*nicopb.AdminPowerControlRequest)
+						if power.GetMachineId() != "dpu-1" || power.GetAction() != nicopb.AdminPowerControlRequest_GracefulRestart {
+							t.Errorf("unexpected power request: %v", power)
+						}
+						return tt.powerErr
+					default:
+						t.Fatalf("unexpected RPC %q", method)
+					}
+					return nil
+				}),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			admin := &adminClient{connect: func() (*grpc.ClientConn, nicopb.ForgeClient, error) { return conn, nicopb.NewForgeClient(conn), nil }}
+			t.Cleanup(func() { _ = conn.Close() })
+			if tt.noAdmin {
+				admin = nil
+			}
+			a := &activities{dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", siteID: tt.siteID, admin: admin}}}
+			req := DpuTargetRequest{HostMachineID: "host-1", DpuMachineID: "dpu-1", SiteID: tt.expectedSiteID}
+			if tt.acknowledged {
+				req.AcknowledgeAttachedInstance = true
+				req.ExpectedInstanceID = "instance-1"
+				req.ExpectedTenantID = "tenant-1"
+			}
+			result, err := executeTestActivity(t, a.DpuPowerActivity, DpuPowerArgs{DataHall: "dh1", DpuTargetRequest: req})
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) || result != nil {
+					t.Fatalf("result = %#v, error = %v; want %q", result, err, tt.wantError)
+				}
+			} else if err != nil || result == nil || !result.Accepted || result.DpuMachineID != "dpu-1" || result.SiteID != dpuTestSiteID || result.Action != "GracefulRestart" {
+				t.Fatalf("result = %#v, error = %v", result, err)
+			}
+			if dispatched != tt.wantDispatch {
+				t.Fatalf("power dispatches = %d, want %d", dispatched, tt.wantDispatch)
+			}
+		})
+	}
+}
+
+func TestDpuPowerActivityRejectsBeforeDispatchWhenDisabled(t *testing.T) {
+	requests := 0
+	restClient := restClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	a := &activities{halls: []dataHallEntry{{cluster: "dh1", client: restClient}}}
+	result, err := executeTestActivity(t, a.DpuPowerActivity, DpuPowerArgs{DataHall: "dh1", DpuTargetRequest: DpuTargetRequest{
+		HostMachineID: "host-1", DpuMachineID: "dpu-1",
+	}})
+	if err == nil || result != nil || !strings.Contains(err.Error(), "disabled") {
+		t.Fatalf("DpuPowerActivity() = %#v, %v; want disabled rejection", result, err)
+	}
+	if requests != 0 {
+		t.Fatalf("NICo requests = %d, want 0", requests)
+	}
+}
+
+func TestDpuPowerFailureOutcome(t *testing.T) {
+	for _, tt := range []struct {
+		code codes.Code
+		want string
+	}{
+		{codes.PermissionDenied, "rejected"},
+		{codes.InvalidArgument, "rejected"},
+		{codes.NotFound, "rejected"},
+		{codes.FailedPrecondition, "rejected"},
+		{codes.Unauthenticated, "rejected"},
+		{codes.DeadlineExceeded, "ambiguous_failure"},
+		{codes.Unavailable, "ambiguous_failure"},
+		{codes.Internal, "ambiguous_failure"},
+	} {
+		t.Run(tt.code.String(), func(t *testing.T) {
+			err := fmt.Errorf("wrapped: %w", status.Error(tt.code, "failure"))
+			if got := dpuPowerFailureOutcome(err); got != tt.want {
+				t.Fatalf("outcome = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestDpuPowerBindingDoesNotRetryAmbiguousDispatch(t *testing.T) {
+	cfg := validConfig()
+	w := workertest.NewRecordingWorker()
+	mod, err := NewModule(&cfg, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mod.Close() })
+	if _, ok := w.Activities["nico/dpu_power"]; !ok {
+		t.Fatal("DPU power activity was not registered")
+	}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	calls := 0
+	env.RegisterActivityWithOptions(func(_ context.Context, args DpuPowerArgs) (*DpuPowerResult, error) {
+		calls++
+		if args.DataHall != "dh1" || args.HostMachineID != "host-1" || args.DpuMachineID != "dpu-1" || args.SiteID != dpuTestSiteID {
+			t.Errorf("wrong routed args: %#v", args)
+		}
+		return nil, status.Error(codes.DeadlineExceeded, "response lost after dispatch")
+	}, activity.RegisterOptions{Name: "nico/dpu_power"})
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", mod)))
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		repl := scriptrt.NewREPLSession(rt, nil, scriptrt.WithTemporalThreadModifier(ctx))
+		_, _, err := repl.Execute(`nico.dpu_power("dh1", "host-1", "dpu-1", site_id="` + dpuTestSiteID + `")`)
+		return err
+	})
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "response lost after dispatch") {
+		t.Fatalf("workflow error = %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("activity attempts = %d, want 1", calls)
+	}
+}

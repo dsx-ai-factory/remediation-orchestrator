@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "slurm",
+    srcs = [
+        "config.go",
+        "init.go",
+        "slurm.go",
+        "slurm_activities.go",
+        "slurm_endpoints.go",
+        "slurm_knowledge_graph.go",
+        "slurm_metrics.go",
+        "slurm_parsing.go",
+        "slurm_reservations.go",
+        "slurm_seed.go",
+        "slurm_sync.go",
+        "slurm_topology.go",
+        "slurm_ui.go",
+    ],
+    embedsrcs = [
+        "templates/slurm_overview.html",
+        "templates/slurm_racks_overview.html",
+        "templates/node_popup.html",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/slurm",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/core",
+        "//internal/htmlutil",
+        "//internal/knowledge",
+        "//internal/nodeprobe",
+        "//internal/ratelimiter",
+        "//internal/scriptrt",
+        "//internal/store",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/tenantstore",
+        "//internal/topology",
+        "//internal/worker",
+        "//modules",
+        "//modules/command",
+        "//modules/history",
+        "//modules/metrics",
+        "//modules/noderegistry",
+        "//modules/slurm/slurmseed",
+        "//modules/slurm/slurmutil",
+        "//modules/ssh",
+        "//modules/workflows",
+        "//third_party/starlark-go/starlark",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+        "@org_golang_x_crypto//ssh",
+    ],
+)
+
+go_test(
+    name = "slurm_test",
+    size = "large",
+    srcs = [
+        "config_test.go",
+        "mock_temporal_client_test.go",
+        "rate_limiter_test.go",
+        "slurm_activities_test.go",
+        "slurm_activity_serialization_test.go",
+        "slurm_endpoints_test.go",
+        "slurm_knowledge_graph_test.go",
+        "slurm_parsing_test.go",
+        "slurm_seed_test.go",
+        "slurm_ssh_test.go",
+        "slurm_sync_test.go",
+        "slurm_test.go",
+        "slurm_topology_test.go",
+        "slurm_ui_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":slurm"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/auth/token",
+        "//internal/commandtest",
+        "//internal/core",
+        "//internal/dbtest",
+        "//internal/htmlutil",
+        "//internal/knowledge",
+        "//internal/ratelimiter",
+        "//internal/router",
+        "//internal/scriptrt",
+        "//internal/store/mockstore",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/tenantstore",
+        "//internal/topology",
+        "//internal/worker",
+        "//modules/command",
+        "//modules/history",
+        "//modules/metrics",
+        "//modules/noderegistry",
+        "//modules/slurm/slurmseed",
+        "//modules/slurm/slurmutil",
+        "//modules/ssh",
+        "//modules/workflows",
+        "//third_party/starlark-go/starlark",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//mock",
+        "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_otel_metric//noop",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//worker",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//status",
+        "@org_golang_x_crypto//ssh",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = [
+        "slurm_ui.go",
+        ":templates",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/node_popup.html",
+        "templates/slurm_overview.html",
+        "templates/slurm_racks_overview.html",
+    ],
+)
+
+js_library(
+    name = "slurm_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+)

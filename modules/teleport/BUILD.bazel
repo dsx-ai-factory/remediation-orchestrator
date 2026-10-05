@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "teleport",
+    srcs = [
+        "activities.go",
+        "config.go",
+        "init.go",
+        "knowledge_graph.go",
+        "teleport.go",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/teleport",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/knowledge",
+        "//internal/scriptrt",
+        "//internal/temporalutil",
+        "//internal/worker",
+        "//modules",
+        "//modules/metrics",
+        "@com_github_gravitational_teleport_api//client",
+        "@com_github_gravitational_teleport_api//client/proto",
+        "@com_github_gravitational_teleport_api//types",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "teleport_test",
+    srcs = [
+        "activities_test.go",
+        "knowledge_graph_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":teleport"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//internal/dbtest",
+        "//internal/knowledge",
+    ],
+)

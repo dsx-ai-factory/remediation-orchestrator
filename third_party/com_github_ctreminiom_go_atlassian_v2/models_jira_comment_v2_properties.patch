@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+diff --git a/pkg/infra/models/jira_comment_v2.go b/pkg/infra/models/jira_comment_v2.go
+index 15641b4..4a687c4 100644
+--- a/pkg/infra/models/jira_comment_v2.go
++++ b/pkg/infra/models/jira_comment_v2.go
+@@ -20,6 +20,7 @@ type IssueCommentSchemeV2 struct {
+ 	Created      string                   `json:"created,omitempty"`      // The creation time of the comment. TODO: Should use *DateTimeScheme for proper RFC3339 formatting. Cannot change without breaking API compatibility.
+ 	Updated      string                   `json:"updated,omitempty"`      // The last update time of the comment. TODO: Should use *DateTimeScheme for proper RFC3339 formatting. Cannot change without breaking API compatibility.
+ 	Visibility   *CommentVisibilityScheme `json:"visibility,omitempty"`   // The visibility of the comment.
++	Properties   []*EntityPropertyScheme  `json:"properties,omitempty"`   // The properties of the comment.
+ }
+ 
+ // CommentPayloadSchemeV2 represents the payload for an issue comment in Jira.

@@ -1,0 +1,59 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<nve-page-panel
+    slot="left"
+    size="sm"
+>
+    <nve-page-panel-header>REPL Details</nve-page-panel-header>
+    <nve-page-panel-content>
+        <div id="repl-panel">
+            <!-- React will populate this -->
+        </div>
+    </nve-page-panel-content>
+</nve-page-panel>
+
+<main
+    id="repl-root"
+    {{if
+    hasPermission
+    `site:admin`}}data-temporal-ui-base-path="{{temporalUIBaseURL}}"
+    {{end}}
+    nve-layout="column"
+    style="height: 100%; overflow: clip"
+>
+    <!-- React app will render here -->
+    <div
+        nve-layout="column align:center"
+        style="height: 100%; justify-content: center"
+    >
+        <nve-progress-ring status="accent"></nve-progress-ring>
+    </div>
+</main>
+
+<script>
+    window._maestroSnippets = {{.SnippetsJSON}}
+</script>
+<script
+    type="application/json"
+    id="maestro-caps-data"
+>
+    {{userCapabilitiesJSON}}
+</script>
+<script>
+    window.maestroCaps = JSON.parse(document.getElementById('maestro-caps-data').textContent)
+</script>
+<script
+    type="module"
+    src="{{staticBundle `maestro_repl.jsx`}}"
+></script>
+
+{{end}}

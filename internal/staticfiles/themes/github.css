@@ -1,0 +1,84 @@
+/* GitHub theme - GitHub-style syntax highlighting */
+/* Source: https://github.com/uiwjs/react-codemirror/tree/master/themes/github */
+/* Copyright (c) 2021 uiw */
+/* SPDX-License-Identifier: MIT */
+
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+div[data-theme="github"] .cm-editor {
+    @apply bg-[#fff] dark:bg-[#0d1117] text-[#24292e] dark:text-[#c9d1d9];
+
+    .github-style-atom {
+        @apply text-[#e36209] dark:text-[#ffab70];
+    }
+
+    .github-style-comment {
+        @apply text-[#6a737d] dark:text-[#8b949e];
+    }
+
+    .github-style-deleted {
+        @apply text-[#b31d28] dark:text-[#ffdcd7] bg-[#ffeef0] dark:bg-[#ffeef0];
+    }
+
+    .github-style-emphasis {
+        @apply italic text-[#24292e] dark:text-[#d2a8ff];
+    }
+
+    .github-style-heading {
+        @apply font-bold text-[#24292e] dark:text-[#d2a8ff];
+    }
+
+    .github-style-invalid {
+        @apply text-[#cb2431] dark:text-[#f97583];
+    }
+
+    .github-style-keyword {
+        @apply text-[#d73a49] dark:text-[#ff7b72];
+    }
+
+    .github-style-link {
+        @apply underline text-[#032f62] dark:text-[#79c0ff];
+    }
+
+    .github-style-name {
+        @apply text-[#22863a] dark:text-[#7ee787];
+    }
+
+    .github-style-property {
+        @apply text-[#6f42c1] dark:text-[#d2a8ff];
+    }
+
+    .github-style-strikethrough {
+        @apply line-through;
+    }
+
+    .github-style-string {
+        @apply text-[#032f62] dark:text-[#a5d6ff];
+    }
+
+    .github-style-tag {
+        @apply text-[#116329] dark:text-[#7ee787];
+    }
+
+    .github-style-url {
+        @apply text-[#032f62] dark:text-[#a5d6ff];
+    }
+
+    .github-style-variable {
+        @apply text-[#005cc5] dark:text-[#79c0ff];
+    }
+}

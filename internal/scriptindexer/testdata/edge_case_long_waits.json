@@ -1,0 +1,89 @@
+{
+    "description": "Edge case: Long-running workflow with repeated activity failures and timeouts",
+    "workflow_run": {
+        "workflow_id": "on_drain_node_cw_pdx_break_fix_entry.star_break_fix_entry-10.65.255.65-gpu-h100-0085",
+        "run_id": "01989a2a-8364-7690-8aa4-97325ef8e38b",
+        "script_name": "cw_pdx_break_fix_entry.star",
+        "status": "RUNNING",
+        "started_at": "2025-08-11T17:25:34.180431327Z",
+        "completed_at": null
+    },
+    "events": [
+        {
+            "sequence_id": 470,
+            "type": "ActivityStart",
+            "details": {
+                "activityType": "shoreline/execute_op",
+                "args": [
+                    {
+                        "op_statement": "hosts | NODE_ID=\"S889914X3806456\" | timeout(120s) | `echo test`"
+                    }
+                ]
+            },
+            "timing": { "timestamp": "2025-08-11T19:25:36.309984431Z" }
+        },
+        {
+            "sequence_id": 471,
+            "type": "ActivityFail",
+            "details": {
+                "activityType": "shoreline/execute_op",
+                "error": "activity error (type: shoreline/execute_op, scheduledEventID: 978, startedEventID: 979, identity: 1@maestro-deployment-5456bb7794-zg24n@): failed to execute op statement: host not up or not found, shoreline returned no command results or resources:  (type: NonRetryableShorelineOpExecutionError, retryable: false)",
+                "activityStartSequenceID": 470
+            },
+            "timing": { "timestamp": "2025-08-11T19:25:36.81847271Z" }
+        },
+        {
+            "sequence_id": 474,
+            "type": "ActivityStart",
+            "details": {
+                "activityType": "shoreline/execute_op",
+                "args": [
+                    {
+                        "op_statement": "hosts | NODE_ID=\"S889914X3806456\" | timeout(120s) | `echo test`"
+                    }
+                ]
+            },
+            "timing": { "timestamp": "2025-08-11T19:26:37.047556937Z" }
+        },
+        {
+            "sequence_id": 475,
+            "type": "ActivityFail",
+            "details": {
+                "activityType": "shoreline/execute_op",
+                "error": "activity error (type: shoreline/execute_op, scheduledEventID: 996, startedEventID: 997, identity: 1@maestro-deployment-5456bb7794-wgxv6@): failed to execute op statement: host not up or not found, shoreline returned no command results or resources:  (type: NonRetryableShorelineOpExecutionError, retryable: false)",
+                "activityStartSequenceID": 474
+            },
+            "timing": { "timestamp": "2025-08-11T19:26:37.562701939Z" }
+        },
+        {
+            "sequence_id": 478,
+            "type": "ActivityStart",
+            "details": {
+                "activityType": "shoreline/execute_op",
+                "args": [
+                    {
+                        "op_statement": "hosts | NODE_ID=\"S889914X3806456\" | timeout(120s) | `echo test`"
+                    }
+                ]
+            },
+            "timing": { "timestamp": "2025-08-11T19:27:37.782772166Z" }
+        },
+        {
+            "sequence_id": 479,
+            "type": "ActivityFail",
+            "details": {
+                "activityType": "shoreline/execute_op",
+                "error": "activity error (type: shoreline/execute_op, scheduledEventID: 1014, startedEventID: 1015, identity: 1@maestro-deployment-5456bb7794-5kfsj@): failed to execute op statement: host not up or not found, shoreline returned no command results or resources:  (type: NonRetryableShorelineOpExecutionError, retryable: false)",
+                "activityStartSequenceID": 478
+            },
+            "timing": { "timestamp": "2025-08-11T19:27:38.280031204Z" }
+        }
+    ],
+    "test_scenarios": [
+        "Repeated activity failures with 1-minute retry intervals",
+        "Long-running workflows spanning 2+ hours",
+        "Non-retryable failures that keep retrying anyway",
+        "Activity timeout patterns with 120s timeouts",
+        "Currently running workflow with no completion timestamp"
+    ]
+}

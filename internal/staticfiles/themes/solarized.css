@@ -1,0 +1,92 @@
+/* Solarized theme - Solarized color scheme */
+/* Source: https://github.com/uiwjs/react-codemirror/tree/master/themes/solarized */
+/* Copyright (c) 2021 uiw */
+/* SPDX-License-Identifier: MIT */
+
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+div[data-theme="solarized"] .cm-editor {
+    @apply bg-[#FDF6E3] dark:bg-[#002B36] text-[#657B83] dark:text-[#839496];
+
+    .solarized-style-class {
+        @apply text-[#268BD2] dark:text-[#268BD2];
+    }
+
+    .solarized-style-comment {
+        @apply text-[#93A1A1] dark:text-[#586E75];
+    }
+
+    .solarized-style-constant {
+        @apply text-[#CB4B16] dark:text-[#CB4B16];
+    }
+
+    .solarized-style-emphasis {
+        @apply italic;
+    }
+
+    .solarized-style-function {
+        @apply text-[#268BD2] dark:text-[#268BD2];
+    }
+
+    .solarized-style-heading {
+        @apply text-[#268BD2] dark:text-[#268BD2];
+    }
+
+    .solarized-style-invalid {
+        @apply text-[#DC322F] dark:text-[#DC322F];
+    }
+
+    .solarized-style-keyword {
+        @apply text-[#859900] dark:text-[#859900];
+    }
+
+    .solarized-style-link {
+        @apply underline;
+    }
+
+    .solarized-style-number {
+        @apply text-[#D33682] dark:text-[#D33682];
+    }
+
+    .solarized-style-regexp {
+        @apply text-[#DC322F] dark:text-[#DC322F];
+    }
+
+    .solarized-style-strikethrough {
+        @apply line-through;
+    }
+
+    .solarized-style-string {
+        @apply text-[#2AA198] dark:text-[#2AA198];
+    }
+
+    .solarized-style-strong {
+        @apply font-bold;
+    }
+
+    .solarized-style-tag {
+        @apply text-[#268BD2] dark:text-[#268BD2];
+    }
+
+    .solarized-style-type {
+        @apply text-[#859900] dark:text-[#859900];
+    }
+
+    .solarized-style-variable {
+        @apply text-[#268BD2] dark:text-[#268BD2];
+    }
+}

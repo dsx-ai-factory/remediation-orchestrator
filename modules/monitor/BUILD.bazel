@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "monitor",
+    srcs = [
+        "helpers.go",
+        "monitor.go",
+        "node.go",
+        "overview.go",
+        "types.go",
+        "ui_registry.go",
+        "urls.go",
+    ],
+    embedsrcs = [
+        "templates/node.html",
+        "templates/overview.html",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/monitor",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/htmlutil",
+        "//internal/router",
+        "//internal/scriptrt",
+        "//internal/store",
+        "//internal/tenant",
+        "//modules/history",
+        "//modules/noderegistry",
+        "//modules/slurm",
+        "//modules/slurm/slurmutil",
+    ],
+)
+
+go_test(
+    name = "monitor_test",
+    timeout = "short",
+    srcs = [
+        "helpers_test.go",
+        "monitor_test.go",
+        "node_test.go",
+        "overview_test.go",
+        "tenant_fetch_test.go",
+        "tenant_scoping_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":monitor"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/auth/token",
+        "//internal/dbtest",
+        "//internal/htmlutil",
+        "//internal/router",
+        "//internal/tenant",
+        "//internal/tenantfetchtest",
+        "//internal/worker",
+        "//modules/history",
+        "//modules/noderegistry",
+        "//modules/slurm",
+        "@com_github_burntsushi_toml//:toml",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = [
+        "//modules/monitor:templates",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/node.html",
+        "templates/overview.html",
+    ],
+)
+
+js_library(
+    name = "monitor_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+)

@@ -1,0 +1,431 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package testenv
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/interceptor"
+
+	"github.com/NVIDIA/Maestro/internal/auth/authz"
+	"github.com/NVIDIA/Maestro/internal/core"
+	"github.com/NVIDIA/Maestro/internal/identity"
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/NVIDIA/Maestro/internal/scriptserver"
+	"github.com/NVIDIA/Maestro/internal/scriptworkflow"
+	"github.com/NVIDIA/Maestro/internal/secrets"
+	"github.com/NVIDIA/Maestro/internal/signalstore"
+	"github.com/NVIDIA/Maestro/internal/smokescripts"
+	"github.com/NVIDIA/Maestro/internal/store"
+	"github.com/NVIDIA/Maestro/internal/store/mockstore"
+	"github.com/NVIDIA/Maestro/internal/store/pgxstore"
+	"github.com/NVIDIA/Maestro/internal/temporaltest"
+	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/NVIDIA/Maestro/internal/tenantmanager"
+	"github.com/NVIDIA/Maestro/internal/tenantstore"
+	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/NVIDIA/Maestro/moduleloader"
+	"github.com/NVIDIA/Maestro/modules/agent"
+
+	"github.com/NVIDIA/Maestro/schema"
+	"github.com/NVIDIA/Maestro/testenv/postgres"
+)
+
+// initialize sets up all the components of the environment
+func (env *Environment) initialize(clusterID, datacenterID string) error {
+	// Set up in-memory metrics exporter for testing.
+	// The MeterProvider is created here but set as the global later (right
+	// before module loading) under meterProviderMu — see the comment there.
+	env.MetricReader = sdkmetric.NewManualReader()
+	meterProvider := sdkmetric.NewMeterProvider(
+		sdkmetric.WithReader(env.MetricReader),
+	)
+	env.cleanups = append(env.cleanups, func() error { return meterProvider.Shutdown(context.Background()) })
+
+	// Generate module configuration
+	moduleConfigToml, err := env.generateModuleConfig()
+	if err != nil {
+		return fmt.Errorf("failed to generate module config: %w", err)
+	}
+
+	// Add tenant-level fields so WithRequestContext can resolve datacenter/env_color.
+	// Only add if not already present (some tests provide their own via RawTOMLConfig).
+	if !strings.Contains(moduleConfigToml, "datacenter") {
+		moduleConfigToml = fmt.Sprintf("datacenter = \"integration-test-dc\"\n%s", moduleConfigToml)
+	}
+	if !strings.Contains(moduleConfigToml, "env_color") {
+		moduleConfigToml = fmt.Sprintf("env_color = \"#76b900\"\n%s", moduleConfigToml)
+	}
+	if !strings.Contains(moduleConfigToml, "temporal_ui_base_url") {
+		moduleConfigToml = fmt.Sprintf("temporal_ui_base_url = \"/\"\n%s", moduleConfigToml)
+	}
+	if !strings.Contains(moduleConfigToml, "workflow_logs_base_url") {
+		moduleConfigToml = fmt.Sprintf("workflow_logs_base_url = \"http://grafana.test/d/test-dashboard?\"\n%s", moduleConfigToml)
+	}
+
+	// The process reads its secrets from the merged config's [secrets] table,
+	// which includes Config.Secrets, as production static mode does.
+	processConfigParsed, err := moduleloader.NewConfigFromTOML(moduleConfigToml)
+	if err != nil {
+		return fmt.Errorf("failed to parse process config: %w", err)
+	}
+
+	// Enable secrets
+	secretsManager := secrets.NewManager(processConfigParsed.Secrets(), env.logger)
+	secretsContextPropagator := secretsManager.NewContextPropagator()
+
+	// Initialize temporal service
+
+	temporalServer := env.Config.TemporalServer
+	if temporalServer == nil {
+		var options []temporaltest.ServerOption
+		if env.Config.FastScheduling {
+			options = append(options, temporaltest.WithFastScheduling())
+		}
+		temporalServer, err = temporaltest.StartServer(env.ctx, env.logger, options...)
+		if err != nil {
+			return fmt.Errorf("start Temporal: %w", err)
+		}
+		env.cleanups = append(env.cleanups, temporalServer.Close)
+	}
+	temporalInstance, namespaceErr := temporalServer.NewNamespace(env.ctx, env.logger, env.Config.TestName, temporaltest.WithContextPropagators(secretsContextPropagator, tenantcontext.NewPropagator(), identity.NewPropagator()))
+	if namespaceErr != nil {
+		return namespaceErr
+	}
+	env.cleanups = append(env.cleanups, func() error { temporalInstance.Shutdown(); return nil })
+
+	env.TemporalService = temporalInstance
+
+	// Initialize runtime
+	env.Runtime = scriptrt.NewRuntime(env.logger)
+
+	// Initialize store
+	var storeImpl store.Store
+	var pgxStore *pgxstore.PGXStore
+	if env.Config.MockDB {
+		ms := mockstore.NewMockStore(mockstore.MockStoreData{})
+		storeImpl = ms
+		env.TenantStore = tenantstore.NewMockTenantStore()
+	} else {
+
+		pgConfig := env.Config.PostgreSQL
+		if pgConfig.TempDir == "" {
+			pgConfig.TempDir = env.Config.TempDir
+		}
+		pg, startErr := postgres.Start(env.ctx, pgConfig)
+		if startErr != nil {
+			return startErr
+		}
+		env.cleanups = append(env.cleanups, pg.Close)
+		if pgConfig.TemplatePath == "" {
+			if migrateErr := schema.Migrate(env.ctx, env.logger, pg.ConnectionURL); migrateErr != nil {
+				return migrateErr
+			}
+		}
+
+		ps, closeStore, storeErr := pgxstore.NewPGXStore(env.ctx, pg.ConnectionURL, env.Runtime, env.logger)
+		if storeErr != nil {
+			return fmt.Errorf("failed to create pgx store: %w", storeErr)
+		}
+		env.cleanups = append(env.cleanups, func() error { closeStore(); return nil })
+		pgxStore = ps
+		storeImpl = pgxStore
+
+		env.Pool, err = pgxpool.New(env.ctx, pg.ConnectionURL)
+		if err != nil {
+			return fmt.Errorf("failed to create pgxpool: %w", err)
+		}
+
+		env.cleanups = append(env.cleanups, func() error { env.Pool.Close(); return nil })
+		env.TenantStore = tenantstore.NewPgxTenantStore(env.Pool)
+	}
+
+	env.Store = storeImpl
+	env.SignalStore = signalstore.New(env.Pool)
+
+	// Create temporal worker (sessions enabled: noderegistry SetNodeIdentifiers uses CreateSession)
+	var interceptors []interceptor.WorkerInterceptor
+	if env.Config.SkipSleep {
+		interceptors = append(interceptors, &skipSleep{env: env})
+	}
+	if env.Config.ActivityHook != nil {
+		interceptors = append(interceptors, &activityHook{hook: env.Config.ActivityHook})
+	}
+	if env.Config.ShortRetries {
+		interceptors = append(interceptors, &shortRetries{})
+	}
+	env.TemporalWorker = worker.NewTemporalWorker(temporalInstance.GetClient(), core.ScriptWorkflowName, worker.WithEnableSessions(), worker.WithInterceptors(interceptors...))
+
+	// Register integration activities
+	ia := &integrationActivities{store: env.Store}
+	env.getAllFeatureFlagsFn = temporalutil.RegisterActivity(env.TemporalWorker, "integration", "get_all_feature_flags", ia.getAllFeatureFlagsFromStore, temporalutil.DefaultFastTimeout)
+
+	// Ambient feature flags are initialized within workflows as needed
+
+	env.RegisterExecuteFunctionWorkflow(clusterID, datacenterID) // this is used in script unit testing
+
+	// When dynamic module loading is enabled, store the full config in the
+	// tenant DB for runtime loading and pass an empty config to the static
+	// loader so only builtins are created. Otherwise, store only the
+	// tenant-level fields (datacenter, env_color, temporal_ui_base_url, etc.)
+	// in the tenant DB — the UI reads these at request time via tenant context.
+	staticConfigToml := moduleConfigToml
+	tenantConfigToml := moduleConfigToml
+	env.tenantConfigTOML = tenantConfigToml
+	if env.Config.UseDynamicModuleLoading {
+		staticConfigToml = ""
+	}
+	tenantWorkflowMode := workflowexec.ModeForDynamicLoading(env.Config.UseDynamicModuleLoading)
+	if env.Config.TenantWorkflowMode != nil {
+		tenantWorkflowMode = *env.Config.TenantWorkflowMode
+	}
+	env.TenantWorkflowExecutor = workflowexec.NewTenantExecutor(tenantWorkflowMode)
+	if env.TenantStore != nil {
+		if err = env.TenantStore.UpsertDefaultTenant(env.ctx, tenant.DefaultTenantUUID, tenant.DefaultTenantID, tenantConfigToml); err != nil {
+			return fmt.Errorf("failed to upsert default tenant: %w", err)
+		}
+	}
+
+	moduleConfigParsed := processConfigParsed
+	if env.Config.UseDynamicModuleLoading {
+		moduleConfigParsed, err = moduleloader.NewConfigFromTOML(staticConfigToml)
+		if err != nil {
+			return fmt.Errorf("failed to parse module config: %w", err)
+		}
+	}
+	env.processDatacenter = processConfigParsed.Config().Datacenter
+	env.processCSP = processConfigParsed.Config().CSP
+	tenantcontext.ConfigureMetricTenant(
+		processConfigParsed.Config().DefaultTenantMetricLabel,
+		env.processCSP,
+		env.processDatacenter,
+	)
+	// Tests that mock slurm have no slurm config for the loader to read the
+	// deployment cluster ID from; supply it explicitly (no-op when unset).
+	moduleConfigParsed.SetClusterIDOverride(env.clusterID)
+
+	// Mirror prod wiring: smoke-test scripts resolve from their embedded files
+	// via an overlay on the script-execution engine's store.
+	maestroStore, smokeErr := smokescripts.NewStore(env.Store)
+	if smokeErr != nil {
+		return fmt.Errorf("failed to build embedded smoke-test script store: %w", smokeErr)
+	}
+	maestro := core.New(maestroStore, env.Runtime, env.TemporalWorker, env.TemporalService.GetClient(), env.TenantWorkflowExecutor)
+	env.Maestro = maestro
+
+	authorizer := env.Config.Authorizer
+	if authorizer == nil {
+		authorizer = authz.NewAllowAllAuthorizer()
+	}
+	env.AuthMux = authz.NewAuthorizedMux(env.MaestroMux, authorizer)
+
+	// Serialize SetMeterProvider + module loading so that parallel test
+	// environments don't race on the global provider. Modules capture the
+	// provider at construction time, so they must see *this* env's provider.
+	meterProviderMu.Lock()
+	otel.SetMeterProvider(meterProvider)
+	staticModuleLoadResult, err := func() (*moduleloader.ModuleLoadResult, error) {
+		defer meterProviderMu.Unlock()
+		// Agent tool code runs in its own session, which needs the call recorder too.
+		loadOptions := append(slices.Clone(env.Config.ModuleLoadOptions), moduleloader.WithAgentOptionsForTest(agent.WithFunctionHooksForTest(env.recordCall)))
+		return moduleloader.NewModulesFromParsedTOMLConfig(env.ctx, moduleConfigParsed, env.AuthMux, env.Pool, env.logger, maestro, loadOptions...)
+	}()
+	if err != nil {
+		return fmt.Errorf("failed to initialize modules: %w", err)
+	}
+
+	env.Runtime.LoadModules(staticModuleLoadResult.Modules)
+	env.LoadedModules = staticModuleLoadResult.Modules
+	env.Runtime.LoadModules(scriptrt.NewModules(env.Config.AdditionalModules...))
+
+	// Load any mock module overrides
+	if len(env.Config.ModuleOverrides) > 0 {
+		mo := []scriptrt.ModuleOptions{}
+		for moduleName, module := range env.Config.ModuleOverrides {
+			mo = append(mo, scriptrt.WithModule(moduleName, module))
+		}
+		mockModules := scriptrt.NewModules(mo...)
+		env.Runtime.LoadModules(mockModules) // calling LoadModules again will override modules with the same name
+		env.logger.Debug("Loaded mock module overrides", "count", len(env.Config.ModuleOverrides))
+	}
+
+	dynamicDefinitionOptions := env.Config.DynamicDefinitionOptions
+
+	var dynamicInfra moduleloader.ModuleInfra
+	if env.Config.UseDynamicModuleLoading {
+		dynamicInfra = moduleloader.NoopModuleInfra()
+		dynamicInfra.Store = env.Store
+		dynamicInfra.Pool = env.Pool
+		dynamicInfra.Logger = env.logger
+		dynamicInfra.Authorizer = authorizer
+		dynamicInfra.TenantWorkflowExecutor = env.TenantWorkflowExecutor
+	}
+
+	// Create TenantManager with all options (mirrors main.go).
+	tmOpts := []tenantmanager.TenantManagerOption{
+		tenantmanager.WithStaticModules(staticModuleLoadResult.UIRegistry),
+		tenantmanager.WithDynamicUIBuilder(dynamicDefinitionOptions...),
+	}
+	if env.Config.UseDynamicModuleLoading {
+		tmOpts = append(tmOpts, tenantmanager.WithFileSourceRegistryBuilder(func(configTOML string) (*scriptrt.FileSourceRegistry, error) {
+			return moduleloader.BuildFileSourceRegistryFromTOML(configTOML, dynamicInfra, dynamicDefinitionOptions...)
+		}))
+	}
+	env.TenantManager = tenantmanager.NewTenantManager(env.TenantStore, tmOpts...)
+
+	tenantRuntimeBuilder := func(ctx context.Context, tenantID string) (*scriptrt.Runtime, error) {
+		snapshot, fetchErr := env.TenantManager.GetDynamicConfigSnapshot(ctx, tenantID)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+		return moduleloader.ConstructRuntimeFromTOML(env.logger, snapshot.ConfigTOML, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+	}
+	maestro.SetTenantRuntimeBuilder(tenantRuntimeBuilder)
+	if pgxStore != nil {
+		pgxStore.SetTenantRuntimeBuilder(tenantRuntimeBuilder)
+	}
+	maestro.SetConfigRefRuntimeBuilder(func(ctx context.Context, tenantID string, ref tenant.ConfigRef) (*scriptrt.Runtime, error) {
+		snapshot, fetchErr := env.TenantManager.GetDynamicConfigSnapshotByRef(ctx, tenantID, ref)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+		return moduleloader.ConstructRuntimeFromTOML(env.logger, snapshot.ConfigTOML, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+	})
+
+	// Set up dynamic module loading for the script server and workflow runtime.
+	var dynamicConfigFetcher scriptworkflow.DynamicConfigFetcher
+	var runtimeBuilder scriptworkflow.RuntimeBuilder
+	if env.Config.UseDynamicModuleLoading {
+		dynamicConfigFetcher = func(ctx context.Context, tenantID string, ref tenant.ConfigRef) (string, error) {
+			if !ref.IsZero() {
+				snapshot, fetchErr := env.TenantManager.GetDynamicConfigSnapshotByRef(ctx, tenantID, ref)
+				if fetchErr != nil {
+					return "", fetchErr
+				}
+				return snapshot.ConfigTOML, nil
+			}
+			snapshot, fetchErr := env.TenantManager.GetDynamicConfigSnapshot(ctx, tenantID)
+			if fetchErr != nil {
+				return "", fetchErr
+			}
+			return snapshot.ConfigTOML, nil
+		}
+		runtimeBuilder = func(cfg string) (*scriptrt.Runtime, error) {
+			return moduleloader.ConstructRuntimeFromTOML(env.logger, cfg, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+		}
+		env.runtimeBuilder = runtimeBuilder
+	}
+
+	// Initialize script server
+	env.ScriptServer, err = scriptserver.NewScriptServer(
+		env.logger,
+		"",
+		"", // temporalUIBaseURL - empty for tests
+		maestro,
+		dynamicConfigFetcher,
+		runtimeBuilder,
+		scriptworkflow.WithFunctionHooks(env.recordCall),
+	)
+	if err != nil {
+		return fmt.Errorf("failed to create script server: %w", err)
+	}
+
+	// Start HTTP server
+	if err = env.startHTTPServer(); err != nil {
+		return fmt.Errorf("failed to start HTTP server: %w", err)
+	}
+
+	// Register the module schedule reconciler using the same dynamic config path
+	// and additional module specs as the dynamic workflow/activity runtime.
+	msw := moduleloader.RegisterModuleScheduleSync(
+		env.TemporalWorker,
+		env.TenantStore,
+		env.TenantManager,
+		env.Store,
+		env.Runtime,
+		staticModuleLoadResult.Modules,
+		env.TenantWorkflowExecutor,
+		maestro.MaterializedViewManager,
+		env.Config.UseDynamicModuleLoading,
+		dynamicDefinitionOptions...,
+	)
+	if schedErr := workflowexec.Global().CreateOrUpdateSchedule(env.ctx, env.TemporalService.GetClient(), msw.ScheduleRequest(env.TemporalWorker.TaskQueue())); schedErr != nil {
+		return fmt.Errorf("failed to create module schedule sync bootstrap schedule: %w", schedErr)
+	}
+
+	// Register dynamic activities and workflows only when dynamic module loading is enabled.
+	if env.Config.UseDynamicModuleLoading {
+		env.TemporalWorker.RegisterDynamicActivity(moduleloader.DynamicActivityDefinition(
+			env.TenantManager,
+			dynamicInfra,
+			dynamicDefinitionOptions...,
+		))
+		env.TemporalWorker.RegisterActivity(moduleloader.DynamicConfigActivityName, moduleloader.DynamicConfigActivity(env.TenantManager))
+		workflowDispatchOptions := append([]moduleloader.DynamicDefinitionOption{}, dynamicDefinitionOptions...)
+
+		workflowDispatchOptions = append(workflowDispatchOptions)
+		env.TemporalWorker.RegisterDynamicWorkflow(moduleloader.DynamicWorkflowDefinition(dynamicInfra, workflowDispatchOptions...))
+	}
+
+	if env.Config.SetupEnvBeforeWorkerStartHook != nil {
+		if hookErr := env.Config.SetupEnvBeforeWorkerStartHook(env); hookErr != nil {
+			return fmt.Errorf("failed before worker start hook: %w", hookErr)
+		}
+	}
+
+	// Start temporal worker
+	shutdown, err := env.TemporalWorker.Start()
+	if err != nil {
+		return fmt.Errorf("failed to start temporal worker: %w", err)
+	}
+
+	env.cleanups = append(env.cleanups, func() error { shutdown(); return nil })
+
+	// Trigger the reconciler once so module-provided schedules (e.g. slurm's
+	// SyncSlurmDB, nautobot's process_callbacks_schedule) are materialized
+	// before any test code runs. In production these appear on the first
+	// reconciler tick (~3 min after boot) -- the old static load path used to
+	// create them eagerly, and integration tests expect them present.
+	reconcilerRun, err := temporaltest.TriggerScheduledWorkflow(env.ctx, env.TemporalService.GetClient(), moduleloader.SyncModuleSchedulesScheduleID, client.ScheduleTriggerOptions{})
+	if err != nil {
+		return err
+	}
+	if err := reconcilerRun.Get(env.ctx, nil); err != nil {
+		return fmt.Errorf("failed to run initial module schedule reconciler: %w", err)
+	}
+
+	// Load pre-configured scripts via batch API so the server can topo-sort and
+	// resolve load() dependencies.
+	if len(env.Config.Scripts) > 0 {
+		applied, errs, batchErr := env.AddScriptsBatch(env.Config.Scripts)
+		if batchErr != nil {
+			return fmt.Errorf("failed to add scripts: %w", batchErr)
+		}
+		if len(applied) != len(env.Config.Scripts) {
+			return fmt.Errorf("failed to add scripts: applied %d, wanted %d, errors: %v", len(applied), len(env.Config.Scripts), errs)
+		}
+		if len(errs) > 0 {
+			return fmt.Errorf("failed to add scripts: %v", errs)
+		}
+	}
+
+	return nil
+}

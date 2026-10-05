@@ -1,0 +1,119 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "history",
+    srcs = [
+        "activities.go",
+        "api.go",
+        "broken_nodes_query.go",
+        "config.go",
+        "data.go",
+        "helpers.go",
+        "init.go",
+        "module.go",
+        "nodehistory.go",
+        "populate.go",
+        "queryconditions.go",
+        "types.go",
+        "ui.go",
+    ],
+    embedsrcs = [
+        "templates/node_history_list.html",
+        "templates/node_history_analytics.html",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/history",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/htmlutil",
+        "//internal/pgxutil",
+        "//internal/scriptrt",
+        "//internal/temporalutil",
+        "//internal/tenant",
+        "//internal/tenantcontext",
+        "//internal/worker",
+        "//modules",
+        "//modules/slurm/slurmutil",
+        "//third_party/starlark-go/starlark",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "history_test",
+    srcs = [
+        "activities_test.go",
+        "data_last_events_test.go",
+        "data_test.go",
+        "eventtype_test.go",
+        "module_test.go",
+        "testmain_test.go",
+        "ui_test.go",
+    ],
+    embed = [":history"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//internal/auth/authz",
+        "//internal/auth/rbac",
+        "//internal/dbtest",
+        "//internal/htmlutil",
+        "//internal/router",
+        "//internal/router/routertest",
+        "//internal/staticurl",
+        "//internal/tenant",
+        "//internal/worker",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = [
+        "ui.go",
+        "//modules/history:templates",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/node_history_analytics.html",
+        "templates/node_history_list.html",
+    ],
+)
+
+js_library(
+    name = "history_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+)

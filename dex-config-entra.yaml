@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+issuer: http://localhost:6787/auth/dex
+
+storage:
+    type: sqlite3
+    config:
+        file: /var/dex/dex.db
+
+web:
+    http: 0.0.0.0:5556
+
+grpc:
+    addr: 0.0.0.0:5557
+
+oauth2:
+    skipApprovalScreen: true
+
+staticClients:
+    - id: maestro
+      secret: maestro-local-secret
+      name: Maestro Local Dev
+      redirectURIs:
+          - http://localhost:6787/auth/callback
+          - http://localhost:9090/auth/callback
+
+connectors:
+    # Uses the patched Dex microsoft connector (GroupMember.Read.All
+    # instead of Directory.Read.All). Build the patched image with:
+    #   bazel run //third_party/dex:dex.image.local_load
+    - type: microsoft
+      id: entra
+      name: Microsoft Entra
+      config:
+          clientID: $ENTRA_CLIENT_ID
+          clientSecret: $ENTRA_CLIENT_SECRET
+          redirectURI: http://localhost:6787/auth/dex/callback
+          tenant: 43083d15-7273-40c1-b7db-39efd9ccc17a
+          onlySecurityGroups: true
+          emailToLowercase: true

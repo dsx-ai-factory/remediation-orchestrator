@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "bcm",
+    srcs = [
+        "bcm.go",
+        "bcm_activities.go",
+        "bcm_responses.go",
+        "discover_oci_fabrics.go",
+        "logger.go",
+        "metrics.go",
+        "mock_logger.go",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/bcm",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/core",
+        "//internal/cspdiscovereddomainsstore",
+        "//internal/entrypointpoller",
+        "//internal/knowledge",
+        "//internal/ratelimiter",
+        "//internal/scriptrt",
+        "//internal/store",
+        "//internal/temporalutil",
+        "//internal/wfutil",
+        "//internal/worker",
+        "//modules/command",
+        "//modules/oci/ocicompute",
+        "//modules/ssh",
+        "//modules/workflows",
+        "//third_party/starlark-go/starlark",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_oracle_oci_go_sdk_v65//core",
+        "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "bcm_test",
+    srcs = [
+        "bcm_test.go",
+        "tenant_isolation_test.go",
+    ],
+    embed = [":bcm"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//internal/cspdiscovereddomainsstore",
+        "//internal/dbtest",
+        "//internal/knowledge",
+        "//internal/temporalutil",
+        "//internal/tenantcontext",
+        "//modules/oci/ocicompute",
+        "//modules/ssh",
+        "@com_github_oracle_oci_go_sdk_v65//core",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

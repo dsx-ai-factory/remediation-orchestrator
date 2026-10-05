@@ -1,0 +1,204 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+diff --git a/BUILD.bazel b/BUILD.bazel
+--- a/BUILD.bazel
++++ b/BUILD.bazel
+@@ -1,49 +1,80 @@
+ load("@io_bazel_rules_go//go:def.bzl", "go_library", "go_test")
++load("@rules_cc//cc:defs.bzl", "cc_library")
++
++# Wrap the SDK's pre-built FFI static archive as a cc_library so the
++# go_library below can pick it up via cdeps. The auto-generated BUILD
++# only references the archives in clinkopts (a raw ld flag), which
++# leaves Bazel's sandbox without the file at link time. The pinned artifact
++# ships linux + windows archives ONLY — darwin/ios build the pure-Go stub
++# below instead (zerobus_darwin.go), so unrelated maestro targets keep
++# building on macOS; Zerobus use there fails at runtime with a clear error.
++cc_library(
++    name = "zerobus_ffi",
++    srcs = select({
++        "@io_bazel_rules_go//go/platform:linux_amd64": ["lib/linux_amd64/libzerobus_ffi.a"],
++        "@io_bazel_rules_go//go/platform:linux_arm64": ["lib/linux_arm64/libzerobus_ffi.a"],
++        "@io_bazel_rules_go//go/platform:windows_amd64": ["lib/windows_amd64/libzerobus_ffi.a"],
++        "//conditions:default": [],
++    }),
++)
+ 
+ go_library(
+     name = "go",
+-    srcs = [
+-        "ack.go",
+-        "arrow_ffi.go",
+-        "arrow_stream.go",
+-        "build.go",
+-        "errors.go",
+-        "ffi.go",
+-        "types.go",
+-        "zerobus.go",
+-    ],
+-    cgo = True,
++    srcs = select({
++        "@io_bazel_rules_go//go/platform:darwin_amd64": ["zerobus_darwin.go"],
++        "@io_bazel_rules_go//go/platform:darwin_arm64": ["zerobus_darwin.go"],
++        "@io_bazel_rules_go//go/platform:ios_amd64": ["zerobus_darwin.go"],
++        "@io_bazel_rules_go//go/platform:ios_arm64": ["zerobus_darwin.go"],
++        "//conditions:default": [
++            "ack.go",
++            "arrow_ffi.go",
++            "arrow_stream.go",
++            "build.go",
++            "errors.go",
++            "ffi.go",
++            "types.go",
++            "zerobus.go",
++        ],
++    }),
++    cgo = select({
++        "@io_bazel_rules_go//go/platform:darwin_amd64": False,
++        "@io_bazel_rules_go//go/platform:darwin_arm64": False,
++        "@io_bazel_rules_go//go/platform:ios_amd64": False,
++        "@io_bazel_rules_go//go/platform:ios_arm64": False,
++        "//conditions:default": True,
++    }),
++    cdeps = select({
++        "@io_bazel_rules_go//go/platform:darwin_amd64": [],
++        "@io_bazel_rules_go//go/platform:darwin_arm64": [],
++        "@io_bazel_rules_go//go/platform:ios_amd64": [],
++        "@io_bazel_rules_go//go/platform:ios_arm64": [],
++        "//conditions:default": [":zerobus_ffi"],
++    }),
+     clinkopts = select({
+         "@io_bazel_rules_go//go/platform:android_amd64": [
+-            "external/gazelle++go_deps+com_github_databricks_zerobus_sdk_go/lib/linux_amd64/libzerobus_ffi.a -ldl -lpthread -lm -lresolv -lgcc_s",
++            "-ldl -lpthread -lm -lresolv -lgcc_s",
+         ],
+         "@io_bazel_rules_go//go/platform:android_arm64": [
+-            "external/gazelle++go_deps+com_github_databricks_zerobus_sdk_go/lib/linux_arm64/libzerobus_ffi.a -ldl -lpthread -lm -lresolv -lgcc_s",
+-        ],
+-        "@io_bazel_rules_go//go/platform:darwin_amd64": [
+-            "external/gazelle++go_deps+com_github_databricks_zerobus_sdk_go/lib/darwin_amd64/libzerobus_ffi.a -framework CoreFoundation -framework Security -liconv",
+-        ],
+-        "@io_bazel_rules_go//go/platform:darwin_arm64": [
+-            "external/gazelle++go_deps+com_github_databricks_zerobus_sdk_go/lib/darwin_arm64/libzerobus_ffi.a -framework CoreFoundation -framework Security -liconv",
+-        ],
+-        "@io_bazel_rules_go//go/platform:ios_amd64": [
+-            "external/gazelle++go_deps+com_github_databricks_zerobus_sdk_go/lib/darwin_amd64/libzerobus_ffi.a -framework CoreFoundation -framework Security -liconv",
+-        ],
+-        "@io_bazel_rules_go//go/platform:ios_arm64": [
+-            "external/gazelle++go_deps+com_github_databricks_zerobus_sdk_go/lib/darwin_arm64/libzerobus_ffi.a -framework CoreFoundation -framework Security -liconv",
++            "-ldl -lpthread -lm -lresolv -lgcc_s",
+         ],
+         "@io_bazel_rules_go//go/platform:linux_amd64": [
+-            "external/gazelle++go_deps+com_github_databricks_zerobus_sdk_go/lib/linux_amd64/libzerobus_ffi.a -ldl -lpthread -lm -lresolv -lgcc_s",
++            "-ldl -lpthread -lm -lresolv -lgcc_s",
+         ],
+         "@io_bazel_rules_go//go/platform:linux_arm64": [
+-            "external/gazelle++go_deps+com_github_databricks_zerobus_sdk_go/lib/linux_arm64/libzerobus_ffi.a -ldl -lpthread -lm -lresolv -lgcc_s",
++            "-ldl -lpthread -lm -lresolv -lgcc_s",
+         ],
+         "@io_bazel_rules_go//go/platform:windows_amd64": [
+-            "external/gazelle++go_deps+com_github_databricks_zerobus_sdk_go/lib/windows_amd64/libzerobus_ffi.a -lws2_32 -luserenv -lbcrypt -lntdll",
++            "-lws2_32 -luserenv -lbcrypt -lntdll",
+         ],
+         "//conditions:default": [],
+     }),
+-    copts = ["-Iexternal/rust/ffi -Wno-implicit-function-declaration"],
++    copts = select({
++        "@io_bazel_rules_go//go/platform:darwin_amd64": [],
++        "@io_bazel_rules_go//go/platform:darwin_arm64": [],
++        "@io_bazel_rules_go//go/platform:ios_amd64": [],
++        "@io_bazel_rules_go//go/platform:ios_arm64": [],
++        "//conditions:default": ["-Iexternal/rust/ffi -Wno-implicit-function-declaration"],
++    }),
+     importpath = "github.com/databricks/zerobus-sdk/go",
+     visibility = ["//visibility:public"],
+ )
+diff --git a/zerobus_darwin.go b/zerobus_darwin.go
+new file mode 100644
+--- /dev/null
++++ b/zerobus_darwin.go
+@@ -0,0 +1,76 @@
++//go:build darwin || ios
++
++// Darwin/iOS stub: the pinned SDK artifact ships no darwin FFI archives, so
++// the real (cgo) implementation cannot link on macOS. This stub keeps every
++// importer COMPILING on darwin — maestro imports the lakehouse module
++// unconditionally from both module loaders — while failing clearly at
++// RUNTIME if anything actually tries to use Zerobus there. Only the API
++// surface importers reference is stubbed; extending usage extends this file.
++package zerobus
++
++import "errors"
++
++var errDarwinUnsupported = errors.New("zerobus SDK: native FFI archives are not shipped for darwin; Zerobus ingestion requires linux or windows")
++
++// RecordType mirrors the real SDK constant set (values matter only for wire
++// use, which cannot happen on darwin).
++type RecordType int32
++
++// RecordTypeJson indicates JSON encoded records.
++const RecordTypeJson RecordType = 2
++
++// TableProperties mirrors the fields importers set.
++type TableProperties struct {
++	TableName string
++}
++
++// StreamConfigurationOptions mirrors the fields importers set.
++type StreamConfigurationOptions struct {
++	RecordType RecordType
++}
++
++// DefaultStreamConfigurationOptions returns an empty options struct.
++func DefaultStreamConfigurationOptions() *StreamConfigurationOptions {
++	return &StreamConfigurationOptions{}
++}
++
++// ZerobusSdk is unusable on darwin; NewZerobusSdk always errors.
++type ZerobusSdk struct{}
++
++// NewZerobusSdk always fails on darwin.
++func NewZerobusSdk(zerobusEndpoint, unityCatalogURL string) (*ZerobusSdk, error) {
++	return nil, errDarwinUnsupported
++}
++
++// Free is a no-op on darwin.
++func (s *ZerobusSdk) Free() {}
++
++// CreateStream always fails on darwin.
++func (s *ZerobusSdk) CreateStream(tableProps TableProperties, clientID string, clientSecret string, options *StreamConfigurationOptions) (*ZerobusStream, error) {
++	return nil, errDarwinUnsupported
++}
++
++// RecordAck mirrors the real SDK type name.
++type RecordAck struct{}
++
++// ZerobusStream is unusable on darwin; every method errors.
++type ZerobusStream struct{}
++
++// IngestRecord always fails on darwin.
++func (st *ZerobusStream) IngestRecord(payload interface{}) (*RecordAck, error) {
++	return nil, errDarwinUnsupported
++}
++
++// IngestRecordOffset always fails on darwin.
++func (st *ZerobusStream) IngestRecordOffset(payload interface{}) (int64, error) {
++	return 0, errDarwinUnsupported
++}
++
++// WaitForOffset always fails on darwin.
++func (st *ZerobusStream) WaitForOffset(offset int64) error { return errDarwinUnsupported }
++
++// Flush always fails on darwin.
++func (st *ZerobusStream) Flush() error { return errDarwinUnsupported }
++
++// Close always fails on darwin.
++func (st *ZerobusStream) Close() error { return errDarwinUnsupported }

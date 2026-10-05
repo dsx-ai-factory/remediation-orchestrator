@@ -1,0 +1,92 @@
+/* VSCode theme - Visual Studio Code theme */
+/* Source: https://github.com/uiwjs/react-codemirror/tree/master/themes/vscode */
+/* Copyright (c) 2021 uiw */
+/* SPDX-License-Identifier: MIT */
+
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+div[data-theme="vscode"] .cm-editor {
+    @apply bg-[#ffffff] dark:bg-[#1e1e1e] text-[#383a42] dark:text-[#9cdcfe];
+
+    .vscode-style-keyword {
+        @apply text-[#0000ff] dark:text-[#569cd6];
+    }
+
+    .vscode-style-control {
+        @apply text-[#af00db] dark:text-[#c586c0];
+    }
+
+    .vscode-style-name {
+        @apply text-[#0070c1] dark:text-[#9cdcfe];
+    }
+
+    .vscode-style-heading {
+        @apply text-[#0070c1] dark:text-[#9cdcfe] font-bold;
+    }
+
+    .vscode-style-type {
+        @apply text-[#267f99] dark:text-[#4ec9b0];
+    }
+
+    .vscode-style-function {
+        @apply text-[#795e26] dark:text-[#dcdcaa];
+    }
+
+    .vscode-style-number {
+        @apply text-[#098658] dark:text-[#b5cea8];
+    }
+
+    .vscode-style-operator {
+        @apply text-[#383a42] dark:text-[#d4d4d4];
+    }
+
+    .vscode-style-regexp {
+        @apply text-[#af00db] dark:text-[#d16969];
+    }
+
+    .vscode-style-string {
+        @apply text-[#a31515] dark:text-[#ce9178];
+    }
+
+    .vscode-style-bracket {
+        @apply text-[#383a42] dark:text-[#808080];
+    }
+
+    .vscode-style-strong {
+        @apply font-bold;
+    }
+
+    .vscode-style-emphasis {
+        @apply italic;
+    }
+
+    .vscode-style-strikethrough {
+        @apply line-through;
+    }
+
+    .vscode-style-comment {
+        @apply text-[#008000] dark:text-[#6a9955];
+    }
+
+    .vscode-style-link {
+        @apply text-[#4078f2] dark:text-[#6a9955] underline;
+    }
+
+    .vscode-style-invalid {
+        @apply text-[#e45649] dark:text-[#ff0000];
+    }
+}

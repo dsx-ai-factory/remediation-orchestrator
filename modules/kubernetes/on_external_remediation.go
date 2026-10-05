@@ -1,0 +1,239 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package kubernetes
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"go.temporal.io/sdk/activity"
+	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/NVIDIA/Maestro/internal/core"
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+)
+
+type onExternalRemediationOpts struct {
+	ClusterName           string
+	AllConfiguredClusters bool
+	GVR                   *GVR
+}
+
+func externalRemediationEntrypointMatchesCluster(opts *onExternalRemediationOpts, cluster string) bool {
+	return opts.AllConfiguredClusters || opts.ClusterName == cluster
+}
+
+type (
+	triggerOnExternalRemediationArgs struct {
+		PendingExtRRs []*ExtRR `json:"pending_extrrs"`
+		ClusterName   string   `json:"cluster_name"`
+	}
+	triggerOnExternalRemediationResult struct {
+		triggerOnExternalRemediationArgs
+		NumWorkflowsLaunched int      `json:"num_workflows_launched"`
+		WorkflowsLaunched    []string `json:"workflows_launched"`
+		Errors               []string `json:"errors"`
+	}
+)
+
+func (a *Activities) getPendingExtRRs(ctx context.Context, clusterName string) ([]*ExtRR, error) {
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID).String()
+	ctx = tenantcontext.WithTenantUUIDInContext(ctx, tenantUUID)
+
+	dynamicClient, err := a.DynamicClientForContext(clusterName)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get dynamic client: %w", err)
+	}
+
+	entrypoints, err := a.store.GetLatestEntrypoints(ctx, scriptrt.EntrypointTypeOnExternalRemediation)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get on external remediation entrypoints: %w", err)
+	}
+
+	gvrMap := getWatchedExtRRTypes(entrypoints, clusterName)
+
+	extrrs := make([]*ExtRR, 0)
+
+	for _, gvrPtr := range gvrMap {
+		gvr := gvrPtr.GroupVersionResource
+		crList, err := dynamicClient.Resource(gvr).List(ctx, metaV1.ListOptions{})
+		if err != nil {
+			continue // CRD might not exist - this is expected for clusters not using this CR type
+		}
+
+		for _, item := range crList.Items {
+			extrr, err := parseExtRR(item.Object)
+			if err != nil || !isPendingExtRR(extrr) {
+				continue
+			}
+
+			nodeName, ok := extRRNodeName(extrr)
+			if !ok {
+				continue
+			}
+
+			healthEvent, _ := healthEventToMap(extrr.GetSpec().GetHealthEvent())
+
+			extrrs = append(extrrs, &ExtRR{
+				Name:        item.GetName(),
+				NodeName:    nodeName,
+				UID:         string(item.GetUID()),
+				GVR:         gvrPtr,
+				HealthEvent: healthEvent,
+			})
+		}
+	}
+
+	return extrrs, nil
+}
+
+func (a *Activities) triggerOnExternalRemediationWorkflows(ctx context.Context, args triggerOnExternalRemediationArgs) (*triggerOnExternalRemediationResult, error) {
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID).String()
+	ctx = tenantcontext.WithTenantUUIDInContext(ctx, tenantUUID)
+
+	entrypoints, err := a.store.GetLatestEntrypoints(ctx, scriptrt.EntrypointTypeOnExternalRemediation)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get on external remediation entrypoints: %w", err)
+	}
+
+	workflowsLaunched := make([]string, 0)
+	var errs []error
+
+	for _, e := range entrypoints {
+		launched, err := a.triggerOnExternalRemediationWorkflow(ctx, args, e)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		workflowsLaunched = append(workflowsLaunched, launched...)
+	}
+
+	result := &triggerOnExternalRemediationResult{
+		triggerOnExternalRemediationArgs: args,
+		NumWorkflowsLaunched:             len(workflowsLaunched),
+		WorkflowsLaunched:                workflowsLaunched,
+	}
+
+	if len(errs) > 0 {
+		result.Errors = make([]string, 0)
+		for _, err := range errs {
+			result.Errors = append(result.Errors, err.Error())
+		}
+	}
+
+	return result, nil
+}
+
+func (a *Activities) triggerOnExternalRemediationWorkflow(ctx context.Context, args triggerOnExternalRemediationArgs, e *scriptrt.Entrypoint) ([]string, error) {
+	opts, err := scriptrt.GetEntrypointOpt[onExternalRemediationOpts](e, "opts")
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get opts: %w", err)
+	}
+
+	if !externalRemediationEntrypointMatchesCluster(opts, args.ClusterName) {
+		return []string{}, nil
+	}
+
+	if opts.GVR == nil {
+		return []string{}, nil
+	}
+
+	workflowsLaunched := make([]string, 0)
+	var errs []error
+
+	for _, extrr := range args.PendingExtRRs {
+		if extrr.GVR == nil {
+			continue
+		}
+		if opts.GVR.Group != extrr.GVR.Group || opts.GVR.Version != extrr.GVR.Version || opts.GVR.Resource != extrr.GVR.Resource {
+			continue
+		}
+
+		wfID := GetOnExternalRemediationWorkflowID(e.ScriptName(), e.Name(), args.ClusterName, extrr.Name, extrr.UID)
+		wfArgs := e.Args()
+		wfArgs["cr_name"] = extrr.Name
+		wfArgs["node_name"] = extrr.NodeName
+		wfArgs["cluster_name"] = args.ClusterName
+		wfArgs["gvr_group"] = opts.GVR.Group
+		wfArgs["gvr_version"] = opts.GVR.Version
+		wfArgs["gvr_resource"] = opts.GVR.Resource
+		if extrr.HealthEvent != nil {
+			wfArgs["health_event"] = extrr.HealthEvent
+		}
+
+		req := core.NewEntrypointWorkflowExecutionRequestFromActivity(
+			ctx,
+			activity.GetInfo(ctx).TaskQueue,
+			&core.FilteredEntrypoint{
+				Entrypoint: e,
+				WorkflowID: wfID,
+				Hostname:   extrr.NodeName,
+				Args:       wfArgs,
+			},
+			true,
+		)
+
+		_, err := a.executeWorkflow(ctx, req)
+		if err != nil {
+			if errors.Is(err, core.ErrWorkflowAlreadyExists) {
+				continue
+			}
+			errs = append(errs, fmt.Errorf("couldn't launch for ExtRR %s: %w", extrr.Name, err))
+			continue
+		}
+
+		workflowsLaunched = append(workflowsLaunched, req.WorkflowID)
+	}
+
+	if len(errs) > 0 {
+		return workflowsLaunched, fmt.Errorf("couldn't launch some on external remediation workflows for %s: %w", e.Name(), errors.Join(errs...))
+	}
+
+	return workflowsLaunched, nil
+}
+
+// GetOnExternalRemediationWorkflowID returns the workflow ID for an on_external_remediation workflow.
+func GetOnExternalRemediationWorkflowID(scriptName, entrypointName, clusterName, crName, crUID string) string {
+	prefix := fmt.Sprintf("%s_%s", scriptrt.EntrypointTypeOnExternalRemediation, scriptName)
+	shortUID := crUID
+	if len(shortUID) > 8 {
+		shortUID = shortUID[:8]
+	}
+	return fmt.Sprintf("%s-%s-%s-%s-%s", prefix, entrypointName, clusterName, crName, shortUID)
+}
+
+func getWatchedExtRRTypes(entrypoints []*scriptrt.Entrypoint, clusterName string) map[string]*GVR {
+	gvrMap := make(map[string]*GVR)
+
+	for _, e := range entrypoints {
+		opts, err := scriptrt.GetEntrypointOpt[onExternalRemediationOpts](e, "opts")
+		if err != nil {
+			continue
+		}
+
+		if !externalRemediationEntrypointMatchesCluster(opts, clusterName) {
+			continue
+		}
+
+		if opts.GVR == nil {
+			continue
+		}
+
+		key := fmt.Sprintf("%s/%s/%s", opts.GVR.Group, opts.GVR.Version, opts.GVR.Resource)
+		if _, exists := gvrMap[key]; !exists {
+			gvrMap[key] = opts.GVR
+		}
+	}
+
+	return gvrMap
+}

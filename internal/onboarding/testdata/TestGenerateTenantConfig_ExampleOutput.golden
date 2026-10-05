@@ -1,0 +1,32 @@
+csp = "on-prem"
+datacenter = "my-cluster"
+env_color = "#76b900"
+temporal_ui_base_url = "http://localhost:8080/namespaces/default/"
+
+[modules.ssh]
+user = "maestro"
+group_name = "maestro-svc"
+use_ssh_agent = true
+password = ""
+private_key_path = "/etc/maestro/ssh/key"
+allow_insecure_host_key = true
+execution_management_directory = ""
+jumpbox = "jump.example.com:22"
+jumpbox_cluster_id = ""
+jumpbox_to_worker_options = ""
+connect_timeout = "0s"
+agent_dial_timeout = "0s"
+default_port = "22"
+command_retry_wait = "0s"
+[modules.ssh.teleport]
+identity_path = ""
+proxy_address = ""
+jumpbox = ""
+
+[modules.command]
+default_timeout = "30s"
+execution_method = "ssh"
+
+[modules.noderegistry]
+enable_knowledge_graph_sync = false
+enable_atomic_sync = false

@@ -1,0 +1,94 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package mqtt
+
+import (
+	"fmt"
+
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/NVIDIA/Maestro/modules/patterns"
+	signalstoremod "github.com/NVIDIA/Maestro/modules/signalstore"
+	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+)
+
+const moduleName = "mqtt"
+
+// OnTopicEventSource fires when an MQTT message arrives on the configured topic.
+type OnTopicEventSource struct {
+	topic string
+
+	registerFn temporalutil.ExecuteActivityFunc[registerArgs, registerResult]
+
+	signalName      string
+	receivedPayload string
+}
+
+func executeCreateMQTTSignal(ctx workflow.Context, metadata map[string]any) (*signalstoremod.CreateSignalResult, error) {
+	return signalstoremod.NewCreateSignalActivityFunc(moduleName, "on_topic")(ctx, signalstoremod.CreatePollerSignalArgs{Metadata: metadata}).Get(ctx)
+}
+
+func (s *OnTopicEventSource) SourceEvents(ctx workflow.Context, _ *patterns.Precursor, sink *patterns.EventSink) {
+	if s.signalName == "" {
+		info := workflow.GetInfo(ctx)
+
+		result, err := executeCreateMQTTSignal(ctx, map[string]any{
+			"topic": s.topic,
+		})
+		if err != nil {
+			panic(fmt.Sprintf("failed to create MQTT signal: %v", err))
+		}
+		if result == nil {
+			panic("failed to create MQTT signal: nil result")
+		}
+		s.signalName = result.SignalName
+
+		if _, err := s.registerFn(ctx, registerArgs{
+			Topic:      s.topic,
+			WorkflowID: info.WorkflowExecution.ID,
+			RunID:      info.WorkflowExecution.RunID,
+			SignalName: s.signalName,
+		}).Get(ctx); err != nil {
+			panic(fmt.Sprintf("failed to register MQTT topic %q: %v", s.topic, err))
+		}
+	}
+
+	sink.AddReceiveNoDiscard(ctx, workflow.GetSignalChannel(ctx, s.signalName), func(c workflow.ReceiveChannel, _ bool) {
+		var payload string
+		c.Receive(ctx, &payload)
+		s.receivedPayload = payload
+	})
+}
+
+func (s *OnTopicEventSource) Result(_ workflow.Context) (any, error) {
+	return s.receivedPayload, nil
+}
+
+func (s *OnTopicEventSource) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"topic": scriptrt.MakeStarValue("The MQTT topic this source subscribes to.", s.topic),
+		"value": scriptrt.MakeStarFn(
+			"The message payload received when this event source was selected.",
+			nil,
+			[]scriptrt.Return{
+				{Name: "value", Doc: "The MQTT message payload string."},
+			},
+			func(_ workflow.Context) (string, error) {
+				return s.receivedPayload, nil
+			}),
+	}
+}
+
+func (s *OnTopicEventSource) Hash() (uint32, error) {
+	return starlark.String(fmt.Sprintf("mqtt:on_topic:%s", s.topic)).Hash()
+}

@@ -1,0 +1,166 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package nico
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
+
+	"github.com/NVIDIA/Maestro/internal/agentrelay/callhome"
+	callhomev1 "github.com/NVIDIA/Maestro/internal/agentrelay/callhome/v1"
+	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+)
+
+type recordingCallHomeDispatcher struct {
+	restKey      callhome.SessionKey
+	restRequest  *callhomev1.RestRequest
+	restResult   *callhomev1.RestResponse
+	restDeadline time.Time
+	restTimeout  time.Duration
+	grpcKey      callhome.SessionKey
+	grpcRequest  *callhomev1.GrpcRequest
+	grpcResult   *callhomev1.GrpcResponse
+}
+
+func (d *recordingCallHomeDispatcher) REST(ctx context.Context, key callhome.SessionKey, request *callhomev1.RestRequest) (*callhomev1.RestResponse, error) {
+	d.restKey = key
+	d.restRequest = request
+	d.restDeadline, _ = ctx.Deadline()
+	d.restTimeout = time.Until(d.restDeadline)
+	return d.restResult, nil
+}
+
+func (d *recordingCallHomeDispatcher) GRPC(_ context.Context, key callhome.SessionKey, request *callhomev1.GrpcRequest) (*callhomev1.GrpcResponse, error) {
+	d.grpcKey = key
+	d.grpcRequest = request
+	return d.grpcResult, nil
+}
+
+func TestCallHomeRESTClientRoutesByTenantAndSite(t *testing.T) {
+	tenantUUID := uuid.New()
+	dispatcher := &recordingCallHomeDispatcher{
+		restResult: &callhomev1.RestResponse{StatusCode: http.StatusOK, BodyJson: []byte(`{"id":"machine-1"}`)},
+	}
+	client := &callHomeRESTClient{dispatcher: dispatcher, siteID: "site-1", requestTimeout: 5 * time.Second}
+	ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), tenantUUID.String())
+	var result struct {
+		ID string `json:"id"`
+	}
+	err := client.doJSON(ctx, http.MethodGet, "v2/org/example/nico/machine/machine-1", url.Values{"siteId": {"site-1"}}, nil, &result, http.StatusOK)
+	if err != nil {
+		t.Fatalf("doJSON() error = %v", err)
+	}
+	if dispatcher.restKey != (callhome.SessionKey{TenantUUID: tenantUUID, SiteID: "site-1"}) {
+		t.Fatalf("REST key = %+v", dispatcher.restKey)
+	}
+	if dispatcher.restRequest.GetPath() != "v2/org/example/nico/machine/machine-1" {
+		t.Fatalf("REST path = %q", dispatcher.restRequest.GetPath())
+	}
+	if result.ID != "machine-1" {
+		t.Fatalf("response ID = %q", result.ID)
+	}
+}
+
+func TestCallHomeRESTClientAppliesRequestTimeout(t *testing.T) {
+	dispatcher := &recordingCallHomeDispatcher{
+		restResult: &callhomev1.RestResponse{StatusCode: http.StatusOK},
+	}
+	client := &callHomeRESTClient{
+		dispatcher:     dispatcher,
+		siteID:         "site-1",
+		requestTimeout: 5 * time.Second,
+	}
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
+	if err := client.doJSON(ctx, http.MethodGet, "status", nil, nil, nil, http.StatusOK); err != nil {
+		t.Fatalf("doJSON() error = %v", err)
+	}
+	if dispatcher.restDeadline.IsZero() {
+		t.Fatal("REST context has no deadline")
+	}
+	if timeout := dispatcher.restTimeout; timeout <= 0 || timeout > 5*time.Second {
+		t.Fatalf("REST timeout = %s, want in (0s, 5s]", timeout)
+	}
+}
+
+func TestCallHomeGRPCClientRoutesUnaryRequest(t *testing.T) {
+	tenantUUID := uuid.New()
+	payload, err := proto.Marshal(&emptypb.Empty{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatcher := &recordingCallHomeDispatcher{
+		grpcResult: &callhomev1.GrpcResponse{Payload: payload},
+	}
+	client := &callHomeGRPCClient{dispatcher: dispatcher, siteID: "site-1"}
+	ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), tenantUUID.String())
+	if err := client.Invoke(ctx, "/example.Service/Get", &emptypb.Empty{}, &emptypb.Empty{}); err != nil {
+		t.Fatalf("Invoke() error = %v", err)
+	}
+	if dispatcher.grpcKey != (callhome.SessionKey{TenantUUID: tenantUUID, SiteID: "site-1"}) {
+		t.Fatalf("gRPC key = %+v", dispatcher.grpcKey)
+	}
+	if dispatcher.grpcRequest.GetMethod() != "/example.Service/Get" {
+		t.Fatalf("gRPC method = %q", dispatcher.grpcRequest.GetMethod())
+	}
+}
+
+func TestCallHomeGRPCClientPreservesUpstreamStatus(t *testing.T) {
+	dispatcher := &recordingCallHomeDispatcher{
+		grpcResult: &callhomev1.GrpcResponse{StatusCode: int32(codes.NotFound), StatusMessage: "machine not found"},
+	}
+	client := &callHomeGRPCClient{dispatcher: dispatcher, siteID: "site-1"}
+	ctx := tenantcontext.WithTenantUUIDInContext(context.Background(), uuid.NewString())
+	err := client.Invoke(ctx, "/example.Service/Get", &emptypb.Empty{}, &emptypb.Empty{})
+	if status.Code(err) != codes.NotFound {
+		t.Fatalf("Invoke() code = %s, want %s", status.Code(err), codes.NotFound)
+	}
+}
+
+func TestCallHomeRequiresTenantContext(t *testing.T) {
+	dispatcher := &recordingCallHomeDispatcher{restResult: &callhomev1.RestResponse{StatusCode: http.StatusOK}}
+	client := &callHomeRESTClient{dispatcher: dispatcher, siteID: "site-1", requestTimeout: 5 * time.Second}
+	err := client.doJSON(context.Background(), http.MethodGet, "status", nil, nil, nil, http.StatusOK)
+	if err == nil {
+		t.Fatal("doJSON() error = nil")
+	}
+}
+
+func TestAgentCallHomeConfigDoesNotRequireIngressEndpoints(t *testing.T) {
+	config := ModuleConfig{DataHalls: []DataHallConfig{{
+		Cluster:       "data-hall-one",
+		SiteID:        "site-one",
+		AgentCallHome: true,
+	}}}
+	if err := config.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+}
+
+func TestAgentCallHomeConfigRejectsAmbiguousIngressEndpoint(t *testing.T) {
+	config := ModuleConfig{DataHalls: []DataHallConfig{{
+		Cluster:       "data-hall-one",
+		SiteID:        "site-one",
+		AgentCallHome: true,
+		AgentRESTURL:  "https://agent.example.test",
+	}}}
+	if err := config.Validate(); err == nil {
+		t.Fatal("Validate() error = nil")
+	}
+}

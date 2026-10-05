@@ -1,0 +1,69 @@
+{
+    "fields": {
+        "customfield_20005": "20006",
+        "customfield_20007": "compute-node-0001",
+        "customfield_20008": "node-0001",
+        "customfield_20010": "correlation-0001",
+        "description": {
+            "content": [
+                {
+                    "content": [
+                        {
+                            "text": "Example support request description.",
+                            "type": "text"
+                        }
+                    ],
+                    "type": "paragraph"
+                }
+            ],
+            "type": "doc",
+            "version": 1
+        },
+        "issuetype": {
+            "avatarId": 20003,
+            "description": "",
+            "hierarchyLevel": 0,
+            "iconUrl": "https://jira.example.com/rest/api/2/universal_avatar/view/type/issuetype/avatar/20003?size=medium",
+            "id": "20004",
+            "name": "Example Support Request",
+            "self": "https://jira.example.com/rest/api/3/issuetype/20004",
+            "subtask": false
+        },
+        "project": {
+            "avatarUrls": {
+                "16x16": "https://jira.example.com/rest/api/3/universal_avatar/view/type/project/avatar/20002?size=xsmall",
+                "24x24": "https://jira.example.com/rest/api/3/universal_avatar/view/type/project/avatar/20002?size=small",
+                "32x32": "https://jira.example.com/rest/api/3/universal_avatar/view/type/project/avatar/20002?size=medium",
+                "48x48": "https://jira.example.com/rest/api/3/universal_avatar/view/type/project/avatar/20002"
+            },
+            "id": "20001",
+            "key": "DEMO",
+            "name": "Example Support",
+            "projectTypeKey": "service_desk",
+            "self": "https://jira.example.com/rest/api/3/project/20001",
+            "simplified": false
+        },
+        "summary": "Example support request"
+    },
+    "update": {
+        "components": [
+            {
+                "add": {
+                    "description": "Example component Foxtrot",
+                    "id": "22006",
+                    "name": "Component Foxtrot",
+                    "self": "https://jira.example.com/rest/api/3/component/22006"
+                }
+            }
+        ],
+        "customfield_20009": [
+            {
+                "add": {
+                    "id": "21023",
+                    "self": "https://jira.example.com/rest/api/3/customFieldOption/21023",
+                    "value": "Example Cloud - Region Whiskey"
+                }
+            }
+        ]
+    }
+}

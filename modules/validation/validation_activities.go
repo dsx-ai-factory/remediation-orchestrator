@@ -1,0 +1,320 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package validation
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/NVIDIA/Maestro/internal/scriptrt"
+)
+
+type ObjectStore interface {
+	CreateFile(ctx context.Context, path string, reader io.ReadCloser) (*scriptrt.File, error)
+}
+
+type validationActivities struct {
+	objectstore ObjectStore
+}
+
+type aggregateResultsToFileArgs struct {
+	ResultsDir string
+	Workflow   string
+	SrcFiles   []*scriptrt.File
+	Target     string
+	Members    []string
+}
+
+type aggregateResultsToFileResult struct {
+	AggregatedResults *AggregatedResults
+}
+
+func (a *validationActivities) aggregateResultsToFile(ctx context.Context, args aggregateResultsToFileArgs) (*aggregateResultsToFileResult, error) {
+	if args.ResultsDir == "" {
+		return nil, fmt.Errorf("results directory is required")
+	}
+
+	extendedResults := make(map[string]json.RawMessage, len(args.SrcFiles))
+	results := make(map[string]Result, len(args.SrcFiles))
+	failureCount := 0
+	passedCount := 0
+	var messages []string
+	var earliestStart string
+	failingMembersSet := make(map[string]struct{})
+
+	for _, file := range args.SrcFiles {
+		var filePassed *bool
+		processResultFile := func() error {
+			if file.Size == 0 {
+				return nil
+			}
+			body, err := readFileBody(ctx, file)
+			if err != nil {
+				return fmt.Errorf("failed to read file %s: %w", file.Name, err)
+			}
+			if !json.Valid(body) {
+				return nil
+			}
+			if strings.HasSuffix(file.Name, "/results.json") {
+				p, err := processResultsJSON(body, file.Name, results, &messages, &earliestStart)
+				if err != nil {
+					return err
+				}
+				filePassed = &p
+				return nil
+			}
+			if strings.HasSuffix(file.Name, "/extended_results.json") {
+				return processExtendedResultsJSON(body, file.Name, extendedResults, &messages, failingMembersSet)
+			}
+			// All other JSON files - store as raw message
+			extendedResults[file.Name] = json.RawMessage(body)
+			return nil
+		}
+		if err := processResultFile(); err != nil {
+			return nil, err
+		}
+		// Only count pass/fail for results.json files we actually processed
+		if strings.HasSuffix(file.Name, "/results.json") && filePassed != nil {
+			if *filePassed {
+				passedCount++
+			} else {
+				failureCount++
+			}
+		}
+	}
+
+	// On total failure (no node passed) with no per-node failure data, treat all members as failed
+	// so downstream logic can move them to failed reservation and record metrics. Do not use
+	// "run did not pass" (failureCount > 0) here: when some passed and some failed we must not
+	// mark all members as failed.
+	if passedCount == 0 && len(failingMembersSet) == 0 && len(args.Members) > 0 {
+		if len(results) == 0 && len(extendedResults) == 0 {
+			messages = append(messages, "No results produced (test may have crashed before any node ran)")
+		} else {
+			messages = append(messages, "All members failed (no per-member failure data)")
+		}
+		for _, m := range args.Members {
+			failingMembersSet[m] = struct{}{}
+		}
+	}
+
+	// Convert set to slice
+	failingMembers := make([]string, 0, len(failingMembersSet))
+	for member := range failingMembersSet {
+		failingMembers = append(failingMembers, member)
+	}
+
+	aggregatedResults := &AggregatedResults{
+		SchemaVersion:   SchemaVersion,
+		Id:              args.Target,
+		Name:            args.Target,
+		Members:         args.Members,
+		MemberNames:     args.Members,
+		FailedMembers:   failingMembers,
+		Workflow:        args.Workflow,
+		Passed:          passedCount > 0 && failureCount == 0,
+		Results:         results,
+		ExtendedResults: extendedResults,
+		Messages:        messages,
+	}
+	// Set epoch if earliestStart is available
+	epoch := "0"
+	if earliestStart != "" {
+		t, err := time.Parse(time.RFC3339, earliestStart)
+		if err == nil {
+			aggregatedResults.DateTime = t.Unix()
+			epoch = fmt.Sprintf("%d", aggregatedResults.DateTime)
+		}
+	}
+	resultsFile := fmt.Sprintf("validation/results/%s/%s/%s/combined_results.json", args.ResultsDir, args.Target, epoch)
+	fmt.Printf("[aggregateResultsToFile] uploading results file to: %s\n", resultsFile)
+
+	data, err := json.MarshalIndent(aggregatedResults, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal combined results: %w", err)
+	}
+
+	createdFile, err := a.objectstore.CreateFile(ctx, resultsFile, io.NopCloser(bytes.NewReader(data)))
+	if err != nil {
+		return nil, fmt.Errorf("failed to upload results file: %w", err)
+	}
+
+	result := *aggregatedResults
+	result.ResultsFile = createdFile
+	// Clear results and extended results to keep activity return within Temporal payload limits
+	result.Results = nil
+	result.ExtendedResults = map[string]json.RawMessage{}
+	return &aggregateResultsToFileResult{
+		AggregatedResults: &result,
+	}, nil
+}
+
+func readFileBody(ctx context.Context, file *scriptrt.File) ([]byte, error) {
+	f, err := file.Open(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open file: %w", err)
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+// processResultsJSON returns the pass/fail for this file so callers can accumulate counts correctly.
+func processResultsJSON(body []byte, fileName string, results map[string]Result, messages *[]string, earliestStart *string) (passed bool, err error) {
+	var r Result
+	if err := json.Unmarshal(body, &r); err != nil {
+		return false, fmt.Errorf("failed to unmarshal results: %w", err)
+	}
+	r.RawResult = json.RawMessage(body)
+	results[fileName] = r
+	if r.Result == "PASS" {
+		passed = true
+	} else {
+		passed = false
+		*messages = append(*messages, r.Message)
+	}
+	start := r.WfRun.Start
+	if start != "" && (*earliestStart == "" || start < *earliestStart) {
+		*earliestStart = start
+	}
+	return passed, nil
+}
+
+// processExtendedResultsJSON processes extended_results.json files and performs node failure analysis
+func processExtendedResultsJSON(body []byte, fileName string, extendedResults map[string]json.RawMessage, messages *[]string, failingMembersSet map[string]struct{}) error {
+	var extResults ExtendedResults
+	if err := json.Unmarshal(body, &extResults); err != nil {
+		return fmt.Errorf("failed to unmarshal extended results from %s: %w", fileName, err)
+	}
+
+	extendedResults[fileName] = json.RawMessage(body)
+
+	// Analyze node failures and add messages for nodes with failure rate > 50%
+	failingNodes := GetFailingNodes(AnalyzeNodeFailures(&extResults), 0.5)
+	if len(failingNodes) > 0 {
+		for _, node := range failingNodes {
+			msg := fmt.Sprintf("%s: node %s has %.2f%% failure rate (%d/%d tests failed)",
+				extResults.Name, node.Node, node.FailureRate*100, node.FailureCount, node.TotalTestCount)
+			*messages = append(*messages, msg)
+			failingMembersSet[node.Node] = struct{}{}
+		}
+	}
+
+	// Collect constraint failure reasons from nested test_suites/tests (e.g. NCCL throughput failures)
+	if !extResults.Passed {
+		*messages = append(*messages, collectTestFailureReasons(&extResults)...)
+	}
+
+	return nil
+}
+
+// collectTestFailureReasons walks nested test_suites and collects failed test reasons
+// (e.g. "636.44Gb/s < 675Gb/s") so NCCL and similar runs surface specific failures instead of generic exit code.
+func collectTestFailureReasons(extResults *ExtendedResults) []string {
+	var out []string
+	var walk func(suites []TestSuite, path string)
+	walk = func(suites []TestSuite, path string) {
+		for _, s := range suites {
+			p := path
+			if p != "" {
+				p += " / "
+			}
+			p += s.Name
+			for _, t := range s.Tests {
+				if !t.Passed && t.Reason != "" {
+					out = append(out, fmt.Sprintf("%s: %s — %s: %s", extResults.Name, p, t.Name, t.Reason))
+				}
+			}
+			walk(s.TestSuites, p)
+		}
+	}
+	walk(extResults.TestSuites, "")
+	return out
+}
+
+// AnalyzeNodeFailures analyzes an n^2 test matrix to identify which nodes are most likely failing.
+// Results are sorted by failure rate (descending), then by failure count (descending).
+func AnalyzeNodeFailures(extResults *ExtendedResults) []NodeFailureAnalysis {
+	nodeFailures := make(map[string]*NodeFailureAnalysis)
+
+	// Initialize all nodes
+	for _, node := range extResults.Nodes {
+		nodeFailures[node] = &NodeFailureAnalysis{
+			Node:               node,
+			FailedPartnerNodes: []string{},
+		}
+	}
+
+	// Analyze each test suite (node pair)
+	for _, suite := range extResults.TestSuites {
+		if len(suite.Nodes) != 2 {
+			continue
+		}
+
+		// Track test participation and failures for both nodes
+		for i, node := range suite.Nodes {
+			partner := suite.Nodes[1-i]
+			analysis := nodeFailures[node]
+			if analysis == nil {
+				continue
+			}
+			analysis.TotalTestCount++
+			if !suite.Passed {
+				analysis.FailureCount++
+				analysis.FailedPartnerNodes = append(analysis.FailedPartnerNodes, partner)
+			}
+		}
+	}
+
+	// Calculate failure rates and collect results
+	results := make([]NodeFailureAnalysis, 0, len(nodeFailures))
+	for _, analysis := range nodeFailures {
+		if analysis.TotalTestCount > 0 {
+			analysis.FailureRate = float64(analysis.FailureCount) / float64(analysis.TotalTestCount)
+		}
+		results = append(results, *analysis)
+	}
+
+	// Sort by failure rate (descending), then by failure count (descending)
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].FailureRate != results[j].FailureRate {
+			return results[i].FailureRate > results[j].FailureRate
+		}
+		return results[i].FailureCount > results[j].FailureCount
+	})
+
+	return results
+}
+
+// GetFailingNodes returns nodes with failure rate above the specified threshold (0.0-1.0)
+func GetFailingNodes(analysis []NodeFailureAnalysis, threshold float64) []NodeFailureAnalysis {
+	var failing []NodeFailureAnalysis
+	for _, a := range analysis {
+		if a.FailureRate > threshold {
+			failing = append(failing, a)
+		}
+	}
+	return failing
+}
+
+// AnalyzeExtendedResults parses and analyzes extended results from raw JSON
+func AnalyzeExtendedResults(rawData json.RawMessage) (*ExtendedResults, []NodeFailureAnalysis, error) {
+	var extResults ExtendedResults
+	if err := json.Unmarshal(rawData, &extResults); err != nil {
+		return nil, nil, fmt.Errorf("failed to unmarshal extended results: %w", err)
+	}
+	return &extResults, AnalyzeNodeFailures(&extResults), nil
+}

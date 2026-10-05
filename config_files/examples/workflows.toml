@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Local configuration for the workflow in examples/starlark/breakfix.
+csp = "local"
+datacenter = "local"
+temporal_ui_base_url = "http://localhost:8080/namespaces/default/"
+
+# Agent tools use a configured OpenAI-compatible LLM endpoint.
+[modules.llm]
+base_url = "<base-url>"
+api_key = "<api-key>"
+default_model = "<model-id>"
+
+[modules.agent]
+max_iterations = 6
+workflow_timeout = "10m"
+require_approval = false
+
+[modules.metrics]
+
+[modules.history]
+
+# The example uses Maestro's Postgres-backed durable key-value store for
+# workflow metadata. Slurm and BCM remain the source of truth for node state.
+[modules.kv]
+
+[modules.command]
+default_timeout = "1m"
+execution_method = "ssh"
+
+[modules.noderegistry]
+
+[modules.scriptnoderegistrypopulator]
+
+[modules.syncnoderegistry]
+sync_interval = "15s"
+populator = "script"
+
+[modules.ssh]
+user = "root"
+password = "{env:MINISLURM_SSH_PASSWORD}"
+# MiniSlurm has no maestro-svc-users group, the ssh module's default.
+group_name = "root"
+default_port = "2223"
+# The MiniSlurm launcher writes the controller key here on each start.
+known_hosts_file = "{env:HOME}/.config/maestro/minislurm_known_hosts"
+
+[modules.slurm]
+sync_enabled = true
+sync_interval = "15s"
+cluster_id = "example"
+breakfix_batch_size = 5
+scontrol_node_tag = "scontrol-host"
+use_sudo = false
+
+[modules.featureflags]
+
+[modules.bcm_example]
+url = "http://127.0.0.1:8090"
+slurm_cluster_id = "example"

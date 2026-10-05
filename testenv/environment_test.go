@@ -1,0 +1,307 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package testenv
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/converter"
+
+	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/NVIDIA/Maestro/internal/workflowexec"
+)
+
+func TestEnvironmentExecutesAndReplaysFunction(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	env, err := New(ctx, slogt.New(t), Config{
+		TestName: t.Name(),
+		MockDB:   true,
+		Scripts:  map[string]string{"function_test.star": "def succeed():\n    return 7\ndef fail():\n    return 1 // 0\n"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := env.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	result, run, err := ExecuteStarlarkFunction[int](env, "function_test.star", "succeed", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result != 7 {
+		t.Fatalf("result = %d, want 7", result)
+	}
+	if replayErr := env.ReplayExecuteFunctionWorkflow(run); replayErr != nil {
+		t.Fatal(replayErr)
+	}
+	legacy, _, err := ExecuteStarlarkFunction[any](env, "function_test.star", "succeed", nil)
+	if err != nil || legacy != float64(7) {
+		t.Fatalf("legacy untyped result = %T(%v), %v", legacy, legacy, err)
+	}
+	durable, durableRun, err := ExecuteStarlarkFunctionDurable(env, "function_test.star", "succeed", nil)
+	if err != nil || durable.Value != int64(7) {
+		t.Fatalf("durable result = %T(%v), %v", durable.Value, durable.Value, err)
+	}
+	if replayErr := env.ReplayExecuteFunctionWorkflow(durableRun); replayErr != nil {
+		t.Fatal(replayErr)
+	}
+	// Only the durable run, which script tests use, waits as long as the environment.
+	for workflowID, expected := range map[string]struct {
+		workflowType string
+		runTimeout   time.Duration
+	}{
+		run.GetID():        {executeFunctionWorkflowName, time.Minute},
+		durableRun.GetID(): {executeFunctionDurableWorkflowName, 0},
+	} {
+		description, describeErr := env.TemporalService.GetClient().DescribeWorkflowExecution(ctx, workflowID, "")
+		if describeErr != nil {
+			t.Fatal(describeErr)
+		}
+		if got := description.WorkflowExecutionInfo.Type.Name; got != expected.workflowType {
+			t.Fatalf("workflow type = %s, want %s", got, expected.workflowType)
+		}
+		if got := description.ExecutionConfig.WorkflowRunTimeout.AsDuration(); got != expected.runTimeout {
+			t.Fatalf("%s run timeout = %s, want %s", expected.workflowType, got, expected.runTimeout)
+		}
+		// Functions run under the default tenant, as Maestro's own function calls do.
+		var tenantUUID string
+		if decodeErr := converter.GetDefaultDataConverter().FromPayload(description.WorkflowExecutionInfo.SearchAttributes.GetIndexedFields()[workflowexec.SearchAttributeTenantUUID], &tenantUUID); decodeErr != nil {
+			t.Fatal(decodeErr)
+		}
+		if tenantUUID != tenant.DefaultTenantUUID.String() {
+			t.Fatalf("%s tenant = %q, want %s", expected.workflowType, tenantUUID, tenant.DefaultTenantUUID)
+		}
+	}
+	if _, _, scriptErr := ExecuteStarlarkFunctionDurable(env, "function_test.star", "fail", nil); scriptErr == nil || !strings.Contains(scriptErr.Error(), "floored division by zero") {
+		t.Fatalf("expected durable script failure, got %v", scriptErr)
+	}
+	if _, _, scriptErr := ExecuteStarlarkFunction[int](env, "function_test.star", "fail", nil); scriptErr == nil || !strings.Contains(scriptErr.Error(), "floored division by zero") {
+		t.Fatalf("expected script failure, got %v", scriptErr)
+	}
+	cancel()
+	if env.Context().Err() != context.Canceled {
+		t.Fatal("environment did not inherit caller cancellation")
+	}
+	if closeErr := env.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+}
+
+func TestEnvironmentCleansAbortedInitialization(t *testing.T) {
+	for _, mode := range []string{"panic", "goexit", "http-panic", "http-goexit"} {
+		t.Run(mode, func(t *testing.T) {
+			var partial *Environment
+			var setupErr error
+			var recovered any
+			var listener net.Listener
+			if mode == "http-panic" {
+				var err error
+				listener, err = net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = listener.Close() })
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				defer func() { recovered = recover() }()
+				abort := func(env *Environment) error {
+					partial = env
+					if strings.HasSuffix(mode, "panic") {
+						panic("setup aborted")
+					}
+					// Fatal and Skip also abort through runtime.Goexit.
+					runtime.Goexit()
+					return nil
+				}
+				cfg := Config{TestName: t.Name(), MockDB: true, HTTPListener: listener}
+				if strings.HasPrefix(mode, "http-") {
+					cfg.SetupEnvBeforeServerListenHook = func(env *Environment) { _ = abort(env) }
+				} else {
+					cfg.SetupEnvBeforeWorkerStartHook = abort
+				}
+				_, setupErr = New(t.Context(), slogt.New(t), cfg)
+			}()
+			<-done
+			if partial == nil {
+				t.Fatalf("did not reach setup hook: %v", setupErr)
+			}
+			t.Cleanup(func() {
+				if err := partial.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			if strings.HasSuffix(mode, "panic") && recovered != "setup aborted" {
+				t.Errorf("panic changed or was swallowed: %v", recovered)
+			}
+			if strings.HasSuffix(mode, "goexit") && recovered != nil {
+				t.Errorf("Goexit turned into a panic: %v", recovered)
+			}
+			if partial.Context().Err() != context.Canceled {
+				t.Error("aborted environment context was not canceled")
+			}
+			if listener != nil {
+				connection, err := net.Dial("tcp", listener.Addr().String())
+				if err == nil {
+					connection.Close()
+					t.Error("supplied listener remains open after aborted HTTP setup")
+				}
+			}
+		})
+	}
+}
+
+func TestEnvironmentCleansPartialInitialization(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	simulator := &invalidConfigSimulator{}
+	_, err = New(t.Context(), slogt.New(t), Config{
+		TestName: t.Name(), MockDB: true,
+		HTTPListener: listener,
+		Simulators:   map[string]Simulator{"example": simulator},
+	})
+	if err == nil {
+		t.Fatal("expected invalid configuration error")
+	}
+	if simulator.address == "" {
+		t.Fatal("simulator never started")
+	}
+	conn, dialErr := net.Dial("tcp", simulator.address)
+	if dialErr == nil {
+		conn.Close()
+		t.Fatal("simulator still accepts connections after failed initialization")
+	}
+	conn, dialErr = net.Dial("tcp", listener.Addr().String())
+	if dialErr == nil {
+		conn.Close()
+		t.Fatal("owned HTTP listener still accepts connections after failed initialization")
+	}
+}
+
+type invalidConfigSimulator struct{ address string }
+
+func (s *invalidConfigSimulator) Start(ctx context.Context) (string, string, func() error, error) {
+	address, closeServer, err := StartHTTP(ctx, http.NotFoundHandler())
+	s.address = address
+	return "example", "invalid = [", closeServer, err
+}
+
+func TestHTTPSetupPreservesRegisteredCleanup(t *testing.T) {
+	for _, supplied := range []bool{false, true} {
+		t.Run(fmt.Sprint(supplied), func(t *testing.T) {
+			cfg := Config{TestName: t.Name(), MockDB: true}
+			if supplied {
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = listener.Close() })
+				cfg.HTTPListener = listener
+			}
+			cleaned := false
+			cfg.SetupEnvBeforeServerListenHook = func(env *Environment) {
+				env.cleanups = append(env.cleanups, func() error { cleaned = true; return nil })
+			}
+			env, err := New(t.Context(), slogt.New(t), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := env.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			if err := env.Close(); err != nil {
+				t.Error(err)
+			}
+			if !cleaned {
+				t.Error("HTTP setup discarded a registered cleanup")
+			}
+		})
+	}
+}
+
+func TestCloseClosesConnectionsWithoutRequests(t *testing.T) {
+	env, err := New(t.Context(), slogt.New(t), Config{TestName: t.Name(), MockDB: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.Dial("tcp", strings.TrimPrefix(env.ServerURL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := env.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnvironmentOwnsFreshDatabase(t *testing.T) {
+	directory := t.TempDir()
+	cfg, err := dbtest.PostgresConfig(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.TempDir = directory
+	env, err := New(t.Context(), slogt.New(t), Config{TestName: t.Name(), PostgreSQL: cfg, TempDir: directory})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := env.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	if err = env.Pool.Ping(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = env.Store.GetAllScriptNames(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = env.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = env.Pool.Ping(t.Context()); err == nil {
+		t.Fatal("database pool remains usable after Close")
+	}
+	if _, err = env.Store.GetAllScriptNames(t.Context()); err == nil {
+		t.Fatal("store remains usable after Close")
+	}
+	conn, dialErr := net.Dial("tcp", env.TemporalService.GetAddress())
+	if dialErr == nil {
+		conn.Close()
+		t.Fatal("owned Temporal server still accepts connections after Close")
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("cleanup left %v", entries)
+	}
+}

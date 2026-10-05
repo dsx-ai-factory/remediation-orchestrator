@@ -1,0 +1,22 @@
+{
+    "schema_version": 1,
+    "manifest": {
+        "schema_version": 1,
+        "scripts": {
+            "root": "scripts"
+        },
+        "compatibility": {
+            "required_modules": ["noderegistry", "temporal"]
+        }
+    },
+    "files": [
+        {
+            "path": "scripts/message.star",
+            "content": "# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.\n# SPDX-License-Identifier: LicenseRef-NvidiaProprietary\n#\n# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual\n# property and proprietary rights in and to this material, related\n# documentation and any modifications thereto. Any use, reproduction,\n# disclosure or distribution of this material and related documentation\n# without an express license agreement from NVIDIA CORPORATION or\n# its affiliates is strictly prohibited.\n\nMESSAGE = \"hello\"\n"
+        },
+        {
+            "path": "scripts/workflow.star",
+            "content": "# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.\n# SPDX-License-Identifier: LicenseRef-NvidiaProprietary\n#\n# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual\n# property and proprietary rights in and to this material, related\n# documentation and any modifications thereto. Any use, reproduction,\n# disclosure or distribution of this material and related documentation\n# without an express license agreement from NVIDIA CORPORATION or\n# its affiliates is strictly prohibited.\n\nload(\"message.star\", \"MESSAGE\")\n\nresult = MESSAGE\n"
+        }
+    ]
+}

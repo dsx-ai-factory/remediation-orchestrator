@@ -1,0 +1,136 @@
+{
+    "_comment": [
+        "Reviewed provenance for comment-capable source files in the OSS projection.",
+        "files lists third-party-attributed files NVIDIA modified in place; they retain the",
+        "original notice and receive a canonical NVIDIA block below it. third_party classifies",
+        "every vendored unit as NVIDIA-authored or unmodified upstream. Unmodified content is",
+        "hash-pinned, excluding only explicitly named NVIDIA-owned overlay patterns. Keys are",
+        "relative to . so the same metadata validates private and projected trees.",
+        "header_exclusions records exact reviewed paths that cannot safely carry an SPDX header."
+    ],
+    "files": {
+        "internal/scriptrt/docstring/docstring.go": "Fork of LUCI's docstring parser (Apache-2.0), adapted for the Starlark runtime",
+        "internal/scriptrt/docstring/docstring_test.go": "Tests for the LUCI docstring fork (Apache-2.0), adapted alongside it",
+        "internal/staticfiles/themes/basic.css": "Derived from uiw react-codemirror basic theme (MIT)",
+        "internal/staticfiles/themes/basic.js": "Derived from uiw react-codemirror basic theme (MIT)",
+        "internal/staticfiles/themes/github.css": "Derived from uiw react-codemirror github theme (MIT)",
+        "internal/staticfiles/themes/github.js": "Derived from uiw react-codemirror github theme (MIT)",
+        "internal/staticfiles/themes/material.css": "Derived from uiw react-codemirror material theme (MIT)",
+        "internal/staticfiles/themes/material.js": "Derived from uiw react-codemirror material theme (MIT)",
+        "internal/staticfiles/themes/solarized.css": "Derived from uiw react-codemirror solarized theme (MIT)",
+        "internal/staticfiles/themes/solarized.js": "Derived from uiw react-codemirror solarized theme (MIT)",
+        "internal/staticfiles/themes/tokyo.css": "Derived from uiw react-codemirror tokyo-night themes (MIT)",
+        "internal/staticfiles/themes/tokyo.js": "Derived from uiw react-codemirror tokyo-night themes (MIT)",
+        "internal/staticfiles/themes/vscode.css": "Derived from uiw react-codemirror vscode theme (MIT)",
+        "internal/staticfiles/themes/vscode.js": "Derived from uiw react-codemirror vscode theme (MIT)",
+        "internal/staticfiles/themes/xcode.css": "Derived from uiw react-codemirror xcode theme (MIT)",
+        "internal/staticfiles/themes/xcode.js": "Derived from uiw react-codemirror xcode theme (MIT)",
+        "internal/temporalutil/analysis/passes/workflowchecker/checker.go": "Fork of Temporal's workflowcheck analyzer (MIT), extended for Maestro-specific cases",
+        "internal/temporalutil/analysis/passes/workflowchecker/determinism/determinism.go": "Fork of Temporal's workflowcheck determinism pass (MIT)",
+        "internal/temporalutil/analysis/passes/workflowchecker/determinism/ident_refs.go": "Fork of Temporal's workflowcheck ident refs (MIT), extended with pgx and kubernetes entries",
+        "internal/temporalutil/analysis/passes/workflowchecker/determinism/reason.go": "Fork of Temporal's workflowcheck reason type (MIT)"
+    },
+    "header_exclusions": {
+        "third_party/patches/starlark-go/starlark-go_v0.0.0-20250603171236.patch": "Git format-patch transport artifact whose required mail envelope and patch payload are rejected by git apply when SPDX metadata is inserted; exact path remains covered by reviewed third-party provenance"
+    },
+    "third_party": {
+        "internal/staticfiles/third_party/clsx.LICENSE.txt": {
+            "classification": "unmodified",
+            "reason": "Third-party license text supplied by the reviewed source notice inventory",
+            "sha256": "668d4d6f350688d5ecc1c7a4717b974f78f52fbc595af13b7f3f5ceb69ca2b64"
+        },
+        "internal/staticfiles/third_party/clsx.js": {
+            "classification": "unmodified",
+            "reason": "Vendored clsx 2.1.1 browser source with formatting-only differences from upstream; preserve the reviewed bytes and emit its MIT license in THIRD_PARTY_NOTICES.txt",
+            "sha256": "487ee3a083936c9eb83d57248d1226e4bbcb29e556c0d4fd6730e91e2dfd86bd"
+        },
+        "third_party/README.md": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored documentation describing the repository's third-party overlay layout"
+        },
+        "third_party/com_github_ctreminiom_go_atlassian_v2": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored Bazel module-override patches, build wiring, and documentation; upstream-derived patch payloads are attributed by the projected-source notice inventory"
+        },
+        "third_party/dex": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored module-override patch, build wiring, and documentation; the upstream-derived patch payload is attributed by the projected-source notice inventory"
+        },
+        "third_party/embedded_postgres": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored Bazel rules that download build and test artifacts; no embedded-postgres source is vendored"
+        },
+        "third_party/io_temporal_go_sdk": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored module-override patch, build wiring, and documentation; the upstream-derived patch payload is attributed by the projected-source notice inventory"
+        },
+        "third_party/java": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored Maven dependency lock and Bazel wiring; no third-party Java source is vendored"
+        },
+        "third_party/patches": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored patch transport and documentation for the vendored starlark-go tree; its upstream payload is attributed by the projected-source notice inventory"
+        },
+        "third_party/rules_go": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored rules_go integration patches and helper scripts; upstream-derived patch payloads are attributed by the projected-source notice inventory"
+        },
+        "third_party/slurm": {
+            "classification": "nvidia-authored",
+            "reason": "NVIDIA-authored MiniSlurm development-fixture launcher, build definitions, configuration and tests; upstream image dependencies are downloaded at build time, not vendored"
+        },
+        "third_party/starlark-go": {
+            "classification": "unmodified",
+            "reason": "Upstream google/starlark-go snapshot v0.0.0-20250603171236 with reviewed NVIDIA Bazel and Go module-path integration overlays",
+            "sha256": "02b5f66a6c66d3cbd02f1f96a30ed858fd812c2ea45a6301cb5adae2668254e6",
+            "license": "BSD-3-Clause",
+            "nvidia_owned_patterns": [
+                "BUILD.bazel",
+                "**/BUILD.bazel",
+                "cmd/starlark/starlark.go",
+                "docs/update.go",
+                "internal/chunkedfile/chunkedfile.go",
+                "internal/compile/codegen_test.go",
+                "internal/compile/compile.go",
+                "internal/compile/compile_test.go",
+                "internal/compile/serial.go",
+                "lib/json/json.go",
+                "lib/math/math.go",
+                "lib/proto/cmd/star2proto/star2proto.go",
+                "lib/proto/iter.go",
+                "lib/proto/proto.go",
+                "lib/time/time.go",
+                "lib/time/time_test.go",
+                "repl/repl.go",
+                "resolve/binding.go",
+                "resolve/resolve.go",
+                "resolve/resolve_test.go",
+                "starlark/bench_test.go",
+                "starlark/debug.go",
+                "starlark/eval.go",
+                "starlark/eval_test.go",
+                "starlark/example_test.go",
+                "starlark/int.go",
+                "starlark/interp.go",
+                "starlark/iterator_test.go",
+                "starlark/library.go",
+                "starlark/profile.go",
+                "starlark/profile_test.go",
+                "starlark/unpack.go",
+                "starlark/value.go",
+                "starlark/value_test.go",
+                "starlarkjson/json.go",
+                "starlarkstruct/module.go",
+                "starlarkstruct/struct.go",
+                "starlarkstruct/struct_test.go",
+                "starlarktest/starlarktest.go",
+                "syntax/options.go",
+                "syntax/parse_test.go",
+                "syntax/scan_test.go",
+                "syntax/syntax.go",
+                "syntax/walk_test.go"
+            ]
+        }
+    }
+}

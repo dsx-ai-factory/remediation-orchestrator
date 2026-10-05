@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "gcp",
+    srcs = [
+        "discover_gcp_domains.go",
+        "gcp.go",
+        "gcp_activities.go",
+        "gcp_client_provider.go",
+    ],
+    importpath = "github.com/NVIDIA/Maestro/modules/gcp",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//internal/core",
+        "//internal/cspdiscovereddomainsstore",
+        "//internal/entrypointpoller",
+        "//internal/knowledge",
+        "//internal/scriptrt",
+        "//internal/sliceutil",
+        "//internal/temporalutil",
+        "//internal/worker",
+        "//modules/bcm",
+        "//modules/workflows",
+        "//third_party/starlark-go/starlark",
+        "@com_google_cloud_go_compute//apiv1",
+        "@com_google_cloud_go_compute//apiv1/computepb",
+        "@com_google_cloud_go_logging//logadmin",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_api//googleapi",
+        "@org_golang_google_api//iterator",
+        "@org_golang_google_api//option",
+    ],
+)
