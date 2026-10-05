@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+diff --git a/go/tools/bzltestutil/xml.go b/go/tools/bzltestutil/xml.go
+index c652d94b..4ecebfb5 100644
+--- a/go/tools/bzltestutil/xml.go
++++ b/go/tools/bzltestutil/xml.go
+@@ -17,9 +17,11 @@
+ import (
++	"bytes"
+ 	"encoding/json"
+ 	"encoding/xml"
+ 	"fmt"
+ 	"io"
+ 	"path"
++	"regexp"
+ 	"sort"
+ 	"strings"
+ 	"time"
+@@ -80,6 +82,29 @@ const (
+ 	timeoutPanicPrefix = "panic: test timed out after "
+ )
+-
++
++// ansiEscapeRe matches ANSI escape sequences: CSI sequences (\x1b[...X),
++// OSC sequences (\x1b]...ST), and two-byte escapes (\x1bX).
++var ansiEscapeRe = regexp.MustCompile(`\x1b(?:\[[0-9;]*[a-zA-Z]|\][^\x07]*(?:\x07|\x1b\\)|[^[\]])`)
++
++// sanitizeForXML strips ANSI escape sequences and removes characters that are
++// illegal in XML 1.0.
++// XML 1.0 allows: #x9 | #xA | #xD | [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]
++func sanitizeForXML(s string) string {
++	// First strip full ANSI escape sequences (e.g. \x1b[31m) so we don't
++	// leave behind partial fragments like "[31m".
++	s = ansiEscapeRe.ReplaceAllString(s, "")
++
++	// Then remove any remaining illegal XML characters.
++	var buf bytes.Buffer
++	buf.Grow(len(s))
++	for _, r := range s {
++		if r == 0x9 || r == 0xA || r == 0xD || (r >= 0x20 && r <= 0xD7FF) || (r >= 0xE000 && r <= 0xFFFD) || (r >= 0x10000 && r <= 0x10FFFF) {
++			buf.WriteRune(r)
++		}
++	}
++	return buf.String()
++}
++
+ // json2xml converts test2json's output into an xml output readable by Bazel.
+ // http://windyroad.com.au/dl/Open%20Source/JUnit.xsd
+ func json2xml(r io.Reader, pkgName string) ([]byte, error) {
+@@ -218,19 +243,19 @@ func toXML(pkgName string, testcases map[string]*testCase) *xmlTestSuites {
+ 			suite.Skipped++
+ 			newCase.Skipped = &xmlMessage{
+ 				Message:  "Skipped",
+-				Contents: c.output.String(),
++				Contents: sanitizeForXML(c.output.String()),
+ 			}
+ 		case "fail":
+ 			suite.Failures++
+ 			newCase.Failure = &xmlMessage{
+ 				Message:  "Failed",
+-				Contents: c.output.String(),
++				Contents: sanitizeForXML(c.output.String()),
+ 			}
+ 		case "interrupt":
+ 			suite.Errors++
+ 			newCase.Error = &xmlMessage{
+ 				Message:  "Interrupted",
+-				Contents: c.output.String(),
++				Contents: sanitizeForXML(c.output.String()),
+ 			}
+ 		case "pass":
+ 			break
+@@ -238,7 +263,7 @@ func toXML(pkgName string, testcases map[string]*testCase) *xmlTestSuites {
+ 			suite.Errors++
+ 			newCase.Error = &xmlMessage{
+ 				Message:  "No pass/skip/fail event found for test",
+-				Contents: c.output.String(),
++				Contents: sanitizeForXML(c.output.String()),
+ 			}
+ 		}
+ 		suite.TestCases = append(suite.TestCases, newCase)

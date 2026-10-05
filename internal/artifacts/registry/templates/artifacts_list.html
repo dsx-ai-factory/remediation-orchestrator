@@ -1,0 +1,79 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<nve-badge color="blue-cobalt">{{ .TotalCount }} {{ if eq .TotalCount 1 }}Artifact{{ else }}Artifacts{{ end }}</nve-badge>
+<span
+    style="margin-left: auto"
+    nve-text="body sm muted"
+    >Total Size: <file-size bytes="{{ .TotalSize }}"></file-size
+></span>
+{{end}} {{ define "content" }} {{ if .ArtifactGroups }}
+<nve-grid stripe>
+    <nve-grid-header>
+        <nve-grid-column width="250px">Artifact</nve-grid-column>
+        {{ range .Platforms }}
+        <nve-grid-column>{{ . }}</nve-grid-column>
+        {{ end }}
+    </nve-grid-header>
+    {{ range .ArtifactGroups }} {{ $baseName := .BaseName }}
+    <nve-grid-row>
+        <nve-grid-cell>
+            <code nve-text="code sm">{{ .BaseName }}</code>
+        </nve-grid-cell>
+        {{ range .Platforms }}
+        <nve-grid-cell>
+            <div nve-layout="row gap:md align:center">
+                <span
+                    nve-text="body sm muted"
+                    style="font-variant-numeric: tabular-nums"
+                >
+                    <file-size bytes="{{ .Size }}"></file-size>
+                </span>
+                <nve-copy-button
+                    value="{{ .Checksum }}"
+                    onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                    size="sm"
+                    container="flat"
+                    title="Copy full checksum: {{ .Checksum }}"
+                    >{{ .ShortChecksum }}</nve-copy-button
+                >
+                <a
+                    href="/artifacts/download/{{ $baseName }}_{{ .Platform }}"
+                    download
+                >
+                    <nve-button size="sm">Download</nve-button>
+                </a>
+            </div>
+        </nve-grid-cell>
+        {{ end }}
+    </nve-grid-row>
+    {{ end }}
+    <nve-grid-footer slot="footer">
+        <span nve-text="body sm muted"> Showing <strong>{{ .TotalCount }}</strong> {{ if eq .TotalCount 1 }}artifact{{ else }}artifacts{{ end }} </span>
+    </nve-grid-footer>
+</nve-grid>
+{{ else }}
+<nve-grid>
+    <nve-grid-placeholder>
+        <div
+            nve-layout="column gap:md align:center"
+            style="padding: var(--nve-ref-space-xl)"
+        >
+            <nve-icon
+                name="document"
+                style="font-size: 48px; color: var(--nve-sys-text-muted-color)"
+            ></nve-icon>
+            <h3 nve-text="heading sm">No Artifacts Registered</h3>
+            <p nve-text="body sm muted">No host artifacts have been registered yet.</p>
+        </div>
+    </nve-grid-placeholder>
+</nve-grid>
+{{ end }} {{ end }}

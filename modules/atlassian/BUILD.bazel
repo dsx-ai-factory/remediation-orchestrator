@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "atlassian",
+    srcs = [
+        "adf_to_wiki.go",
+        "api_expression_evaluate.go",
+        "api_get_workitem.go",
+        "api_workitem_changelog.go",
+        "authentication.go",
+        "duration.go",
+        "field_create_metadata.go",
+        "reconcile_fields.go",
+        "response_error.go",
+        "wiki_to_adf.go",
+        "workitem_field_metadata.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//moduleloader/secret_loader",
+        "@com_github_araddon_dateparse//:dateparse",
+        "@com_github_ctreminiom_go_atlassian_v2//jira/v3:jira",
+        "@com_github_ctreminiom_go_atlassian_v2//pkg/infra/models",
+        "@com_github_ctreminiom_go_atlassian_v2//service",
+        "@com_github_ctreminiom_go_atlassian_v2//service/common",
+        "@com_github_tidwall_gjson//:gjson",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "atlassian_test",
+    srcs = [
+        "adf_to_wiki_test.go",
+        "api_get_workitem_test.go",
+        "authentication_test.go",
+        "reconcile_fields_test.go",
+        "wiki_to_adf_test.go",
+    ],
+    embed = [":atlassian"],
+    deps = [
+        "@com_github_ctreminiom_go_atlassian_v2//pkg/infra/models",
+        "@com_github_ctreminiom_go_atlassian_v2//service/common",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

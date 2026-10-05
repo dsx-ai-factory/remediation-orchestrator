@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+diff --git a/connector/microsoft/microsoft.go b/connector/microsoft/microsoft.go
+index 202c5e91..ea304c87 100644
+--- a/connector/microsoft/microsoft.go
++++ b/connector/microsoft/microsoft.go
+@@ -38,7 +38,7 @@ const (
+ 	scopeUser = "user.read"
+ 	// Microsoft requires this scope to list groups the user is a member of
+ 	// and resolve their ids to groups names.
+-	scopeGroups = "directory.read.all"
++	scopeGroups = "GroupMember.Read.All"
+ 	// Microsoft requires this scope to return a refresh token
+ 	// see https://docs.microsoft.com/en-us/azure/active-directory/develop/v2-permissions-and-consent#offline_access
+ 	scopeOfflineAccess = "offline_access"

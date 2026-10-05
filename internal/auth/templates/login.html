@@ -1,0 +1,120 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<main
+    nve-layout="column gap:lg pad:lg align:center align:vertical-center"
+    style="min-height: 80vh"
+>
+    <form
+        id="login-form"
+        method="POST"
+        action="/auth/login/password"
+    >
+        <nve-card style="width: 400px">
+            <nve-card-content>
+                <div nve-layout="column gap:md">
+                    <nve-alert-group
+                        id="server-error"
+                        hidden
+                        status="danger"
+                    >
+                        <nve-alert></nve-alert>
+                    </nve-alert-group>
+
+                    {{range .Connectors}}
+                    <nve-button
+                        type="button"
+                        interaction="emphasis"
+                        style="width: 100%"
+                        onclick="window.location.href='{{.LoginURL}}'"
+                    >
+                        Log in with {{.Name}}
+                    </nve-button>
+                    {{end}} {{if .HasPasswordDB}}{{if .Connectors}}
+                    <div
+                        nve-layout="row align:center gap:md"
+                        style="width: 100%"
+                    >
+                        <hr style="flex: 1" />
+                        <span nve-text="body muted sm">or</span>
+                        <hr style="flex: 1" />
+                    </div>
+                    {{end}}
+
+                    <input
+                        type="hidden"
+                        name="return_url"
+                        value="{{.ReturnURL}}"
+                    />
+                    <nve-input>
+                        <label>Username</label>
+                        <input
+                            name="login"
+                            type="text"
+                            required
+                            autocomplete="username"
+                        />
+                        <nve-control-message error="valueMissing"> required </nve-control-message>
+                    </nve-input>
+                    <nve-password>
+                        <label>Password</label>
+                        <input
+                            name="password"
+                            type="password"
+                            required
+                            autocomplete="current-password"
+                        />
+                        <nve-control-message error="valueMissing"> required </nve-control-message>
+                    </nve-password>
+                    <button
+                        type="submit"
+                        hidden
+                    ></button>
+                    {{end}}
+                </div>
+            </nve-card-content>
+
+            {{if .HasPasswordDB}}
+            <nve-card-footer>
+                <nve-button
+                    form="login-form"
+                    type="submit"
+                    interaction="emphasis"
+                    disabled
+                    style="width: 100%"
+                >
+                    Sign in
+                </nve-button>
+            </nve-card-footer>
+            {{end}}
+        </nve-card>
+    </form>
+</main>
+
+<script type="module">
+    const params = new URLSearchParams(window.location.search)
+    const error = params.get('error')
+    if (error) {
+        const group = document.getElementById('server-error')
+        group.querySelector('nve-alert').textContent = error
+        group.hidden = false
+        history.replaceState(null, '', window.location.pathname)
+    }
+
+    const form = document.getElementById('login-form')
+    if (form) {
+        const button = document.querySelector('nve-button[form="login-form"]')
+        form.addEventListener('input', () => {
+            button.disabled = form.matches(':invalid')
+        })
+    }
+</script>
+{{end}}

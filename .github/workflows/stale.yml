@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+name: Stale issues
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "21 4 * * *"
+
+permissions: {}
+
+jobs:
+  stale:
+    name: Mark inactive issues
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      issues: write
+    steps:
+      - name: Process inactive issues
+        uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11
+        with:
+          days-before-issue-stale: 90
+          days-before-issue-close: 30
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-label: lifecycle/stale
+          exempt-issue-labels: lifecycle/frozen
+          stale-issue-message: >-
+            This issue is stale because it has been open for 90 days with no
+            activity. It will be closed in 30 days unless there is new activity
+            or the stale label is removed. Apply the "lifecycle/frozen" label to
+            exempt it from this process.
+          close-issue-message: >-
+            This issue was automatically closed because it had no activity for
+            30 days after being marked stale.
+          close-issue-reason: not_planned
+          remove-issue-stale-when-updated: true
+          operations-per-run: 1000

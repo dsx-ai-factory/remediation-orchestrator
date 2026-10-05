@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_file.bzl", "copy_file")
+load("@aspect_bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@aspect_rules_js//js:defs.bzl", "js_run_devserver")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//docs:@docusaurus/core/package_json.bzl", docusaurus_bin = "bin")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+npm_link_all_packages()
+
+copy_file(
+    name = "quickstart_compose",
+    src = "//:docker-compose.quickstart",
+    out = "static/docker-compose.yml",
+)
+
+copy_file(
+    name = "favicon_svg",
+    src = "//:logo.svg",
+    out = "static/img/favicon.svg",
+)
+
+copy_file(
+    name = "swagger_json",
+    src = "//internal/docserver:swagger_docs",
+    out = "static/swagger.json",
+)
+
+run_binary(
+    name = "gen_starlark_reference",
+    srcs = [
+        "starlark_reference_modules.toml",
+        "//third_party/starlark-go/doc:spec.md",
+    ],
+    outs = ["static/data/starlark-reference.json"],
+    args = [
+        "-out-json=$(RULEDIR)/static/data/starlark-reference.json",
+        "-out-docs-dir=$(RULEDIR)/docs/reference/starlark",
+        "-module-config=$(location starlark_reference_modules.toml)",
+        "-starlark-spec=$(location //third_party/starlark-go/doc:spec.md)",
+    ],
+    out_dirs = ["docs/reference/starlark"],
+    tool = "//docs/cmd/genstarlarkreference",
+)
+
+filegroup(
+    name = "src",
+    srcs = glob(
+        [
+            "nve-docusaurus-theme/**/*.*",
+            "docusynx-handlers/**/*.*",
+            "plugins/**/*.*",
+            "src/**/*.*",
+            "static/**/*.*",
+            "docs/**/*.*",
+        ],
+        allow_empty = True,
+    ),
+)
+
+DOCUSAURUS_SRCS = [
+    "docusaurus.config.ts",
+    "fix-cjs-helpers.js",
+    "package.json",
+    "sidebars.ts",
+    "tsconfig.json",
+    ":favicon_svg",
+    ":node_modules",
+    ":quickstart_compose",
+    ":swagger_json",
+    ":src",
+]
+
+DOCUSAURUS_SRCS_WITH_STARLARK_REFERENCE = DOCUSAURUS_SRCS + [":gen_starlark_reference"]
+
+docusaurus_bin.docusaurus(
+    name = "gen_api_docs",
+    srcs = DOCUSAURUS_SRCS_WITH_STARLARK_REFERENCE,
+    args = [
+        "gen-api-docs",
+        "maestro",
+    ],
+    chdir = package_name(),
+    out_dirs = ["docs/reference/api"],
+)
+
+DOCUSAURUS_SRCS_WITH_API = DOCUSAURUS_SRCS_WITH_STARLARK_REFERENCE + [":gen_api_docs"]
+
+docusaurus_bin.docusaurus(
+    name = "build",
+    srcs = DOCUSAURUS_SRCS_WITH_API,
+    args = ["build"],
+    chdir = package_name(),
+    # Docusaurus's 'advanced' minifier reorders NVE's theme custom properties.
+    # The simple minifier preserves their light/dark cascade order.
+    # This issue is also fixed in the 'future' Docusaurus configuration (via
+    # future.faster.lightningCssMinimizer).
+    env = {"USE_SIMPLE_CSS_MINIFIER": "true"},
+    out_dirs = ["build"],
+    visibility = ["//visibility:public"],
+)
+
+docusaurus_bin.docusaurus(
+    name = "docusynx_build",
+    srcs = DOCUSAURUS_SRCS_WITH_API,
+    args = [
+        "build",
+        "--out-dir",
+        "docusynx-build",
+    ],
+    chdir = package_name(),
+    env = {
+        "DOCUSYNX_EXPORT": "true",
+        "USE_SIMPLE_CSS_MINIFIER": "true",
+    },
+    out_dirs = ["docusynx-build"],
+    visibility = ["//visibility:public"],
+)
+
+build_test(
+    name = "docusaurus_test",
+    targets = [":build"],
+)
+
+docusaurus_bin.docusaurus_binary(
+    name = "docusaurus_bin",
+    fixed_args = [
+        "start",
+        "--port",
+        "$${MAESTRO_DOCS_LISTEN_PORT:-3000}",
+    ],
+)
+
+js_run_devserver(
+    name = "serve",
+    chdir = package_name(),
+    data = DOCUSAURUS_SRCS_WITH_API,
+    tool = ":docusaurus_bin",
+)
+
+sh_binary(
+    name = "publish",
+    srcs = ["publish.sh"],
+    args = ["$(location :build)"],
+    data = [":build"],
+)

@@ -1,0 +1,28 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@keyframes attention-pulse {
+    0%,
+    100% {
+        outline-color: transparent;
+    }
+    50% {
+        outline-color: var(--nve-ref-color-brand-green-800);
+    }
+}
+
+.needs-attention {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    border-radius: var(--nve-ref-radius-sm);
+    animation: attention-pulse 3s ease-in-out infinite;
+}

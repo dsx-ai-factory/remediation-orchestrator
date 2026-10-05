@@ -1,0 +1,31 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+{{if hasPermission `site:admin`}}
+<a href="/onboarding">
+    <nve-button
+        interaction="emphasis"
+        size="sm"
+    >
+        <nve-icon
+            name="plus-circle"
+            size="xs"
+        ></nve-icon>
+        Onboard Tenant
+    </nve-button>
+</a>
+{{end}} {{end}} {{define "content"}}
+<div
+    id="tenants-container"
+    style="width: 100%"
+    >{{.Table}}</div
+>
+{{end}}

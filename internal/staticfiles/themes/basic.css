@@ -1,0 +1,148 @@
+/* Basic theme - Simple, clean theme with good contrast */
+/* Source: https://github.com/uiwjs/react-codemirror/tree/master/themes/basic */
+/* Copyright (c) 2021 uiw */
+/* SPDX-License-Identifier: MIT */
+
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+div[data-theme="basic"] .cm-editor {
+    @apply bg-[#ffffff] dark:bg-[#2E3235] text-[#2e3440] dark:text-[#DDDDDD];
+
+    .basic-style-annotation {
+        @apply text-[#d30102] dark:text-[#fc6d24];
+    }
+
+    .basic-style-angle-bracket {
+        @apply text-[#d08770] dark:text-[#cc99cc];
+    }
+
+    .basic-style-atom {
+        @apply text-[#d08770] dark:text-[#8abeb7];
+    }
+
+    .basic-style-brace {
+        @apply text-[#8fbcbb] dark:text-[#cc99cc];
+    }
+
+    .basic-style-comment {
+        @apply italic text-[#434c5e] dark:text-[#808080];
+    }
+
+    .basic-style-constant {
+        @apply text-[#5e81ac] dark:text-[#fda331];
+    }
+
+    .basic-style-content-separator {
+        @apply text-[#ebcb8b] dark:text-[#6fb3d2];
+    }
+
+    .basic-style-definition {
+        @apply text-[#a3be8c] dark:text-[#cc99cc];
+    }
+
+    .basic-style-emphasis {
+        @apply italic text-[#5e81ac] dark:text-[#6fb3d2];
+    }
+
+    .basic-style-function {
+        @apply text-[#5e81ac] dark:text-[#fda331];
+    }
+
+    .basic-style-heading {
+        @apply font-bold text-[#5e81ac] dark:text-[#DDDDDD];
+    }
+
+    .basic-style-invalid {
+        @apply text-[#434c5e] dark:text-[#B9D2FF] border-b border-dotted border-[#d30102] dark:border-[#fc6d24];
+    }
+
+    .basic-style-keyword {
+        @apply text-[#5e81ac] dark:text-[#fda331];
+    }
+
+    .basic-style-label {
+        @apply text-[#81a1c1] dark:text-[#fc6d24];
+    }
+
+    .basic-style-link {
+        @apply underline text-[#8fbcbb] dark:text-[#6987AF];
+    }
+
+    .basic-style-meta {
+        @apply text-[#88c0d0] dark:text-[#A54543];
+    }
+
+    .basic-style-monospace {
+        @apply text-[#2e3440] dark:text-[#DDDDDD];
+    }
+
+    .basic-style-name {
+        @apply text-[#d08770] dark:text-[#b5bd68];
+    }
+
+    .basic-style-number {
+        @apply text-[#88c0d0] dark:text-[#fda331];
+    }
+
+    .basic-style-operator {
+        @apply text-[#a3be8c] dark:text-[#cc99cc];
+    }
+
+    .basic-style-processing {
+        @apply text-[#8fbcbb] dark:text-[#8abeb7];
+    }
+
+    .basic-style-quote {
+        @apply text-[#3b4252] dark:text-[#DDDDDD];
+    }
+
+    .basic-style-regexp {
+        @apply text-[#5e81ac] dark:text-[#fda331];
+    }
+
+    .basic-style-square-bracket {
+        @apply text-[#bf616a] dark:text-[#cc99cc];
+    }
+
+    .basic-style-strong {
+        @apply font-bold text-[#5e81ac] dark:text-[#fda331];
+    }
+
+    .basic-style-strikethrough {
+        @apply line-through;
+    }
+
+    .basic-style-string {
+        @apply text-[#d08770] dark:text-[#b5bd68];
+    }
+
+    .basic-style-tag {
+        @apply text-[#b48ead] dark:text-[#fda331];
+    }
+
+    .basic-style-type {
+        @apply text-[#ebcb8b] dark:text-[#6fb3d2];
+    }
+
+    .basic-style-url {
+        @apply text-[#d08770] dark:text-[#8abeb7];
+    }
+
+    .basic-style-variable {
+        @apply text-[#d08770] dark:text-[#6fb3d2];
+    }
+}

@@ -1,0 +1,147 @@
+# childworkflow Module
+
+The `childworkflow` module lets a Starlark workflow launch other Maestro workflows as children. The parent gets a handle back immediately and can either block for the result or use `patterns.select()` to wait on multiple children concurrently.
+
+## Starlark namespace
+
+Scripts access this module as `childworkflow`.
+
+## API
+
+### `childworkflow.run_workflow(script_name, workflow_name, args, workflow_id="", detached=False)`
+
+Launches a child workflow and returns immediately.
+
+| Parameter | Type | Description |
+|---|---|---|
+| `script_name` | `string` | Registered Maestro script containing the child workflow (e.g. `"my_child.star"`). |
+| `workflow_name` | `string` | Starlark function name to invoke in the child script. |
+| `args` | `dict` | Arguments dict passed to the child workflow function. |
+| `workflow_id` | `string` | *(optional)* Explicit Temporal workflow ID. If empty, Maestro generates one. |
+| `detached` | `bool` | *(optional, default `False`)* If `True`, launch the child on a disconnected workflow context so cancellation propagated through the parent's context (e.g. REPL cell exit, parent cancel) does not flow to the child. Children already survive parent close by default (`ParentClosePolicy=ABANDON`); set this when you also need them to survive context cancellation. Required when launching from the REPL — each REPL cell wraps execution in a cancellable context that fires on cell exit. |
+
+**Returns:** `ChildWorkflowHandle`
+
+### `ChildWorkflowHandle`
+
+Returned by `run_workflow()`. Has these attributes and methods:
+
+| Member | Type | Description |
+|---|---|---|
+| `workflow_id` | `string` | Child's Temporal workflow ID. Available immediately after launch. |
+| `run_id` | `string` | Child's Temporal run ID. |
+| `get()` | method | Blocks until the child completes. Returns `WorkflowResult`. |
+
+Handles can also be used as dict keys in `patterns.select()` for event-driven concurrency (see below).
+
+### `WorkflowResult`
+
+Returned by `handle.get()`.
+
+| Field | Type | Description |
+|---|---|---|
+| `status` | `string` | `"passed"` if the child returned normally, `"failed"` if it called `fail()`, `"exception"` for infrastructure errors. |
+| `data` | `string` | JSON-encoded return value from the child. Use `json.decode(result.data)` to parse. Empty on failure. |
+| `err` | `string` | Error message when status is `"failed"` or `"exception"`. Empty on success. |
+| `workflow_id` | `string` | Child's Temporal workflow ID. |
+| `run_id` | `string` | Child's Temporal run ID. |
+
+## Usage patterns
+
+### Launch one child and wait
+
+```python
+handle = childworkflow.run_workflow("child.star", "my_child", {"node": node})
+result = handle.get()
+
+if result.status != "passed":
+    fail("child failed: " + result.err)
+
+data = json.decode(result.data)
+```
+
+### Concurrent children with `patterns.select()`
+
+Launch multiple children and process results as they complete:
+
+```python
+handles = []
+for node in nodes:
+    h = childworkflow.run_workflow("child.star", "health_check", {"node": node})
+    handles.append(h)
+
+remaining = list(handles)
+for _ in range(len(handles)):
+    cases = {}
+    for h in remaining:
+        cases[h] = lambda p: p.value
+
+    winner = patterns.select("process", cases)
+    result = winner.get()
+
+    # Process result, remove completed handle from remaining
+    remaining = [h for h in remaining if h.workflow_id != result.workflow_id]
+```
+
+### Batch with concurrency control
+
+Keep at most N children running at once by backfilling as slots free up:
+
+```python
+BATCH_SIZE = 2
+remaining = []
+next_idx = 0
+
+# Fill initial window
+for _ in range(min(BATCH_SIZE, len(nodes))):
+    h = childworkflow.run_workflow("child.star", "check", {"node": nodes[next_idx]})
+    remaining.append(h)
+    next_idx += 1
+
+# Process completions, backfill from queue
+for _ in range(len(nodes)):
+    cases = {}
+    for h in remaining:
+        cases[h] = lambda p: p.value
+
+    winner = patterns.select("batch", cases)
+    result = winner.get()
+    remaining = [h for h in remaining if h.workflow_id != result.workflow_id]
+
+    if next_idx < len(nodes):
+        h = childworkflow.run_workflow("child.star", "check", {"node": nodes[next_idx]})
+        remaining.append(h)
+        next_idx += 1
+```
+
+## History events
+
+Record child workflow lifecycle events for observability using the `history` module:
+
+```python
+history.record_v2(cluster_id, node, history.CHILD_WORKFLOW_SCHEDULED,
+    tags={"operation": "firmware_update", "child_workflow_id": handle.workflow_id})
+```
+
+Available enum values on the `history` module:
+- `history.CHILD_WORKFLOW_SCHEDULED` -- Parent scheduled the child for execution.
+- `history.CHILD_WORKFLOW_STARTED` -- Child began executing.
+- `history.CHILD_WORKFLOW_COMPLETED` -- Child finished (check result.status for outcome).
+
+## Error handling
+
+Launch failures do not crash the parent. Instead, `handle.get()` returns a `WorkflowResult` with `status = "exception"`. This lets the parent decide how to handle failures (retry, skip, escalate).
+
+Child workflows that call `fail()` return `status = "failed"` with the error in `result.err`. Infrastructure errors (Temporal timeouts, network issues) return `status = "exception"`.
+
+## Configuration
+
+No `local_config.toml` entry is needed. The module is registered automatically when Maestro starts. It requires no external service connections -- it uses the existing Temporal infrastructure.
+
+## Go implementation
+
+The module is implemented in `modules/childworkflows/module.go`. It delegates to `core.Maestro.ExecuteChildWorkflow()` which handles script loading, validation, and Temporal child workflow execution. The `ChildWorkflowHandle` implements `patterns.EventSourceProvider` so it works with `patterns.select()`.
+
+## Examples
+
+See `examples/starlark/childworkflows_nodeps/` for self-contained examples that work with local development (no external dependencies). See `examples/starlark/childworkflows/` for examples that use additional modules like BCM readiness gates.

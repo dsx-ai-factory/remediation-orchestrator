@@ -1,0 +1,43 @@
+{{define "node_popup"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<div
+    class="flex flex-col gap-1 text-left"
+    style="min-width: 180px"
+>
+    <div class="font-semibold flex gap-1 items-center flex-wrap">
+        <span>{{.NodeID}}</span>
+        {{range .ScontrolState}}
+        <maestro-slurm-scontrol-state-tag state="{{.}}"></maestro-slurm-scontrol-state-tag>
+        {{end}}
+    </div>
+    {{if .Reason}}
+    <div><span nve-text="semibold">Reason:</span> {{.Reason}}</div>
+    {{end}} {{if .Partitions}}
+    <div><span nve-text="semibold">Partitions:</span> {{join .Partitions ", "}}</div>
+    {{end}} {{if .ActiveReservations}}
+    <div><span nve-text="semibold">Reservations:</span> {{join .ActiveReservations ", "}}</div>
+    {{end}} {{if not .ReasonChangedAt.IsZero}}
+    <div
+        nve-text="sm"
+        class="mt-1 pt-1 border-t"
+        style="border-color: var(--nve-ref-border-color)"
+        ><span nve-text="semibold">Reason Changed:</span> {{ renderTime .ReasonChangedAt }}</div
+    >
+    {{end}} {{if not .LastBusyAt.IsZero}}
+    <div nve-text="sm"><span nve-text="semibold">Last Busy:</span> {{ renderTime .LastBusyAt }}</div>
+    {{end}} {{if not .UpdatedAt.IsZero}}
+    <div nve-text="sm"><span nve-text="semibold">Updated:</span> {{ renderTime .UpdatedAt }}</div>
+    {{end}} {{if .Stale}}
+    <nve-badge status="warning">STALE</nve-badge>
+    {{end}}
+</div>
+{{end}}

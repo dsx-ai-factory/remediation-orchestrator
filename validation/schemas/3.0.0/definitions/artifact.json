@@ -1,0 +1,74 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/artifact.json",
+    "title": "Artifact",
+    "description": "Where a linked artifact lives, and enough about it to fetch and trust it without downloading it first. An artifact is described once at the record level and referenced by artifact_id, so one log cited by many results is described once, and a consumer can survey everything a run produced without walking every result.",
+    "type": "object",
+    "required": ["artifact_id", "name", "location_uri"],
+    "properties": {
+        "artifact_id": {
+            "description": "Identifier for this artifact, referenced from a result's artifact_ids or a metric's evidence.artifact_ids. The shape is the producer's: it has to be unique within this record and stable enough to reference, and nothing else. An earlier draft demanded a UUID, which made this the only constrained id in the contract and shut out a test framework whose artifact store hands out paths or content hashes.",
+            "type": "string",
+            "examples": [
+                "8f14e45f-ea0a-4d3b-9c1a-77b2f0c1e5a1",
+                "logs/fast-nccl-n-03.log",
+                "sha256:9b2c7f1e4a6d"
+            ]
+        },
+        "name": {
+            "description": "Filename or label, for display.",
+            "type": "string"
+        },
+        "location_uri": {
+            "description": "Where the artifact is stored, as a URI.",
+            "type": "string",
+            "format": "uri-reference"
+        },
+        "artifact_type": {
+            "description": "What kind of artifact this is, as a hint to the consumer. Open vocabulary.",
+            "type": "string",
+            "examples": ["log", "trace", "debug", "core_dump"]
+        },
+        "media_type": {
+            "description": "MIME type, so a consumer knows how to read it before fetching.",
+            "type": "string",
+            "examples": ["application/json", "text/plain", "application/zip"]
+        },
+        "encoding": {
+            "description": "Compression or transfer encoding applied on top of the media type.",
+            "type": "string",
+            "examples": ["gzip", "zstd"]
+        },
+        "size_bytes": {
+            "description": "Size, so a consumer can decide if or how to fetch before it commits to doing so.",
+            "type": "integer",
+            "minimum": 1
+        },
+        "checksum": {
+            "description": "Integrity check the consumer verifies before parsing, so a truncated or corrupted artifact is caught rather than silently misread.",
+            "type": "object",
+            "required": ["algorithm", "value"],
+            "properties": {
+                "algorithm": {
+                    "type": "string",
+                    "examples": ["sha256"]
+                },
+                "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "expires_at": {
+            "description": "When this artifact will stop being retrievable. Present because evidence is often ephemeral, and a consumer that knows the deadline can copy what it needs before the link goes dead.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "access_roles": {
+            "description": "Groups expected to be able to read the artifact. A best-effort hint recorded at write time, not an authorization decision. It may be stale by the time anyone reads it.",
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        }
+    }
+}

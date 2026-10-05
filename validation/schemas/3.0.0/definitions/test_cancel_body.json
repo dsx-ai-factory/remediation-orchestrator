@@ -1,0 +1,26 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/dispatch-contract/3.0.0/definitions/test_cancel_body.json",
+    "title": "Test Cancel Body",
+    "description": "Stops work already commissioned. Cancelling is about a run and never about hardware.",
+    "type": "object",
+    "required": ["invocation_ids", "mode"],
+    "properties": {
+        "invocation_ids": {
+            "description": "Which tests to stop, named by the invocation_ids the TEST_INVOCATION being cancelled minted. Always enumerated, so a cancel says exactly what it stops: a requester abandoning one test whose answer it no longer needs names that one, and a requester stopping everything names them all. The requester minted every id, so it has them to hand.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string" },
+            "examples": [
+                ["inv-3f8a12c4-0002"],
+                ["inv-3f8a12c4-0001", "inv-3f8a12c4-0002"]
+            ]
+        },
+        "mode": {
+            "description": "GRACEFUL lets in-flight work finish and report what the work has measured so far, so a partial answer survives the cancel. IMMEDIATE stops the work now and accepts losing that partial answer. The difference matters most on a run that has already been going for hours.",
+            "type": "string",
+            "enum": ["GRACEFUL", "IMMEDIATE"]
+        }
+    }
+}

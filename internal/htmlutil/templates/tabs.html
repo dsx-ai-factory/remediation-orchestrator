@@ -1,0 +1,71 @@
+{{define "tabs"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<div
+    class="tabs-component"
+    id="tabs-{{.ID}}"
+    style="position: relative"
+>
+    <!-- Tab buttons -->
+    {{template "tabs_nav" .}}
+
+    <!-- Loading indicator -->
+    <div
+        id="loading-indicator-{{.ID}}"
+        nve-layout="row gap:sm align:vertical-center"
+        class="htmx-indicator"
+        style="
+            position: absolute;
+            top: var(--nve-ref-space-md);
+            right: var(--nve-ref-space-md);
+            z-index: 10;
+            opacity: 0;
+            transition: opacity 150ms ease-in-out;
+            pointer-events: none;
+        "
+    >
+        <nve-progress-ring size="xs"></nve-progress-ring>
+        <span nve-text="body sm muted">Loading...</span>
+    </div>
+
+    <!-- Tab content -->
+    <div
+        id="tab-content-{{.ID}}"
+        nve-layout="column pad:md"
+    >
+        {{if .Content}} {{.Content}} {{else}}
+        <span nve-text="body muted">Select a tab to view its content</span>
+        {{end}}
+    </div>
+</div>
+{{end}} {{define "tabs_nav"}}
+<nve-tabs
+    behavior-select
+    id="tab-buttons-{{.ID}}"
+    style="border-bottom: 1px solid var(--nve-ref-border-color)"
+>
+    {{range $index, $tab := .Tabs}}
+    <nve-tabs-item
+        hx-get="{{$.BasePath}}/tab/{{$tab.ID}}"
+        hx-target="#tab-content-{{$.ID}}"
+        hx-indicator="#loading-indicator-{{$.ID}}"
+        hx-trigger="click"
+        {{if
+        eq
+        $index
+        0}}selected{{end}}
+        {{if
+        $.TabButtonAttrs}}{{$.TabButtonAttrs}}{{end}}
+        >{{$tab.Label}}</nve-tabs-item
+    >
+    {{end}}
+</nve-tabs>
+{{end}}

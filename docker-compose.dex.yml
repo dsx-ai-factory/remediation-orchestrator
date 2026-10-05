@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+services:
+    # ----- DEX (OIDC Provider) -----
+    # NOTE(G3): This is a patched version of dex:
+    #  For why see -> //third_party/dex/README.md
+    #  To push -> bazel run //third_party/dex:dex.image.push --config release
+    dex:
+        image: nvcr.io/0535090098804401/prd/src_maestro_third_party_dex@sha256:ad0fd29b780002abf33ac86124e5091efad6fd82250468481cf3a40fedb26ec3
+        command: ['serve', '/etc/dex/config.yaml']
+        environment:
+            - DEX_API_CONNECTORS_CRUD=true
+        ports:
+            - 5556:5556
+            - 5557:5557
+        volumes:
+            - ./dex-config-dev.yaml:/etc/dex/config.yaml:ro
+            - dex-data:/var/dex
+        healthcheck:
+            test:
+                [
+                    'CMD-SHELL',
+                    'wget -q --spider http://localhost:5556/auth/dex/.well-known/openid-configuration',
+                ]
+            interval: 5s
+            timeout: 5s
+            start_period: 5s
+            retries: 5
+
+volumes:
+    dex-data:

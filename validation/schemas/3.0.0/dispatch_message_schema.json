@@ -1,0 +1,123 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/dispatch-contract/3.0.0",
+    "title": "Dispatch Message Schema",
+    "description": "The dispatch message: what the orchestration layer asks a test framework to do. The dispatch message is the downward half of a two-part contract whose upward half is the test decision record, and both halves deliberately share one vocabulary. Target, criterion and framework are the same definitions read in both directions, so a request and the record answering that request can be read side by side. One dispatch message addresses one test framework. The kind field discriminates the body: TEST_INVOCATION runs tests, TEST_CANCEL stops a run, TEST_STATUS asks after a run, and all three expect a test decision record back. COMMAND invokes a test-framework-specific operation and expects no record. Test-framework-specific settings ride in opaque payloads that validate against the addressed test framework's own published capability schema; the dispatch contract never inspects those payloads. When present, the framework field names the test framework the requester expects, which selects that capability schema; each test decision record answering the message names the test framework that actually ran, so a consumer can compare the two.",
+    "type": "object",
+    "required": [
+        "schema_version",
+        "message_id",
+        "correlation_id",
+        "kind",
+        "sender",
+        "sent_at"
+    ],
+    "properties": {
+        "schema_version": {
+            "description": "Version of the dispatch contract.",
+            "type": "string",
+            "const": "3.0.0"
+        },
+        "message_id": {
+            "description": "Unique id of this single dispatch message, whatever the kind. Distinct from correlation_id: an invocation, a later status query and a later cancel carry three different message_ids and one shared correlation_id.",
+            "type": "string"
+        },
+        "correlation_id": {
+            "description": "The thread tying one commissioned run together.",
+            "type": "string"
+        },
+        "framework": {
+            "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/framework.json"
+        },
+        "kind": {
+            "description": "Which kind of message this is, and therefore which body must be present. The body key is the lowercased kind, so TEST_INVOCATION carries test_invocation. TEST_STATUS is the exception and carries no body at all, because the envelope's correlation_id already names the run being asked about.",
+            "type": "string",
+            "enum": ["TEST_INVOCATION", "TEST_CANCEL", "TEST_STATUS", "COMMAND"]
+        },
+        "sender": {
+            "description": "The component that issued this dispatch message, recorded for provenance when several orchestrators address one test framework.",
+            "type": "string",
+            "examples": ["maestro/screentest"]
+        },
+        "sent_at": {
+            "description": "When the orchestration layer issued this dispatch message. Present so the gap between asking and answering is measurable from the dispatch and the record alone, without consulting a separate log.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "test_invocation": {
+            "$ref": "https://nvidia.com/schemas/dispatch-contract/3.0.0/definitions/test_invocation_body.json"
+        },
+        "test_cancel": {
+            "$ref": "https://nvidia.com/schemas/dispatch-contract/3.0.0/definitions/test_cancel_body.json"
+        },
+        "command": {
+            "$ref": "https://nvidia.com/schemas/dispatch-contract/3.0.0/definitions/command_body.json"
+        }
+    },
+    "allOf": [
+        {
+            "description": "A TEST_INVOCATION carries the test_invocation body and neither of the other two bodies. Carrying more than one body would leave the receiving test framework to decide which body was meant.",
+            "if": {
+                "required": ["kind"],
+                "properties": { "kind": { "const": "TEST_INVOCATION" } }
+            },
+            "then": {
+                "required": ["test_invocation"],
+                "not": {
+                    "anyOf": [
+                        { "required": ["test_cancel"] },
+                        { "required": ["command"] }
+                    ]
+                }
+            }
+        },
+        {
+            "description": "A TEST_CANCEL carries the test_cancel body and neither of the other two bodies.",
+            "if": {
+                "required": ["kind"],
+                "properties": { "kind": { "const": "TEST_CANCEL" } }
+            },
+            "then": {
+                "required": ["test_cancel"],
+                "not": {
+                    "anyOf": [
+                        { "required": ["test_invocation"] },
+                        { "required": ["command"] }
+                    ]
+                }
+            }
+        },
+        {
+            "description": "A COMMAND carries the command body and neither of the other two bodies.",
+            "if": {
+                "required": ["kind"],
+                "properties": { "kind": { "const": "COMMAND" } }
+            },
+            "then": {
+                "required": ["command"],
+                "not": {
+                    "anyOf": [
+                        { "required": ["test_invocation"] },
+                        { "required": ["test_cancel"] }
+                    ]
+                }
+            }
+        },
+        {
+            "description": "A TEST_STATUS carries no body at all. The envelope's correlation_id already names the run being asked about, so a status query has nothing further to state.",
+            "if": {
+                "required": ["kind"],
+                "properties": { "kind": { "const": "TEST_STATUS" } }
+            },
+            "then": {
+                "not": {
+                    "anyOf": [
+                        { "required": ["test_invocation"] },
+                        { "required": ["test_cancel"] },
+                        { "required": ["command"] }
+                    ]
+                }
+            }
+        }
+    ]
+}

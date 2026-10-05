@@ -1,0 +1,58 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.0.0/definitions/metric.json",
+    "title": "Metric",
+    "description": "Self-describing performance or functional metric",
+    "type": "object",
+    "required": ["name", "value", "unit"],
+    "additionalProperties": false,
+    "properties": {
+        "name": {
+            "description": "Metric identifier",
+            "type": "string",
+            "examples": [
+                "bandwidth",
+                "latency",
+                "throughput",
+                "temperature",
+                "errors"
+            ]
+        },
+        "value": {
+            "description": "Measured value",
+            "oneOf": [
+                { "type": "number" },
+                { "type": "boolean" },
+                { "type": "string" }
+            ]
+        },
+        "unit": {
+            "description": "Unit of measurement",
+            "type": "string",
+            "examples": ["GB/s", "ms", "TFLOPS", "°C", "%", "count"]
+        },
+        "pass_criteria": {
+            "description": "Runtime-configured pass/fail criteria",
+            "type": "object",
+            "properties": {
+                "expected": { "type": "number" },
+                "tolerance": { "type": "number", "minimum": 0 },
+                "tolerance_type": {
+                    "type": "string",
+                    "examples": ["percentage", "absolute"]
+                },
+                "min": { "type": "number" },
+                "max": { "type": "number" }
+            }
+        },
+        "actual_vs_expected": {
+            "description": "Comparison result if criteria provided",
+            "type": "number",
+            "examples": [1.5, -3.2, 0.0]
+        },
+        "extensions": {
+            "description": "Extension point for additional metric context",
+            "type": "object"
+        }
+    }
+}

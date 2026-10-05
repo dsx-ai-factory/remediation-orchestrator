@@ -1,0 +1,59 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<nve-badge color="blue-cobalt">{{.TotalSignals}} Signals</nve-badge>
+<span
+    style="margin-left: auto"
+    nve-text="body sm muted"
+    >Last updated: {{renderTime .LastUpdated}}</span
+>
+{{end}} {{define "content"}}
+
+<div id="entrypoints-container"> {{.Table}} </div>
+
+{{if hasPermission "signals:write"}}
+<script>
+    async function handleDeleteSignal(button) {
+        const endpoint = button.dataset.endpoint
+        if (!endpoint) return
+
+        const result = await maestro.displayModal({
+            title: 'Delete Signal',
+            content: '<p nve-text="body">Are you sure you want to delete this signal? If the workflow is still running it will become stuck.</p>',
+            buttons: [{ label: 'Delete', value: 'delete', color: 'danger' }],
+            cancelLabel: 'Cancel',
+        })
+        if (!result.confirmed) return
+
+        try {
+            const response = await window.maestro.fetch(endpoint, { method: 'POST' })
+            if (!response.ok) {
+                const errorText = await response.text()
+                throw new Error(errorText || 'Failed to delete signal')
+            }
+            location.reload()
+        } catch (error) {
+            maestro.displayNotification({
+                title: 'Error deleting signal',
+                description: error.message,
+                type: 'error',
+            })
+        }
+    }
+
+    document.addEventListener('click', function (event) {
+        const button = event.target.closest('[data-delete-signal]')
+        if (button) {
+            handleDeleteSignal(button)
+        }
+    })
+</script>
+{{end}}{{end}}

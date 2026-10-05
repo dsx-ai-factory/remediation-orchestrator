@@ -1,0 +1,33 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<div
+    id="workflow-debug-root"
+    class="h-full"
+    {{if
+    hasPermission
+    `site:admin`}}data-temporal-ui-base-url="{{temporalUIBaseURL}}"
+    {{end}}
+    data-grafana-base-path="{{.GrafanaBasePath}}"
+>
+    <!-- React app will render here -->
+    <div class="flex items-center justify-center h-full">
+        <div class="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-blue-500"></div>
+        <span class="ml-density-md text-gray-600 dark:text-gray-300">Loading Workflow Debug...</span>
+    </div>
+</div>
+
+<script
+    type="module"
+    src="{{staticBundle `script_workflow_debug.jsx`}}"
+></script>
+
+{{end}}

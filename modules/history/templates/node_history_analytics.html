@@ -1,0 +1,322 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<nve-badge id="current-count"><span nve-text="body sm medium">--</span> Nodes in Break/Fix</nve-badge>
+<nve-select
+    container="flat"
+    fit-content
+    style="margin-left: auto"
+>
+    <select
+        id="time-range"
+        aria-label="Time range"
+    >
+        <option
+            value="24h"
+            selected
+            >Last 24 Hours</option
+        >
+        <option value="7d">Last 7 Days</option>
+        <option value="30d">Last 30 Days</option>
+    </select>
+</nve-select>
+<span
+    id="last-update"
+    nve-text="body sm muted"
+    >Last updated: <span id="update-time">--</span></span
+>
+{{end}} {{define "content"}}
+<div nve-layout="column gap:lg pad-bottom:xl">
+    <!-- Main Chart -->
+    <div
+        id="main-chart"
+        style="width: 100%"
+    ></div>
+
+    <!-- Event Type Chart -->
+    <div
+        id="event-type-chart"
+        style="width: 100%"
+    ></div>
+</div>
+
+<script type="module">
+    import { LineChart } from '{{staticBundle `charts/index.ts`}}'
+
+    // Analytics Dashboard Script
+    ;(function () {
+        let mainChart = null
+        let eventTypeChart = null
+
+        // Get timezone from localStorage (set by timezone-selector) or use browser default
+        let userTimezone = localStorage.getItem('user-timezone') || Intl.DateTimeFormat().resolvedOptions().timeZone
+
+        // All event types for the second chart (in display order)
+        const allEventTypes = [
+            'ENTERED_BREAKFIX',
+            'EXITED_BREAKFIX',
+            'DIAGNOSED',
+            'ASSIGNED_TO_ENGINEER',
+            'ASSIGNED_TO_PROVIDER',
+            'ASSIGNED_TO_OPERATOR',
+            'AUTOMATED_REMEDIATION',
+            'VALIDATION',
+            'REPAIR',
+            'QUARANTINE',
+            'SCREENTEST',
+            'ROUTED_TO_POOR_PERFORMERS',
+            'SLOW_NODES_TESTING',
+            'SLOW_NODES_RELEASED',
+            'SLOW_NODES_TEST_FAILED',
+            'SLOW_NODES_TEST_DISCARDED',
+            'SLOW_NODES_REVIEW_PENDING',
+            'SEEN',
+            'UNSEEN',
+            'GPURTM_FAILURE_PREDICTED',
+        ]
+
+        // Default visible event types
+        const defaultVisibleEventTypes = ['ENTERED_BREAKFIX', 'EXITED_BREAKFIX']
+
+        // Configuration
+        const TIME_RANGES = {
+            '24h': { hours: 24, bucketSize: '30m', timeUnit: 'hour' },
+            '7d': { hours: 168, bucketSize: '2h', timeUnit: 'day' },
+            '30d': { hours: 720, bucketSize: '6h', timeUnit: 'day' },
+        }
+
+        // Get NVE colors from CSS custom properties
+        // These colors align with GetEventTypeBadgeColor in ui.go
+        function getNveColors() {
+            const style = getComputedStyle(document.documentElement)
+            return {
+                // Event type colors matching nve-badge colors from ui.go
+                ENTERED_BREAKFIX: style.getPropertyValue('--nve-sys-visualization-categorical-amber').trim() || '#F59E0B', // yellow-amber
+                DIAGNOSED: style.getPropertyValue('--nve-sys-visualization-categorical-violet').trim() || '#8B5CF6', // purple-violet
+                ASSIGNED_TO_ENGINEER: style.getPropertyValue('--nve-sys-visualization-categorical-rose').trim() || '#EC4899', // pink-rose
+                ASSIGNED_TO_PROVIDER: style.getPropertyValue('--nve-sys-visualization-categorical-cyan').trim() || '#14B8A6', // teal-cyan
+                ASSIGNED_TO_OPERATOR: style.getPropertyValue('--nve-sys-status-running-color').trim() || '#3B82F6', // blue-cobalt
+                AUTOMATED_REMEDIATION: style.getPropertyValue('--nve-sys-visualization-categorical-lavender').trim() || '#A78BFA', // purple-lavender
+                VALIDATION: style.getPropertyValue('--nve-sys-visualization-categorical-pear').trim() || '#84CC16', // lime-pear
+                REPAIR: style.getPropertyValue('--nve-ref-color-yellow-nova-1000').trim() || '#FFD43B', // yellow-nova
+                QUARANTINE: style.getPropertyValue('--nve-ref-color-pink-magenta-1000').trim() || '#FF428E', // pink-magenta
+                EXITED_BREAKFIX: style.getPropertyValue('--nve-sys-visualization-categorical-grass').trim() || '#22C55E', // green-grass
+                SCREENTEST: style.getPropertyValue('--nve-sys-visualization-categorical-slate').trim() || '#6B7280', // gray-slate
+                SEEN: style.getPropertyValue('--nve-sys-visualization-categorical-seafoam').trim() || '#2DD4BF', // teal-seafoam
+                UNSEEN: style.getPropertyValue('--nve-sys-visualization-categorical-pumpkin').trim() || '#F97316', // orange-pumpkin
+                GPURTM_FAILURE_PREDICTED: style.getPropertyValue('--nve-sys-visualization-categorical-red').trim() || '#EF4444', // red
+                ROUTED_TO_POOR_PERFORMERS: style.getPropertyValue('--nve-ref-color-purple-plum-1000').trim() || '#9333EA', // purple-plum
+                SLOW_NODES_TESTING: style.getPropertyValue('--nve-ref-color-blue-indigo-1100').trim() || '#6366F1', // blue-indigo
+                SLOW_NODES_RELEASED: style.getPropertyValue('--nve-ref-color-green-jade-1000').trim() || '#10B981', // green-jade
+                SLOW_NODES_TEST_FAILED: style.getPropertyValue('--nve-ref-color-red-tomato-1000').trim() || '#F1543F', // red-tomato
+                SLOW_NODES_TEST_DISCARDED: style.getPropertyValue('--nve-ref-color-gray-denim-1000').trim() || '#64748B', // gray-denim
+                SLOW_NODES_REVIEW_PENDING: style.getPropertyValue('--nve-ref-color-blue-sky-1000').trim() || '#0EA5E9', // blue-sky
+                // Severity colors for main chart
+                positive: style.getPropertyValue('--nve-sys-visualization-trend-positive-color').trim() || '#22C55E',
+                negative: style.getPropertyValue('--nve-sys-visualization-trend-negative-color').trim() || '#EF4444',
+                warning: style.getPropertyValue('--nve-sys-visualization-categorical-amber').trim() || '#F59E0B',
+            }
+        }
+
+        // Initialize dashboard
+        async function init() {
+            initMainChart()
+            initEventTypeChart()
+            await updateAllData()
+
+            // Set up time range selector
+            document.getElementById('time-range').addEventListener('change', async () => {
+                await updateAllData()
+            })
+
+            // Listen for timezone changes from global timezone-selector
+            window.addEventListener('timezone-changed', (event) => {
+                userTimezone = event.detail.timezone
+                updateAllData()
+            })
+        }
+
+        // Initialize the main chart
+        function initMainChart() {
+            mainChart = new LineChart({
+                container: document.getElementById('main-chart'),
+                title: 'Nodes in Break/Fix Over Time',
+                datasets: null,
+                xAxisType: 'time',
+                yAxisLabel: 'Node Count',
+                showLegend: false,
+                height: 350,
+            })
+        }
+
+        // Initialize the event type chart
+        function initEventTypeChart() {
+            eventTypeChart = new LineChart({
+                container: document.getElementById('event-type-chart'),
+                title: 'Events by Type Over Time',
+                datasets: null,
+                xAxisType: 'time',
+                yAxisLabel: 'Event Count',
+                showLegend: true,
+                height: 350,
+                onVisibleDatasetsChange: (visibleLabels) => {
+                    updateEventTypeData(visibleLabels)
+                },
+            })
+        }
+
+        // Update all data
+        async function updateAllData() {
+            await Promise.all([updateMainChartData(), updateEventTypeData()])
+            updateLastUpdateTime()
+        }
+
+        // Update main chart data from API
+        async function updateMainChartData() {
+            const timeRange = document.getElementById('time-range').value
+            const config = TIME_RANGES[timeRange]
+            const now = new Date()
+            const from = new Date(now.getTime() - config.hours * 60 * 60 * 1000)
+
+            try {
+                await mainChart.update(
+                    async () => {
+                        const response = await maestro.fetch(
+                            `{{.APIBasePath}}/api/v1/history/broken_over_time?from=${from.toISOString()}&to=${now.toISOString()}&bucket_size=${config.bucketSize}`
+                        )
+                        if (!response.ok) {
+                            throw new Error(`HTTP error! status: ${response.status}`)
+                        }
+                        const data = await response.json()
+                        updateCurrentCount(data)
+
+                        const series = data.timestamps.map((timestamp, i) => ({
+                            x: new Date(timestamp),
+                            y: data.counts[i],
+                        }))
+                        const colors = getNveColors()
+                        const maxCount = Math.max(...data.counts)
+                        let color = colors.positive
+                        if (maxCount > 50) {
+                            color = colors.negative
+                        } else if (maxCount > 20) {
+                            color = colors.warning
+                        }
+
+                        return [{ label: 'Nodes in Break/Fix', data: series, color }]
+                    },
+                    { timeUnit: config.timeUnit }
+                )
+            } catch (error) {
+                console.error('Failed to fetch main chart data:', error)
+                showError()
+            }
+        }
+
+        // Update event type chart data from API
+        async function updateEventTypeData(visibleEventTypes = defaultVisibleEventTypes) {
+            const timeRange = document.getElementById('time-range').value
+            const config = TIME_RANGES[timeRange]
+            const now = new Date()
+            const from = new Date(now.getTime() - config.hours * 60 * 60 * 1000)
+
+            // Only fetch data for visible event types
+            if (visibleEventTypes.length === 0) {
+                eventTypeChart.updateData(
+                    allEventTypes.map((eventType) => ({
+                        label: eventType,
+                        data: [],
+                        color: getNveColors()[eventType] || '#6B7280',
+                        hidden: true,
+                    }))
+                )
+                return
+            }
+
+            try {
+                await eventTypeChart.update(
+                    async () => {
+                        const response = await maestro.fetch(
+                            `{{.APIBasePath}}/api/v1/history/events_by_type_over_time?from=${from.toISOString()}&to=${now.toISOString()}&bucket_size=${config.bucketSize}&event_types=${visibleEventTypes.join(',')}`
+                        )
+                        if (!response.ok) {
+                            throw new Error(`HTTP error! status: ${response.status}`)
+                        }
+                        const data = await response.json()
+
+                        const colors = getNveColors()
+                        const datasets = []
+                        // Always include all event types in the legend, but only with data for visible ones
+                        for (const eventType of allEventTypes) {
+                            const isVisible = visibleEventTypes.includes(eventType)
+                            const seriesData = data.series && data.series[eventType]
+                            const seriesPoints = seriesData
+                                ? data.timestamps.map((timestamp, i) => ({
+                                      x: new Date(timestamp),
+                                      y: data.series[eventType][i] || 0,
+                                  }))
+                                : []
+                            datasets.push({
+                                label: eventType,
+                                data: seriesPoints,
+                                color: colors[eventType] || '#6B7280',
+                                hidden: !isVisible,
+                            })
+                        }
+                        return datasets
+                    },
+                    { timeUnit: config.timeUnit }
+                )
+            } catch (error) {
+                console.error('Failed to fetch event type data:', error)
+            }
+        }
+
+        // Update current count badge
+        function updateCurrentCount(data) {
+            if (data.counts.length === 0) return
+            const currentCount = data.counts[data.counts.length - 1]
+            document.getElementById('current-count').innerHTML = `<span nve-text="body sm medium">${currentCount}</span> Nodes in Break/Fix`
+        }
+
+        // Update last update time
+        function updateLastUpdateTime() {
+            const now = new Date()
+            const options = {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                timeZone: userTimezone,
+                timeZoneName: 'short',
+            }
+            try {
+                const timeStr = now.toLocaleTimeString('en-US', options)
+                document.getElementById('update-time').textContent = timeStr
+            } catch (e) {
+                document.getElementById('update-time').textContent = now.toLocaleTimeString()
+            }
+        }
+
+        // Show error state
+        function showError() {
+            document.getElementById('current-count').innerHTML =
+                '<span nve-text="body sm medium" style="color: var(--nve-sys-visualization-trend-negative-color)">Error loading data</span>'
+        }
+
+        // Initialize when DOM is ready
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init)
+        } else {
+            init()
+        }
+    })()
+</script>
+{{end}}

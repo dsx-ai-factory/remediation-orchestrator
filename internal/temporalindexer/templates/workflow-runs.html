@@ -1,0 +1,54 @@
+{{ define "content" }}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<script type="module">
+    window.maestro.useSharedTooltip({ id: 'workflow-error-tooltip', style: '--width: 300px;' })
+    window.maestro.useSharedTooltip({ id: 'indexing-error-tooltip' })
+</script>
+
+<script>
+    window.showBulkOperationModal = async function (operation, selectedRows, title, description) {
+        const modalOptions = {
+            title: title,
+            content: `
+                <p nve-text="body">${description}</p>
+                <p nve-text="body"><strong>${selectedRows.length}</strong> ${maestro.pluralize('workflow', selectedRows.length)} will be affected.</p>
+            `,
+            buttons: [{ label: 'Reindex', color: 'neutral', value: operation }],
+        }
+
+        const result = await maestro.displayModal(modalOptions)
+
+        if (!result.confirmed) return
+
+        handleBulkOperation(operation, selectedRows)
+    }
+
+    window.handleBulkOperation = async function (operation, selectedRows) {
+        const apiPath = '/api/v1/temporal-indexer/bulk_reindex'
+        const workflows = selectedRows.map((row) => ({
+            workflow_id: row.id,
+            run_id: row.secondary,
+        }))
+
+        await maestro.startBulkOperation({
+            apiPath: apiPath,
+            operation: operation,
+            workflows: workflows,
+            progressTitle: 'Bulk Reindex',
+            failureTitle: 'Failed to start bulk reindex',
+            temporalUIBasePath: '{{if hasPermission `site:admin`}}{{temporalUIBaseURL}}{{end}}',
+            clearSelectionTableId: 'temporal-workflow-runs-table',
+        })
+    }
+</script>
+
+{{.TableHTML}} {{ end }}

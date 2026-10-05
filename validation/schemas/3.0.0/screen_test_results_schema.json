@@ -1,0 +1,147 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0",
+    "title": "Screen Test Results Schema",
+    "description": "The test decision record: what a test framework measured, and what it concluded against the criteria it was judged by. An envelope of identity and execution context carrying one or more results, each with metrics, the checks applied to them, and a verdict. Each check is stated in full where it was applied, so a result can be read on its own. Evidence is declared once at the top level and referenced by artifact id. The record reports what was measured, over which units. Whether a unit is fit to return to service is composed by the orchestration layer from this record and everything else it knows; where a test framework has a view of its own about one unit, it reports it as a result over that unit, which is one more input to that judgment rather than a substitute for it.",
+    "type": "object",
+    "required": [
+        "schema_version",
+        "record_id",
+        "correlation_id",
+        "framework",
+        "started_at",
+        "results"
+    ],
+    "properties": {
+        "schema_version": {
+            "description": "Version of this schema. Read first by consumers to pick a parser, so it has to be present and has to be a plain semantic version.",
+            "type": "string",
+            "const": "3.0.0"
+        },
+        "record_id": {
+            "description": "Unique id for this record. Distinct from run_id because one execution can produce several records, and because a retry or a correction needs to be addressable as its own document.",
+            "type": "string"
+        },
+        "correlation_id": {
+            "description": "The thread that ties one commissioned run together across layers. Minted by the orchestration layer when it asks for work, echoed here unchanged, and carried by every later message about the same run. It is also how a cancellation or a status query finds its run, which is why it is required even on a record nobody explicitly asked for.",
+            "type": "string"
+        },
+        "run_id": {
+            "description": "Minted by the test framework per run. Lets several records from one execution be grouped without depending on the orchestration layer's correlation_id.",
+            "type": "string"
+        },
+        "parent_run_id": {
+            "description": "The enclosing run, when this one was spawned by a larger execution. Present so a run launched from a failing run can be traced back to what triggered it.",
+            "type": "string"
+        },
+        "retry_record_ids": {
+            "description": "record_ids of the records this one is a retry of. Kept so a consumer can tell a genuine second failure from the same failure seen twice.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+                "type": "string"
+            }
+        },
+        "supersession_record_ids": {
+            "description": "record_ids of the records this one replaces, for corrections and re-scored results. The superseded records stay retrievable so the history of what was believed when is not destroyed; reads default to the current record.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+                "type": "string"
+            }
+        },
+        "content_hash": {
+            "description": "Integrity and idempotency marker, so a record delivered twice is recognized and skipped rather than reprocessed. Producers do not set it. Compute it from the parsed document rather than the raw bytes, so that whitespace and key ordering, which carry no meaning in JSON, cannot change it.",
+            "type": "string"
+        },
+        "framework": {
+            "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/framework.json"
+        },
+        "environment": {
+            "description": "The environment these tests ran in. Declared once for the whole record: a single record covering more than one environment is not a case that arises, and allowing per-result overrides would invite records nobody can reason about.",
+            "type": "string",
+            "enum": ["PRODUCTION", "STAGING", "QUALIFICATION", "DEVELOPMENT"]
+        },
+        "hardware": {
+            "description": "The hardware platform under validation. Declared once for the whole record, for the same reason as environment. Open vocabulary, because the set of platforms changes faster than this schema does.",
+            "type": "string",
+            "examples": ["GB200", "GB300", "H100"]
+        },
+        "topology": {
+            "description": "How the tested units were arranged. Recorded so results can be grouped and compared by arrangement after the fact; the test framework is not expected to act on it.",
+            "type": "string",
+            "enum": ["ALL_TO_ALL", "RING", "TREE", "POINT_TO_POINT"]
+        },
+        "location": {
+            "description": "Where the tested hardware physically sits. Recorded because a failure pattern that clusters by site or datacenter usually means something different from one that clusters by hardware model.",
+            "type": "object",
+            "properties": {
+                "site": {
+                    "type": "string"
+                },
+                "region": {
+                    "type": "string"
+                },
+                "datacenter": {
+                    "type": "string"
+                },
+                "availability_zone": {
+                    "type": "string"
+                }
+            }
+        },
+        "execution": {
+            "description": "Where the test framework itself ran, and how it connected to the targets it executed against. Deliberately separate from a result's targets: the machine driving the test is usually not one of the machines under test, and conflating the two makes a harness problem look like a hardware problem.",
+            "type": "object",
+            "properties": {
+                "host": {
+                    "description": "The machine the harness ran on.",
+                    "type": "string"
+                },
+                "method": {
+                    "description": "How the harness reached the targets. Useful when triaging failures that turn out to be scheduler or access problems rather than hardware.",
+                    "type": "string",
+                    "enum": ["SLURM", "SSH", "K8S", "LOCAL", "OTHER"]
+                }
+            }
+        },
+        "framework_config": {
+            "description": "Test framework parameters as they were actually applied, globally. This contract carries the object and never inspects it, so a test framework can add or change its own settings without a schema change here. It validates against the test framework's own published capability schema, not this one.",
+            "type": "object"
+        },
+        "test_definition": {
+            "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/test_definition.json"
+        },
+        "started_at": {
+            "description": "When execution began.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "ended_at": {
+            "description": "When execution finished. Absent while a run is still in flight.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "results": {
+            "description": "The test results this record carries.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/result.json"
+            }
+        },
+        "artifacts": {
+            "description": "Logs, traces and dumps this run produced, described once and referenced by id from the results and metrics that rely on them. Declared centrally so that an artifact cited by many results is described once, and so a consumer can see everything the run produced without walking every result.",
+            "type": "array",
+            "items": {
+                "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/artifact.json"
+            }
+        },
+        "extension": {
+            "description": "Producer-specific payload this contract carries so a test framework with something to say that the contract has no field for is not forced to either drop it or wait for a schema change. Anything here that turns out to matter to consumers should eventually be promoted into a first class field.",
+            "type": "object"
+        }
+    }
+}

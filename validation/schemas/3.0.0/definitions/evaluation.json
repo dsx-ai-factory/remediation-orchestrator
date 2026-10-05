@@ -1,0 +1,30 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/evaluation.json",
+    "title": "Evaluation",
+    "description": "One criterion applied to one result, and what it concluded. Everything needed to say why a test passed or failed is here, with nothing to resolve elsewhere in the document.",
+    "type": "object",
+    "required": ["criterion", "outcome"],
+    "properties": {
+        "criterion": {
+            "allOf": [
+                {
+                    "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/criterion.json"
+                },
+                {
+                    "description": "A criterion recorded here has already been applied, so it carries the metric it read rather than the name of one. That is what lets an evaluation be read on its own: the rule, the number, and what came of comparing them, with nothing to resolve elsewhere in the document.",
+                    "required": ["metric"]
+                }
+            ]
+        },
+        "outcome": {
+            "description": "What the check concluded. Recorded per criterion rather than only in aggregate so that a result failing three of five checks is distinguishable from one failing all five.",
+            "type": "string",
+            "enum": ["PASS", "FAIL"]
+        },
+        "note": {
+            "description": "Free text about this one evaluation, for when the outcome alone does not explain it.",
+            "type": "string"
+        }
+    }
+}

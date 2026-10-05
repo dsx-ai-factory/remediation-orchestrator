@@ -1,0 +1,91 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+{{if hasPermission "repl:write"}}
+<nve-button popovertarget="new-session-dialog"><nve-icon name="add"></nve-icon> Create REPL Session</nve-button>
+{{end}} {{end}} {{define "content"}}
+
+<!-- Sessions Table -->
+{{.Table}} {{if hasPermission "repl:write"}}
+<!-- New Session Dialog -->
+<nve-dialog
+    id="new-session-dialog"
+    modal
+    closable
+    size="sm"
+>
+    <nve-dialog-header>
+        <h3 nve-text="heading semibold">Create REPL Session</h3>
+    </nve-dialog-header>
+    <form
+        id="new-session-form"
+        hx-post="/debug/repl"
+        nve-layout="column gap:md"
+        style="width: 100%"
+    >
+        <nve-input style="--control-width: 100%">
+            <label>Session Name (optional)</label>
+            <input
+                type="text"
+                id="session_name"
+                name="session_name"
+                placeholder="Enter session name"
+                maxlength="32"
+            />
+        </nve-input>
+        <nve-input style="--control-width: 100%">
+            <label>Datacenter ID (optional)</label>
+            <input
+                type="text"
+                id="datacenter_id"
+                name="datacenter_id"
+                placeholder="Enter datacenter ID"
+            />
+        </nve-input>
+    </form>
+    <nve-dialog-footer>
+        <nve-button
+            container="flat"
+            popovertarget="new-session-dialog"
+            popovertargetaction="hide"
+        >
+            Cancel
+        </nve-button>
+        <nve-button
+            type="submit"
+            form="new-session-form"
+            interaction="emphasis"
+        >
+            Create REPL Session
+        </nve-button>
+    </nve-dialog-footer>
+</nve-dialog>
+
+<script type="module">
+    const dialog = document.getElementById('new-session-dialog')
+    const form = document.getElementById('new-session-form')
+
+    // Reset form after dialog fade animation completes.
+    // Check e.target to ignore close events bubbling from child
+    // components (e.g. nve-select closing its dropdown).
+    dialog.addEventListener('close', function (e) {
+        if (e.target !== dialog) return
+        setTimeout(function () {
+            form.reset()
+        }, window.maestro.DIALOG_FADE_OUT_DURATION_MS)
+    })
+
+    // Close dialog after successful form submission
+    form.addEventListener('htmx:beforeRequest', function () {
+        dialog.hidePopover()
+    })
+</script>
+{{end}} {{end}}

@@ -1,0 +1,303 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+syntax = "proto3"; // oss-allow: codegen public call-home protocol
+
+package maestro.agentrelay.callhome.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// AgentCallHome carries Maestro relay operations over one Agent-initiated
+// connection.
+//
+// The Agent must send RegisterAgent as the first message on a new stream.
+// Maestro must answer with RegistrationResult before sending relay requests.
+// A request_id must be unique among requests in flight on the stream, and the
+// Agent must send exactly one terminal RelayResponse for every accepted
+// request. Cancellation is best-effort: a terminal response can race with a
+// CancelRelayRequest and remains authoritative.
+service AgentCallHome {
+    rpc Connect(stream AgentMessage) returns (stream MaestroMessage);
+
+    // Tunnel is a dedicated Agent-initiated stream for one TCP tunnel. The
+    // Agent opens it after receiving OpenTunnelRequest on Connect.
+    rpc Tunnel(stream TunnelMessage) returns (stream TunnelMessage);
+}
+
+// MaestroReplicaRelay forwards operations to the Maestro replica that owns an
+// Agent connection. Authentication and authorization are enforced by the
+// internal gRPC listener rather than by fields supplied in these messages.
+service MaestroReplicaRelay {
+    rpc Relay(ReplicaRelayRequest) returns (RelayResponse);
+    rpc Tunnel(stream TunnelMessage) returns (stream TunnelMessage);
+}
+
+// ReplicaRelayRequest preserves the Agent session selected by the originating
+// replica so the owner can reject stale routing decisions before dispatch.
+message ReplicaRelayRequest {
+    string tenant_uuid = 1;
+    string site_id = 2;
+    string expected_session_id = 3;
+    RelayRequest request = 4;
+}
+
+// AgentMessage contains one message sent from an Agent to Maestro.
+message AgentMessage {
+    oneof payload {
+        RegisterAgent register = 1;
+        AgentHeartbeat heartbeat = 2;
+        RelayResponse response = 3;
+    }
+}
+
+// MaestroMessage contains one message sent from Maestro to an Agent.
+message MaestroMessage {
+    oneof payload {
+        RegistrationResult registration = 1;
+        HeartbeatAck heartbeat_ack = 2;
+        RelayRequest request = 3;
+        CancelRelayRequest cancel = 4;
+        OpenTunnelRequest open_tunnel = 5;
+        CancelTunnelRequest cancel_tunnel = 6;
+    }
+}
+
+// RegisterAgent identifies an Agent connection and its supported operations.
+message RegisterAgent {
+    // site_id is the stable identity of the data hall served by the Agent.
+    string site_id = 1;
+
+    // agent_instance_id distinguishes concurrent or replacement Agent pods.
+    string agent_instance_id = 2;
+
+    // protocol_version is the highest call-home protocol version supported by
+    // the Agent. Version 1 is represented by the value 1.
+    uint32 protocol_version = 3;
+
+    repeated Capability capabilities = 4;
+}
+
+// Capability identifies an operation an Agent can execute.
+enum Capability {
+    CAPABILITY_UNSPECIFIED = 0;
+    CAPABILITY_REST = 1;
+    CAPABILITY_GRPC_UNARY = 2;
+    CAPABILITY_SSH_TUNNEL = 3;
+}
+
+// RegistrationResult is Maestro's single response to RegisterAgent.
+message RegistrationResult {
+    oneof result {
+        RegistrationAccepted accepted = 1;
+        RelayError error = 2;
+    }
+}
+
+// RegistrationAccepted establishes the connection as an active Agent session.
+message RegistrationAccepted {
+    // session_id identifies this particular accepted stream. It changes after
+    // every successful reconnect.
+    string session_id = 1;
+
+    // heartbeat_interval is the maximum interval between Agent heartbeats.
+    google.protobuf.Duration heartbeat_interval = 2;
+
+    // protocol_version is the version selected by Maestro for this stream.
+    uint32 protocol_version = 3;
+}
+
+// AgentHeartbeat renews liveness for an accepted Agent session.
+message AgentHeartbeat {
+    // sequence increases for each heartbeat on a stream and is echoed by
+    // HeartbeatAck.
+    uint64 sequence = 1;
+    google.protobuf.Timestamp sent_at = 2;
+}
+
+// HeartbeatAck confirms receipt of an Agent heartbeat.
+message HeartbeatAck {
+    uint64 sequence = 1;
+    google.protobuf.Timestamp received_at = 2;
+}
+
+// RelayRequest asks the Agent to perform one operation against its local NICo
+// service.
+message RelayRequest {
+    // request_id correlates this request with its response and cancellation.
+    string request_id = 1;
+
+    // deadline is the absolute time after which the Agent must not start the
+    // operation and should cancel it if it is already running.
+    google.protobuf.Timestamp deadline = 2;
+
+    oneof operation {
+        RestRequest rest = 3;
+        GrpcRequest grpc = 4;
+    }
+}
+
+// RestRequest contains one HTTP request for the Agent's fixed NICo endpoint.
+// Credentials and the destination host are deliberately not caller supplied.
+message RestRequest {
+    string method = 1;
+    string path = 2;
+    map<string, StringValues> query = 3;
+    bytes body_json = 4;
+}
+
+// StringValues preserves repeated values for one REST query parameter.
+message StringValues {
+    repeated string values = 1;
+}
+
+// GrpcRequest contains one unary gRPC request for the Agent's fixed NICo
+// connection. payload is the serialized protobuf request message.
+message GrpcRequest {
+    string method = 1;
+    bytes payload = 2;
+}
+
+// CancelRelayRequest asks the Agent to cancel an in-flight request.
+message CancelRelayRequest {
+    string request_id = 1;
+    string reason = 2;
+}
+
+// OpenTunnelRequest asks the Agent to establish a dedicated Tunnel stream and
+// connect it to target. Only Maestro supplies the target.
+message OpenTunnelRequest {
+    // tunnel_id is unique among tunnels in flight for the Agent session.
+    string tunnel_id = 1;
+
+    // target is the host:port that the Agent must validate against its local
+    // tunnel policy before dialing.
+    string target = 2;
+
+    // deadline covers attaching the Tunnel stream and connecting to target.
+    google.protobuf.Timestamp deadline = 3;
+}
+
+// CancelTunnelRequest asks the Agent to stop opening or close an existing
+// tunnel. Cancellation is best-effort and can race with stream termination.
+message CancelTunnelRequest {
+    string tunnel_id = 1;
+    string reason = 2;
+}
+
+// TunnelMessage frames one dedicated TCP tunnel over an Agent-initiated gRPC
+// stream.
+//
+// The Agent sends TunnelAttach first. Maestro validates the authenticated
+// Agent identity, active session_id, and pending tunnel_id, then replies with
+// TunnelAccepted. The Agent subsequently sends either TunnelConnected or a
+// RelayError. Data can flow in both directions only after TunnelConnected.
+// TunnelCloseWrite half-closes the sender's side while leaving the opposite
+// direction open. Ending the RPC closes the entire tunnel.
+message TunnelMessage {
+    oneof payload {
+        TunnelAttach attach = 1;
+        TunnelAccepted accepted = 2;
+        TunnelConnected connected = 3;
+        TunnelData data = 4;
+        TunnelCloseWrite close_write = 5;
+        RelayError error = 6;
+        ReplicaTunnelOpen replica_open = 7;
+    }
+}
+
+// ReplicaTunnelOpen is the first message on a replica-to-replica Tunnel RPC.
+message ReplicaTunnelOpen {
+    string tenant_uuid = 1;
+    string site_id = 2;
+    string expected_session_id = 3;
+    string target = 4;
+    google.protobuf.Timestamp deadline = 5;
+}
+
+// TunnelAttach correlates a new Agent stream with an accepted call-home
+// session and a pending request from Maestro.
+message TunnelAttach {
+    string session_id = 1;
+    string tunnel_id = 2;
+}
+
+// TunnelAccepted authorizes the Agent to validate and dial the requested
+// target. Echoing tunnel_id protects both sides from attachment mistakes.
+message TunnelAccepted {
+    string tunnel_id = 1;
+}
+
+// TunnelConnected confirms that the Agent connected to the target and the
+// stream can begin carrying data.
+message TunnelConnected {}
+
+// TunnelData carries opaque TCP bytes. SSH encryption remains end to end.
+message TunnelData {
+    bytes data = 1;
+}
+
+// TunnelCloseWrite represents a TCP half-close from the sender.
+message TunnelCloseWrite {}
+
+// RelayResponse is the single terminal result for a RelayRequest.
+message RelayResponse {
+    string request_id = 1;
+
+    oneof result {
+        RestResponse rest = 2;
+        GrpcResponse grpc = 3;
+        RelayError error = 4;
+    }
+}
+
+// RestResponse contains the status and JSON body returned by local NICo.
+message RestResponse {
+    int32 status_code = 1;
+    bytes body_json = 2;
+}
+
+// GrpcResponse contains the serialized unary response, returned metadata, and
+// upstream gRPC status. A zero status_code represents OK; all other values use
+// the numeric codes from google.golang.org/grpc/codes.
+message GrpcResponse {
+    bytes payload = 1;
+    repeated MetadataEntry headers = 2;
+    repeated MetadataEntry trailers = 3;
+    int32 status_code = 4;
+    string status_message = 5;
+}
+
+// MetadataEntry preserves repeated and binary gRPC metadata values.
+message MetadataEntry {
+    string name = 1;
+    repeated bytes values = 2;
+}
+
+// RelayError is a structured registration or request failure.
+message RelayError {
+    ErrorCode code = 1;
+    string message = 2;
+    bool retryable = 3;
+}
+
+// ErrorCode identifies failures without requiring callers to parse messages.
+enum ErrorCode {
+    ERROR_CODE_UNSPECIFIED = 0;
+    ERROR_CODE_INVALID_REQUEST = 1;
+    ERROR_CODE_UNSUPPORTED_OPERATION = 2;
+    ERROR_CODE_DEADLINE_EXCEEDED = 3;
+    ERROR_CODE_CANCELLED = 4;
+    ERROR_CODE_UPSTREAM_UNAVAILABLE = 5;
+    ERROR_CODE_UPSTREAM_ERROR = 6;
+    ERROR_CODE_INTERNAL = 7;
+    ERROR_CODE_PERMISSION_DENIED = 8;
+    ERROR_CODE_RESOURCE_EXHAUSTED = 9;
+}

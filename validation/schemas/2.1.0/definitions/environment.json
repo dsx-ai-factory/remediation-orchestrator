@@ -1,0 +1,120 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.1.0/definitions/environment.json",
+    "title": "Environment",
+    "description": "Basic environment information for test execution",
+    "type": "object",
+    "required": ["hosts"],
+    "additionalProperties": false,
+    "properties": {
+        "cluster": {
+            "description": "Cluster-level environment information",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "platform": {
+                    "description": "Platform where the cluster is deployed",
+                    "type": "string",
+                    "enum": [
+                        "BARE_METAL",
+                        "AWS",
+                        "GCP",
+                        "AZURE",
+                        "OCI",
+                        "OTHER"
+                    ]
+                },
+                "region": {
+                    "description": "Cloud region or datacenter location",
+                    "type": "string",
+                    "examples": [
+                        "us-west-2",
+                        "us-east-1",
+                        "europe-west1",
+                        "datacenter-01"
+                    ]
+                }
+            }
+        },
+        "hosts": {
+            "description": "Information about hosts involved in the test",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "required": ["hostname"],
+                "additionalProperties": false,
+                "properties": {
+                    "hostname": {
+                        "description": "Hostname or node identifier",
+                        "type": "string"
+                    },
+                    "resource_id": {
+                        "description": "Cloud or platform resource identifier if available",
+                        "type": "string",
+                        "examples": [
+                            "i-1234567890abcdef0",
+                            "ocid1.instance.oc1...",
+                            "vm-12345"
+                        ]
+                    },
+                    "hardware_identifiers": {
+                        "description": "Hardware serial numbers and identifiers for tracking",
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["type", "value"],
+                            "additionalProperties": false,
+                            "properties": {
+                                "type": {
+                                    "description": "Type of hardware identifier",
+                                    "type": "string",
+                                    "enum": [
+                                        "system_serial",
+                                        "baseboard_serial",
+                                        "gpu_serial",
+                                        "cpu_serial",
+                                        "network_interface_mac",
+                                        "other"
+                                    ]
+                                },
+                                "value": {
+                                    "description": "The identifier value",
+                                    "type": "string"
+                                },
+                                "description": {
+                                    "description": "Optional description or additional context",
+                                    "type": "string",
+                                    "examples": [
+                                        "GPU 0",
+                                        "Primary NIC",
+                                        "Boot drive"
+                                    ]
+                                }
+                            }
+                        },
+                        "examples": [
+                            {
+                                "type": "system_serial",
+                                "value": "SYS-12345678"
+                            },
+                            {
+                                "type": "gpu_serial",
+                                "value": "GPU-001-23456",
+                                "description": "GPU 0"
+                            },
+                            {
+                                "type": "baseboard_serial",
+                                "value": "MB-987654321"
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        "extensions": {
+            "description": "Extension point for additional environment data",
+            "type": "object"
+        }
+    }
+}

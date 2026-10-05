@@ -1,0 +1,156 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+.memberBlock {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    padding: 0.25rem 0 1.1rem;
+    border-top: 1px solid var(--ifm-color-emphasis-200);
+}
+
+.memberSignature {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: center;
+    color: var(--ifm-heading-color);
+    font-weight: 700;
+}
+
+.memberSignature code,
+.docRow code {
+    background: transparent;
+    border: none;
+    padding: 0;
+    white-space: normal;
+    word-break: break-word;
+}
+
+.copyButton {
+    flex: 0 0 auto;
+    opacity: 0.72;
+    transition: opacity 150ms ease;
+    --background: transparent;
+    --border: none;
+    --border-radius: 4px;
+    --color: var(--ifm-color-emphasis-700);
+    --height: 1.4rem;
+    --min-width: 0;
+    --padding: 0 0.15rem;
+    --font-size: 0.7rem;
+}
+
+.memberBlock:hover .copyButton,
+.memberBlock:focus-within .copyButton {
+    opacity: 1;
+}
+
+.memberDescription {
+    margin: 0;
+    color: var(--ifm-color-emphasis-700);
+    font-size: 0.95rem;
+    line-height: 1.55;
+}
+
+.docRows {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    gap: 0.75rem;
+}
+
+.docRowsLabel {
+    color: var(--ifm-color-emphasis-700);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+.docRowsBody {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.docRow {
+    display: grid;
+    grid-template-columns: minmax(6rem, 0.45fr) minmax(5rem, 0.35fr) minmax(
+            0,
+            1fr
+        );
+    gap: 0.5rem;
+    align-items: start;
+    color: var(--ifm-color-emphasis-700);
+    font-size: 0.86rem;
+    line-height: 1.45;
+}
+
+.docName {
+    display: flex;
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    align-items: center;
+}
+
+.typeBadge,
+.optionalBadge {
+    max-width: 100%;
+    color: var(--ifm-color-emphasis-700);
+    font-family: var(--ifm-font-family-monospace);
+    font-size: 0.78rem;
+    font-weight: 500;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    --background: var(--ifm-color-emphasis-100);
+    --border: none;
+    --border-radius: 4px;
+    --color: var(--ifm-color-emphasis-700);
+    --font-size: 0.68rem;
+    --font-weight: 500;
+    --height: auto;
+    --padding: 0.03rem 0.32rem;
+    --text-transform: none;
+}
+
+.optionalBadge {
+    font-family: var(--ifm-font-family-base);
+    --font-size: 0.68rem;
+}
+
+[data-theme='dark'] .memberBlock {
+    border-color: rgba(255, 255, 255, 0.14);
+}
+
+[data-theme='dark'] .memberDescription,
+[data-theme='dark'] .docRowsLabel,
+[data-theme='dark'] .docRow,
+[data-theme='dark'] .typeBadge,
+[data-theme='dark'] .optionalBadge {
+    color: #c9ced6;
+    --background: rgba(255, 255, 255, 0.08);
+    --border: none;
+    --color: #c9ced6;
+}
+
+@media (max-width: 768px) {
+    .docRows {
+        grid-template-columns: 1fr;
+        gap: 0.45rem;
+    }
+
+    .docRow {
+        grid-template-columns: 1fr;
+        gap: 0.35rem;
+    }
+}

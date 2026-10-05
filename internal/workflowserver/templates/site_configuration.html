@@ -1,0 +1,168 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+{{if hasPermission "workflow:admin"}}
+<nve-button
+    id="maintenance-toggle-btn"
+    style="--background: #76b900; --color: white"
+>
+    {{if .IsPaused}}Resume{{else}}Pause{{end}}
+</nve-button>
+{{end}} {{end}} {{define "content"}}
+<script type="module">
+    window.maestro.useSharedTooltip({ id: 'pause-on-maintenance-tooltip', contentMaxWidth: '260px' })
+    window.maestro.useSharedTooltip({ id: 'system-flag-tooltip' })
+    window.maestro.useSharedTooltip({ id: 'site-config-status-tip' })
+    window.maestro.useSharedTooltip({ id: 'site-config-flag-value-tip' })
+</script>
+
+<div
+    nve-layout="column gap:lg"
+    style="margin-top: var(--nve-ref-space-lg); width: 100%"
+>
+    <section
+        nve-layout="column gap:sm"
+        style="width: 100%"
+    >
+        <h2 nve-text="heading lg semibold">Workflows</h2>
+        <div
+            id="site-config-workflows-container"
+            style="width: 100%"
+            >{{.WorkflowsTable}}</div
+        >
+    </section>
+
+    <section
+        nve-layout="column gap:sm"
+        style="width: 100%"
+    >
+        <h2 nve-text="heading lg semibold">System</h2>
+        <div
+            id="site-config-system-flags-container"
+            style="width: 100%"
+            >{{.SystemFlagsTable}}</div
+        >
+    </section>
+</div>
+
+<script type="module">
+    document.addEventListener('change', function handlePauseOnMaintenanceChange(event) {
+        var toggle = event.target.closest('nve-switch[data-pause-on-maintenance]')
+        if (!toggle || toggle.hasAttribute('disabled')) return
+        var input = toggle.querySelector('input[type="checkbox"]')
+        var pause = input ? input.checked : false
+        var endpoint = toggle.dataset.endpoint
+        toggle.setAttribute('disabled', '')
+        maestro
+            .fetch(endpoint, { method: 'POST', body: new URLSearchParams({ pause: pause ? 'true' : 'false' }) })
+            .then(function(resp) {
+                if (!resp.ok) return resp.text().then(function(t) { throw new Error(t) })
+                return resp.text()
+            })
+            .then(function() { toggle.removeAttribute('disabled') })
+            .catch(function(err) {
+                if (input) input.checked = !pause
+                maestro.displayNotification({ title: 'Failed to update workflow', description: err.message, type: 'error' })
+                toggle.removeAttribute('disabled')
+            })
+    })
+
+    var toggleBtn = document.getElementById('maintenance-toggle-btn')
+    if (toggleBtn) {
+        toggleBtn.addEventListener('click', async function onToggleBtnClick() {
+            var isPaused = {{.IsPaused}}
+            if (isPaused) {
+                await openResumeModal()
+            } else {
+                await openPauseModal()
+            }
+        })
+    }
+
+    async function openPauseModal() {
+        var workflowList = [{{range .PauseOnMaintenanceWorkflows}}'<span nve-text="body sm"><code nve-text="code">{{.ScriptName}}/{{.WorkflowName}}</code></span>',{{end}}].join('')
+        var result = await maestro.displayModal({
+            title: 'Pause Workflows for Maintenance',
+            formContent:
+                '<div nve-layout="column gap:md">' +
+                '<p nve-text="body">The following workflows will stop launching new runs:</p>' +
+                '<div nve-layout="column gap:xs">' + workflowList + '</div>' +
+                '<div nve-layout="column gap:xs" style="margin-top: var(--nve-ref-space-sm)">' +
+                '<p nve-text="body">Blocks SSH commands on breakfix nodes for running workflows.</p>' +
+                '<nve-checkbox><input type="checkbox" name="enable_maintenance_mode"><label>Enable maintenance mode</label></nve-checkbox>' +
+                '</div>' +
+                '</div>',
+            buttons: [{ label: 'Pause', value: 'pause', color: 'brand' }],
+            cancelLabel: 'Cancel',
+        })
+        if (!result.confirmed) return
+        try {
+            var resp = await maestro.fetch('/api/v1/workflows/workflow_pause', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    pause_workflows: true,
+                    set_maintenance_mode: result.form['enable_maintenance_mode'] === 'on',
+                }),
+            })
+            if (!resp.ok) throw new Error(await resp.text())
+            window.location.reload()
+        } catch (err) {
+            maestro.displayNotification({ title: 'Failed to pause workflows', description: err.message, type: 'error' })
+        }
+    }
+
+    async function openResumeModal() {
+        try {
+            var resp = await maestro.fetch('/api/v1/workflows/maintenance_status')
+            if (!resp.ok) throw new Error(await resp.text())
+            var data = await resp.json()
+            var paused = (data.workflows || []).filter(function(wf) {
+                return wf.status === 'disabled' || wf.status === 'manually_disabled'
+            })
+            var workflowLines = paused.map(function(wf) {
+                return '<span nve-text="body sm"><code nve-text="code">' + escapeHtml(wf.script_name) + '/' + escapeHtml(wf.workflow_name) + '</code></span>'
+            }).join('')
+            var intro = paused.length > 0
+                ? '<p nve-text="body">The following workflows will be resumed:</p><div nve-layout="column gap:xs">' + workflowLines + '</div>'
+                : '<p nve-text="body muted">No workflows are currently paused for maintenance.</p>'
+            var maintenanceLine = data.maintenance_mode
+                ? '<p nve-text="body">Maintenance mode will be disabled.</p>'
+                : ''
+            var result = await maestro.displayModal({
+                title: 'Resume Workflows',
+                content: '<div nve-layout="column gap:md">' + intro + maintenanceLine + '</div>',
+                buttons: [{ label: 'Resume', value: 'resume', color: 'brand' }],
+                cancelLabel: 'Cancel',
+            })
+            if (!result.confirmed) return
+            var resumeResp = await maestro.fetch('/api/v1/workflows/workflow_pause', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    pause_workflows: false,
+                    set_maintenance_mode: data.maintenance_mode,
+                }),
+            })
+            if (!resumeResp.ok) throw new Error(await resumeResp.text())
+            window.location.reload()
+        } catch (err) {
+            maestro.displayNotification({ title: 'Failed to resume workflows', description: err.message, type: 'error' })
+        }
+    }
+
+    function escapeHtml(str) {
+        var div = document.createElement('div')
+        div.textContent = str
+        return div.innerHTML
+    }
+</script>
+{{end}}

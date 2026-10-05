@@ -1,0 +1,222 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package mcs
+
+import (
+	"maps"
+	"slices"
+	"strings"
+	"time"
+)
+
+type StateID string
+
+type SlurmState string
+
+const (
+	SlurmIdle    SlurmState = "idle"
+	SlurmAlloc   SlurmState = "alloc"
+	SlurmMixed   SlurmState = "mixed"
+	SlurmDrained SlurmState = "drained"
+	SlurmDown    SlurmState = "down"
+)
+
+type SlurmFlag string
+
+const (
+	SlurmFlagDrain      SlurmFlag = "DRAIN"
+	SlurmFlagReserved   SlurmFlag = "RESERVED"
+	SlurmFlagMaint      SlurmFlag = "MAINT"
+	SlurmFlagIgnoreJobs SlurmFlag = "IGNORE_JOBS"
+	SlurmFlagOverlap    SlurmFlag = "OVERLAP"
+	SlurmFlagDaily      SlurmFlag = "DAILY"
+	SlurmFlagWeekly     SlurmFlag = "WEEKLY"
+	SlurmFlagReboot     SlurmFlag = "REBOOT"
+)
+
+type ReservationState string
+
+const (
+	ReservationPending  ReservationState = "PENDING"
+	ReservationActive   ReservationState = "ACTIVE"
+	ReservationInactive ReservationState = "INACTIVE"
+)
+
+type ActionKind string
+
+const (
+	ActionSSHCommand        ActionKind = "ssh.command"
+	ActionObservation       ActionKind = "observation.command"
+	ActionNvidiaSMI         ActionKind = "observation.nvidia_smi"
+	ActionScontrolShow      ActionKind = "observation.scontrol_show"
+	ActionSinfo             ActionKind = "observation.sinfo"
+	ActionServiceStatus     ActionKind = "observation.service_status"
+	ActionSlurmReservation  ActionKind = "slurm.reservation_update"
+	ActionGPUReset          ActionKind = "repair.gpu_reset"
+	ActionServiceRestart    ActionKind = "repair.service_restart"
+	ActionHealthcheck       ActionKind = "validation.healthcheck"
+	ActionDCGMIDiag         ActionKind = "validation.dcgmi_diag"
+	ActionSlurmDrain        ActionKind = "slurm.drain"
+	ActionSlurmResume       ActionKind = "slurm.resume"
+	ActionSlurmReasonUpdate ActionKind = "slurm.reason_update"
+)
+
+type OutcomeMode string
+
+const (
+	OutcomeModeFixedSuccess  OutcomeMode = "fixed_success"
+	OutcomeModeFixedFailure  OutcomeMode = "fixed_failure"
+	OutcomeModeProbabilistic OutcomeMode = "probabilistic"
+)
+
+type ActionOutcome string
+
+const (
+	ActionOutcomeNone    ActionOutcome = ""
+	ActionOutcomeSuccess ActionOutcome = "success"
+	ActionOutcomeFailure ActionOutcome = "failure"
+)
+
+type UnmatchedCommandPolicy string
+
+const (
+	UnmatchedCommandSilentSuccess UnmatchedCommandPolicy = "silent_success"
+	UnmatchedCommandWarn          UnmatchedCommandPolicy = "warn"
+	UnmatchedCommandFail          UnmatchedCommandPolicy = "fail"
+)
+
+type Fault struct {
+	ID        string            `toml:"id"`
+	Kind      string            `toml:"kind"`
+	Component string            `toml:"component"`
+	Metadata  map[string]string `toml:"metadata"`
+}
+
+// IsGPUFault reports whether a fault affects the GPU surface. The GPU renderer
+// and the action effects that clear FaultedGPUs must agree on this
+// classification, so it lives here rather than in the render package.
+func IsGPUFault(fault Fault) bool {
+	return fault.Kind == "gpu" || containsGPUText(fault.ID) || containsGPUText(fault.Component)
+}
+
+func containsGPUText(value string) bool {
+	lower := strings.ToLower(value)
+	return strings.Contains(lower, "gpu") || strings.Contains(lower, "nvlink") || strings.Contains(lower, "xid")
+}
+
+type HealthcheckFailure struct {
+	Name   string   `toml:"name"`
+	Error  string   `toml:"error"`
+	Errors []string `toml:"errors"`
+	Action string   `toml:"action"`
+}
+
+type NodeState struct {
+	ID          string
+	Serial      string
+	ScenarioID  string
+	State       StateID
+	Domain      string
+	Rack        string
+	SlurmState  SlurmState
+	SlurmFlags  map[SlurmFlag]bool
+	DrainReason string
+	Partitions  []string
+	Stale       bool
+	// PoweredOff models out-of-band BCM power state, independent of SSH/health.
+	// A powered-off node reports DOWN to BCM and is brought back up by a
+	// bcm.reset_node power-cycle, not by an SSH-based repair.
+	PoweredOff      bool
+	UpdatedAt       time.Time
+	LastBusyAt      time.Time
+	ReasonChangedAt time.Time
+	GPUCount        int
+	GPUModel        string
+	FaultedGPUs     map[int]bool
+	Faults          map[string]Fault
+	FailingChecks   map[string]bool
+	FailedDetails   map[string]HealthcheckFailure
+	Reservations    map[string]bool
+	Attempts        map[string]int
+
+	actionProgress     map[string]int
+	actionProgressGaps map[string]int
+}
+
+func (n NodeState) Clone() NodeState {
+	n.Partitions = slices.Clone(n.Partitions)
+	n.SlurmFlags = maps.Clone(n.SlurmFlags)
+	n.Faults = maps.Clone(n.Faults)
+	n.FaultedGPUs = maps.Clone(n.FaultedGPUs)
+	n.FailingChecks = maps.Clone(n.FailingChecks)
+	n.FailedDetails = maps.Clone(n.FailedDetails)
+	n.Reservations = maps.Clone(n.Reservations)
+	n.Attempts = maps.Clone(n.Attempts)
+	n.actionProgress = maps.Clone(n.actionProgress)
+	n.actionProgressGaps = maps.Clone(n.actionProgressGaps)
+	return n
+}
+
+// DatacenterNodeID returns the node's ID in the node registry: its serial, or
+// its ID when it has none.
+func (n NodeState) DatacenterNodeID() string {
+	if n.Serial != "" {
+		return n.Serial
+	}
+	return n.ID
+}
+
+func (n NodeState) HasFault(id string) bool {
+	_, ok := n.Faults[id]
+	return ok
+}
+
+func (n NodeState) IsCheckFailing(check string) bool {
+	return n.FailingChecks[check]
+}
+
+type Reservation struct {
+	Name      string
+	Nodes     map[string]bool
+	Flags     map[SlurmFlag]bool
+	StartTime string
+	EndTime   string
+	Duration  string
+	State     ReservationState
+}
+
+func (r Reservation) Clone() Reservation {
+	r.Nodes = maps.Clone(r.Nodes)
+	r.Flags = maps.Clone(r.Flags)
+	return r
+}
+
+func (r Reservation) EffectiveState(now time.Time) ReservationState {
+	state := r.State
+	if state == "" {
+		state = ReservationActive
+	}
+	start, hasStart := parseSlurmTimeAt(r.StartTime, now)
+	end, hasEnd := parseSlurmTimeAt(r.EndTime, now)
+	if !hasEnd && hasStart && r.Duration != "" {
+		if duration, ok := parseSlurmDuration(r.Duration); ok {
+			end = start.Add(duration)
+			hasEnd = true
+		}
+	}
+	if hasStart && now.Before(start) {
+		return ReservationPending
+	}
+	if hasEnd && !now.Before(end) {
+		return ReservationInactive
+	}
+	return state
+}

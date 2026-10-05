@@ -1,0 +1,84 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<style>
+    #table-node-events nve-grid-cell[data-col-id='entered_breakfix_reason'] {
+        min-width: 0;
+        overflow: hidden;
+        contain: inline-size;
+    }
+
+    #table-node-events nve-grid-cell[data-col-id='entered_breakfix_reason'] > div {
+        min-width: 0;
+        width: 100%;
+        max-width: 100%;
+        overflow: hidden;
+    }
+
+    #table-node-events nve-grid-cell[data-col-id='entered_breakfix_reason'] > div > span {
+        min-width: 0;
+        max-width: 100%;
+        flex: 1 1 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+</style>
+<div class="">
+    <!-- On-Call Information -->
+    {{if or .Documentation .DashboardLinks}}
+    <section nve-layout="row gap:md align:wrap">
+        {{if .Documentation}}
+        <nve-card style="min-width: 400px; width: max-content">
+            <nve-card-header>
+                <h2 nve-text="heading sm medium">Documentation & Links</h2>
+            </nve-card-header>
+            <nve-card-content>
+                <ul nve-text="list">
+                    {{range .Documentation}}
+                    <li>
+                        <a
+                            href="{{.URL}}"
+                            nve-text="link"
+                            target="_blank"
+                            >{{.Title}}</a
+                        >
+                    </li>
+                    {{end}}
+                </ul>
+            </nve-card-content>
+        </nve-card>
+        {{end}} {{if .DashboardLinks}}
+        <nve-card style="min-width: 400px; width: max-content">
+            <nve-card-header>
+                <h2 nve-text="heading sm medium">Cluster Health</h2>
+            </nve-card-header>
+            <nve-card-content>
+                <ul nve-text="list">
+                    {{range .DashboardLinks}}
+                    <li>
+                        <a
+                            href="{{.URL}}"
+                            nve-text="link"
+                            target="_blank"
+                            >{{.Title}}</a
+                        >
+                    </li>
+                    {{end}}
+                </ul>
+            </nve-card-content>
+        </nve-card>
+        {{end}}
+    </section>
+    {{end}}
+</div>
+
+{{ .Table }} {{end}}

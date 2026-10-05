@@ -1,0 +1,262 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.0.0/definitions/execution_summary.json",
+    "title": "Execution Summary",
+    "description": "Summary of how the test actually executed",
+    "type": "object",
+    "required": ["hosts_targeted", "hosts_tested"],
+    "additionalProperties": false,
+    "properties": {
+        "hosts_targeted": {
+            "description": "Number of hosts originally targeted for testing",
+            "type": "integer",
+            "minimum": 1
+        },
+        "hosts_tested": {
+            "description": "Number of hosts that actually ran tests",
+            "type": "integer",
+            "minimum": 0
+        },
+        "iterations_completed": {
+            "description": "Number of workload iterations actually completed",
+            "type": "integer",
+            "minimum": 0,
+            "default": 1
+        },
+        "iterations_planned": {
+            "description": "Number of workload iterations originally planned",
+            "type": "integer",
+            "minimum": 1,
+            "default": 1
+        },
+        "iteration_summary": {
+            "description": "Statistical summary for iterative workloads (required for tests with >1 iteration)",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "passed_iterations": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "failed_iterations": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "hosts_excluded_by_iteration": {
+                    "description": "Map of workload iteration number to list of hostnames excluded at that iteration",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": { "type": "string" }
+                    },
+                    "examples": [
+                        {
+                            "5": ["node-003"],
+                            "243": ["node-007", "node-012"],
+                            "891": ["node-015"]
+                        }
+                    ]
+                }
+            },
+            "required": ["passed_iterations", "failed_iterations"]
+        },
+        "iteration_results": {
+            "description": "Optional per-iteration detailed workload results. Use when detailed iteration tracking is needed. Inline array for <100 iterations, artifact reference for >=100",
+            "oneOf": [
+                {
+                    "description": "Inline workload iteration results (for tests with <100 iterations)",
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                        "type": "object",
+                        "required": ["iteration", "status"],
+                        "additionalProperties": false,
+                        "properties": {
+                            "iteration": {
+                                "type": "integer",
+                                "minimum": 1
+                            },
+                            "status": {
+                                "type": "string",
+                                "enum": [
+                                    "PASS",
+                                    "FAIL",
+                                    "ERROR",
+                                    "TIMEOUT",
+                                    "SKIPPED",
+                                    "ABORTED"
+                                ]
+                            },
+                            "timestamp": {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            "duration_seconds": {
+                                "type": "number",
+                                "minimum": 0
+                            },
+                            "key_metrics": {
+                                "type": "array",
+                                "description": "Subset of critical metrics for this iteration",
+                                "items": { "$ref": "metric.json" }
+                            },
+                            "message": {
+                                "type": "string",
+                                "description": "Iteration-specific message or note"
+                            }
+                        }
+                    }
+                },
+                {
+                    "description": "Reference to external workload iteration results (for tests with >=100 iterations)",
+                    "type": "object",
+                    "required": ["artifact_location", "format"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "artifact_location": {
+                            "type": "string",
+                            "format": "uri-reference",
+                            "description": "URI to file containing full iteration results"
+                        },
+                        "format": {
+                            "type": "string",
+                            "enum": ["json", "jsonl", "parquet", "csv"],
+                            "description": "Format of iteration results file"
+                        },
+                        "compression": {
+                            "type": "string",
+                            "enum": ["none", "gzip", "bzip2", "zstd"]
+                        },
+                        "checksum": {
+                            "type": "string",
+                            "pattern": "^(sha256|md5):[a-f0-9]+$"
+                        }
+                    }
+                }
+            ]
+        },
+        "total_attempts": {
+            "description": "Total number of test attempts (1 = initial run, 2+ includes retries)",
+            "type": "integer",
+            "minimum": 1,
+            "default": 1
+        },
+        "attempts": {
+            "description": "Detailed information about each test attempt (initial + any retries)",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["attempt_number", "timestamp", "overall_status"],
+                "additionalProperties": false,
+                "properties": {
+                    "attempt_number": {
+                        "description": "Attempt number (1 = initial, 2 = first retry, 3 = second retry, etc.)",
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "timestamp": {
+                        "description": "When this attempt was initiated",
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "overall_status": {
+                        "description": "Status of this test attempt",
+                        "type": "string",
+                        "enum": [
+                            "PASS",
+                            "FAIL",
+                            "ERROR",
+                            "TIMEOUT",
+                            "SKIPPED",
+                            "ABORTED"
+                        ]
+                    },
+                    "duration_seconds": {
+                        "description": "Duration of this attempt",
+                        "type": "number",
+                        "minimum": 0
+                    },
+                    "iterations_completed": {
+                        "description": "Number of workload iterations completed in this attempt",
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "hosts_tested": {
+                        "description": "Number of hosts tested in this attempt",
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "hosts_passed": {
+                        "description": "Number of hosts that passed in this attempt",
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "hosts_failed": {
+                        "description": "Number of hosts that failed in this attempt",
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "hosts_unknown": {
+                        "description": "Number of hosts with unknown status in this attempt",
+                        "type": "integer",
+                        "minimum": 0
+                    },
+                    "hosts_excluded": {
+                        "description": "Hosts that were excluded during this attempt",
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["hostname", "reason"],
+                            "additionalProperties": false,
+                            "properties": {
+                                "hostname": {
+                                    "description": "Name of the excluded host",
+                                    "type": "string"
+                                },
+                                "reason": {
+                                    "description": "Reason for exclusion (e.g., insufficient nodes, pre-qualification failure)",
+                                    "type": "string",
+                                    "examples": [
+                                        "Insufficient nodes per rack",
+                                        "Host in maintenance mode",
+                                        "Pre-qualification test failed"
+                                    ]
+                                },
+                                "timestamp": {
+                                    "description": "When the host was excluded",
+                                    "type": "string",
+                                    "format": "date-time"
+                                },
+                                "iteration": {
+                                    "description": "Workload iteration when exclusion occurred (if during iteration)",
+                                    "type": "integer",
+                                    "minimum": 1
+                                }
+                            }
+                        }
+                    },
+                    "reason": {
+                        "description": "Reason for retry (only applicable for attempt_number > 1)",
+                        "type": "string",
+                        "examples": [
+                            "Previous attempt failed with network timeout",
+                            "Transient GPU error detected",
+                            "Test infrastructure error"
+                        ]
+                    },
+                    "message": {
+                        "description": "Additional details about this attempt",
+                        "type": "string"
+                    },
+                    "jobs": {
+                        "description": "Slurm jobs associated with this attempt",
+                        "type": "array",
+                        "items": {
+                            "$ref": "job.json"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

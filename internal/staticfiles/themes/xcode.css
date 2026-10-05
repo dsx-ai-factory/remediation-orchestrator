@@ -1,0 +1,56 @@
+/* Xcode theme - Xcode-style theme */
+/* Source: https://github.com/uiwjs/react-codemirror/tree/master/themes/xcode */
+/* Copyright (c) 2021 uiw */
+/* SPDX-License-Identifier: MIT */
+
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+div[data-theme="xcode"] .cm-editor {
+    @apply bg-[#fff] dark:bg-[#292A30] text-[#3D3D3D] dark:text-[#CECFD0];
+
+    .xcode-style-comment {
+        @apply text-[#707F8D] dark:text-[#7F8C98];
+    }
+
+    .xcode-style-definition {
+        @apply text-[#327A9E] dark:text-[#6BDFFF];
+    }
+
+    .xcode-style-keyword {
+        @apply font-bold text-[#aa0d91] dark:text-[#FF7AB2];
+    }
+
+    .xcode-style-name {
+        @apply text-[#032f62] dark:text-[#6BAA9F];
+    }
+
+    .xcode-style-regexp {
+        @apply text-[#0e0eff] dark:text-[#FF8170];
+    }
+
+    .xcode-style-string {
+        @apply text-[#D23423] dark:text-[#FF8170];
+    }
+
+    .xcode-style-type {
+        @apply text-[#522BB2] dark:text-[#DABAFF];
+    }
+
+    .xcode-style-variable {
+        @apply text-[#23575C] dark:text-[#ACF2E4];
+    }
+}

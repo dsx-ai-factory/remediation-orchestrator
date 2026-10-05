@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@gazelle//:def.bzl", "DEFAULT_LANGUAGES", "gazelle_binary", "gazelle_generation_test")
+
+# NOTE(G3): This prevents OUR gazelle from generating BUILD files below this directory
+# gazelle:exclude *
+
+# We load the go extension as we are using args.OtherGen in the eslint plugin
+# so this is required as "go extension" needs to provide the things loaded from it's point of view
+gazelle_binary(
+    name = "gazelle_binary",
+    languages = DEFAULT_LANGUAGES + [
+        "//ui/gazelle_plugin",
+    ],
+)
+
+gazelle_generation_test(
+    name = "simple_test",
+    gazelle_binary = ":gazelle_binary",
+    test_data = glob([
+        "simple/**",
+    ]),
+)
+
+gazelle_generation_test(
+    name = "add_file_test",
+    gazelle_binary = ":gazelle_binary",
+    test_data = glob([
+        "add_file/**",
+    ]),
+)
+
+gazelle_generation_test(
+    name = "removefile_test",
+    gazelle_binary = ":gazelle_binary",
+    test_data = glob([
+        "remove_file/**",
+    ]),
+)

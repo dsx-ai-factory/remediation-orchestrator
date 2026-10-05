@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+issuer: http://localhost:6787/auth/dex
+
+storage:
+    type: sqlite3
+    config:
+        file: /var/dex/dex.db
+
+web:
+    http: 0.0.0.0:5556
+
+grpc:
+    addr: 0.0.0.0:5557
+
+skipApprovalScreen: true
+
+staticClients:
+    - id: maestro
+      secret: maestro-local-secret
+      name: Maestro Local Dev
+      redirectURIs:
+          - http://localhost:6787/auth/callback
+          - http://localhost:9090/auth/callback
+
+enablePasswordDB: true
+
+# All static passwords below are "password"
+staticPasswords:
+    - email: admin@example.com
+      hash: '$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W'
+      username: admin
+      userID: admin-id
+    - email: operator@example.com
+      hash: '$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W'
+      username: operator
+      userID: operator-id
+    - email: developer@example.com
+      hash: '$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W'
+      username: developer
+      userID: developer-id
+    - email: viewer@example.com
+      hash: '$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W'
+      username: viewer
+      userID: viewer-id

@@ -1,0 +1,606 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<div class="flex flex-col gap-density-md">
+    <!-- Table -->
+    <div id="workflows-container">{{.Table}}</div>
+</div>
+
+<!-- Shared dialogs (outside table to avoid Idiomorph swap conflicts) -->
+
+<!-- Disable workflow -->
+<nve-dialog
+    id="disable-dialog"
+    modal
+    closable
+>
+    <nve-dialog-header><h3 nve-text="heading semibold">Disable Workflow</h3></nve-dialog-header>
+    <form
+        id="disable-form"
+        hx-post=""
+        hx-target="#table-content-workflows-table"
+        nve-layout="column gap:md"
+    >
+        <nve-textarea>
+            <label slot="label">Reason for Disabling</label>
+            <textarea
+                name="reason"
+                placeholder="Explain why you're disabling this workflow..."
+                minlength="10"
+                required
+            ></textarea>
+            <nve-control-message nve-text="body sm">Required: Minimum 10 characters</nve-control-message>
+        </nve-textarea>
+    </form>
+    <nve-dialog-footer>
+        <nve-button
+            type="button"
+            popovertarget="disable-dialog"
+            >Cancel</nve-button
+        >
+        <nve-button
+            interaction="destructive"
+            type="submit"
+            form="disable-form"
+            >Disable Workflow</nve-button
+        >
+    </nve-dialog-footer>
+</nve-dialog>
+
+<!-- Reenable workflow -->
+<nve-dialog
+    id="enable-dialog"
+    modal
+    closable
+>
+    <nve-dialog-header><h3 nve-text="heading semibold">Enable Workflow</h3></nve-dialog-header>
+    <form
+        id="enable-form"
+        hx-post=""
+        hx-target="#table-content-workflows-table"
+        nve-layout="column gap:md"
+    >
+        <nve-textarea>
+            <label slot="label">Reason for Enabling</label>
+            <textarea
+                name="reason"
+                placeholder="Explain why you're enabling this workflow..."
+                minlength="10"
+                required
+            ></textarea>
+            <nve-control-message nve-text="body sm">Required: Minimum 10 characters</nve-control-message>
+        </nve-textarea>
+    </form>
+    <nve-dialog-footer>
+        <nve-button
+            type="button"
+            popovertarget="enable-dialog"
+            >Cancel</nve-button
+        >
+        <nve-button
+            interaction="emphasis"
+            type="submit"
+            form="enable-form"
+            >Enable Workflow</nve-button
+        >
+    </nve-dialog-footer>
+</nve-dialog>
+
+<!-- Configure breaker -->
+<nve-dialog
+    id="breaker-config-dialog"
+    modal
+    closable
+    size="md"
+>
+    <nve-dialog-header
+        ><h3
+            id="breaker-config-title"
+            nve-text="heading semibold"
+            >Circuit Breaker Configuration</h3
+        ></nve-dialog-header
+    >
+    <form
+        id="breaker-config-form"
+        hx-post=""
+        hx-target="#table-content-workflows-table"
+    >
+        <div nve-layout="column gap:md">
+            <div nve-layout="row gap:md">
+                <nve-input>
+                    <label slot="label">Threshold</label>
+                    <input
+                        type="number"
+                        name="threshold"
+                        value="5"
+                        min="1"
+                        required
+                    />
+                    <nve-control-message nve-text="body sm">Max executions in interval</nve-control-message>
+                </nve-input>
+                <nve-input>
+                    <label slot="label">Interval</label>
+                    <input
+                        type="text"
+                        name="interval"
+                        value="1h"
+                        placeholder="1h, 30m, 15m"
+                        required
+                    />
+                    <nve-control-message nve-text="body sm">e.g., 1h, 30m, 15m</nve-control-message>
+                </nve-input>
+            </div>
+            <nve-textarea>
+                <label slot="label">Reason</label>
+                <textarea
+                    name="reason"
+                    placeholder=""
+                    minlength="10"
+                    required
+                ></textarea>
+                <nve-control-message nve-text="body sm">Required: Minimum 10 characters</nve-control-message>
+            </nve-textarea>
+            <nve-checkbox>
+                <input
+                    type="checkbox"
+                    name="auto_reset"
+                    value="true"
+                />
+                <label>Auto-reset after interval</label>
+            </nve-checkbox>
+        </div>
+    </form>
+    <nve-dialog-footer>
+        <nve-button
+            type="button"
+            popovertarget="breaker-config-dialog"
+            >Cancel</nve-button
+        >
+        <nve-button
+            id="breaker-config-submit"
+            type="submit"
+            form="breaker-config-form"
+            >Add</nve-button
+        >
+    </nve-dialog-footer>
+</nve-dialog>
+
+<!-- Reset breaker -->
+<nve-dialog
+    id="breaker-reset-dialog"
+    modal
+    closable
+>
+    <nve-dialog-header><h3 nve-text="heading semibold">Reset Circuit Breaker</h3></nve-dialog-header>
+    <div nve-layout="column gap:md">
+        <p
+            id="breaker-reset-text"
+            nve-text="body"
+        ></p>
+        <p
+            nve-text="body"
+            class="text-gray-500"
+            >This will allow the workflow to execute again until the threshold is reached.</p
+        >
+    </div>
+    <nve-dialog-footer>
+        <nve-button
+            type="button"
+            popovertarget="breaker-reset-dialog"
+            >Cancel</nve-button
+        >
+        <nve-button
+            id="breaker-reset-btn"
+            interaction="destructive"
+            hx-post=""
+            hx-target="#table-content-workflows-table"
+            >Reset</nve-button
+        >
+    </nve-dialog-footer>
+</nve-dialog>
+
+<!-- Remove breaker -->
+<nve-dialog
+    id="breaker-remove-dialog"
+    modal
+    closable
+>
+    <nve-dialog-header><h3 nve-text="heading semibold">Remove Circuit Breaker</h3></nve-dialog-header>
+    <form
+        id="breaker-remove-form"
+        hx-post=""
+        hx-target="#table-content-workflows-table"
+        nve-layout="column gap:md"
+    >
+        <p nve-text="body">Are you sure you want to remove the circuit breaker for this workflow?</p>
+        <nve-textarea>
+            <label slot="label">Reason for Removal</label>
+            <textarea
+                name="reason"
+                placeholder="Explain why you're removing this circuit breaker..."
+                minlength="10"
+                required
+            ></textarea>
+            <nve-control-message nve-text="body sm">Required: Minimum 10 characters</nve-control-message>
+        </nve-textarea>
+    </form>
+    <nve-dialog-footer>
+        <nve-button
+            type="button"
+            popovertarget="breaker-remove-dialog"
+            >Cancel</nve-button
+        >
+        <nve-button
+            interaction="destructive"
+            type="submit"
+            form="breaker-remove-form"
+            >Remove</nve-button
+        >
+    </nve-dialog-footer>
+</nve-dialog>
+
+<!-- Run workflow -->
+<nve-dialog
+    id="run-dialog"
+    modal
+    closable
+    size="md"
+    position-strategy="absolute"
+>
+    <nve-dialog-header
+        ><h3
+            id="run-dialog-title"
+            nve-text="heading semibold"
+            >Run Workflow</h3
+        ></nve-dialog-header
+    >
+    <div
+        id="run-form-container"
+        hx-swap="innerHTML"
+    >
+        <p
+            nve-text="body"
+            class="text-gray-500"
+            >Select a workflow to run.</p
+        >
+    </div>
+    <nve-dialog-footer>
+        <nve-button
+            type="button"
+            popovertarget="run-dialog"
+            >Cancel</nve-button
+        >
+        <nve-button
+            id="run-submit-btn"
+            interaction="emphasis"
+            onclick="
+                var f = document.getElementById('run-form')
+                if (f) f.requestSubmit()
+            "
+            >Run</nve-button
+        >
+    </nve-dialog-footer>
+</nve-dialog>
+
+<script type="module">
+    window.maestro.useSharedTooltip({ id: 'workflow-action-tooltip' })
+    window.maestro.useSharedTooltip({ id: 'run-param-tooltip', contentMaxWidth: '300px' })
+    window.maestro.useSharedTooltip({ id: 'pause-on-maintenance-tooltip', contentMaxWidth: '260px' })
+</script>
+
+<script>
+    document.addEventListener('change', function handlePauseOnMaintenanceChange(event) {
+        var toggle = event.target.closest('nve-switch[data-pause-on-maintenance]')
+        if (!toggle || toggle.hasAttribute('disabled')) return
+
+        var input = toggle.querySelector('input[type="checkbox"]')
+        var pause = input ? input.checked : toggle.checked
+        var endpoint = toggle.dataset.endpoint
+
+        toggle.setAttribute('disabled', '')
+
+        var body = new URLSearchParams({ pause: pause ? 'true' : 'false' })
+        maestro
+            .fetch(endpoint, { method: 'POST', body: body })
+            .then(function onPauseToggleResponse(resp) {
+                if (!resp.ok) {
+                    return resp.text().then(function onPauseToggleErrorText(text) {
+                        throw new Error(text)
+                    })
+                }
+                return resp.text()
+            })
+            .then(function onPauseToggleHtml(html) {
+                var container = document.getElementById('table-content-workflows-table')
+                if (!container) {
+                    throw new Error('workflows table container not found')
+                }
+                container.innerHTML = html
+                htmx.process(container)
+            })
+            .catch(function onPauseToggleError(err) {
+                if (input) input.checked = !pause
+                maestro.displayNotification({ title: 'Failed to update workflow', description: err.message, type: 'error' })
+            })
+            .finally(function onPauseToggleFinally() {
+                toggle.removeAttribute('disabled')
+            })
+    })
+</script>
+
+<script>
+    // Preserve table state (sort, filters, page) when forms are submitted
+    // This ensures the table re-renders with the same view after an action
+    document.addEventListener('htmx:configRequest', function (event) {
+        const target = event.detail.target
+        if (target && target.id === 'table-content-workflows-table') {
+            // Skip filter preservation for filter-clearing operations
+            // The closable tag already constructs the correct URL with the filter excluded
+            if (event.detail.elt && event.detail.elt.matches('nve-tag[closable]')) {
+                return
+            }
+
+            // Get current URL params for table state
+            const urlParams = new URLSearchParams(window.location.search)
+            const tableParams = ['page', 'page_size', 'sort', 'dir']
+
+            // Also include any filter params
+            urlParams.forEach(function (value, key) {
+                if (tableParams.includes(key) || key.startsWith('filter_')) {
+                    // Add to request params if not already set
+                    if (!event.detail.parameters[key]) {
+                        event.detail.parameters[key] = value
+                    }
+                }
+            })
+        }
+    })
+
+    // Handle action button clicks -- populate shared dialog and show it
+    document.addEventListener('click', function (event) {
+        var btn = event.target.closest('[data-action]')
+        if (!btn) return
+
+        var action = btn.dataset.action
+        var script = btn.dataset.scriptName
+        var workflow = btn.dataset.workflowName
+        var basePath = '/workflows/' + script + '/' + workflow
+
+        switch (action) {
+            case 'disable':
+                var form = document.getElementById('disable-form')
+                form.setAttribute('hx-post', basePath + '/disable')
+                htmx.process(form)
+                document.getElementById('disable-dialog').showPopover()
+                break
+
+            case 'enable':
+                var form = document.getElementById('enable-form')
+                form.setAttribute('hx-post', basePath + '/enable')
+                htmx.process(form)
+                document.getElementById('enable-dialog').showPopover()
+                break
+
+            case 'breaker-config':
+                var form = document.getElementById('breaker-config-form')
+                form.setAttribute('hx-post', basePath + '/breaker/config')
+                htmx.process(form)
+
+                var isEdit = btn.dataset.isEdit === 'true'
+                form.querySelector('input[name="threshold"]').value = isEdit ? btn.dataset.threshold : '5'
+                form.querySelector('input[name="interval"]').value = isEdit ? btn.dataset.interval : '1h'
+                form.querySelector('textarea[name="reason"]').value = ''
+                form.querySelector('textarea[name="reason"]').placeholder = isEdit
+                    ? "Explain why you're updating this circuit breaker..."
+                    : "Explain why you're adding this circuit breaker..."
+
+                var autoResetCheckbox = form.querySelector('input[name="auto_reset"]')
+                autoResetCheckbox.checked = isEdit ? btn.dataset.autoReset === 'true' : true
+
+                document.getElementById('breaker-config-title').textContent = isEdit
+                    ? 'Edit Circuit Breaker Configuration'
+                    : 'Add Circuit Breaker Configuration'
+                document.getElementById('breaker-config-submit').textContent = isEdit ? 'Update' : 'Add'
+
+                document.getElementById('breaker-config-dialog').showPopover()
+                break
+
+            case 'breaker-reset':
+                var resetBtn = document.getElementById('breaker-reset-btn')
+                resetBtn.setAttribute('hx-post', basePath + '/breaker/reset')
+                htmx.process(resetBtn)
+
+                document.getElementById('breaker-reset-text').innerHTML =
+                    'Are you sure you want to reset the circuit breaker for <strong>' + escapeHtml(script) + '/' + escapeHtml(workflow) + '</strong>?'
+
+                document.getElementById('breaker-reset-dialog').showPopover()
+                break
+
+            case 'breaker-remove':
+                var form = document.getElementById('breaker-remove-form')
+                form.setAttribute('hx-post', basePath + '/breaker/config/remove')
+                htmx.process(form)
+                document.getElementById('breaker-remove-dialog').showPopover()
+                break
+
+            case 'run':
+                document.getElementById('run-dialog-title').textContent = 'Run Workflow'
+
+                var container = document.getElementById('run-form-container')
+                container.innerHTML = '<p nve-text="body" class="text-gray-500">Loading parameters...</p>'
+                container.setAttribute('hx-get', '/workflows/' + script + '/' + workflow + '/run/form')
+                container.setAttribute('hx-trigger', 'load-form')
+                container.setAttribute('hx-swap', 'innerHTML')
+                htmx.process(container)
+                htmx.trigger(container, 'load-form')
+
+                document.getElementById('run-dialog').showPopover()
+                break
+        }
+    })
+
+    // Reset form state when shared dialogs close to prevent data leaking between rows
+    document.addEventListener(
+        'toggle',
+        function (event) {
+            if (event.newState !== 'closed') return
+            var dialog = event.target
+            if (dialog.matches && dialog.matches('nve-dialog')) {
+                var form = dialog.querySelector('form')
+                if (form) form.reset()
+            }
+        },
+        true
+    )
+
+    // Close dialogs BEFORE the swap happens to avoid animation jank
+    document.addEventListener('htmx:beforeSwap', function (event) {
+        // Only process if targeting the table content
+        if (event.detail.target && event.detail.target.id === 'table-content-workflows-table') {
+            // Immediately hide all open dialogs without animation
+            document.querySelectorAll('nve-dialog').forEach(function (dialog) {
+                if (dialog.matches(':popover-open')) {
+                    dialog.hidePopover()
+                }
+            })
+        }
+    })
+
+    // Form validation for circuit breaker config
+    document.addEventListener('submit', function (event) {
+        const form = event.target
+        if (!form.matches('form[hx-post*="/breaker/config"]')) return
+
+        const threshold = form.querySelector('input[name="threshold"]')
+        const interval = form.querySelector('input[name="interval"]')
+        const reason = form.querySelector('textarea[name="reason"]')
+
+        // Validate threshold
+        if (threshold && (!threshold.value || parseInt(threshold.value) <= 0)) {
+            event.preventDefault()
+            alert('Threshold must be a positive number.')
+            return
+        }
+
+        // Validate interval format
+        if (interval) {
+            const intervalValue = interval.value.trim()
+            const validFormats = /^(\d+[hms])+$|^\d+[hms]$/
+            if (intervalValue && !validFormats.test(intervalValue)) {
+                event.preventDefault()
+                alert('Invalid interval format. Use format like "1h", "30m", "15s", or "1h30m".')
+                return
+            }
+        }
+
+        // Validate reason
+        if (reason && (!reason.value.trim() || reason.value.trim().length < 10)) {
+            event.preventDefault()
+            alert('Reason is required and must be at least 10 characters long.')
+            return
+        }
+    })
+
+    // Handle workflow run form submission
+    document.addEventListener('submit', function (event) {
+        const form = event.target
+        if (form.id !== 'run-form') return
+        event.preventDefault()
+
+        const scriptName = form.dataset.scriptName
+        const workflowName = form.dataset.workflowName
+        const submitBtn = document.getElementById('run-submit-btn')
+
+        // Build JSON body from arg inputs
+        const body = {}
+        form.querySelectorAll('input[data-arg-type]').forEach(function (input) {
+            const val = input.value.trim()
+            if (val === '') return
+            body[input.name] = convertArgValue(val, input.dataset.argType)
+        })
+
+        // Build headers from header inputs
+        const headers = { 'Content-Type': 'application/json' }
+        form.querySelectorAll('[data-header]').forEach(function (input) {
+            const val = input.value.trim()
+            if (val === '') return
+            headers[input.dataset.header] = val
+        })
+
+        if (submitBtn) submitBtn.disabled = true
+
+        var dialog = form.closest('nve-dialog')
+        var url = '/api/v1/script/' + encodeURIComponent(scriptName) + '/' + encodeURIComponent(workflowName)
+        maestro
+            .fetch(url, {
+                method: 'POST',
+                headers: headers,
+                body: JSON.stringify(body),
+            })
+            .then(function (resp) {
+                return resp.text().then(function (text) {
+                    var data
+                    try {
+                        data = JSON.parse(text)
+                    } catch (e) {
+                        data = null
+                    }
+
+                    if (resp.status === 202 && data && data.workflow_id) {
+                        if (dialog) dialog.hidePopover()
+                        maestro.displayNotification({
+                            title: 'Workflow started',
+                            link: { text: 'View workflow timeline', href: '/script/debug?workflow_id=' + data.workflow_id },
+                            type: 'success',
+                        })
+                    } else if (resp.status === 429) {
+                        maestro.displayNotification({ title: 'Rate limited', description: text, type: 'warning' })
+                    } else if (resp.status === 503) {
+                        maestro.displayNotification({ title: 'Entrypoint disabled', description: text, type: 'warning' })
+                    } else {
+                        maestro.displayNotification({ title: 'Error', description: text, type: 'error' })
+                    }
+                })
+            })
+            .catch(function (err) {
+                maestro.displayNotification({ title: 'Request failed', description: err.message, type: 'error' })
+            })
+            .finally(function () {
+                if (submitBtn) submitBtn.disabled = false
+            })
+    })
+
+    function convertArgValue(val, argType) {
+        switch (argType) {
+            case 'int':
+                return parseInt(val, 10)
+            case 'float':
+                return parseFloat(val)
+            case 'bool':
+                return val === 'true' || val === '1'
+            case 'string':
+                return val
+            default:
+                try {
+                    return JSON.parse(val)
+                } catch (e) {
+                    return val
+                }
+        }
+    }
+
+    function escapeHtml(str) {
+        const div = document.createElement('div')
+        div.textContent = str
+        return div.innerHTML
+    }
+</script>
+{{end}}

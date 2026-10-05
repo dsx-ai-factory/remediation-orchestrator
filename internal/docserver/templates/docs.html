@@ -1,0 +1,90 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<div
+    nve-layout="row"
+    style="height: 100%; overflow: hidden"
+>
+    <nav
+        class="docs-nav"
+        nve-layout="column pad:md"
+        style="width: 350px; flex-shrink: 0; height: 100%; overflow-y: auto"
+    >
+        {{.NavHTML}}
+    </nav>
+    <main
+        class="maestro-markdown"
+        nve-layout="column pad:md"
+        style="flex: 1; height: 100%; overflow-y: auto"
+    >
+        <h1 nve-text="display semibold">Module Docs</h1>
+        {{.DocsHTML}}
+    </main>
+</div>
+
+<script>
+    ;(function () {
+        function updateNavHighlight() {
+            const nav = document.querySelector('.docs-nav')
+            if (!nav) return
+
+            // Clear all current states
+            nav.querySelectorAll('a[aria-current]').forEach((a) => a.removeAttribute('aria-current'))
+            nav.querySelectorAll('li.nav-ancestor').forEach((li) => li.classList.remove('nav-ancestor'))
+
+            const hash = window.location.hash
+            if (!hash) return
+
+            // Find the matching nav link - use attribute selector with escaped value
+            const escapedHash = CSS.escape(hash.slice(1)) // Remove # and escape for CSS
+            const activeLink = nav.querySelector(`a[href="#${escapedHash}"]`)
+            if (!activeLink) return
+
+            // Mark as current page - NVE Elements styles aria-current="page" automatically
+            activeLink.setAttribute('aria-current', 'page')
+
+            // Mark all ancestor li elements
+            let parent = activeLink.parentElement
+            while (parent && parent !== nav) {
+                if (parent.tagName === 'LI') {
+                    parent.classList.add('nav-ancestor')
+                }
+                parent = parent.parentElement
+            }
+
+            // Scroll the active link into view only if not already visible
+            const navRect = nav.getBoundingClientRect()
+            const linkRect = activeLink.getBoundingClientRect()
+            const isAboveView = linkRect.top < navRect.top
+            const isBelowView = linkRect.bottom > navRect.bottom
+
+            if (isAboveView || isBelowView) {
+                const linkTop = linkRect.top - navRect.top + nav.scrollTop
+                nav.scrollTop = linkTop - 4
+            }
+        }
+
+        // Update on hash change
+        window.addEventListener('hashchange', updateNavHighlight)
+
+        // Update after app is fully ready (FOUC prevention complete, components loaded)
+        document.addEventListener('maestro:ready', updateNavHighlight, { once: true })
+
+        // Handle clicks on nav links - wait for next frame so hash updates first
+        document.addEventListener('click', function (e) {
+            const link = e.target.closest('.docs-nav a[href^="#"]')
+            if (link) {
+                requestAnimationFrame(updateNavHighlight)
+            }
+        })
+    })()
+</script>
+{{end}}

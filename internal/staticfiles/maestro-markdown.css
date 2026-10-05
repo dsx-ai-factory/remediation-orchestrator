@@ -1,0 +1,436 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+/* ==========================================================================
+   MAESTRO MARKDOWN STYLES
+   Adapted from @nve-labs/markdown component styles
+   Apply .maestro-markdown class to container wrapping markdown content
+   ========================================================================== */
+
+.maestro-markdown {
+    font-family: var(--nve-ref-font-family);
+    font-weight: var(--nve-ref-font-weight-regular);
+    color: var(--nve-sys-text-color);
+    line-height: var(--nve-ref-font-line-height-relaxed);
+}
+
+/* Remove bottom margin from last child element */
+.maestro-markdown > *:last-child {
+    margin-bottom: 0 !important;
+}
+
+/* ==========================================================================
+   HEADINGS
+   ========================================================================== */
+
+.maestro-markdown h1,
+.maestro-markdown h2,
+.maestro-markdown h3,
+.maestro-markdown h4,
+.maestro-markdown h5,
+.maestro-markdown h6 {
+    display: block;
+    width: 100%;
+    margin: 0;
+    font-weight: var(--nve-ref-font-weight-medium);
+    line-height: var(--nve-ref-font-line-height-tight);
+    color: var(--nve-sys-text-emphasis-color);
+    text-box: trim-both cap alphabetic;
+}
+
+.maestro-markdown h1 {
+    font-size: var(--nve-ref-font-size-1000);
+    letter-spacing: -0.02em;
+    margin-bottom: var(--nve-ref-space-lg);
+}
+
+.maestro-markdown h2 {
+    font-size: var(--nve-ref-font-size-600);
+    padding: var(--nve-ref-space-xl) 0 var(--nve-ref-space-xs);
+    border-bottom: 1px solid var(--nve-ref-border-color);
+    margin-bottom: var(--nve-ref-space-md);
+}
+
+.maestro-markdown h2:first-child {
+    padding-top: 0;
+}
+
+.maestro-markdown h3 {
+    font-size: var(--nve-ref-font-size-500);
+    padding-top: var(--nve-ref-space-md);
+    margin-bottom: var(--nve-ref-space-sm);
+}
+
+.maestro-markdown h4,
+.maestro-markdown h5 {
+    font-size: var(--nve-ref-font-size-400);
+    margin-bottom: var(--nve-ref-space-sm);
+}
+
+.maestro-markdown h6 {
+    font-size: var(--nve-ref-font-size-300);
+    margin-bottom: var(--nve-ref-space-xs);
+}
+
+/* ==========================================================================
+   PARAGRAPHS
+   ========================================================================== */
+
+.maestro-markdown p {
+    margin: 0 0 var(--nve-ref-space-md);
+    font-size: var(--nve-ref-font-size-200);
+    line-height: var(--nve-ref-font-line-height-relaxed);
+    font-weight: var(--nve-ref-font-weight-regular);
+    text-box: trim-both cap alphabetic;
+}
+
+/* ==========================================================================
+   LISTS
+   ========================================================================== */
+
+.maestro-markdown ul,
+.maestro-markdown ol {
+    margin: 0 0 var(--nve-ref-space-md);
+    padding-left: var(--nve-ref-space-lg);
+    display: flex;
+    flex-direction: column;
+    gap: var(--nve-ref-space-xs);
+}
+
+.maestro-markdown ul {
+    list-style-type: disc;
+}
+
+.maestro-markdown ol {
+    list-style-type: decimal;
+}
+
+.maestro-markdown li {
+    line-height: var(--nve-ref-font-line-height-relaxed);
+}
+
+.maestro-markdown li > ul,
+.maestro-markdown li > ol {
+    margin-top: var(--nve-ref-space-xs);
+    margin-bottom: 0;
+}
+
+/* ==========================================================================
+   LINKS
+   ========================================================================== */
+
+.maestro-markdown a:not(.heading-anchor) {
+    color: var(--nve-sys-text-link-color);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    transition: color 0.2s ease;
+}
+
+.maestro-markdown a:not(.heading-anchor):hover {
+    color: var(--nve-sys-text-link-hover-color);
+}
+
+.maestro-markdown a:not(.heading-anchor):visited {
+    color: var(--nve-sys-text-link-visited-color);
+}
+
+/* External links */
+.maestro-markdown a[target='_blank']::after {
+    content: ' ↗';
+    font-size: 0.75em;
+    vertical-align: super;
+}
+
+/* ==========================================================================
+   CODE
+   ========================================================================== */
+
+/* Inline code */
+.maestro-markdown code {
+    font-family: var(--nve-ref-font-family-roboto-mono);
+    background: var(--nve-sys-interaction-field-background);
+    border-radius: var(--nve-ref-border-radius-xs);
+    display: inline-block;
+    font-size: 0.875em;
+    padding: var(--nve-ref-size-50) var(--nve-ref-size-100);
+    color: var(--nve-sys-text-color);
+}
+
+/* Code blocks */
+.maestro-markdown pre, .maestro-markdown nve-codeblock {
+    margin: 0 0 var(--nve-ref-space-md);
+}
+
+.maestro-markdown pre {
+    scrollbar-color: var(--nve-sys-scrollbar-thumb-color) var(--nve-sys-scrollbar-track-color);
+    scrollbar-width: var(--nve-sys-scrollbar-width);
+    background: var(--nve-sys-layer-container-background);
+    border-radius: var(--nve-ref-border-radius-md);
+    overflow-x: auto;
+}
+
+.maestro-markdown pre code {
+    display: block;
+    padding: var(--nve-ref-space-sm);
+    font-size: var(--nve-ref-font-size-100);
+    line-height: var(--nve-ref-font-line-height-relaxed);
+    background: transparent;
+    white-space: pre;
+}
+
+/* ==========================================================================
+   BLOCKQUOTES
+   ========================================================================== */
+
+.maestro-markdown blockquote {
+    margin: 0 0 var(--nve-ref-space-md);
+    padding: var(--nve-ref-space-sm) var(--nve-ref-space-lg);
+    border-left: 4px solid var(--nve-ref-border-color);
+    background: var(--nve-sys-layer-container-background);
+    font-style: italic;
+}
+
+.maestro-markdown blockquote p:last-child {
+    margin-bottom: 0;
+}
+
+/* ==========================================================================
+   HORIZONTAL RULES
+   ========================================================================== */
+
+.maestro-markdown hr {
+    border: none;
+    border-top: 1px solid var(--nve-ref-border-color);
+    margin: var(--nve-ref-space-xl) 0;
+}
+
+/* ==========================================================================
+   TABLES
+   ========================================================================== */
+
+.maestro-markdown table {
+    width: 100%;
+    margin: 0 0 var(--nve-ref-space-md);
+    border-collapse: collapse;
+    font-size: var(--nve-ref-font-size-100);
+}
+
+.maestro-markdown th,
+.maestro-markdown td {
+    padding: var(--nve-ref-space-sm) var(--nve-ref-space-md);
+    text-align: left;
+    border: 1px solid var(--nve-ref-border-color);
+}
+
+.maestro-markdown th {
+    background: var(--nve-sys-layer-container-background);
+    font-weight: var(--nve-ref-font-weight-semibold);
+}
+
+.maestro-markdown tbody tr:nth-child(even) {
+    background: var(--nve-sys-layer-shell-background);
+}
+
+/* ==========================================================================
+   IMAGES
+   ========================================================================== */
+
+.maestro-markdown img {
+    max-width: 100%;
+    height: auto;
+    display: block;
+    margin: 0 0 var(--nve-ref-space-md);
+    border-radius: var(--nve-ref-border-radius-md);
+}
+
+/* ==========================================================================
+   EMPHASIS
+   ========================================================================== */
+
+.maestro-markdown em {
+    font-style: italic;
+}
+
+.maestro-markdown strong {
+    font-weight: var(--nve-ref-font-weight-semibold);
+}
+
+/* ==========================================================================
+   DEFINITION LISTS
+   ========================================================================== */
+
+.maestro-markdown dl {
+    margin: 0 0 var(--nve-ref-space-md);
+}
+
+.maestro-markdown dt {
+    font-weight: var(--nve-ref-font-weight-semibold);
+    margin-bottom: var(--nve-ref-space-xs);
+}
+
+.maestro-markdown dd {
+    margin-left: var(--nve-ref-space-lg);
+    margin-bottom: var(--nve-ref-space-sm);
+}
+
+/* ==========================================================================
+   DETAILS/SUMMARY (Collapsible sections)
+   ========================================================================== */
+
+.maestro-markdown details {
+    margin: 0 0 var(--nve-ref-space-md);
+    padding: var(--nve-ref-space-sm);
+    border: 1px solid var(--nve-ref-border-color);
+    border-radius: var(--nve-ref-border-radius-md);
+    background: var(--nve-sys-layer-container-background);
+}
+
+.maestro-markdown summary {
+    cursor: pointer;
+    font-weight: var(--nve-ref-font-weight-semibold);
+    padding: var(--nve-ref-space-xs);
+    margin: calc(-1 * var(--nve-ref-space-sm));
+    margin-bottom: var(--nve-ref-space-sm);
+}
+
+.maestro-markdown summary:hover {
+    background: var(--nve-sys-interaction-hover-background);
+}
+
+.maestro-markdown details[open] summary {
+    border-bottom: 1px solid var(--nve-ref-border-color);
+    margin-bottom: var(--nve-ref-space-sm);
+    padding-bottom: var(--nve-ref-space-sm);
+}
+
+/* ==========================================================================
+   ADDITIONAL ELEMENTS
+   ========================================================================== */
+
+/* Keyboard input */
+.maestro-markdown kbd {
+    font-family: var(--nve-ref-font-family-roboto-mono);
+    background: var(--nve-sys-layer-container-background);
+    border: 1px solid var(--nve-ref-border-color);
+    border-radius: var(--nve-ref-border-radius-xs);
+    display: inline-block;
+    font-size: 0.875em;
+    padding: 2px 6px;
+    white-space: nowrap;
+}
+
+/* Marked/highlighted text */
+.maestro-markdown mark {
+    background: var(--nve-sys-interaction-field-background);
+    color: var(--nve-sys-text-color);
+    padding: 2px 4px;
+    border-radius: var(--nve-ref-border-radius-xs);
+}
+
+/* Abbreviations */
+.maestro-markdown abbr[title] {
+    text-decoration: underline dotted;
+    cursor: help;
+}
+
+/* Sample output */
+.maestro-markdown samp {
+    font-family: var(--nve-ref-font-family-roboto-mono);
+    background: var(--nve-sys-layer-shell-background);
+    border-radius: var(--nve-ref-border-radius-xs);
+    font-size: 0.875em;
+    padding: 2px 4px;
+}
+
+/* Variables */
+.maestro-markdown var {
+    font-family: var(--nve-ref-font-family-roboto-mono);
+    font-style: italic;
+    font-size: 0.875em;
+}
+
+/* Subscript and Superscript */
+.maestro-markdown sub,
+.maestro-markdown sup {
+    font-size: 0.75em;
+    line-height: 0;
+    position: relative;
+    vertical-align: baseline;
+}
+
+.maestro-markdown sub {
+    bottom: -0.25em;
+}
+
+.maestro-markdown sup {
+    top: -0.5em;
+}
+
+/* Deleted and Inserted text */
+.maestro-markdown del {
+    text-decoration: line-through;
+    color: var(--nve-sys-text-muted-color);
+}
+
+.maestro-markdown ins {
+    text-decoration: underline;
+    text-decoration-style: dashed;
+    text-decoration-color: var(--nve-sys-support-success-emphasis-color);
+}
+
+/* Small text */
+.maestro-markdown small {
+    font-size: var(--nve-ref-font-size-100);
+}
+
+/* Figure and caption */
+.maestro-markdown figure {
+    margin: 0 0 var(--nve-ref-space-lg);
+    text-align: center;
+}
+
+.maestro-markdown figcaption {
+    font-size: var(--nve-ref-font-size-200);
+    color: var(--nve-sys-text-muted-color);
+    margin-top: var(--nve-ref-space-sm);
+    font-style: italic;
+}
+
+/* Address */
+.maestro-markdown address {
+    font-style: normal;
+    margin: 0 0 var(--nve-ref-space-md);
+}
+
+/* Cite */
+.maestro-markdown cite {
+    font-style: italic;
+}
+
+/* ==========================================================================
+   HEADING ANCHORS (Maestro-specific)
+   ========================================================================== */
+
+.maestro-markdown .heading-anchor {
+    color: var(--env-primary-color, inherit);
+    opacity: 0;
+    margin-left: 0.25em;
+    text-decoration: none;
+}
+
+.maestro-markdown .heading-with-anchor:hover .heading-anchor {
+    opacity: 1;
+}
+
+.maestro-markdown .heading-anchor:hover {
+    text-decoration: underline;
+}

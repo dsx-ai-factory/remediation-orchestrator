@@ -1,0 +1,30 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<nve-badge color="blue-cobalt">{{.TotalRecords}} Dependencies</nve-badge>
+<nve-badge status="success">{{.HealthyCount}} Healthy</nve-badge>
+{{if gt .UnhealthyCount 0}}<nve-badge status="danger">{{.UnhealthyCount}} Unhealthy</nve-badge>{{end}}
+<nve-button
+    container="flat"
+    onclick="window.location.reload()"
+    ><nve-icon
+        name="refresh"
+        size="sm"
+    ></nve-icon>
+    Refresh</nve-button
+>
+{{end}} {{define "content"}}
+<div class="flex flex-col gap-density-md"> {{.Table}} </div>
+
+<script type="module">
+    window.maestro.useSharedTooltip({ id: 'healthmonitor-recent-runs-tooltip' })
+</script>
+{{end}}

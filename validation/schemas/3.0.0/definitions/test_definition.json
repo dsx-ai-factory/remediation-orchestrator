@@ -1,0 +1,23 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/test_definition.json",
+    "title": "Test Definition",
+    "description": "What was asked for, as distinct from what ran. Recorded so a consumer can tell a definition change from a hardware change when results move: the results below say what happened, this says which version of the commissioned definition produced them.",
+    "type": "object",
+    "properties": {
+        "reference": {
+            "description": "Identifier of the commissioned definition, resolvable by whoever owns it.",
+            "type": "string",
+            "examples": ["registry://tests/nccl/v2"]
+        },
+        "version": {
+            "description": "Version of that definition, so a run is reproducible against the exact definition it used.",
+            "type": "string"
+        },
+        "test_name": {
+            "description": "Human-readable name, for display. Not an identifier.",
+            "type": "string",
+            "examples": ["fast-nccl"]
+        }
+    }
+}

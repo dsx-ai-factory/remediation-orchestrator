@@ -1,0 +1,250 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<style>
+    .profile-page {
+        max-width: 980px;
+        margin: 0 auto;
+        width: 100%;
+    }
+
+    .profile-code-block {
+        max-height: 14rem;
+        overflow: auto;
+        white-space: pre-wrap;
+        word-break: break-all;
+        overflow-wrap: anywhere;
+        background: var(--nve-sys-layer-canvas-background);
+        border-radius: var(--nve-ref-border-radius-md);
+        padding: var(--nve-ref-space-lg);
+    }
+</style>
+
+<main
+    class="profile-page"
+    nve-layout="column gap:lg pad:lg align:horizontal-stretch"
+>
+    <nve-card>
+        <nve-card-content>
+            <div
+                nve-layout="row gap:lg"
+                style="align-items: flex-start"
+            >
+                <nve-avatar size="lg"> {{if currentUserInitials}}{{currentUserInitials}}{{else}}<nve-icon name="person"></nve-icon>{{end}} </nve-avatar>
+                <div nve-layout="column gap:sm">
+                    {{if .Name}}
+                    <div nve-text="heading lg semibold">{{.Name}}</div>
+                    {{end}} {{if .Email}}
+                    <div nve-text="body muted">{{.Email}}</div>
+                    {{else}}
+                    <div nve-text="body muted">No authenticated user</div>
+                    {{end}}
+                    <div nve-layout="column gap:xs">
+                        {{if .Role}} {{if .Capabilities}}
+                        <div
+                            id="role-capabilities-tooltip-content"
+                            style="display: none"
+                        >
+                            <div nve-layout="column gap:sm">
+                                <div nve-text="body sm semibold">User Capabilities</div>
+                                <nve-divider style="margin: var(--nve-ref-space-xs) 0"></nve-divider>
+                                {{range .Capabilities}}
+                                <div nve-text="body sm">
+                                    <span nve-text="body sm semibold">{{title .Resource}}:</span>
+                                    <span>{{join `, ` .Operations}}</span>
+                                </div>
+                                {{end}}
+                            </div>
+                        </div>
+                        <div
+                            nve-layout="row"
+                            style="align-items: flex-start"
+                        >
+                            <nve-badge color="blue-cobalt">Role: {{title .Role}}</nve-badge>
+                            <nve-icon-button
+                                aria-label="Show role capabilities"
+                                container="inline"
+                                icon-name="information-circle-stroke"
+                                size="md"
+                                interestfor="role-capabilities-tooltip"
+                                data-tooltip-content-id="role-capabilities-tooltip-content"
+                                style="margin-left: var(--nve-ref-space-xxs); transform: translateY(-4px); vertical-align: top"
+                            ></nve-icon-button>
+                        </div>
+                        {{else}}
+                        <nve-badge color="blue-cobalt">Role: {{title .Role}}</nve-badge>
+                        {{end}} {{end}} {{if .AuthProvider}}
+                        <div>
+                            <nve-badge>via {{.AuthProvider}}</nve-badge>
+                        </div>
+                        {{end}}
+                    </div>
+                </div>
+            </div>
+        </nve-card-content>
+        {{if .HasOIDCSession}}
+        <nve-card-footer>
+            <nve-button onclick="window.location.href = '/auth/logout'"> Log Out </nve-button>
+        </nve-card-footer>
+        {{end}}
+    </nve-card>
+
+    <nve-card>
+        <nve-card-content>
+            <div nve-layout="column gap:md">
+                <div nve-layout="row gap:sm align:vertical-center align:space-between">
+                    <div nve-text="heading md semibold">Authentication Token</div>
+                    {{if .HasValidToken}}
+                    <nve-button
+                        size="sm"
+                        container="flat"
+                        onclick="maestro.copyToClipboard(document.getElementById('token-value').innerText.trim())"
+                    >
+                        <nve-icon
+                            name="copy"
+                            size="sm"
+                        ></nve-icon>
+                        Copy
+                    </nve-button>
+                    {{end}}
+                </div>
+                {{if .HasValidToken}}
+                <div
+                    id="token-value"
+                    class="profile-code-block"
+                    nve-text="code sm"
+                    style="max-height: 6rem"
+                    >{{.Token}}</div
+                >
+                {{if .ExpiryTime}}
+                <div
+                    nve-layout="row gap:md align:vertical-center"
+                    nve-text="body sm muted"
+                >
+                    <span
+                        >Expires:
+                        <span
+                            id="expiry-time"
+                            nve-text="body sm"
+                            >{{.ExpiryTime}}</span
+                        ></span
+                    >
+                    <span
+                        >(<span
+                            id="countdown"
+                            nve-text="body sm"
+                        ></span
+                        >)</span
+                    >
+                </div>
+                {{end}} {{else}} {{if .HasOIDCSession}}
+                <nve-alert-group status="accent">
+                    <nve-alert>
+                        <span slot="content">Authenticated via OIDC session. No raw token is available.</span>
+                    </nve-alert>
+                </nve-alert-group>
+                {{else}}
+                <nve-alert-group status="warning">
+                    <nve-alert>
+                        <span slot="content">No valid token found. This page populates when accessed behind NVProxy.</span>
+                    </nve-alert>
+                </nve-alert-group>
+                {{end}} {{end}}
+            </div>
+        </nve-card-content>
+    </nve-card>
+
+    {{if .CurlCommand}}
+    <nve-card>
+        <nve-card-content>
+            <div nve-layout="column gap:md">
+                <div nve-layout="row gap:sm align:vertical-center align:space-between">
+                    <div nve-layout="row gap:sm align:vertical-center">
+                        <nve-icon
+                            name="terminal"
+                            size="sm"
+                        ></nve-icon>
+                        <div nve-text="heading md semibold">Curl Command</div>
+                    </div>
+                    <nve-button
+                        size="sm"
+                        container="flat"
+                        onclick="maestro.copyToClipboard(document.getElementById('curl-command').innerText.trim())"
+                    >
+                        <nve-icon
+                            name="copy"
+                            size="sm"
+                        ></nve-icon>
+                        Copy
+                    </nve-button>
+                </div>
+                <pre
+                    id="curl-command"
+                    class="profile-code-block"
+                    nve-text="code sm"
+                >
+{{.CurlCommand}}</pre>
+            </div>
+        </nve-card-content>
+    </nve-card>
+    {{end}} {{if .JWTClaims}}
+    <nve-card>
+        <nve-card-content>
+            <div nve-layout="column gap:md">
+                <div nve-text="heading md semibold">JWT Claims</div>
+                <pre
+                    class="profile-code-block"
+                    nve-text="code sm"
+                >
+{{range $key, $value := .JWTClaims}}{{$key}}: {{$value}}
+{{end}}</pre>
+            </div>
+        </nve-card-content>
+    </nve-card>
+    {{end}}
+</main>
+
+{{if .Capabilities}}
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        window.maestro.useSharedTooltip({
+            id: 'role-capabilities-tooltip',
+            position: 'bottom',
+            style: 'translate: 0 11px;',
+            contentMaxWidth: '360px',
+        })
+    })
+</script>
+{{end}} {{if .HasValidToken}}
+<script>
+    ;(function () {
+        const expiryTime = '{{.ExpiryTime}}'
+        if (!expiryTime) return
+
+        const expiry = new Date(expiryTime).getTime()
+        const el = document.getElementById('countdown')
+        if (!el) return
+
+        const interval = setInterval(() => {
+            const distance = expiry - Date.now()
+            if (distance < 0) {
+                clearInterval(interval)
+                el.innerText = 'Expired'
+                return
+            }
+            const hours = Math.floor(distance / (1000 * 60 * 60))
+            const minutes = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60))
+            const seconds = Math.floor((distance % (1000 * 60)) / 1000)
+            el.innerText = hours + 'h ' + minutes + 'm ' + seconds + 's'
+        }, 1000)
+    })()
+</script>
+{{end}} {{end}}

@@ -1,0 +1,42 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+/* Registered so the fade depth can be transitioned. An unregistered custom
+   property is treated as a plain token and would snap instead of animating. */
+@property --maestro-clamp-fade-size {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+maestro-clamp {
+    display: block;
+}
+maestro-clamp .maestro-clamp-body {
+    overflow-y: hidden;
+    /* Fade the content itself to transparent rather than painting a gradient
+       overlay on top of it. An overlay has to pick one background color to
+       fade into, which is wrong whenever the row behind it is a different
+       shade: alternating table stripes and row hover both change that color. */
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--maestro-clamp-fade-size)), transparent 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - var(--maestro-clamp-fade-size)), transparent 100%);
+    transition:
+        max-height 0.35s ease,
+        --maestro-clamp-fade-size 0.35s ease;
+}
+maestro-clamp .maestro-clamp-body.is-faded {
+    --maestro-clamp-fade-size: 80px;
+}
+maestro-clamp .maestro-clamp-toggle {
+    display: flex;
+    justify-content: center;
+}

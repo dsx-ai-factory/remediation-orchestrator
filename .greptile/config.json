@@ -1,0 +1,13 @@
+{
+    "skipReview": "NEVER",
+    "commentTypes": ["logic", "syntax", "style"],
+    "shouldUpdateDescription": false,
+    "fixWithAI": false,
+    "ignorePatterns": "pnpm-lock.yaml\n*.md\n**/third_party/**\n**/testdata/**\n**/integration/sim/**/static/**\n**/dist/**\n**/*.golden\n**/*.patch\n**/*.svg\n**/*.fds",
+    "summarySection": {
+        "included": false
+    },
+    "sequenceDiagramSection": {
+        "included": false
+    }
+}

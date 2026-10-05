@@ -1,0 +1,322 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+.hero {
+    position: relative;
+    overflow: hidden;
+    width: 100vw;
+    margin-top: -2rem;
+    margin-left: calc(50% - 50vw);
+    margin-right: calc(50% - 50vw);
+    padding: 5rem 2rem 4rem;
+    text-align: center;
+    background:
+        radial-gradient(48rem 18rem at 50% 0%, rgba(118, 185, 0, 0.1), transparent 72%), linear-gradient(180deg, rgba(118, 185, 0, 0.035), transparent 80%);
+}
+
+.heroInner {
+    position: relative;
+    max-width: 860px;
+    margin: 0 auto;
+}
+
+.heroEyebrow,
+.sectionEyebrow,
+.pathMode {
+    color: var(--ifm-color-primary-dark);
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.heroEyebrow {
+    margin-bottom: 0.75rem;
+}
+
+.heroTitle {
+    font-size: 3.4rem;
+    font-weight: 600;
+    line-height: 1.05;
+    margin-bottom: 1rem;
+}
+
+.heroSubtitle {
+    max-width: 720px;
+    margin: 0 auto 2rem;
+    font-size: 1.35rem;
+    color: var(--ifm-color-emphasis-700);
+    line-height: 1.45;
+}
+
+.heroButtons {
+    display: flex;
+    align-items: stretch;
+    gap: 0.75rem;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.heroButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 9rem;
+    min-height: 3rem;
+    padding: 0.75rem 1.1rem;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    font-weight: 700;
+    line-height: 1.2;
+    text-decoration: none !important;
+    transition:
+        transform 0.2s ease,
+        box-shadow 0.2s ease,
+        border-color 0.2s ease,
+        background 0.2s ease;
+}
+
+.heroButton:hover {
+    transform: translateY(-1px);
+    text-decoration: none !important;
+}
+
+.heroButtonPrimary {
+    background: var(--ifm-color-primary);
+    color: #0b0f0a;
+    box-shadow: 0 0.4rem 1rem rgba(118, 185, 0, 0.2);
+}
+
+.heroButtonPrimary:hover {
+    color: #0b0f0a;
+    background: var(--ifm-color-primary-light);
+    box-shadow: 0 0.55rem 1.2rem rgba(118, 185, 0, 0.26);
+}
+
+.heroButtonSecondary {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--ifm-color-emphasis-300);
+    color: var(--ifm-font-color-base);
+}
+
+.heroButtonSecondary:hover {
+    background: rgba(118, 185, 0, 0.12);
+    border-color: var(--ifm-color-primary);
+    color: var(--ifm-font-color-base);
+}
+
+.paths {
+    width: 100vw;
+    margin-left: calc(50% - 50vw);
+    margin-right: calc(50% - 50vw);
+    padding: 4rem 2rem 2rem;
+}
+
+.sectionHeader {
+    max-width: 760px;
+    margin: 0 auto;
+    text-align: center;
+}
+
+.sectionHeader h2 {
+    font-size: 2rem;
+    font-weight: 500;
+    margin: 0 0 0.75rem;
+}
+
+.sectionHeader div {
+    color: var(--ifm-color-emphasis-700);
+    font-size: 1.05rem;
+    line-height: 1.6;
+}
+
+.pathGrid {
+    max-width: 1080px;
+    margin: 2rem auto 0;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.5rem;
+}
+
+.pathCard,
+.contributingCard {
+    display: flex;
+    position: relative;
+    min-height: 14rem;
+    flex-direction: column;
+    justify-content: space-between;
+    background: var(--ifm-background-color);
+    padding: 1.5rem;
+    border-radius: 8px;
+    border: 1px solid var(--ifm-color-emphasis-300);
+    text-decoration: none !important;
+    color: inherit;
+    transition:
+        transform 0.2s ease,
+        box-shadow 0.2s ease,
+        border-color 0.2s ease;
+}
+
+.pathCard:hover,
+.contributingCard:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    border-color: var(--ifm-color-primary);
+    text-decoration: none !important;
+}
+
+.pathCard h3,
+.contributingCard h2 {
+    font-size: 1.35rem;
+    font-weight: 500;
+    margin: 0.75rem 0;
+    color: var(--ifm-heading-color);
+    text-decoration: none !important;
+}
+
+.cardText {
+    color: var(--ifm-color-emphasis-700);
+    margin-bottom: 1.25rem;
+    line-height: 1.6;
+    text-decoration: none !important;
+}
+
+.cardText p {
+    margin: 0;
+}
+
+.cardAction {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    width: fit-content;
+    color: var(--ifm-color-primary-darkest);
+    font-weight: 700;
+}
+
+.cardArrow {
+    --color: currentColor;
+    flex: 0 0 auto;
+    opacity: 0.72;
+    transition: transform 0.2s ease;
+}
+
+.pathCard:hover .cardArrow,
+.contributingCard:hover .cardArrow {
+    transform: translate(2px, -2px);
+}
+
+.contributing {
+    width: 100vw;
+    margin-left: calc(50% - 50vw);
+    margin-right: calc(50% - 50vw);
+    padding: 1rem 2rem 4rem;
+}
+
+.contributingCard {
+    max-width: 1080px;
+    min-height: 0;
+    margin: 0 auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 2rem;
+}
+
+.contributingCard h2 {
+    font-size: 1.5rem;
+}
+
+.contributingCard .cardText {
+    max-width: 720px;
+    margin-bottom: 0;
+}
+
+[data-theme='dark'] .hero {
+    background:
+        radial-gradient(48rem 18rem at 50% 0%, rgba(118, 185, 0, 0.12), transparent 72%), linear-gradient(180deg, rgba(118, 185, 0, 0.045), transparent 80%);
+}
+
+[data-theme='dark'] .heroEyebrow,
+[data-theme='dark'] .sectionEyebrow,
+[data-theme='dark'] .pathMode,
+[data-theme='dark'] .cardAction {
+    color: var(--ifm-color-primary-light);
+}
+
+[data-theme='dark'] .sectionHeader h2,
+[data-theme='dark'] .pathCard h3,
+[data-theme='dark'] .contributingCard h2 {
+    color: #f4f5f7;
+}
+
+[data-theme='dark'] .sectionHeader div,
+[data-theme='dark'] .cardText {
+    color: #c9ced6;
+}
+
+[data-theme='dark'] .pathCard,
+[data-theme='dark'] .contributingCard {
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.18);
+}
+
+[data-theme='dark'] .pathCard:hover,
+[data-theme='dark'] .contributingCard:hover {
+    border-color: var(--ifm-color-primary);
+    box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.3);
+}
+
+[data-theme='dark'] .heroButtonSecondary {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.18);
+    color: #f4f5f7;
+}
+
+[data-theme='dark'] .heroButtonSecondary:hover {
+    background: rgba(118, 185, 0, 0.14);
+    border-color: var(--ifm-color-primary);
+    color: #f4f5f7;
+}
+
+@media (max-width: 768px) {
+    .hero {
+        padding: 3.5rem 1.25rem 3rem;
+    }
+
+    .heroTitle {
+        font-size: 2.35rem;
+    }
+
+    .heroSubtitle {
+        font-size: 1.1rem;
+    }
+
+    .paths,
+    .contributing {
+        padding-left: 1.25rem;
+        padding-right: 1.25rem;
+    }
+
+    .pathGrid {
+        grid-template-columns: 1fr;
+    }
+
+    .pathCard {
+        min-height: 0;
+    }
+
+    .contributingCard {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 1rem;
+    }
+}

@@ -1,0 +1,159 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<nve-badge color="blue-cobalt">{{.TotalNodes}} Nodes</nve-badge>
+<nve-badge color="teal-cyan">{{len .ActiveReservations}} Reservations</nve-badge>
+<nve-badge color="purple-plum">{{len .Partitions}} Partitions</nve-badge>
+<span
+    style="margin-left: auto"
+    nve-text="body sm muted"
+    >Last updated: {{renderTime .LastUpdated}}</span
+>
+{{end}} {{define "content"}}
+<!-- Charts Section -->
+<div nve-layout="column gap:lg">
+    {{if .DrainReasonError}}
+    <nve-alert-group status="warning">
+        <nve-alert status="warning">{{.DrainReasonError}}</nve-alert>
+    </nve-alert-group>
+    {{else}}
+    <!-- Drain Reasons Pie Chart -->
+    <div id="drainReasonsChartContainer">
+        {{if not .DrainReasonDataJSON}}
+        <nve-card>
+            <nve-card-header>
+                <h2 nve-text="heading medium">Drain Reasons</h2>
+            </nve-card-header>
+            <nve-card-content>
+                <div
+                    nve-layout="row align:center align:center"
+                    style="height: 250px"
+                >
+                    <span nve-text="body muted">No Drain Reasons</span>
+                </div>
+            </nve-card-content>
+        </nve-card>
+        {{end}}
+    </div>
+    {{end}}
+</div>
+
+{{if .DrainReasonDataJSON}}
+<script type="module">
+    import { PieChart } from '{{staticBundle `charts/index.ts`}}'
+
+    const drainData = {{.DrainReasonDataJSON}};
+
+    if (drainData && drainData.length > 0) {
+        const totalNodes = drainData.reduce((sum, item) => sum + item.nodeCount, 0);
+        const container = document.getElementById('drainReasonsChartContainer');
+
+        function applyNodeFilter(drainItem) {
+            const inp = document.querySelector('input[name="filter_node_id_text"]');
+            if (inp) {
+                inp.value = drainItem.nodeList;
+                htmx.trigger(inp, 'filter-apply');
+            }
+        }
+
+        const pieChart = new PieChart({
+            container,
+            height: 250,
+            title: 'Drain Reasons',
+            renderHeaderContent: () => `
+                {{if gt .TotalDrainedNodes 0}}<nve-badge color="red-cardinal">{{.TotalDrainedNodes}} Drained Nodes</nve-badge>{{end}}
+                {{if gt .TotalReasons 0}}<nve-badge color="blue-cobalt">{{.TotalReasons}} Unique Reasons</nve-badge>{{end}}
+            `,
+            infoTooltipContent: 'Colors have no meaning in this chart beyond representing the order of each row in the series.',
+            data: drainData.map(item => ({
+                label: item.reason,
+                value: item.nodeCount,
+                metadata: item
+            })),
+            renderTooltip: (item) => {
+                const drainItem = item.metadata;
+                const stateTags = drainItem.scontrolState.map(state =>
+                    `<maestro-slurm-scontrol-state-tag state="${state}" size="sm"></maestro-slurm-scontrol-state-tag>`
+                ).join('');
+                const percentage = totalNodes > 0 ? ((drainItem.nodeCount / totalNodes) * 100).toFixed(1) : '0.0';
+                const hiddenNodeCount = Math.max((drainItem.totalNodeIDs ?? drainItem.nodeCount) - drainItem.displayedNodeCount, 0);
+                const nodeListSuffix = drainItem.nodeListTruncated
+                    ? ` <span nve-text="body sm muted">... and ${hiddenNodeCount} more</span>`
+                    : '';
+
+                return `
+                    <dl style="display: grid; grid-template-columns: 100px 1fr; grid-auto-rows: min-content; gap: var(--nve-ref-space-xs); align-items: start; max-width: 500px;">
+                        <dt nve-text="body sm muted medium">Count</dt>
+                        <dd nve-text="body sm">${drainItem.nodeCount} of ${totalNodes} drained nodes</dd>
+                        <dt nve-text="body sm muted medium">Percentage</dt>
+                        <dd nve-text="body sm">${percentage}%</dd>
+                        <dt nve-text="body sm muted medium">Node List</dt>
+                        <dd><code nve-text="code sm" style="word-break: break-all; overflow-wrap: anywhere;">${drainItem.nodeList}</code>${nodeListSuffix}</dd>
+                        <dt nve-text="body sm muted medium">State</dt>
+                        <dd nve-text="body sm" style="display: flex; flex-wrap: wrap; gap: var(--nve-ref-space-xxs);">${stateTags || '<span nve-text="body sm muted">N/A</span>'}</dd>
+                        <dt nve-text="body sm muted medium">Avg Drain</dt>
+                        <dd nve-text="body sm">${drainItem.averageDrainTime}</dd>
+                        <dt nve-text="body sm muted medium">Oldest Drain</dt>
+                        <dd nve-text="body sm"><time-renderer timestamp="${drainItem.oldestDrainTime}"></time-renderer></dd>
+                        <dt nve-text="body sm muted medium">Reason</dt>
+                        <dd nve-text="body sm" style="word-break: break-word; overflow-wrap: anywhere;">${drainItem.reason || '<span nve-text="body sm muted">No reason specified</span>'}</dd>
+                    </dl>
+                `;
+            },
+            renderLegendItemContent: (item) => {
+                const drainItem = item.metadata;
+
+                const content = document.createElement('div');
+                content.setAttribute('nve-layout', 'column gap:xxs');
+                Object.assign(content.style, {
+                    flex: '1',
+                    minWidth: '0',
+                    width: '0',
+                });
+
+                const textSpan = document.createElement('span');
+                textSpan.textContent = drainItem.reason || 'No reason specified';
+                textSpan.setAttribute('nve-text', 'body sm truncate');
+                Object.assign(textSpan.style, {
+                    width: '100%',
+                    minWidth: '0',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                });
+                content.appendChild(textSpan);
+
+                if (drainItem.scontrolState && drainItem.scontrolState.length > 0) {
+                    const tagsRow = document.createElement('div');
+                    tagsRow.setAttribute('nve-layout', 'row gap:xxs');
+                    drainItem.scontrolState.forEach(state => {
+                        const stateTag = document.createElement('maestro-slurm-scontrol-state-tag');
+                        stateTag.setAttribute('state', state);
+                        stateTag.setAttribute('size', 'xs');
+                        stateTag.setAttribute('readonly', '');
+                        tagsRow.appendChild(stateTag);
+                    });
+                    content.appendChild(tagsRow);
+                }
+
+                return content;
+            },
+            onClick: (item) => {
+                pieChart.hideTooltip();
+                applyNodeFilter(item.metadata);
+            }
+        });
+    }
+</script>
+{{end}}
+
+<!-- Node List Table -->
+{{.Table}} {{end}}
