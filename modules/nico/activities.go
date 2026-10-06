@@ -23,6 +23,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ssaauth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/vaultssh"
 	nicogrpc "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
 )
 
@@ -53,6 +54,11 @@ type activities struct {
 	screeningImage        ScreeningImageConfig
 	dpuRemediationEnabled bool
 	dpuPowerRequests      metric.Int64Counter
+	// sshSigner reads Vault SSH certificate-authority material; nil when
+	// [modules.nico.ssh] is not configured. sshUserCAMount names the mount
+	// holding the user CA — user and host CAs will live on separate mounts.
+	sshSigner      sshCertAuthoritySource
+	sshUserCAMount string
 }
 
 func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activities, error) {
@@ -122,6 +128,18 @@ func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activ
 			client:       restClient,
 			admin:        admin,
 		})
+	}
+
+	// Built at module load so a bad Vault config fails at boot, not on the
+	// first activity.
+	if cfg.SSH != nil {
+		vaultCfg := cfg.SSH.vaultConfig()
+		signer, err := vaultssh.NewSignerSource(vaultCfg)
+		if err != nil {
+			return nil, fmt.Errorf("build ssh signer source: %w", err)
+		}
+		a.sshSigner = signer
+		a.sshUserCAMount = vaultCfg.Mount
 	}
 	return a, nil
 }

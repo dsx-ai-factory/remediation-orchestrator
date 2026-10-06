@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/vaultssh"
 )
 
 // ModuleConfig configures the nico module and its per-data-hall connections.
@@ -71,8 +73,59 @@ type ModuleConfig struct {
 	// disables screening operating system management for this deployment.
 	ScreeningImage ScreeningImageConfig `toml:"screening_image"`
 
+	// SSH configures Maestro's Vault-signed SSH access to screening instances.
+	// Leaving it unset disables the SSH activities for this deployment.
+	SSH *SSHConfig `toml:"ssh"`
+
 	// DataHalls is the list of per-data-hall endpoints.
 	DataHalls []DataHallConfig `toml:"data_halls"`
+}
+
+// Defaults for [modules.nico.ssh.vault_config]. One Vault serves every
+// deployment, so these name the same objects everywhere and only addr and
+// auth_mount_path vary. docs/nico-ssh-vault-setup.md is the contract these
+// mirror; change them together.
+const (
+	defaultSSHAuthRole = "maestro-screening-ssh-issuer"
+	// defaultSSHTokenPath is where the pod spec projects the Vault-audience
+	// service-account token.
+	defaultSSHTokenPath = "/var/run/secrets/vault/token"
+	defaultSSHMount     = "ssh/maestro-screening"
+	defaultSSHRole      = "maestro"
+)
+
+// SSHConfig configures Vault-signed SSH for the nico module.
+type SSHConfig struct {
+	// VaultConfig describes the Vault SSH signing role. Its mount holds the
+	// user CA whose public key screening instances install as
+	// TrustedUserCAKeys. Read it through vaultConfig(), which fills defaults.
+	VaultConfig vaultssh.Config `toml:"vault_config"`
+}
+
+// vaultConfig is VaultConfig with defaults filled in. Validation and the
+// signer source both go through it so they agree on the effective values.
+func (c SSHConfig) vaultConfig() vaultssh.Config {
+	vc := c.VaultConfig
+	if vc.AuthRole == "" {
+		vc.AuthRole = defaultSSHAuthRole
+	}
+	if vc.ServiceAccountTokenPath == "" {
+		vc.ServiceAccountTokenPath = defaultSSHTokenPath
+	}
+	if vc.Mount == "" {
+		vc.Mount = defaultSSHMount
+	}
+	if vc.SSHRole == "" {
+		vc.SSHRole = defaultSSHRole
+	}
+	return vc
+}
+
+func (c SSHConfig) validate() error {
+	if err := c.vaultConfig().Validate(); err != nil {
+		return fmt.Errorf("ssh.vault_config: %w", err)
+	}
+	return nil
 }
 
 // DataHallConfig holds per-data-hall endpoint configuration.
@@ -186,6 +239,12 @@ func (c ModuleConfig) Validate() error {
 
 	if err := c.ScreeningImage.validate(); err != nil {
 		return err
+	}
+
+	if c.SSH != nil {
+		if err := c.SSH.validate(); err != nil {
+			return err
+		}
 	}
 
 	// At least one data hall is required for REST or gRPC routing.

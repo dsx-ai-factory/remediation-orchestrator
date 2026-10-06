@@ -107,6 +107,11 @@ type Module struct {
 	// health report functions
 	machineHealthReportsActFn temporalutil.ExecuteActivityFunc[MachineHealthReportsArgs, MachineHealthReportsResult]
 
+	// ssh functions. Not dispatched yet: the screening operating system
+	// reconciler will call it to fetch TrustedUserCAKeys material, which is
+	// why it has no Starlark binding.
+	fetchSSHUserCAPublicKeyActFn temporalutil.ExecuteActivityFunc[FetchSSHUserCAPublicKeyArgs, FetchSSHUserCAPublicKeyResult]
+
 	// admin functions
 	dpuPowerActFn             temporalutil.ExecuteActivityFunc[DpuPowerArgs, DpuPowerResult]
 	adminPowerActFn           temporalutil.ExecuteActivityFunc[AdminPowerArgs, AdminPowerResult]
@@ -231,6 +236,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.registerTrayActivities(w, moduleName)
 	m.registerTaskRunActivities(w, moduleName)
 	m.registerHealthReportActivities(w, moduleName)
+	m.registerSSHActivities(w, moduleName)
 	m.registerClaimedNodeActivities(w, moduleName)
 	m.registerOperatingSystemActivities(w, moduleName)
 	m.listScreeningOSActFn = temporalutil.NewExecuteActivityFunc(moduleName, "list_operating_systems", m.activities.listOperatingSystemsActivity, screeningListTimeout)

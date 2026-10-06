@@ -17,6 +17,8 @@ on:
   push:
     branches:
       - "**"
+      # Queue branches run through merge_group; duplicate push runs can cancel them.
+      - "!gh-readonly-queue/**"
   workflow_dispatch: {}
 
 permissions:
