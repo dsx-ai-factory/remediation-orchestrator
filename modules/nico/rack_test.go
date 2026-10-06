@@ -384,7 +384,7 @@ func TestFirmwareUpdateRack_RequestAndResponse(t *testing.T) {
 
 // TestFirmwareUpdateRack_PassesSOTMilestoneJSONThrough pins the actual contract:
 // NICo's "version" is an opaque targeted-firmware-version string that it does not
-// interpret, and for RMS-backed racks it carries the SOT milestone JSON. Maestro
+// interpret, and for RMS-backed racks it carries the SOT milestone JSON. Remediation Orchestrator
 // must forward it byte-for-byte rather than parsing, reformatting, or validating
 // it. The neighbouring test uses a semver-looking value, which is legal but is
 // not the shape a DS9 campaign actually sends.

@@ -34,7 +34,7 @@ const (
 )
 
 // SessionStore separates durable routing ownership from live streams, which
-// remain usable only by the accepting Maestro replica.
+// remain usable only by the accepting Remediation Orchestrator replica.
 type SessionStore interface {
 	Claim(context.Context, ClaimSessionParams) (SessionLease, error)
 	Renew(context.Context, uuid.UUID, string, uuid.UUID, string, time.Duration) (time.Time, error)
@@ -285,7 +285,7 @@ func (s *Server) serveSession(session *LocalSession, leaseDeadline time.Time) er
 }
 
 // Tunnel authenticates and correlates the Agent-initiated stream because
-// Maestro cannot open a stream on the Agent-owned Connect RPC.
+// Remediation Orchestrator cannot open a stream on the Agent-owned Connect RPC.
 func (s *Server) Tunnel(stream callhomev1.AgentCallHome_TunnelServer) error {
 	identity, err := s.identityResolver.ResolveAgentIdentity(stream.Context())
 	if err != nil {

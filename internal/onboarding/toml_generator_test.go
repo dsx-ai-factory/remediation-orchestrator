@@ -526,7 +526,7 @@ func TestModuleConfigsFromRequest_UnknownModule(t *testing.T) {
 }
 
 // TestParseModuleConfigsTOML_NestedSSH ensures that a nested SSH section pasted
-// from an existing maestro deployment values.yaml (with [ssh.teleport],
+// from an existing Remediation Orchestrator deployment values.yaml (with [ssh.teleport],
 // [ssh.teleport.labels], and multiple [ssh.client_options.*] tables) can be
 // parsed via the advanced config TOML path and round-tripped into the ssh
 // module config struct with the same shape a direct TOML decode would give.

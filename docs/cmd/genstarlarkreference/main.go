@@ -22,7 +22,7 @@ func main() {
 	outJSON := flag.String("out-json", "", "output JSON file")
 	outDocsDir := flag.String("out-docs-dir", "", "output directory for generated MDX pages")
 	starlarkSpec := flag.String("starlark-spec", "", "vendored Starlark spec.md file")
-	moduleConfig := flag.String("module-config", "", "Maestro module TOML config for static module docs")
+	moduleConfig := flag.String("module-config", "", "Remediation Orchestrator module TOML config for static module docs")
 	flag.Parse()
 
 	if *outJSON == "" {

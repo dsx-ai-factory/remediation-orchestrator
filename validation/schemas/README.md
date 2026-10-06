@@ -9,10 +9,10 @@ JSON Schema definitions for GPU cluster validation test results. Schemas are ver
 | **3.0.0** | [3.0.0/](3.0.0/) | Schema landed, no parser yet | test decision record (L2 to L3 contract) |
 | **2.1.0** | [2.1.0/](2.1.0/) | Production-ready | screen_test_results.json (test-produced) |
 | **2.0.0** | [2.0.0/](2.0.0/) | Production-ready | screen_test_results.json (test-produced) |
-| **1.0.2** | [1.0.2/](1.0.2/) | Production | combined_results.json (Maestro-aggregated) |
+| **1.0.2** | [1.0.2/](1.0.2/) | Production | combined_results.json (aggregated by Remediation Orchestrator) |
 | **1.0.1** | [1.0.1/](1.0.1/) | Superseded by 1.0.2 | combined_results.json |
 
-**1.0.2** — Added `failed_members` vs 1.0.1. Maestro aggregates wfrun metadata; artifact paths as keys; extended_results for MNST.
+**1.0.2** — Added `failed_members` vs 1.0.1. Remediation Orchestrator aggregates wfrun metadata; artifact paths as keys; extended_results for MNST.
 **2.0.0** — Self-describing, universal structure; test_definition, execution_summary, results; multi-host and iteration support.
 **2.1.0** — `cluster_id` optional and deprecated; new `producer` object. Any valid 2.0.0 payload is valid after bumping `schema_version`.
 **3.0.0** — Full rewrite as the test decision record. Evidence and conclusions are kept apart: metrics record what was measured, and a per-result `verdict` records what came of applying the criteria, each evaluation carrying the rule it applied in full. Not backward compatible with 2.x.
@@ -45,7 +45,7 @@ that. The result is `screen-test-results/3.0.0`, the dispatch is
 
 ### Characteristics
 
-- **1.0.x**: Maestro aggregates wfrun metadata; artifact paths as keys; test-specific extended_results; typical size 285 KB–1.4 MB.
+- **1.0.x**: Remediation Orchestrator aggregates wfrun metadata; artifact paths as keys; test-specific extended_results; typical size 285 KB–1.4 MB.
 - **2.0.0**: Self-describing (units, criteria included); one parser for all tests; clear separation of test_definition, execution_summary, results; multi-host and iteration support.
 - **3.0.0**: Each pass/fail rule is an explicit criterion carried by the evaluation it produced, rather than an implicit `pass_criteria` blob on the metric; typed targets rather than hostnames; a `verdict` that separates whether the test met its bar from whether the infrastructure ran at all; objects open by default.
 

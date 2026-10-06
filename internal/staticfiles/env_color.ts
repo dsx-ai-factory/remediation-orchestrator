@@ -191,11 +191,6 @@ export function updateEnvColor(color: string): void {
         '--nve-sys-text-link-visited-color',
         toHex(...visitedFinal)
     )
-
-    // Update Maestro logo SVG fill colors
-    document.querySelectorAll<SVGElement>('.st7, .st8').forEach((el) => {
-        el.style.fill = color
-    })
 }
 
 declare global {

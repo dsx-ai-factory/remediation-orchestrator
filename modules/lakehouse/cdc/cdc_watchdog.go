@@ -22,7 +22,7 @@ package cdc
 //
 // Escalation ladder (the 3-layer design):
 //   L1 (guarantee): max_slot_wal_keep_size on the source, enforced by the
-//       Postgres checkpointer — it cannot die with any Maestro process. Set on
+//       Postgres checkpointer — it cannot die with any Remediation Orchestrator process. Set on
 //       the local dev PG; real sources set it via maestro-db deployment values.
 //   L2 (this file): warn at 50% of cdc_slot_budget_bytes, error at 80%, and
 //       DROP the slot only on a sustained compound predicate — retained >=

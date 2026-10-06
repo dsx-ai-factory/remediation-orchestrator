@@ -10,9 +10,9 @@
 
 # SSH connectivity smoke test.
 #
-# Verifies the minimum reachability needed before running Maestro workflows
+# Verifies the minimum reachability needed before running Remediation Orchestrator workflows
 # against a node. Using the host supplied in the ssh module's onboarding form
-# (smoke_test_host), it checks that Maestro can:
+# (smoke_test_host), it checks that Remediation Orchestrator can:
 # - run ssh.bash directly against the host; and
 # - run command.execute (command transport) against the host.
 #

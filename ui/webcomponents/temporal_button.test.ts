@@ -100,7 +100,7 @@ describe('temporal-button navigation', () => {
         )
     })
 
-    test('does not add Maestro tenant parameters to Temporal or Grafana', () => {
+    test('does not add Remediation Orchestrator tenant parameters to Temporal or Grafana', () => {
         window.history.replaceState({}, '', '/?tenant=page')
         const element = render()
         const open = jest.spyOn(window, 'open').mockImplementation(() => {

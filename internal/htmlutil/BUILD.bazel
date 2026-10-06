@@ -31,6 +31,7 @@ go_library(
         "templates/table.html",
         "templates/tabs.html",
         "templates/logo.svg",
+        "templates/nvidia-favicon.ico",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil",
     visibility = ["//visibility:public"],

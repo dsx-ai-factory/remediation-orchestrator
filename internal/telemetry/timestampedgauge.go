@@ -18,7 +18,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-// Timestamped gauges are needed because many Maestro gauge-producing jobs run on
+// Timestamped gauges are needed because many Remediation Orchestrator gauge-producing jobs run on
 // only one worker at a time, while all workers continue exporting their last
 // recorded gauge values on every collection interval. Without a freshness signal,
 // stale worker-local values and fresh values are indistinguishable in queries.
@@ -37,7 +37,7 @@ import (
 //	  )
 //
 // The unit is "s", so an exporter applying OpenTelemetry unit naming publishes
-// this series with a "_seconds" suffix. Maestro's metrics reach Grafana through
+// this series with a "_seconds" suffix. Remediation Orchestrator's metrics reach Grafana through
 // the OTLP collector, which does not add it, so the bare name is what queries
 // there must use. Confirm against your own pipeline before writing a query.
 

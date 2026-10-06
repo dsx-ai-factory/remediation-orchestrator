@@ -73,7 +73,7 @@ type SmokeTestContext struct {
 // tests must additionally implement either InProcessSmokeTest or
 // ScriptSmokeTest. Pick the flavor by where the check needs to run:
 //
-//   - InProcessSmokeTest runs in the Maestro HTTP handler. It only sees the
+//   - InProcessSmokeTest runs in the Remediation Orchestrator HTTP handler. It only sees the
 //     parsed ModuleConfig (plus the DB and any plain URLs) - no module
 //     instances. Use it for cheap, side-effect-free checks: config shape,
 //     DB lookups, URL stitching.
@@ -99,7 +99,7 @@ type SmokeTest interface {
 	Description() string
 }
 
-// InProcessSmokeTest runs synchronously inside the Maestro HTTP handler.
+// InProcessSmokeTest runs synchronously inside the Remediation Orchestrator HTTP handler.
 // See the SmokeTest doc comment for why it CANNOT use module instances.
 type InProcessSmokeTest interface {
 	SmokeTest

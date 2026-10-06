@@ -663,7 +663,9 @@ func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, client
 		return nil, nil, fmt.Errorf("failed to get SSH client config: %w", err)
 	}
 	skipJumpbox := false
-	if sa.featureFlags != nil {
+	if sa.config.TeleportSkipJumpbox != nil {
+		skipJumpbox = *sa.config.TeleportSkipJumpbox
+	} else if sa.featureFlags != nil {
 		enabled, ffErr := sa.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHTeleportSkipJumpbox)
 		if ffErr != nil {
 			logger.Warn("failed to check Teleport direct-to-target feature flag, defaulting to Teleport jumpbox flow", "error", ffErr)
@@ -716,8 +718,8 @@ func (sa *sshActivities) makeClientToHostViaTeleport(ctx context.Context, client
 	if !skipJumpbox {
 		// << -------------------------------- JUMPBOX PATH START -------------------------------- >>
 		// The jumpbox path is a full alternative flow vs. direct connection.
-		// Maestro (SCP) dials the jumpbox via Teleport Proxy, which client then dials the target host via native SSH.
-		// Thus, Teleport-enabled connection is only established between Maestro and the jumpbox.
+		// Remediation Orchestrator (SCP) dials the jumpbox via Teleport Proxy, then connects from the jumpbox to the target host via native SSH.
+		// Thus, the Teleport connection is only established between the orchestrator and the jumpbox.
 		// This is to enable certain environments where Teleport agents are not installed on compute nodes, and only on management nodes.
 		// In other environments where Teleport agents are installed on compute nodes, we should use the direct connection path.
 		if useTeleportJumpbox {
@@ -1788,9 +1790,10 @@ func (sa *sshActivities) writeFileActivity(ctx context.Context, args writeFileAc
 	}, nil
 }
 
-// Module is the Maestro module for SSH operations.
+// Module is the Remediation Orchestrator module for SSH operations.
 type Module struct {
 	name         string
+	config       *ModuleConfig
 	executeFn    temporalutil.ExecuteActivityFunc[executeActivityArgs, executeActivityResult]
 	bashFn       temporalutil.ExecuteActivityFunc[bashActivityArgs, bashActivityResult]
 	cancelBashFn temporalutil.ExecuteActivityFunc[cancelBashActivityArgs, cancelBashActivityResult]
@@ -1815,7 +1818,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, nr *noderegistry.Module, ff fe
 		featureFlags: ff,
 	}
 
-	m := &Module{}
+	m := &Module{config: cfgCopy}
 
 	// Default timeouts for the activity itself, distinct from SSH connection timeouts.
 	// HeartbeatTimeout must be longer than the heartbeat goroutine's ticker interval.
@@ -1864,6 +1867,68 @@ func NewModule(mc *ModuleConfig, w worker.Worker, nr *noderegistry.Module, ff fe
 	return m, nil
 }
 
+func (m *Module) useTeleport(ctx workflow.Context) (bool, error) {
+	version := workflow.GetVersion(ctx, "ssh_use_teleport_config", workflow.DefaultVersion, 1)
+	if version == 1 && m.config != nil {
+		configured, err := m.config.GetUseTeleport(ctx)
+		if err != nil {
+			return false, err
+		}
+		if configured != nil {
+			return *configured, nil
+		}
+	}
+	return m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleport)
+}
+
+func (m *Module) useTeleportGlobally(ctx context.Context) (bool, error) {
+	if m.config != nil && m.config.UseTeleport != nil {
+		return *m.config.UseTeleport, nil
+	}
+	if m.featureFlags == nil {
+		return false, nil
+	}
+	return m.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHUseTeleport)
+}
+
+// useTeleportDirect selects the Teleport direct client options. The
+// configuration takes precedence over the ssh_use_teleport_direct feature flag.
+func (m *Module) useTeleportDirect(ctx workflow.Context) (bool, error) {
+	version := workflow.GetVersion(ctx, "ssh_use_teleport_direct_config", workflow.DefaultVersion, 1)
+	if version == 1 && m.config != nil {
+		configured, err := m.config.GetUseTeleportDirect(ctx)
+		if err != nil {
+			return false, err
+		}
+		if configured != nil {
+			return *configured, nil
+		}
+	}
+	return m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleportDirect)
+}
+
+// useTeleportDirectGlobally is the non-workflow counterpart of useTeleportDirect.
+func (m *Module) useTeleportDirectGlobally(ctx context.Context) (bool, error) {
+	if m.config != nil && m.config.UseTeleportDirect != nil {
+		return *m.config.UseTeleportDirect, nil
+	}
+	if m.featureFlags == nil {
+		return false, nil
+	}
+	return m.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHUseTeleportDirect)
+}
+
+// tunnelUseTeleportGlobally selects whether SSH tunnels go through Teleport.
+func (m *Module) tunnelUseTeleportGlobally(ctx context.Context) (bool, error) {
+	if m.config != nil && m.config.TunnelUseTeleport != nil {
+		return *m.config.TunnelUseTeleport, nil
+	}
+	if m.featureFlags == nil {
+		return false, nil
+	}
+	return m.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHTunnelUseTeleport)
+}
+
 // ExecuteResult is the Starlark type representing the result of an SSH command.
 type ExecuteResult struct {
 	Stdout   string `json:"stdout"`
@@ -1889,9 +1954,9 @@ func (m *Module) ExecuteCommand(ctx workflow.Context, args command.ExecuteComman
 	v := workflow.GetVersion(ctx, "ssh_use_teleport_ff_v2", workflow.DefaultVersion, 2)
 	switch v {
 	case 1:
-		useTeleport, err = m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleport)
+		useTeleport, err = m.useTeleport(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to check if Teleport is enabled via feature flags: %w", err)
+			return nil, fmt.Errorf("failed to determine whether to use Teleport: %w", err)
 		}
 	}
 	// END: Deprecated block of code
@@ -1911,9 +1976,9 @@ func (m *Module) ExecuteCommand(ctx workflow.Context, args command.ExecuteComman
 	v = workflow.GetVersion(ctx, "ssh_use_teleport_ff", workflow.DefaultVersion, 2)
 	switch v {
 	case 1, 2:
-		useTeleport, err = m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleport)
+		useTeleport, err = m.useTeleport(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to check if Teleport is enabled via feature flags: %w", err)
+			return nil, fmt.Errorf("failed to determine whether to use Teleport: %w", err)
 		}
 	}
 
@@ -1923,9 +1988,9 @@ func (m *Module) ExecuteCommand(ctx workflow.Context, args command.ExecuteComman
 	switch v {
 	case 1:
 		var useTeleportDirect bool
-		useTeleportDirect, err = m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleportDirect)
+		useTeleportDirect, err = m.useTeleportDirect(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to check if Teleport direct connection is enabled via feature flags: %w", err)
+			return nil, fmt.Errorf("failed to determine whether to use Teleport direct connection: %w", err)
 		}
 		if useTeleportDirect {
 			clientOptionsName = clientOptionsNameTeleportDirect
@@ -2035,12 +2100,19 @@ func (m *Module) resolveHostInfo(ctx workflow.Context, nodeID, hostname string, 
 	v := workflow.GetVersion(ctx, "ssh_resolve_host_address_use_teleport", workflow.DefaultVersion, 1)
 	switch v {
 	case 1:
-		useTeleport, err = m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleport)
+		useTeleport, err = m.useTeleport(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("failed to check if Teleport is enabled via feature flags: %w", err)
+			return nil, fmt.Errorf("failed to determine whether to use Teleport: %w", err)
 		}
 	}
 
+	return m.resolveHostInfoForTransport(ctx, nodeID, hostname, ip, useTeleport)
+}
+
+// resolveHostInfoForTransport resolves the host for a transport the caller has
+// already chosen, so an explicit connection strategy and the host address cannot disagree.
+func (m *Module) resolveHostInfoForTransport(ctx workflow.Context, nodeID, hostname string, ip netip.Addr, useTeleport bool) (*resolvedHostInfo, error) {
+	var err error
 	var node *noderegistry.DatacenterNode
 	// Lookup node if nodeID is provided
 	if nodeID != "" {
@@ -2092,21 +2164,18 @@ func (m *Module) CreateTunnel(ctx context.Context, args TunnelArgs) (*Tunnel, er
 	}
 	args.UseTeleport = false
 	args.ClientOptionsName = clientOptionsNameDefault
-	if m.featureFlags != nil {
-		enabled, err := m.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHTunnelUseTeleport)
-		if err != nil {
-			slog.WarnContext(ctx, "failed to check Teleport feature flag, using native SSH tunnel", "error", err)
-		} else {
-			args.UseTeleport = enabled
-		}
+	tunnelUseTeleport, err := m.tunnelUseTeleportGlobally(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "failed to determine whether to use Teleport, using native SSH tunnel", "error", err)
+	} else {
+		args.UseTeleport = tunnelUseTeleport
+	}
 
-		enabled, err = m.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHUseTeleportDirect)
-		if err != nil {
-			slog.WarnContext(ctx, "failed to check Teleport feature flag, using native SSH tunnel", "error", err)
-		} else if enabled {
-			args.ClientOptionsName = clientOptionsNameTeleportDirect
-		}
-
+	useTeleportDirect, err := m.useTeleportDirectGlobally(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "failed to determine whether to use Teleport direct connection, using default client options", "error", err)
+	} else if useTeleportDirect {
+		args.ClientOptionsName = clientOptionsNameTeleportDirect
 	}
 
 	// Look up cached teleport node ID if cluster ID is provided and teleport ID is not already set
@@ -2146,9 +2215,9 @@ func (m *Module) WriteFile(ctx workflow.Context, args WriteFileArgs) (*WriteFile
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve host address: %w", err)
 	}
-	useTeleport, err := m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleport)
+	useTeleport, err := m.useTeleport(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to check if Teleport is enabled via feature flags: %w", err)
+		return nil, fmt.Errorf("failed to determine whether to use Teleport: %w", err)
 	}
 
 	result, err := m.writeFileFn(ctx, writeFileActivityArgs{
@@ -2181,16 +2250,11 @@ func (m *Module) MakeClientToHost(ctx context.Context, host string, clientOption
 		return nil, fmt.Errorf("SSH activities not initialized")
 	}
 
-	// Check Teleport feature flag
-	useTeleport := false
-	if m.featureFlags != nil {
-		enabled, err := m.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHUseTeleport)
-		if err != nil {
-			// Log warning but don't fail - default to direct SSH
-			slog.WarnContext(ctx, "failed to check Teleport feature flag, using native SSH", "error", err)
-		} else {
-			useTeleport = enabled
-		}
+	useTeleport, err := m.useTeleportGlobally(ctx)
+	if err != nil {
+		// Log warning but don't fail - default to direct SSH
+		slog.WarnContext(ctx, "failed to determine whether to use Teleport, using native SSH", "error", err)
+		useTeleport = false
 	}
 
 	client, closeFunc, err := m.sa.makeClientToHost(ctx, host, clientOptionsName, useTeleport, teleportNodeID)
@@ -2208,9 +2272,9 @@ func (m *Module) MakeClientToHost(ctx context.Context, host string, clientOption
 // boilerplate from every activity that needs a one-shot SSH session.
 func (m *Module) ExecuteWith(ctx context.Context, host, clusterID string, fn func(client *ssh.Client) error) error {
 	clientOptionsName := clientOptionsNameDefault
-	useTeleportDirect, err := m.featureFlags.IsEnabledGlobally(ctx, FeatureFlagSSHUseTeleportDirect)
+	useTeleportDirect, err := m.useTeleportDirectGlobally(ctx)
 	if err != nil {
-		slog.WarnContext(ctx, "failed to check Teleport direct connection feature flag, using default client options", "error", err)
+		slog.WarnContext(ctx, "failed to determine whether to use Teleport direct connection, using default client options", "error", err)
 	} else if useTeleportDirect {
 		clientOptionsName = clientOptionsNameTeleportDirect
 	}
@@ -2465,9 +2529,9 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				if maximumAttempts > math.MaxInt32 {
 					return nil, fmt.Errorf("maximum_attempts must not exceed %d", math.MaxInt32)
 				}
-				useTeleport, err := m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleport)
+				useTeleport, err := m.useTeleport(ctx)
 				if err != nil {
-					return nil, fmt.Errorf("failed to check if Teleport is enabled via feature flags: %w", err)
+					return nil, fmt.Errorf("failed to determine whether to use Teleport: %w", err)
 				}
 				transportHost := host
 				teleportNodeID := ""
@@ -2505,9 +2569,9 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					checkTeleportDirect = v > 1
 				}
 				if checkTeleportDirect {
-					useTeleportDirect, directErr := m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleportDirect)
+					useTeleportDirect, directErr := m.useTeleportDirect(ctx)
 					if directErr != nil {
-						return nil, fmt.Errorf("failed to check if Teleport is enabled via feature flags: %w", directErr)
+						return nil, fmt.Errorf("failed to determine whether to use Teleport direct connection: %w", directErr)
 					}
 					if useTeleportDirect {
 						clientOptionsName = clientOptionsNameTeleportDirect
@@ -2540,7 +2604,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "script", Doc: "The Bash script string to execute."},
 				{Name: "cluster_id", Doc: "The cluster ID of the target host.", Optional: true, Default: ""},
 				{Name: "env", Doc: "A dict of environment variables (string:string) to set for the script.", Optional: true, Default: map[string]string{}},
-				{Name: "connection_strategy", Doc: `The connection strategy to use for the SSH connection. Either 'native' or 'teleport'. If not provided, the strategy is determined by the 'ssh_use_teleport' feature flag setting.
+				{Name: "connection_strategy", Doc: `The connection strategy to use for the SSH connection. Either 'native' or 'teleport'. If not provided, the strategy is determined by modules.ssh.use_teleport, falling back to the 'ssh_use_teleport' feature flag when the setting is absent.
 
 Set this explicitly when a workflow needs to override that default.`, Optional: true, Default: ""},
 				{Name: "client_options_name", Doc: "The name of the client options to use for the SSH connection. If not provided, the default client options are used.", Optional: true, Default: ""},
@@ -2571,17 +2635,17 @@ Set this explicitly when a workflow needs to override that default.`, Optional: 
 				switch v {
 				case 1:
 					var err error
-					useTeleport, err = m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleport)
+					useTeleport, err = m.useTeleport(ctx)
 					if err != nil {
-						return nil, fmt.Errorf("failed to check if Teleport is enabled via feature flags: %w", err)
+						return nil, fmt.Errorf("failed to determine whether to use Teleport: %w", err)
 					}
 				case 2:
 					switch connectionStrategy {
 					case "":
 						var err error
-						useTeleport, err = m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleport)
+						useTeleport, err = m.useTeleport(ctx)
 						if err != nil {
-							return nil, fmt.Errorf("failed to check if Teleport is enabled via feature flags: %w", err)
+							return nil, fmt.Errorf("failed to determine whether to use Teleport: %w", err)
 						}
 					case StarlarkConnectionStrategyNative:
 						useTeleport = false
@@ -2600,7 +2664,13 @@ Set this explicitly when a workflow needs to override that default.`, Optional: 
 					if parseErr != nil {
 						providedHostname = host
 					}
-					hostInfo, resolveErr := m.resolveHostInfo(ctx, nodeID, providedHostname, providedIP)
+					var hostInfo *resolvedHostInfo
+					var resolveErr error
+					if workflow.GetVersion(ctx, "ssh_bash_resolve_host_transport", workflow.DefaultVersion, 1) == 1 {
+						hostInfo, resolveErr = m.resolveHostInfoForTransport(ctx, nodeID, providedHostname, providedIP, useTeleport)
+					} else {
+						hostInfo, resolveErr = m.resolveHostInfo(ctx, nodeID, providedHostname, providedIP)
+					}
 					if resolveErr != nil {
 						return nil, fmt.Errorf("failed to resolve SSH node: %w", resolveErr)
 					}
@@ -2630,9 +2700,9 @@ Set this explicitly when a workflow needs to override that default.`, Optional: 
 					v = workflow.GetVersion(ctx, "ssh_use_teleport_direct_in_bash", workflow.DefaultVersion, 1)
 					switch v {
 					case 1:
-						useTeleportDirect, err := m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleportDirect)
+						useTeleportDirect, err := m.useTeleportDirect(ctx)
 						if err != nil {
-							return nil, fmt.Errorf("failed to check if Teleport direct connection is enabled via feature flags: %w", err)
+							return nil, fmt.Errorf("failed to determine whether to use Teleport direct connection: %w", err)
 						}
 						if useTeleportDirect {
 							clientOptionsName = clientOptionsNameTeleportDirect
@@ -2695,12 +2765,21 @@ Set this explicitly when a workflow needs to override that default.`, Optional: 
 				v = workflow.GetVersion(ctx, "ssh_use_teleport_direct_in_write_file", workflow.DefaultVersion, 1)
 				switch v {
 				case 1:
-					useTeleportDirect, err := m.featureFlags.IsEnabled(ctx, FeatureFlagSSHUseTeleportDirect)
+					useTeleportDirect, err := m.useTeleportDirect(ctx)
 					if err != nil {
-						return 0, fmt.Errorf("failed to check if Teleport direct connection is enabled via feature flags: %w", err)
+						return 0, fmt.Errorf("failed to determine whether to use Teleport direct connection: %w", err)
 					}
 					if useTeleportDirect {
 						clientOptionsName = clientOptionsNameTeleportDirect
+					}
+				}
+
+				useTeleport := false
+				if workflow.GetVersion(ctx, "ssh_write_file_use_teleport", workflow.DefaultVersion, 1) == 1 {
+					var err error
+					useTeleport, err = m.useTeleport(ctx)
+					if err != nil {
+						return 0, fmt.Errorf("failed to determine whether to use Teleport: %w", err)
 					}
 				}
 
@@ -2709,6 +2788,7 @@ Set this explicitly when a workflow needs to override that default.`, Optional: 
 					RemotePath:        path,
 					File:              file,
 					ClientOptionsName: clientOptionsName,
+					UseTeleport:       useTeleport,
 					TeleportNodeID:    teleportNodeID,
 				}).Get(ctx)
 				if err != nil {

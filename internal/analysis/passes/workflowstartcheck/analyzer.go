@@ -9,7 +9,7 @@
 // its affiliates is strictly prohibited.
 
 // Package workflowstartcheck prevents Temporal workflows from being started
-// outside Maestro's tenant-aware or explicitly global execution boundaries.
+// outside Remediation Orchestrator's tenant-aware or explicitly global execution boundaries.
 package workflowstartcheck
 
 import (
@@ -26,7 +26,7 @@ import (
 
 const workflowExecPackage = "github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 
-// Analyzer reports Temporal workflow starts which bypass Maestro's execution
+// Analyzer reports Temporal workflow starts which bypass Remediation Orchestrator's execution
 // boundaries.
 var Analyzer = &analysis.Analyzer{
 	Name: "workflowstartcheck",

@@ -1,6 +1,6 @@
 # Secrets Package
 
-Secure secrets management for Maestro workflows and activities using Temporal's context propagation mechanism.
+Secure secrets management for Remediation Orchestrator workflows and activities using Temporal's context propagation mechanism.
 
 ## Overview
 
@@ -10,7 +10,7 @@ This package provides a secure way to pass secrets from workflows to activities 
 
 ### Declaring Secrets in Configuration
 
-Secrets are declared in the Maestro `config.toml` file under the top-level `[secrets]` section. Secret values may reference environment variables using the `{env:VARIABLE_NAME}` syntax:
+Secrets are declared in the Remediation Orchestrator `config.toml` file under the top-level `[secrets]` section. Secret values may reference environment variables using the `{env:VARIABLE_NAME}` syntax:
 
 ```toml
 [secrets]
@@ -19,11 +19,11 @@ api_key = "{env:API_KEY}"
 ssh_private_key = "{env:SSH_PRIVATE_KEY}"
 ```
 
-The environment variables (e.g., `DATABASE_PASSWORD`, `API_KEY`) should be set in the environment where Maestro runs. The config loader resolves these references before the values are used by either the static or dynamic loading path.
+The environment variables (e.g., `DATABASE_PASSWORD`, `API_KEY`) should be set in the environment where Remediation Orchestrator runs. The config loader resolves these references before the values are used by either the static or dynamic loading path.
 
 ### Static and Dynamic Loading
 
-Statically loaded modules use the secrets resolved when Maestro starts. Changing those values requires a restart, preserving the existing static-module behavior.
+Statically loaded modules use the secrets resolved when Remediation Orchestrator starts. Changing those values requires a restart, preserving the existing static-module behavior.
 
 Dynamically loaded modules bind secrets from the same parsed tenant config used to construct the module on every activity attempt. Normal dispatch uses the tenant's active config, while a dispatch with a `ConfigRef` uses that pinned draft config. This keeps module configuration and secret values in one internally consistent snapshot and lets a retry observe a newly activated config.
 

@@ -19,7 +19,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-// Counter tracks runtime usage of the cluster_id parameter across maestro
+// Counter tracks runtime usage of the cluster_id parameter across Remediation Orchestrator
 // Go functions. Used to drive the cluster_id sunset by surfacing which
 // functions still receive non-empty cluster_id values per environment.
 //

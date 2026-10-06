@@ -170,9 +170,9 @@ func ConvertIssueSearchSchemeV2ToV3(v2Result *models.IssueSearchSchemeV2) (*mode
 	return &v3Result, nil
 }
 
-// ConvertIssueCommentPageV2ToV3 converts a v2 comment page to maestro's
+// ConvertIssueCommentPageV2ToV3 converts a v2 comment page to Remediation Orchestrator's
 // v3-shaped WorkItemCommentPageScheme. Wiki Markup bodies are converted to
-// ADF along the way. The maestro shape is used instead of upstream's
+// ADF along the way. The Remediation Orchestrator shape is used instead of upstream's
 // IssueCommentPageScheme because it preserves jsdPublic as *bool. The
 // upstream bool collapses "absent" and "false" into the same Go zero value.
 func ConvertIssueCommentPageV2ToV3(v2Page *models.IssueCommentPageSchemeV2) (*atlassian.WorkItemCommentPageScheme, error) {
@@ -615,7 +615,7 @@ func (c *connectionImpl) IssueCommentEdit(ctx context.Context, issueKeyOrID, com
 // build the URL with optional expand, send the comment as the request body,
 // parse the response into the *bool-aware WorkItemCommentScheme. v2 bodies
 // flow as Wiki Markup strings on both the request and response sides — the
-// ADF the maestro write path produces gets converted out, and the Wiki
+// ADF the Remediation Orchestrator write path produces gets converted out, and the Wiki
 // Markup Jira returns gets converted back to ADF on the way in.
 func (c *connectionImpl) issueCommentWrite(ctx context.Context, method, endpoint string, expand []string, comment any) (*atlassian.WorkItemCommentScheme, *models.ResponseScheme, error) {
 	if len(expand) > 0 {

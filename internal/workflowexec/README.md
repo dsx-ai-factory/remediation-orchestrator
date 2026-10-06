@@ -1,6 +1,6 @@
 # Workflow execution scope
 
-The `workflowexec` package is Maestro's required entry point for starting
+The `workflowexec` package is Remediation Orchestrator's required entry point for starting
 Temporal workflows and creating schedules. It keeps tenant-owned and global
 execution in one package while exposing distinct capabilities, so ownership is
 visible at each call site.

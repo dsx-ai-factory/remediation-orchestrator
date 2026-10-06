@@ -82,7 +82,7 @@ type Maestro struct {
 // (ExecuteWorkflowFromWorkflow, ExecuteChildWorkflow).
 //
 // rt is expected to already be the per-tenant runtime for the calling context's
-// tenant. The minimal maestro's tenantRuntimeBuilder simply returns rt for any
+// tenant. The minimal instance's tenantRuntimeBuilder simply returns rt for any
 // non-default tenant lookup, so script-load paths work without a separate
 // config-fetcher injection.
 func NewMinimal(ctx context.Context, s store.Store, rt *scriptrt.Runtime, w worker.Worker, tenantWorkflowExecutor *workflowexec.TenantExecutor) *Maestro {

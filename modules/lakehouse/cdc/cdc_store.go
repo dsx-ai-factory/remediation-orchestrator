@@ -16,7 +16,7 @@ package cdc
 //
 // Two backends, selected by cdc_changelog_backend: s3Store (cdc_s3.go — rook
 // RGW in-cluster, MinIO, AWS) and gcsStore (cdc_gcs.go — native GCS over
-// ADC/Workload Identity, no static keys). Every maestro replica sees
+// ADC/Workload Identity, no static keys). Every Remediation Orchestrator replica sees
 // the same state, so the stager/applier can run wherever Temporal schedules
 // them. Everything the pipeline persists outside Postgres/Delta flows through
 // this interface; nothing else may touch the bucket directly, or a multi-pod

@@ -171,7 +171,7 @@ func openInNewWindowAttrs(_, _ string) map[string]string {
 	}
 }
 
-// Timeline returns an ActionConfig that links to the Maestro timeline view.
+// Timeline returns an ActionConfig that links to the Remediation Orchestrator timeline view.
 func Timeline(extract WorkflowIDExtractor) ActionConfig {
 	return ActionConfig{
 		IconName: "maestro-timeline",
@@ -203,7 +203,7 @@ func Analysis(extract WorkflowIDExtractor) ActionConfig {
 	}
 }
 
-// Debug returns an ActionConfig that links to the Maestro debug view.
+// Debug returns an ActionConfig that links to the Remediation Orchestrator debug view.
 func Debug(extract WorkflowIDExtractor) ActionConfig {
 	return ActionConfig{
 		IconName: "maestro-debug",

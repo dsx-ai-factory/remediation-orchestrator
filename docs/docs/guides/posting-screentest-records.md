@@ -1,20 +1,20 @@
 ---
 sidebar_position: 6
-description: Post 3.x screen test result records to Maestro directly from the test framework that produced them, and read them back
+description: Post 3.x screen test result records to Remediation Orchestrator directly from the test framework that produced them, and read them back
 ---
 
 # Posting Screen Test Records
 
 ## Why This Endpoint Exists
 
-A screen test result usually reaches Maestro through a workflow: the test framework
+A screen test result usually reaches Remediation Orchestrator through a workflow: the test framework
 uploads its result file to object storage, and the workflow that dispatched the run
-fetches and parses it. That only works for runs Maestro dispatched, because the
+fetches and parses it. That only works for runs Remediation Orchestrator dispatched, because the
 workflow supplies the run's identity.
 
 A 3.x test decision record identifies itself — `record_id`, `correlation_id`, and
 `framework` are in the document — so it can arrive without a workflow behind it. A test
-framework posts the record to Maestro, and Maestro validates it against its schema and
+framework posts the record to Remediation Orchestrator, which validates it against its schema and
 keeps the whole record, all in the same request.
 
 The generic script API described in
@@ -28,7 +28,7 @@ was sound.
 ```mermaid
 sequenceDiagram
     participant FW as Test framework
-    participant API as Maestro ingest endpoint
+    participant API as Remediation Orchestrator ingest endpoint
     participant DB as test_decision_records
 
     FW->>API: POST /api/v1/test-dispatch-results/records?tenant={tenant}<br/>X-Nvproxy-Auth-Token + record
@@ -104,7 +104,7 @@ where reading it stopped.
 
 ### Errors From Shared Request Handling
 
-Every Maestro route shares the same routing and authorization, and they answer some
+Every Remediation Orchestrator route shares the same routing and authorization, and they answer some
 requests themselves. Their responses carry no `stage`, and some are plain text.
 
 | Status | Body | Meaning |
@@ -112,16 +112,16 @@ requests themselves. Their responses carry no `stage`, and some are plain text.
 | `401 Unauthorized` | `{"error": "unauthorized"}`, or plain text `Unauthorized` where the deployment requires login | The token is missing or invalid. |
 | `403 Forbidden` | `{"error": "forbidden", "scope": "screentest:ingest"}` | The token's application lacks `screentest:ingest`. See [Authentication](#authentication-and-provisioning). |
 | `404 Not Found` | Plain text `tenant not found` | The named tenant does not exist. |
-| `500 Internal Server Error` | Plain text `Internal Server Error`, or `{"error": "authorization_failed"}` | Maestro failed in a way the endpoint did not catch, or the authorization check itself failed. Deliver it again. |
+| `500 Internal Server Error` | Plain text `Internal Server Error`, or `{"error": "authorization_failed"}` | Remediation Orchestrator failed in a way the endpoint did not catch, or the authorization check itself failed. Deliver it again. |
 
-The reverse proxy in front of Maestro verifies the token before Maestro sees the request,
+The reverse proxy in front of Remediation Orchestrator verifies the token before the orchestrator sees the request,
 and can refuse it with a response of its own.
 
 ## Violations
 
 A violation is a place where the record does not match the JSON Schema for its
 `schema_version`. **A violation never rejects a record**: the record is kept, and its
-violations are kept beside it and returned. A record is refused only when Maestro cannot
+violations are kept beside it and returned. A record is refused only when Remediation Orchestrator cannot
 key or store it, as the `422` row above lists.
 
 | Field | What it holds |
@@ -133,14 +133,14 @@ key or store it, as the `422` row above lists.
 At most 100 violations are listed. A record with more ends its list with a `TRUNCATED`
 entry that says how many were left out.
 
-Maestro checks the schema and nothing more. Rules of the contract that JSON Schema cannot
+Remediation Orchestrator checks the schema and nothing more. Rules of the contract that JSON Schema cannot
 express, such as how one part of a record relates to another, are not checked at ingest.
 
 To check a record without keeping it, post it with `?dry_run=true`.
 
 ## Redelivery And Corrections
 
-Maestro fingerprints each record as `content_hash`: the SHA-256 of the record in its
+Remediation Orchestrator fingerprints each record as `content_hash`: the SHA-256 of the record in its
 [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) (JSON Canonicalization Scheme) form.
 No change of formatting alters it, and any RFC 8785 implementation reproduces it. Posting
 the same record twice returns `duplicate` and writes nothing, so a framework can retry
@@ -161,8 +161,8 @@ refused, because only one of the values could be kept.
 Kept records are read back from the same collection, with the `screentest:view` scope.
 
 `GET /api/v1/test-dispatch-results/records/{record_id}` returns one record: the fields that
-identify it, its `violations`, `created_at` (when Maestro kept it), and its `document`.
-The document comes back as Maestro stores it, so key order and whitespace can differ from
+identify it, its `violations`, `created_at` (when Remediation Orchestrator kept it), and its `document`.
+The document comes back as Remediation Orchestrator stores it, so key order and whitespace can differ from
 what was posted; its `content_hash` still matches it. Send a `/` in a `record_id` as
 `%2F`. A `record_id` the tenant does not keep is `404`.
 
@@ -174,7 +174,7 @@ its `record_id` for those.
 | --- | --- |
 | `record_id`, `correlation_id`, `producer_run_id` | Exact values, comma-separated for several. `producer_run_id` is the record's own `run_id`. |
 | `framework` | The framework's name, exactly. |
-| `from`, `to` | When Maestro received the record, RFC 3339, both ends inclusive. |
+| `from`, `to` | When Remediation Orchestrator received the record, RFC 3339, both ends inclusive. |
 | `page`, `page_size` | A 1-based page of 1 to 200 records, 100 by default. |
 
 Filters combine. An unknown or blank parameter is `400`, and so is a `page_size` above
@@ -211,7 +211,7 @@ X-Nvproxy-Auth-Token: <oidc-access-token>
 ```
 
 A read names its tenant as a post does. One that names none reads the default tenant, as
-every Maestro read route does. Errors are JSON with an `error` message, as for posting.
+every Remediation Orchestrator read route does. Errors are JSON with an `error` message, as for posting.
 
 ## Authentication And Provisioning
 
@@ -231,7 +231,7 @@ client_id = "<application client id>"
 role = "operator"
 ```
 
-Maestro trusts the reverse proxy in front of it to have verified the token. On a
+Remediation Orchestrator trusts the reverse proxy in front of it to have verified the token. On a
 deployment running with that verification disabled, the endpoint is unauthenticated.
 
 ## Enabling The Module

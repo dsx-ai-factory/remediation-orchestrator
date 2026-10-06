@@ -530,6 +530,64 @@ func TestTenantIsolation_Workflows(t *testing.T) {
 		}
 	})
 
+	t.Run("GetScriptDeletionSummary isolates by tenant", func(t *testing.T) {
+		const emptyScriptName = "empty_deletion_summary.star"
+		if _, err := s.AddNewScript(ctxA, emptyScriptName, "contents", store.DefaultUser); err != nil {
+			t.Fatal(err)
+		}
+		emptySummary, err := s.GetScriptDeletionSummary(ctxA, emptyScriptName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(emptySummary.Workflows) != 0 {
+			t.Fatalf("empty script has %d workflows, want 0", len(emptySummary.Workflows))
+		}
+		if _, err = s.GetScriptDeletionSummary(ctxB, emptyScriptName); !errors.Is(err, store.ErrRowNotFound) {
+			t.Fatalf("other tenant error = %v, want ErrRowNotFound", err)
+		}
+
+		if err = s.UpsertWorkflow(ctxA, scriptName, "tenant_a_workflow", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.UpsertWorkflow(ctxB, scriptName, "tenant_b_workflow", nil); err != nil {
+			t.Fatal(err)
+		}
+
+		summaryA, err := s.GetScriptDeletionSummary(ctxA, scriptName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundTenantA := false
+		for _, workflow := range summaryA.Workflows {
+			if workflow.WorkflowName == "tenant_a_workflow" {
+				foundTenantA = true
+			}
+			if workflow.WorkflowName == "tenant_b_workflow" {
+				t.Fatal("tenant A deletion summary contains tenant B workflow")
+			}
+		}
+		if !foundTenantA {
+			t.Fatal("tenant A deletion summary does not contain tenant A workflow")
+		}
+
+		summaryB, err := s.GetScriptDeletionSummary(ctxB, scriptName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		foundTenantB := false
+		for _, workflow := range summaryB.Workflows {
+			if workflow.WorkflowName == "tenant_b_workflow" {
+				foundTenantB = true
+			}
+			if workflow.WorkflowName == "tenant_a_workflow" {
+				t.Fatal("tenant B deletion summary contains tenant A workflow")
+			}
+		}
+		if !foundTenantB {
+			t.Fatal("tenant B deletion summary does not contain tenant B workflow")
+		}
+	})
+
 	t.Run("SyncWorkflowsForScript isolates by tenant", func(t *testing.T) {
 		const removeName = "remove"
 		threshold := 2

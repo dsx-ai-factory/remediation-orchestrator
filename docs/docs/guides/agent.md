@@ -2,7 +2,9 @@
 sidebar_position: 5
 ---
 
-# Using the Maestro Agent
+<a id="using-the-maestro-agent"></a>
+
+# Using the Remediation Orchestrator Agent
 
 ## What Are Agents?
 
@@ -95,7 +97,7 @@ easy to inspect in `/debug/agents`.
 
 ## Where To Watch Runs
 
-Agent runs are visible in the Maestro debug UI:
+Agent runs are visible in the Remediation Orchestrator debug UI:
 
 | Route | Use |
 | --- | --- |
@@ -130,7 +132,7 @@ result = agent.execute(
 | `tool_params` | yes | A nested dict consumed by `param(module, key)` inside tools. All statically referenced params are validated before the child workflow starts. |
 | `label` | no | Stored in `agent_runs.agent_label` and shown in `/debug/agents`. Defaults to `default`. Use a stable label like `diagnosis`, `CW`, or `failure_handler`. |
 | `debug_metadata` | no | JSON-like metadata stored with the run for later analysis. This is not added to the prompt. |
-| `maestro = {"use_result": True}` | no | Generic Maestro call behavior. It wraps Starlark call errors in `Result`, but an agent decision of `choice == "ERROR"` is still a successful return value. |
+| `maestro = {"use_result": True}` | no | Generic Remediation Orchestrator call behavior. It wraps Starlark call errors in `Result`, but an agent decision of `choice == "ERROR"` is still a successful return value. |
 
 Without `maestro = {"use_result": True}`, the return value is an `AgentWorkflowResults` object:
 
@@ -288,7 +290,7 @@ tool outputs; it does not need direct access to your Starlark variables.
 
 ## Generated Code Restrictions
 
-Every LLM iteration must include a Markdown `starlark` code block. Maestro extracts that code,
+Every LLM iteration must include a Markdown `starlark` code block. Remediation Orchestrator extracts that code,
 validates it, then executes it.
 
 Valid generated code:
@@ -331,7 +333,7 @@ The validator enforces:
 | `choose(...)` is the only finalizer. | The first choice should be a literal valid choice ID. Function calls inside `choose` args are rejected. |
 | `load`, `getattr`, `dir`, and `globals` are forbidden. | These are rejected in generated code and in tool source validation. |
 
-A function tool may internally do multiple Maestro module calls, but that is still one agent tool
+A function tool may internally do multiple Remediation Orchestrator module calls, but that is still one agent tool
 from the LLM's perspective. If a tool is disruptive or multi-step, say that plainly in its
 docstring and return enough structured detail for the next iteration.
 

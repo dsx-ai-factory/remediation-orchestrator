@@ -1,19 +1,21 @@
-# Contributing to Maestro
+<a id="contributing-to-maestro"></a>
 
-Thank you for your interest in Maestro.
+# Contributing to Remediation Orchestrator
+
+Thank you for your interest in Remediation Orchestrator.
 
 ## Private-preview status
 
-Maestro is currently in private preview. This GitHub repository is a generated
+Remediation Orchestrator is currently in private preview. This GitHub repository is a generated
 evaluation snapshot derived using projection tooling from NVIDIA's primary
-Maestro source repository. It is not the source of truth, and changes cannot be
+Remediation Orchestrator source repository. It is not the source of truth, and changes cannot be
 merged into this repository directly because they are replaced by subsequent
 projections.
 
 This project is currently not accepting contributions. In particular, pull
 requests cannot be merged directly into this repository.
 
-The Maestro private-preview distribution is governed by the [NVIDIA Software
+The Remediation Orchestrator private-preview distribution is governed by the [NVIDIA Software
 and Model Evaluation License](LICENSE). NVIDIA-authored source uses
 `LicenseRef-NvidiaProprietary`, while third-party components remain governed by
 their respective licenses. A future public release may use a different project

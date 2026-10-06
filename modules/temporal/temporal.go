@@ -123,7 +123,7 @@ func (tm *Module) Doc() string {
 	return "This module provides functionality for interacting with Temporal."
 }
 
-// GetHostname returns the hostname of the maestro instance using workflow.SideEffect for deterministic behavior
+// GetHostname returns the hostname of the Remediation Orchestrator instance using workflow.SideEffect for deterministic behavior
 func (tm *Module) GetHostname(ctx workflow.Context) (string, error) {
 	var hostname string
 	encoded := workflow.SideEffect(ctx, func(ctx workflow.Context) interface{} {
@@ -180,10 +180,10 @@ func (tm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarD
 			},
 		),
 		"hostname": scriptrt.MakeStarFn(
-			"Gets the hostname of the maestro instance. This is configured via the MAESTRO_HOSTNAME environment variable.",
+			"Gets the hostname of the Remediation Orchestrator instance. This is configured via the MAESTRO_HOSTNAME environment variable.",
 			[]scriptrt.Param{},
 			[]scriptrt.Return{
-				{Name: "hostname", Doc: "The hostname of the maestro instance."},
+				{Name: "hostname", Doc: "The hostname of the Remediation Orchestrator instance."},
 			},
 			func(ctx workflow.Context) (string, error) {
 				return tm.GetHostname(ctx)
@@ -240,7 +240,7 @@ func (tm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarD
 			scriptrt.AllowDuringValidation(),
 		),
 		"on_workflow_toggle": scriptrt.MakeStarFn(
-			"Register a callback workflow to be launched when a workflow is enabled or disabled through the Maestro UI. Cannot be called from within a Temporal workflow.",
+			"Register a callback workflow to be launched when a workflow is enabled or disabled through the Remediation Orchestrator UI. Cannot be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "name", Doc: "The name of the entrypoint"},
 				{Name: "workflow", Doc: "The workflow object to register the entrypoint for"},

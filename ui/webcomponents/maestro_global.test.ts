@@ -1,0 +1,175 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+import { beforeEach, describe, expect, jest, test } from '@jest/globals'
+import init from './maestro_global'
+
+describe('displayModal', () => {
+    beforeEach(() => {
+        document.body.innerHTML = '<div id="global-dialogs"></div>'
+        HTMLElement.prototype.showPopover = jest.fn()
+        HTMLElement.prototype.hidePopover = function hidePopover() {
+            this.dispatchEvent(new Event('close'))
+        }
+        globalThis.requestAnimationFrame = function runImmediately(callback) {
+            callback(0)
+            return 1
+        }
+        init()
+    })
+
+    test('requires form content for submit validation', () => {
+        expect(() => {
+            window.maestro.displayModal({
+                title: 'Invalid modal',
+                isSubmitEnabled: function enableSubmit() {
+                    return true
+                },
+            })
+        }).toThrow('isSubmitEnabled requires formContent')
+    })
+
+    test('rejects implicit submission while the action is disabled', () => {
+        const onSubmit = jest.fn(async function submitModal() {
+            return undefined
+        })
+        window.maestro.displayModal({
+            title: 'Save changes',
+            formContent:
+                '<input name="confirmation" aria-label="Confirmation" />',
+            isSubmitEnabled: function isConfirmed(form) {
+                return form.confirmation === 'confirm'
+            },
+            buttons: [{ label: 'Save', value: 'save' }],
+            onSubmit,
+        })
+
+        const dialog = document.querySelector<HTMLElement>('nve-dialog')!
+        const form = dialog.querySelector('form')!
+        const input = dialog.querySelector<HTMLInputElement>('input')!
+
+        input.value = 'incorrect'
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        form.dispatchEvent(
+            new Event('submit', { bubbles: true, cancelable: true })
+        )
+
+        expect(onSubmit).not.toHaveBeenCalled()
+    })
+
+    async function createPendingModal(withForm: boolean) {
+        let finishSubmit!: () => void
+        const submitFinished = new Promise<void>(function waitForFinish(
+            resolve
+        ) {
+            finishSubmit = resolve
+        })
+        const onSubmit = jest.fn(function submitModal() {
+            return submitFinished
+        })
+        const result = window.maestro.displayModal({
+            title: 'Save changes',
+            formContent: withForm ? '<input name="name" />' : undefined,
+            buttons: [{ label: 'Save', value: 'save' }],
+            onSubmit,
+        })
+        await Promise.resolve()
+        const dialog = document.querySelector<HTMLElement>('nve-dialog')!
+        const submit = function submit() {
+            if (withForm) {
+                dialog
+                    .querySelector('form')!
+                    .dispatchEvent(new Event('submit', { cancelable: true }))
+            } else {
+                dialog
+                    .querySelector<HTMLElement>('[container="solid"]')!
+                    .click()
+            }
+        }
+        return { result, dialog, submit, onSubmit, finishSubmit }
+    }
+
+    test.each([true, false])(
+        'ignores duplicate submission while a request is pending (form: %s)',
+        async (withForm) => {
+            const { result, submit, onSubmit, finishSubmit } =
+                await createPendingModal(withForm)
+            submit()
+            submit()
+            expect(onSubmit).toHaveBeenCalledTimes(1)
+            finishSubmit()
+            await expect(result).resolves.toMatchObject({ confirmed: true })
+        }
+    )
+
+    test.each([true, false])(
+        'ignores successful submission after dismissal (form: %s)',
+        async (withForm) => {
+            const { result, dialog, submit, finishSubmit } =
+                await createPendingModal(withForm)
+            submit()
+            const settled = jest.fn()
+            void result.then(settled)
+            dialog.hidePopover()
+            await Promise.resolve()
+            expect(settled).not.toHaveBeenCalled()
+            finishSubmit()
+            await Promise.resolve()
+            await Promise.resolve()
+            expect(settled).not.toHaveBeenCalled()
+            expect(dialog.isConnected).toBe(false)
+        }
+    )
+
+    test('keeps failures inline for retry and resolves success', async () => {
+        const onSubmit = jest
+            .fn<() => Promise<void>>()
+            .mockRejectedValueOnce(new Error('Save failed'))
+            .mockResolvedValueOnce(undefined)
+        const result = window.maestro.displayModal({
+            title: 'Save changes',
+
+            showSubmitErrors: true,
+            buttons: [{ label: 'Save', value: 'save' }],
+            onSubmit,
+        })
+        await Promise.resolve()
+        const dialog = document.querySelector<HTMLElement>('nve-dialog')!
+        const action = dialog.querySelector<HTMLElement>('[container="solid"]')!
+        action.click()
+        await Promise.resolve()
+        expect(dialog.isConnected).toBe(true)
+        expect(dialog.querySelector('nve-alert')!.textContent).toBe(
+            'Save failed'
+        )
+        expect(action.hasAttribute('disabled')).toBe(false)
+        action.click()
+        await expect(result).resolves.toMatchObject({ confirmed: true })
+        expect(dialog.isConnected).toBe(false)
+    })
+
+    test('resolves a successful submission with default options', async () => {
+        const result = window.maestro.displayModal({
+            title: 'Save changes',
+            buttons: [{ label: 'Save', value: 'save' }],
+            onSubmit: async function submitModal() {
+                return 'Saved'
+            },
+        })
+        const dialog = document.querySelector<HTMLElement>('nve-dialog')!
+        dialog.querySelector<HTMLElement>('[container="solid"]')!.click()
+        await expect(result).resolves.toEqual({
+            confirmed: true,
+            form: {},
+            result: 'Saved',
+        })
+        expect(dialog.isConnected).toBe(false)
+    })
+})

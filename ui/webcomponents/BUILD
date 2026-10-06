@@ -59,6 +59,7 @@ filegroup(
         "maestro_tag_with_tooltip.ts",
         "maestro_temporal_status_tag.ts",
         "maestro_ticket_status_tag.ts",
+        "modal_types.d.ts",
         "platform-utils.ts",
         "rack_heatmap.ts",
         "shared-dropdown.ts",
@@ -113,6 +114,7 @@ filegroup(
         "bulk_progress.test.ts",
         "expanded_timeline.test.ts",
         "file_size.test.ts",
+        "maestro_global.test.ts",
         "maestro_system_node_id_tag.test.ts",
         "maestro_ticket_status_tag.test.ts",
         "slurm_bulk_actions.test.ts",
@@ -152,4 +154,10 @@ jest_test(
     node_options = [
         "--experimental-vm-modules",
     ],
+)
+
+copy_to_bin(
+    name = "modal_types",
+    srcs = ["modal_types.d.ts"],
+    visibility = ["//visibility:public"],
 )

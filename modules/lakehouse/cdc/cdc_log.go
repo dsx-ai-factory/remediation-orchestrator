@@ -20,7 +20,7 @@ package cdc
 // already advanced past. The applier consumes *marker-gated* objects only.
 //
 // Implementations: s3Log (cdc_s3.go) and gcsLog (cdc_gcs.go), bucket-backed
-// stores shared by all maestro replicas. SizeBytes is a full listing on both,
+// stores shared by all Remediation Orchestrator replicas. SizeBytes is a full listing on both,
 // so its callers must rate-limit it (the stager keeps a running estimate). Keep this interface narrow and blob-oriented (no
 // CDC semantics here); the key scheme lives in cdc_keys.go. (Unit tests run
 // against an in-memory memLog fixture — cdc_memstore_test.go.)

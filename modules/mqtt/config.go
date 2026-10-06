@@ -39,7 +39,7 @@ type ModuleConfig struct {
 	Scope       string `toml:"scope"`
 
 	// ClientSecretPath is read on each token mint so rotated secrets are picked
-	// up without restarting Maestro.
+	// up without restarting Remediation Orchestrator.
 	ClientSecretPath string `toml:"client_secret_path"`
 
 	// RootCAPath is read when connecting so broker CA rotation can be picked up

@@ -251,7 +251,7 @@ class TemporalButton extends HTMLElement {
     private render(): void {
         this.className = 'inline-flex'
 
-        // Use the basic badge set when Maestro timeline and debug actions do not apply.
+        // Use the basic badge set when the Remediation Orchestrator timeline and debug actions do not apply.
         if (this._notScriptWorkflow || !this._workflowID || !this._runID) {
             this.innerHTML = this.renderBasicBadge()
         } else {

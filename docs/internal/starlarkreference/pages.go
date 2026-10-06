@@ -216,7 +216,7 @@ slug: /reference/starlark/
 
 # Starlark Reference
 
-Use this reference to look up the globals, modules, and types available inside Maestro workflow scripts.
+Use this reference to look up the globals, modules, and types available inside Remediation Orchestrator workflow scripts.
 
 ## Globals
 
@@ -224,7 +224,7 @@ Top-level names available without loading a module.
 
 - [Constants](./globals/constants)
 - [Language functions](./globals/language-functions)
-- [Maestro globals](./globals/maestro)
+- [Remediation Orchestrator globals](./globals/maestro)
 
 ## Modules
 
@@ -240,7 +240,7 @@ Starlark modules available through load().
 	b.WriteString(`
 ## Types
 
-Language value types and Maestro values returned by globals.
+Starlark value types and custom types returned by Remediation Orchestrator globals.
 
 `)
 	writeTypeLinks(&b, "./types/", ref.Language.Types, allMaestroTypes(ref))
@@ -257,16 +257,18 @@ slug: /reference/starlark/globals/
 
 # Globals
 
-Top-level Starlark names available in Maestro workflow scripts.
+Top-level Starlark names available in Remediation Orchestrator workflow scripts.
 
 ## Language
 
 - [Constants](./constants)
 - [Language functions](./language-functions)
 
-## Maestro
+<a id="maestro"></a>
 
-- [Maestro globals](./maestro)
+## Remediation Orchestrator
+
+- [Remediation Orchestrator globals](./maestro)
 `
 }
 
@@ -314,13 +316,17 @@ func maestroGlobalsPage(module scriptrt.StarModuleDoc) string {
 	var b strings.Builder
 	b.WriteString(`---
 sidebar_position: 4
+title: Remediation Orchestrator Globals
+hide_title: true
 ---
 
 import { StarlarkReference } from '@site/src/components/StarlarkReference'
 
-# Maestro Globals
+<a id="maestro-globals"></a>
 
-Maestro-specific globals available without loading a module.
+# Remediation Orchestrator Globals
+
+Globals provided by the orchestrator, available without loading a module.
 
 `)
 	writeMemberList(&b, functionMemberNames(module.Functions))
@@ -341,7 +347,7 @@ slug: /reference/starlark/modules/
 
 # Modules
 
-Modules available to Maestro workflow scripts.
+Modules available to Remediation Orchestrator workflow scripts.
 
 `)
 	if len(coreModules) > 0 {
@@ -352,7 +358,7 @@ Modules available to Maestro workflow scripts.
 		b.WriteString("\n")
 	}
 	if len(maestroModules) > 0 {
-		b.WriteString("## Maestro Modules\n\n")
+		b.WriteString("<a id=\"maestro-modules\"></a>\n\n## Remediation Orchestrator Modules\n\n")
 	}
 	for _, module := range maestroModules {
 		fmt.Fprintf(&b, "- [%s](./%s): %s\n", module.Name, pageName(module.Name), mdxText(module.Doc))
@@ -375,7 +381,7 @@ import { StarlarkReference } from '@site/src/components/StarlarkReference'
 	if isMaestro {
 		b.WriteString(`:::warning
 
-Maestro is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
+Remediation Orchestrator is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
 
 :::
 
@@ -384,7 +390,7 @@ Maestro is not yet open source. We are still preparing these modules for the pub
 	if isMaestro && !module.AutoLoaded {
 		b.WriteString(`:::note
 
-This module must be enabled in your Maestro config before it is available to scripts.
+This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 
 :::
 
@@ -413,7 +419,7 @@ slug: /reference/starlark/types/
 
 # Types
 
-Language value types and Maestro values returned by workflow globals.
+Starlark value types and custom types returned by Remediation Orchestrator workflow globals.
 
 `)
 	writeTypeLinks(&b, "./", languageTypes, maestroTypes)
@@ -473,7 +479,7 @@ func writeTypeLinks(b *strings.Builder, prefix string, languageTypes []LanguageT
 		fmt.Fprintf(b, "- [%s](%s%s): %s\n", typ.Name, prefix, pageName(typ.Name), mdxText(typ.Description))
 	}
 
-	b.WriteString("\n## Maestro Types\n\n")
+	b.WriteString("\n<a id=\"maestro-types\"></a>\n\n## Remediation Orchestrator Types\n\n")
 	for _, typ := range maestroTypes {
 		fmt.Fprintf(b, "- [%s](%s%s): %s\n", typ.Name, prefix, pageName(typ.Name), mdxText(typ.Doc))
 	}

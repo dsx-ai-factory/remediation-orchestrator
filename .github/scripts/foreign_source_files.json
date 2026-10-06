@@ -25,7 +25,7 @@
         "internal/staticfiles/themes/vscode.js": "Derived from uiw react-codemirror vscode theme (MIT)",
         "internal/staticfiles/themes/xcode.css": "Derived from uiw react-codemirror xcode theme (MIT)",
         "internal/staticfiles/themes/xcode.js": "Derived from uiw react-codemirror xcode theme (MIT)",
-        "internal/temporalutil/analysis/passes/workflowchecker/checker.go": "Fork of Temporal's workflowcheck analyzer (MIT), extended for Maestro-specific cases",
+        "internal/temporalutil/analysis/passes/workflowchecker/checker.go": "Fork of Temporal's workflowcheck analyzer (MIT), extended for Remediation Orchestrator-specific cases",
         "internal/temporalutil/analysis/passes/workflowchecker/determinism/determinism.go": "Fork of Temporal's workflowcheck determinism pass (MIT)",
         "internal/temporalutil/analysis/passes/workflowchecker/determinism/ident_refs.go": "Fork of Temporal's workflowcheck ident refs (MIT), extended with pgx and kubernetes entries",
         "internal/temporalutil/analysis/passes/workflowchecker/determinism/reason.go": "Fork of Temporal's workflowcheck reason type (MIT)"

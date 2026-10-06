@@ -22,7 +22,7 @@ relayed through the Agent. `enable_dpu_remediation` defaults to `false` and
 must be explicitly enabled for this operation. The optional call argument
 `site_id` must match the configured site; omitting it uses that site.
 
-Immediately before dispatch, Maestro reads the host and DPU from that same
+Immediately before dispatch, Remediation Orchestrator reads the host and DPU from that same
 connection, checks their types and association, and queries the host's
 attached instances. Missing or conflicting identities, attached instances,
 failed reads, and an unknown site prevent dispatch. There is no

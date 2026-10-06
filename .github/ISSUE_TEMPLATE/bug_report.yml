@@ -14,7 +14,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Maestro is in private preview and is currently not accepting contributions.
+        Remediation Orchestrator is in private preview and is currently not accepting contributions.
         Issues provide feedback; they do not guarantee adoption or a response timeframe.
         Review the [feedback policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
         Do not include secrets, confidential information, personal data, or production data.

@@ -8,7 +8,7 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-// Package workflowtest runs workflow assertions against a production Maestro
+// Package workflowtest runs workflow assertions against a production Remediation Orchestrator
 // binary and isolated local dependencies.
 package workflowtest
 
@@ -85,7 +85,7 @@ type testPostgres struct {
 func (postgres *testPostgres) GetConnectionURL() string { return postgres.server.ConnectionURL }
 func (postgres *testPostgres) Shutdown() error          { return postgres.server.Close() }
 
-// Environment owns one production Maestro child and its isolated dependencies.
+// Environment owns one production Remediation Orchestrator child process and its isolated dependencies.
 type Environment struct {
 	BaseURL string
 
@@ -128,7 +128,7 @@ func defaultEnvironmentDependencies() environmentDependencies {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Environment.Close must stop Maestro before its database.
+			// Environment.Close must stop Remediation Orchestrator before its database.
 			server, err := postgres.Start(t.Context(), cfg)
 			if err != nil {
 				t.Fatalf("start PostgreSQL: %v", err)

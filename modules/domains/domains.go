@@ -394,7 +394,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "expected_acks", Doc: "Members that must ACK (e.g. len(domains.get_nodes(h)))."},
 				{Name: "member_key", Doc: "Dedupe key, usually hostname. Empty uses this workflow run id.", Optional: true, Default: ""},
 				{Name: "coordinator_script_name", Doc: "Script that defines the coordinator-side Starlark function (e.g. breakfix.star). Empty disables coordinator Starlark.", Optional: true, Default: ""},
-				{Name: "coordinator_function_name", Doc: "Top-level function run on the coordinator; Args doc must use Maestro form ``name: dict[string:any], ...`` (not ``name (type):``). Empty disables.", Optional: true, Default: ""},
+				{Name: "coordinator_function_name", Doc: "Top-level function run on the coordinator; Args doc must use the Remediation Orchestrator argument format ``name: dict[string:any], ...`` (not ``name (type):``). Empty disables.", Optional: true, Default: ""},
 				{Name: "ack_timeout", Doc: "Max time the coordinator waits for ACKs (e.g. '2h'). Defaults to '' (wait forever). On timeout it proceeds with whoever acked.", Optional: true, Default: ""},
 				{Name: "proceed_timeout", Doc: "Max time this member waits for the coordinator's proceed signal (e.g. '4h'). Defaults to '' (wait forever). On timeout this member proceeds without it.", Optional: true, Default: ""},
 			},

@@ -69,7 +69,7 @@ pointing at a table — the same containment the record uses, so the rule a
 requester sent down and the rule a framework reports back are the same object.
 
 `capture` is the half that says where the answer goes, and `output_sink` is
-where Maestro's presigned POST target belongs. It has no counterpart on the way
+where Remediation Orchestrator's presigned POST target belongs. It has no counterpart on the way
 back, because it is the one thing only the requester can know.
 
 [`ontology_dispatch.mmd`](ontology_dispatch.mmd) has the diagram, and
@@ -112,6 +112,7 @@ JSON Schema cannot express a reference by id or by name, so these are ingestion'
 job and none of them can be allowed to dangle:
 
 - `artifact_ids`, wherever they appear, resolve into `artifacts`
+- `result_id` is unique within the record, nested results included
 - copies of a criterion sharing a `criterion_id` agree with each other
 
 It also cannot check that `verdict.status` agrees with the evaluations listed

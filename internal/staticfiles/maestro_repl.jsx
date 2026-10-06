@@ -984,6 +984,7 @@ const SessionDetailsPanel = ({
                 <div nve-layout="column gap:xs">
                     <label nve-text="body sm medium muted">Started At</label>
                     <time-renderer
+                        data-testid="repl-started-at"
                         timestamp={startTime}
                         nve-text="label semibold sm"
                     ></time-renderer>
@@ -992,7 +993,7 @@ const SessionDetailsPanel = ({
             {startTime && (
                 <div nve-layout="column gap:xs">
                     <label nve-text="body sm medium muted">Duration</label>
-                    <p nve-text="label semibold sm">
+                    <p nve-text="label semibold sm" data-testid="repl-duration">
                         <ElapsedTimer
                             startTime={new Date(startTime).getTime()}
                             endTime={
@@ -1294,7 +1295,10 @@ function SnippetToolbar({ editorRef }) {
                 Snippets
                 <nve-icon name="caret" direction="down" size="sm"></nve-icon>
             </nve-button>
-            <nve-dropdown id="snippets-dropdown">
+            <nve-dropdown
+                id="snippets-dropdown"
+                data-testid="repl-snippets-dropdown"
+            >
                 <nve-menu>
                     {snippets.map((s) => (
                         <nve-menu-item

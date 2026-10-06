@@ -1,4 +1,6 @@
-# Gazelle Plugin: Maestro dbtest CPU Tagging
+<a id="gazelle-plugin-maestro-dbtest-cpu-tagging"></a>
+
+# Gazelle Plugin: Remediation Orchestrator dbtest CPU Tagging
 
 This Gazelle plugin automatically adds `cpu:2` tags to `go_test` targets that import the `github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest` package, ensuring proper resource allocation for tests using embedded PostgreSQL.
 

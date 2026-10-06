@@ -4,9 +4,9 @@ sidebar_position: 1
 
 # Concepts
 
-Maestro is a durable, scripted "if this, then that" workflow system for datacenter automation. It lets teams knit reusable Go modules into environment-specific business logic written in Starlark, while every deployment runs the same Go codebase.
+Remediation Orchestrator is a durable, scripted "if this, then that" workflow system for datacenter automation. It lets teams knit reusable Go modules into environment-specific business logic written in Starlark, while every deployment runs the same Go codebase.
 
-Maestro is built for long-running work. Temporal is the async, event-sourced runtime for Maestro's interpreter. A workflow can wait for a provider, an engineer, maintenance, replacement hardware, or validation capacity for days or weeks, while that wait looks like blocking code inside the script:
+The orchestrator is built for long-running work. Temporal is the async, event-sourced runtime for the orchestrator’s interpreter. A workflow can wait for a provider, an engineer, maintenance, replacement hardware, or validation capacity for days or weeks, while that wait looks like blocking code inside the script:
 
 ```starlark
 def wait_for_provider(hostname):
@@ -21,13 +21,13 @@ def wait_for_provider(hostname):
 register_workflow(wait_for_provider)
 ```
 
-Temporal durably records workflow progress, so the workflow can continue through Maestro restarts, deployments, and worker downtime. See [Starlark / Temporal](./starlark-temporal.md) for the runtime model.
+Temporal durably records workflow progress, so the workflow can continue through Remediation Orchestrator restarts, deployments, and worker downtime. See [Starlark / Temporal](./starlark-temporal.md) for the runtime model.
 
 The core abstractions start at workflows, regardless of whether a workflow drains a node, creates a ticket, runs validation, populates inventory, or responds to an operator action.
 
 ## Workflow First
 
-A Maestro workflow is the durable unit of automation. It is a Starlark function registered with Maestro, then executed by Temporal through the shared `script-workflow` wrapper. The wrapper is responsible for loading the right script version, resolving `load()` dependencies, constructing modules, preparing arguments, attaching lifecycle hooks, and recording execution metadata.
+A Remediation Orchestrator workflow is the durable unit of automation. It is a Starlark function registered with the orchestrator, then executed by Temporal through the shared `script-workflow` wrapper. The wrapper is responsible for loading the right script version, resolving `load()` dependencies, constructing modules, preparing arguments, attaching lifecycle hooks, and recording execution metadata.
 
 In practice, a workflow has:
 
@@ -95,11 +95,13 @@ There is a trade-off. Moving behavior into Go modules improves reuse, typing, ob
 
 ## Pages And Operator Views
 
-Pages such as `monitor` are operator experiences built on top of Maestro data and related systems. They can be useful views over nodes, workflow history, SLURM state, tickets, and timelines.
+Pages such as `monitor` are operator experiences built on top of Remediation Orchestrator data and related systems. They can be useful views over nodes, workflow history, SLURM state, tickets, and timelines.
 
 Core docs should treat these pages as views. Each page should be explainable in terms of workflows, workflow runs, modules, and external state.
 
-## Reading A Maestro Workflow
+<a id="reading-a-maestro-workflow"></a>
+
+## Reading A Remediation Orchestrator Workflow
 
 Start with the workflow registration, then work outward:
 
@@ -112,4 +114,4 @@ For a workflow shaped like this, the script defines the repair policy and state 
 
 ## Agentic AI Workflows
 
-Maestro offers agentic workflows: bounded agentic loops for validation, diagnosis, repair actions, and routing. See [Using the Maestro Agent](../guides/agent.md) for how scripts invoke those agent child workflows safely.
+Remediation Orchestrator offers agentic workflows: bounded agentic loops for validation, diagnosis, repair actions, and routing. See [Using the Remediation Orchestrator Agent](../guides/agent.md) for how scripts invoke those agent child workflows safely.

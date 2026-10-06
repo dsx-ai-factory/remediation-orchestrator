@@ -53,7 +53,7 @@ class MaestroTicketStatusTag extends MaestroTagWithTooltip {
         const content = document.createElement('div')
         content.setAttribute('nve-layout', 'column gap:sm')
         content.innerHTML = `
-            <span>Ticket status may be out of date if it was updated outside of Maestro.</span>
+            <span>Ticket status may be out of date if it was updated outside of Remediation Orchestrator.</span>
             <span>Run in REPL to check the live status:</span>
         `
         const pre = document.createElement('pre')

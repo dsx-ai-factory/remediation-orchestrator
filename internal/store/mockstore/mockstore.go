@@ -479,6 +479,33 @@ func (ms *MockStore) ArchiveScriptsByName(ctx context.Context, scriptName string
 	return nil
 }
 
+func (ms *MockStore) GetScriptDeletionSummary(ctx context.Context, scriptName string) (*store.ScriptDeletionSummary, error) {
+	ms.mu.RLock()
+	defer ms.mu.RUnlock()
+
+	if _, err := ms.getLatestVersionOfScriptLocked(scriptName); err != nil {
+		return nil, err
+	}
+
+	summary := &store.ScriptDeletionSummary{
+		Workflows: []store.ScriptDeletionWorkflow{},
+	}
+	for _, workflow := range ms.workflows {
+		if workflow.ScriptName != scriptName {
+			continue
+		}
+		summary.Workflows = append(summary.Workflows, store.ScriptDeletionWorkflow{
+			WorkflowName: workflow.WorkflowName,
+			Disabled:     workflow.DisabledAt != nil,
+		})
+	}
+	sort.Slice(summary.Workflows, func(i, j int) bool {
+		return summary.Workflows[i].WorkflowName < summary.Workflows[j].WorkflowName
+	})
+
+	return summary, nil
+}
+
 func (ms *MockStore) GetLatestEntrypoints(ctx context.Context, entrypointType scriptrt.EntrypointType) ([]*scriptrt.Entrypoint, error) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()

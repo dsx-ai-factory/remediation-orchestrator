@@ -5,7 +5,7 @@ description: Set up a script repository whose GitLab CI validates, plans, and de
 
 # Deploying Scripts from CI
 
-This guide sets up a script repository for one or more Maestro deployments.
+This guide sets up a script repository for one or more Remediation Orchestrator deployments.
 Each tenant's scripts live in their own directory, and GitLab CI turns them
 into bundles and deploys them with `maestroctl`:
 
@@ -79,7 +79,7 @@ ci/
 ```
 
 The directory path names each bundle: `deployments/<deployment>/tenants/<tenant-id>/`
-holds the scripts for one tenant on one Maestro deployment.
+holds the scripts for one tenant on one Remediation Orchestrator deployment.
 
 Add `maestro-repository.yaml` at the root. It marks the repository root, and
 every `maestroctl scripts` command reads the repository at `-repository` (the
@@ -100,7 +100,7 @@ results/
 
 ## 3. Add a deployment
 
-For each Maestro server, create `deployments/<deployment>/deployment.yaml`. It
+For each Remediation Orchestrator server, create `deployments/<deployment>/deployment.yaml`. It
 says how CI reaches the server, with one of three authentication methods.
 Unknown, missing, or mixed fields fail the pipeline.
 

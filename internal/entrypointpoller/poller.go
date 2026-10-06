@@ -162,7 +162,7 @@ func categorizeIgnoredError(err error) string {
 }
 
 // Metrics — use the same metric names as core.RegisterEntrypointPoller so dashboards
-// continue to work. The metrics handler comes from workflow.Context, not Maestro.
+// continue to work. The metrics handler comes from workflow.Context, not Remediation Orchestrator.
 
 func recordPollerRun(ctx workflow.Context, moduleName, entrypointType, result string) {
 	workflow.GetMetricsHandler(ctx).

@@ -66,7 +66,7 @@ func ensureTenantOperationsVPC(ctx context.Context, nicoClient *client, siteID s
 		return nil, false, fmt.Errorf("create tenant-operations VPC %q: %w", vpcID, err)
 	}
 
-	// Another Maestro replica may have created the deterministic VPC concurrently.
+	// Another Remediation Orchestrator replica may have created the deterministic VPC concurrently.
 	vpc, err = nicoClient.GetVPC(ctx, vpcID)
 	if err != nil {
 		return nil, false, fmt.Errorf("get tenant-operations VPC %q after create conflict: %w", vpcID, err)

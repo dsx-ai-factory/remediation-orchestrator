@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -283,6 +284,90 @@ wf = register_workflow(main, "invalid_args")
 				}
 			}
 		})
+	}
+}
+
+func TestDeleteScript(t *testing.T) {
+	_, scriptStore, mux := setupScriptServerTest(t)
+
+	if _, err := scriptStore.AddNewScript(t.Context(), "delete-me.star", "contents", store.DefaultUser); err != nil {
+		t.Fatalf("add script: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/script/delete-me.star", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
+	if _, err := scriptStore.GetLatestVersionOfScript(t.Context(), "delete-me.star"); !errors.Is(err, store.ErrRowNotFound) {
+		t.Fatalf("GetLatestVersionOfScript error = %v, want ErrRowNotFound", err)
+	}
+}
+
+func TestGetScriptDeletionSummary(t *testing.T) {
+	_, scriptStore, mux := setupScriptServerTest(t)
+	const scriptName = "delete-me.star"
+
+	if _, err := scriptStore.AddNewScript(t.Context(), scriptName, "contents", store.DefaultUser); err != nil {
+		t.Fatalf("add script: %v", err)
+	}
+	if err := scriptStore.UpsertWorkflow(t.Context(), scriptName, "disabled_workflow", nil); err != nil {
+		t.Fatalf("add disabled workflow: %v", err)
+	}
+	if err := scriptStore.DisableWorkflow(t.Context(), scriptName, "disabled_workflow"); err != nil {
+		t.Fatalf("disable workflow: %v", err)
+	}
+	if err := scriptStore.UpsertWorkflow(t.Context(), scriptName, "enabled_workflow", nil); err != nil {
+		t.Fatalf("add enabled workflow: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/scripts/"+scriptName+"/deletion-summary", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	var summary store.ScriptDeletionSummary
+	if err := json.NewDecoder(rec.Body).Decode(&summary); err != nil {
+		t.Fatalf("decode deletion summary: %v", err)
+	}
+	if got, want := summary.Workflows, []store.ScriptDeletionWorkflow{
+		{WorkflowName: "disabled_workflow", Disabled: true},
+		{WorkflowName: "enabled_workflow", Disabled: false},
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("workflows = %#v, want %#v", got, want)
+	}
+}
+
+func TestGetScriptDeletionSummaryEmpty(t *testing.T) {
+	_, scriptStore, mux := setupScriptServerTest(t)
+	const scriptName = "delete-me.star"
+
+	if _, err := scriptStore.AddNewScript(t.Context(), scriptName, "contents", store.DefaultUser); err != nil {
+		t.Fatalf("add script: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/scripts/"+scriptName+"/deletion-summary", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if got, want := rec.Body.String(), "{\"workflows\":[]}\n"; got != want {
+		t.Fatalf("body = %q, want %q", got, want)
+	}
+}
+
+func TestGetScriptDeletionSummaryNotFound(t *testing.T) {
+	_, _, mux := setupScriptServerTest(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/scripts/missing.star/deletion-summary", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d: %s", rec.Code, http.StatusNotFound, rec.Body.String())
 	}
 }
 

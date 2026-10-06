@@ -60,22 +60,22 @@ var snippetScriptsFS embed.FS
 var Snippets = []Snippet{
 	{
 		ID:       "maestro_node_health_check",
-		Name:     "Maestro Node Health Check",
+		Name:     "Remediation Orchestrator Node Health Check",
 		Filename: "maestro_node_health_check.star",
 	},
 	{
 		ID:       "maestro_single_node_validation",
-		Name:     "Maestro Single Node Validation",
+		Name:     "Remediation Orchestrator Single Node Validation",
 		Filename: "maestro_single_node_validation.star",
 	},
 	{
 		ID:       "maestro_slurm_env_validation",
-		Name:     "Maestro Slurm Env Validation",
+		Name:     "Remediation Orchestrator Slurm Env Validation",
 		Filename: "maestro_slurm_env_validation.star",
 	},
 	{
 		ID:       "maestro_ssh_validation",
-		Name:     "Maestro SSH Validation",
+		Name:     "Remediation Orchestrator SSH Validation",
 		Filename: "maestro_ssh_validation.star",
 	},
 }

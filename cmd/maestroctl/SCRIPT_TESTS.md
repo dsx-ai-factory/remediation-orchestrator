@@ -1,9 +1,9 @@
 # Script tests
 
 `maestroctl scripts test` discovers `tests/**/*_test.star` and runs each locally
-defined, zero-argument `test_*` function in a fresh process. It uses Maestro's
+defined, zero-argument `test_*` function in a fresh process. It uses Remediation Orchestrator's
 Starlark interpreter and, when requested, its real test environment and Temporal
-execution. It does not contact a deployed Maestro instance.
+execution. It does not contact a deployed Remediation Orchestrator instance.
 
 ```sh
 maestroctl scripts test
@@ -36,7 +36,7 @@ def test_arithmetic():
     assert.eq(1 + 1, 2)
 ```
 
-These tests start no database, Temporal server, or Maestro environment. The
+These tests start no database, Temporal server, or Remediation Orchestrator environment. The
 assertions come from the existing vendored Starlark assertion module, including
 `assert.eq`, `assert.true`, and `assert.fails`. Test files can also use the
 `struct`, `json`, `math` and `time` builtins that scripts have.
@@ -65,7 +65,7 @@ contains `value`, `workflow_id`, `run_id`, and `replay()`, which replays that
 exact run's history. A call's run has no timeout of its own; the case
 timeout bounds it. It does not switch to the tenant HTTP workflow-start path.
 
-The test workflow uses Maestro's type-preserving result format so integers keep
+The test workflow uses Remediation Orchestrator's type-preserving result format so integers keep
 their exact values, floats remain floats, and mixed lists/dictionaries retain
 their numeric types through Temporal serialization and replay.
 
@@ -123,7 +123,7 @@ option to connect these helpers to an external database.
 ## Workflows, schedules and recorded calls
 
 `env.start(script, workflow, args={}, actor="")` starts a registered workflow
-through Maestro's script API, as a user does, and returns without waiting.
+through Remediation Orchestrator's script API, as a user does, and returns without waiting.
 `actor` sets the user who starts it.
 `env.workflow(workflow_id)` wraps an existing workflow, such as one a script
 started. `env.trigger_schedule(schedule_id)` first creates the schedules the
@@ -299,7 +299,7 @@ rpc = test.http_fake({
 ```
 
 `test.grpc_fake(routes, tls=False)` serves unary gRPC calls. A key is a full
-method name such as `"/grpc.health.v1.Health/Check"`, which must be in Maestro's
+method name such as `"/grpc.health.v1.Health/Check"`, which must be in Remediation Orchestrator's
 proto registry. A value is a list of responses, dicts with `json`, converted to
 the method's output message (an unknown field fails the test), or `code`, a gRPC
 status name such as `"NOT_FOUND"`, and an optional `message`. Each route serves
@@ -312,7 +312,7 @@ fake as `nebius=` on `test.environment` to point the `nebius` module at it; a
 test routes the module's IAM token exchange itself. The public build has no
 `nebius` module, so there `nebius=` has no effect.
 
-`test.jira(connection)` starts Maestro's Jira simulator for one `jira` module
+`test.jira(connection)` starts Remediation Orchestrator's Jira simulator for one `jira` module
 connection. Unlike a route table it keeps the work items, comments, properties,
 remote links and transitions a script writes, so a script reads back its own
 writes. Pass it, or a list of connections, as `jira=` on `test.environment`,

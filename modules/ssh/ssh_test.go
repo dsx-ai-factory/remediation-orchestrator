@@ -18,11 +18,119 @@ import (
 	"time"
 
 	"github.com/gravitational/teleport/api/types"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/sshdockersim"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 )
+
+func TestUseTeleportPreference(t *testing.T) {
+	tests := []struct {
+		name          string
+		configured    *bool
+		featureFlagOn bool
+		want          bool
+	}{
+		{name: "configured true overrides disabled flag", configured: boolPointer(true), want: true},
+		{name: "configured false overrides enabled flag", configured: boolPointer(false), featureFlagOn: true, want: false},
+		{name: "unset falls back to enabled flag", featureFlagOn: true, want: true},
+		{name: "unset falls back to disabled flag", want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			module := &Module{
+				config: &ModuleConfig{UseTeleport: test.configured},
+			}
+			if test.configured == nil {
+				module.featureFlags = featureflags.NewMockFeatureFlags(map[string]bool{
+					FeatureFlagSSHUseTeleport: test.featureFlagOn,
+				})
+			}
+
+			global, err := module.useTeleportGlobally(t.Context())
+			if err != nil {
+				t.Fatalf("useTeleportGlobally() error = %v", err)
+			}
+			if global != test.want {
+				t.Errorf("useTeleportGlobally() = %t, want %t", global, test.want)
+			}
+
+			var workflowValue bool
+			environment := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			environment.ExecuteWorkflow(func(ctx workflow.Context) error {
+				var workflowErr error
+				workflowValue, workflowErr = module.useTeleport(ctx)
+				return workflowErr
+			})
+			if err := environment.GetWorkflowError(); err != nil {
+				t.Fatalf("useTeleport() error = %v", err)
+			}
+			if workflowValue != test.want {
+				t.Errorf("useTeleport() = %t, want %t", workflowValue, test.want)
+			}
+		})
+	}
+}
+
+func TestTeleportDirectAndTunnelPreference(t *testing.T) {
+	tests := []struct {
+		name       string
+		configured *bool
+		flagOn     bool
+		want       bool
+	}{
+		{name: "configured true overrides disabled flag", configured: boolPointer(true), want: true},
+		{name: "configured false overrides enabled flag", configured: boolPointer(false), flagOn: true, want: false},
+		{name: "unset falls back to enabled flag", flagOn: true, want: true},
+		{name: "unset falls back to disabled flag", want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			module := &Module{
+				config: &ModuleConfig{UseTeleportDirect: test.configured, TunnelUseTeleport: test.configured},
+				featureFlags: featureflags.NewMockFeatureFlags(map[string]bool{
+					FeatureFlagSSHUseTeleportDirect: test.flagOn,
+					FeatureFlagSSHTunnelUseTeleport: test.flagOn,
+				}),
+			}
+
+			direct, err := module.useTeleportDirectGlobally(t.Context())
+			if err != nil {
+				t.Fatalf("useTeleportDirectGlobally() error = %v", err)
+			}
+			if direct != test.want {
+				t.Errorf("useTeleportDirectGlobally() = %t, want %t", direct, test.want)
+			}
+
+			tunnel, err := module.tunnelUseTeleportGlobally(t.Context())
+			if err != nil {
+				t.Fatalf("tunnelUseTeleportGlobally() error = %v", err)
+			}
+			if tunnel != test.want {
+				t.Errorf("tunnelUseTeleportGlobally() = %t, want %t", tunnel, test.want)
+			}
+
+			var workflowValue bool
+			environment := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			environment.ExecuteWorkflow(func(ctx workflow.Context) error {
+				var workflowErr error
+				workflowValue, workflowErr = module.useTeleportDirect(ctx)
+				return workflowErr
+			})
+			if err := environment.GetWorkflowError(); err != nil {
+				t.Fatalf("useTeleportDirect() error = %v", err)
+			}
+			if workflowValue != test.want {
+				t.Errorf("useTeleportDirect() = %t, want %t", workflowValue, test.want)
+			}
+		})
+	}
+}
 
 func TestPrioritizeHostAddresses(t *testing.T) {
 	tests := []struct {

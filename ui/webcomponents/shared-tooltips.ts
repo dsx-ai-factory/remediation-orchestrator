@@ -9,7 +9,7 @@
 // its affiliates is strictly prohibited.
 
 /**
- * Shared tooltip management for Maestro.
+ * Shared tooltip management for Remediation Orchestrator.
  * Provides functionality to create shared tooltips that work with dynamic content.
  *
  * Uses the native `interestfor` attribute for tooltip triggers (replacing the

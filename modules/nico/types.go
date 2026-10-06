@@ -190,6 +190,25 @@ const (
 	VPCPeeringStatusError = "Error"
 )
 
+// Operating system definition status as NICo reports it on the object.
+const (
+	OperatingSystemStatusPending      = "Pending"
+	OperatingSystemStatusProvisioning = "Provisioning"
+	OperatingSystemStatusSyncing      = "Syncing"
+	OperatingSystemStatusReady        = "Ready"
+	OperatingSystemStatusError        = "Error"
+	OperatingSystemStatusDeactivated  = "Deactivated"
+)
+
+// Sync status of an operating system on one site, from its siteAssociations
+// entry. Synced is the only state an instance can boot from.
+const (
+	OperatingSystemSiteStatusSynced   = "Synced"
+	OperatingSystemSiteStatusSyncing  = "Syncing"
+	OperatingSystemSiteStatusError    = "Error"
+	OperatingSystemSiteStatusDeleting = "Deleting"
+)
+
 // MatchesVPCPair returns true when the peering connects the two VPC IDs in either order.
 func (p *VPCPeering) MatchesVPCPair(vpcAID, vpcBID string) bool {
 	if p == nil || vpcAID == "" || vpcBID == "" {

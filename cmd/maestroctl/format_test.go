@@ -167,7 +167,7 @@ func TestRun_FormatListsAFileMatchedTwiceOnce(t *testing.T) {
 	}
 }
 
-// Maestro's parser accepts while loops, which buildtools rejects, so the file
+// Remediation Orchestrator's parser accepts while loops, which buildtools rejects, so the file
 // is reported rather than crashing the run.
 func TestRun_FormatReportsWhileLoops(t *testing.T) {
 	writeFormatFiles(t, map[string]string{"w.star": "while x:\n  x=f\"{x}\"\n"})

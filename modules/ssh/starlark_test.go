@@ -42,6 +42,11 @@ import (
 
 func newStarlarkBindingTestModule(t *testing.T) *Module {
 	t.Helper()
+	return newStarlarkBindingTestModuleWithConfig(t, &ModuleConfig{User: "test", AllowInsecureHostKey: true})
+}
+
+func newStarlarkBindingTestModuleWithConfig(t *testing.T, config *ModuleConfig) *Module {
+	t.Helper()
 	mockWorker := worker.NewMockWorker()
 	nodeRegistry, err := noderegistry.NewModule(
 		mockWorker,
@@ -58,7 +63,7 @@ func newStarlarkBindingTestModule(t *testing.T) *Module {
 		t.Fatalf("noderegistry.NewModule() error = %v", err)
 	}
 	module, err := NewModule(
-		&ModuleConfig{User: "test", AllowInsecureHostKey: true},
+		config,
 		mockWorker,
 		nodeRegistry,
 		featureflags.NewMockFeatureFlags(map[string]bool{
@@ -556,6 +561,97 @@ def main():
 	}
 	if captured[0].Env["EXISTING"] != "value" || captured[0].Env["MAESTRO_TARGET_NODE"] != "node-serial" {
 		t.Fatalf("ssh.bash() activity environment = %#v, want caller value and logical node", captured[0].Env)
+	}
+}
+
+func TestBashStarlarkBindingKeepsHostOnExplicitConnectionStrategy(t *testing.T) {
+	tests := []struct {
+		name        string
+		configured  bool
+		strategy    string
+		wantHost    string
+		wantTeleprt bool
+	}{
+		{name: "native overrides configured teleport", configured: true, strategy: "native", wantHost: "203.0.113.20"},
+		{name: "teleport overrides configured native", configured: false, strategy: "teleport", wantHost: "registry.example", wantTeleprt: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			module := newStarlarkBindingTestModuleWithConfig(t, &ModuleConfig{
+				User:                 "test",
+				AllowInsecureHostKey: true,
+				UseTeleport:          boolPointer(test.configured),
+			})
+			runtime, session := loadStarlarkBindingTestScript(t, module, fmt.Sprintf(`
+def main():
+    return ssh.bash("node-serial", "true", connection_strategy = %q, node_id = "node-serial")
+`, test.strategy))
+
+			var captured []bashActivityArgs
+			environment := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			registerStarlarkBindingNodeLookup(environment)
+			environment.RegisterActivityWithOptions(
+				func(_ context.Context, args bashActivityArgs) (*bashActivityResult, error) {
+					captured = append(captured, args)
+					return &bashActivityResult{}, nil
+				},
+				activity.RegisterOptions{Name: "ssh/bash"},
+			)
+			executeStarlarkBindingTestScript(environment, runtime, session)
+			if err := environment.GetWorkflowError(); err != nil {
+				t.Fatalf("ssh.bash() error = %v", err)
+			}
+			if len(captured) != 1 {
+				t.Fatalf("ssh.bash() activity calls = %d, want 1", len(captured))
+			}
+			if captured[0].Host != test.wantHost || captured[0].UseTeleport != test.wantTeleprt {
+				t.Fatalf("ssh.bash() host = %q, use_teleport = %t, want host %q, use_teleport %t", captured[0].Host, captured[0].UseTeleport, test.wantHost, test.wantTeleprt)
+			}
+		})
+	}
+}
+
+func TestWriteFileStarlarkBindingAppliesTeleportPolicy(t *testing.T) {
+	tests := []struct {
+		name       string
+		configured *bool
+		want       bool
+	}{
+		{name: "configured teleport", configured: boolPointer(true), want: true},
+		{name: "configured native", configured: boolPointer(false), want: false},
+		{name: "unset follows disabled feature flag", want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			module := newStarlarkBindingTestModuleWithConfig(t, &ModuleConfig{
+				User:                 "test",
+				AllowInsecureHostKey: true,
+				UseTeleport:          test.configured,
+			})
+			runtime, session := loadStarlarkBindingTestScript(t, module, `
+def main():
+    return ssh.write_file("host.example", "/tmp/out", None)
+`)
+
+			var captured []writeFileActivityArgs
+			environment := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			environment.RegisterActivityWithOptions(
+				func(_ context.Context, args writeFileActivityArgs) (*writeFileActivityResult, error) {
+					captured = append(captured, args)
+					return &writeFileActivityResult{}, nil
+				},
+				activity.RegisterOptions{Name: "ssh/write_file"},
+			)
+			executeStarlarkBindingTestScript(environment, runtime, session)
+			if err := environment.GetWorkflowError(); err != nil {
+				t.Fatalf("ssh.write_file() error = %v", err)
+			}
+			if len(captured) != 1 || captured[0].UseTeleport != test.want {
+				t.Fatalf("ssh.write_file() activity = %#v, want use_teleport %t", captured, test.want)
+			}
+		})
 	}
 }
 

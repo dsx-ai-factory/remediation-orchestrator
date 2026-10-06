@@ -1,6 +1,6 @@
 # Internal Migration Plans
 
-This directory tracks active Maestro migrations that are too operationally risky
+This directory tracks active Remediation Orchestrator migrations that are too operationally risky
 to live only in an issue, chat, or merge request description.
 
 Use it for phased changes that span deploys, workflow replay compatibility,

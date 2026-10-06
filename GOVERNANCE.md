@@ -1,6 +1,8 @@
-# Maestro Governance
+<a id="maestro-governance"></a>
 
-The Maestro private preview is an NVIDIA-led project governed by the NVIDIA
+# Remediation Orchestrator Governance
+
+The Remediation Orchestrator private preview is an NVIDIA-led project governed by the NVIDIA
 Software and Model Evaluation License. This document describes the intended
 governance model for a future public release, which may use a different project
 license; it does not describe the private-preview distribution as open source.
@@ -11,12 +13,12 @@ changes to it follow the same public decision process described below.
 
 ## Project scope
 
-Maestro provides durable meta-orchestration for long-running automation. It
+Remediation Orchestrator provides durable meta-orchestration for long-running automation. It
 combines Temporal workflows with Starlark scripts and Go modules that integrate
 external systems.
 
 The project includes the generally useful runtime, APIs, modules, development
-tools, and documentation needed to build and operate Maestro.
+tools, and documentation needed to build and operate Remediation Orchestrator.
 Deployment-specific configuration, confidential integrations, customer data,
 and NVIDIA-internal workflows are outside the public project's scope.
 
@@ -86,7 +88,7 @@ The active maintainers designate one of their members as project lead through a
 public GitHub issue using the decision process below. The designation is
 recorded in that issue, and a later change is recorded in the issue proposing
 it. The project lead coordinates the maintainer group and is the final
-tie-breaker while Maestro remains NVIDIA-led. The project lead does not replace
+tie-breaker while Remediation Orchestrator remains NVIDIA-led. The project lead does not replace
 normal maintainer review and must explain a tie-breaking decision publicly.
 
 The project lead may step down at any time. Active maintainers may replace or
@@ -192,7 +194,7 @@ report does not participate in deciding its outcome.
 
 ## Releases
 
-Maestro follows [Semantic Versioning](https://semver.org/). While the project is
+Remediation Orchestrator follows [Semantic Versioning](https://semver.org/). While the project is
 active, maintainers target at least one scheduled minor release per quarter.
 Patch releases may ship as needed for bug fixes, and security releases ship as
 soon as coordinated disclosure and validation allow. The quarterly cadence is

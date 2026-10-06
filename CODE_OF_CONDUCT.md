@@ -2,7 +2,7 @@
 
 ## Overview
 
-Define the code of conduct followed and enforced for Maestro.
+Define the code of conduct followed and enforced for Remediation Orchestrator.
 
 ### Intended audience
 

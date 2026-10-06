@@ -171,6 +171,9 @@ type TestDefinition struct {
 // Metrics belong to its Targets as a set, so a statement about one unit is a Result
 // whose Targets are that unit alone.
 type Result struct {
+	// ResultID is unique within its record, nested results included, so a result is
+	// cited as its record's RecordID and this.
+	ResultID   string   `json:"result_id"`
 	TestName   string   `json:"test_name"`
 	Targets    []Target `json:"targets"`
 	Metrics    []Metric `json:"metrics"`

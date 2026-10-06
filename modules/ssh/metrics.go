@@ -83,7 +83,7 @@ func (m *metrics) defineMetrics() error {
 
 	currentlyOpenGauge, err := m.meter.Int64UpDownCounter(
 		"maestro_ssh_connections_currently_open",
-		metric.WithDescription("Current number of open SSH connections at a Maestro instance - individual values can be negative and must be aggregated"),
+		metric.WithDescription("Current number of open SSH connections at a Remediation Orchestrator instance - individual values can be negative and must be aggregated"),
 	)
 	if err != nil {
 		return err

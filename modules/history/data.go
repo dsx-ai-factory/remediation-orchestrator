@@ -76,7 +76,7 @@ func (mod *Module) BatchInsert(ctx context.Context, records []*NodeHistory) (err
 // SeedBatchInsert inserts a batch of NodeHistory records preserving their original BreakfixID values.
 // Unlike BatchInsert (which calls NEXTVAL for ENTERED_BREAKFIX and re-derives breakfix_id for other
 // events via a hostname lookup), this function writes the BreakfixID field exactly as supplied.
-// This is the correct path for seeding data imported from an external Maestro instance, where the
+// This is the correct path for seeding data imported from an external Remediation Orchestrator instance, where the
 // original breakfix groupings must be maintained regardless of whether all ENTERED_BREAKFIX events
 // fall within the fetch time window.
 func (mod *Module) SeedBatchInsert(ctx context.Context, records []*NodeHistory) error {

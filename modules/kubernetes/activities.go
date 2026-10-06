@@ -1996,7 +1996,7 @@ type (
 	}
 )
 
-// listNodePods lists all maestro session pods scheduled on a specific node.
+// listNodePods lists all Remediation Orchestrator session pods scheduled on a specific node.
 func (a *Activities) listNodePods(ctx context.Context, args listNodePodsArgs) (*listNodePodsResult, error) {
 	clientset, err := a.ClientsetForContext(args.ClusterName)
 	if err != nil {

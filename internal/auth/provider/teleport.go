@@ -117,7 +117,7 @@ func (t *Teleport) Authenticate(r *http.Request) (*token.Authentication, bool) {
 		slog.String("path", r.URL.Path))
 
 	// AuthHeader is empty: a NetworkPolicy blocks any non-Teleport path to
-	// Maestro in this topology, and the app proxy mints the assertion per
+	// Remediation Orchestrator in this topology, and the app proxy mints the assertion per
 	// request, so the credential cannot be replayed from a standalone client.
 	return &token.Authentication{
 		Claims: &token.Claims{

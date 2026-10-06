@@ -26,6 +26,9 @@ type FormField struct {
 	//   - "number":    numeric input, submitted as a JSON number (int or float).
 	//                  Empty or non-finite input is omitted so TOML defaults apply.
 	//   - "checkbox":  boolean toggle, submitted as a JSON bool (omitted when unchecked).
+	//   - "tristate":  select with Unset, Enabled and Disabled choices, submitted
+	//                  as a JSON true or false. Unset omits the key so the
+	//                  module's fallback applies (use for `*bool` config fields).
 	//   - "text_list": single-line text input whose value is split on commas and
 	//                  submitted as a JSON array of trimmed, non-empty strings
 	//                  (suitable for `[]string` config fields). Empty input is

@@ -35,7 +35,7 @@ func RoleFromContext(ctx context.Context) (Role, bool) {
 	return r, ok
 }
 
-// Scope constants define the authorization scopes used by Maestro.
+// Scope constants define the authorization scopes used by Remediation Orchestrator.
 const (
 	// Workflow scopes
 	ScopeWorkflowList      = "workflow:list"
@@ -307,15 +307,15 @@ func ProblemStrings(problems []RoleNameProblem) []string {
 	return out
 }
 
-// GroupToRoleMapping pairs an OIDC group claim value with a Maestro role name.
+// GroupToRoleMapping pairs an OIDC group claim value with a Remediation Orchestrator role name.
 // Callers convert from their config representation (e.g. tenant.GroupMapping) to this type.
 type GroupToRoleMapping struct {
 	Group string
 	Role  string
 }
 
-// ClaimRoleToRoleMapping pairs a token role-claim value with a Maestro role name.
-// ClaimRole is the JWT/OIDC role claim, not a Maestro role.
+// ClaimRoleToRoleMapping pairs a token role-claim value with a Remediation Orchestrator role name.
+// ClaimRole is the JWT/OIDC role claim, not a Remediation Orchestrator role.
 // Callers convert from their config representation (e.g. tenant.ClaimRoleMapping) to this type.
 type ClaimRoleToRoleMapping struct {
 	ClaimRole string
@@ -323,7 +323,7 @@ type ClaimRoleToRoleMapping struct {
 }
 
 // ClientToRoleMapping pairs an authenticated application client ID with a
-// Maestro role name.
+// Remediation Orchestrator role name.
 type ClientToRoleMapping struct {
 	ClientID string
 	Role     string
@@ -332,7 +332,7 @@ type ClientToRoleMapping struct {
 // NewRoleMappingFromConfig builds a RoleMapping from group, claim-role, and
 // client mappings, and reports every entry whose role name does not exist.
 // Every unresolvable name falls closed to RoleNoAccess rather than being
-// dropped or guessed, so no caller gains access from a name Maestro cannot
+// dropped or guessed, so no caller gains access from a name Remediation Orchestrator cannot
 // read. A defaultRole that names nothing, or names something that does not
 // resolve, lands on DefaultRole, which denies.
 //
@@ -399,7 +399,7 @@ func NewRoleMappingFromConfig(
 }
 
 // RoleMapping maps group claims, role claims, and authenticated client IDs to
-// Maestro roles. Group mappings are checked first, followed by role and client
+// Remediation Orchestrator roles. Group mappings are checked first, followed by role and client
 // mappings. Within each mapping type the first match wins.
 type RoleMapping struct {
 	groupEntries  []groupMappingEntry
@@ -443,7 +443,7 @@ func (rm *RoleMapping) Add(group string, role Role) *RoleMapping {
 	return rm
 }
 
-// AddClaimRole registers a role-claim-to-Maestro-role mapping. Claim role
+// AddClaimRole registers a role-claim-to-Remediation-Orchestrator-role mapping. Claim role
 // mappings are checked after group mappings, before client mappings, and in
 // registration order.
 func (rm *RoleMapping) AddClaimRole(claimRole string, role Role) *RoleMapping {

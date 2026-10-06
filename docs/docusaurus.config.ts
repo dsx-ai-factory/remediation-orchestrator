@@ -91,9 +91,9 @@ const docusynxPlugins: NonNullable<Config['plugins']> =
         : []
 
 const config: Config = {
-    title: 'Maestro',
+    title: 'Remediation Orchestrator',
     tagline: 'Datacenter automation workflows',
-    favicon: 'img/favicon.svg',
+    favicon: 'img/nvidia-favicon.ico',
 
     url: 'https://maestro.example.com',
     baseUrl: '/',
@@ -236,7 +236,7 @@ const config: Config = {
 
     themeConfig: {
         navbar: {
-            title: 'Maestro',
+            title: 'Remediation Orchestrator',
             items: [
                 {
                     type: 'doc',

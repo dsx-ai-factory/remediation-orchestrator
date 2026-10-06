@@ -286,7 +286,7 @@ func (mod *Service) handleCDCStop(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(cdcStopPollInterval):
 		}
 	}
-	// The slot lives on the CDC SOURCE, which is not necessarily maestro's own
+	// The slot lives on the CDC SOURCE, which is not necessarily Remediation Orchestrator's own
 	// database (mod.pool) — with a split source, dropping via mod.pool would
 	// vacuously "succeed" on the wrong DB and leave the real slot retaining
 	// WAL. Found by the split-source e2e (source = a separate local PG).

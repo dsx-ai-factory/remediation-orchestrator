@@ -23,7 +23,7 @@ import (
 // version number, and for RMS-backed systems it holds the SOT milestone JSON.
 //
 // AuthenticationData is NICo's write-only credential blob for firmware bundle
-// downloads. NICo has not published a schema for it, so Maestro neither authors
+// downloads. NICo has not published a schema for it, so Remediation Orchestrator neither authors
 // nor validates it and passes the operator's value through untouched.
 type trayFirmwareUpdateRequest struct {
 	SiteID                 string         `json:"siteId"`

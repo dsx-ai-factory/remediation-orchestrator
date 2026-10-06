@@ -1,6 +1,8 @@
-# Maestro MCP server (Streamable HTTP)
+<a id="maestro-mcp-server-streamable-http"></a>
 
-This package exposes an [MCP](https://modelcontextprotocol.io/) server over **Streamable HTTP** using the official [Model Context Protocol Go SDK](https://github.com/modelcontextprotocol/go-sdk). The handler is mounted at `/api/v1/mcp` (and `/api/v1/mcp/`) by the Maestro HTTP server.
+# Remediation Orchestrator MCP server (Streamable HTTP)
+
+This package exposes an [MCP](https://modelcontextprotocol.io/) server over **Streamable HTTP** using the official [Model Context Protocol Go SDK](https://github.com/modelcontextprotocol/go-sdk). The handler is mounted at `/api/v1/mcp` (and `/api/v1/mcp/`) by the Remediation Orchestrator HTTP server.
 
 ## Tool: `recidivist_check`
 
@@ -148,7 +150,9 @@ The server uses the SDK's **Streamable HTTP** transport (SSE + JSON-RPC). Connec
 https://<maestro-host>/api/v1/mcp
 ```
 
-## Usage in Maestro
+<a id="usage-in-maestro"></a>
+
+## Usage in Remediation Orchestrator
 
 Create the server where other servers are constructed and call `RegisterRoutes` with the authorized mux:
 

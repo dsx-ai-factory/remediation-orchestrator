@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"strings"
 	"text/template"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -31,6 +32,20 @@ const (
 	// digest go into the operating system name. Eight is enough to tell
 	// image generations apart within one hall while keeping names short.
 	screeningImageShaPrefixLen = 8
+
+	// defaultScreeningSyncTimeout is how long a hall gets to pull the image
+	// and report Synced before the reconciler gives up on it. Image downloads
+	// are the slow part, so this is generous.
+	defaultScreeningSyncTimeout = 30 * time.Minute
+
+	// defaultScreeningPollInterval spaces the status reads while waiting.
+	// A sync takes minutes, so anything faster only adds NICo load.
+	defaultScreeningPollInterval = 30 * time.Second
+
+	// defaultScreeningReconcileInterval is how often the reconciler reruns.
+	// Halls change rarely, so hourly catches a new hall or a drifted
+	// definition without listing every hall's definitions all day.
+	defaultScreeningReconcileInterval = time.Hour
 
 	// maxScreeningUserDataBytes is NICo's cap on userData, measured on the
 	// re-serialized document; the rendered template is a few hundred bytes,
@@ -69,6 +84,16 @@ type ScreeningImageConfig struct {
 	// credential, re-read when the object is created, so a rotated token is
 	// picked up without a restart and never sits inline in TOML.
 	ImageAuthTokenPath string `toml:"image_auth_token_path"`
+	// SyncTimeout bounds how long the reconciler waits for a hall's site to
+	// report the operating system Synced before giving up on that hall.
+	// Defaults to 30m.
+	SyncTimeout time.Duration `toml:"sync_timeout"`
+	// PollInterval is how often the reconciler re-reads the sync status while
+	// waiting. Defaults to 30s.
+	PollInterval time.Duration `toml:"poll_interval"`
+	// ReconcileInterval is how often the reconciler reruns to pick up new
+	// halls or a definition that drifted. Defaults to 1h.
+	ReconcileInterval time.Duration `toml:"reconcile_interval"`
 }
 
 // configured reports whether nico has a screening image to register as an
@@ -94,9 +119,30 @@ func (c ScreeningImageConfig) rootFsLabel() string {
 	return c.RootFsLabel
 }
 
+func (c ScreeningImageConfig) syncTimeout() time.Duration {
+	if c.SyncTimeout == 0 {
+		return defaultScreeningSyncTimeout
+	}
+	return c.SyncTimeout
+}
+
+func (c ScreeningImageConfig) pollInterval() time.Duration {
+	if c.PollInterval == 0 {
+		return defaultScreeningPollInterval
+	}
+	return c.PollInterval
+}
+
+func (c ScreeningImageConfig) reconcileInterval() time.Duration {
+	if c.ReconcileInterval == 0 {
+		return defaultScreeningReconcileInterval
+	}
+	return c.ReconcileInterval
+}
+
 func (c ScreeningImageConfig) validate() error {
 	if !c.configured() {
-		if c.OSName != "" || c.RootFsLabel != "" || c.ImageAuthType != "" || c.ImageAuthTokenPath != "" {
+		if c.OSName != "" || c.RootFsLabel != "" || c.ImageAuthType != "" || c.ImageAuthTokenPath != "" || c.SyncTimeout != 0 || c.PollInterval != 0 || c.ReconcileInterval != 0 {
 			return errors.New("screening_image: image_url and image_sha are required when other fields are set")
 		}
 		return nil
@@ -115,6 +161,24 @@ func (c ScreeningImageConfig) validate() error {
 	}
 	if c.ImageAuthType != "" && !screeningImageAuthTypes[c.ImageAuthType] {
 		return fmt.Errorf("screening_image.image_auth_type %q must be one of basic, bearer, token", c.ImageAuthType)
+	}
+	return c.validateTiming()
+}
+
+// validateTiming runs after TOML decoding, so a malformed duration has
+// already been rejected by the parser; what is left is sign and ordering.
+func (c ScreeningImageConfig) validateTiming() error {
+	if c.SyncTimeout < 0 {
+		return fmt.Errorf("screening_image.sync_timeout %s must be positive", c.SyncTimeout)
+	}
+	if c.PollInterval < 0 {
+		return fmt.Errorf("screening_image.poll_interval %s must be positive", c.PollInterval)
+	}
+	if c.ReconcileInterval < 0 {
+		return fmt.Errorf("screening_image.reconcile_interval %s must be positive", c.ReconcileInterval)
+	}
+	if c.pollInterval() > c.syncTimeout() {
+		return fmt.Errorf("screening_image.poll_interval %s must not exceed sync_timeout %s", c.pollInterval(), c.syncTimeout())
 	}
 	return nil
 }

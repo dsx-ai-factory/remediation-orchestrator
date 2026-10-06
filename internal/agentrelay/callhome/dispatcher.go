@@ -76,7 +76,7 @@ var errTunnelSessionDeadlineRequired = errors.New("Agent tunnel requires a finit
 var ErrExpectedSessionMismatch = errors.New("Agent session ownership changed")
 
 // ErrCapabilityUnavailable means the connected Agent did not register the
-// operation type Maestro attempted to use.
+// operation type Remediation Orchestrator attempted to use.
 var ErrCapabilityUnavailable = errors.New("Agent session does not support the requested capability")
 
 // RelayError preserves Agent retry guidance separately from transport errors.

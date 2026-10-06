@@ -553,14 +553,41 @@ describe('startBulkProgress', () => {
         })
 
         const operation = startBulkOperation(defaultStartOptions())
-        await flushPromises()
-        await jest.advanceTimersByTimeAsync(MAX_POLL_DURATION_MS + 1000)
-        await operation
-
+        await jest.advanceTimersByTimeAsync(0)
+        const pollStartedAt = Date.now()
         const dialog = document.getElementById('bulk-progress-modal')!
+
+        await jest.advanceTimersByTimeAsync(500)
+        expect(maestroFetch()).toHaveBeenCalledTimes(2)
+        expect(
+            dialog.querySelector('[data-progress-status]')?.textContent
+        ).toBe('Processing 0 of 1...')
+
+        // Skip thousands of polling timers while exercising both sides of the deadline.
+        jest.setSystemTime(pollStartedAt + MAX_POLL_DURATION_MS - 1000)
+        await jest.advanceTimersByTimeAsync(500)
+        expect(maestroFetch()).toHaveBeenCalledTimes(3)
+        expect(
+            dialog.querySelector('[data-progress-status]')?.textContent
+        ).toBe('Processing 0 of 1...')
+
+        await jest.advanceTimersByTimeAsync(500)
+        expect(maestroFetch()).toHaveBeenCalledTimes(4)
+        expect(
+            dialog.querySelector('[data-progress-status]')?.textContent
+        ).toBe('Processing 0 of 1...')
+
+        await jest.advanceTimersByTimeAsync(500)
+        await operation
+        expect(maestroFetch()).toHaveBeenCalledTimes(5)
         expect(
             dialog.querySelector('[data-progress-status]')?.textContent
         ).toBe('Polling timed out. The operation continues in the background.')
+        expect(
+            dialog
+                .querySelector('[data-progress-alert]')
+                ?.getAttribute('status')
+        ).toBe('warning')
     })
 
     test('shows a connection warning after repeated polling failures', async () => {

@@ -9,11 +9,11 @@
 # its affiliates is strictly prohibited.
 
 services:
-    # Ultimately, Maestro depends on two core dependencies:
+    # Remediation Orchestrator has two core dependencies:
     # - A Postgres database
     # - Temporal
 
-    # ----- MAESTRO'S DATABASE -----
+    # ----- Remediation Orchestrator database -----
 
     maestro-postgresql:
         image: postgres:16.4
@@ -165,8 +165,8 @@ services:
 
     # ----- Vite (frontend dev server) -----
     # Optional: not started by default. To include: docker compose --profile frontend up
-    # Serves Maestro static assets from the current workspace so you don't need to run
-    # `bazel run //internal/staticfiles:dev` when Maestro runs on the host.
+    # Serves Remediation Orchestrator static assets from the current workspace so you don't need to run
+    # `bazel run //internal/staticfiles:dev` when Remediation Orchestrator runs on the host.
     # Run compose from repo root so the workspace mount (../..) resolves correctly.
     # Dependencies come from the workspace install. This container has no npm registry
     # access, and its pnpm would want a different store than the workspace one, so it

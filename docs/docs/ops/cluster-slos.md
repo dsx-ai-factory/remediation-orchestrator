@@ -5,25 +5,25 @@ description: SLOs for cluster health, owned by the operator team running the clu
 
 # Cluster Health SLOs
 
-These signals cover the health of the clusters Maestro manages. They are the responsibility of the operator team, not the Maestro engineering team. Maestro surfaces the data; the operator owns the response.
+These signals cover the health of the clusters Remediation Orchestrator manages. They are the responsibility of the operator team, not the Remediation Orchestrator engineering team. Remediation Orchestrator surfaces the data; the operator owns the response.
 
 ## Node Availability
 
-Maestro assigns every node a determination and subdetermination, derived from history module records and Slurm state. The history module records node lifecycle events (`ASSIGNED_TO_AUTOMATION`, `ASSIGNED_TO_OPERATOR`, `ASSIGNED_TO_ENGINEER`, `ASSIGNED_TO_PROVIDER`) which the insights module uses to compute the `maestro_determination_hosts` gauge, the primary signal for node availability.
+Remediation Orchestrator assigns every node a determination and subdetermination, derived from history module records and Slurm state. The history module records node lifecycle events (`ASSIGNED_TO_AUTOMATION`, `ASSIGNED_TO_OPERATOR`, `ASSIGNED_TO_ENGINEER`, `ASSIGNED_TO_PROVIDER`) which the insights module uses to compute the `maestro_determination_hosts` gauge, the primary signal for node availability.
 
 | Determination | Meaning |
 |--------------|---------|
 | `HEALTHY` | Node is available (`UTILIZED` or `UNUTILIZED`) |
 | `BROKEN` | Node is in a break-fix workflow (`AUTOMATION`, `OPERATOR`, `ENGINEER`, `PROVIDER`, `UNASSIGNED`, `QUARANTINE`) |
-| `UNATTENDED` | Node is not under Maestro management (`OOS`, `DEV`, `MAINTENANCE`, `EXCLUDED`, etc.) |
+| `UNATTENDED` | Node is not under Remediation Orchestrator management (`OOS`, `DEV`, `MAINTENANCE`, `EXCLUDED`, etc.) |
 
 ## Operator Ticket Volume
 
-Nodes stuck with a provider (`ASSIGNED_TO_PROVIDER`) are tracked by Maestro's overdue provider logic. The operator dashboard surfaces the overdue list sorted worst-offender-first.
+Nodes stuck with a provider (`ASSIGNED_TO_PROVIDER`) are tracked by Remediation Orchestrator's overdue provider logic. The operator dashboard surfaces the overdue list sorted worst-offender-first.
 
 ## Break-fix Outcomes and MTTR
 
-Maestro tracks per-cycle effectiveness in `BreakFixEffectiveness`. A cycle is `Success = true` when the node was returned to production with no human involvement at any stage.
+Remediation Orchestrator tracks per-cycle effectiveness in `BreakFixEffectiveness`. A cycle is `Success = true` when the node was returned to production with no human involvement at any stage.
 
 | Metric | Description |
 |--------|-------------|
@@ -58,4 +58,4 @@ Use this to monitor connectivity to Slurm, BCM, or other cluster dependencies yo
 
 ## Escalation
 
-For platform-level signals (database, Temporal, API), see [Maestro Platform SLOs](./platform-slos.md).
+For platform-level signals (database, Temporal, API), see [Remediation Orchestrator Platform SLOs](./platform-slos.md).

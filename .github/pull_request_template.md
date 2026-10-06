@@ -1,6 +1,6 @@
 ## Private-preview proposal
 
-Maestro is currently not accepting contributions. This pull request is a
+Remediation Orchestrator is currently not accepting contributions. This pull request is a
 suggestion and review aid, not a contribution that can be merged into this
 generated repository. If NVIDIA adopts the proposal, a maintainer independently
 implements the change in the primary source repository and it may appear in a

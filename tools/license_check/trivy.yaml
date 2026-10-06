@@ -8,7 +8,7 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-# Trivy config for the Maestro license gate. License scanner only (no vuln DB).
+# Trivy config for the Remediation Orchestrator license gate. License scanner only (no vuln DB).
 # check_licenses.py owns the pass/fail decision against this report.
 
 scan:

@@ -70,7 +70,7 @@ type ModuleConfig struct {
 	CDCDatabricksSchema string `toml:"cdc_databricks_schema"`
 
 	// Change-log + coordination-state store (cdc_store.go): one bucket shared
-	// by all maestro replicas. Backend "s3" (default — rook RGW in-cluster,
+	// by all Remediation Orchestrator replicas. Backend "s3" (default — rook RGW in-cluster,
 	// MinIO on the local rig, AWS; static credentials from the process env
 	// CDC_CHANGELOG_ACCESS_KEY_ID / _SECRET_ACCESS_KEY) or "gcs" (native
 	// Google Cloud Storage over Application Default Credentials — GKE

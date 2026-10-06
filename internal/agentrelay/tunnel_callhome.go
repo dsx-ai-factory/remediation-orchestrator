@@ -24,7 +24,7 @@ import (
 
 // CallHomeTunnelStream is the common typed surface implemented by both sides
 // of the generated Tunnel RPC. Keeping the relay independent of a particular
-// side lets Maestro initiate the operation while the Agent initiates the RPC.
+// side lets Remediation Orchestrator initiate the operation while the Agent initiates the RPC.
 type CallHomeTunnelStream interface {
 	Context() context.Context
 	Send(*callhomev1.TunnelMessage) error

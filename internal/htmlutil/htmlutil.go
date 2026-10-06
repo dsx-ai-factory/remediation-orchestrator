@@ -65,6 +65,9 @@ var layoutFS embed.FS
 //go:embed templates/logo.svg
 var logoSVGTemplate string
 
+//go:embed templates/nvidia-favicon.ico
+var faviconICO []byte
+
 // PageData is implemented by all template data passed to RenderTemplate* functions.
 // The compiler enforces that every page provides a title.
 type PageData interface {
@@ -411,23 +414,12 @@ func Funcs(ctx context.Context) template.FuncMap {
 	}
 
 	funcs["logo"] = func() template.HTML {
-		envColor := ""
-		if tc != nil {
-			envColor = tc.EnvColor
-		}
-		logoSvgText := fmt.Sprintf(logoSVGTemplate, envColor)
-		return template.HTML(logoSvgText)
+		return template.HTML(logoSVGTemplate)
 	}
 
 	funcs["logoDataURL"] = func() template.URL {
-		envColor := ""
-		if tc != nil {
-			envColor = tc.EnvColor
-		}
-		logoSvgText := fmt.Sprintf(logoSVGTemplate, envColor)
-		// Base64 encode for better browser compatibility
-		encoded := base64.StdEncoding.EncodeToString([]byte(logoSvgText))
-		return template.URL("data:image/svg+xml;base64," + encoded)
+		encoded := base64.StdEncoding.EncodeToString(faviconICO)
+		return template.URL("data:image/vnd.microsoft.icon;base64," + encoded)
 	}
 
 	// SLURM-related formatting functions

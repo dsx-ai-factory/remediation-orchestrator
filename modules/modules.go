@@ -19,7 +19,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
-// Environment represents a maestro environment for the environment switcher
+// Environment represents a Remediation Orchestrator environment for the environment switcher
 type Environment struct {
 	Name        string
 	URL         string
@@ -27,7 +27,7 @@ type Environment struct {
 	Description string
 }
 
-// Config contains configuration values that are relevant for all Maestro modules
+// Config contains configuration values that are relevant for all Remediation Orchestrator modules
 type Config struct {
 	CSP                      string
 	Datacenter               string
@@ -129,7 +129,7 @@ type ModuleFeatures struct {
 // function is given access to a *Loader, in order to allow a ModuleSpec
 // to describe module dependencies. Anything needed to construct a module
 // should be done within the ModuleSpec, including fetching the configuration
-// and passing in Maestro infrastructure (workers, database pools, etc).
+// and passing in Remediation Orchestrator infrastructure (workers, database pools, etc).
 type ModuleSpec struct {
 	Name string
 	Load func(*Loader) (ModuleFeatures, error)

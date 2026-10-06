@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Maestro Jira module provides unified access to both Jira v2 (Server/Data Center) and v3 (Cloud) APIs through a single, consistent interface. This document describes what's supported, how it works, and current limitations.
+The Remediation Orchestrator Jira module provides unified access to both Jira v2 (Server/Data Center) and v3 (Cloud) APIs through a single, consistent interface. This document describes what's supported, how it works, and current limitations.
 
 **Last Updated:** February 2026
 
@@ -457,7 +457,7 @@ For organizations still on Jira Server/Data Center:
 
 ## Conclusion
 
-The Maestro Jira module provides transparent v2/v3 API compatibility:
+The Remediation Orchestrator Jira module provides transparent v2/v3 API compatibility:
 
 ✅ **Automatic version detection** - No manual configuration needed
 ✅ **Consistent API** - Single interface for both versions

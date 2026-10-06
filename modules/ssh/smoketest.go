@@ -36,7 +36,7 @@ func (*connectivitySmokeTest) ModuleName() string  { return "ssh" }
 func (*connectivitySmokeTest) DisplayName() string { return "SSH connectivity" }
 
 func (*connectivitySmokeTest) Description() string {
-	return "Verifies Maestro can reach the host configured in the ssh module form (smoke_test_host) via both direct ssh.bash and command.execute (command transport). Reachability only; it does not verify sudoers policy, Slurm authorization, or role permissions."
+	return "Verifies Remediation Orchestrator can reach the host configured in the ssh module form (smoke_test_host) via both direct ssh.bash and command.execute (command transport). Reachability only; it does not verify sudoers policy, Slurm authorization, or role permissions."
 }
 
 func (*connectivitySmokeTest) ScriptName() string   { return connectivitySmokeScriptName }

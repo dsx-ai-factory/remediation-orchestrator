@@ -29,9 +29,9 @@ const mcpSessionHeader = "Mcp-Session-Id"
 // The SDK ships this exact check (streamable.go compares the session's userID
 // against auth.TokenInfo), but its context key is unexported and the only
 // setter is auth.RequireBearerToken. That setter rejects any request without
-// an Authorization bearer header, which would lock out Maestro's session
+// an Authorization bearer header, which would lock out Remediation Orchestrator's session
 // cookie and Teleport callers, and for bearer callers it re-verifies the token
-// with the SDK's own verifier instead of Maestro's auth providers. So the
+// with the SDK's own verifier instead of the orchestrator's auth providers. So the
 // SDK's check cannot be fed and this guard carries the binding instead.
 // Tenant isolation needs no entry here: each tenant's handler owns its own
 // session table, so a cross-tenant replay already fails as an unknown session.

@@ -167,7 +167,7 @@ func formatFile(file string, check bool) (bool, error) {
 }
 
 // formatStarlark formats source as buildifier does. Buildtools cannot parse
-// f-strings, so Maestro's parser finds them, a plain string stands in for each
+// f-strings, so Remediation Orchestrator's parser finds them, a plain string stands in for each
 // while buildtools formats the file, and the original f-strings go back after.
 func formatStarlark(file string, source []byte) ([]byte, error) {
 	tree, err := (&syntax.FileOptions{FString: true}).Parse(file, source, 0)

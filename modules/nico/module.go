@@ -27,33 +27,40 @@ import (
 type Module struct {
 	config     *ModuleConfig
 	activities *activities
-	grpc       *nicogrpc.Module
+	// screeningReconcile is the reconciler's schedule arguments, resolved from
+	// config in NewModule; nil when no screening image is configured.
+	screeningReconcile *screeningOSReconcileArgs
+	grpc               *nicogrpc.Module
 
 	// nico rest functions
-	listMachinesActFn                 temporalutil.ExecuteActivityFunc[ListMachinesArgs, ListMachinesResult]
-	getMachineActFn                   temporalutil.ExecuteActivityFunc[GetMachineArgs, GetMachineResult]
-	getDpuMachineActFn                temporalutil.ExecuteActivityFunc[GetDpuMachineArgs, GetDpuMachineResult]
-	validateDpuTargetActFn            temporalutil.ExecuteActivityFunc[ValidateDpuTargetArgs, ValidateDpuTargetResult]
-	healthOverrideAddRESTActFn        temporalutil.ExecuteActivityFunc[HealthOverrideAddArgs, HealthOverrideAddResult]
-	healthOverrideRemoveRESTActFn     temporalutil.ExecuteActivityFunc[HealthOverrideRemoveArgs, HealthOverrideRemoveResult]
-	dpuReprovisionRestartRESTFn       temporalutil.ExecuteActivityFunc[DpuReprovisionRestartArgs, DpuReprovisionRestartResult]
-	dpuReprovisionActFn               temporalutil.ExecuteActivityFunc[DpuReprovisionArgs, DpuReprovisionResult]
-	setMaintenanceRESTActFn           temporalutil.ExecuteActivityFunc[SetMaintenanceArgs, SetMaintenanceResult]
-	powerActFn                        temporalutil.ExecuteActivityFunc[AdminPowerArgs, AdminPowerResult]
-	bmcResetRESTActFn                 temporalutil.ExecuteActivityFunc[BmcResetArgs, BmcResetResult]
-	statusHistoryActFn                temporalutil.ExecuteActivityFunc[StatusHistoryArgs, StatusHistoryResult]
-	createRepairInstanceActFn         temporalutil.ExecuteActivityFunc[CreateRepairInstanceArgs, CreateRepairInstanceResult]
-	setRepairOutcomeLabelsActFn       temporalutil.ExecuteActivityFunc[SetRepairOutcomeLabelsArgs, UpdateMachineResult]
-	releaseRepairInstanceActFn        temporalutil.ExecuteActivityFunc[ReleaseRepairInstanceArgs, ReleaseRepairInstanceResult]
-	getInstanceActFn                  temporalutil.ExecuteActivityFunc[GetInstanceArgs, GetInstanceResult]
-	listInstancesActFn                temporalutil.ExecuteActivityFunc[ListInstancesArgs, ListInstancesResult]
-	listClaimedNodesActFn             temporalutil.ExecuteActivityFunc[ListClaimedNodesArgs, ListClaimedNodesResult]
-	listOperatingSystemsActFn         temporalutil.ExecuteActivityFunc[ListOperatingSystemsArgs, ListOperatingSystemsResult]
-	getSubnetActFn                    temporalutil.ExecuteActivityFunc[GetSubnetArgs, GetSubnetResult]
-	getVPCActFn                       temporalutil.ExecuteActivityFunc[GetVPCArgs, GetVPCResult]
-	createVPCActFn                    temporalutil.ExecuteActivityFunc[CreateVPCArgs, CreateVPCResult]
-	ensureTenantOperationsVPCActFn    temporalutil.ExecuteActivityFunc[EnsureTenantOperationsVPCArgs, EnsureTenantOperationsVPCResult]
-	createScreeningOSActFn            temporalutil.ExecuteActivityFunc[CreateScreeningOperatingSystemArgs, CreateScreeningOperatingSystemResult]
+	listMachinesActFn              temporalutil.ExecuteActivityFunc[ListMachinesArgs, ListMachinesResult]
+	getMachineActFn                temporalutil.ExecuteActivityFunc[GetMachineArgs, GetMachineResult]
+	getDpuMachineActFn             temporalutil.ExecuteActivityFunc[GetDpuMachineArgs, GetDpuMachineResult]
+	validateDpuTargetActFn         temporalutil.ExecuteActivityFunc[ValidateDpuTargetArgs, ValidateDpuTargetResult]
+	healthOverrideAddRESTActFn     temporalutil.ExecuteActivityFunc[HealthOverrideAddArgs, HealthOverrideAddResult]
+	healthOverrideRemoveRESTActFn  temporalutil.ExecuteActivityFunc[HealthOverrideRemoveArgs, HealthOverrideRemoveResult]
+	dpuReprovisionRestartRESTFn    temporalutil.ExecuteActivityFunc[DpuReprovisionRestartArgs, DpuReprovisionRestartResult]
+	dpuReprovisionActFn            temporalutil.ExecuteActivityFunc[DpuReprovisionArgs, DpuReprovisionResult]
+	setMaintenanceRESTActFn        temporalutil.ExecuteActivityFunc[SetMaintenanceArgs, SetMaintenanceResult]
+	powerActFn                     temporalutil.ExecuteActivityFunc[AdminPowerArgs, AdminPowerResult]
+	bmcResetRESTActFn              temporalutil.ExecuteActivityFunc[BmcResetArgs, BmcResetResult]
+	statusHistoryActFn             temporalutil.ExecuteActivityFunc[StatusHistoryArgs, StatusHistoryResult]
+	createRepairInstanceActFn      temporalutil.ExecuteActivityFunc[CreateRepairInstanceArgs, CreateRepairInstanceResult]
+	setRepairOutcomeLabelsActFn    temporalutil.ExecuteActivityFunc[SetRepairOutcomeLabelsArgs, UpdateMachineResult]
+	releaseRepairInstanceActFn     temporalutil.ExecuteActivityFunc[ReleaseRepairInstanceArgs, ReleaseRepairInstanceResult]
+	getInstanceActFn               temporalutil.ExecuteActivityFunc[GetInstanceArgs, GetInstanceResult]
+	listInstancesActFn             temporalutil.ExecuteActivityFunc[ListInstancesArgs, ListInstancesResult]
+	listClaimedNodesActFn          temporalutil.ExecuteActivityFunc[ListClaimedNodesArgs, ListClaimedNodesResult]
+	listOperatingSystemsActFn      temporalutil.ExecuteActivityFunc[ListOperatingSystemsArgs, ListOperatingSystemsResult]
+	getSubnetActFn                 temporalutil.ExecuteActivityFunc[GetSubnetArgs, GetSubnetResult]
+	getVPCActFn                    temporalutil.ExecuteActivityFunc[GetVPCArgs, GetVPCResult]
+	createVPCActFn                 temporalutil.ExecuteActivityFunc[CreateVPCArgs, CreateVPCResult]
+	ensureTenantOperationsVPCActFn temporalutil.ExecuteActivityFunc[EnsureTenantOperationsVPCArgs, EnsureTenantOperationsVPCResult]
+	createScreeningOSActFn         temporalutil.ExecuteActivityFunc[CreateScreeningOperatingSystemArgs, CreateScreeningOperatingSystemResult]
+	// listScreeningOSActFn is the list_operating_systems activity on the
+	// reconciler's own timeouts; see screeningListTimeout.
+	listScreeningOSActFn              temporalutil.ExecuteActivityFunc[ListOperatingSystemsArgs, ListOperatingSystemsResult]
+	readScreeningCAActFn              temporalutil.ExecuteActivityFunc[readScreeningCAPublicKeyArgs, readScreeningCAPublicKeyResult]
 	resolveMachineNetworkContextActFn temporalutil.ExecuteActivityFunc[ResolveMachineNetworkContextArgs, ResolveMachineNetworkContextResult]
 	resolveBreakfixNetworkCtx         temporalutil.ExecuteActivityFunc[ResolveBreakfixNetworkContextArgs, ResolveBreakfixNetworkContextResult]
 	listVPCsActFn                     temporalutil.ExecuteActivityFunc[ListVPCsArgs, ListVPCsResult]
@@ -152,9 +159,14 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	if err != nil {
 		return nil, fmt.Errorf("nico module: %w", err)
 	}
+	screeningReconcile, err := cfg.screeningReconcileArgs()
+	if err != nil {
+		return nil, fmt.Errorf("nico module: %w", err)
+	}
 	m := &Module{
-		config:     cfg,
-		activities: acts,
+		config:             cfg,
+		activities:         acts,
+		screeningReconcile: screeningReconcile,
 	}
 
 	if w == nil {
@@ -213,6 +225,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.registerRepairActivities(w)
 	m.registerNetworkActivities(w)
 	m.registerScreeningOperatingSystemActivities(w, moduleName)
+	w.RegisterWorkflow(screeningOSReconcilerWorkflowName, m.reconcileScreeningOperatingSystems)
 	m.registerDpuFirmwareActivities(w, moduleName)
 	m.registerRackActivities(w, moduleName)
 	m.registerTrayActivities(w, moduleName)
@@ -220,6 +233,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.registerHealthReportActivities(w, moduleName)
 	m.registerClaimedNodeActivities(w, moduleName)
 	m.registerOperatingSystemActivities(w, moduleName)
+	m.listScreeningOSActFn = temporalutil.NewExecuteActivityFunc(moduleName, "list_operating_systems", m.activities.listOperatingSystemsActivity, screeningListTimeout)
 	return m, nil
 }
 

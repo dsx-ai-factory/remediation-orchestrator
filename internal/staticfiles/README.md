@@ -19,7 +19,7 @@ bazel run //internal/staticfiles:dev
 ```
 
 **Docker Compose (maestro-vite service)**  
-When Maestro runs on the host, you can use the **maestro-vite** service in [`docker-compose.yml`](../../docker-compose.yml) so you don't run the dev server manually. It is **optional** (profile `frontend`): it does not start with a plain `up`. Run from repo root:
+When Remediation Orchestrator runs on the host, you can use the **maestro-vite** service in [`docker-compose.yml`](../../docker-compose.yml) so you don't run the dev server manually. It is **optional** (profile `frontend`): it does not start with a plain `up`. Run from repo root:
 
 ```sh
 # Start dependencies only (no Vite)
@@ -31,14 +31,14 @@ docker compose -f docker-compose.yml --profile frontend up
 
 - The container mounts the workspace and your `~/.npmrc` (for private registry auth). It runs `pnpm install` then Vite.
 - **Env vars** are passed through from the host; defaults apply when unset:
-  - `MAESTRO_FRONTEND_DEV_SERVER_HOST` (default: `localhost`) — host for the Vite server (CORS and Maestro's dev server URL).
+  - `MAESTRO_FRONTEND_DEV_SERVER_HOST` (default: `localhost`) — host for the Vite server (CORS and Remediation Orchestrator's dev server URL).
   - `MAESTRO_FRONTEND_DEV_SERVER_PORT` (default: `5173`) — port for the Vite server.
   - `VITE_CORS_ORIGIN` (optional) — origin(s) to allow for CORS, e.g. `http://myhost:6787` or comma-separated list. If unset, `localhost` and `127.0.0.1` with any port are allowed.
-- Set the same `MAESTRO_FRONTEND_DEV_SERVER_*` (or rely on defaults) where you run Maestro so the backend points at the Vite container.
+- Set the same `MAESTRO_FRONTEND_DEV_SERVER_*` (or rely on defaults) where you run Remediation Orchestrator so the backend points at the Vite container.
 - To apply changed env vars to the container, recreate only the Vite service:  
   `docker compose -f docker-compose.yml up -d --force-recreate maestro-vite`
 
-The Maestro Go backend must be running simultaneously (e.g. via `ibazel`). The backend detects the dev server via `MAESTRO_FRONTEND_DEV_SERVER_PORT` (see [`config.go`](../../config/config.go)) and injects the Vite client into [`layout.html`](../htmlutil/layout/layout.html). If the dev server isn't running, a red error banner appears in the browser.
+The Remediation Orchestrator Go backend must be running simultaneously (e.g. via `ibazel`). The backend detects the dev server via `MAESTRO_FRONTEND_DEV_SERVER_PORT` (see [`config.go`](../../config/config.go)) and injects the Vite client into [`layout.html`](../htmlutil/layout/layout.html). If the dev server isn't running, a red error banner appears in the browser.
 
 In dev mode, Vite provides **HMR** (Hot Module Replacement) — CSS and React component changes reflect instantly without a full page reload. Non-HMR-eligible changes (e.g. vanilla JS/TS) trigger a full reload automatically. Source maps are enabled by default for in-browser debugging.
 

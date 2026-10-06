@@ -61,7 +61,7 @@ func (wm *workflowsModule) ToStarDict(s *scriptrt.Session, l *slog.Logger) scrip
 			"Register a workflow.",
 			[]scriptrt.Param{
 				{Name: "workflow_function", Doc: "The Starlark function to register as a workflow. The function must have a docstring with argument and return types."},
-				{Name: "workflow_id", Doc: "The Starlark function used to generate a logical, tenant-local workflow execution ID. This should accept the same arguments as the workflow function. Tenant prefixes are applied by Maestro and must not be returned by this function.", Optional: true, Default: nil},
+				{Name: "workflow_id", Doc: "The Starlark function used to generate a logical, tenant-local workflow execution ID. This should accept the same arguments as the workflow function. Tenant prefixes are applied by Remediation Orchestrator and must not be returned by this function.", Optional: true, Default: nil},
 				{Name: "on_failure", Doc: "The Starlark function to call if the workflow fails. This should accept the same arguments as the workflow function. An additional argument, `errors` of type `list[string]` or `string` can be specified for the error history to be passed in.", Optional: true, Default: nil},
 				{Name: "on_cancel", Doc: "The Starlark function to call if the workflow is canceled. This should accept the same arguments as the workflow function.", Optional: true, Default: nil},
 				{Name: "query", Doc: "The Starlark function to call to query the workflow. This should accept the same arguments as the workflow function.", Optional: true, Default: nil},

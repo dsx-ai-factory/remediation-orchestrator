@@ -9,7 +9,7 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-"""Maestro dependency license gate.
+"""Remediation Orchestrator dependency license gate.
 
 Reads a Trivy license report (JSON), maps Trivy's license categories to OSRB
 buckets, applies tools/license_check/allowlist.json, and fails on any weak or

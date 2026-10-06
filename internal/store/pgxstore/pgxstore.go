@@ -801,6 +801,51 @@ func (p *PGXStore) ArchiveScriptsByName(ctx context.Context, scriptName string, 
 	})
 }
 
+func (p *PGXStore) GetScriptDeletionSummary(ctx context.Context, scriptName string) (*store.ScriptDeletionSummary, error) {
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	q := p.getQuerier(ctx)
+	args := pgx.NamedArgs{"scriptName": scriptName, "tenant_uuid": tenantUUID}
+
+	type deletionSummaryRow struct {
+		WorkflowName *string `db:"workflow_name"`
+		Disabled     bool    `db:"disabled"`
+	}
+	rows, err := q.Query(ctx, `
+		SELECT workflow.workflow_name, workflow.disabled_at IS NOT NULL AS disabled
+		FROM tenant_visible_scripts script
+		LEFT JOIN workflows workflow
+		  ON workflow.script_name = script.name
+		 AND workflow.tenant_uuid = script.tenant_uuid
+		WHERE script.name = @scriptName
+		  AND script.tenant_uuid = @tenant_uuid
+		ORDER BY workflow.workflow_name`, args)
+	if err != nil {
+		return nil, fmt.Errorf("query script deletion summary: %w", err)
+	}
+	summaryRows, err := pgx.CollectRows(rows, pgx.RowToStructByName[deletionSummaryRow])
+	if err != nil {
+		return nil, fmt.Errorf("collect script deletion summary: %w", err)
+	}
+	if len(summaryRows) == 0 {
+		return nil, store.ErrRowNotFound
+	}
+
+	workflows := make([]store.ScriptDeletionWorkflow, 0, len(summaryRows))
+	for _, row := range summaryRows {
+		if row.WorkflowName == nil {
+			continue
+		}
+		workflows = append(workflows, store.ScriptDeletionWorkflow{
+			WorkflowName: *row.WorkflowName,
+			Disabled:     row.Disabled,
+		})
+	}
+
+	return &store.ScriptDeletionSummary{
+		Workflows: workflows,
+	}, nil
+}
+
 func (p *PGXStore) Pool() *pgxpool.Pool {
 	return p.p
 }

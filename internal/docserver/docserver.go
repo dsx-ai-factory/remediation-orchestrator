@@ -89,7 +89,7 @@ func (ds *DocServer) serveDocs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	htmlutil.RenderTemplate(r.Context(), docsFS, "templates/docs.html", w, htmlutil.MapPage{
-		"Title":             "Maestro Module Docs",
+		"Title":             "Remediation Orchestrator Module Docs",
 		"ContentLayoutType": "None",
 		"NavHTML":           template.HTML(navHTML),
 		"DocsHTML":          template.HTML(contentHTML),

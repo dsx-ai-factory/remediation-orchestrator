@@ -78,9 +78,9 @@ func commentSchemeFromOp(v any) (*models.IssueCommentScheme, bool) {
 	return nil, false
 }
 
-// applyCommentExtensions attaches maestro write-side extensions (visibility
+// applyCommentExtensions attaches Remediation Orchestrator write-side extensions (visibility
 // tristate, properties) to the outbound comment. Properties land directly
-// on the embedded IssueCommentScheme (which carries them via the maestro
+// on the embedded IssueCommentScheme (which carries them via the Remediation Orchestrator
 // patch). The visibility tristate may need a wrapper when the caller asked
 // to clear visibility.
 func applyCommentExtensions(comment *models.IssueCommentScheme, vis *models.CommentVisibilityScheme, visSet bool, properties []*models.EntityPropertyScheme) any {

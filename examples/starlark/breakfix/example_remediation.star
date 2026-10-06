@@ -248,8 +248,8 @@ def remediation_failure_handler(hostname, error = None, errors = None):
 
     Args:
         hostname: string, MiniSlurm worker hostname being remediated.
-        error: string, most recent workflow error supplied by Maestro.
-        errors: list[string], workflow error history supplied by Maestro.
+        error: string, most recent workflow error supplied by Remediation Orchestrator.
+        errors: list[string], workflow error history supplied by Remediation Orchestrator.
     """
     stored = kv.get(REQUESTS_COLLECTION, hostname)
     if not stored.found:

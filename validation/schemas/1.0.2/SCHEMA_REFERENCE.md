@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Screen Test Results Schema 1.0.2 represents the current production format for test results aggregated by Maestro. This format combines wfrun execution metadata with test-specific outputs into a single combined_results.json file.
+The Screen Test Results Schema 1.0.2 represents the current production format for test results aggregated by Remediation Orchestrator. This format combines wfrun execution metadata with test-specific outputs into a single combined_results.json file.
 
 The schema defined here as version 1.0.2 was created to reflect the JSON payloads already being used in production.
 While this schema should be sufficient to validate 1.0.2 results, it is not currently used in the production of those results.
@@ -14,9 +14,9 @@ While this schema should be sufficient to validate 1.0.2 results, it is not curr
 #### `id`
 
 - **Type**: string (UUID format)
-- **Description**: Maestro run ID (UUID)
-- **SNST**: Maestro run ID for single node test execution
-- **MNST**: Maestro run ID for multi-node test execution
+- **Description**: Remediation Orchestrator run ID (UUID)
+- **SNST**: Remediation Orchestrator run ID for single node test execution
+- **MNST**: Remediation Orchestrator run ID for multi-node test execution
 - **Example**: `"019a2688-a893-7640-89e5-2dceae4f2ab6"`
 
 #### `date_time`

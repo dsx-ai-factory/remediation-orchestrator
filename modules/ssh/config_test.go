@@ -167,6 +167,35 @@ allow_insecure_host_key = true
 			},
 		},
 		{
+			name: "explicit Teleport preference is preserved",
+			toml: `
+user = "maestro"
+use_teleport = false
+use_teleport_direct = true
+tunnel_use_teleport = true
+teleport_skip_jumpbox = false
+allow_insecure_host_key = true
+`,
+			expectedCfg: &ModuleConfig{
+				User:                         "maestro",
+				GroupName:                    defaultGroupName,
+				UseTeleport:                  boolPointer(false),
+				UseTeleportDirect:            boolPointer(true),
+				TunnelUseTeleport:            boolPointer(true),
+				TeleportSkipJumpbox:          boolPointer(false),
+				ExecutionManagementDirectory: defaultExecutionManagementDirectory,
+				ConnectTimeout:               defaultConnectTimeout,
+				CommandRetryWait:             defaultCommandRetryWait,
+				AgentDialTimeout:             defaultAgentDialTimeout,
+				ClientOptions: map[string]*ClientOptions{
+					clientOptionsNameDefault: {
+						KnownHostsFile: knownHosts(""),
+						Port:           defaultPort,
+					},
+				},
+			},
+		},
+		{
 			name: "client options with extra named config and defaulted ports",
 			toml: fmt.Sprintf(`
 user = "maestro"
@@ -449,4 +478,8 @@ func mustDecodeModuleConfigFromTOML(t *testing.T, raw string) ModuleConfig {
 // Helper function to convert a string to a pointer to a string.
 func knownHosts(s string) *string {
 	return &s
+}
+
+func boolPointer(value bool) *bool {
+	return &value
 }

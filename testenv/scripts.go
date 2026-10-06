@@ -40,7 +40,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
-// GetScript retrieves a script by its name from the Maestro instance.
+// GetScript retrieves a script by its name from the Remediation Orchestrator instance.
 func (env *Environment) GetScript(scriptName string) (*scriptrt.Script, error) {
 	getScriptURL, err := url.JoinPath(env.ServerURL, "api/v1/script", scriptName)
 	if err != nil {

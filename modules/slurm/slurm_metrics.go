@@ -47,7 +47,7 @@ func defineMetrics(metricsModule *metrics.Module) {
 	metricsModule.DefineIntCounter(MetricSlurmTriggerOnReserveNodeCallbacksTotal, "Total number of times the trigger_on_reserve_node_callbacks workflows have been triggered")
 
 	metricsModule.DefineIntCounter(MetricSlurmOperationErrorsTotal, "Total number of times the slurm operation failed")
-	metricsModule.DefineIntGauge(MetricSlurmSyncedNodes, "Number of nodes synced from slurm info to maestro db")
+	metricsModule.DefineIntGauge(MetricSlurmSyncedNodes, "Number of nodes synced from Slurm into the Remediation Orchestrator database")
 	metricsModule.DefineIntGauge(MetricSlurmMultipleReservationNodes, "Number of nodes with an automation reservation and multiple non-allowlisted Slurm reservations")
 
 	metricsModule.DefineIntCounter(MetricSlurmSyncTopologyErrorCount, "Total number of times the slurm sync topology failed")

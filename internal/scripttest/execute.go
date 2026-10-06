@@ -55,7 +55,7 @@ type execution struct {
 	turn chan struct{}
 }
 
-// Execute evaluates one top-level test with the same interpreter as Maestro.
+// Execute evaluates one top-level test with the same interpreter as Remediation Orchestrator.
 // The caller owns process isolation; native runtime resources are closed here.
 func Execute(ctx context.Context, test Case, opts Execution) (resultErr error) {
 	root, err := repositoryRoot(opts.Root)

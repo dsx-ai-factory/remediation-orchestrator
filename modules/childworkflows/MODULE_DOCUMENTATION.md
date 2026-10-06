@@ -1,6 +1,6 @@
 # childworkflow Module
 
-The `childworkflow` module lets a Starlark workflow launch other Maestro workflows as children. The parent gets a handle back immediately and can either block for the result or use `patterns.select()` to wait on multiple children concurrently.
+The `childworkflow` module lets a Starlark workflow launch other Remediation Orchestrator workflows as children. The parent gets a handle back immediately and can either block for the result or use `patterns.select()` to wait on multiple children concurrently.
 
 ## Starlark namespace
 
@@ -14,10 +14,10 @@ Launches a child workflow and returns immediately.
 
 | Parameter | Type | Description |
 |---|---|---|
-| `script_name` | `string` | Registered Maestro script containing the child workflow (e.g. `"my_child.star"`). |
+| `script_name` | `string` | Registered Remediation Orchestrator script containing the child workflow (e.g. `"my_child.star"`). |
 | `workflow_name` | `string` | Starlark function name to invoke in the child script. |
 | `args` | `dict` | Arguments dict passed to the child workflow function. |
-| `workflow_id` | `string` | *(optional)* Explicit Temporal workflow ID. If empty, Maestro generates one. |
+| `workflow_id` | `string` | *(optional)* Explicit Temporal workflow ID. If empty, Remediation Orchestrator generates one. |
 | `detached` | `bool` | *(optional, default `False`)* If `True`, launch the child on a disconnected workflow context so cancellation propagated through the parent's context (e.g. REPL cell exit, parent cancel) does not flow to the child. Children already survive parent close by default (`ParentClosePolicy=ABANDON`); set this when you also need them to survive context cancellation. Required when launching from the REPL — each REPL cell wraps execution in a cancellable context that fires on cell exit. |
 
 **Returns:** `ChildWorkflowHandle`
@@ -136,7 +136,7 @@ Child workflows that call `fail()` return `status = "failed"` with the error in 
 
 ## Configuration
 
-No `local_config.toml` entry is needed. The module is registered automatically when Maestro starts. It requires no external service connections -- it uses the existing Temporal infrastructure.
+No `local_config.toml` entry is needed. The module is registered automatically when Remediation Orchestrator starts. It requires no external service connections -- it uses the existing Temporal infrastructure.
 
 ## Go implementation
 

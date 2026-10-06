@@ -8,20 +8,20 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-# Maestro SSH direct reachability check.
+# Remediation Orchestrator SSH direct reachability check.
 #
 # This REPL snippet verifies the minimum reachability needed before running
-# Maestro workflows that use ssh.bash or command transport against Slurm nodes.
+# workflows that use ssh.bash or command transport against Slurm nodes.
 # It confirms:
 # - a current management node and compute node can be discovered;
-# - Maestro can run ssh.bash against the management node;
-# - Maestro can run ssh.bash against the compute node; and
-# - Maestro can run command.execute on the compute node.
+# - the orchestrator can run ssh.bash against the management node;
+# - the orchestrator can run ssh.bash against the compute node; and
+# - the orchestrator can run command.execute on the compute node.
 #
 # The snippet also runs advisory diagnostics for management-to-compute DNS and
 # management-to-compute ping. Those advisory checks help explain cluster
 # wiring, but they do not decide the final pass/fail result. Some clusters are
-# configured for Maestro to SSH directly to compute nodes, so management-node
+# configured for the orchestrator to SSH directly to compute nodes, so management-node
 # DNS or ICMP reachability to compute nodes may not be required for normal
 # operation.
 #
@@ -34,18 +34,18 @@
 # This is only a reachability check. It does not verify role permissions,
 # sudoers policy, Slurm authorization, file access, service account privileges,
 # or whether the connected user can perform the specific operational actions a
-# workflow may later request. Passing this snippet means Maestro can reach the
+# workflow may later request. Passing this snippet means the orchestrator can reach the
 # selected nodes and run simple commands through the expected transports; it
 # does not prove those commands have the authority needed for every workflow.
 #
 # Prerequisites:
-# - Run from a Maestro Starlark REPL with noderegistry, ssh, and command
+# - Run from a Remediation Orchestrator Starlark REPL with noderegistry, ssh, and command
 #   builtins available.
 # - At least one current management node exists, preferably tagged scontrol-host
 #   or named with mgmt or management.
 # - At least one current compute node exists without the scontrol-host tag.
-# - Maestro has SSH access to the management node and compute node.
-# - Maestro command transport is configured for the compute node.
+# - The orchestrator has SSH access to the management node and compute node.
+# - The orchestrator's command transport is configured for the compute node.
 # - Optional advisory checks require management-node DNS/ping reachability to
 #   the compute hostname.
 
@@ -180,11 +180,11 @@ def ssh_wiring_check():
 
     results = []
 
-    # Test 1: verifies Maestro can SSH directly to the mgmt node.
+    # Test 1: verifies that the orchestrator can SSH directly to the mgmt node.
     mgmt_res = run_ssh_bash("maestro -> mgmt ssh.bash", mgmt.hostname, "hostname; whoami", MGMT_SSH_GUIDANCE)
     add_result(results, "maestro -> mgmt ssh.bash", mgmt_res[0], True, mgmt_res[1])
 
-    # Test 2: verifies Maestro can SSH directly to the compute node.
+    # Test 2: verifies that the orchestrator can SSH directly to the compute node.
     compute_ssh_res = run_ssh_bash("maestro -> compute ssh.bash", compute.hostname, "hostname; whoami", COMPUTE_SSH_GUIDANCE)
     add_result(results, "maestro -> compute ssh.bash", compute_ssh_res[0], True, compute_ssh_res[1])
 

@@ -1051,6 +1051,11 @@ type ThreadLocalStorage struct {
 	ClusterID    string
 	DatacenterID string
 
+	// the script and workflow function this run executes; empty outside a
+	// script workflow, such as in the REPL or an agent
+	runningScript   string
+	runningWorkflow string
+
 	vals                map[string]starlark.Value
 	globals             starlark.StringDict
 	featureFlags        map[string]bool
@@ -1124,6 +1129,17 @@ func (t *ThreadLocalStorage) GetAny(key string) any {
 
 func (t *ThreadLocalStorage) SetAny(key string, val any) {
 	t.anyVals[key] = val
+}
+
+// SetRunningWorkflow records the script and workflow function this run executes
+func (t *ThreadLocalStorage) SetRunningWorkflow(script, workflowName string) {
+	t.runningScript, t.runningWorkflow = script, workflowName
+}
+
+// RunningWorkflow reports the script and workflow function this run
+// executes, and whether a script workflow recorded them
+func (t *ThreadLocalStorage) RunningWorkflow() (script, workflowName string, ok bool) {
+	return t.runningScript, t.runningWorkflow, t.runningScript != "" && t.runningWorkflow != ""
 }
 
 // GetFunctionSources returns all cached function definitions

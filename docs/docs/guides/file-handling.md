@@ -1,11 +1,11 @@
 ---
 sidebar_position: 7
-description: Store and exchange files at Maestro
+description: Store and exchange files with Remediation Orchestrator
 ---
 
 # Handling Files
 
-Starlark scripts move files through Maestro as small `File` references, not as
+Starlark scripts move files through Remediation Orchestrator as small `File` references, not as
 bytes. Modules stream contents only inside Temporal activities; never put file
 contents into workflow history.
 
@@ -57,12 +57,12 @@ returns `File` references. Do not attempt the rewrite in Starlark.
 
 ### 1. Object storage (`objectstore`)
 
-Use the `objectstore` module to keep files in the Maestro deployment's
+Use the `objectstore` module to keep files in the Remediation Orchestrator deployment's
 configured object-storage bucket while passing a small `File` reference through
-a Maestro workflow. This is the right boundary for command output, validation
+a Remediation Orchestrator workflow. This is the right boundary for command output, validation
 artifacts, large logs, and binaries.
 
-The Maestro operator enables and configures `objectstore`. A script can call it
+The Remediation Orchestrator operator enables and configures `objectstore`. A script can call it
 only when that module is enabled for its deployment.
 
 | API | Role |
@@ -206,7 +206,7 @@ object_key = objectstore.upload_file(artifact, "s3://shared-artifacts/diagnostic
 ```
 
 The returned value is the object key, not a durable local path. Retain the
-`File` reference when a downstream Maestro module needs to consume the file; it
+`File` reference when a downstream Remediation Orchestrator module needs to consume the file; it
 lets that module stream the contents without loading them into workflow history.
 
 To get a `File` again later, use `objectstore.get_file(object_key)`.
@@ -298,7 +298,7 @@ For example, that client sends a `multipart/form-data` POST to `url`, adds every
 returned field as a form field, and adds the binary as the `file` form part.
 Preserve the returned `key` field unless the provider's returned policy
 explicitly allows the client to change it; the signature is valid only for the
-policy returned by Maestro.
+policy returned by Remediation Orchestrator.
 
 ## Rules for file handling
 

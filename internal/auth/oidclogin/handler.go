@@ -74,7 +74,7 @@ func New(ctx context.Context, cfg Config) (*Handler, error) {
 	}
 
 	// Use the discovered endpoint but rewrite the AuthURL to a relative path
-	// so the browser goes through Maestro's /auth/dex/ reverse proxy instead
+	// so the browser goes through Remediation Orchestrator's /auth/dex/ reverse proxy instead
 	// of hitting Dex directly. Keep the original for server-side requests.
 	endpoint := validator.Provider().Endpoint()
 	backendAuthURL := endpoint.AuthURL
@@ -166,7 +166,7 @@ func (h *Handler) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data := loginPageData{
-		Title:             "Maestro - Login",
+		Title:             "Remediation Orchestrator - Login",
 		ContentLayoutType: "None",
 		HideNav:           true,
 		Connectors:        buttons,

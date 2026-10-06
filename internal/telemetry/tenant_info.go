@@ -40,7 +40,7 @@ type tenantLister interface {
 	List(context.Context, *tenantstore.TenantFilter) ([]*tenantstore.Tenant, error)
 }
 
-// TenantInfoMetricConfig configures the tenant inventory exported by Maestro.
+// TenantInfoMetricConfig configures the tenant inventory exported by Remediation Orchestrator.
 type TenantInfoMetricConfig struct {
 	Logger                 *slog.Logger
 	Store                  tenantLister
@@ -86,7 +86,7 @@ type TenantInfoMetric struct {
 
 // NewTenantInfoMetric registers an observable gauge that reports every active tenant.
 // The platform collector enriches each observation with the Kubernetes namespace and
-// cluster context of the Maestro pod before exporting it.
+// cluster context of the Remediation Orchestrator pod before exporting it.
 func NewTenantInfoMetric(meterProvider metric.MeterProvider, cfg TenantInfoMetricConfig) (*TenantInfoMetric, error) {
 	if meterProvider == nil {
 		return nil, errors.New("meter provider is required")
@@ -129,7 +129,7 @@ func NewTenantInfoMetric(meterProvider metric.MeterProvider, cfg TenantInfoMetri
 	)
 	tenantGauge, err := meter.Int64ObservableGauge(
 		MetricTenantInfo,
-		metric.WithDescription("Active Maestro tenants and their deployment coordinates."),
+		metric.WithDescription("Active Remediation Orchestrator tenants and their deployment coordinates."),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("register %s: %w", MetricTenantInfo, err)

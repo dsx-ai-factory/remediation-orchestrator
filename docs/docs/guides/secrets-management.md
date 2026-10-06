@@ -1,17 +1,17 @@
 ---
 sidebar_position: 8
-description: Configure and use secrets without exposing their values in Maestro workflows
+description: Configure and use secrets without exposing their values in Remediation Orchestrator workflows
 ---
 
 # Managing Secrets
 
-Maestro workflows must never contain secret values. A deployment delivers
-values onto each worker as environment variables or local files; Maestro
+Remediation Orchestrator workflows must never contain secret values. A deployment delivers
+values onto each worker as environment variables or local files; Remediation Orchestrator
 configuration maps them to stable names; and a module resolves those names
 only inside the activity that needs them. Temporal workflow history records
 the secret name, not its value.
 
-Maestro does not connect to a secrets manager from a script. How you place
+Remediation Orchestrator does not connect to a secrets manager from a script. How you place
 values on the worker is deployment-specific — for example
 [HashiCorp Vault](https://developer.hashicorp.com/vault/docs/install) with the
 [External Secrets Operator](https://external-secrets.io/latest/introduction/getting-started/),
@@ -21,17 +21,17 @@ or a JSON file mounted onto the worker for local use.
 
 | Placeholder | Where | When it resolves | Result |
 | --- | --- | --- | --- |
-| `{env:VAR}` | Maestro TOML | Config load / worker start | The environment-variable value |
-| `{file:/path}` | Maestro TOML | Config load / worker start | The trimmed contents of that file |
-| `{jsonfile:/path:field}` | Maestro TOML | Config load / worker start | The string value of `field` in the JSON object |
-| `{jsonfile_as_file:/path:field}` | Maestro TOML | Config load / worker start | A path to a newly written file that contains that field |
+| `{env:VAR}` | Remediation Orchestrator TOML | Config load / worker start | The environment-variable value |
+| `{file:/path}` | Remediation Orchestrator TOML | Config load / worker start | The trimmed contents of that file |
+| `{jsonfile:/path:field}` | Remediation Orchestrator TOML | Config load / worker start | The string value of `field` in the JSON object |
+| `{jsonfile_as_file:/path:field}` | Remediation Orchestrator TOML | Config load / worker start | A path to a newly written file that contains that field |
 | `{secret:NAME}` | Module inputs that document support | Inside the Temporal activity | History sees the secret **name** only |
 
 TOML placeholders belong in configuration only. In scripts, pass
 `{secret:NAME}` to modules that support secrets.
 
 :::note
-Writing `"{secret:NAME}"` in a normal Starlark string does nothing — Maestro
+Writing `"{secret:NAME}"` in a normal Starlark string does nothing — Remediation Orchestrator
 will not replace it with the secret. Pass it only through a supported module
 argument (for example SSH `env` or an HTTP header) and the module will fill in the
 real value inside the activity.
@@ -39,11 +39,11 @@ real value inside the activity.
 
 ## Setup
 
-1. Place the value on every Maestro worker that can run the activity, as an
+1. Place the value on every Remediation Orchestrator worker that can run the activity, as an
    environment variable or a local file. Grant access only to the workload
    identity and workers that need it.
-2. Map that source to a Maestro secret name in the top-level `[secrets]`
-   section of the Maestro TOML configuration, or use a placeholder directly in
+2. Map that source to a Remediation Orchestrator secret name in the top-level `[secrets]`
+   section of the Remediation Orchestrator TOML configuration, or use a placeholder directly in
    a module setting that needs the value at startup (for example a certificate
    path).
 
@@ -53,12 +53,12 @@ real value inside the activity.
 issue_tracker_token = "{env:ISSUE_TRACKER_TOKEN}"
 ```
 
-Placeholders are resolved when Maestro loads its configuration. If a
+Placeholders are resolved when Remediation Orchestrator loads its configuration. If a
 referenced environment variable, file, or JSON field is absent, configuration
 loading fails rather than silently using an empty value.
 
 After changing the source or the `[secrets]` mapping, restart or redeploy
-Maestro workers so they reload configuration. Changing the source value alone
+Remediation Orchestrator workers so they reload configuration. Changing the source value alone
 does not update an already-running worker.
 
 Use a descriptive secret name that is safe to appear in workflow history and
@@ -97,7 +97,7 @@ not supported.
 Use `{jsonfile:...}` when the configuration field should become the secret
 string (tokens, passwords, `[secrets]` mappings). Use
 `{jsonfile_as_file:/path/to/secrets.json:field}` when a module expects a
-**filesystem path** (SSH identity files, TLS certificates). Maestro writes the
+**filesystem path** (SSH identity files, TLS certificates). Remediation Orchestrator writes the
 field to a mode `0600` file under `$TMPDIR/maestro-config-secrets/` and
 substitutes that path:
 
@@ -119,7 +119,7 @@ history.
 
 The [ssh](/docs/reference/starlark/modules/ssh) module accepts `{secret:NAME}`
 in `env` map values. The **entire** value must be the placeholder — not part of
-a larger string. This example maps the Maestro secret to the remote process's
+a larger string. This example maps the Remediation Orchestrator secret to the remote process's
 `SERVICE_TOKEN` environment variable:
 
 ```starlark
@@ -140,7 +140,7 @@ logs.
 ### Add a secret to an HTTP header
 
 The [http](/docs/reference/starlark/modules/http) module expands `{secret:NAME}`
-anywhere in a header value inside the activity. This example sends the Maestro
+anywhere in a header value inside the activity. This example sends the Remediation Orchestrator
 secret as a Bearer token in the `Authorization` header:
 
 ```starlark
@@ -190,7 +190,7 @@ For streaming and attaching files, see
 ## Rotate a secret
 
 Rotate the value in your secrets manager, update the projected environment
-variable or JSON file, and roll out Maestro workers so they start with the new
+variable or JSON file, and roll out Remediation Orchestrator workers so they start with the new
 source and reload TOML. Verify with a narrowly scoped workflow that confirms
 authentication without returning or logging the credential.
 
@@ -199,14 +199,14 @@ For a safe rotation:
 1. Create the replacement secret in the secrets manager and update the
    environment-variable projection or JSON file on the worker.
 2. If the external service supports overlap, keep the previous credential valid
-   until the Maestro rollout and verification complete.
-3. Restart or redeploy Maestro workers. Statically loaded modules use secrets
+   until the Remediation Orchestrator rollout and verification complete.
+3. Restart or redeploy Remediation Orchestrator workers. Statically loaded modules use secrets
    resolved at startup, so changing the source value alone does not update an
    already-running worker.
 4. Run a least-privileged verification workflow, then revoke the old credential
    and remove its access.
 
-Keep the Maestro secret name stable during a normal value rotation. Scripts can
+Keep the Remediation Orchestrator secret name stable during a normal value rotation. Scripts can
 continue using `{secret:issue_tracker_token}` while only its source-backed
 value changes. Rename the secret only when deliberately changing the script
 contract, and update all affected configurations and workflows together.

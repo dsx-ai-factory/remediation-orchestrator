@@ -58,7 +58,7 @@ type ScriptServer struct {
 }
 
 // runtimeForRequest returns the runtime used to load scripts. The default
-// tenant uses the global maestro runtime (which the static loader populated
+// tenant uses the global Remediation Orchestrator runtime (which the static loader populated
 // at startup). Non-default tenants get a per-tenant runtime built fresh from
 // the tenant's TOML config, so scripts that invoke module functions at top
 // level (e.g. slurm.on_drain_node) can run during validation.
@@ -115,6 +115,7 @@ func (ss *ScriptServer) isReservedScriptName(name string) bool {
 // @Param body body AddNewScriptsBatchRequest true "Batch of scripts"
 // @Success 200 {object} AddNewScriptsBatchResponse "OK"
 // @Failure 400 {string} string "Bad Request"
+// @Failure 409 {string} string "Conflict"
 // @Failure 500 {string} string "Internal Server Error"
 // @Router /api/v1/script/batch [post]
 func (ss *ScriptServer) addNewScriptsBatch(w http.ResponseWriter, r *http.Request) {
@@ -432,6 +433,7 @@ func (ss *ScriptServer) RegisterRoutes(m *authz.AuthorizedMux) {
 	m.HandleFunc("POST /api/v1/script/batch", rbac.ScopeScriptWrite, ss.addNewScriptsBatch)
 	m.HandleFunc("GET /api/v1/scripts", rbac.ScopeScriptRead, ss.getScriptsListAPI)
 	m.HandleFunc("GET /api/v1/scripts/{name}/versions", rbac.ScopeScriptRead, ss.getScriptVersionsAPI)
+	m.HandleFunc("GET /api/v1/scripts/{name}/deletion-summary", rbac.ScopeScriptAdmin, ss.getScriptDeletionSummary)
 	m.HandleFunc("GET /api/v1/script/version/by-id/{id}", rbac.ScopeScriptRead, ss.getScriptByVersionIDAPI)
 	m.HandleFunc("POST /api/v1/script/{name}", rbac.ScopeScriptWrite, ss.addNewScript)
 	m.HandleFunc("POST /api/v1/script/{name}/{function}", rbac.ScopeWorkflowOperate, ss.executeScriptEntrypoint)
@@ -527,6 +529,38 @@ func (ss *ScriptServer) deleteScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// @Summary Get Script Deletion Summary
+// @Description Lists workflow registrations that would be removed with a script.
+// @Tags scripts
+// @Produce json
+// @Param name path string true "Script Name"
+// @Success 200 {object} store.ScriptDeletionSummary
+// @Failure 400 {string} string "Bad Request"
+// @Failure 404 {string} string "Not Found"
+// @Failure 500 {string} string "Internal Server Error"
+// @Router /api/v1/scripts/{name}/deletion-summary [get]
+func (ss *ScriptServer) getScriptDeletionSummary(w http.ResponseWriter, r *http.Request) {
+	scriptName := r.PathValue("name")
+	if scriptName == "" {
+		http.Error(w, "must provide script name", http.StatusBadRequest)
+		return
+	}
+
+	summary, err := ss.m.Store.GetScriptDeletionSummary(r.Context(), scriptName)
+	if err != nil {
+		if errors.Is(err, store.ErrRowNotFound) {
+			http.Error(w, "script not found", http.StatusNotFound)
+		} else {
+			http.Error(w, fmt.Sprintf("failed to get script deletion summary: %v", err), http.StatusInternalServerError)
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(summary); err != nil {
+		ss.logger.Error("failed to encode script deletion summary", "error", err, "scriptName", scriptName)
+	}
 }
 
 // @Summary Add New Script

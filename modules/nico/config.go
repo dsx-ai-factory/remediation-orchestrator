@@ -58,13 +58,13 @@ type ModuleConfig struct {
 	AdminClientKeyPath  string `toml:"admin_client_key_path"`
 	AdminRootCAPath     string `toml:"admin_root_ca_path"`
 
-	// Agent TLS fields authenticate Maestro to data-hall Agents. They are shared
-	// because the same Maestro identity is presented to every Agent.
+	// Agent TLS fields authenticate Remediation Orchestrator to data-hall Agents. They are shared
+	// because the same Remediation Orchestrator identity is presented to every Agent.
 	AgentClientCertPath string `toml:"agent_client_cert_path"`
 	AgentClientKeyPath  string `toml:"agent_client_key_path"`
 	AgentRootCAPath     string `toml:"agent_root_ca_path"`
 
-	// ScreeningImage describes the image-based operating system Maestro
+	// ScreeningImage describes the image-based operating system Remediation Orchestrator
 	// registers in every data hall so that screening instances boot trusting
 	// the SSH certificate authority. All halls share one image; the object
 	// name adds the image digest. Leaving image_url unset
@@ -89,7 +89,7 @@ type DataHallConfig struct {
 	// the caller's optional site_id to NICo.
 	SiteID string `toml:"site_id"`
 
-	// MaestroVPCID is the authoritative Maestro/Agent VPC for this data hall.
+	// MaestroVPCID is the authoritative Remediation Orchestrator/Agent VPC for this data hall.
 	// Dynamic break-fix peering connects this VPC to the site's deterministic
 	// Break-Fix VPC.
 	MaestroVPCID string `toml:"maestro_vpc_id"`
@@ -206,7 +206,43 @@ func (c ModuleConfig) Validate() error {
 			return err
 		}
 	}
+	return c.validateScreeningHalls()
+}
+
+// validateScreeningHalls refuses a screening image the reconciler could not
+// register everywhere: creating the operating system is a REST call against
+// exactly one site, so a hall without either would fail on every start.
+func (c ModuleConfig) validateScreeningHalls() error {
+	if !c.ScreeningImage.configured() {
+		return nil
+	}
+	if c.DisableNICoREST {
+		return errors.New("screening_image requires NICo REST, but disable_nico_rest is set")
+	}
+	for i, dh := range c.DataHalls {
+		if dh.SiteID == "" {
+			return fmt.Errorf("data_halls[%d].site_id is required when screening_image is configured", i)
+		}
+	}
 	return nil
+}
+
+// screeningHalls picks one connection per site. Several data hall entries may
+// reach the same site over different routes, and the operating system lives
+// on the site, so a second entry would only race the first to a conflict.
+// Config order decides which entry does the work, and Validate has already
+// required a site on every entry.
+func (c ModuleConfig) screeningHalls() []screeningHall {
+	halls := make([]screeningHall, 0, len(c.DataHalls))
+	seenSites := make(map[string]bool, len(c.DataHalls))
+	for _, dh := range c.DataHalls {
+		if seenSites[dh.SiteID] {
+			continue
+		}
+		seenSites[dh.SiteID] = true
+		halls = append(halls, screeningHall{Cluster: dh.Cluster, SiteID: dh.SiteID})
+	}
+	return halls
 }
 
 func (c ModuleConfig) validateDataHall(idx int, dh DataHallConfig, disableREST bool) error {

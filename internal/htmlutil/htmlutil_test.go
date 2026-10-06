@@ -13,6 +13,7 @@ package htmlutil
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"html/template"
 	"net/url"
@@ -374,5 +375,30 @@ func TestStaticEntryDevModeEscapesSrcAttribute(t *testing.T) {
 	want := `<script type="module" src="http://localhost:5173?token=&#34;x&#34;/operator_dashboard_charts.tsx"></script>`
 	if got != want {
 		t.Errorf("staticEntry() = %q, want %q", got, want)
+	}
+}
+
+func TestFaviconUsesOfficialArtworkForEveryTenant(t *testing.T) {
+	contexts := map[string]context.Context{
+		"without tenant": context.Background(),
+		"default":        tenant.NewContext(context.Background(), &tenant.TenantContext{}),
+		"orange":         tenant.NewContext(context.Background(), &tenant.TenantContext{EnvColor: "#ff9900"}),
+		"blue":           tenant.NewContext(context.Background(), &tenant.TenantContext{EnvColor: "#0099ff"}),
+	}
+	for name, ctx := range contexts {
+		t.Run(name, func(t *testing.T) {
+			icon := Funcs(ctx)["logoDataURL"].(func() template.URL)()
+			const prefix = "data:image/vnd.microsoft.icon;base64,"
+			if !strings.HasPrefix(string(icon), prefix) {
+				t.Fatal("favicon must use the official ICO directly")
+			}
+			content, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(string(icon), prefix))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(content, faviconICO) {
+				t.Fatal("favicon artwork changed")
+			}
+		})
 	}
 }

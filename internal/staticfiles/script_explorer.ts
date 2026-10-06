@@ -34,10 +34,29 @@ type ScriptContent = {
     created_by: string
     tags: string[]
 }
+type ScriptDeletionSummary = {
+    workflows: { workflow_name: string; disabled: boolean }[]
+}
+type ScriptBundlePayload = {
+    schema_version: number
+    manifest: {
+        scripts: { root: string }
+        [key: string]: unknown
+    }
+    files: { path: string; content: string }[]
+}
+type BundleAPIError = {
+    error?: { code?: string; message?: string }
+}
 
 const API_SCRIPT_VERSIONS = (name: string) =>
     `/api/v1/scripts/${encodeURIComponent(name)}/versions`
 const API_SCRIPT_VERSION = (id: string) => `/api/v1/script/version/by-id/${id}`
+const API_SCRIPT_DELETION_SUMMARY = function scriptDeletionSummary(
+    name: string
+): string {
+    return `/api/v1/scripts/${encodeURIComponent(name)}/deletion-summary`
+}
 
 function withQuery(path: string): string {
     const qs = window.location.search
@@ -56,6 +75,204 @@ function escapeHtml(s: string): string {
     const div = document.createElement('div')
     div.textContent = s
     return div.innerHTML
+}
+
+async function loadScriptDeletionSummary(
+    name: string
+): Promise<ScriptDeletionSummary> {
+    const response = await window.maestro.fetch(
+        API_SCRIPT_DELETION_SUMMARY(name)
+    )
+    if (!response.ok) {
+        throw new Error(`Failed to load deletion summary: ${response.status}`)
+    }
+    return (await response.json()) as ScriptDeletionSummary
+}
+
+function displayDeletionSummaryError(err: unknown): void {
+    window.maestro.displayError({
+        title: 'Failed to check script activity',
+        error: err instanceof Error ? err : new Error(String(err)),
+    })
+}
+
+function editBundleURL(): string {
+    const tenantID = getEl('script-delete-actions')?.dataset.tenantId
+    if (!tenantID) {
+        throw new Error('The current tenant ID is missing from the page.')
+    }
+    return `/api/v1/tenant/${encodeURIComponent(tenantID)}/edit/bundle`
+}
+
+async function bundleResponseError(
+    response: Response,
+    fallback: string
+): Promise<Error> {
+    let message = fallback
+    try {
+        const payload = (await response.json()) as BundleAPIError
+        if (payload.error?.message) message = payload.error.message
+    } catch {
+        // The fallback includes the status and remains safe to show.
+    }
+    if (response.status === 412) {
+        message =
+            'Scripts changed while this update was being prepared. Reload the page, review the current bundle, and try again.'
+    }
+    return new Error(message)
+}
+
+async function updateScriptBundle(
+    update: (bundle: ScriptBundlePayload) => ScriptBundlePayload
+): Promise<void> {
+    const url = editBundleURL()
+    const snapshotResponse = await window.maestro.fetch(url)
+    if (!snapshotResponse.ok) {
+        throw await bundleResponseError(
+            snapshotResponse,
+            `Failed to load the script bundle: ${snapshotResponse.status}`
+        )
+    }
+    const etag = snapshotResponse.headers.get('ETag')
+    if (!etag) {
+        throw new Error('The script bundle response did not include an ETag.')
+    }
+    const bundle = (await snapshotResponse.json()) as ScriptBundlePayload
+    const updatedBundle = update(bundle)
+
+    const updateResponse = await window.maestro.fetch(url, {
+        method: 'PUT',
+        headers: {
+            'Content-Type': 'application/json',
+            'If-Match': etag,
+        },
+        body: JSON.stringify(updatedBundle),
+    })
+    if (!updateResponse.ok) {
+        throw await bundleResponseError(
+            updateResponse,
+            `Failed to update the script bundle: ${updateResponse.status}`
+        )
+    }
+}
+
+async function deleteScriptFromBundle(name: string): Promise<void> {
+    await updateScriptBundle(function removeScript(bundle) {
+        const matchingFiles = bundle.files.filter(
+            function hasLogicalName(file) {
+                return file.path.slice(file.path.lastIndexOf('/') + 1) === name
+            }
+        )
+        if (matchingFiles.length === 0) {
+            throw new Error(
+                `${name} is not present in the current script bundle.`
+            )
+        }
+        if (matchingFiles.length > 1) {
+            throw new Error(
+                `${name} appears more than once in the current script bundle.`
+            )
+        }
+        const targetPath = matchingFiles[0].path
+        const remainingFiles = bundle.files.filter(
+            function retainOtherScripts(file) {
+                return file.path !== targetPath
+            }
+        )
+        return { ...bundle, files: remainingFiles }
+    })
+}
+
+async function deleteScript(name: string): Promise<void> {
+    let summary: ScriptDeletionSummary
+    try {
+        summary = await loadScriptDeletionSummary(name)
+    } catch (err) {
+        displayDeletionSummaryError(err)
+        return
+    }
+
+    const requiresWarning = summary.workflows.length > 0
+    const workflowCount = summary.workflows.length
+    const workflowRegistrationLabel =
+        workflowCount === 1 ? 'workflow registration' : 'workflow registrations'
+    const workflowList = requiresWarning
+        ? `<ul data-testid="script-deletion-summary" aria-label="Workflow registrations removed with this script" tabindex="0" nve-layout="column gap:sm" style="list-style:none; margin:0; padding:0; padding-inline:var(--nve-ref-space-md) var(--nve-ref-space-sm); max-block-size:15rem; overflow-y:auto; overscroll-behavior:contain;">${[
+              ...summary.workflows,
+          ]
+              .sort(function sortWorkflowNames(left, right) {
+                  return left.workflow_name.localeCompare(right.workflow_name)
+              })
+              .map(function renderWorkflowRegistration(workflow) {
+                  const registration = workflow.disabled
+                      ? '<nve-badge status="success">Disabled</nve-badge>'
+                      : '<nve-badge status="warning">Enabled</nve-badge>'
+                  return `<li nve-layout="row gap:md align:vertical-center align:space-between">
+                        <span nve-text="body sm">${escapeHtml(workflow.workflow_name)}</span>
+                        ${registration}
+                    </li>`
+              })
+              .join('')}</ul>`
+        : ''
+    const workflowsURL = escapeHtml(
+        window.maestro.navigate(
+            `/workflows?filter_script=${encodeURIComponent(name)}`
+        )
+    )
+    const modalPromise = window.maestro.displayModal({
+        title: requiresWarning
+            ? 'Delete script with workflows?'
+            : 'Delete script',
+        content: requiresWarning
+            ? `<p nve-text="body">Are you sure you want to remove <strong>${escapeHtml(name)}</strong> from the current script bundle?</p>
+                <p nve-text="body">The following ${workflowCount} ${workflowRegistrationLabel} will also be removed:</p>${workflowList}
+                <p nve-text="body">Deleting removes these registrations and related circuit breaker data. Existing workflow runs, if any, will continue.</p>
+                <p nve-text="body"><a href="${workflowsURL}" nve-text="link">Review workflow registrations</a></p>`
+            : `<p nve-text="body">Remove <strong>${escapeHtml(name)}</strong> from the current script bundle?</p>`,
+        formContent: requiresWarning
+            ? `<nve-input><label slot="label">Type ${escapeHtml(name)} to confirm</label><input name="script_name" autocomplete="off" /></nve-input>`
+            : undefined,
+        showSubmitErrors: true,
+        isSubmitEnabled: requiresWarning
+            ? function isConfirmed(form) {
+                  return form.script_name === name
+              }
+            : undefined,
+        buttons: [{ label: 'Delete script', color: 'danger', value: 'delete' }],
+        cancelLabel: 'Cancel',
+        onSubmit: async function submitDelete(form) {
+            if (requiresWarning && form.script_name !== name) {
+                throw new Error('Type the script name to confirm deletion.')
+            }
+            await deleteScriptFromBundle(name)
+        },
+    })
+    const result = await modalPromise
+    if (!result.confirmed) return
+
+    window.location.assign(
+        window.maestro.navigate(
+            `/script?deleted_script=${encodeURIComponent(name)}`
+        )
+    )
+}
+
+function renderDeleteAction(script: ScriptContent): void {
+    const actionsEl = getEl('script-delete-actions')
+    if (!actionsEl) return
+    actionsEl.innerHTML = ''
+    if (!canAdmin()) return
+
+    const button = document.createElement('nve-button')
+    button.setAttribute('aria-label', 'Delete script')
+    button.setAttribute('container', 'flat')
+    button.setAttribute('size', 'sm')
+    button.setAttribute('interaction', 'destructive')
+    button.textContent = 'Delete script'
+    button.addEventListener('click', function () {
+        void deleteScript(script.name)
+    })
+    actionsEl.appendChild(button)
 }
 
 type DecorationCollection = {
@@ -327,6 +544,7 @@ function updateTopBar(
             actionsEl.innerHTML = `<nve-button container="flat" size="sm" onclick="setStableDesignation('${escapeHtml(version.id)}', null, '${escapeHtml(version.name)}', ${isLatestVersion})"><span>Set as <strong style="color:var(--blue-deployment)">Blue Deployment</strong></span></nve-button>`
         }
     }
+    renderDeleteAction(script)
     window.maestro.refreshSharedTooltips()
 }
 
@@ -413,6 +631,7 @@ function resetTopBar(scriptName: string | null): void {
     const tagEditorContainer = getEl('tag-editor-container')
     const latestBadgeEl = getEl('latest-badge')
     const actionsEl = getEl('blue-green-actions')
+    const deleteActionsEl = getEl('script-delete-actions')
     if (nameEl) nameEl.textContent = scriptName ?? '-'
     if (versionEl) versionEl.textContent = '-'
     if (hashEl) hashEl.textContent = '-'
@@ -426,6 +645,7 @@ function resetTopBar(scriptName: string | null): void {
     if (tagEditorContainer) tagEditorContainer.innerHTML = ''
     if (latestBadgeEl) latestBadgeEl.style.display = 'none'
     if (actionsEl) actionsEl.innerHTML = ''
+    if (deleteActionsEl) deleteActionsEl.innerHTML = ''
     document.title = scriptName ?? 'Script Explorer'
 }
 
@@ -617,6 +837,22 @@ function run(): void {
         id: 'blue-green-edit-tooltip',
         style: '--width: 200px;',
     })
+    const query = new URLSearchParams(window.location.search)
+    const deletedScript = query.get('deleted_script')
+    if (deletedScript) {
+        query.delete('deleted_script')
+        const remainingQuery = query.toString()
+        window.history.replaceState(
+            {},
+            '',
+            `${window.location.pathname}${remainingQuery ? `?${remainingQuery}` : ''}${window.location.hash}`
+        )
+        window.maestro.displayNotification({
+            title: 'Script deleted',
+            description: `${deletedScript} was deleted.`,
+            type: 'success',
+        })
+    }
 
     let selectedScript: string | null = null
     let currentVersions: VersionEntry[] = []

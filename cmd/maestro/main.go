@@ -866,7 +866,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 
 	// Module-registered smoke-test scripts are not seeded into the DB: they are
 	// served from the binary's embedded files via the smokescripts overlay on
-	// maestro's store (see core.New above).
+	// Remediation Orchestrator's store (see core.New above).
 
 	if maestroConfig.LoadLatestScriptsAtStartup != "" {
 		go loadLatestScripts(defaultTenantScriptCtx, rt, logger, pgxStore)

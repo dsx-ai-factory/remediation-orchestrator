@@ -93,7 +93,7 @@ const (
 	ConfigValidationDeactivated ConfigValidationStatus = "deactivated"
 )
 
-// Tenant represents a tenant registered with Maestro.
+// Tenant represents a tenant registered with Remediation Orchestrator.
 type Tenant struct {
 	UUID                      uuid.UUID    `db:"uuid"`                        // Auto-generated unique identifier
 	ID                        *string      `db:"id"`                          // Readable identifier (e.g., "pdx-prod")

@@ -8,7 +8,7 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-# Extends docker-compose.yml to run the maestro OCI image against local dependencies so that we can test the container closer to as it appears in prod.
+# Extends docker-compose.yml to run the Remediation Orchestrator OCI image against local dependencies for testing under conditions closer to production.
 #
 # Usage:
 #   1. Build and load the image:  bazel run //cmd/maestro:maestro.image.local_load

@@ -78,7 +78,7 @@ func (c ClientConfig) Validate() error {
 	}
 }
 
-// Client maintains the Agent-owned connection to Maestro.
+// Client maintains the Agent-owned connection to Remediation Orchestrator.
 type Client struct {
 	api             callhomev1.AgentCallHomeClient
 	siteID          string
@@ -110,7 +110,7 @@ func NewClient(config ClientConfig) (*Client, error) {
 }
 
 // Run reconnects until ctx is canceled. A session resets the backoff only
-// after Maestro acknowledges a heartbeat, proving the connection remained
+// after Remediation Orchestrator acknowledges a heartbeat, proving the connection remained
 // healthy beyond registration.
 func (c *Client) Run(ctx context.Context) error {
 	backoff := c.initialBackoff

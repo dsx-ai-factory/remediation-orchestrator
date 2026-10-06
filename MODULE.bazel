@@ -211,7 +211,7 @@ use_repo(
     "org_golang_x_tools",
 )
 
-# Dependency overrides belong to the consuming root module. Keep Maestro's
+# Dependency overrides belong to the consuming root module. Keep Remediation Orchestrator's
 # own build settings out of transitive extension usages.
 go_deps_root = use_extension("@gazelle//:extensions.bzl", "go_deps", dev_dependency = True)
 go_deps_root.gazelle_override(

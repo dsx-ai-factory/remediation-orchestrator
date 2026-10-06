@@ -43,7 +43,7 @@ func init() {
 							{ID: "k8s-cluster-names", JSONPath: "cluster_names", Label: "Cluster Names", Type: "text_list", Placeholder: "e.g. alpha,beta", HelpText: "Optional kubeconfig context names to sync. Empty syncs all contexts."},
 						}},
 						{Fields: []modules.FormField{
-							{ID: "k8s-idle-blocker-enabled", JSONPath: "idle_blocker_enabled", Label: "Idle Blocker Enabled", Type: "checkbox", HelpText: "When enabled, Maestro maintains idle-blocker pods on cluster nodes until explicitly released via delete_idle_blocker_pod. Release is keyed to the node's Kubernetes UID; sync does not recreate a released pod for that UID. A replacement node reusing the hostname but with a new UID is treated as newly ingested. Disabling stops reconciliation but does not remove existing pods."},
+							{ID: "k8s-idle-blocker-enabled", JSONPath: "idle_blocker_enabled", Label: "Idle Blocker Enabled", Type: "checkbox", HelpText: "When enabled, Remediation Orchestrator maintains idle-blocker pods on cluster nodes until explicitly released via delete_idle_blocker_pod. Release is keyed to the node's Kubernetes UID; sync does not recreate a released pod for that UID. A replacement node reusing the hostname but with a new UID is treated as newly ingested. Disabling stops reconciliation but does not remove existing pods."},
 							{ID: "k8s-idle-blocker-namespace", JSONPath: "idle_blocker_namespace", Label: "Idle Blocker Namespace", Type: "text", Placeholder: "default", HelpText: "Optional. Defaults to \"default\". Overrides the default namespace for idle-blocker pods during sync auto-activation and when Starlark calls omit namespace."},
 						}},
 					},

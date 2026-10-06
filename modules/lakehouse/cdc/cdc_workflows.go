@@ -28,7 +28,7 @@ package cdc
 // duplicate runs.
 // Epoch/generation fencing is deferred.
 //
-// Durability ≠ availability: workflow state survives any Maestro restart or
+// Durability ≠ availability: workflow state survives any Remediation Orchestrator restart or
 // pod failover, but nothing executes while all workers are down — the
 // source's max_slot_wal_keep_size remains the floor under everything.
 
