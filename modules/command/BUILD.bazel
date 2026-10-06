@@ -18,7 +18,7 @@ go_library(
         "config.go",
         "init.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/command",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/command",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

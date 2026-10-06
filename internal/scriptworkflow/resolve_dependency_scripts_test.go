@@ -17,9 +17,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/store"
-	"github.com/NVIDIA/Maestro/internal/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
 )
 
 func TestResolveDependencyScripts_TransitiveClosure(t *testing.T) {

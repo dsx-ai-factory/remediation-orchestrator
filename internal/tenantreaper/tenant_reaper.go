@@ -24,10 +24,10 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 )
 
 // TenantStore is the narrow store surface the reaper needs. It is declared

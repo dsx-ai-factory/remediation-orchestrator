@@ -24,7 +24,7 @@ go_library(
         "module.go",
         "syncnoderegistry.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/noderegistry/syncnoderegistry",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/syncnoderegistry",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

@@ -20,7 +20,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 )
 
 type ModuleConfig struct {

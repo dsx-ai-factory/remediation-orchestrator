@@ -13,7 +13,7 @@ package grafana
 import (
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // GrafanaWebhookPayload represents the full webhook payload from Grafana alerting.

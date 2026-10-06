@@ -18,10 +18,10 @@ import (
 	"strings"
 	"sync"
 
-	starlarkjson "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarktest"
+	starlarkjson "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarktest"
 	"go.temporal.io/sdk/temporal"
 )
 

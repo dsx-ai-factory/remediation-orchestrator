@@ -19,10 +19,10 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/commandtest"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/modules/command"
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/commandtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 )
 
 // createTestNodes creates a slice of test DatacenterNodes

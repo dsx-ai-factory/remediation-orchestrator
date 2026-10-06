@@ -20,12 +20,12 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/artifacts/registry"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/modules/command"
-	"github.com/NVIDIA/Maestro/modules/ssh"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/registry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 var errSSHRequired = errors.New("SSH module required for binary deployment")

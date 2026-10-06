@@ -16,7 +16,7 @@ import (
 
 	semconv "go.opentelemetry.io/otel/semconv/v1.27.0"
 
-	"github.com/NVIDIA/Maestro/internal/version"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/version"
 )
 
 func TestBuildResourceAttributes(t *testing.T) {

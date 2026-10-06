@@ -19,10 +19,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/store/pgxstore"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/pgxstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 )
 
 func TestScriptBackfillBatchActivity(t *testing.T) {

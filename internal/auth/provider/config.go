@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
 // Config holds the configuration for constructing a provider chain.

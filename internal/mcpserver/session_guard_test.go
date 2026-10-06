@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
 func mcpRequestAs(t *testing.T, email, body, sessionID string) *http.Request {

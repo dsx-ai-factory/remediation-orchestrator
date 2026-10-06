@@ -8,7 +8,7 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-module github.com/NVIDIA/Maestro
+module github.com/dsx-ai-factory/remediation-orchestrator
 
 go 1.27.0
 

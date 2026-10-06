@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 const defaultTimeout = 120 * time.Second

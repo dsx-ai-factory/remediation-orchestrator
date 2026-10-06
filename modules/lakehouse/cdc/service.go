@@ -21,10 +21,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 )
 
 // Service holds the CDC Temporal handles (registered when cdc_enabled) and

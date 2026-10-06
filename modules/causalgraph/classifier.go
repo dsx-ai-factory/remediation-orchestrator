@@ -16,7 +16,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 const (

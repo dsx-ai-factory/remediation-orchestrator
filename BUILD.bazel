@@ -40,7 +40,7 @@ js_library(
 go_library(
     name = "maestro",
     srcs = ["main.go"],
-    importpath = "github.com/NVIDIA/Maestro",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator",
     visibility = ["//visibility:public"],
 )
 

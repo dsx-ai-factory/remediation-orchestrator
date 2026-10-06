@@ -27,7 +27,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 
-	"github.com/NVIDIA/Maestro/internal/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
 )
 
 const signalKind = "mqtt/on_topic"

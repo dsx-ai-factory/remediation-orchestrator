@@ -21,11 +21,11 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/testenv"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarktest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarktest"
 )
 
 // Execution contains only the case-owned paths, never ambient deployment config.

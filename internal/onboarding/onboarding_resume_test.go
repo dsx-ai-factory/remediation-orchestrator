@@ -18,9 +18,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/smoketeststore"
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
-	"github.com/NVIDIA/Maestro/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/smoketeststore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
 
 func TestHandleOnboardingPageResumesLatestConfig(t *testing.T) {

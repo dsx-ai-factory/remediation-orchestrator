@@ -17,7 +17,7 @@ go_library(
         "config.go",
         "module.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/llm",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/llm",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/llmclient",

@@ -20,22 +20,22 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/NVIDIA/Maestro/internal/store"
-	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	coreV1 "k8s.io/api/core/v1"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
-	"github.com/NVIDIA/Maestro/modules/signalstore"
-	"github.com/NVIDIA/Maestro/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 )
 
 const (

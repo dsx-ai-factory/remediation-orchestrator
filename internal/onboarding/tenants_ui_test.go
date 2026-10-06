@@ -21,12 +21,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/auth/rbac"
-	"github.com/NVIDIA/Maestro/internal/auth/token"
-	"github.com/NVIDIA/Maestro/internal/smoketeststore"
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
-	"github.com/NVIDIA/Maestro/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/smoketeststore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
 
 func TestTenantsTableLinksRespectTargetTenantAccess(t *testing.T) {

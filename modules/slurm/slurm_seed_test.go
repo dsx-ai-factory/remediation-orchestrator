@@ -18,10 +18,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
 )
 
 func TestSlurmPrepopulateConfiguredTenantDBsSeedsDefaultAndActiveSlurmTenants(t *testing.T) {

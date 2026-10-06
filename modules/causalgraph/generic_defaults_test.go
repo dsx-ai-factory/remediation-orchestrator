@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 // The generic default pruning inputs, pinned by MEMBERSHIP. The function table

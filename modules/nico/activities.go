@@ -22,8 +22,8 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/ssaauth"
-	nicogrpc "github.com/NVIDIA/Maestro/modules/nico/grpc"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ssaauth"
+	nicogrpc "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
 )
 
 // dataHallEntry holds the REST and gRPC clients available for one data hall.

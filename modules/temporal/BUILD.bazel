@@ -22,7 +22,7 @@ go_library(
         "temporal_ui.go",
     ],
     embedsrcs = ["templates/schedules_list.html"],
-    importpath = "github.com/NVIDIA/Maestro/modules/temporal",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/temporal",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

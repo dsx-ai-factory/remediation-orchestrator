@@ -24,11 +24,11 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	"github.com/NVIDIA/Maestro/internal/workflownames"
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflownames"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 // isMetricsActivity returns true if the activity is a metrics activity.

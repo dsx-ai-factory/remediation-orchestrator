@@ -14,7 +14,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 const SchemaVersion = "1.0.2"

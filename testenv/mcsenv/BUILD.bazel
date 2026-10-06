@@ -16,7 +16,7 @@ go_library(
         "bridge.go",
         "cluster.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/testenv/mcsenv",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/testenv/mcsenv",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/temporaltest",

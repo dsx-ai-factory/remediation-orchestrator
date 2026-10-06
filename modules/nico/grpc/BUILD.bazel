@@ -52,7 +52,7 @@ go_library(
         "retry_policy.go",
         "secrets.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/nico/grpc",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

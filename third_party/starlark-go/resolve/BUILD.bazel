@@ -19,7 +19,7 @@ go_library(
         "binding.go",
         "resolve.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/resolve",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve",
     deps = [
         "//third_party/starlark-go/internal/spell",
         "//third_party/starlark-go/syntax",

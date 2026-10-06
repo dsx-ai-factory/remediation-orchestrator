@@ -23,8 +23,8 @@ import (
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/NVIDIA/Maestro/internal/freeport"
-	"github.com/NVIDIA/Maestro/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/freeport"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
 )
 
 func main() {

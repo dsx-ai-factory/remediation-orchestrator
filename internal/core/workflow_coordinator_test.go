@@ -22,8 +22,8 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 func TestCoordinatorRuntimeResolution(t *testing.T) {

@@ -24,7 +24,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/mcs"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 )
 
 var (

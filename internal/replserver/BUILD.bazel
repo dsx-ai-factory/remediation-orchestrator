@@ -44,7 +44,7 @@ go_library(
         "templates/repl_detail.html",
         "templates/repl_list.html",
     ] + ["scripts/" + s for s in SNIPPET_SCRIPTS],  # keep
-    importpath = "github.com/NVIDIA/Maestro/internal/replserver",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/replserver",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

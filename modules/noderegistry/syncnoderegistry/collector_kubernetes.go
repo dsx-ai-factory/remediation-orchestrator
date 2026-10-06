@@ -15,8 +15,8 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/kubernetes"
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 )
 
 type kubernetesCollector struct {

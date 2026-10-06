@@ -15,7 +15,7 @@ package(default_visibility = ["//visibility:public"])
 go_library(
     name = "repl",
     srcs = ["repl.go"],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/repl",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/repl",
     deps = [
         "//third_party/starlark-go/starlark",
         "//third_party/starlark-go/syntax",

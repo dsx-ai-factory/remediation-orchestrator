@@ -32,7 +32,7 @@ go_library(
         "templates/tabs.html",
         "templates/logo.svg",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/htmlutil",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/rbac",

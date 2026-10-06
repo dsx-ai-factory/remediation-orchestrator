@@ -22,8 +22,8 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 )
 
 // OperatingSystemCreateRequest sends no type field because NICo infers the

@@ -26,9 +26,9 @@ import (
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 )
 
 // entrypointProvider is the narrow slice of the store interface used by the

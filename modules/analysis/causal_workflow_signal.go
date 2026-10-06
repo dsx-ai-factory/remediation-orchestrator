@@ -15,7 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 const causalWorkflowSignalSystemPrompt = `You enrich a deterministic Maestro workflow signal frame by adding a compact semantic layer: narrative, episode_narratives, and error_summary.

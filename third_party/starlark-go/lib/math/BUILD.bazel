@@ -15,7 +15,7 @@ package(default_visibility = ["//visibility:public"])
 go_library(
     name = "math",
     srcs = ["math.go"],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/math",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/math",
     deps = [
         "//third_party/starlark-go/starlark",
         "//third_party/starlark-go/starlarkstruct",

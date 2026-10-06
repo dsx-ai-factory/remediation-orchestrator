@@ -19,13 +19,13 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/auth/rbac"
-	"github.com/NVIDIA/Maestro/internal/router"
-	"github.com/NVIDIA/Maestro/internal/scriptbundle"
-	"github.com/NVIDIA/Maestro/internal/scriptbundleplan"
-	"github.com/NVIDIA/Maestro/internal/scriptbundlerelease"
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundle"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleplan"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundlerelease"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 // BundleReader supplies visible contents and their generation from one snapshot.

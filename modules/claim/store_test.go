@@ -26,9 +26,9 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 )
 
 func claimAttemptCount(t *testing.T, pool *pgxpool.Pool, poolName string) int {

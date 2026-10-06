@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_binary", "go_test")
 go_library(
     name = "agent_lib",
     srcs = ["main.go"],
-    importpath = "github.com/NVIDIA/Maestro/cmd/agent",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/cmd/agent",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/agentrelay",

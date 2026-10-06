@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 )
 
 type tenantScopedObjectStoreProvider struct {

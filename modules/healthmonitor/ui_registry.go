@@ -10,7 +10,7 @@
 
 package healthmonitor
 
-import "github.com/NVIDIA/Maestro/internal/tenant"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 
 func (m *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{

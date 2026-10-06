@@ -17,7 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
 )
 
 func TestReapStaleConfiguringTenants(t *testing.T) {

@@ -13,7 +13,7 @@ package main
 import (
 	"net/http"
 
-	"github.com/NVIDIA/Maestro/rules/swaggo/test/api"
+	"github.com/dsx-ai-factory/remediation-orchestrator/rules/swaggo/test/api"
 )
 
 //	@title			Swagger Example API

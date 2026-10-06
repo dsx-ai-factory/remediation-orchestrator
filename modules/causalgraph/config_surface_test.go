@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 // carrierNodeWithCommand returns a command-carrier node whose second argument

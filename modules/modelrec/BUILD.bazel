@@ -24,7 +24,7 @@ go_library(
         "templates/modelrec_detail.html",
         "templates/modelrec_overview.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/modelrec",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

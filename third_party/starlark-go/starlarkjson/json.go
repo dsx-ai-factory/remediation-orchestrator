@@ -12,14 +12,14 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-// Package starlarkjson is an alias for github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json to provide
+// Package starlarkjson is an alias for github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json to provide
 // backwards compatibility
 //
-// Deprecated: use github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json instead
-package starlarkjson // import "github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkjson"
+// Deprecated: use github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json instead
+package starlarkjson // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkjson"
 
 import (
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
 )
 
 // Module is an alias of json.Module for backwards import compatibility

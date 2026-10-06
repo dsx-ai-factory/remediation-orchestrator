@@ -13,7 +13,7 @@ package core
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 func TestTenantScopedScheduleID(t *testing.T) {

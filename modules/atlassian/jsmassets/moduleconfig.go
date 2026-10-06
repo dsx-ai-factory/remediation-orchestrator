@@ -18,7 +18,7 @@ import (
 	"github.com/ctreminiom/go-atlassian/v2/assets"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
-	"github.com/NVIDIA/Maestro/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 )
 
 type ModuleConfig struct {

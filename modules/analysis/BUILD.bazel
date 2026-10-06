@@ -31,7 +31,7 @@ go_library(
         "query_workflow_causal_graph_features.go",
         "query_workflow_causal_graph_output.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/analysis",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

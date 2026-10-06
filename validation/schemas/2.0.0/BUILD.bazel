@@ -14,7 +14,7 @@ load("//validation/schemas:schema_validation_test.bzl", "schema_validation_test"
 go_library(
     name = "schema_go",
     srcs = ["types.go"],
-    importpath = "github.com/NVIDIA/Maestro/validation/schemas/2.0.0",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/2.0.0",
     visibility = ["//visibility:public"],
 )
 

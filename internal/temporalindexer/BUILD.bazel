@@ -25,7 +25,7 @@ go_library(
         "temporal_workflow_indexer.go",
     ],
     embedsrcs = ["templates/workflow-runs.html"],
-    importpath = "github.com/NVIDIA/Maestro/internal/temporalindexer",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalindexer",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
-	"github.com/NVIDIA/Maestro/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 )
 
 // createDashboardTable creates the table configuration for the dashboard

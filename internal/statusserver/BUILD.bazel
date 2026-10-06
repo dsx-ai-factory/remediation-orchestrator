@@ -35,7 +35,7 @@ go_library(
         "metrics.go",
         "statusserver.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/statusserver",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/statusserver",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/router",

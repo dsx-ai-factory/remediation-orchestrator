@@ -115,9 +115,9 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/dynamicpb"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // SetPool associates with the specified Starlark thread the

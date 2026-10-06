@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "lakehouse",
     srcs = ["module.go"],
-    importpath = "github.com/NVIDIA/Maestro/modules/lakehouse",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

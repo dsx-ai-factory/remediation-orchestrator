@@ -26,8 +26,8 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
-	"github.com/NVIDIA/Maestro/config"
-	"github.com/NVIDIA/Maestro/internal/agentrelay/callhome"
+	"github.com/dsx-ai-factory/remediation-orchestrator/config"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome"
 )
 
 // maestroCallHomeServer keeps Agent and replica traffic under one mTLS and

@@ -29,8 +29,8 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	callhomev1 "github.com/NVIDIA/Maestro/internal/agentrelay/callhome/v1"
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 type memorySessionRepository struct {

@@ -18,7 +18,7 @@ import (
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 )
 
 // GetWorkflowName derives the workflow name from an identifier (e.g., "slurm" -> "slurm_rate_limiter")

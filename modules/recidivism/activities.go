@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/pgxutil"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/pgxutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
 
 // extractDomainID extracts the domain ID from a hostname by taking the prefix before the first hyphen.

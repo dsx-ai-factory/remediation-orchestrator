@@ -15,8 +15,8 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
-	"github.com/NVIDIA/Maestro/modules/noderegistry/scriptnoderegistrypopulator"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator"
 )
 
 type scriptCollector struct {

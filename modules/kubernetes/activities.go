@@ -46,13 +46,13 @@ import (
 	watchtools "k8s.io/client-go/tools/watch"
 	executil "k8s.io/client-go/util/exec"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/store"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	topo "github.com/NVIDIA/Maestro/internal/topology"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	topo "github.com/dsx-ai-factory/remediation-orchestrator/internal/topology"
 )
 
 // Activities holds the kubeconfig path and provides helpers for interacting

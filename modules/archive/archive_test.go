@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // MockFileSource implements scriptrt.FileSource for testing

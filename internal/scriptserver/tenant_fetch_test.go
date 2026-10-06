@@ -13,7 +13,7 @@ package scriptserver
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/tenantfetchtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantfetchtest"
 )
 
 func TestTemplatesUseTenantAwareFetch(t *testing.T) {

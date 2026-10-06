@@ -17,7 +17,7 @@ go_library(
         "blue_green.go",
         "mockstore.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/store/mockstore",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

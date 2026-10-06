@@ -16,8 +16,8 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/NVIDIA/Maestro/internal/router"
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 type dynamicHTTPMuxCacheKey struct {

@@ -27,7 +27,7 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
 const (

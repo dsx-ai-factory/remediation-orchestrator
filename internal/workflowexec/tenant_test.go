@@ -20,9 +20,9 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/identity"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 )
 
 func TestPrepareStartScopesByTenantMode(t *testing.T) {

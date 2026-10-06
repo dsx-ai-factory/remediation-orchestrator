@@ -22,7 +22,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
 )
 
 const defaultTenantIDForTest = "default"

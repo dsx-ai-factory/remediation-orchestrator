@@ -18,7 +18,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/filetransfer"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer"
 )
 
 // Run keeps retry and upload policy caller-owned while hiding the Enroot shell protocol.

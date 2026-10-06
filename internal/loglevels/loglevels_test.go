@@ -250,7 +250,7 @@ func TestHandler_FunctionPrefixOverride(t *testing.T) {
 		{
 			name:           "application debug is emitted",
 			level:          slog.LevelDebug,
-			functionName:   "github.com/NVIDIA/Maestro/modules/ssh.run",
+			functionName:   "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh.run",
 			functionLevels: map[string]slog.Level{"go.temporal.io/sdk/": slog.LevelInfo},
 			wantLog:        true,
 		},
@@ -293,10 +293,10 @@ func TestHandler_FunctionLevelOverridesPathLevel(t *testing.T) {
 		map[string]slog.Level{"modules/ssh": slog.LevelInfo},
 		fixedPathName("modules/ssh/ssh.go"),
 	)
-	h.functionNameFn = fixedFunctionName("github.com/NVIDIA/Maestro/modules/ssh.run")
+	h.functionNameFn = fixedFunctionName("github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh.run")
 	h.SetLevels(Levels{
 		Paths:     map[string]slog.Level{"modules/ssh": slog.LevelInfo},
-		Functions: map[string]slog.Level{"github.com/NVIDIA/Maestro/modules/ssh.": slog.LevelDebug},
+		Functions: map[string]slog.Level{"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh.": slog.LevelDebug},
 	})
 	logger := slog.New(h)
 
@@ -328,7 +328,7 @@ func TestHandler_FunctionLevelOverride(t *testing.T) {
 func TestHandler_UnmatchedFunctionRespectsInnerLevel(t *testing.T) {
 	var buf bytes.Buffer
 	h := newTestHandler(newInner(&buf), nil, fixedPathName("modules/ssh/ssh.go"))
-	h.functionNameFn = fixedFunctionName("github.com/NVIDIA/Maestro/modules/ssh.run")
+	h.functionNameFn = fixedFunctionName("github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh.run")
 	h.SetLevels(Levels{Functions: map[string]slog.Level{"example.com/sdk/": slog.LevelInfo}})
 	logger := slog.New(h)
 

@@ -17,13 +17,13 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/client"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/scriptworkflow"
-	"github.com/NVIDIA/Maestro/internal/store/mockstore"
-	"github.com/NVIDIA/Maestro/internal/temporaltest"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 )
 
 func TestAnalysisReplayerOptionsApplyIndexerFiltersOnly(t *testing.T) {

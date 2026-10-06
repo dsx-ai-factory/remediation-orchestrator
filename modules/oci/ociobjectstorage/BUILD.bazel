@@ -18,7 +18,7 @@ go_library(
         "ocios_activities.go",
         "ocios_client.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/oci/ociobjectstorage",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ociobjectstorage",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

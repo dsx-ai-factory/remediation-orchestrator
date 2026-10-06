@@ -20,6 +20,6 @@ go_binary(
 go_library(
     name = "bundle_schema_lib",
     srcs = ["main.go"],
-    importpath = "github.com/NVIDIA/Maestro/validation/schemas/tools/bundle_schema",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/tools/bundle_schema",
     visibility = ["//visibility:public"],
 )

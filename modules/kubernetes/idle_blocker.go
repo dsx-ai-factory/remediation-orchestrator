@@ -23,7 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 )
 
 const (

@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "mockoidc",
     srcs = ["mockoidc.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/mockoidc",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/mockoidc",
     visibility = ["//visibility:public"],
     deps = ["@com_github_golang_jwt_jwt_v4//:jwt"],
 )

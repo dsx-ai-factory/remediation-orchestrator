@@ -15,8 +15,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/NVIDIA/Maestro/modules/history"
-	"github.com/NVIDIA/Maestro/modules/recidivism"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
 )
 
 // nodeHistoryAdapter is the interface for the node history adapter (e.g. history module). Unexported like recidivismBackend.

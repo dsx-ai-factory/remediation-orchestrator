@@ -24,9 +24,9 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/converter"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 )
 
 func TestEnvironmentExecutesAndReplaysFunction(t *testing.T) {

@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "scriptruntimedigest",
     srcs = ["script_runtime_digest.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptruntimedigest",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptruntimedigest",
     visibility = ["//visibility:public"],
     deps = ["@com_github_burntsushi_toml//:toml"],
 )

@@ -35,7 +35,7 @@ go_library(
         "templates/agent_detail.html",
         "templates/agents_dashboard.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/agent",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/agent",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

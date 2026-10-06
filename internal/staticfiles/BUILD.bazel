@@ -23,7 +23,7 @@ go_library(
         "manifest.go",
         "static.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/staticfiles",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/staticfiles",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/staticurl",

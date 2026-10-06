@@ -18,14 +18,14 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/starlarkutil"
-	"github.com/NVIDIA/Maestro/internal/wfutil"
-	starlarkjson "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json"
-	starlarkmath "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/math"
-	starlarktime "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/time"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/starlarkutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
+	starlarkjson "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
+	starlarkmath "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/math"
+	starlarktime "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/time"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // replFileOptions extends the shared fileOptions with LoadBindsGlobally so that

@@ -13,7 +13,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "gazelle_plugin",
     srcs = ["dbtest_cpu_tag.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/dbtest/gazelle_plugin",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest/gazelle_plugin",
     visibility = ["//visibility:public"],
     deps = [
         "@gazelle//config",

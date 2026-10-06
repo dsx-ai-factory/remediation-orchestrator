@@ -17,7 +17,7 @@ go_library(
         "temporaltest.go",
         "worker.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/temporaltest",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/temporaltest",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/freeport",

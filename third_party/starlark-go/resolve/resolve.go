@@ -20,7 +20,7 @@
 // free variable.  It also sets the Locals array of a File for locals
 // bound by top-level comprehensions and load statements.
 // Identifiers for global variables do not get an index.
-package resolve // import "github.com/NVIDIA/Maestro/third_party/starlark-go/resolve"
+package resolve // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve"
 
 // All references to names are statically resolved.  Names may be
 // predeclared, global, or local to a function or file.
@@ -97,8 +97,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/internal/spell"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/spell"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 const (

@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 // MockDataProvider implements the DataProvider interface for testing

@@ -17,8 +17,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/auth/session"
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/session"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 	"github.com/neilotoole/slogt"
 )
 

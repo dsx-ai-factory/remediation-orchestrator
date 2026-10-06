@@ -21,9 +21,9 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/NVIDIA/Maestro/integration/sim/gcpsim"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/modules/bcm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/gcpsim"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 )
 
 type recordingGCPWorker struct {

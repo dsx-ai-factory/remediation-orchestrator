@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/NVIDIA/Maestro/mcs/simcore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
 )
 
 const (

@@ -20,13 +20,13 @@ import (
 	"github.com/google/uuid"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
-	"github.com/NVIDIA/Maestro/internal/router"
-	"github.com/NVIDIA/Maestro/internal/staticurl"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	"github.com/NVIDIA/Maestro/internal/tenantmanager"
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantmanager"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
 )
 
 func TestWithRequestContext_ResolvesTenantContext(t *testing.T) {

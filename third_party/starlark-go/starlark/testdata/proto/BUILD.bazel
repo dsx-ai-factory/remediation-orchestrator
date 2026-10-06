@@ -29,7 +29,7 @@ proto_library(
 
 go_proto_library(
     name = "go_starlark_net_testdata_go_proto",
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/starlark/testdata/proto",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark/testdata/proto",
     proto = ":go_starlark_net_testdata_proto",
     visibility = ["//visibility:public"],
 )
@@ -37,6 +37,6 @@ go_proto_library(
 go_library(
     name = "proto",
     embed = [":go_starlark_net_testdata_go_proto"],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/starlark/testdata/proto",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark/testdata/proto",
     visibility = ["//visibility:public"],
 )

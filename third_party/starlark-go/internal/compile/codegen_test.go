@@ -15,8 +15,8 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/resolve"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // TestPlusFolding ensures that the compiler generates optimized code for

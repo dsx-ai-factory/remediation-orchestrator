@@ -23,7 +23,7 @@ go_library(
         "registry.go",
         "tls.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/mqtt",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

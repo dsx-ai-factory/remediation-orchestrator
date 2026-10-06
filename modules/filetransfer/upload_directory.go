@@ -22,8 +22,8 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/command"
-	"github.com/NVIDIA/Maestro/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 )
 
 const (

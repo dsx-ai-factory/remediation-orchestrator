@@ -21,12 +21,12 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/router/routertest"
-	"github.com/NVIDIA/Maestro/internal/staticurl"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router/routertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
 
 func TestProviderRecidivismUI_RendersAggregatedRows(t *testing.T) {

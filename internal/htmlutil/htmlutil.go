@@ -30,12 +30,12 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 
-	"github.com/NVIDIA/Maestro/internal/version"
-	"github.com/NVIDIA/Maestro/internal/auth/rbac"
-	"github.com/NVIDIA/Maestro/internal/auth/token"
-	"github.com/NVIDIA/Maestro/internal/staticurl"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/theme"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/version"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/theme"
 
 	"github.com/Masterminds/sprig/v3"
 )

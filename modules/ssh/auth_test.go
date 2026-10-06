@@ -17,7 +17,7 @@ import (
 
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/NVIDIA/Maestro/integration/sim/sshdockersim"
+	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/sshdockersim"
 )
 
 // authSetup starts one Docker SSH container and returns just the simulator.

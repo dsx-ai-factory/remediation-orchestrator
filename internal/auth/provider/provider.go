@@ -13,7 +13,7 @@ package provider
 import (
 	"net/http"
 
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
 // Provider resolves identity from an HTTP request. A handled result with no

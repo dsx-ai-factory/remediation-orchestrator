@@ -18,7 +18,7 @@ go_library(
         "identity.go",
         "propagator.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/identity",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/identity",
     visibility = ["//visibility:public"],
     deps = [
         "@io_temporal_go_sdk//converter",

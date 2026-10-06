@@ -16,7 +16,7 @@ load("//rules/swaggo:defs.bzl", "go_swag")
 go_library(
     name = "test_lib",
     srcs = ["main.go"],
-    importpath = "github.com/NVIDIA/Maestro/rules/swaggo/test",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/rules/swaggo/test",
     visibility = ["//visibility:public"],
     deps = ["//rules/swaggo/test/api"],
 )

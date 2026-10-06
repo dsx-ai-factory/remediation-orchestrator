@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/modules/causalgraph"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
 )
 
 type workflowSignalFrameFacts struct {

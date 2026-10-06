@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
 )
 
 func TestInsertREPLSession(t *testing.T) {

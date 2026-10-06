@@ -27,7 +27,7 @@ go_library(
         "tenant_start.go",
         "tenant_visibility.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/workflowexec",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/identity",

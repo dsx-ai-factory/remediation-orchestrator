@@ -13,7 +13,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "testenvcounter",
     srcs = ["analyzer.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/analysis/passes/testenvcounter",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/analysis/passes/testenvcounter",
     visibility = ["//visibility:public"],
     deps = [
         "@org_golang_x_tools//go/analysis",

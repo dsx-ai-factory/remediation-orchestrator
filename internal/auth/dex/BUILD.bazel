@@ -13,7 +13,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "dex",
     srcs = ["connector_client.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/dex",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/dex",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_dexidp_dex_api_v2//:api",

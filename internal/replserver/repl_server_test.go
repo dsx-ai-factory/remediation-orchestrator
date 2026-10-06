@@ -27,15 +27,15 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/NVIDIA/Maestro/internal/auth/rbac"
-	"github.com/NVIDIA/Maestro/internal/identity"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/store/mockstore"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 )
 
 // mockClient implements the minimal client.Client interface needed for this test

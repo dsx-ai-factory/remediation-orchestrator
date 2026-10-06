@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/modules/history"
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 
 	"github.com/neilotoole/slogt"
 )

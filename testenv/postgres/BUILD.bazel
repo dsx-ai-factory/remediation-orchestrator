@@ -20,7 +20,7 @@ go_test(
 go_library(
     name = "postgres",
     srcs = ["postgres.go"],
-    importpath = "github.com/NVIDIA/Maestro/testenv/postgres",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/testenv/postgres",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/freeport",

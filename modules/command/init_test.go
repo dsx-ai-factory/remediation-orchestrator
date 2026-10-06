@@ -13,7 +13,7 @@ package command
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
 
 func TestCommandModuleConfigDescriptorExecutionMethod(t *testing.T) {

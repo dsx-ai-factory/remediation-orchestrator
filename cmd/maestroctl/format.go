@@ -29,7 +29,7 @@ import (
 	"github.com/bmatcuk/doublestar/v4"
 	"github.com/peterbourgon/ff/v3/ffcli"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 func newFormatCommand(stdout, stderr io.Writer) *ffcli.Command {

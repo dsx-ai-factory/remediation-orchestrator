@@ -18,10 +18,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt/docstring"
-	"github.com/NVIDIA/Maestro/internal/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt/docstring"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 type ArgType struct {

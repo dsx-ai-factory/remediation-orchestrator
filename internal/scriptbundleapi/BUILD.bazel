@@ -21,7 +21,7 @@ go_library(
         "plan.go",
         "release.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptbundleapi",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleapi",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

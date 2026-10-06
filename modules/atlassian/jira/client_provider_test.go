@@ -18,7 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 )
 
 func TestJiraClientProviderBuildsLazilyAndCachesSuccess(t *testing.T) {

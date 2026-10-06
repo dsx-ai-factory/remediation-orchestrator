@@ -18,9 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
-	"github.com/NVIDIA/Maestro/modules/history"
-	"github.com/NVIDIA/Maestro/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 )
 
 /*

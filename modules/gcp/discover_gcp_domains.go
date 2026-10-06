@@ -22,9 +22,9 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/cspdiscovereddomainsstore"
-	"github.com/NVIDIA/Maestro/internal/knowledge"
-	"github.com/NVIDIA/Maestro/modules/bcm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/cspdiscovereddomainsstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 )
 
 const (

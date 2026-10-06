@@ -26,7 +26,7 @@ import (
 	"go.temporal.io/sdk/log"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/NVIDIA/Maestro/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 )
 
 type (

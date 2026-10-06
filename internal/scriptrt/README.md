@@ -39,8 +39,8 @@ package main
 import (
     "log/slog"
 
-    "github.com/NVIDIA/Maestro"
-    "github.com/NVIDIA/Maestro/internal/scriptrt"
+    "github.com/dsx-ai-factory/remediation-orchestrator"
+    "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 func main() {

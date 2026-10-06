@@ -27,7 +27,7 @@ import (
 	"go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 )
 
 func TestGetStatusReplaysPreStatusHistory(t *testing.T) {

@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/store"
-	"github.com/NVIDIA/Maestro/internal/store/mockstore"
-	"github.com/NVIDIA/Maestro/internal/temporaltest"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 )
 
 func setupTestActivities(t *testing.T) (*nautobotActivities, func()) {

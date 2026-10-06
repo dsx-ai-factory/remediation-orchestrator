@@ -30,7 +30,7 @@ import (
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 
-	sshmod "github.com/NVIDIA/Maestro/modules/ssh"
+	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 )
 
 const (

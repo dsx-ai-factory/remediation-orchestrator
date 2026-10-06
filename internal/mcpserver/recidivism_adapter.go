@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/NVIDIA/Maestro/modules/recidivism"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
 )
 
 // recidivismBackend is the subset of the recidivism module used by the adapter (for testability).

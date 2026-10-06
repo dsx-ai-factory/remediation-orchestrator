@@ -14,7 +14,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/llmclient"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/llmclient"
 )
 
 func TestModuleConfig_Validate(t *testing.T) {

@@ -23,7 +23,7 @@ go_library(
         "ssh.go",
     ],
     embedsrcs = ["smoketest.star"],  # keep
-    importpath = "github.com/NVIDIA/Maestro/modules/ssh",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/identity",

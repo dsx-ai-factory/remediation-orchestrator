@@ -30,7 +30,7 @@ import (
 
 const (
 	// dbtestImportPath is the import path we're looking for
-	dbtestImportPath = "github.com/NVIDIA/Maestro/internal/dbtest"
+	dbtestImportPath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 
 	// cpuTag is the tag we add to tests using dbtest
 	cpuTag = "cpu:2"

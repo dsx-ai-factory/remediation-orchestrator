@@ -27,17 +27,17 @@ import (
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/identity"
-	"github.com/NVIDIA/Maestro/internal/smokescripts"
-	"github.com/NVIDIA/Maestro/internal/smoketeststore"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
-	"github.com/NVIDIA/Maestro/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/smokescripts"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/smoketeststore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
 
 // fakeSmokeTest is the registry entry for both in-process and script

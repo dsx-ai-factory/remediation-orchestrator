@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 type CallSnippet struct {

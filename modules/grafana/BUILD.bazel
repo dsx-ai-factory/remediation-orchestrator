@@ -21,7 +21,7 @@ go_library(
         "types.go",
         "webhook.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/grafana",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

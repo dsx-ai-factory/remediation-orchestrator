@@ -25,7 +25,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 )
 
 func TestHTTPDefaultRetryPolicyReplaysLegacyHistory(t *testing.T) {

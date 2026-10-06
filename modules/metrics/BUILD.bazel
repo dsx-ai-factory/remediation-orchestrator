@@ -18,7 +18,7 @@ go_library(
         "init.go",
         "metrics.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/metrics",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "staticurl",
     srcs = ["staticurl.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/staticurl",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl",
     visibility = ["//visibility:public"],
 )
 

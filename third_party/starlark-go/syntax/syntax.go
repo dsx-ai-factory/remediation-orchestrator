@@ -13,7 +13,7 @@
 // its affiliates is strictly prohibited.
 
 // Package syntax provides a Starlark parser and abstract syntax tree.
-package syntax // import "github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+package syntax // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 
 // A Node is a node in a Starlark syntax tree.
 type Node interface {

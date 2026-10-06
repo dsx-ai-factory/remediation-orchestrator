@@ -14,9 +14,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/wfutil"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 )
 
 // MakeHelpBuiltin creates a help() builtin function for the REPL.

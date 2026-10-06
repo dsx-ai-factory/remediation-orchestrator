@@ -23,7 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
 )
 
 // cachedDBPath is populated by Bazel x_defs to point to the pre-migrated database

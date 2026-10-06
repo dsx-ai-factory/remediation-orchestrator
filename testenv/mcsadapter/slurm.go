@@ -19,15 +19,15 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/modules/domains"
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
-	"github.com/NVIDIA/Maestro/modules/slurm"
-	"github.com/NVIDIA/Maestro/modules/slurm/slurmutil"
-	"github.com/NVIDIA/Maestro/testenv"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/mcs"
-	mcsrender "github.com/NVIDIA/Maestro/mcs/render"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/domains"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
+	mcsrender "github.com/dsx-ai-factory/remediation-orchestrator/mcs/render"
 )
 
 // Slurm supplies a Slurm module backed

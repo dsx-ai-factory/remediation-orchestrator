@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "smokescripts",
     srcs = ["smokescripts.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/smokescripts",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/smokescripts",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

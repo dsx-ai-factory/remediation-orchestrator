@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "token",
     srcs = ["token.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/token",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_coreos_go_oidc_v3//oidc",

@@ -17,7 +17,7 @@ go_library(
         "roles.go",
         "scope.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/rbac",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac",
     visibility = ["//visibility:public"],
     deps = ["//internal/auth/token"],
 )

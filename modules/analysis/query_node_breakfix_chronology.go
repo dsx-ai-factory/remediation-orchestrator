@@ -19,7 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/NVIDIA/Maestro/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
 
 type nodeBreakfixChronologyArgs struct {

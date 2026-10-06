@@ -13,9 +13,9 @@ package scriptrt
 import (
 	"fmt"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt/docstring"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt/docstring"
 )
 
 func ParseReturnType(fn *starlark.Function) string {

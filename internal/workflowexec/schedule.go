@@ -19,7 +19,7 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 
-	"github.com/NVIDIA/Maestro/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
 )
 
 func createOrUpdateSchedule(ctx context.Context, temporalClient client.Client, options client.ScheduleOptions) error {

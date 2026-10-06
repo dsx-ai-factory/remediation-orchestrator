@@ -23,8 +23,8 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/NVIDIA/Maestro/integration/sim/sshdockersim"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/sshdockersim"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // testMemFileSource is a thread-safe in-memory FileSource for SFTP tests.

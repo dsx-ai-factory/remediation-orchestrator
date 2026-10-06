@@ -25,7 +25,7 @@ go_library(
         "tenants.go",
         "test.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/cmd/maestroctl",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/cmd/maestroctl",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptbundle",

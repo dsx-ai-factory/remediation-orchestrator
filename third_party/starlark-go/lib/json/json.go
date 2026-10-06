@@ -15,7 +15,7 @@
 // Package json defines utilities for converting Starlark values
 // to/from JSON strings. The most recent IETF standard for JSON is
 // https://www.ietf.org/rfc/rfc7159.txt.
-package json // import "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json"
+package json // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
 
 import (
 	"bytes"
@@ -30,8 +30,8 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 )
 
 // Module json is a Starlark module of JSON-related functions.

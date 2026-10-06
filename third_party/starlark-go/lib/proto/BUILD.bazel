@@ -18,7 +18,7 @@ go_library(
         "iter.go",
         "proto.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/proto",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/proto",
     deps = [
         "//third_party/starlark-go/starlark",
         "//third_party/starlark-go/starlarkstruct",

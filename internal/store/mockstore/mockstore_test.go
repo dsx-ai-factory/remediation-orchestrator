@@ -13,7 +13,7 @@ package mockstore_test
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
 )
 
 func TestMockStore_SetFeatureFlagWithUser_Changed_FirstInsert(t *testing.T) {

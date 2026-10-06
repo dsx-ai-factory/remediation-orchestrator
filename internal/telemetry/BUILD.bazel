@@ -21,7 +21,7 @@ go_library(
         "tenant_info.go",
         "timestampedgauge.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/telemetry",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/telemetry",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/tenantstore",

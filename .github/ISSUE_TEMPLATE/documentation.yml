@@ -15,9 +15,9 @@ body:
     attributes:
       value: |
         Questions and documentation feedback are welcome under the
-        [private-preview feedback policy](https://github.com/NVIDIA/Maestro/blob/main/CONTRIBUTING.md).
+        [private-preview feedback policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
         No response timeframe is guaranteed. Omit secrets, internal endpoints, confidential information, personal data, and production data.
-        Report vulnerabilities privately through [SECURITY.md](https://github.com/NVIDIA/Maestro/blob/main/SECURITY.md).
+        Report vulnerabilities privately through [SECURITY.md](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/SECURITY.md).
   - type: input
     id: document
     attributes:

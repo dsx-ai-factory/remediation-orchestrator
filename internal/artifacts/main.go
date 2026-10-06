@@ -17,7 +17,7 @@ import (
 	"os/exec"
 	"runtime"
 
-	"github.com/NVIDIA/Maestro/internal/artifacts/registry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/registry"
 )
 
 func main() {

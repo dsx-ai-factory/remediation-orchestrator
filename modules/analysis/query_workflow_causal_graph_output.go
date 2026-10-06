@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/NVIDIA/Maestro/modules/causalgraph"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
 )
 
 func queryWorkflowCausalGraphOutput(args queryWorkflowCausalGraphArgs, records []workflowCausalGraphQueryRecord) (map[string]any, error) {

@@ -23,7 +23,7 @@ go_library(
         "systemd.go",
         "veracity.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/mcs/render",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/mcs/render",
     visibility = ["//visibility:public"],
     deps = ["//mcs"],
 )

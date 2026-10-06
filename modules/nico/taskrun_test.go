@@ -24,7 +24,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 )
 
 // taskRunBody decodes the request a create or transition call would send.

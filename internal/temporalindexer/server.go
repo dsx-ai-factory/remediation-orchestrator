@@ -21,13 +21,13 @@ import (
 
 	"go.temporal.io/sdk/client"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/auth/rbac"
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
-	"github.com/NVIDIA/Maestro/internal/indexer"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/indexer"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 )
 
 //go:embed templates/*

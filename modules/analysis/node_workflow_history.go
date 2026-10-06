@@ -20,8 +20,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/NVIDIA/Maestro/modules/history"
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 const nodeWorkflowHistorySystemPrompt = `You summarize recent Maestro causal workflow signals for a recidivism diagnostic agent.

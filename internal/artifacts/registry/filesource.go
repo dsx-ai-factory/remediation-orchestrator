@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // FileSourceName is shared by artifact file references and module-declared source specs.

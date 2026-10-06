@@ -17,7 +17,7 @@ go_library(
         "llmclient.go",
         "metrics.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/llmclient",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/llmclient",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/temporalutil",

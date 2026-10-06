@@ -28,10 +28,10 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/internal/compile"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/internal/spell"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/resolve"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/compile"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/spell"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // A Thread contains the state of a Starlark thread,
@@ -495,7 +495,7 @@ func (prog *Program) Init(thread *Thread, predeclared StringDict) (StringDict, e
 // syntactically a File, manipulates the same set of module globals,
 // which are not frozen after execution.
 //
-// This function is intended to support only github.com/NVIDIA/Maestro/third_party/starlark-go/repl.
+// This function is intended to support only github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/repl.
 // Its API stability is not guaranteed.
 func ExecREPLChunk(f *syntax.File, thread *Thread, globals StringDict) error {
 	var predeclared StringDict

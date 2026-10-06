@@ -15,8 +15,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/NVIDIA/Maestro/internal/auth/session"
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/session"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
 // SessionLookup is the subset of session.Store needed by the provider.

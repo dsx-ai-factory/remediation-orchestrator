@@ -16,7 +16,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/NVIDIA/Maestro/rules/go/private/openapi_generator/internal"
+	"github.com/dsx-ai-factory/remediation-orchestrator/rules/go/private/openapi_generator/internal"
 )
 
 func main() {

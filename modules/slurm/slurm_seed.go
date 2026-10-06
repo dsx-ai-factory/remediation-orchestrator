@@ -20,10 +20,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/NVIDIA/Maestro/internal/knowledge"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
 )
 
 // PrepopulateConfiguredTenantDBs prepopulates Slurm seed data for the default tenant and active Slurm tenants.

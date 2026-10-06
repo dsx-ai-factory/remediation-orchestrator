@@ -13,7 +13,7 @@
 // its affiliates is strictly prohibited.
 
 // Package time provides time-related constants and functions.
-package time // import "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/time"
+package time // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/time"
 
 import (
 	"errors"
@@ -21,9 +21,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // Module time is a Starlark module of time-related functions and constants.

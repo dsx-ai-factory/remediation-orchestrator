@@ -20,7 +20,7 @@ import (
 	pahomqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 )
 
 func newModuleWithRegistry(t *testing.T, r *topicRegistry) *Module {

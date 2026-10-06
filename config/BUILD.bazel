@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "config",
     srcs = ["config.go"],
-    importpath = "github.com/NVIDIA/Maestro/config",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/config",
     visibility = ["//visibility:public"],
 )
 

@@ -18,7 +18,7 @@ go_library(
         "claim.go",
         "store.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/claim",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/claim",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

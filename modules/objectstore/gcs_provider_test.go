@@ -26,8 +26,8 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"google.golang.org/api/iterator"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 )
 
 // --- Mock implementations ---

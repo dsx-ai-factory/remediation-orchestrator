@@ -114,7 +114,7 @@ func (b *binaryRunnerLang) Resolve(c *config.Config, ix *resolve.RuleIndex, rc *
 }
 
 // hasNewBinaryFunction checks if any Go files in the directory:
-// 1. Import github.com/NVIDIA/Maestro/internal/artifacts/runner
+// 1. Import github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/runner
 // 2. Export NewBinary function
 func hasNewBinaryFunction(dir string, files []string) bool {
 	fset := token.NewFileSet()
@@ -133,7 +133,7 @@ func hasNewBinaryFunction(dir string, files []string) bool {
 		// Check if file imports runner package
 		importsRunner := false
 		for _, imp := range f.Imports {
-			if imp.Path.Value == `"github.com/NVIDIA/Maestro/internal/artifacts/runner"` {
+			if imp.Path.Value == `"github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/runner"` {
 				importsRunner = true
 				break
 			}

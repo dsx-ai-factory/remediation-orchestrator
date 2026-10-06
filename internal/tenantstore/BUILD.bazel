@@ -19,7 +19,7 @@ go_library(
         "pgx_tenant_store.go",
         "tenant_store.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/tenantstore",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/identity",

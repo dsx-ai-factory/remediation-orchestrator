@@ -29,7 +29,7 @@ go_library(
     embedsrcs = [
         "templates/noderegistry_overview.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/noderegistry",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

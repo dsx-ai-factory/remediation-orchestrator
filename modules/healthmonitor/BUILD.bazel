@@ -21,7 +21,7 @@ go_library(
         "ui_registry.go",
     ],
     embedsrcs = ["templates/dependency_health.html"],
-    importpath = "github.com/NVIDIA/Maestro/modules/healthmonitor",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/healthmonitor",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

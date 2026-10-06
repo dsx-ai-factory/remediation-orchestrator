@@ -33,7 +33,7 @@ go_library(
         "templates/script_timeline.html",
         "templates/script_analysis.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptserver",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptserver",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",
@@ -75,10 +75,12 @@ go_test(
     deps = [
         "//internal/auth/authz",
         "//internal/auth/rbac",
+        "//internal/auth/token",
         "//internal/core",
         "//internal/scriptrt",
         "//internal/store",
         "//internal/store/mockstore",
+        "//internal/temporalutil",
         "//internal/tenant",
         "//internal/tenantfetchtest",
         "//internal/tenantmanager",

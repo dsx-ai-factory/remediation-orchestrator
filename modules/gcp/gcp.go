@@ -24,17 +24,17 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/cspdiscovereddomainsstore"
-	"github.com/NVIDIA/Maestro/internal/entrypointpoller"
-	"github.com/NVIDIA/Maestro/internal/knowledge"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/modules/bcm"
-	"github.com/NVIDIA/Maestro/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/cspdiscovereddomainsstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/entrypointpoller"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 )
 
 type ModuleConfig struct {

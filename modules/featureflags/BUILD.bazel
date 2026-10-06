@@ -25,7 +25,7 @@ go_library(
         "ui_registry.go",
     ],
     embedsrcs = ["templates/feature_flags.html"],
-    importpath = "github.com/NVIDIA/Maestro/modules/featureflags",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

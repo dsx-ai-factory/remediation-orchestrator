@@ -43,7 +43,7 @@ go_library(
         "schema.go",
         "service.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/lakehouse/cdc",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse/cdc",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

@@ -18,7 +18,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 // Reflection runs after the agent has already chosen and never affects the

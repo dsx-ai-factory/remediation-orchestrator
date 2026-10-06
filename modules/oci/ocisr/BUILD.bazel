@@ -21,7 +21,7 @@ go_library(
         "ocisr_types.go",
         "supportrequest.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/oci/ocisr",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocisr",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

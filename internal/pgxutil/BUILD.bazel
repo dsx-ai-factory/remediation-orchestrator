@@ -17,7 +17,7 @@ go_library(
         "column_filter.go",
         "filter.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/pgxutil",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/pgxutil",
     visibility = ["//visibility:public"],
     deps = ["@com_github_jackc_pgx_v5//:pgx"],
 )

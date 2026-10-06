@@ -19,9 +19,9 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/NVIDIA/Maestro/internal/auth"
-	"github.com/NVIDIA/Maestro/internal/auth/rbac"
-	"github.com/NVIDIA/Maestro/internal/staticfiles"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticfiles"
 )
 
 var (

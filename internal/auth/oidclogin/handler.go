@@ -26,11 +26,11 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 	"golang.org/x/oauth2"
 
-	"github.com/NVIDIA/Maestro/internal/auth/dex"
-	"github.com/NVIDIA/Maestro/internal/auth/session"
-	authtemplates "github.com/NVIDIA/Maestro/internal/auth/templates"
-	"github.com/NVIDIA/Maestro/internal/auth/token"
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/dex"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/session"
+	authtemplates "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/templates"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
 )
 
 // connectorLister is the subset of dex.ConnectorClient needed by the handler.
@@ -383,10 +383,9 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, h.loginPath, http.StatusFound)
 }
 
-// sanitizeReturnURL ensures returnURL is a relative path. If it's absolute
-// or unparseable, defaultURL is returned instead.
+// Browsers treat backslashes as slashes in redirect URLs, unlike net/url.
 func sanitizeReturnURL(returnURL, defaultURL string) string {
-	if returnURL == "" {
+	if !strings.HasPrefix(returnURL, "/") || strings.HasPrefix(returnURL, "//") || strings.Contains(returnURL, `\`) {
 		return defaultURL
 	}
 	u, err := url.Parse(returnURL)

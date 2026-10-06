@@ -22,7 +22,7 @@ go_library(
         "table_formatters.go",
     ],
     embedsrcs = ["templates/workflow-runs.html"],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptindexer",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptindexer",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

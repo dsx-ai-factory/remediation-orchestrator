@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"io/fs"
 
-	"github.com/NVIDIA/Maestro/internal/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
 )
 
 // ManifestChunk represents a single entry in Vite's .vite/manifest.json.

@@ -22,8 +22,8 @@ import (
 
 	v3models "github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 
-	"github.com/NVIDIA/Maestro/integration/sim/jirasim"
-	"github.com/NVIDIA/Maestro/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/jirasim"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 )
 
 // TestV2V3_CreateIssueWithADF tests that issues with ADF content can be created

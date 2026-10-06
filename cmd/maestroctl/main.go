@@ -24,9 +24,9 @@ import (
 
 	"github.com/peterbourgon/ff/v3/ffcli"
 
-	"github.com/NVIDIA/Maestro/internal/version"
-	"github.com/NVIDIA/Maestro/internal/scriptbundle"
-	"github.com/NVIDIA/Maestro/internal/scripttest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/version"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundle"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scripttest"
 )
 
 func main() {

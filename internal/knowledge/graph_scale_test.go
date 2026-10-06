@@ -20,7 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 )
 
 // setupScaleTestGraph creates a test graph with access to pool for EXPLAIN queries.

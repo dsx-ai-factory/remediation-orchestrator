@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "md",
     srcs = ["md.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/md",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/md",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_yuin_goldmark//:goldmark",

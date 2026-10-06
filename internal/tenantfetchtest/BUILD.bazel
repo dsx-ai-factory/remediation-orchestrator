@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "tenantfetchtest",
     srcs = ["tenant_fetch.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/tenantfetchtest",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantfetchtest",
     visibility = ["//visibility:public"],
 )
 

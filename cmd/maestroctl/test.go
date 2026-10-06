@@ -21,7 +21,7 @@ import (
 
 	"github.com/peterbourgon/ff/v3/ffcli"
 
-	"github.com/NVIDIA/Maestro/internal/scripttest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scripttest"
 )
 
 func newTestCommand(stdout, stderr io.Writer) *ffcli.Command {

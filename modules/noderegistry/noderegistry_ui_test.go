@@ -23,15 +23,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
-	"github.com/NVIDIA/Maestro/internal/router"
-	"github.com/NVIDIA/Maestro/internal/router/routertest"
-	"github.com/NVIDIA/Maestro/internal/staticurl"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
-	"github.com/NVIDIA/Maestro/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router/routertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 )
 
 func TestModule_RegisterRoutes(t *testing.T) {

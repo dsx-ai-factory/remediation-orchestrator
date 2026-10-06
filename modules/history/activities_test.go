@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 )
 
 func TestHistory_ActivityRecordHistory(t *testing.T) {

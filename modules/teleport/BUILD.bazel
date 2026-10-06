@@ -20,7 +20,7 @@ go_library(
         "knowledge_graph.go",
         "teleport.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/teleport",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/knowledge",

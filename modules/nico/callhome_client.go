@@ -25,9 +25,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/NVIDIA/Maestro/internal/agentrelay/callhome"
-	callhomev1 "github.com/NVIDIA/Maestro/internal/agentrelay/callhome/v1"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome"
+	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 )
 
 // CallHomeDispatcher is the workflow-facing subset of the process call-home

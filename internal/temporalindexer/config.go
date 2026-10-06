@@ -13,7 +13,7 @@ package temporalindexer
 import (
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/indexer"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/indexer"
 )
 
 func DefaultConfig() indexer.IndexerConfig {

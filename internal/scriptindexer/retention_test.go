@@ -18,9 +18,9 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/scriptworkflow"
-	"github.com/NVIDIA/Maestro/internal/store/pgxstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/pgxstore"
 )
 
 // TestSkippedWorkflowEventsNotDeletedByEventCleanup verifies that DeleteOldEventsBatch

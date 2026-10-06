@@ -29,7 +29,7 @@ go_library(
         "topology.go",
         "types.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/mcs",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/mcs",
     visibility = ["//visibility:public"],
     deps = ["@com_github_burntsushi_toml//:toml"],
 )

@@ -27,10 +27,10 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/modules/bcm"
-	"github.com/NVIDIA/Maestro/testenv"
-	"github.com/NVIDIA/Maestro/mcs"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 )
 
 // BCM returns a typed BCM module backed by MCS. Specifically,

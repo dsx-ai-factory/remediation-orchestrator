@@ -114,7 +114,7 @@ approval. Authors do not approve their own changes.
 Architecture changes, compatibility breaks, new subsystems, governance changes,
 and other decisions with broad or lasting impact begin with a public proposal.
 A proposal is opened as a
-[GitHub issue](https://github.com/NVIDIA/Maestro/issues/new/choose) and should
+[GitHub issue](https://github.com/dsx-ai-factory/remediation-orchestrator/issues/new/choose) and should
 describe:
 
 1. the problem and proposed outcome;

@@ -23,10 +23,10 @@ import (
 
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/internal/worker/workertest"
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 func newTestLLMModule(t *testing.T, handler http.HandlerFunc) *llm.Module {

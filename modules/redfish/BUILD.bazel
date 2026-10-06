@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "redfish",
     srcs = ["redfish.go"],
-    importpath = "github.com/NVIDIA/Maestro/modules/redfish",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/redfish",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

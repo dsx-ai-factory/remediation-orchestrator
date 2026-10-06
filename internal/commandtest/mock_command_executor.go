@@ -17,7 +17,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 )
 
 // MockExecuteCommandArgs wraps command.ExecuteCommandArgs with a private key for mocking.

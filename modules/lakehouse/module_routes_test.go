@@ -16,9 +16,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/router"
-	"github.com/NVIDIA/Maestro/modules/lakehouse/cdc"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse/cdc"
 )
 
 // The moduleloader discovers routes ONLY through this interface

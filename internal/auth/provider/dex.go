@@ -15,7 +15,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
 // Dex validates Bearer tokens against a Dex OIDC provider.

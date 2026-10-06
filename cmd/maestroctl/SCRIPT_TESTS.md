@@ -22,9 +22,9 @@ test uses a database. It comes from the Maven repository in
 `MAESTROCTL_POSTGRESQL_REPOSITORY` (default `https://repo1.maven.org/maven2`).
 The command checks its SHA-256 and unpacks it under the user cache directory
 (`maestroctl/postgresql-16.8.0-<os>-<arch>`), and later runs reuse that tree. For
-a repository that needs credentials, put them in the URL, for example
-`https://user:token@mirror.example.com/maven2`, percent-encoding any reserved
-characters. Releases publish Linux amd64 and macOS arm64 binaries; Linux arm64
+a repository that needs credentials, supply a URL with a username and password
+through `MAESTROCTL_POSTGRESQL_REPOSITORY`, percent-encoding any reserved
+characters in those fields. Releases publish Linux amd64 and macOS arm64 binaries; Linux arm64
 and macOS amd64 need a source build. Linux builds need glibc 2.28 or newer.
 
 ## Ordinary assertions

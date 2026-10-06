@@ -25,7 +25,7 @@ import (
 	"google.golang.org/api/option"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/NVIDIA/Maestro/integration/sim/gcpsim"
+	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/gcpsim"
 )
 
 const (

@@ -19,7 +19,7 @@ go_library(
         "gcp_activities.go",
         "gcp_client_provider.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/gcp",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

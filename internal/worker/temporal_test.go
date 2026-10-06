@@ -19,7 +19,7 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporaltest"
 )
 
 func TestRunInterrupt(t *testing.T) {

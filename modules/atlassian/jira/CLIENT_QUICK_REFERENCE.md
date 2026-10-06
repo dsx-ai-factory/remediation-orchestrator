@@ -3,7 +3,7 @@
 ## Creating a Client
 
 ```go
-import "github.com/NVIDIA/Maestro/modules/atlassian/jira"
+import "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
 
 // Wrap any v2 or v3 connector
 client := jira.NewClient(connector)
@@ -132,7 +132,7 @@ for _, comment := range comments.Comments {
 ### Manual Conversion (When Needed)
 
 ```go
-import "github.com/NVIDIA/Maestro/modules/atlassian"
+import "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 
 // Wiki Markup → ADF
 wiki := "This is *bold* and _italic_ text"

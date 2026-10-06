@@ -112,6 +112,6 @@ go_library(
         ":screen_test_results_schema_bundled_2_1_0",
         ":screen_test_results_schema_bundled_3_0_0",
     ],
-    importpath = "github.com/NVIDIA/Maestro/validation/schemas",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas",
     visibility = ["//visibility:public"],
 )

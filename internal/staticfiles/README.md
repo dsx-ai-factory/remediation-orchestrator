@@ -8,7 +8,7 @@ Pages are server-rendered via Go's `html/template`, served by the backend binary
 
 ### NVIDIA Elements
 
-UI components use [NVIDIA Elements](https://ai-infra.gitlab-master-pages.nvidia.com/elements/) (`nve-*` web components). These are registered globally in [`global_web_components.ts`](global_web_components.ts) and available in any template without additional imports. An [Elements MCP server](../../.cursor/mcp.json) is configured for this workspace — use it to look up component APIs before writing frontend code.
+UI components use NVIDIA Elements (`nve-*` web components). These are registered globally in [`global_web_components.ts`](global_web_components.ts) and available in any template without additional imports. Consult the installed component definitions and types when writing frontend code.
 
 ## Development
 

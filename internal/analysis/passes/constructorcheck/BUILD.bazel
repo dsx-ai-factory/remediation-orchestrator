@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "constructorcheck",
     srcs = ["analyzer.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/analysis/passes/constructorcheck",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/analysis/passes/constructorcheck",
     visibility = ["//visibility:public"],
     deps = [
         "@org_golang_x_tools//go/analysis",

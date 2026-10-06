@@ -25,8 +25,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/NVIDIA/Maestro/internal/scriptbundle"
-	"github.com/NVIDIA/Maestro/internal/scriptprepare"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundle"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptprepare"
 )
 
 var teleportAppPattern = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$`)

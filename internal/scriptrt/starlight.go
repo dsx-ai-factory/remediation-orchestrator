@@ -24,11 +24,11 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/telemetry"
-	"github.com/NVIDIA/Maestro/internal/wfutil"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/telemetry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
-	startime "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/time"
+	startime "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/time"
 )
 
 var reflectErrType = reflect.TypeOf((*error)(nil)).Elem()
@@ -1241,7 +1241,7 @@ func toStarType(rt *Runtime, t string) (string, error) {
 	}
 
 	// Type parameters sometimes include the full Go module path, so we strip it.
-	// i.e. github.com/NVIDIA/Maestro/...
+	// i.e. github.com/dsx-ai-factory/remediation-orchestrator/...
 	if strings.Contains(t, "/") {
 		split := strings.Split(t, "/")
 		return toStarType(rt, split[len(split)-1])

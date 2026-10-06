@@ -11,7 +11,7 @@
 package slurm
 
 import (
-	"github.com/NVIDIA/Maestro/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
 )
 
 const slurmKnowledgeGraphSystem = "slurm"

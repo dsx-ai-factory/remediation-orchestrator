@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 )
 
 // ScopeVisibilityQuery applies the executor's tenant policy to a Temporal

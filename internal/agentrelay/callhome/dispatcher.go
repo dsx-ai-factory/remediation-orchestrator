@@ -20,7 +20,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	callhomev1 "github.com/NVIDIA/Maestro/internal/agentrelay/callhome/v1"
+	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
 )
 
 // SessionLookup narrows ownership reads so dispatch does not depend on the

@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // CountFunctionCalls counts the number of function calls to specific functions in an expression.

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/indexer"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/indexer"
 )
 
 func TestDeleteOldRunsBatch(t *testing.T) {

@@ -23,14 +23,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/attribute"
 
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
-	"github.com/NVIDIA/Maestro/internal/indexer"
-	"github.com/NVIDIA/Maestro/internal/scriptworkflow"
-	"github.com/NVIDIA/Maestro/internal/store"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	"github.com/NVIDIA/Maestro/internal/wfutil"
-	"github.com/NVIDIA/Maestro/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/indexer"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 )
 
 // controlCharacterPattern matches Unicode escape sequences for control characters (\u0000 through \u001f)

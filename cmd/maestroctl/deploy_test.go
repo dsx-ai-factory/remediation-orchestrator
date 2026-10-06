@@ -21,10 +21,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/scriptbundle"
-	"github.com/NVIDIA/Maestro/internal/scriptbundleapi"
-	"github.com/NVIDIA/Maestro/internal/scriptbundleplan"
-	"github.com/NVIDIA/Maestro/internal/scriptbundlerelease"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundle"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleplan"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundlerelease"
 )
 
 func TestRunDeployPlansThenPutsSameBundle(t *testing.T) {

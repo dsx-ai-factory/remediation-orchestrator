@@ -32,10 +32,10 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/internal/worker/workertest"
-	"github.com/NVIDIA/Maestro/modules/oci"
-	signalstoremod "github.com/NVIDIA/Maestro/modules/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci"
+	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 )
 
 type mockComputeClient struct {

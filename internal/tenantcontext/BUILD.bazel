@@ -21,7 +21,7 @@ go_library(
         "scoped_id.go",
         "uuid_helper.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/tenantcontext",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/identity",

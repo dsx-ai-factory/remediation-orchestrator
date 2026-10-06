@@ -18,7 +18,7 @@ go_library(
         "render.go",
         "validate.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptprepare",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptprepare",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party/starlark-go/starlark",

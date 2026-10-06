@@ -17,7 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 )
 
 // leastPrivilegePool connects as a role holding only the DML grants the

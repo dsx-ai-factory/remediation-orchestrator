@@ -14,7 +14,7 @@ load("//internal/artifacts:defs.bzl", "maestro_host_binary")
 go_library(
     name = "hello",
     srcs = ["hello.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/artifacts/examples/hello",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/examples/hello",
     visibility = ["//visibility:public"],
     deps = ["//internal/artifacts/runner"],
 )

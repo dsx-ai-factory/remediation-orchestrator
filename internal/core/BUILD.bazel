@@ -24,7 +24,7 @@ go_library(
         "workflow_coordinator.go",
         "workflow_search_attributes.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/core",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/core",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/identity",

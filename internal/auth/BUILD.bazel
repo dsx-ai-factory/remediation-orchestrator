@@ -18,7 +18,7 @@ go_library(
         "middleware.go",
         "system.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

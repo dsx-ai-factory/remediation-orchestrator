@@ -21,7 +21,7 @@ license.
 
 ## Feedback and proposed changes
 
-You may use [GitHub issues](https://github.com/NVIDIA/Maestro/issues) to report
+You may use [GitHub issues](https://github.com/dsx-ai-factory/remediation-orchestrator/issues) to report
 non-security defects or suggest improvements. Search existing issues before
 opening a new one, and include enough detail for maintainers to understand and
 reproduce the behavior.

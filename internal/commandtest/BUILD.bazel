@@ -15,7 +15,7 @@ go_library(
     name = "commandtest",
     testonly = True,
     srcs = ["mock_command_executor.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/commandtest",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/commandtest",
     visibility = ["//visibility:public"],
     deps = [
         "//modules/command",

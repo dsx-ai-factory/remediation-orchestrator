@@ -25,7 +25,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/NVIDIA/Maestro/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
 
 type ParsedTOMLConfig struct {

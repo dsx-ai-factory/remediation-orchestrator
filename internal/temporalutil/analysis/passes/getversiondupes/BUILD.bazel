@@ -16,7 +16,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "getversiondupes",
     srcs = ["analyzer.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/temporalutil/analysis/passes/getversiondupes",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil/analysis/passes/getversiondupes",
     visibility = ["//visibility:public"],
     deps = [
         "@org_golang_x_tools//go/analysis",

@@ -26,7 +26,7 @@ go_library(
         "wiki_to_adf.go",
         "workitem_field_metadata.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/atlassian",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian",
     visibility = ["//visibility:public"],
     deps = [
         "//moduleloader/secret_loader",

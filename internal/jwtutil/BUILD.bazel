@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "jwtutil",
     srcs = ["jwtutil.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/jwtutil",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/jwtutil",
     visibility = ["//visibility:public"],
     deps = ["@com_github_golang_jwt_jwt_v4//:jwt"],
 )

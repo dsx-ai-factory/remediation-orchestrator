@@ -37,7 +37,7 @@ go_library(
         "starlark.go",
         "starlight.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptrt",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/md",

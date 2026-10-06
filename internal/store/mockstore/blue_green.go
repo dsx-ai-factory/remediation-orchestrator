@@ -17,7 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/NVIDIA/Maestro/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
 )
 
 // Blue-Green Deployment Mock Implementations

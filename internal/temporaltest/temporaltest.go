@@ -44,7 +44,7 @@ import (
 	"go.temporal.io/server/temporal"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/NVIDIA/Maestro/internal/freeport"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/freeport"
 )
 
 // TemporalInstance is an interface for interacting with a Temporal server instance

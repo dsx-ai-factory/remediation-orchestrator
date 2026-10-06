@@ -14,7 +14,7 @@
 
 // Package starlarkstruct defines the Starlark types 'struct' and
 // 'module', both optional language extensions.
-package starlarkstruct // import "github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
+package starlarkstruct // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 
 // It is tempting to introduce a variant of Struct that is a wrapper
 // around a Go struct value, for stronger typing guarantees and more
@@ -36,8 +36,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // Make is the implementation of a built-in function that instantiates

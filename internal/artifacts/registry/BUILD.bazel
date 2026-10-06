@@ -33,7 +33,7 @@ go_library(
     ],
     data = _HOST_BINARIES,
     embedsrcs = ["templates/artifacts_list.html"],
-    importpath = "github.com/NVIDIA/Maestro/internal/artifacts/registry",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/registry",
     visibility = ["//visibility:public"],
     x_defs = {
         "binaryPaths": " ".join(["$(rlocationpaths {})".format(b) for b in _HOST_BINARIES]),

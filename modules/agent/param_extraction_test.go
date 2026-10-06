@@ -13,7 +13,7 @@ package agent
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 func TestExtractParamCallsFromExpr(t *testing.T) {

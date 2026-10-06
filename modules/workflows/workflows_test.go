@@ -15,7 +15,7 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 func TestRegisterWorkflowInMetadataValidationSession(t *testing.T) {

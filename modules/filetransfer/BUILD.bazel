@@ -41,7 +41,7 @@ go_library(
         "clear_uploaded_directory.sh",
         "upload_directory.sh",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/filetransfer",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

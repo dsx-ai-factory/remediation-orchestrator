@@ -11,7 +11,7 @@
 package nico
 
 import (
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // --- NICo tray domain types ---

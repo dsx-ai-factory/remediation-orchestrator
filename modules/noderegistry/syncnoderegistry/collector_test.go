@@ -13,9 +13,9 @@ package syncnoderegistry
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/modules/kubernetes"
-	"github.com/NVIDIA/Maestro/modules/nautobot"
-	"github.com/NVIDIA/Maestro/modules/noderegistry/scriptnoderegistrypopulator"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator"
 )
 
 func TestCollectorByNameScriptRequiresModule(t *testing.T) {

@@ -19,7 +19,7 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/internal/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
 )
 
 func TestOIDCAuthenticate(t *testing.T) {

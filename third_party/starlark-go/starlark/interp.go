@@ -19,9 +19,9 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/internal/compile"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/internal/spell"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/compile"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/spell"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 const vmdebug = false // TODO(adonovan): use a bitfield of specific kinds of error.

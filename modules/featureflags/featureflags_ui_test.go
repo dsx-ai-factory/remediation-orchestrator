@@ -14,7 +14,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
 )
 
 type recordingMux struct {

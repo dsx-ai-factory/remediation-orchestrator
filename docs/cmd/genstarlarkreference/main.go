@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/NVIDIA/Maestro/docs/internal/starlarkreference"
+	"github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/starlarkreference"
 )
 
 func main() {

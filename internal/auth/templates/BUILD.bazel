@@ -19,7 +19,7 @@ go_library(
         "login.html",
         "profile.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/templates",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/templates",
     visibility = ["//visibility:public"],
 )
 

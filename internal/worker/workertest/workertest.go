@@ -11,7 +11,7 @@
 package workertest
 
 import (
-	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 )
 
 // RecordingWorker wraps a mock Worker and records the names of every activity

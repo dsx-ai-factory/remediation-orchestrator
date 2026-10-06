@@ -25,9 +25,9 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	internalsignalstore "github.com/NVIDIA/Maestro/internal/signalstore"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	internalsignalstore "github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 )
 
 func testStarlarkModule() *Module {

@@ -21,7 +21,7 @@ go_library(
     embedsrcs = [
         "templates/provider_recidivism.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/providerrecidivism",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/providerrecidivism",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

@@ -16,9 +16,9 @@ body:
       value: |
         Maestro is in private preview and is currently not accepting contributions.
         Issues provide feedback; they do not guarantee adoption or a response timeframe.
-        Review the [feedback policy](https://github.com/NVIDIA/Maestro/blob/main/CONTRIBUTING.md).
+        Review the [feedback policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
         Do not include secrets, confidential information, personal data, or production data.
-        Report security vulnerabilities privately through [SECURITY.md](https://github.com/NVIDIA/Maestro/blob/main/SECURITY.md).
+        Report security vulnerabilities privately through [SECURITY.md](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/SECURITY.md).
   - type: input
     id: snapshot
     attributes:

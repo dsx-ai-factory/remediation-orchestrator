@@ -13,7 +13,7 @@ package syncnoderegistry
 import (
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 )
 
 // NodeInventoryCollector returns the authoritative node list for one sync run.

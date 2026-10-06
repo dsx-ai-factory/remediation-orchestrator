@@ -22,9 +22,7 @@
  * Build: 1.0.0
  * Runtime: browser:typescript-ampli-v2
  *
- * [View Tracking Plan](https://data.amplitude.com/nvidia/DCA%20-%20Maestro/events/main/latest)
  *
- * [Full Setup Instructions](https://data.amplitude.com/nvidia/DCA%20-%20Maestro/implementation/web)
  */
 
 import * as amplitude from '@amplitude/analytics-browser';
@@ -39,12 +37,6 @@ export const ApiKey: Record<Environment, string> = {
  * Default Amplitude configuration options. Contains tracking plan information.
  */
 export const DefaultConfiguration: BrowserOptions = {
-  plan: {
-    version: '2',
-    branch: 'main',
-    source: 'web',
-    versionId: 'ff491b58-b7cb-42d3-b202-9ec796e62147'
-  },
   ...{
     ingestionMetadata: {
       sourceName: 'browser-typescript-ampli',
@@ -463,7 +455,6 @@ export class Ampli {
   /**
    * Bulk Action
    *
-   * [View in Tracking Plan](https://data.amplitude.com/nvidia/DCA%20-%20Maestro/events/main/latest/Bulk%20Action)
    *
    * Event has no description in tracking plan.
    *
@@ -480,7 +471,6 @@ export class Ampli {
   /**
    * Modal Error
    *
-   * [View in Tracking Plan](https://data.amplitude.com/nvidia/DCA%20-%20Maestro/events/main/latest/Modal%20Error)
    *
    * Event has no description in tracking plan.
    *
@@ -497,7 +487,6 @@ export class Ampli {
   /**
    * Modal Opened
    *
-   * [View in Tracking Plan](https://data.amplitude.com/nvidia/DCA%20-%20Maestro/events/main/latest/Modal%20Opened)
    *
    * Event has no description in tracking plan.
    *
@@ -514,7 +503,6 @@ export class Ampli {
   /**
    * Modal Sumitted
    *
-   * [View in Tracking Plan](https://data.amplitude.com/nvidia/DCA%20-%20Maestro/events/main/latest/Modal%20Sumitted)
    *
    * Event has no description in tracking plan.
    *
@@ -531,7 +519,6 @@ export class Ampli {
   /**
    * Node Action
    *
-   * [View in Tracking Plan](https://data.amplitude.com/nvidia/DCA%20-%20Maestro/events/main/latest/Node%20Action)
    *
    * This event captures user-initiated operations performed on a node within the DCA - Maestro application. It is triggered whenever a user executes an action such as restarting, canceling workflow or launching bash console.
    *

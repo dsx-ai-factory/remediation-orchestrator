@@ -2,7 +2,7 @@
 
 ## Overview
 
-This directory contains the **Ampli-generated TypeScript wrapper** for Amplitude analytics in Maestro. It provides type-safe event tracking with auto-generated interfaces and classes that match the [Tracking Plan](https://app.amplitude.com/data/nvidia/DCA%20-%20Maestro%20Dev/home/main/latest) defined in Amplitude Data.
+This directory contains the **Ampli-generated TypeScript wrapper** for Amplitude analytics in Maestro. It provides type-safe event tracking with auto-generated interfaces and classes that match the tracking plan defined in Amplitude Data.
 
 ## Code Structure
 

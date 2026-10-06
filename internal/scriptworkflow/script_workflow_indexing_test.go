@@ -13,7 +13,7 @@ package scriptworkflow
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
 )
 
 // TestWithSkipIndexing verifies the WithSkipIndexing option function.

@@ -25,18 +25,20 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/auth/rbac"
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/store"
-	"github.com/NVIDIA/Maestro/internal/store/mockstore"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantmanager"
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
-	"github.com/NVIDIA/Maestro/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantmanager"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 )
 
 func TestWriteScriptMutationErrorManagedConflict(t *testing.T) {
@@ -83,13 +85,15 @@ func setupScriptServerTest(t *testing.T) (*ScriptServer, *mockstore.MockStore, *
 
 type fakeLaunchClient struct {
 	client.Client
+	launchArgs []any
 }
 
 func (fakeLaunchClient) DescribeWorkflowExecution(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
 	return nil, serviceerror.NewNotFound("workflow not found")
 }
 
-func (fakeLaunchClient) ExecuteWorkflow(_ context.Context, opts client.StartWorkflowOptions, _ any, _ ...any) (client.WorkflowRun, error) {
+func (c *fakeLaunchClient) ExecuteWorkflow(_ context.Context, opts client.StartWorkflowOptions, _ any, args ...any) (client.WorkflowRun, error) {
+	c.launchArgs = args
 	return fakeWorkflowRun{id: opts.ID}, nil
 }
 
@@ -99,6 +103,48 @@ type fakeWorkflowRun struct {
 }
 
 func (r fakeWorkflowRun) GetID() string { return r.id }
+
+func (r fakeWorkflowRun) GetRunID() string { return "test-run" }
+
+func TestBulkOperationUsesAuthenticatedActor(t *testing.T) {
+	for _, op := range []bulkOperationType{bulkOpRestart, bulkOpCancel, bulkOpTerminate} {
+		for _, suppliedUser := range []string{"", "forged@example.com"} {
+			t.Run(string(op)+"/"+suppliedUser, func(t *testing.T) {
+				ss, _, _ := setupScriptServerTest(t)
+				temporalClient := &fakeLaunchClient{}
+				ctx := temporalutil.WithClient(context.Background(), temporalClient)
+				ctx = token.ContextWithClaims(ctx, &token.Claims{Email: "caller@example.com"})
+				payload, err := json.Marshal(StartBulkRestartWorkflowRequest{
+					Workflows: []WorkflowIdentifier{{WorkflowID: "workflow", RunID: "run"}},
+					Reason:    "test operation", UserEmail: suppliedUser,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(payload)).WithContext(ctx)
+				rec := httptest.NewRecorder()
+				ss.startBulkOperationWorkflow(rec, req, op)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+				}
+				if len(temporalClient.launchArgs) != 1 {
+					t.Fatalf("launch args = %v", temporalClient.launchArgs)
+				}
+				encoded, err := json.Marshal(temporalClient.launchArgs[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				var actual StartBulkRestartWorkflowRequest
+				if err := json.Unmarshal(encoded, &actual); err != nil {
+					t.Fatal(err)
+				}
+				if actual.UserEmail != "caller@example.com" {
+					t.Fatalf("workflow actor = %q", actual.UserEmail)
+				}
+			})
+		}
+	}
+}
 
 func TestWorkflowPagesUseTenantTemporalUIBaseURL(t *testing.T) {
 	serverTemporalUIBaseURL := "https://server.example/temporal/namespaces/default/"
@@ -718,7 +764,7 @@ func TestAddNewScriptsBatch_IdenticalToCurrentScriptIsIdempotent(t *testing.T) {
 
 func TestExecuteScriptEntrypointBodyLimit(t *testing.T) {
 	ss, _, mux := setupScriptServerTest(t)
-	ss.m.Client = fakeLaunchClient{}
+	ss.m.Client = &fakeLaunchClient{}
 
 	script := `
 def main(payload):

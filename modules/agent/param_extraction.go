@@ -13,7 +13,7 @@ package agent
 import (
 	"strings"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // ExtractParamCallsFromFile extracts param() calls from a parsed Starlark file.

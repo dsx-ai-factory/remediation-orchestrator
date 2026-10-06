@@ -20,7 +20,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
 )
 
 const BulkRestartWorkflowName = "bulk-restart-workflow"

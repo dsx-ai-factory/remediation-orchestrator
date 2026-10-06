@@ -18,12 +18,12 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 func NewModule() *stringUtilsModule {

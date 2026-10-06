@@ -56,7 +56,7 @@ import (
 	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/types/typeutil"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil/analysis/passes/workflowchecker/determinism"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil/analysis/passes/workflowchecker/determinism"
 )
 
 // Analyzer is a Go analysis analyzer for detecting issues with Temporal workflows
@@ -86,27 +86,27 @@ var DefaultIdentRefs = determinism.DefaultIdentRefs.Clone().SetAll(determinism.I
 	// so mark deterministic explicitly
 	"go.temporal.io/sdk/internal.DeterministicKeysFunc": false,
 	// Non-deterministic because it calls Thread.endProfSpan which sends to a channel
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark.Call": false,
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark.Call": false,
 	// Non-deterministic because it iterates over maps in StringDict.Freeze
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark.EvalExprOptions": false,
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark.EvalExprOptions": false,
 	// Non-deterministic because it iterates over maps in StringDict.Freeze
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark.ExecREPLChunk": false,
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark.ExecREPLChunk": false,
 	// Non-deterministic because it iterates over maps to create the struct
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct.FromStringDict": false,
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct.FromStringDict": false,
 	// Non-deterministic because it calls StringDict.Freeze which iterates over maps
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark.ExecFileOptions": false,
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark.ExecFileOptions": false,
 	// Non-deterministic because it calls FileProgram which uses resolve.File
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark.SourceProgramOptions": false,
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark.SourceProgramOptions": false,
 	// Non-deterministic because it calls resolve.File
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark.FileProgram": false,
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark.FileProgram": false,
 	// Non-deterministic because it iterates over maps during resolution
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/resolve.File": false,
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve.File": false,
 	// Non-deterministic because it generates random UUIDs
 	"github.com/google/uuid.New": true,
 	// Safe because message IDs are not used in workflow decisions
-	"(*github.com/NVIDIA/Maestro/internal/replserver.Chat).AddREPLMessage": false,
+	"(*github.com/dsx-ai-factory/remediation-orchestrator/internal/replserver.Chat).AddREPLMessage": false,
 	// Safe because it uses workflow.GetVersion to check for workflow.DefaultVersion
-	"github.com/NVIDIA/Maestro/modules/runbooks.prepareTestRunnerProdRunbook": false,
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/runbooks.prepareTestRunnerProdRunbook": false,
 })
 
 // Config is config for NewChecker.

@@ -14,8 +14,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 )
 
 func TestBaseAttrsCarriesTenantFromActivityContext(t *testing.T) {

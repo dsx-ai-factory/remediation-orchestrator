@@ -22,7 +22,7 @@ go_library(
         "nautobot_topology_sync.go",
         "nautobot_types.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/nautobot",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

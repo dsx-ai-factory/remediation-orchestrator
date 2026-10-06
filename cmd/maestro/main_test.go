@@ -38,11 +38,11 @@ import (
 	"github.com/jackc/tern/v2/migrate"
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/config"
-	"github.com/NVIDIA/Maestro/internal/auth"
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/config"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 func TestDocsRuntimeBuilderUsesSelectedTenant(t *testing.T) {

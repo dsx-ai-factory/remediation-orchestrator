@@ -14,7 +14,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
 func TestResolveRole(t *testing.T) {

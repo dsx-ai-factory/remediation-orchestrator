@@ -20,7 +20,7 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/NVIDIA/Maestro/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
 )
 
 func TestBuildScheduleUpdateIncludesTypedSearchAttributes(t *testing.T) {

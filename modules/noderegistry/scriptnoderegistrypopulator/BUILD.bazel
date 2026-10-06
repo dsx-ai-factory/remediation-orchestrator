@@ -18,7 +18,7 @@ go_library(
         "init.go",
         "module.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/noderegistry/scriptnoderegistrypopulator",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

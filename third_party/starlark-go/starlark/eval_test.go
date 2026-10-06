@@ -31,15 +31,15 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protodesc"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/internal/chunkedfile"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json"
-	starlarkmath "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/math"
-	starlarkproto "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/proto"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/lib/time"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarktest"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/chunkedfile"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
+	starlarkmath "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/math"
+	starlarkproto "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/proto"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/time"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarktest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 
 	"google.golang.org/protobuf/types/descriptorpb"
 )
@@ -1076,7 +1076,7 @@ func TestDeps(t *testing.T) {
 		slash := strings.IndexByte(pkg, '/')
 		dot := strings.IndexByte(pkg, '.')
 		if 0 < dot && dot < slash {
-			if strings.HasPrefix(pkg, "github.com/NVIDIA/Maestro/third_party/starlark-go/") ||
+			if strings.HasPrefix(pkg, "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/") ||
 				strings.HasPrefix(pkg, "golang.org/x/sys/") {
 				continue // permitted dependencies
 			}

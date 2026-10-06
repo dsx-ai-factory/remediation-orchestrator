@@ -18,7 +18,7 @@ go_library(
         "seconds.go",
         "slurm_node_list.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/slurm/slurmutil",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil",
     visibility = ["//visibility:public"],
     deps = ["@com_github_jackc_pgx_v5//:pgx"],
 )

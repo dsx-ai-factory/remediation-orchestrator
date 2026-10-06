@@ -10,7 +10,7 @@
 
 package nico
 
-import "github.com/NVIDIA/Maestro/internal/scriptrt"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 // GetInstanceArgs identifies a NICo instance on one named data hall.
 type GetInstanceArgs struct {

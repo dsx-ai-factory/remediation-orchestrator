@@ -22,7 +22,7 @@ go_library(
         "types.go",
         "validate.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptbundle",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundle",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

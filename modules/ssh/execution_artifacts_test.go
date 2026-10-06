@@ -19,8 +19,8 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/command"
-	"github.com/NVIDIA/Maestro/modules/featureflags"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 )
 
 func TestNewBashActivityResultIncludesNodeLocalArtifacts(t *testing.T) {

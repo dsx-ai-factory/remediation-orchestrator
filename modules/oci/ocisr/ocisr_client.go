@@ -17,7 +17,7 @@ import (
 
 	"github.com/oracle/oci-go-sdk/v65/cims"
 
-	"github.com/NVIDIA/Maestro/modules/oci"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci"
 )
 
 type ociIncidentClient interface {

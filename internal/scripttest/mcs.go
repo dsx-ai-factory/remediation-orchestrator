@@ -19,13 +19,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/NVIDIA/Maestro/testenv"
-	"github.com/NVIDIA/Maestro/testenv/mcsenv"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
-	"github.com/NVIDIA/Maestro/mcs"
-	mcsrender "github.com/NVIDIA/Maestro/mcs/render"
-	"github.com/NVIDIA/Maestro/mcs/simcore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv/mcsenv"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
+	mcsrender "github.com/dsx-ai-factory/remediation-orchestrator/mcs/render"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
 )
 
 // mcsCluster is a simulated cluster that the real ssh, command and slurm

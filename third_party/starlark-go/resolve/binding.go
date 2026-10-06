@@ -14,7 +14,7 @@
 
 package resolve
 
-import "github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 
 // This file defines resolver data types saved in the syntax tree.
 // We cannot guarantee API stability for these types

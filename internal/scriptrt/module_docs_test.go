@@ -20,7 +20,7 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 func TestStarFn_SourceLocation(t *testing.T) {
@@ -365,7 +365,7 @@ func TestRelativePath(t *testing.T) {
 	}{
 		{
 			name:  "bazel module path",
-			input: "/sandbox/execroot/github.com/NVIDIA/Maestro/modules/ssh/ssh.go",
+			input: "/sandbox/execroot/github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh/ssh.go",
 			want:  "modules/ssh/ssh.go",
 		},
 		{

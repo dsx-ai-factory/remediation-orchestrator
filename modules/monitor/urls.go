@@ -15,7 +15,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 )
 
 func monitorURL(r *http.Request, path string, values url.Values) string {

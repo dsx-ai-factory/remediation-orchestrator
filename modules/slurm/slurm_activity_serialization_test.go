@@ -15,7 +15,7 @@ import (
 
 	"go.temporal.io/sdk/converter"
 
-	"github.com/NVIDIA/Maestro/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 )
 
 func TestCallbackCandidateLegacyArgsRemainEmpty(t *testing.T) {

@@ -13,7 +13,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "workflowchecker",
     srcs = ["checker.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/temporalutil/analysis/passes/workflowchecker",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil/analysis/passes/workflowchecker",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/temporalutil/analysis/passes/workflowchecker/determinism",

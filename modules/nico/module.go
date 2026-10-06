@@ -18,10 +18,10 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	nicogrpc "github.com/NVIDIA/Maestro/modules/nico/grpc"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	nicogrpc "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
 )
 
 type Module struct {

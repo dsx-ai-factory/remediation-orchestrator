@@ -10,7 +10,7 @@
 
 package render
 
-import "github.com/NVIDIA/Maestro/mcs"
+import "github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 
 func RegisterDefaults(cluster *mcs.ClusterState) {
 	cluster.RegisterRenderer(mcs.ActionHealthcheck, healthcheckJSON)

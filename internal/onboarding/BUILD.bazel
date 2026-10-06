@@ -22,7 +22,7 @@ go_library(
         "toml_generator.go",
     ],
     embedsrcs = glob(["templates/**"]),  # keep
-    importpath = "github.com/NVIDIA/Maestro/internal/onboarding",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/onboarding",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth",

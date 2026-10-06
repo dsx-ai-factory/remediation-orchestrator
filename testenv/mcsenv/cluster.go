@@ -19,11 +19,11 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 
-	"github.com/NVIDIA/Maestro/internal/temporaltest"
-	"github.com/NVIDIA/Maestro/modules/slurm"
-	"github.com/NVIDIA/Maestro/testenv"
-	"github.com/NVIDIA/Maestro/mcs"
-	"github.com/NVIDIA/Maestro/mcs/simcore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
 )
 
 // The Slurm module runs scontrol on the registry row with this tag.

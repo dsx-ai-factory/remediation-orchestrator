@@ -15,7 +15,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/NVIDIA/Maestro/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 )
 
 const (

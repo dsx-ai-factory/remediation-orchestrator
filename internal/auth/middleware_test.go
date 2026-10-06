@@ -18,9 +18,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/auth/token"
-	"github.com/NVIDIA/Maestro/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
 )
 
 func TestClaimsFromContext(t *testing.T) {

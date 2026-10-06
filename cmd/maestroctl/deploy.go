@@ -20,7 +20,7 @@ import (
 
 	"github.com/peterbourgon/ff/v3/ffcli"
 
-	"github.com/NVIDIA/Maestro/internal/scriptbundleapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleapi"
 )
 
 func newDeployCommand(stdout, stderr io.Writer, client *http.Client) *ffcli.Command {

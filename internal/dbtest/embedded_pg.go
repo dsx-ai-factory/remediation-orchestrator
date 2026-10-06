@@ -16,7 +16,7 @@ import (
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
 
-	"github.com/NVIDIA/Maestro/testenv/postgres"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv/postgres"
 )
 
 // postgresPath is populated by Bazel x_defs to point to the postgres binaries.

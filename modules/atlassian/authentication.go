@@ -16,7 +16,7 @@ import (
 
 	"github.com/ctreminiom/go-atlassian/v2/service/common"
 
-	"github.com/NVIDIA/Maestro/moduleloader/secret_loader"
+	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader/secret_loader"
 )
 
 type BasicAuthentication struct {

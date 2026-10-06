@@ -23,8 +23,8 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	startime "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/time"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	startime "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/time"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 var (

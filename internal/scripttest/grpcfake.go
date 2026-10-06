@@ -34,8 +34,8 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	starlarkjson "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	starlarkjson "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 // grpcFake answers unary gRPC calls from a test's route table, converting

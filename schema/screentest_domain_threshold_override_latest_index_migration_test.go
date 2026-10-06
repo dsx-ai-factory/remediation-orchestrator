@@ -13,7 +13,7 @@ package schema_test
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 )
 
 const domainThresholdOverrideLatestIndex = "idx_screentest_pipeline_domain_threshold_overrides_domain_latest"

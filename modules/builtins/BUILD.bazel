@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "builtins",
     srcs = ["module.go"],
-    importpath = "github.com/NVIDIA/Maestro/modules/builtins",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/builtins",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

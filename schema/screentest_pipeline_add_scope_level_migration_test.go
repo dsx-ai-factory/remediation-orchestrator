@@ -16,7 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 )
 
 // TestScopeLevelColumnShape pins the storage type and defaulting behavior of

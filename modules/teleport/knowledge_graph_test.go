@@ -14,8 +14,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
 )
 
 // makeNode builds a Node for use in tests.

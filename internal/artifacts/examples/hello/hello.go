@@ -15,7 +15,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/artifacts/runner"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/runner"
 )
 
 type hello struct{}

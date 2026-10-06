@@ -33,12 +33,12 @@ import (
 
 	"github.com/oracle/oci-go-sdk/v65/core"
 
-	"github.com/NVIDIA/Maestro/internal/cspdiscovereddomainsstore"
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/knowledge"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/modules/oci/ocicompute"
-	sshmod "github.com/NVIDIA/Maestro/modules/ssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/cspdiscovereddomainsstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute"
+	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 )
 
 const (

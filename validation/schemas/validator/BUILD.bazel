@@ -16,7 +16,7 @@ go_library(
         "embedded_loader.go",
         "validator.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/validation/schemas/validator",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/validator",
     visibility = ["//visibility:public"],
     deps = [
         "//validation/schemas",

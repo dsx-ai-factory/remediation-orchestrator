@@ -2,7 +2,7 @@
 
 Canonical types live in **versioned directories**: `1.0.2/types.go` (package **v1**), `2.0.0/types.go` (package **v2**). Package names are version-agnostic; the **import path** carries the schema version.
 
-**Import:** `github.com/NVIDIA/Maestro/validation/schemas/1.0.2` and `github.com/NVIDIA/Maestro/validation/schemas/2.0.0`. Use `v1.*` and `v2.*` (or an alias if your package is also named v1/v2). Do not duplicate type definitions elsewhere.
+**Import:** `github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/1.0.2` and `github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/2.0.0`. Use `v1.*` and `v2.*` (or an alias if your package is also named v1/v2). Do not duplicate type definitions elsewhere.
 
 - **Version constants:** `v1.SchemaVersion`, `v2.SchemaVersion200`.
 - **Validation:** [validator](validator/) — `validator.NewValidator(validator.NewEmbeddedSchemaLoader())` and `Validator.Validate(data, version)` for all schema versions.

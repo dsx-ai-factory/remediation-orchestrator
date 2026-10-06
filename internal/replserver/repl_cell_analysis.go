@@ -22,8 +22,8 @@ import (
 	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/scriptworkflow"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 )
 
 func (rs *REPLServer) getCellAnalysisHandler(w http.ResponseWriter, r *http.Request) {

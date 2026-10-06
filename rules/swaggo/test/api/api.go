@@ -14,7 +14,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/NVIDIA/Maestro/rules/swaggo/test/web"
+	"github.com/dsx-ai-factory/remediation-orchestrator/rules/swaggo/test/web"
 )
 
 // GetStringByInt example

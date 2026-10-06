@@ -20,11 +20,11 @@ import (
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/modules/atlassian"
-	"github.com/NVIDIA/Maestro/modules/messaging"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 // buildQueryJQL prepends default_query_fields as JQL clauses before the user query.

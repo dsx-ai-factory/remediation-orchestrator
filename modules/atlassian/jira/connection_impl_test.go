@@ -18,7 +18,7 @@ import (
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/NVIDIA/Maestro/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 )
 
 func TestConvertADFFieldsToWikiMarkup(t *testing.T) {

@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "ratelimiter",
     srcs = ["ratelimiter.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/ratelimiter",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/ratelimiter",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/temporalutil",

@@ -13,7 +13,7 @@ package validator
 import (
 	"fmt"
 
-	schemas "github.com/NVIDIA/Maestro/validation/schemas"
+	schemas "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas"
 )
 
 // EmbeddedSchemaLoader loads schemas from Go embed.FS compiled into the binary.

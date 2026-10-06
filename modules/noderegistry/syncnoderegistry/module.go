@@ -14,12 +14,12 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/modules/kubernetes"
-	"github.com/NVIDIA/Maestro/modules/metrics"
-	"github.com/NVIDIA/Maestro/modules/nautobot"
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
-	"github.com/NVIDIA/Maestro/modules/noderegistry/scriptnoderegistrypopulator"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator"
 )
 
 func collectorByName(

@@ -14,7 +14,7 @@ import (
 	"context"
 	"net/netip"
 
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 )
 
 // Populator helps populate test data in the node registry

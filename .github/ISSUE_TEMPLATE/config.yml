@@ -11,5 +11,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a security vulnerability privately
-    url: https://github.com/NVIDIA/Maestro/blob/main/SECURITY.md
+    url: https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/SECURITY.md
     about: Follow NVIDIA's private reporting instructions; do not open a public issue or pull request for a vulnerability.

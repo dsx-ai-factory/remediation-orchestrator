@@ -15,7 +15,7 @@ go_library(
     name = "migrate",
     srcs = ["migrate.go"],
     embedsrcs = ["001_add_scripts_table.sql"],
-    importpath = "github.com/NVIDIA/Maestro/migrate",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/migrate",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_jackc_pgx_v5//:pgx",
@@ -277,7 +277,7 @@ go_library(
         "246_drop_gdco_state_tables.sql",
         "247_add_durable_claims.sql",
     ],
-    importpath = "github.com/NVIDIA/Maestro/schema",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/schema",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_jackc_pgx_v5//:pgx",

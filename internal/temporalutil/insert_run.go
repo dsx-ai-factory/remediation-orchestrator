@@ -16,7 +16,7 @@ import (
 
 	"go.temporal.io/sdk/client"
 
-	"github.com/NVIDIA/Maestro/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
 )
 
 // InsertRunFromTemporal describes a workflow execution and inserts it into

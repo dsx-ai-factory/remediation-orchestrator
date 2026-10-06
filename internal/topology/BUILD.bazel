@@ -17,7 +17,7 @@ go_library(
         "hierarchy.go",
         "topology.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/topology",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/topology",
     visibility = ["//visibility:public"],
 )
 

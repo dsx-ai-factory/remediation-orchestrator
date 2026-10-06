@@ -21,7 +21,7 @@ go_library(
         "ocicompute.go",
         "poller.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/oci/ocicompute",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

@@ -41,6 +41,9 @@ build:rbe --remote_executor=grpcs://remote.buildbuddy.io
 build:rbe --platforms=//buildbuddy:linux_x86_64_nonroot
 build:rbe --extra_execution_platforms=//buildbuddy:linux_x86_64_nonroot
 build:rbe --host_platform=//buildbuddy:linux_x86_64_nonroot
+# The zig C toolchain otherwise caches under $HOME, and the platform's nobody
+# user has no writable home on the executors.
+build:rbe --repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=/tmp/zig-cache
 build:rbe --jobs=50
 build:rbe --remote_timeout=10m
 build:rbe --remote_download_outputs=minimal

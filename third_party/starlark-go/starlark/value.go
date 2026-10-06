@@ -73,7 +73,7 @@
 // through Starlark code and into callbacks.  When evaluation fails it
 // returns an EvalError from which the application may obtain a
 // backtrace of active Starlark calls.
-package starlark // import "github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+package starlark // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
 // This file defines the data types of Starlark and their basic operations.
 
@@ -86,8 +86,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/internal/compile"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/compile"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // Value is a value in the Starlark interpreter.

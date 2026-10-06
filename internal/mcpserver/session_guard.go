@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
 // mcpSessionHeader is the Streamable HTTP session header: the server mints it

@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "stringutils",
     srcs = ["stringutils.go"],
-    importpath = "github.com/NVIDIA/Maestro/modules/stringutils",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/stringutils",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

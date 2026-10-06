@@ -22,7 +22,7 @@ go_library(
         "script_bundle_traffic.go",
         "script_mutation.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/store/pgxstore",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/store/pgxstore",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptbundle",

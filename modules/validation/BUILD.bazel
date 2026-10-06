@@ -18,7 +18,7 @@ go_library(
         "validation_activities.go",
         "validation_types.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/validation",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/validation",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

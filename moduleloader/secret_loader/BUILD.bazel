@@ -13,6 +13,6 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "secret_loader",
     srcs = ["secret_loader.go"],
-    importpath = "github.com/NVIDIA/Maestro/moduleloader/secret_loader",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/moduleloader/secret_loader",
     visibility = ["//visibility:public"],
 )

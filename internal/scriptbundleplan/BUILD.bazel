@@ -17,7 +17,7 @@ go_library(
         "planner.go",
         "types.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptbundleplan",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleplan",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptbundle",

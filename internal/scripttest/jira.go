@@ -18,8 +18,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/testenv"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 // jiraFake is a running Jira simulator connection. Unlike test.http_fake it

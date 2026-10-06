@@ -22,7 +22,7 @@ go_library(
         "metrics.go",
         "mock_logger.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/bcm",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

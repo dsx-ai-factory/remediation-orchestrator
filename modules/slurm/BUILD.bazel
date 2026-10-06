@@ -35,7 +35,7 @@ go_library(
         "templates/slurm_racks_overview.html",
         "templates/node_popup.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/slurm",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

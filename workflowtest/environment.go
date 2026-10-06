@@ -39,10 +39,10 @@ import (
 	"go.temporal.io/sdk/client"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/freeport"
-	"github.com/NVIDIA/Maestro/internal/temporaltest"
-	"github.com/NVIDIA/Maestro/testenv/postgres"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/freeport"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv/postgres"
 )
 
 const (

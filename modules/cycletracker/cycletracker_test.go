@@ -13,11 +13,11 @@ package cycletracker
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 func TestCycleTrackerModule_Increment(t *testing.T) {

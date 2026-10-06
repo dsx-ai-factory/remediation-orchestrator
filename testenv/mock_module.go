@@ -13,7 +13,7 @@ package testenv
 import (
 	"log/slog"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // MockModule implements the scriptrt.Module interface using a StarDict

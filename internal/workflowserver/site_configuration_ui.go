@@ -17,8 +17,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
-	"github.com/NVIDIA/Maestro/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
 )
 
 type siteConfigPageData struct {

@@ -14,7 +14,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/indexer"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/indexer"
 )
 
 func insertTestTemporalRun(ctx context.Context, ts *TemporalStore, run *indexer.IndexerRun) error {

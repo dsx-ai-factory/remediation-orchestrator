@@ -16,9 +16,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/starlarkutil"
-	"github.com/NVIDIA/Maestro/internal/wfutil"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/starlarkutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // ValidateResult contains the result of agent code validation

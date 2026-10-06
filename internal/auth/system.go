@@ -18,11 +18,11 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/auth/dex"
-	"github.com/NVIDIA/Maestro/internal/auth/oidclogin"
-	authprovider "github.com/NVIDIA/Maestro/internal/auth/provider"
-	"github.com/NVIDIA/Maestro/internal/auth/session"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/dex"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/oidclogin"
+	authprovider "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/provider"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/session"
 )
 
 // Config holds settings for the auth system.

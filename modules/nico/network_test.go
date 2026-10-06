@@ -18,7 +18,7 @@ import (
 
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 )
 
 func TestGetVPCActivityUsesNamedDataHall(t *testing.T) {

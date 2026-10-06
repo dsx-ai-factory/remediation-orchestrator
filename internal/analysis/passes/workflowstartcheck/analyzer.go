@@ -24,7 +24,7 @@ import (
 	"golang.org/x/tools/go/analysis"
 )
 
-const workflowExecPackage = "github.com/NVIDIA/Maestro/internal/workflowexec"
+const workflowExecPackage = "github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 
 // Analyzer reports Temporal workflow starts which bypass Maestro's execution
 // boundaries.
@@ -52,7 +52,7 @@ var legacyAllowances = map[allowanceKey]int{}
 
 func allowance(packageSuffix, file, function, operation string) allowanceKey {
 	return allowanceKey{
-		Package:   "github.com/NVIDIA/Maestro/" + packageSuffix,
+		Package:   "github.com/dsx-ai-factory/remediation-orchestrator/" + packageSuffix,
 		File:      file,
 		Function:  function,
 		Operation: operation,
@@ -68,8 +68,8 @@ func run(pass *analysis.Pass) (any, error) {
 	if pass.Pkg.Path() == workflowExecPackage {
 		return nil, nil
 	}
-	if strings.HasPrefix(pass.Pkg.Path(), "github.com/NVIDIA/Maestro/integration") ||
-		strings.HasPrefix(pass.Pkg.Path(), "github.com/NVIDIA/Maestro/ui-test") {
+	if strings.HasPrefix(pass.Pkg.Path(), "github.com/dsx-ai-factory/remediation-orchestrator/integration") ||
+		strings.HasPrefix(pass.Pkg.Path(), "github.com/dsx-ai-factory/remediation-orchestrator/ui-test") {
 		return nil, nil
 	}
 

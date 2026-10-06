@@ -19,7 +19,7 @@ go_library(
         "compile.go",
         "serial.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/internal/compile",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/compile",
     deps = [
         "//third_party/starlark-go/resolve",
         "//third_party/starlark-go/syntax",

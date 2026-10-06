@@ -17,7 +17,7 @@ go_library(
         "ident_refs.go",
         "reason.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/temporalutil/analysis/passes/workflowchecker/determinism",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil/analysis/passes/workflowchecker/determinism",
     visibility = ["//visibility:public"],
     deps = [
         "@org_golang_x_tools//go/analysis",

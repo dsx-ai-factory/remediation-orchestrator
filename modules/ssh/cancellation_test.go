@@ -28,10 +28,10 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/worker/workertest"
-	"github.com/NVIDIA/Maestro/modules/command"
-	"github.com/NVIDIA/Maestro/modules/featureflags"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 )
 
 func TestTerminationCommandStopsRemoteProcessAfterTerm(t *testing.T) {

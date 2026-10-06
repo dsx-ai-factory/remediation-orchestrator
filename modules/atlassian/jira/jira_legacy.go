@@ -11,8 +11,8 @@
 package jira
 
 import (
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 // LegacyNamespace provides the jira.legacy namespace for standard Jira Cloud / on-prem instances.

@@ -11,7 +11,7 @@
 package auth
 
 import (
-	"github.com/NVIDIA/Maestro/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
 // Claims is an alias for token.Claims so that existing callers (e.g.

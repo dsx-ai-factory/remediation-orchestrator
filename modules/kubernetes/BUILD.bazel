@@ -41,7 +41,7 @@ go_library(
         "templates/kubernetes_domains.html",
         "smoketest.star",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/kubernetes",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

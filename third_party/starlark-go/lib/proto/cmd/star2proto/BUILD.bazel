@@ -16,7 +16,7 @@ package(default_visibility = ["//visibility:public"])
 go_library(
     name = "star2proto_lib",
     srcs = ["star2proto.go"],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/proto/cmd/star2proto",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/proto/cmd/star2proto",
     deps = [
         "//third_party/starlark-go/lib/json",
         "//third_party/starlark-go/lib/proto",

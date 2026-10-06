@@ -16,7 +16,7 @@ go_library(
         "maestro.go",
         "workflow.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/maestro",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

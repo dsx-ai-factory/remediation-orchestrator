@@ -25,8 +25,8 @@ import (
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/iterator"
 
-	"github.com/NVIDIA/Maestro/internal/sliceutil"
-	"github.com/NVIDIA/Maestro/modules/bcm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/sliceutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 )
 
 const (

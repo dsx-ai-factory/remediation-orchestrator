@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/version"
-	"github.com/NVIDIA/Maestro/internal/scriptbundle"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/version"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundle"
 )
 
 const testManifest = `schema_version: 1

@@ -19,8 +19,8 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/cspdiscovereddomainsstore"
-	"github.com/NVIDIA/Maestro/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/cspdiscovereddomainsstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
 )
 
 const (

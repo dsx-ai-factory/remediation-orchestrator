@@ -34,7 +34,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
-	"github.com/NVIDIA/Maestro/workflowtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/workflowtest"
 )
 
 const workflowTestServerName = "nico.test"

@@ -23,7 +23,7 @@ go_library(
         "server.go",
         "session_guard.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/mcpserver",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/mcpserver",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

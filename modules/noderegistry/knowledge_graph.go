@@ -19,7 +19,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
 )
 
 const (

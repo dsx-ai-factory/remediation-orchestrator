@@ -23,7 +23,7 @@ go_library(
         "syntax.go",
         "walk.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/syntax",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax",
 )
 
 go_test(

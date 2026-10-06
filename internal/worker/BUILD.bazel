@@ -18,7 +18,7 @@ go_library(
         "mock.go",
         "temporal.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/worker",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/worker",
     visibility = ["//visibility:public"],
     deps = [
         "@io_temporal_go_sdk//activity",

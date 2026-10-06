@@ -13,7 +13,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "childworkflows",
     srcs = ["module.go"],
-    importpath = "github.com/NVIDIA/Maestro/modules/childworkflows",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/childworkflows",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

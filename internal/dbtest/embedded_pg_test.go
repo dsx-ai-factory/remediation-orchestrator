@@ -19,7 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/NVIDIA/Maestro/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
 )
 
 func TestMain(m *testing.M) {

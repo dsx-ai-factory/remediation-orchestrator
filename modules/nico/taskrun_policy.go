@@ -13,7 +13,7 @@ package nico
 import (
 	"fmt"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // --- task run operation and policy values ---

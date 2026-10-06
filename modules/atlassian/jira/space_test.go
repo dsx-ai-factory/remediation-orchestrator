@@ -13,7 +13,7 @@ package jira
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/modules/messaging"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 )
 
 // Shared by Connection.EnsureWorkItem and the Space wrappers, so the

@@ -17,7 +17,8 @@ load("//rules/go/private:data_binaries.bzl", "data_binaries_tar")
 load("//rules/oci:transition.bzl", "multi_arch")
 
 # Default registry to push images to.
-DEFAULT_REGISTRY = "nvcr.io/0535090098804401/prd"
+DEFAULT_REGISTRY = "localhost:5000"
+
 DEFAULT_BASE_IMAGE = "@ubuntu_noble"
 
 def go_image(

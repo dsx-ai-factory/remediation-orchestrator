@@ -16,8 +16,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/auth/token"
-	"github.com/NVIDIA/Maestro/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
 )
 
 // ClaimsFromContext retrieves the Claims stored in the context by the auth

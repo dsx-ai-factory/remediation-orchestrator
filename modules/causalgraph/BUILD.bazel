@@ -34,7 +34,7 @@ go_library(
         "types.go",
         "util.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/causalgraph",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

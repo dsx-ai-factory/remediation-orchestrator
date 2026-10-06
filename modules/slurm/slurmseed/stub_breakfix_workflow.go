@@ -24,13 +24,13 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/identity"
-	"github.com/NVIDIA/Maestro/internal/scriptworkflow"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
-	"github.com/NVIDIA/Maestro/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
 
 const (
@@ -87,10 +87,6 @@ func SeedStubWorkflowsForActiveHistory(ctx context.Context, pool *pgxpool.Pool, 
 	if err := terminateExistingStubs(ctx, tc); err != nil {
 		return 0, err
 	}
-	ctx = identity.WithIdentity(ctx, identity.FromContext(ctx).WithTenant(identity.TenantIdentity{
-		TenantUUID: tenant.DefaultTenantUUID.String(),
-		TenantID:   tenant.DefaultTenantID,
-	}))
 
 	activeBreakfixes, err := queryActiveBreakfixes(ctx, pool)
 	if err != nil {
@@ -99,25 +95,7 @@ func SeedStubWorkflowsForActiveHistory(ctx context.Context, pool *pgxpool.Pool, 
 
 	startedWorkflowCount := 0
 	for _, breakfix := range activeBreakfixes {
-		searchAttributes := temporal.NewSearchAttributes(
-			temporal.NewSearchAttributeKeyKeyword(core.SearchAttributeHostname).ValueSet(breakfix.hostname),
-			temporal.NewSearchAttributeKeyKeyword(core.SearchAttributeClusterID).ValueSet(breakfix.clusterID),
-			temporal.NewSearchAttributeKeyKeyword(core.SearchAttributeScriptWorkflowName).ValueSet(SeedScriptWorkflowName),
-			temporal.NewSearchAttributeKeyKeyword(core.SearchAttributeCreatedBy).ValueSet(SeedCreatedBy),
-		)
-		workflowRun, err := tenantWorkflowExecutor.Execute(ctx, tc, workflowexec.TenantStartRequest{
-			ID: workflowexec.LogicalID(breakfix.workflowID),
-			Options: client.StartWorkflowOptions{
-				TaskQueue:                taskQueue,
-				TypedSearchAttributes:    searchAttributes,
-				WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
-				WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_TERMINATE_EXISTING,
-			},
-		}, StubBreakfixWorkflowName)
-		if err != nil {
-			return 0, fmt.Errorf("start stub workflow %q: %w", breakfix.workflowID, err)
-		}
-		if err := updateHistoryRunID(ctx, pool, breakfix, workflowRun.GetRunID()); err != nil {
+		if err := startStubWorkflow(ctx, pool, tc, taskQueue, tenantWorkflowExecutor, breakfix); err != nil {
 			return 0, err
 		}
 		startedWorkflowCount++
@@ -125,6 +103,47 @@ func SeedStubWorkflowsForActiveHistory(ctx context.Context, pool *pgxpool.Pool, 
 
 	slog.Default().Info("seeded stub breakfix workflows in Temporal", "count", startedWorkflowCount)
 	return startedWorkflowCount, nil
+}
+
+// RestartStubWorkflow starts a new stub run for the active seeded breakfix with
+// the given workflow ID, so a cancelled breakfix workflow is running again.
+func RestartStubWorkflow(ctx context.Context, pool *pgxpool.Pool, tc stubWorkflowClient, taskQueue string, tenantWorkflowExecutor *workflowexec.TenantExecutor, workflowID string) error {
+	activeBreakfixes, err := queryActiveBreakfixes(ctx, pool)
+	if err != nil {
+		return err
+	}
+	for _, breakfix := range activeBreakfixes {
+		if breakfix.workflowID == workflowID {
+			return startStubWorkflow(ctx, pool, tc, taskQueue, tenantWorkflowExecutor, breakfix)
+		}
+	}
+	return fmt.Errorf("no active seeded breakfix for workflow %q", workflowID)
+}
+
+func startStubWorkflow(ctx context.Context, pool *pgxpool.Pool, tc stubWorkflowClient, taskQueue string, tenantWorkflowExecutor *workflowexec.TenantExecutor, breakfix activeBreakfix) error {
+	ctx = identity.WithIdentity(ctx, identity.FromContext(ctx).WithTenant(identity.TenantIdentity{
+		TenantUUID: tenant.DefaultTenantUUID.String(),
+		TenantID:   tenant.DefaultTenantID,
+	}))
+	searchAttributes := temporal.NewSearchAttributes(
+		temporal.NewSearchAttributeKeyKeyword(core.SearchAttributeHostname).ValueSet(breakfix.hostname),
+		temporal.NewSearchAttributeKeyKeyword(core.SearchAttributeClusterID).ValueSet(breakfix.clusterID),
+		temporal.NewSearchAttributeKeyKeyword(core.SearchAttributeScriptWorkflowName).ValueSet(SeedScriptWorkflowName),
+		temporal.NewSearchAttributeKeyKeyword(core.SearchAttributeCreatedBy).ValueSet(SeedCreatedBy),
+	)
+	workflowRun, err := tenantWorkflowExecutor.Execute(ctx, tc, workflowexec.TenantStartRequest{
+		ID: workflowexec.LogicalID(breakfix.workflowID),
+		Options: client.StartWorkflowOptions{
+			TaskQueue:                taskQueue,
+			TypedSearchAttributes:    searchAttributes,
+			WorkflowIDReusePolicy:    enumspb.WORKFLOW_ID_REUSE_POLICY_ALLOW_DUPLICATE,
+			WorkflowIDConflictPolicy: enumspb.WORKFLOW_ID_CONFLICT_POLICY_TERMINATE_EXISTING,
+		},
+	}, StubBreakfixWorkflowName)
+	if err != nil {
+		return fmt.Errorf("start stub workflow %q: %w", breakfix.workflowID, err)
+	}
+	return updateHistoryRunID(ctx, pool, breakfix, workflowRun.GetRunID())
 }
 
 func queryActiveBreakfixes(ctx context.Context, pool *pgxpool.Pool) ([]activeBreakfix, error) {

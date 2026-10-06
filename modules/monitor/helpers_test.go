@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
 
 func TestFilterTableRows_NodeListSyntax(t *testing.T) {

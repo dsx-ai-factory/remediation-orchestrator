@@ -15,5 +15,5 @@ package(default_visibility = ["//visibility:public"])
 go_library(
     name = "chunkedfile",
     srcs = ["chunkedfile.go"],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/internal/chunkedfile",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/chunkedfile",
 )

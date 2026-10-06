@@ -20,7 +20,7 @@ go_binary(
 go_library(
     name = "validate_schema_lib",
     srcs = ["main.go"],
-    importpath = "github.com/NVIDIA/Maestro/validation/schemas/tools/validate_schema",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/tools/validate_schema",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_xeipuuv_gojsonschema//:gojsonschema",

@@ -27,7 +27,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
 
-	callhomev1 "github.com/NVIDIA/Maestro/internal/agentrelay/callhome/v1"
+	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
 )
 
 const (

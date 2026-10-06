@@ -19,9 +19,9 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	tenantconfig "github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantstore"
-	"github.com/NVIDIA/Maestro/modules"
+	tenantconfig "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
 
 type onboardingResumeModuleStatus struct {

@@ -13,7 +13,7 @@ package grafana
 import (
 	"fmt"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // matchesFilter checks if an alert matches the filter options from an entrypoint.

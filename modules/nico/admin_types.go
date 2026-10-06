@@ -15,7 +15,7 @@ package nico
 // exposed through the NICo REST API.
 
 import (
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 	nicopb "github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1"
 )

@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "loglevels",
     srcs = ["loglevels.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/loglevels",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/loglevels",
     visibility = ["//visibility:public"],
 )
 

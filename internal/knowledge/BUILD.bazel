@@ -19,7 +19,7 @@ go_library(
         "noop.go",
         "topology.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/knowledge",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/tenant",

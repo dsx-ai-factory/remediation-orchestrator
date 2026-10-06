@@ -147,7 +147,7 @@ var receiverRules = []receiverRule{
 	{pkgPath: "go.temporal.io/sdk/client", typeName: "Client", methods: temporalClientMethods, message: "must not use Temporal client in module constructor"},
 	{pkgPath: "go.temporal.io/sdk/internal", typeName: "ScheduleClient", methods: temporalScheduleClientMethods, message: "must not use Temporal schedule client in module constructor"},
 	{pkgPath: "go.temporal.io/sdk/internal", typeName: "ScheduleHandle", methods: temporalScheduleHandleMethods, message: "must not use Temporal schedule handle in module constructor"},
-	{pkgPath: "github.com/NVIDIA/Maestro/internal/router", typeName: "ServeMux", methods: methodSet("Handle", "HandleFunc"), message: "must not register HTTP routes in module constructor"},
+	{pkgPath: "github.com/dsx-ai-factory/remediation-orchestrator/internal/router", typeName: "ServeMux", methods: methodSet("Handle", "HandleFunc"), message: "must not register HTTP routes in module constructor"},
 	{pkgPath: "github.com/Azure/azure-sdk-for-go/sdk/azidentity", typeName: "ClientSecretCredential", methods: methodSet("GetToken"), message: "must not fetch Azure token in module constructor"},
 	{pkgPath: "github.com/ctreminiom/go-atlassian/v2/jira/internal", typeName: "ServerService", methods: methodSet("Info"), message: "must not call external Jira service in module constructor"},
 	{pkgPath: "net/http", typeName: "Client", methods: methodSet("Do"), message: "must not call external HTTP service in module constructor"},
@@ -163,7 +163,7 @@ var receiverRules = []receiverRule{
 }
 
 var concreteRules = []concreteRule{
-	{pkgPath: "github.com/NVIDIA/Maestro/internal/scriptrt", funcName: "RegisterFileSource", message: "must not call RegisterFileSource in module constructor"},
+	{pkgPath: "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt", funcName: "RegisterFileSource", message: "must not call RegisterFileSource in module constructor"},
 	{pkgPath: "context", funcName: "Background", message: "must not create background context in module constructor"},
 	{pkgPath: "crypto/tls", funcName: "LoadX509KeyPair", message: "must not load TLS certificate files in module constructor"},
 	{pkgPath: "database/sql", funcName: "Open", message: "must not initialize database connection in module constructor"},
@@ -195,10 +195,10 @@ var concreteRules = []concreteRule{
 	{pkgPath: "cloud.google.com/go/compute/apiv1", funcName: "NewReservationsRESTClient", message: "must not initialize GCP client in module constructor"},
 	{pkgPath: "cloud.google.com/go/compute/apiv1", funcName: "NewReservationBlocksRESTClient", message: "must not initialize GCP client in module constructor"},
 	{pkgPath: "cloud.google.com/go/compute/apiv1", funcName: "NewReservationSubBlocksRESTClient", message: "must not initialize GCP client in module constructor"},
-	{pkgPath: "github.com/NVIDIA/Maestro/modules/atlassian/jira", funcName: "GetAPIVersion", message: "must not detect Jira API version in module constructor"},
-	{pkgPath: "github.com/NVIDIA/Maestro/modules/atlassian/jira", funcName: "CreateClient", message: "must not initialize Jira client in module constructor"},
+	{pkgPath: "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira", funcName: "GetAPIVersion", message: "must not detect Jira API version in module constructor"},
+	{pkgPath: "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira", funcName: "CreateClient", message: "must not initialize Jira client in module constructor"},
 
-	{pkgPath: "github.com/NVIDIA/Maestro/modules/oci", funcName: "GetOCIConfig", message: "must not initialize OCI config in module constructor"},
+	{pkgPath: "github.com/dsx-ai-factory/remediation-orchestrator/modules/oci", funcName: "GetOCIConfig", message: "must not initialize OCI config in module constructor"},
 	{pkgPath: "github.com/oracle/oci-go-sdk/v65/core", funcName: "NewComputeClientWithConfigurationProvider", message: "must not initialize OCI client in module constructor"},
 	{pkgPath: "github.com/oracle/oci-go-sdk/v65/cims", funcName: "NewIncidentClientWithConfigurationProvider", message: "must not initialize OCI client in module constructor"},
 	{pkgPath: "github.com/oracle/oci-go-sdk/v65/objectstorage", funcName: "NewObjectStorageClientWithConfigurationProvider", message: "must not initialize OCI client in module constructor"},

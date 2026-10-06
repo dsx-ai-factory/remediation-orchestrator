@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/llmclient"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/llmclient"
 )
 
 // ModuleConfig holds everything needed to talk to a configured

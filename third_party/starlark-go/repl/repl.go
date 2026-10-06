@@ -20,7 +20,7 @@
 // expression. If the input still cannot be parsed as an expression,
 // the REPL parses and executes it as a file (a list of statements),
 // for side effects.
-package repl // import "github.com/NVIDIA/Maestro/third_party/starlark-go/repl"
+package repl // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/repl"
 
 import (
 	"context"
@@ -29,8 +29,8 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 	"github.com/chzyer/readline"
 )
 

@@ -22,7 +22,7 @@ go_library(
         "moduleloader_toml.go",
         "moduleloader_tomldynamic.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/moduleloader",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/moduleloader",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

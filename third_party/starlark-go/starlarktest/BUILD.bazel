@@ -16,7 +16,7 @@ go_library(
     name = "starlarktest",
     srcs = ["starlarktest.go"],
     embedsrcs = ["assert.star"],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/starlarktest",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarktest",
     deps = [
         "//third_party/starlark-go/starlark",
         "//third_party/starlark-go/starlarkstruct",

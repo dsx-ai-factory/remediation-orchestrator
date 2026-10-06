@@ -33,7 +33,7 @@
 //
 // Operands, logically uint32s, are encoded using little-endian 7-bit
 // varints, the top bit indicating that more bytes follow.
-package compile // import "github.com/NVIDIA/Maestro/third_party/starlark-go/internal/compile"
+package compile // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/compile"
 
 import (
 	"bytes"
@@ -45,8 +45,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/resolve"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // Disassemble causes the assembly code for each function

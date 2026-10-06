@@ -13,7 +13,7 @@ package messaging
 import (
 	"net/mail"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // Author is the value type for the comment-rev "author" header.

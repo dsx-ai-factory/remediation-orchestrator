@@ -51,7 +51,7 @@ go_library(
         "cleanup.sh",
         "upload_handoff.sh",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/enroot",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/enroot",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

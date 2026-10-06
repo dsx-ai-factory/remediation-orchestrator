@@ -19,7 +19,7 @@ go_library(
         "module.go",
         "types.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/kv",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/kv",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

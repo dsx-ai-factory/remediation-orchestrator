@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/modules/recidivism"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
 )
 
 // mockRecidivismBackend is a recidivismBackend for tests. Set CheckRecidivistSyncFunc to control behavior.

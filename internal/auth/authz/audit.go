@@ -17,8 +17,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/auth/token"
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 // auditRequest writes one structured line per scope-authorization decision so

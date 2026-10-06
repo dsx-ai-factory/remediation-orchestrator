@@ -15,7 +15,7 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-package main // import "github.com/NVIDIA/Maestro/third_party/starlark-go/cmd/starlark"
+package main // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/cmd/starlark"
 
 import (
 	"flag"
@@ -26,14 +26,14 @@ import (
 	"runtime/pprof"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/internal/compile"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/lib/math"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/lib/time"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/repl"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/resolve"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/compile"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/math"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/time"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/repl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 	"golang.org/x/term"
 )
 
@@ -137,7 +137,7 @@ func doMain() int {
 	case flag.NArg() == 0:
 		stdinIsTerminal := term.IsTerminal(int(os.Stdin.Fd()))
 		if stdinIsTerminal {
-			fmt.Println("Welcome to Starlark (github.com/NVIDIA/Maestro/third_party/starlark-go)")
+			fmt.Println("Welcome to Starlark (github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go)")
 		}
 		thread.Name = "REPL"
 		repl.REPL(thread, globals)

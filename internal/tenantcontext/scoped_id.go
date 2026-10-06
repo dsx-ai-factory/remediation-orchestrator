@@ -13,7 +13,7 @@ package tenantcontext
 import (
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 // ScopedWorkflowID returns a tenant-scoped workflow ID using tenant metadata

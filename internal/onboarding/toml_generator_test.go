@@ -18,10 +18,10 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/sebdah/goldie/v2"
 
-	"github.com/NVIDIA/Maestro/modules/command"
-	"github.com/NVIDIA/Maestro/modules/history"
-	"github.com/NVIDIA/Maestro/modules/kubernetes"
-	"github.com/NVIDIA/Maestro/modules/ssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 )
 
 func TestGenerateTenantConfig_NilRequest(t *testing.T) {

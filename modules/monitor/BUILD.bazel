@@ -28,7 +28,7 @@ go_library(
         "templates/node.html",
         "templates/overview.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/monitor",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

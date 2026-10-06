@@ -29,7 +29,7 @@ import (
 
 	_ "embed"
 
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 //go:embed templates/table.html

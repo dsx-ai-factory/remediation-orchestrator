@@ -55,7 +55,7 @@ go_library(
         "tray_types.go",
         "types.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/nico",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/agentrelay/callhome",

@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/modules/history"
-	"github.com/NVIDIA/Maestro/modules/recidivism"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
 )
 
 // mockHistoryQueryProvider implements historyQueryProvider for tests.

@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "wfutil",
     srcs = ["iter.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/wfutil",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil",
     visibility = ["//visibility:public"],
     deps = ["@io_temporal_go_sdk//workflow"],
 )

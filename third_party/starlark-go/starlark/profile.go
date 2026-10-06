@@ -81,7 +81,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // StartProfile enables time profiling of all Starlark threads,

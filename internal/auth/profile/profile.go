@@ -18,13 +18,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/auth/authz"
-	"github.com/NVIDIA/Maestro/internal/auth/provider"
-	"github.com/NVIDIA/Maestro/internal/auth/rbac"
-	authtemplates "github.com/NVIDIA/Maestro/internal/auth/templates"
-	"github.com/NVIDIA/Maestro/internal/auth/token"
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
-	"github.com/NVIDIA/Maestro/internal/jwtutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/provider"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
+	authtemplates "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/templates"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/jwtutil"
 )
 
 // Handler serves /auth/profile as the HTML page, or as profileJSON when the

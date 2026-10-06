@@ -13,8 +13,8 @@ package router
 import (
 	"net/http"
 
-	"github.com/NVIDIA/Maestro/internal/auth"
-	"github.com/NVIDIA/Maestro/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
 )
 
 // UserFromRequest extracts the user email from the request context.

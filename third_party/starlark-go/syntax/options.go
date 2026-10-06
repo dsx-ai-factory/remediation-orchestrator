@@ -19,7 +19,7 @@ import _ "unsafe" // for linkname
 // FileOptions specifies various per-file options that affect static
 // aspects of an individual file such as parsing, name resolution, and
 // code generation. (Options that affect global dynamics are typically
-// controlled through [github.com/NVIDIA/Maestro/third_party/starlark-go/starlark.Thread].)
+// controlled through [github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark.Thread].)
 //
 // The zero value of FileOptions is the default behavior.
 //
@@ -29,7 +29,7 @@ import _ "unsafe" // for linkname
 // provided options. The second form is preferred. In other packages,
 // the modern version is a standalone function with a leading
 // FileOptions parameter and the name suffix "Options", such as
-// [github.com/NVIDIA/Maestro/third_party/starlark-go/starlark.ExecFileOptions].
+// [github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark.ExecFileOptions].
 type FileOptions struct {
 	// resolver
 	Set               bool // allow references to the 'set' built-in function
@@ -66,14 +66,14 @@ func LegacyFileOptions() *FileOptions {
 
 // Access resolver (legacy) flags, if they are linked in; false otherwise.
 var (
-	//go:linkname resolverAllowSet github.com/NVIDIA/Maestro/third_party/starlark-go/resolve.AllowSet
+	//go:linkname resolverAllowSet github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve.AllowSet
 	resolverAllowSet bool
-	//go:linkname resolverAllowGlobalReassign github.com/NVIDIA/Maestro/third_party/starlark-go/resolve.AllowGlobalReassign
+	//go:linkname resolverAllowGlobalReassign github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve.AllowGlobalReassign
 	resolverAllowGlobalReassign bool
-	//go:linkname resolverAllowRecursion github.com/NVIDIA/Maestro/third_party/starlark-go/resolve.AllowRecursion
+	//go:linkname resolverAllowRecursion github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve.AllowRecursion
 	resolverAllowRecursion bool
-	//go:linkname resolverAllowFString github.com/NVIDIA/Maestro/third_party/starlark-go/resolve.AllowFString
+	//go:linkname resolverAllowFString github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve.AllowFString
 	resolverAllowFString bool
-	//go:linkname resolverLoadBindsGlobally github.com/NVIDIA/Maestro/third_party/starlark-go/resolve.LoadBindsGlobally
+	//go:linkname resolverLoadBindsGlobally github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve.LoadBindsGlobally
 	resolverLoadBindsGlobally bool
 )

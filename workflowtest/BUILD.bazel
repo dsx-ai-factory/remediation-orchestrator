@@ -25,7 +25,7 @@ go_library(
         "environment.go",
         "recorder.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/workflowtest",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/workflowtest",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/dbtest",

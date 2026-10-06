@@ -11,7 +11,7 @@
 package scripttest
 
 import (
-	"github.com/NVIDIA/Maestro/moduleloader"
+	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 )
 
 func nebiusLoadOptions(address string) []moduleloader.ModuleLoadOption {

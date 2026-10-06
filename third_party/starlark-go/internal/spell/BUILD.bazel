@@ -15,5 +15,5 @@ package(default_visibility = ["//visibility:public"])
 go_library(
     name = "spell",
     srcs = ["spell.go"],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/internal/spell",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/spell",
 )

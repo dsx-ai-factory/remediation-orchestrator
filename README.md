@@ -58,14 +58,17 @@ assistance with this evaluation snapshot.
 Clone the repository and start PostgreSQL, Temporal, Grafana, and RustFS:
 
 ```sh
-git clone https://github.com/NVIDIA/Maestro.git
-cd Maestro
+git clone https://github.com/dsx-ai-factory/remediation-orchestrator.git
+cd remediation-orchestrator
 docker compose up -d
 ```
 
-Then start Maestro with the credential-free local example:
+Build the production frontend, then start Maestro with the credential-free local example:
 
 ```sh
+bazelisk build //internal/staticfiles:frontend
+
+MAESTRO_STATIC_DIR="$(bazelisk info bazel-bin)/internal/staticfiles" \
 MAESTRO_CONFIG_FILE=config_files/examples/local_demo.toml \
 MAESTRO_FRONTEND_DEV_SERVER_PORT=0 \
 bazelisk run //cmd/maestro -- \
@@ -329,5 +332,5 @@ manifests are outside this bundled-source inventory.
 ## Reporting issues
 
 Report non-security defects and suggestions through
-[GitHub issues](https://github.com/NVIDIA/Maestro/issues). Include reproduction
+[GitHub issues](https://github.com/dsx-ai-factory/remediation-orchestrator/issues). Include reproduction
 steps, expected and actual behavior, and the output of `./print_env.sh`.

@@ -27,7 +27,7 @@ proto_library(
 go_proto_library(
     name = "callhomev1_go_proto",
     compilers = ["@rules_go//proto:go_grpc"],
-    importpath = "github.com/NVIDIA/Maestro/internal/agentrelay/callhome/v1",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1",
     proto = ":callhomev1_proto",
     visibility = ["//visibility:public"],
 )
@@ -35,7 +35,7 @@ go_proto_library(
 go_library(
     name = "callhome",
     embed = [":callhomev1_go_proto"],
-    importpath = "github.com/NVIDIA/Maestro/internal/agentrelay/callhome/v1",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1",
     tags = ["no-nogo"],
     visibility = ["//visibility:public"],
 )

@@ -19,7 +19,7 @@ go_library(
         "reference.go",
         "spec.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/docs/internal/starlarkreference",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/starlarkreference",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",
@@ -38,7 +38,7 @@ go_test(
     data = ["//third_party/starlark-go/doc:spec.md"],
     embed = [":starlarkreference"],
     x_defs = {
-        "github.com/NVIDIA/Maestro/docs/internal/starlarkreference.specRunfilePath": "$(rlocationpath //third_party/starlark-go/doc:spec.md)",
+        "github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/starlarkreference.specRunfilePath": "$(rlocationpath //third_party/starlark-go/doc:spec.md)",
     },
     deps = [
         "//internal/scriptrt",

@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/modules/causalgraph"
-	"github.com/NVIDIA/Maestro/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
 
 func TestQueryWorkflowCausalGraphOutputUsesGraphStructure(t *testing.T) {

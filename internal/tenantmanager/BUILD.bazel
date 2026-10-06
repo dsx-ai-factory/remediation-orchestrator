@@ -17,7 +17,7 @@ go_library(
         "lifecycle_server.go",
         "manager.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/tenantmanager",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantmanager",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

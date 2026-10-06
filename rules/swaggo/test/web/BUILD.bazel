@@ -13,6 +13,6 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "web",
     srcs = ["handler.go"],
-    importpath = "github.com/NVIDIA/Maestro/rules/swaggo/test/web",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/rules/swaggo/test/web",
     visibility = ["//visibility:public"],
 )

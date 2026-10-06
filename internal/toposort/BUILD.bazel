@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "toposort",
     srcs = ["toposort.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/toposort",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/toposort",
     visibility = ["//visibility:public"],
 )
 

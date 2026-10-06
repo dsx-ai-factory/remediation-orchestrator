@@ -20,7 +20,7 @@ go_binary(
 go_library(
     name = "minify_lib",
     srcs = ["main.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/staticfiles/minify",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/staticfiles/minify",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_tdewolff_minify_v2//:minify",

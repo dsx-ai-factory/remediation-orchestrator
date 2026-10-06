@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "profile",
     srcs = ["profile.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/profile",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/profile",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

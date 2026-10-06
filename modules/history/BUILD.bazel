@@ -34,7 +34,7 @@ go_library(
         "templates/node_history_list.html",
         "templates/node_history_analytics.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/history",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/history",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

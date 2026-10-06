@@ -25,9 +25,9 @@ import (
 	"sync"
 	"time"
 
-	starlarkjson "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/json"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
+	starlarkjson "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/json"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 )
 
 // httpFake serves a test's route table to the real modules that call an

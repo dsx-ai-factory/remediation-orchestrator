@@ -23,7 +23,7 @@ go_library(
         "s3_provider.go",
         "tenant_scoped_provider.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/objectstore",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

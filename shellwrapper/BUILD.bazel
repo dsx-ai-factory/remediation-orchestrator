@@ -17,7 +17,7 @@ go_library(
         "errorwithexitcode.go",
         "shell_wrapper.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/shellwrapper",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/shellwrapper",
     visibility = ["//visibility:public"],
 )
 

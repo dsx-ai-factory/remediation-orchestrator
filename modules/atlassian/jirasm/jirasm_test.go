@@ -14,7 +14,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
 )
 
 func TestModuleFileSourceSpecs(t *testing.T) {

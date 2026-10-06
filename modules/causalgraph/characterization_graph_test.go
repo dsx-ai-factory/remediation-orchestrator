@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 func characterizationEvent(seq int, eventType, fn string, parent *int, data string) WorkflowEvent {

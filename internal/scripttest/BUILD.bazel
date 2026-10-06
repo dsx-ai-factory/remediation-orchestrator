@@ -22,7 +22,6 @@ go_test(
         "grpcfake_test.go",
         "httpfake_test.go",
         "mcs_test.go",
-        "nebius_test.go",
         "rsakey_test.go",
         "s3_test.go",
         "sql_test.go",
@@ -69,7 +68,7 @@ go_library(
         "teleportfake.go",
         "template.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/scripttest",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scripttest",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

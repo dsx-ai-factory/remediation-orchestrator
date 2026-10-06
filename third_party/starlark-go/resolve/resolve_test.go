@@ -18,10 +18,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/internal/chunkedfile"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/resolve"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarktest"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/chunkedfile"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/resolve"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarktest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // A test may enable non-standard options by containing (e.g.) "option:recursion".

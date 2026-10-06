@@ -26,7 +26,7 @@ go_library(
         "callhome.go",
         "main.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/cmd/maestro",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/cmd/maestro",
     visibility = ["//visibility:public"],
     deps = [
         "//config",

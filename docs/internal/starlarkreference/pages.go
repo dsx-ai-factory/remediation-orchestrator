@@ -16,11 +16,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 const (
-	gitlabEditBaseURL            = "https://github.com/NVIDIA/Maestro/edit/main/"
+	gitlabEditBaseURL            = "https://github.com/dsx-ai-factory/remediation-orchestrator/edit/main/"
 	pageGeneratorSourcePath      = "docs/internal/starlarkreference/pages.go"
 	referenceGeneratorSourcePath = "docs/internal/starlarkreference/reference.go"
 	coreBuiltinDocsSourcePath    = "internal/scriptrt/core_builtin_docs.go"

@@ -13,7 +13,7 @@ package metrics
 import (
 	"encoding/json"
 
-	"github.com/NVIDIA/Maestro/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
 
 func init() {

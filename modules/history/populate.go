@@ -25,7 +25,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 )
 
 const hostsPerNVLRack = 18 // Must match Slurm NVL72 topology (see slurm/slurm_seed.go hostsPerNVLRack) for rack-groupable hostnames

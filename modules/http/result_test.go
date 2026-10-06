@@ -25,8 +25,8 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	startime "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/time"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	startime "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/time"
 )
 
 func TestResponseRetryAfter(t *testing.T) {

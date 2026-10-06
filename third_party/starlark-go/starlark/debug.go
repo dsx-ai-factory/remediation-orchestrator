@@ -11,7 +11,7 @@
 package starlark
 
 import (
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // This file defines an experimental API for the debugging tools.

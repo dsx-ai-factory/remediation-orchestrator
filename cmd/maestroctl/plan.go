@@ -30,10 +30,10 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 
-	"github.com/NVIDIA/Maestro/internal/version"
-	"github.com/NVIDIA/Maestro/internal/scriptbundle"
-	"github.com/NVIDIA/Maestro/internal/scriptbundleapi"
-	"github.com/NVIDIA/Maestro/internal/scriptbundleplan"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/version"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundle"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleplan"
 )
 
 const (

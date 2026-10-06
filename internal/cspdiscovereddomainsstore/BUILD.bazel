@@ -18,7 +18,7 @@ go_library(
         "mock_csp_discovered_domain_store.go",
         "pgx_csp_discovered_domain_store.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/cspdiscovereddomainsstore",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/cspdiscovereddomainsstore",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/tenant",

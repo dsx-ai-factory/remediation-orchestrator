@@ -16,7 +16,7 @@ import (
 	"html/template"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/md"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/md"
 )
 
 // REPLTemplateHelpers returns template helper functions for REPL templates

@@ -13,7 +13,7 @@ package starlarkstruct
 import (
 	"fmt"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 // A Module is a named collection of values,

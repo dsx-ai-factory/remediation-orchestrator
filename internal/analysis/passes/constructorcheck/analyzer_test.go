@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/analysis/passes/constructorcheck"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/analysis/passes/constructorcheck"
 	"golang.org/x/tools/go/analysis"
 )
 
@@ -275,10 +275,10 @@ func fakeTemporalInternalPkg() *types.Package {
 	return pkg
 }
 
-// fakeRouterPkg builds a fake "github.com/NVIDIA/Maestro/internal/router" package
+// fakeRouterPkg builds a fake "github.com/dsx-ai-factory/remediation-orchestrator/internal/router" package
 // with a ServeMux interface that has route registration methods.
 func fakeRouterPkg() *types.Package {
-	pkg := types.NewPackage("github.com/NVIDIA/Maestro/internal/router", "router")
+	pkg := types.NewPackage("github.com/dsx-ai-factory/remediation-orchestrator/internal/router", "router")
 	anyType := types.NewInterfaceType(nil, nil)
 	anyType.Complete()
 
@@ -309,10 +309,10 @@ func fakeRouterPkg() *types.Package {
 	return pkg
 }
 
-// fakeScriptrtPkg builds a fake "github.com/NVIDIA/Maestro/internal/scriptrt" package
+// fakeScriptrtPkg builds a fake "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt" package
 // with a RegisterFileSource function.
 func fakeScriptrtPkg() *types.Package {
-	pkg := types.NewPackage("github.com/NVIDIA/Maestro/internal/scriptrt", "scriptrt")
+	pkg := types.NewPackage("github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt", "scriptrt")
 
 	fn := types.NewFunc(token.NoPos, pkg, "RegisterFileSource", types.NewSignatureType(
 		nil, nil, nil,
@@ -488,7 +488,7 @@ func TestHandleFunc(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package routereg
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -498,7 +498,7 @@ func NewModule(mux router.ServeMux) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	})
 	if len(diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d: %v", len(diags), diags)
@@ -512,7 +512,7 @@ func TestHandle(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package routereg
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -522,7 +522,7 @@ func NewModule(mux router.ServeMux) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	})
 	if len(diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d: %v", len(diags), diags)
@@ -647,7 +647,7 @@ func TestRegisterFileSource(t *testing.T) {
 	scriptrtPkg := fakeScriptrtPkg()
 	src := `package filesource
 
-import "github.com/NVIDIA/Maestro/internal/scriptrt"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 type Module struct{}
 
@@ -657,7 +657,7 @@ func NewModule() *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/scriptrt": scriptrtPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt": scriptrtPkg,
 	})
 	if len(diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d: %v", len(diags), diags)
@@ -1453,7 +1453,7 @@ func NewModule() *Module {
 func TestOCIGetConfig(t *testing.T) {
 	src := `package ociconfig
 
-import "github.com/NVIDIA/Maestro/modules/oci"
+import "github.com/dsx-ai-factory/remediation-orchestrator/modules/oci"
 
 type Module struct{}
 type ModuleConfig struct{ oci.BaseModuleConfig }
@@ -1464,7 +1464,7 @@ func NewModule(mc *ModuleConfig) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/modules/oci": fakeStructMethodPkg("github.com/NVIDIA/Maestro/modules/oci", "oci", map[string][]string{
+		"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci": fakeStructMethodPkg("github.com/dsx-ai-factory/remediation-orchestrator/modules/oci", "oci", map[string][]string{
 			"BaseModuleConfig": {"GetOCIConfig"},
 		}),
 	})
@@ -1557,7 +1557,7 @@ func NewModule(cfg *ConnectionConfig) *Module {
 	return &Module{}
 }
 `
-	diags := runAnalyzerWithPackage(t, "github.com/NVIDIA/Maestro/modules/atlassian/jira", src)
+	diags := runAnalyzerWithPackage(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira", src)
 	if len(diags) != 2 {
 		t.Fatalf("expected 2 diagnostics, got %d: %v", len(diags), diags)
 	}
@@ -1600,7 +1600,7 @@ func TestUnlistedOCIShapedImportsNotFlagged(t *testing.T) {
 	src := `package unrelatedoci
 
 import (
-	"github.com/NVIDIA/Maestro/internal/entrypointpoller"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/entrypointpoller"
 	core "example.com/oracle/core"
 )
 
@@ -1613,7 +1613,7 @@ func NewModule() *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/entrypointpoller": fakeFunctionPkg("github.com/NVIDIA/Maestro/internal/entrypointpoller", "entrypointpoller", "New"),
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/entrypointpoller": fakeFunctionPkg("github.com/dsx-ai-factory/remediation-orchestrator/internal/entrypointpoller", "entrypointpoller", "New"),
 		"example.com/oracle/core":                              fakeFunctionPkg("example.com/oracle/core", "core", "NewComputeClientWithConfigurationProvider"),
 	})
 	if len(diags) != 0 {
@@ -1625,7 +1625,7 @@ func TestMultipleSideEffects(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package multi
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -1636,7 +1636,7 @@ func NewModule(mux router.ServeMux) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	})
 	if len(diags) != 2 {
 		t.Errorf("expected 2 diagnostics, got %d: %v", len(diags), diags)
@@ -1660,7 +1660,7 @@ func TestNewWithSideEffects(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package newsideeffect
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -1670,7 +1670,7 @@ func New(mux router.ServeMux) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	})
 	if len(diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d: %v", len(diags), diags)
@@ -1922,7 +1922,7 @@ func TestTransitiveHandleFunc(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package transitive
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -1937,7 +1937,7 @@ func NewModule(mux router.ServeMux) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	})
 	if len(diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d: %v", len(diags), diags)
@@ -1954,7 +1954,7 @@ func TestTwoLevelTransitive(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package twolevel
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -1973,7 +1973,7 @@ func NewModule(mux router.ServeMux) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	})
 	if len(diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d: %v", len(diags), diags)
@@ -2017,7 +2017,7 @@ func TestGoroutineWithNamedCall(t *testing.T) {
 	scriptrtPkg := fakeScriptrtPkg()
 	src := `package gonamed
 
-import "github.com/NVIDIA/Maestro/internal/scriptrt"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 type Module struct{}
 
@@ -2031,7 +2031,7 @@ func NewModule() *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/scriptrt": scriptrtPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt": scriptrtPkg,
 	})
 	if len(diags) != 2 {
 		t.Fatalf("expected 2 diagnostics (goroutine + transitive RegisterFileSource), got %d: %v", len(diags), diags)
@@ -2057,14 +2057,14 @@ func TestInitFunction(t *testing.T) {
 	scriptrtPkg := fakeScriptrtPkg()
 	src := `package initfn
 
-import "github.com/NVIDIA/Maestro/internal/scriptrt"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 func init() {
 	scriptrt.RegisterFileSource("x")
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/scriptrt": scriptrtPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt": scriptrtPkg,
 	})
 	if len(diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d: %v", len(diags), diags)
@@ -2079,12 +2079,12 @@ func TestPackageLevelVarInitializer(t *testing.T) {
 	// Use a func literal wrapper since RegisterFileSource has no return value.
 	src := `package varinit
 
-import "github.com/NVIDIA/Maestro/internal/scriptrt"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 var _ = func() int { scriptrt.RegisterFileSource("x"); return 0 }()
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/scriptrt": scriptrtPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt": scriptrtPkg,
 	})
 	if len(diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d: %v", len(diags), diags)
@@ -2175,7 +2175,7 @@ func TestMixedDirectAndTransitive(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package mixed
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -2191,7 +2191,7 @@ func NewModule(mux router.ServeMux) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	})
 	if len(diags) != 2 {
 		t.Fatalf("expected 2 diagnostics, got %d: %v", len(diags), diags)
@@ -2243,7 +2243,7 @@ func TestRecursiveCyclePropagatesViolation(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package recursiveviolation
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -2260,7 +2260,7 @@ func NewModule(mux router.ServeMux) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	})
 	if len(diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d: %v", len(diags), diags)
@@ -2374,7 +2374,7 @@ func TestFactExport(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package factexport
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -2383,7 +2383,7 @@ func (m *Module) registerRoutes(mux router.ServeMux) {
 }
 `
 	_, exported := runAnalyzerWithFacts(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	}, nil)
 	if len(exported) != 1 {
 		t.Fatalf("expected 1 exported fact, got %d", len(exported))
@@ -2446,7 +2446,7 @@ func TestIgnoreDirectiveDoesNotExportFacts(t *testing.T) {
 	routerPkg := fakeRouterPkg()
 	src := `package ignorefact
 
-import "github.com/NVIDIA/Maestro/internal/router"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 
 type Module struct{}
 
@@ -2457,7 +2457,7 @@ func NewModule(mux router.ServeMux) *Module {
 }
 `
 	diags, exported := runAnalyzerWithFacts(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/router": routerPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/router": routerPkg,
 	}, nil)
 	if len(diags) != 0 {
 		t.Errorf("expected no diagnostics with ignore directive, got %d: %v", len(diags), diags)
@@ -2492,13 +2492,13 @@ func TestIgnoreVarInitializer(t *testing.T) {
 	scriptrtPkg := fakeScriptrtPkg()
 	src := `package ignorevar
 
-import "github.com/NVIDIA/Maestro/internal/scriptrt"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 //constructorcheck:ignore
 var _ = func() int { scriptrt.RegisterFileSource("x"); return 0 }()
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/scriptrt": scriptrtPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt": scriptrtPkg,
 	})
 	if len(diags) != 0 {
 		t.Errorf("expected no diagnostics with ignore directive on var, got %d: %v", len(diags), diags)
@@ -2509,7 +2509,7 @@ func TestIgnoreDirectiveInsideVarInitializer(t *testing.T) {
 	scriptrtPkg := fakeScriptrtPkg()
 	src := `package ignorevarstmt
 
-import "github.com/NVIDIA/Maestro/internal/scriptrt"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 var _ = func() int {
 	//constructorcheck:ignore
@@ -2518,7 +2518,7 @@ var _ = func() int {
 }()
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/scriptrt": scriptrtPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt": scriptrtPkg,
 	})
 	if len(diags) != 0 {
 		t.Errorf("expected no diagnostics with ignore directive inside var initializer, got %d: %v", len(diags), diags)
@@ -2529,7 +2529,7 @@ func TestClosureArgumentNotFlagged(t *testing.T) {
 	scriptrtPkg := fakeScriptrtPkg()
 	src := `package closurearg
 
-import "github.com/NVIDIA/Maestro/internal/scriptrt"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 
 type Module struct{}
 type Registry interface{ Register(string, interface{}) }
@@ -2542,7 +2542,7 @@ func NewModule(r Registry) *Module {
 }
 `
 	diags := runAnalyzerWithImports(t, src, map[string]*types.Package{
-		"github.com/NVIDIA/Maestro/internal/scriptrt": scriptrtPkg,
+		"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt": scriptrtPkg,
 	})
 	if len(diags) != 0 {
 		t.Errorf("expected no diagnostics for closure argument (runs later, not at construction), got %d: %v", len(diags), diags)

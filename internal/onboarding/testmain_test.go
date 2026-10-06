@@ -15,16 +15,16 @@ import (
 	"os"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 
-	_ "github.com/NVIDIA/Maestro/modules/command"
-	_ "github.com/NVIDIA/Maestro/modules/featureflags"
-	_ "github.com/NVIDIA/Maestro/modules/metrics"
-	_ "github.com/NVIDIA/Maestro/modules/noderegistry"
-	_ "github.com/NVIDIA/Maestro/modules/noderegistry/scriptnoderegistrypopulator"
-	_ "github.com/NVIDIA/Maestro/modules/noderegistry/syncnoderegistry"
-	_ "github.com/NVIDIA/Maestro/modules/slurm"
-	_ "github.com/NVIDIA/Maestro/modules/teleport"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/syncnoderegistry"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport"
 )
 
 func TestMain(m *testing.M) {

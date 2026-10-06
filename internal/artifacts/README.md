@@ -13,7 +13,7 @@ Write a Go package implementing `BinaryRunner`:
 ```go
 package gpu_diagnostic
 
-import "github.com/NVIDIA/Maestro/internal/artifacts/runner"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/runner"
 
 type diagnostic struct{}
 

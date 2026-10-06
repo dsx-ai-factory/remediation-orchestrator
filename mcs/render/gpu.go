@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/mcs"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 )
 
 func nvidiaSMI(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {

@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/NVIDIA/Maestro/modules/causalgraph"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
 )
 
 func projectSymptomClusters(records []workflowCausalGraphQueryRecord) map[string]any {

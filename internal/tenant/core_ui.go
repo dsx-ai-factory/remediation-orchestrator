@@ -15,7 +15,7 @@ import (
 	"html/template"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/version"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/version"
 )
 
 const coreModuleName = "__core__"

@@ -20,7 +20,7 @@ go_library(
         "script_parser.go",
         "validate.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/starlarkutil",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/starlarkutil",
     visibility = ["//visibility:public"],
     deps = [
         "//third_party/starlark-go/syntax",

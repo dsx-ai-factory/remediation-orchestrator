@@ -28,7 +28,7 @@ import (
 
 	"github.com/klauspost/compress/gzhttp"
 
-	"github.com/NVIDIA/Maestro/internal/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
 )
 
 // StaticDir is the filesystem path where frontend production assets are stored

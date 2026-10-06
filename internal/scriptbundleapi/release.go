@@ -13,10 +13,10 @@ package scriptbundleapi
 import (
 	"net/http"
 
-	"github.com/NVIDIA/Maestro/internal/router"
-	"github.com/NVIDIA/Maestro/internal/scriptbundle"
-	"github.com/NVIDIA/Maestro/internal/scriptbundlerelease"
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundle"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundlerelease"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 const previewActorIssuer = "maestro-preview"

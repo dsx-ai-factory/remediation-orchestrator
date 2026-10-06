@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 type ObjectStore interface {

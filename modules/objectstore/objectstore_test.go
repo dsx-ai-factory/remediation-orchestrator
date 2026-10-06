@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 )
 
 func TestModuleFileSourceSpecs(t *testing.T) {

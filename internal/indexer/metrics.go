@@ -18,7 +18,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/NVIDIA/Maestro/internal/telemetry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/telemetry"
 )
 
 const (

@@ -20,7 +20,7 @@
 //
 // The assert.error function, which reports errors to the current Go
 // testing.T, requires that clients call SetReporter(thread, t) before use.
-package starlarktest // import "github.com/NVIDIA/Maestro/third_party/starlark-go/starlarktest"
+package starlarktest // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarktest"
 
 import (
 	_ "embed"
@@ -32,8 +32,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 )
 
 const localKey = "Reporter"

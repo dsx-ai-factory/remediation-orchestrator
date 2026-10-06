@@ -15,7 +15,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 const (

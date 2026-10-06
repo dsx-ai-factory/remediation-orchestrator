@@ -17,7 +17,7 @@ go_library(
         "dex_proxy.go",
         "handler.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/oidclogin",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/oidclogin",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/dex",

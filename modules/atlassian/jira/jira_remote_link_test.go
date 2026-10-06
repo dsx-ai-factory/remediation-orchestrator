@@ -15,8 +15,8 @@ import (
 
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 
-	"github.com/NVIDIA/Maestro/modules/atlassian"
-	"github.com/NVIDIA/Maestro/modules/messaging"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 )
 
 func TestLinkRevisionFieldID(t *testing.T) {

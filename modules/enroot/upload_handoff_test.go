@@ -18,8 +18,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/modules/command"
-	"github.com/NVIDIA/Maestro/modules/filetransfer"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer"
 )
 
 func TestRunAppliesUploadCleanupPolicy(t *testing.T) {

@@ -26,7 +26,7 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // multipartPart is one form-data part. File is opened inside the activity via its

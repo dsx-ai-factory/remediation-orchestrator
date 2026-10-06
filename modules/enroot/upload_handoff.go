@@ -16,7 +16,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 )
 
 // The container has stopped before this program runs, so it can validate the

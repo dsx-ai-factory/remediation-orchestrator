@@ -23,7 +23,7 @@ go_library(
         "registry.go",
         "request.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/atlassian/jirasm",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

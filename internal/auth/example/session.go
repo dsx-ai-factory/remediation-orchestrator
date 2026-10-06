@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/auth/session"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/session"
 )
 
 // memStore is an in-memory session.Store for auth/example

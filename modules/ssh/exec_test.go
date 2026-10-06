@@ -25,7 +25,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/NVIDIA/Maestro/integration/sim/sshdockersim"
+	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/sshdockersim"
 
 	"github.com/neilotoole/slogt"
 )

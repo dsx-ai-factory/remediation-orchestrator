@@ -17,7 +17,7 @@ go_library(
         "pgstore.go",
         "store.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/session",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/session",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_jackc_pgx_v5//:pgx",

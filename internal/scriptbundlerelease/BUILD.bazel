@@ -17,7 +17,7 @@ go_library(
         "engine.go",
         "types.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptbundlerelease",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundlerelease",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptbundle",

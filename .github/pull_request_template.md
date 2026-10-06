@@ -4,7 +4,7 @@ Maestro is currently not accepting contributions. This pull request is a
 suggestion and review aid, not a contribution that can be merged into this
 generated repository. If NVIDIA adopts the proposal, a maintainer independently
 implements the change in the primary source repository and it may appear in a
-later projection. See the [proposal policy](https://github.com/NVIDIA/Maestro/blob/main/CONTRIBUTING.md).
+later projection. See the [proposal policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
 
 ## Related issue
 
@@ -24,4 +24,4 @@ later projection. See the [proposal policy](https://github.com/NVIDIA/Maestro/bl
 - [ ] I have linked the relevant issue and explained the problem and proposed solution.
 - [ ] I have described the checks performed and their results.
 - [ ] I have not included credentials, confidential information, personal data, or production data.
-- [ ] This is not a security vulnerability report; those follow [SECURITY.md](https://github.com/NVIDIA/Maestro/blob/main/SECURITY.md).
+- [ ] This is not a security vulnerability report; those follow [SECURITY.md](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/SECURITY.md).

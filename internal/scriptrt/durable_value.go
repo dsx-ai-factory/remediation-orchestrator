@@ -197,7 +197,7 @@ func typeToString(typ reflect.Type) string {
 		}
 		// strip local repository prefix
 
-		pkgPath = strings.TrimPrefix(pkgPath, "github.com/NVIDIA/Maestro/")
+		pkgPath = strings.TrimPrefix(pkgPath, "github.com/dsx-ai-factory/remediation-orchestrator/")
 		return fmt.Sprintf("%s.%s", pkgPath, typ.Name())
 	}
 }

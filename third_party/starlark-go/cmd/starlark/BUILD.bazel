@@ -16,7 +16,7 @@ package(default_visibility = ["//visibility:public"])
 go_library(
     name = "starlark_lib",
     srcs = ["starlark.go"],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/cmd/starlark",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/cmd/starlark",
     deps = [
         "//third_party/starlark-go/internal/compile",
         "//third_party/starlark-go/lib/json",

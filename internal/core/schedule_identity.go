@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 // TenantScopedScheduleID returns the ID format used for tenant-owned scheduled Temporal work.

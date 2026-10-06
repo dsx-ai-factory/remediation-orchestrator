@@ -14,7 +14,7 @@ load("//internal/artifacts:defs.bzl", "BINARY_SUFFIX")
 go_library(
     name = "gazelle_plugin",
     srcs = ["binary_runner.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/artifacts/gazelle_plugin",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/gazelle_plugin",
     visibility = ["//visibility:public"],
     x_defs = {
         "binarySuffix": BINARY_SUFFIX,

@@ -20,8 +20,8 @@ import (
 	"github.com/gravitational/teleport/api/types"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/NVIDIA/Maestro/integration/sim/sshdockersim"
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/sshdockersim"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 )
 
 func TestPrioritizeHostAddresses(t *testing.T) {

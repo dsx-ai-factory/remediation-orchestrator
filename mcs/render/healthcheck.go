@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/NVIDIA/Maestro/mcs"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 )
 
 func healthcheckJSON(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {

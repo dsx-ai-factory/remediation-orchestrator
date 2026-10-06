@@ -15,7 +15,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 )
 
 func TestMain(m *testing.M) {

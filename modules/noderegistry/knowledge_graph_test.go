@@ -13,8 +13,8 @@ package noderegistry
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
 )
 
 func TestNodesToFacts_BasicProperties(t *testing.T) {

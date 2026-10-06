@@ -20,7 +20,7 @@ go_binary(
 go_library(
     name = "concat_lib",
     srcs = ["main.go"],
-    importpath = "github.com/NVIDIA/Maestro/rules/go/private/openapi_generator/cmd/concat",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/rules/go/private/openapi_generator/cmd/concat",
     visibility = ["//visibility:public"],
     deps = ["//rules/go/private/openapi_generator/internal"],
 )

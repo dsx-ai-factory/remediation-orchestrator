@@ -16,7 +16,7 @@ go_library(
         "mcs.go",
         "slurm.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/testenv/mcsadapter",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/testenv/mcsadapter",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

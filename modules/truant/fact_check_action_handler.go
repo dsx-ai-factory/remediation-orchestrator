@@ -18,10 +18,10 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/sliceutil"
-	"github.com/NVIDIA/Maestro/internal/topology"
-	"github.com/NVIDIA/Maestro/modules/noderegistry"
-	"github.com/NVIDIA/Maestro/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/sliceutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/topology"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 )
 
 type FactCheckActionHandler struct {

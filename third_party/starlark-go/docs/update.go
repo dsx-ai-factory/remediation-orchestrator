@@ -17,7 +17,7 @@
 //
 // Usage:
 //
-//	$ cd $GOPATH/src/github.com/NVIDIA/Maestro/third_party/starlark-go
+//	$ cd $GOPATH/src/github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go
 //	$ go run docs/update.go
 package main
 
@@ -39,8 +39,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if filepath.Base(cwd) != "github.com/NVIDIA/Maestro/third_party/starlark-go" {
-		log.Fatalf("must run from the github.com/NVIDIA/Maestro/third_party/starlark-go directory")
+	if filepath.Base(cwd) != "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go" {
+		log.Fatalf("must run from the github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go directory")
 	}
 
 	cmd := exec.Command("go", "list", "./...")
@@ -50,7 +50,7 @@ func main() {
 		log.Fatal(err)
 	}
 	for _, pkg := range strings.Split(strings.TrimSpace(fmt.Sprint(cmd.Stdout)), "\n") {
-		rel := strings.TrimPrefix(pkg, "github.com/NVIDIA/Maestro/third_party/starlark-go/") // e.g. "cmd/starlark"
+		rel := strings.TrimPrefix(pkg, "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/") // e.g. "cmd/starlark"
 		subdir := filepath.Join("docs", rel)
 		if err := os.MkdirAll(subdir, 0o777); err != nil {
 			log.Fatal(err)
@@ -70,7 +70,7 @@ func main() {
 
 const defaultHTML = `<html>
 <head>
-  <meta name="go-import" content="github.com/NVIDIA/Maestro/third_party/starlark-go git https://github.com/google/starlark-go"></meta>
+  <meta name="go-import" content="github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go git https://github.com/google/starlark-go"></meta>
   <meta http-equiv="refresh" content="0;URL='http://godoc.org/$PKG'" /></meta>
 </head>
 <body>

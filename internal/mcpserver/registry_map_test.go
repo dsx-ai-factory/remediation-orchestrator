@@ -13,8 +13,8 @@ package mcpserver
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
 
 func TestModuleRegistryFromMap(t *testing.T) {

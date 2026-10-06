@@ -17,7 +17,7 @@ go_library(
         "get_options.go",
         "signalstore.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/signalstore",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/pgxutil",

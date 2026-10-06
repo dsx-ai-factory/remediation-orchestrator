@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "docstring",
     srcs = ["docstring.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/scriptrt/docstring",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt/docstring",
     visibility = ["//visibility:public"],
 )
 

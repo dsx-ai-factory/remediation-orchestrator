@@ -13,15 +13,15 @@
 // its affiliates is strictly prohibited.
 
 // Package math provides basic constants and mathematical functions.
-package math // import "github.com/NVIDIA/Maestro/third_party/starlark-go/lib/math"
+package math // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/math"
 
 import (
 	"errors"
 	"fmt"
 	"math"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlarkstruct"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 )
 
 // Module math is a Starlark module of math-related functions and constants.

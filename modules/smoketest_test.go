@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
 )
 
 type fakeSmokeTest struct {

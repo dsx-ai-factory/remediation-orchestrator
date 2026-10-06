@@ -29,13 +29,13 @@ import (
 	"go.temporal.io/sdk/workflow"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/NVIDIA/Maestro/internal/knowledge"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
-	"github.com/NVIDIA/Maestro/modules/command"
-	"github.com/NVIDIA/Maestro/modules/metrics"
-	"github.com/NVIDIA/Maestro/modules/slurm/slurmutil"
-	sshmod "github.com/NVIDIA/Maestro/modules/ssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 )
 
 // slurmSyncActivities groups activities that share SSH and sync-write dependencies,

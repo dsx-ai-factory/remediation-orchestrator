@@ -16,7 +16,7 @@ import (
 	"errors"
 	"io/fs"
 
-	"github.com/NVIDIA/Maestro/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
 )
 
 // SmokeTestStatus is the terminal-or-not state of a single smoke-test run.

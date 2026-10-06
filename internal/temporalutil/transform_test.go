@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/worker/workertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
 )
 
 func TestTransformCannotReadWorkerEnvironment(t *testing.T) {

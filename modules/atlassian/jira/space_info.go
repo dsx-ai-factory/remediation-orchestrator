@@ -13,7 +13,7 @@ package jira
 import (
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // SpaceInfo / WorkTypeInfo / RequestTypeInfo carry the descriptive

@@ -25,8 +25,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	callhomev1 "github.com/NVIDIA/Maestro/internal/agentrelay/callhome/v1"
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 type allowReplicaAuthorizer struct{}

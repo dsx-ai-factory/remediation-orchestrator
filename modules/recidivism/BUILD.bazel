@@ -20,7 +20,7 @@ go_library(
         "module.go",
         "topology.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/recidivism",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/pgxutil",

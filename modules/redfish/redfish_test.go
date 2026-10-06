@@ -23,7 +23,7 @@ import (
 
 	gofishredfish "github.com/stmcginnis/gofish/redfish"
 
-	"github.com/NVIDIA/Maestro/modules/ssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 )
 
 // createMockSSHModule creates a mock SSH module for testing

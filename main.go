@@ -14,7 +14,7 @@ package maestro
 // @version 		1.0
 // @description 	This is an API for managing and executing Starlark scripts with Temporal workflows.
 // @contact.name 	DCA Orchestration
-// @contact.url		https://github.com/NVIDIA/Maestro
+// @contact.url		https://github.com/dsx-ai-factory/remediation-orchestrator
 // @BasePath 		/
 func main() {
 	// This is a dummy main.go only for swaggergen to work, the actual main.go is in //cmd/maestro/main.go

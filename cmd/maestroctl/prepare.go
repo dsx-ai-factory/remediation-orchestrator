@@ -19,7 +19,7 @@ import (
 
 	"github.com/peterbourgon/ff/v3/ffcli"
 
-	"github.com/NVIDIA/Maestro/internal/scriptprepare"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptprepare"
 )
 
 const preparedBundles = ".prepared-bundles"

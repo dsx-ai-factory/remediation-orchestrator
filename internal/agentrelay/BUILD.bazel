@@ -24,7 +24,7 @@ go_library(
         "tunnel_conn.go",
         "tunnel_policy.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/agentrelay",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/agentrelay/callhome/v1:callhome",

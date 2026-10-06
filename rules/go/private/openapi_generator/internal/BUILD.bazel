@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "internal",
     srcs = ["parser.go"],
-    importpath = "github.com/NVIDIA/Maestro/rules/go/private/openapi_generator/internal",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/rules/go/private/openapi_generator/internal",
     visibility = ["//visibility:public"],
 )
 

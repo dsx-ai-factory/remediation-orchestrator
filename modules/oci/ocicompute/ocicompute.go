@@ -15,20 +15,20 @@ import (
 	"log/slog"
 	"time"
 
-	maestro "github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/entrypointpoller"
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/temporalutil"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/modules/oci"
-	"github.com/NVIDIA/Maestro/modules/signalstore"
-	"github.com/NVIDIA/Maestro/modules/workflows"
+	maestro "github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/entrypointpoller"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 
 	"github.com/oracle/oci-go-sdk/v65/core"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 type ModuleConfig struct {

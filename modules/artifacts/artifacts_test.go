@@ -13,7 +13,7 @@ package artifacts
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/artifacts/registry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/registry"
 )
 
 func TestModuleFileSourceSpecs(t *testing.T) {

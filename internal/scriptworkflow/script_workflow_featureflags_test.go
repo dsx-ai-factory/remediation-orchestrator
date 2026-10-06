@@ -14,7 +14,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
 )
 
 func TestGetAllFeatureFlagsFromStore_Activity(t *testing.T) {

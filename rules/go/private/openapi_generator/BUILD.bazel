@@ -13,14 +13,14 @@ load("//rules/go:defs.bzl", "go_openapi_library", "go_test")
 
 go_openapi_library(
     name = "petshop_api_codegen",
-    importpath = "github.com/NVIDIA/Maestro/rules/go/private/openapi_generator",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/rules/go/private/openapi_generator",
     spec = ":openapi_petshop.yaml",
 )
 
 go_library(
     name = "openapi_generator",
     srcs = [":petshop_api_codegen"],
-    importpath = "github.com/NVIDIA/Maestro/rules/go/private/openapi_generator",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/rules/go/private/openapi_generator",
     tags = ["no-nogo"],
     visibility = ["//visibility:public"],
     deps = [

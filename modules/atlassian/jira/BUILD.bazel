@@ -39,7 +39,7 @@ go_library(
         "workitem.write.go",
         "workitem_updates.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/atlassian/jira",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

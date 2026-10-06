@@ -10,7 +10,7 @@
 
 package simcore
 
-import "github.com/NVIDIA/Maestro/mcs"
+import "github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 
 // ControlNode is the target the Slurm control node's commands arrive under.
 const ControlNode = "mcs-scontrol"

@@ -17,7 +17,7 @@ go_library(
         "cluster_handler.go",
         "sshbridge.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/mcs/simcore",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore",
     visibility = ["//visibility:public"],
     deps = [
         "//mcs",

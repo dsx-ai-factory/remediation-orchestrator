@@ -14,7 +14,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
 )
 
 func analysisLogForEvents(t *testing.T, events []scriptworkflow.Event) *scriptworkflow.AnalysisLog {

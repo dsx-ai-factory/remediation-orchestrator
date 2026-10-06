@@ -16,8 +16,6 @@
  * old `popovertarget` approach). The browser handles hover, positioning, and
  * anchor association natively. We listen for the `toggle` event to update
  * tooltip content based on `e.source`.
- *
- * @see https://ai-infra.gitlab-master-pages.nvidia.com/elements/docs/elements/tooltip/#dynamic-trigger
  */
 
 export type UseSharedTooltipOptions = {

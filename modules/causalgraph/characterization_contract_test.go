@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 func TestCharacterizeModuleConfigDefaults(t *testing.T) {

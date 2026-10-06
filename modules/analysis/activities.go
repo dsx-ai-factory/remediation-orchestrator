@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 func (mod *Module) analyzeLogsActivity(ctx context.Context, args analyzeLogsArgs) (*analyzeLogsResult, error) {

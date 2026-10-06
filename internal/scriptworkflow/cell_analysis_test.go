@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 // callHooks is a helper that fires both the pre- and post-call hooks on h,

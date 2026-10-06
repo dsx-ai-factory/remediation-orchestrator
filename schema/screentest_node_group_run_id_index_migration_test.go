@@ -13,7 +13,7 @@ package schema_test
 import (
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 )
 
 // nodeGroupRunIDIndex backs the PRISM Run Analysis list's driving join leg,

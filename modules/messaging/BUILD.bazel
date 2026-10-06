@@ -19,7 +19,7 @@ go_library(
         "option.go",
         "revision.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/messaging",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

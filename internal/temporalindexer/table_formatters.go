@@ -18,7 +18,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
 )
 
 // temporalIndexerStatusEnumOptions extends the shared Temporal workflow status options

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/NVIDIA/Maestro/mcs"
+	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 )
 
 type nodeRegistryEntry struct {

@@ -16,7 +16,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 type ModuleConfig struct {

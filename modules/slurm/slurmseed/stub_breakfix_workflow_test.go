@@ -26,11 +26,11 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/NVIDIA/Maestro/internal/core"
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/tenant"
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
-	"github.com/NVIDIA/Maestro/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
 
 type fakeStubWorkflowClient struct {
@@ -221,6 +221,45 @@ func TestSeedStubWorkflowsForActiveHistory(t *testing.T) {
 		if runID != "run-live" {
 			t.Fatalf("runID = %q, want run-live; all run IDs: %v", runID, runIDs)
 		}
+	}
+}
+
+func TestRestartStubWorkflow(t *testing.T) {
+	ctx := t.Context()
+	pool := dbtest.NewMaestroTestDB(t)
+	baseTime := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	insertHistoryRows(t, ctx, pool,
+		activeHistoryRow(baseTime, "node-target", "wf-target", "run-cancelled", 301),
+		activeHistoryRow(baseTime, "node-other", "wf-other", "run-other", 302),
+	)
+	fakeClient := &fakeStubWorkflowClient{runID: "run-restarted"}
+
+	err := RestartStubWorkflow(ctx, pool, fakeClient, "task-q", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), "wf-target")
+	if err != nil {
+		t.Fatalf("RestartStubWorkflow returned error: %v", err)
+	}
+
+	if len(fakeClient.listRequests) != 0 || len(fakeClient.terminations) != 0 {
+		t.Fatalf("other stub workflows were touched: list=%d terminate=%d", len(fakeClient.listRequests), len(fakeClient.terminations))
+	}
+	if len(fakeClient.executions) != 1 {
+		t.Fatalf("ExecuteWorkflow calls = %d, want 1", len(fakeClient.executions))
+	}
+	execution := fakeClient.executions[0]
+	if execution.options.ID != "wf-target" {
+		t.Fatalf("StartWorkflowOptions.ID = %q, want wf-target", execution.options.ID)
+	}
+	requireSearchAttribute(t, execution.options.TypedSearchAttributes, "TenantUUID", tenant.DefaultTenantUUID.String())
+	if runIDs := runIDsForBreakfix(t, ctx, pool, 301); len(runIDs) != 1 || runIDs[0] != "run-restarted" {
+		t.Fatalf("target run IDs = %v, want [run-restarted]", runIDs)
+	}
+	if runIDs := runIDsForBreakfix(t, ctx, pool, 302); len(runIDs) != 1 || runIDs[0] != "run-other" {
+		t.Fatalf("other run IDs = %v, want [run-other]", runIDs)
+	}
+
+	err = RestartStubWorkflow(ctx, pool, fakeClient, "task-q", workflowexec.NewTenantExecutor(workflowexec.ModeSingle), "wf-missing")
+	if err == nil || !strings.Contains(err.Error(), `no active seeded breakfix for workflow "wf-missing"`) {
+		t.Fatalf("missing workflow error = %v", err)
 	}
 }
 

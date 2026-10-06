@@ -17,8 +17,8 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/NVIDIA/Maestro/schema"
-	"github.com/NVIDIA/Maestro/testenv/postgres"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv/postgres"
 )
 
 // migratedTemplate returns the run's migrated data directory, migrating it

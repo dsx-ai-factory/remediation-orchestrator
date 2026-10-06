@@ -21,11 +21,11 @@ import (
 
 	"golang.org/x/tools/go/analysis"
 
-	"github.com/NVIDIA/Maestro/internal/analysis/passes/workflowstartcheck"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/analysis/passes/workflowstartcheck"
 )
 
 func TestReportsRawWorkflowStarts(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example.go", `
 package example
 
 import (
@@ -54,7 +54,7 @@ func start(c client.Client) {
 }
 
 func TestDoesNotMatchLookalikes(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example.go", `
 package example
 
 type Client interface {
@@ -73,7 +73,7 @@ func start(c Client) {
 }
 
 func TestReportsTemporalClientCompatibilityInterface(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example.go", `
 package example
 
 import "go.temporal.io/sdk/client"
@@ -90,7 +90,7 @@ func start(ctx any, c workflowClient, options client.StartWorkflowOptions) {
 }
 
 func TestReportsTemporalMethodValues(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example.go", `
 package example
 
 import (
@@ -112,7 +112,7 @@ func start(c client.Client) {
 }
 
 func TestReportsRawScheduleCreationAndUpdate(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example.go", `
 package example
 
 import "go.temporal.io/sdk/client"
@@ -129,7 +129,7 @@ func updateSchedules(ctx any, scheduleClient client.ScheduleClient, handle clien
 }
 
 func TestReportsTemporalScheduleCompatibilityInterfaces(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example.go", `
 package example
 
 import "go.temporal.io/sdk/client"
@@ -156,7 +156,7 @@ func updateSchedules(ctx any, creator scheduleCreator, updater scheduleUpdater) 
 }
 
 func TestDoesNotMatchScheduleLookalikes(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example.go", `
 package example
 
 type scheduleCreator interface {
@@ -178,7 +178,7 @@ func updateSchedules(ctx any, creator scheduleCreator, updater scheduleUpdater) 
 }
 
 func TestAllowsPureScheduleTemplates(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example.go", `
 package example
 
 import "go.temporal.io/sdk/client"
@@ -193,11 +193,11 @@ func ScheduleSpecs() []client.ScheduleOptions {
 }
 
 func TestAllowsScheduleActionsInsideBoundaryRequest(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example.go", `
 package example
 
 import (
-	"github.com/NVIDIA/Maestro/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 	"go.temporal.io/sdk/client"
 )
 
@@ -216,7 +216,7 @@ func schedule() {
 }
 
 func TestExemptsExecutionBoundaryPackage(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/internal/workflowexec", "boundary.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec", "boundary.go", `
 package boundary
 
 import "go.temporal.io/sdk/client"
@@ -233,7 +233,7 @@ func start(ctx any, c client.Client, scheduleClient client.ScheduleClient, handl
 }
 
 func TestExemptsTestFiles(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/modules/example", "example_test.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/modules/example", "example_test.go", `
 package example
 
 import "go.temporal.io/sdk/client"
@@ -248,7 +248,7 @@ func start(c client.Client) {
 }
 
 func TestTestOnlyVariantDoesNotReportStaleLegacyAllowance(t *testing.T) {
-	diagnostics := runAnalyzer(t, "github.com/NVIDIA/Maestro/internal/indexer", "http_test.go", `
+	diagnostics := runAnalyzer(t, "github.com/dsx-ai-factory/remediation-orchestrator/internal/indexer", "http_test.go", `
 package indexer
 
 func TestHelper() {}
@@ -297,7 +297,7 @@ func runAnalyzer(t *testing.T, packagePath, filename, source string) []analysis.
 		overlay: map[string]*types.Package{
 			"go.temporal.io/sdk/client":                        temporalClientPackage,
 			"go.temporal.io/sdk/workflow":                      fakeTemporalWorkflowPackage(),
-			"github.com/NVIDIA/Maestro/internal/workflowexec": fakeWorkflowExecPackage(temporalClientPackage),
+			"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec": fakeWorkflowExecPackage(temporalClientPackage),
 		},
 	}}
 	checkedPackage, err := configuration.Check(packagePath, fileSet, []*ast.File{file}, info)
@@ -417,7 +417,7 @@ func fakeTemporalWorkflowPackage() *types.Package {
 }
 
 func fakeWorkflowExecPackage(clientPackage *types.Package) *types.Package {
-	boundaryPackage := types.NewPackage("github.com/NVIDIA/Maestro/internal/workflowexec", "workflowexec")
+	boundaryPackage := types.NewPackage("github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec", "workflowexec")
 	scheduleOptions := clientPackage.Scope().Lookup("ScheduleOptions").Type()
 	requestUnderlying := types.NewStruct(
 		[]*types.Var{types.NewField(token.NoPos, boundaryPackage, "Options", scheduleOptions, false)},

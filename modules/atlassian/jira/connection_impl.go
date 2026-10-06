@@ -26,7 +26,7 @@ import (
 	"github.com/ctreminiom/go-atlassian/v2/service"
 	"github.com/tidwall/gjson"
 
-	"github.com/NVIDIA/Maestro/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 )
 
 // connectionImpl wraps a v2 or v3 Jira connector and provides a unified API.

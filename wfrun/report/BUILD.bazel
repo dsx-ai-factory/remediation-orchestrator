@@ -13,6 +13,6 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "report",
     srcs = ["report.go"],
-    importpath = "github.com/NVIDIA/Maestro/wfrun/report",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/wfrun/report",
     visibility = ["//visibility:public"],
 )

@@ -20,7 +20,7 @@ go_library(
         "registry.go",
         "smoketest.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/identity",

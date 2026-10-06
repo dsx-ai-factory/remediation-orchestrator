@@ -9,7 +9,6 @@
 // its affiliates is strictly prohibited.
 
 // Register custom SVG icons for use with <nve-icon name="...">
-// See https://ai-infra.gitlab-master-pages.nvidia.com/elements/docs/elements/icon/#registration
 export default function registerCustomIcons(): void {
     const NveIcon = customElements.get('nve-icon') as any
     NveIcon.add({

@@ -32,7 +32,7 @@
 // then calls chunk.GotError for each error that actually occurred.  Any
 // discrepancy between the actual and expected errors is reported using
 // the client's reporter, which is typically a testing.T.
-package chunkedfile // import "github.com/NVIDIA/Maestro/third_party/starlark-go/internal/chunkedfile"
+package chunkedfile // import "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/internal/chunkedfile"
 
 import (
 	"fmt"

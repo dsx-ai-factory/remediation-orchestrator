@@ -15,7 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/NVIDIA/Maestro/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 )
 
 // DebugServer is responsible for serving health and debug endpoints.

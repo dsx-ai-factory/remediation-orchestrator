@@ -17,7 +17,7 @@ go_library(
         "themes/nv-dark.xml",
         "themes/nv-light.xml",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/highlight",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/highlight",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_alecthomas_chroma_v2//:chroma",

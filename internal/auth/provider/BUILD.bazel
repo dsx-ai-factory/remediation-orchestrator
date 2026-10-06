@@ -22,7 +22,7 @@ go_library(
         "session.go",
         "teleport.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/provider",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/provider",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/session",

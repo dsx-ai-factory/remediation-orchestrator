@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "vaultssh",
     srcs = ["vaultssh.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/vaultssh",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/vaultssh",
     visibility = ["//visibility:public"],
     deps = ["@org_golang_x_crypto//ssh"],
 )

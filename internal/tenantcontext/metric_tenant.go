@@ -13,8 +13,8 @@ package tenantcontext
 import (
 	"sync/atomic"
 
-	"github.com/NVIDIA/Maestro/internal/identity"
-	"github.com/NVIDIA/Maestro/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
 var processMetricTenant atomic.Pointer[string]

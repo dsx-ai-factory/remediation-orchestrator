@@ -20,7 +20,7 @@ go_library(
         "scheduler.go",
         "selector.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/docs/presentations/temporal-from-scratch/teaching",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/docs/presentations/temporal-from-scratch/teaching",
     visibility = ["//visibility:public"],
 )
 

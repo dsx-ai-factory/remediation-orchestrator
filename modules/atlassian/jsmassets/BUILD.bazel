@@ -19,7 +19,7 @@ go_library(
         "object.go",
         "registry.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/atlassian/jsmassets",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

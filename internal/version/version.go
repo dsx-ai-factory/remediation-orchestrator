@@ -22,7 +22,7 @@ var (
 	Date = "unknown"
 
 	// Module is the name of this project
-	Module = "github.com/NVIDIA/Maestro"
+	Module = "github.com/dsx-ai-factory/remediation-orchestrator"
 
 	// Revision is the git revision used to build program.
 	Revision = "0000000000000000000000000000000000000000"

@@ -19,7 +19,7 @@ go_library(
         "router.go",
         "user.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/router",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/router",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth",

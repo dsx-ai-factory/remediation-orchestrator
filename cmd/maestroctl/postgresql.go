@@ -29,7 +29,7 @@ import (
 
 	"github.com/xi2/xz"
 
-	"github.com/NVIDIA/Maestro/internal/version"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/version"
 )
 
 const postgreSQLVersion = "16.8.0"

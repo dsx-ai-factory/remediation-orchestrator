@@ -13,8 +13,8 @@ package scriptserver
 import (
 	"context"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
 )
 
 // scriptsToTemplateVersions converts scripts to versions with blue-green metadata

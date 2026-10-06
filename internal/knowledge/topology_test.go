@@ -15,8 +15,8 @@ import (
 	"iter"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/dbtest"
-	"github.com/NVIDIA/Maestro/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 )
 
 func TestTopologyFactsFromRecordsUsesHostnameSystemKeyAndAcceptsDynamicProperties(t *testing.T) {

@@ -20,7 +20,7 @@ go_library(
         "metrics.go",
         "retention.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/indexer",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/indexer",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/htmlutil",

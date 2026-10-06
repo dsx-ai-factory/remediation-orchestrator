@@ -29,7 +29,7 @@ go_library(
         ":cached_db",
         "//third_party/embedded_postgres",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/dbtest",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest",
     visibility = ["//visibility:public"],
     x_defs = {
         "postgresPath": "$(rlocationpath //third_party/embedded_postgres)",

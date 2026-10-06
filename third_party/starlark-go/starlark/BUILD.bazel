@@ -31,7 +31,7 @@ go_library(
         "unpack.go",
         "value.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/third_party/starlark-go/starlark",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark",
     deps = [
         "//third_party/starlark-go/internal/compile",
         "//third_party/starlark-go/internal/spell",

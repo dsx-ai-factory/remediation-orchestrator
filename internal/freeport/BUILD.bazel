@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "freeport",
     srcs = ["freeport.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/freeport",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/freeport",
     visibility = ["//visibility:public"],
 )
 

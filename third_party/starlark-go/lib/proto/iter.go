@@ -15,7 +15,7 @@ package proto
 import (
 	"iter"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 

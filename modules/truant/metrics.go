@@ -13,7 +13,7 @@ package truant
 import (
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 )
 
 const (

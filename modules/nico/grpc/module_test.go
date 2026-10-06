@@ -25,11 +25,11 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/worker/workertest"
-	"github.com/NVIDIA/Maestro/modules/nico"
-	"github.com/NVIDIA/Maestro/modules/nico/grpc"
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 func TestNewModuleRegistersGeneratedUnaryMethods(t *testing.T) {

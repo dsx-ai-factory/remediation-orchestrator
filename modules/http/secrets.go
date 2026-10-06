@@ -18,7 +18,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/secrets"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/secrets"
 )
 
 // secretSubRE matches `{secret:NAME}` placeholders anywhere in a header value (e.g. `Bearer {secret:TOKEN}`).

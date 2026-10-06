@@ -13,6 +13,6 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "runner",
     srcs = ["host.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/artifacts/runner",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/runner",
     visibility = ["//visibility:public"],
 )

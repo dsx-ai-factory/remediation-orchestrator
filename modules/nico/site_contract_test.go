@@ -18,7 +18,7 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 )
 
 // Registered by the task-run registrar but not site-routed.

@@ -14,7 +14,7 @@ import (
 	"html/template"
 	"time"
 
-	"github.com/NVIDIA/Maestro/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
 
 // Node represents a node in the system

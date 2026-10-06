@@ -19,7 +19,7 @@ go_library(
         "truant.go",
         "truant_activities.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/truant",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/truant",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/core",

@@ -25,7 +25,7 @@ import (
 
 	"github.com/moby/moby/client"
 
-	slurm "github.com/NVIDIA/Maestro/third_party/slurm"
+	slurm "github.com/dsx-ai-factory/remediation-orchestrator/third_party/slurm"
 )
 
 // checkAndCleanExisting checks for existing cluster resources and cleans them up if user agrees (or force is true)

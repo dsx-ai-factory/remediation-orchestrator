@@ -18,12 +18,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/scriptrt"
-	"github.com/NVIDIA/Maestro/internal/worker"
-	"github.com/NVIDIA/Maestro/moduleloader"
-	"github.com/NVIDIA/Maestro/modules"
-	"github.com/NVIDIA/Maestro/modules/builtins"
-	"github.com/NVIDIA/Maestro/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/builtins"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 )
 
 type Reference struct {

@@ -21,9 +21,9 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/NVIDIA/Maestro/internal/auth/dex"
-	"github.com/NVIDIA/Maestro/internal/auth/mockoidc"
-	"github.com/NVIDIA/Maestro/internal/auth/session"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/dex"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/mockoidc"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/session"
 )
 
 // memStore is an in-memory session.Store for tests.
@@ -324,6 +324,13 @@ func TestSanitizeReturnURL(t *testing.T) {
 		{name: "protocol-relative rejected", returnURL: "//evil.com/steal", defaultURL: "/", want: "/"},
 		{name: "scheme-only rejected", returnURL: "javascript:alert(1)", defaultURL: "/", want: "/"},
 		{name: "path with query passes", returnURL: "/foo?bar=1", defaultURL: "/", want: "/foo?bar=1"},
+		{name: "backslash authority rejected", returnURL: `/\attacker.example/path`, defaultURL: "/", want: "/"},
+		{name: "backslash path rejected", returnURL: `/foo\bar`, defaultURL: "/", want: "/"},
+		{name: "bare path rejected", returnURL: "foo/bar", defaultURL: "/", want: "/"},
+		{name: "leading whitespace rejected", returnURL: " /foo", defaultURL: "/", want: "/"},
+		{name: "control character rejected", returnURL: "/\t/attacker.example", defaultURL: "/", want: "/"},
+		{name: "root passes", returnURL: "/", defaultURL: "/dash", want: "/"},
+		{name: "query and fragment pass", returnURL: "/foo?q=bar#section", defaultURL: "/", want: "/foo?q=bar#section"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

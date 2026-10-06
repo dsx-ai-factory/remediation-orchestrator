@@ -13,7 +13,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "example",
     srcs = ["module.go"],
-    importpath = "github.com/NVIDIA/Maestro/modules/example",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/example",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

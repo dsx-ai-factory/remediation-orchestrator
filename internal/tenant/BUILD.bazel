@@ -22,7 +22,7 @@ go_library(
         "scoped_id.go",
         "uiregistry.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/tenant",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/rbac",

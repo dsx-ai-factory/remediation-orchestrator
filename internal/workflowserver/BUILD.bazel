@@ -24,7 +24,7 @@ go_library(
         "templates/site_configuration.html",
         "templates/workflows.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/workflowserver",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowserver",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

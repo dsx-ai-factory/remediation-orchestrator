@@ -16,7 +16,7 @@ body:
       value: |
         Maestro is in private preview and is currently not accepting contributions.
         Suggestions do not guarantee adoption, a release commitment, or a response timeframe.
-        Read the [proposal policy](https://github.com/NVIDIA/Maestro/blob/main/CONTRIBUTING.md) before preparing changes.
+        Read the [proposal policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md) before preparing changes.
         Do not include confidential plans, internal endpoints, credentials, personal data, or production data.
   - type: textarea
     id: problem

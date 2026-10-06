@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_binary")
 go_library(
     name = "gen_lib",
     srcs = ["main.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/artifacts/gen",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/artifacts/gen",
     visibility = ["//visibility:public"],
 )
 

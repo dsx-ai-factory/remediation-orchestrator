@@ -14,7 +14,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "cycletracker",
     srcs = ["cycletracker.go"],
-    importpath = "github.com/NVIDIA/Maestro/modules/cycletracker",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/cycletracker",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/scriptrt",

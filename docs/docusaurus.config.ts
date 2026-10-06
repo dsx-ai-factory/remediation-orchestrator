@@ -13,7 +13,7 @@ import type { Config } from '@docusaurus/types'
 import { themes as prismThemes } from 'prism-react-renderer'
 
 const gitlabEditBaseUrl =
-    'https://github.com/NVIDIA/Maestro/edit/main/'
+    'https://github.com/dsx-ai-factory/remediation-orchestrator/edit/main/'
 
 const darkTheme = {
     ...prismThemes.dracula,
@@ -37,7 +37,7 @@ const docusynxPlugins: NonNullable<Config['plugins']> =
                   require.resolve('docusaurus-plugin-docusynx'),
                   {
                       siteName: 'maestro',
-                      sourceBaseUrl: 'https://github.com/NVIDIA/Maestro',
+                      sourceBaseUrl: 'https://github.com/dsx-ai-factory/remediation-orchestrator',
                       sourceCommit: 'main',
                       sourcePathPrefix: 'docs',
                       strict: true,
@@ -257,12 +257,12 @@ const config: Config = {
                     label: 'Reference',
                 },
                 {
-                    href: 'https://github.com/NVIDIA/Maestro',
+                    href: 'https://github.com/dsx-ai-factory/remediation-orchestrator',
                     position: 'right',
                     label: 'GitLab',
                 },
                 {
-                    href: 'https://github.com/NVIDIA/Maestro/-/tree/main/docs',
+                    href: 'https://github.com/dsx-ai-factory/remediation-orchestrator/-/tree/main/docs',
                     position: 'right',
                     label: 'Docs Source',
                 },

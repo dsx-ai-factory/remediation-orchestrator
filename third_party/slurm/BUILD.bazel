@@ -15,7 +15,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "slurm",
     srcs = ["minislurm.go"],
-    importpath = "github.com/NVIDIA/Maestro/third_party/slurm",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/slurm",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_containerd_errdefs//:errdefs",

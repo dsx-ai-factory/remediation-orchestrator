@@ -18,7 +18,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 )
 
 type Timeout struct {
@@ -177,6 +177,14 @@ func WithActivityRetryPolicy(policy *temporal.RetryPolicy) ActivityOption {
 func WithActivityStartToCloseTimeout(timeout time.Duration) ActivityOption {
 	return func(options *workflow.ActivityOptions) {
 		options.StartToCloseTimeout = timeout
+	}
+}
+
+// WithActivityScheduleToCloseTimeout bounds the total time an activity may
+// spend queued and retrying, rather than only the duration of one attempt.
+func WithActivityScheduleToCloseTimeout(timeout time.Duration) ActivityOption {
+	return func(options *workflow.ActivityOptions) {
+		options.ScheduleToCloseTimeout = timeout
 	}
 }
 

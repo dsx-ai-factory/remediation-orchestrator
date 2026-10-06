@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 // helpTestModule implements Module for testing help resolution.

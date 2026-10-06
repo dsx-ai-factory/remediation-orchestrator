@@ -25,7 +25,7 @@ go_library(
     embedsrcs = [
         "templates/signals.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/modules/signalstore",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

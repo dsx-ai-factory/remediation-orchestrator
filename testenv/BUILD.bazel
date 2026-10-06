@@ -24,7 +24,7 @@ go_library(
         "simulator.go",
         "skip_sleep.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/testenv",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/testenv",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",

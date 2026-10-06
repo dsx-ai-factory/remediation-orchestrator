@@ -13,7 +13,7 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "routertest",
     srcs = ["routertest.go"],
-    importpath = "github.com/NVIDIA/Maestro/internal/router/routertest",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/router/routertest",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/staticurl",

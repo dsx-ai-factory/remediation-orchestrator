@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/third_party/starlark-go/syntax"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 
 // ResolveBoundFunctionSources resolves the final (last-write-wins) function sources for a set of names,

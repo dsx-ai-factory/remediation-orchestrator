@@ -20,7 +20,7 @@ go_library(
         "middleware.go",
         "temporal_web.go",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/auth/authz",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/rbac",

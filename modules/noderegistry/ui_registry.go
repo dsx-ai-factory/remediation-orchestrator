@@ -10,7 +10,7 @@
 
 package noderegistry
 
-import "github.com/NVIDIA/Maestro/internal/tenant"
+import "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 
 func (n *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{

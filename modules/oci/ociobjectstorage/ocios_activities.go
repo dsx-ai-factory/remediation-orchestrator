@@ -22,7 +22,7 @@ import (
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/NVIDIA/Maestro/modules/oci"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci"
 )
 
 const (

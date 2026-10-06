@@ -20,7 +20,7 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
-	"github.com/NVIDIA/Maestro/internal/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
 )
 
 type mockToken struct {

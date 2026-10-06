@@ -17,7 +17,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 )
 
 const causalAgentSubgraphSignalSystemPrompt = `You extract a compact narrative summary from one Maestro agent subgraph.

@@ -18,8 +18,8 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/NVIDIA/Maestro/internal/md"
-	"github.com/NVIDIA/Maestro/internal/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/md"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
 )
 
 type DocGenerator func(rt *Runtime, modules map[string]*StarModule) (string, error)
@@ -663,7 +663,7 @@ func extractLocation(v any) *SourceLocation {
 }
 
 func relativePath(absPath string) string {
-	const repoModulePath = "github.com/NVIDIA/Maestro/"
+	const repoModulePath = "github.com/dsx-ai-factory/remediation-orchestrator/"
 	if idx := strings.Index(absPath, repoModulePath); idx >= 0 {
 		return absPath[idx+len(repoModulePath):]
 	}

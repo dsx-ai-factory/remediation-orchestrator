@@ -22,9 +22,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/NVIDIA/Maestro/internal/version"
-	"github.com/NVIDIA/Maestro/internal/scriptbundle"
-	"github.com/NVIDIA/Maestro/internal/scriptbundleplan"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/version"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundle"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleplan"
 )
 
 func TestRunPlanGetsOneTokenPerDeployment(t *testing.T) {

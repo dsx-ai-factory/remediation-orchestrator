@@ -18,7 +18,7 @@ import (
 
 	"github.com/Masterminds/sprig/v3"
 
-	"github.com/NVIDIA/Maestro/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 )
 
 type TemplateDataProvider interface {

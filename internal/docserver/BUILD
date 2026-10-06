@@ -21,7 +21,7 @@ go_library(
         "swagger.json",
         "templates/docs.html",
     ],
-    importpath = "github.com/NVIDIA/Maestro/internal/docserver",
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/internal/docserver",
     visibility = ["//visibility:public"],
     deps = [
         "//internal/auth/authz",
