@@ -32,7 +32,7 @@ type SessionKey struct {
 }
 
 // LocalSession keeps a live stream in its owning process because gRPC streams
-// cannot be persisted or transferred between Maestro replicas.
+// cannot be persisted or transferred between Remediation Orchestrator replicas.
 type LocalSession struct {
 	key        SessionKey
 	id         uuid.UUID
@@ -319,7 +319,7 @@ func (s *LocalSession) attachTunnel(tunnelID string, stream callhomev1.AgentCall
 	}
 }
 
-// Registry is deliberately process-local because only the accepting Maestro
+// Registry is deliberately process-local because only the accepting Remediation Orchestrator
 // replica can use a live gRPC stream; durable ownership is stored separately.
 type Registry struct {
 	mu       sync.RWMutex

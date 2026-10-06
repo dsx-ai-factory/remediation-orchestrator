@@ -242,7 +242,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			}),
 		"remote_link_application": scriptrt.MakeStarFn("Create a Jira remote-link application reference used with jira.remote_link. The name is the section heading shown in Jira's UI; the type is the stable reverse-DNS identifier Jira groups links by. Both are required.",
 			[]scriptrt.Param{
-				{Name: "name", Doc: "Display heading shown in Jira's UI (e.g. \"Maestro\")."},
+				{Name: "name", Doc: "Display heading shown in Jira's UI (e.g. \"Remediation Orchestrator\")."},
 				{Name: "type", Doc: "Stable reverse-DNS identifier (e.g. \"com.nvidia.maestro\")."},
 			},
 			[]scriptrt.Return{
@@ -251,7 +251,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			func(t *starlark.Thread, name, typ string) (*RemoteLinkApplication, error) {
 				return NewRemoteLinkApplication(name, typ)
 			}),
-		"MAESTRO_REMOTE_LINK_APPLICATION": scriptrt.MakeStarValue("Default remote-link application grouping for Maestro-originated links. Equivalent to jira.remote_link_application(\"Maestro\", \"com.nvidia.maestro\").", MaestroRemoteLinkApplication),
+		"MAESTRO_REMOTE_LINK_APPLICATION": scriptrt.MakeStarValue("Default remote-link application grouping for Remediation Orchestrator links. Equivalent to jira.remote_link_application(\"Maestro\", \"com.nvidia.maestro\").", MaestroRemoteLinkApplication),
 		"transition": scriptrt.MakeStarFn("Create a Jira state transition revision.",
 			[]scriptrt.Param{
 				{Name: "name", Doc: "The name of the state to transition to, or the name of the a transition."},
@@ -353,7 +353,7 @@ func Property(name string, value any, options ...messaging.Option) *messaging.Re
 // NewRemoteLinkApplication or a pre-bound constant (e.g.
 // MaestroRemoteLinkApplication) to build one.
 type RemoteLinkApplication struct {
-	// Name is the display heading shown in Jira's UI (e.g. "Maestro").
+	// Name is the display heading shown in Jira's UI (e.g. "Remediation Orchestrator").
 	Name string
 	// Type is the stable reverse-DNS identifier Jira uses as the group key
 	// (e.g. "com.nvidia.maestro"). Changing this across calls will scatter
@@ -380,7 +380,7 @@ func (a *RemoteLinkApplication) Attrs() scriptrt.StarDict {
 }
 
 // MaestroRemoteLinkApplication is the default application grouping for
-// remote links created by Maestro scripts; links land under a "Maestro"
+// remote links created by Remediation Orchestrator scripts; links land under a "Maestro"
 // heading in Jira's UI.
 var MaestroRemoteLinkApplication = &RemoteLinkApplication{
 	Name: "Maestro",

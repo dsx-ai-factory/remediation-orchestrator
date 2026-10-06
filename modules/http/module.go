@@ -147,7 +147,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 
 // Doc implements scriptrt.Module.
 func (m *Module) Doc() string {
-	return "http performs HTTP requests from the Maestro worker. Header values may use `{secret:NAME}` placeholders. Set `auth` to a configured OAuth2 client-credentials profile to attach a bearer token minted inside the activity."
+	return "http performs HTTP requests from the Remediation Orchestrator worker. Header values may use `{secret:NAME}` placeholders. Set `auth` to a configured OAuth2 client-credentials profile to attach a bearer token minted inside the activity."
 }
 
 // FileSourceSpecs implements scriptrt.fileSourceProvider so http-sourced Files can

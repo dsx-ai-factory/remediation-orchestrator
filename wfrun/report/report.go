@@ -8,7 +8,7 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-// Package report is a compatibility surface for Maestro's runbook module.
+// Package report is a compatibility surface for Remediation Orchestrator's runbook module.
 package report
 
 import (

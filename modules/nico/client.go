@@ -33,7 +33,7 @@ const (
 // preventing large proxy or HTML error pages from bloating logs and retries.
 const maxErrorResponseBodyBytes = 512
 
-// notSubmittedError marks a failure before Maestro sent a request to NICo.
+// notSubmittedError marks a failure before Remediation Orchestrator sent a request to NICo.
 type notSubmittedError struct{ err error }
 
 func (e *notSubmittedError) Error() string { return e.err.Error() }

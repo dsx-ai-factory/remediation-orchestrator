@@ -166,7 +166,7 @@ type RemoveDeviceResponse struct {
 }
 
 // Category represents a BCM category entity returned by cmdevice.getCategories.
-// Only the name and UUID fields are used by Maestro.
+// Only the name and UUID fields are used by Remediation Orchestrator.
 type Category struct {
 	Name string `json:"name"`
 	UUID string `json:"uuid"`

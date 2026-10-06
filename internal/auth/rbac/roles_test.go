@@ -710,7 +710,7 @@ func TestNewRoleMappingFromConfigTypoedLockdownDeniesRatherThanDefaults(t *testi
 }
 
 // Entries are matched in config order, so a broken entry shadows a later one
-// for the same caller. That is the conservative reading of a config Maestro
+// for the same caller. That is the conservative reading of a config Remediation Orchestrator
 // cannot fully understand, and it is loud rather than silent.
 func TestNewRoleMappingFromConfigBrokenEntryShadowsLaterMatch(t *testing.T) {
 	t.Parallel()

@@ -43,9 +43,9 @@ const (
 	// fd exhaustion, which fail instantly and would otherwise spin the loop.
 	acceptRetryDelay = 100 * time.Millisecond
 
-	// Match Maestro's writer chunk and the SSH transport's maximum packet size.
+	// Match Remediation Orchestrator's writer chunk and the SSH transport's maximum packet size.
 	managementParserBufferSize = 32 * 1024
-	// Simulated target nodes follow Maestro's Slurm identifier length limit.
+	// Simulated target nodes follow Remediation Orchestrator's Slurm identifier length limit.
 	maxTargetNodeBytes = 253
 	// A Go-quoted byte may occupy four bytes, plus the surrounding quotes.
 	maxLegacyTargetValueBytes = 2 + 4*maxTargetNodeBytes
@@ -92,7 +92,7 @@ type managementRequest struct {
 }
 
 // SSHBridge is a standalone SSH server that routes commands through a CommandHandler.
-// It implements maestro's two-phase SSH execution protocol:
+// It implements Remediation Orchestrator's two-phase SSH execution protocol:
 //   - Phase 1 (Launch): extract the command, resolve the target node, return exit code
 //   - Phase 2 (Collect): return the cached stdout/stderr for the command
 type SSHBridge struct {

@@ -33,13 +33,13 @@ var (
 	reservationDurationRE = regexp.MustCompile(`(?i)\bduration=([^ \t]+)`)
 )
 
-// reasonUnescaper undoes the escapes Maestro's slurm module adds inside a
+// reasonUnescaper undoes the escapes Remediation Orchestrator's slurm module adds inside a
 // double-quoted reason. Other backslashes stay literal, as in a shell
 // double-quoted string.
 var reasonUnescaper = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\$`, `$`, "\\`", "`")
 
 // SlurmNodeSnapshot is the Slurm-shaped input used to seed MCS from a captured
-// cluster state without depending on Maestro's Slurm module types.
+// cluster state without depending on Remediation Orchestrator's Slurm module types.
 type SlurmNodeSnapshot struct {
 	NodeID             string
 	ScontrolState      []string

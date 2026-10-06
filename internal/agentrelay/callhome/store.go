@@ -25,7 +25,7 @@ import (
 // storage failure without parsing database-specific errors.
 var ErrSessionNotFound = errors.New("agent session not found")
 
-// SessionLease identifies the Maestro replica that currently owns an Agent
+// SessionLease identifies the Remediation Orchestrator replica that currently owns an Agent
 // stream. The stream itself remains only in that replica's memory.
 type SessionLease struct {
 	TenantUUID        uuid.UUID `db:"tenant_uuid"`
@@ -56,7 +56,7 @@ type PGSessionStore struct {
 }
 
 // NewPGSessionStore leaves pool lifetime with the caller so the store follows
-// Maestro's existing database shutdown ordering.
+// Remediation Orchestrator's existing database shutdown ordering.
 func NewPGSessionStore(pool *pgxpool.Pool) *PGSessionStore {
 	return &PGSessionStore{pool: pool}
 }

@@ -1,20 +1,22 @@
-# Maestro
+<a id="maestro"></a>
 
-Maestro is NVIDIA's repair, remediation, and maintenance engine for GPU
+# Remediation Orchestrator
+
+Remediation Orchestrator is NVIDIA's repair, remediation, and maintenance engine for GPU
 infrastructure. It runs the automation that starts when a node is marked faulty
 or flagged for maintenance: diagnose the issue, take a remediation step, and
 either return the node to service or hand it off through a ticket.
 
-**Status:** Maestro is in private preview. This repository is a generated
+**Status:** Remediation Orchestrator is in private preview. This repository is a generated
 evaluation snapshot governed by the [NVIDIA Software and Model Evaluation
 License](LICENSE). Changes made here are replaced by the next projection from
-the primary Maestro source tree. See [Contributing](#contributing) for the
+the primary Remediation Orchestrator source tree. See [Contributing](#contributing) for the
 current feedback process. This preview supports evaluation of the included
 runtime and integrations; it is not a production distribution.
 
 ## Table of contents
 
-- [Why Maestro exists](#why-maestro-exists)
+- [Why Remediation Orchestrator exists](#why-maestro-exists)
 - [Prerequisites](#prerequisites)
 - [Local quickstart](#local-quickstart)
 - [Usage](#usage)
@@ -28,10 +30,12 @@ runtime and integrations; it is not a production distribution.
 - [License](#license)
 - [Reporting issues](#reporting-issues)
 
-## Why Maestro exists
+<a id="why-maestro-exists"></a>
+
+## Why Remediation Orchestrator exists
 
 A repair task can span opening a ticket, running diagnostics, taking a node out
-of service, waiting for a technician, and resuming after the repair. Maestro
+of service, waiting for a technician, and resuming after the repair. Remediation Orchestrator
 lets you express that sequence as a script.
 
 Go modules handle integration with schedulers, ticketing systems, cloud APIs,
@@ -63,7 +67,8 @@ cd remediation-orchestrator
 docker compose up -d
 ```
 
-Build the production frontend, then start Maestro with the credential-free local example:
+Build the production frontend, then start Remediation Orchestrator with the
+credential-free local example:
 
 ```sh
 bazelisk build //internal/staticfiles:frontend
@@ -75,7 +80,7 @@ bazelisk run //cmd/maestro -- \
   --load-scripts-from-folder=examples/starlark/local_demo
 ```
 
-The first start builds Maestro and applies its database migrations. When the
+The first start builds Remediation Orchestrator and applies its database migrations. When the
 service reports that it is listening on port 6787, check its status and submit
 a simulated GCP maintenance workflow from another terminal:
 
@@ -90,11 +95,11 @@ curl --fail-with-body -X POST \
 
 The request returns a workflow ID. Open the [Temporal UI](http://localhost:8080)
 to watch the workflow complete and inspect its activity history and logs. The
-[Maestro UI](http://localhost:6787) provides access to scripts and workflows,
+[Remediation Orchestrator UI](http://localhost:6787) provides access to scripts and workflows,
 and [Grafana](http://localhost:3000) provides local observability. This example
 performs no cloud mutations and requires no GCP credentials.
 
-Stop Maestro with `Ctrl-C`, then stop its dependencies:
+Stop Remediation Orchestrator with `Ctrl-C`, then stop its dependencies:
 
 ```sh
 docker compose down
@@ -131,7 +136,7 @@ Build `//cmd/maestro:maestro.image.index` to produce both AMD64 and ARM64 images
 
 ## Usage
 
-A Maestro script defines a Starlark function and registers it as a workflow.
+A Remediation Orchestrator script defines a Starlark function and registers it as a workflow.
 For example, this workflow runs a diagnostic command on a target node and
 returns its output:
 
@@ -153,7 +158,7 @@ register_workflow(run_diagnostic_command)
 
 This example requires the `command` module and a configured executor with
 access to the target node. To use it, save it as `diagnostic.star` in your script
-folder, configure the required modules and credentials, and start Maestro with
+folder, configure the required modules and credentials, and start Remediation Orchestrator with
 that configuration and folder. The credential-free quickstart configuration
 does not enable remote command execution.
 
@@ -167,7 +172,7 @@ curl --fail-with-body -X POST \
 ```
 
 The `Args` and `Returns` docstring sections describe the workflow's input and
-output types. Maestro uses them to validate request arguments and the return
+output types. Remediation Orchestrator uses them to validate request arguments and the return
 value. See the [scripting guide](docs/docs/guides/script-development.md) for
 supported types and workflow registration options.
 
@@ -214,7 +219,7 @@ request parameters.
 
 ## Deployment model
 
-Maestro supports automation for both infrastructure operators and workload
+Remediation Orchestrator supports automation for both infrastructure operators and workload
 owners. Each can deploy and manage its own instance:
 
 - **Infrastructure operators** can drain faulty nodes, diagnose and remediate
@@ -266,7 +271,7 @@ Two starting points for exploring the module interfaces:
 
 ## CLI
 
-`maestroctl scripts` manages script bundles for a Maestro deployment. Build it
+`maestroctl scripts` manages script bundles for a Remediation Orchestrator deployment. Build it
 or inspect the available commands with:
 
 ```sh
@@ -315,7 +320,7 @@ file public issues for security reports.
 
 This proprietary evaluation snapshot is governed by the
 [NVIDIA Software and Model Evaluation License](LICENSE). NVIDIA-authored source
-uses `LicenseRef-NvidiaProprietary`. This is not an open-source release of Maestro.
+uses `LicenseRef-NvidiaProprietary`. This is not an open-source release of Remediation Orchestrator.
 Bundled third-party software retains its respective license:
 
 | Component | License | License text |

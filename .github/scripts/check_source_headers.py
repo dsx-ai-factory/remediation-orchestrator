@@ -167,6 +167,14 @@ NON_SOURCE_NAMES = {
     "MANIFEST.sha256": "Projection content hashes",
 }
 
+# Preserve the official binary artwork in both the source and projected trees.
+NON_SOURCE_PATHS = {
+    "docs/static/img/nvidia-favicon.ico",
+    "internal/htmlutil/templates/nvidia-favicon.ico",
+    "docs/static/img/nvidia-favicon.ico",
+    "internal/htmlutil/templates/nvidia-favicon.ico",
+}
+
 
 def named_comment_style(path: Path) -> str | None:
     if path.name in BLOCK_COMMENT_FILE_NAMES:
@@ -184,7 +192,7 @@ def unclassified_file_types(repo: Path, paths: list[Path], *, include_mdx: bool)
             continue
         if is_candidate(repo, path, include_mdx=include_mdx, strict_file_types=True):
             continue
-        if path.name in NON_SOURCE_NAMES or path.suffix in NON_SOURCE_SUFFIXES:
+        if path.name in NON_SOURCE_NAMES or path.suffix in NON_SOURCE_SUFFIXES or path.as_posix() in NON_SOURCE_PATHS:
             continue
         # Empty files have no material to license (e.g. an assembler sentinel).
         if (repo / path).stat().st_size == 0:

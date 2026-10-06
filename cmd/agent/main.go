@@ -9,7 +9,7 @@
 // its affiliates is strictly prohibited.
 
 // Command agent keeps NICo credentials and data-hall connectivity out of the
-// CSC Maestro process.
+// CSC Remediation Orchestrator process.
 package main
 
 import (
@@ -182,15 +182,15 @@ func main() {
 	flags.StringVar(&cfg.tunnel.allowedCIDRs, "ssh-tunnel-allowed-cidrs", "", "Comma-separated CIDRs the SSH tunnel may dial; empty disables the tunnel")
 	flags.StringVar(&cfg.tunnel.allowedPorts, "ssh-tunnel-allowed-ports", "22", "Comma-separated ports the SSH tunnel may dial")
 	flags.IntVar(&cfg.tunnel.maxConcurrent, "ssh-tunnel-max-concurrent", 64, "Maximum number of concurrent SSH tunnels")
-	flags.StringVar(&cfg.callHome.address, "maestro-address", "", "Maestro gRPC address; empty disables call-home")
-	flags.StringVar(&cfg.callHome.authority, "maestro-authority", "", "TLS server name for Maestro gRPC")
-	flags.StringVar(&cfg.callHome.siteID, "site-id", "", "Stable site identity registered with Maestro")
+	flags.StringVar(&cfg.callHome.address, "maestro-address", "", "Remediation Orchestrator gRPC address; empty disables call-home")
+	flags.StringVar(&cfg.callHome.authority, "maestro-authority", "", "TLS server name for the Remediation Orchestrator gRPC endpoint")
+	flags.StringVar(&cfg.callHome.siteID, "site-id", "", "Stable site identity registered with Remediation Orchestrator")
 	flags.StringVar(&cfg.callHome.agentInstanceID, "agent-instance-id", "", "Unique identity for this Agent instance")
-	flags.StringVar(&cfg.callHome.clientCertPath, "maestro-client-cert-path", "", "Path to the Agent's Maestro client certificate")
-	flags.StringVar(&cfg.callHome.clientKeyPath, "maestro-client-key-path", "", "Path to the Agent's Maestro client private key")
-	flags.StringVar(&cfg.callHome.rootCAPath, "maestro-root-ca-path", "", "CA bundle used to verify Maestro gRPC")
-	flags.DurationVar(&cfg.callHome.initialBackoff, "maestro-reconnect-initial-backoff", time.Second, "Initial Maestro reconnect backoff")
-	flags.DurationVar(&cfg.callHome.maxBackoff, "maestro-reconnect-max-backoff", 30*time.Second, "Maximum Maestro reconnect backoff")
+	flags.StringVar(&cfg.callHome.clientCertPath, "maestro-client-cert-path", "", "Path to the Agent's Remediation Orchestrator client certificate")
+	flags.StringVar(&cfg.callHome.clientKeyPath, "maestro-client-key-path", "", "Path to the Agent's Remediation Orchestrator client private key")
+	flags.StringVar(&cfg.callHome.rootCAPath, "maestro-root-ca-path", "", "CA bundle used to verify the Remediation Orchestrator gRPC server")
+	flags.DurationVar(&cfg.callHome.initialBackoff, "maestro-reconnect-initial-backoff", time.Second, "Initial Remediation Orchestrator reconnect backoff")
+	flags.DurationVar(&cfg.callHome.maxBackoff, "maestro-reconnect-max-backoff", 30*time.Second, "Maximum Remediation Orchestrator reconnect backoff")
 	flags.Parse(os.Args[1:])
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))

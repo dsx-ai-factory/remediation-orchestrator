@@ -27,7 +27,7 @@ import (
 // ClaimedNode is the selection-facing projection of one instance claimed into
 // a data hall's break-fix VPC: effectively a serial-to-IP mapping. Serial joins
 // the instance to the node registry, because NICo carries no hostname; IP is
-// the instance's overlay address, the only address Maestro can reach the
+// the instance's overlay address, the only address Remediation Orchestrator can reach the
 // machine on while it is claimed.
 type ClaimedNode struct {
 	Serial     string     `json:"serial"`

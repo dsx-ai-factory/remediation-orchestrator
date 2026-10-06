@@ -9,7 +9,7 @@
 // its affiliates is strictly prohibited.
 
 /**
- * Shared dropdown management for Maestro.
+ * Shared dropdown management for Remediation Orchestrator.
  * Creates a single nve-dropdown element that is reused across many triggers,
  * avoiding the performance cost of hundreds of popover elements in the DOM.
  *

@@ -18,7 +18,7 @@ import (
 )
 
 // OIDC reads bearer tokens after a trusted ingress proxy has validated them.
-// It must only be enabled when that proxy is Maestro's sole ingress.
+// It must only be enabled when that proxy is Remediation Orchestrator's sole ingress.
 type OIDC struct {
 	logger *slog.Logger
 }

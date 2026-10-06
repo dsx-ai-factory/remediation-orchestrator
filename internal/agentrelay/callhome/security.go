@@ -162,7 +162,7 @@ func AgentIdentityURI(trustDomain string, tenantUUID uuid.UUID, siteID string) (
 }
 
 // ReplicaIdentityURI returns the URI SAN a certificate issuer must place on a
-// Maestro replica certificate.
+// Remediation Orchestrator replica certificate.
 func ReplicaIdentityURI(trustDomain, replicaID string) (*url.URL, error) {
 	if err := validateDNSName(trustDomain); err != nil {
 		return nil, fmt.Errorf("invalid trust domain: %w", err)
@@ -174,7 +174,7 @@ func ReplicaIdentityURI(trustDomain, replicaID string) (*url.URL, error) {
 }
 
 // ReplicaResolverConfig constrains replica routing to one DNS domain and port;
-// database ownership rows cannot redirect Maestro to arbitrary destinations.
+// database ownership rows cannot redirect Remediation Orchestrator to arbitrary destinations.
 type ReplicaResolverConfig struct {
 	DNSDomain string
 	Port      uint16
@@ -262,7 +262,7 @@ func (r *TLSReplicaClientResolver) ResolveReplica(ctx context.Context, replicaID
 	return callhomev1.NewMaestroReplicaRelayClient(connection), nil
 }
 
-// Close releases every cached channel during Maestro shutdown.
+// Close releases every cached channel during Remediation Orchestrator shutdown.
 func (r *TLSReplicaClientResolver) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

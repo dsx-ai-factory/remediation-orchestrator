@@ -115,7 +115,7 @@ func retryPolicyFromStar(value starlark.Value) (*RetryPolicy, error) {
 func retryParam() scriptrt.Param {
 	return scriptrt.Param{
 		Name:     "retry",
-		Doc:      "Temporal activity retry policy from http.retry_policy. None preserves the existing Maestro default. The legacy True/False form remains supported for compatibility.",
+		Doc:      "Temporal activity retry policy from http.retry_policy. None preserves the existing Remediation Orchestrator default. The legacy True/False form remains supported for compatibility.",
 		Optional: true,
 		Default:  starlark.None,
 	}

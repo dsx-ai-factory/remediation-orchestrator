@@ -29,6 +29,11 @@ import {
 } from './bulk_progress'
 import { ampli, type Ampli } from './ampli'
 import { tenantFetch, navigate } from './tenant_fetch'
+import type {
+    DisplayModal,
+    DisplayModalOptions,
+    ModalResult,
+} from './modal_types'
 
 // Matches --nve-ref-animation-duration-200 from @nvidia-elements/themes
 const DIALOG_FADE_OUT_DURATION_MS = 200
@@ -47,36 +52,13 @@ type DisplayErrorOptions = {
     error?: Error
 }
 
-type ModalButton = {
-    label: string
-    color?: 'brand' | 'danger' | 'warning' | 'neutral'
-    value: string
-}
-
-type DisplayModalOptions<T = void> = {
-    title: string
-    content?: string
-    formContent?: string
-    buttons?: ModalButton[]
-    cancelLabel?: string
-    onSubmit?: (form: Record<string, string>) => Promise<T>
-}
-
-type ModalResult<T = void> = {
-    confirmed: boolean
-    form: Record<string, string>
-    result?: T
-}
-
 declare global {
     interface Window {
         maestro: {
             DIALOG_FADE_OUT_DURATION_MS: number
             displayNotification: (options: DisplayNotificationOptions) => void
             displayError: (options: DisplayErrorOptions) => void
-            displayModal: <T = void>(
-                options: DisplayModalOptions<T>
-            ) => Promise<ModalResult<T>>
+            displayModal: DisplayModal
             startBulkOperation: (
                 options: StartBulkOperationOptions
             ) => Promise<void>
@@ -194,10 +176,16 @@ function displayModal<T = void>({
     title,
     content,
     formContent,
+    showSubmitErrors = false,
+    isSubmitEnabled,
     buttons = [],
     cancelLabel = 'Cancel',
     onSubmit,
 }: DisplayModalOptions<T>): Promise<ModalResult<T>> {
+    if (isSubmitEnabled && !formContent) {
+        throw new Error('isSubmitEnabled requires formContent')
+    }
+
     return new Promise((resolve) => {
         // Create unique IDs
         const dialogId = `maestro-modal-${Date.now()}`
@@ -219,13 +207,22 @@ function displayModal<T = void>({
 
         // Body container with content and form
         let formEl: HTMLFormElement | null = null
-        if (content || formContent) {
+        let submitErrorEl: HTMLElement | null = null
+        if (content || formContent || showSubmitErrors) {
             const bodyEl = document.createElement('div')
             bodyEl.setAttribute('nve-layout', 'column gap:md align:stretch')
 
             // Content
             if (content) {
                 bodyEl.insertAdjacentHTML('beforeend', content)
+            }
+
+            if (showSubmitErrors) {
+                submitErrorEl = document.createElement('nve-alert')
+                submitErrorEl.setAttribute('role', 'alert')
+                submitErrorEl.setAttribute('status', 'danger')
+                submitErrorEl.hidden = true
+                bodyEl.appendChild(submitErrorEl)
             }
 
             // Form content
@@ -240,6 +237,52 @@ function displayModal<T = void>({
 
             dialog.appendChild(bodyEl)
         }
+
+        function clearSubmitError() {
+            if (!submitErrorEl) return
+            submitErrorEl.textContent = ''
+            submitErrorEl.hidden = true
+        }
+
+        function showSubmitError(error: unknown) {
+            if (!submitErrorEl) return
+            submitErrorEl.textContent =
+                error instanceof Error ? error.message : String(error)
+            submitErrorEl.hidden = false
+        }
+
+        function collectForm(): Record<string, string> {
+            if (!formEl) {
+                throw new Error('modal form is not initialized')
+            }
+            const form: Record<string, string> = {}
+            const inputs = dialog.querySelectorAll(
+                'input[name], textarea[name], select[name]'
+            )
+            inputs.forEach((input) => {
+                const el = input as HTMLInputElement
+                if (el.type === 'checkbox' || el.type === 'radio') {
+                    if (el.checked) form[el.name] = el.value || 'on'
+                } else {
+                    form[el.name] = el.value
+                }
+            })
+            return form
+        }
+
+        function updateSubmitAvailability() {
+            if (!formEl || !isSubmitEnabled || submitting) return
+            const enabled = isSubmitEnabled(collectForm())
+            dialog
+                .querySelectorAll<HTMLElement>(
+                    'nve-dialog-footer nve-button[type="submit"]'
+                )
+                .forEach((btn) => {
+                    btn.toggleAttribute('disabled', !enabled)
+                })
+        }
+
+        let submitting = false
 
         function setLoading(loading: boolean) {
             dialog
@@ -283,6 +326,7 @@ function displayModal<T = void>({
                 })
             if (loading) dialog.removeAttribute('closable')
             else dialog.setAttribute('closable', '')
+            if (!loading) updateSubmitAvailability()
         }
 
         // Footer with buttons
@@ -320,12 +364,17 @@ function displayModal<T = void>({
                 } else {
                     button.setAttribute('type', 'button')
                     button.addEventListener('click', async () => {
+                        if (submitting) return
                         const form: Record<string, string> = {}
                         if (onSubmit) {
+                            submitting = true
+                            clearSubmitError()
                             setLoading(true)
                             try {
                                 const result = await onSubmit(form)
                                 ampli.modalSumitted({ 'Modal Title': title })
+                                // Ignore completion after the user dismisses the dialog.
+                                if (!dialog.isConnected) return
                                 dialog.hidePopover()
                                 resolve({
                                     confirmed: true,
@@ -333,10 +382,12 @@ function displayModal<T = void>({
                                     result,
                                 })
                             } catch (err) {
+                                showSubmitError(err)
                                 ampli.modalError({
                                     'Modal Title': title,
                                     error: String(err),
                                 })
+                                submitting = false
                                 setLoading(false)
                             }
                         } else {
@@ -352,38 +403,37 @@ function displayModal<T = void>({
             dialog.appendChild(footer)
         }
 
+        if (formEl && isSubmitEnabled) {
+            formEl.addEventListener('input', updateSubmitAvailability)
+            updateSubmitAvailability()
+        }
+
         // Handle form submission
         if (formEl) {
             formEl.addEventListener('submit', async (e) => {
                 e.preventDefault()
 
-                // Collect form data from inputs
-                const form: Record<string, string> = {}
-                const inputs = dialog.querySelectorAll(
-                    'input[name], textarea[name], select[name]'
-                )
-                inputs.forEach((input) => {
-                    const el = input as HTMLInputElement
-                    if (el.type === 'checkbox' || el.type === 'radio') {
-                        if (el.checked) {
-                            form[el.name] = el.value || 'on'
-                        }
-                    } else {
-                        form[el.name] = el.value
-                    }
-                })
+                const form = collectForm()
+                if (isSubmitEnabled && !isSubmitEnabled(form)) return
                 if (onSubmit) {
+                    if (submitting) return
+                    submitting = true
+                    clearSubmitError()
                     setLoading(true)
                     try {
                         const result = await onSubmit(form)
                         ampli.modalSumitted({ 'Modal Title': title })
+                        // Ignore completion after the user dismisses the dialog.
+                        if (!dialog.isConnected) return
                         dialog.hidePopover()
                         resolve({ confirmed: true, form, result })
                     } catch (err) {
+                        showSubmitError(err)
                         ampli.modalError({
                             'Modal Title': title,
                             error: String(err),
                         })
+                        submitting = false
                         setLoading(false)
                     }
                 } else {
@@ -405,15 +455,17 @@ function displayModal<T = void>({
             throw new Error('global-dialogs container not found')
         }
 
-        // Start hidden to prevent the popover controller from auto-showing
-        // with popover="manual" (which strips the modal backdrop). Removing
-        // hidden in the next frame lets the controller's MutationObserver
-        // call showPopover() while preserving popover="auto" for modals.
+        // Keep hidden through initialization, then open explicitly so NVE does not
+        // choose popover="manual" and close the dialog on its next update.
         dialog.hidden = true
         dialogsContainer.appendChild(dialog)
 
-        requestAnimationFrame(() => {
+        requestAnimationFrame(async () => {
+            await (dialog as HTMLElement & { updateComplete: Promise<boolean> })
+                .updateComplete
+            if (!dialog.isConnected) return
             dialog.hidden = false
+            dialog.showPopover()
             ampli.modalOpened({ 'Modal Title': title })
 
             // Focus first input if present

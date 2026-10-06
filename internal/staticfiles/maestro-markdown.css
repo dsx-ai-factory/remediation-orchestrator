@@ -11,7 +11,7 @@
  */
 
 /* ==========================================================================
-   MAESTRO MARKDOWN STYLES
+   REMEDIATION ORCHESTRATOR MARKDOWN STYLES
    Adapted from @nve-labs/markdown component styles
    Apply .maestro-markdown class to container wrapping markdown content
    ========================================================================== */
@@ -417,7 +417,7 @@
 }
 
 /* ==========================================================================
-   HEADING ANCHORS (Maestro-specific)
+   HEADING ANCHORS (Remediation Orchestrator-specific)
    ========================================================================== */
 
 .maestro-markdown .heading-anchor {

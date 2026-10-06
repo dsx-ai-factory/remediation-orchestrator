@@ -20,7 +20,7 @@ authentication row instead uses the independently configured
 
 ## Endpoint inventory
 
-| Method and path | Parameters or body used by Maestro | Immutable public evidence | Result |
+| Method and path | Parameters or body used by Remediation Orchestrator | Immutable public evidence | Result |
 | --- | --- | --- | --- |
 | `GET /tenant/current` | none | [path and operation](https://github.com/NVIDIA/infra-controller-rest/blob/fe82b1604a95a9adfd6513de4eadb7094567961b/openapi/spec.yaml#L366-L397) | Proven |
 | `GET /site` | `tenantId`, `pageSize`, `pageNumber` | [path, operation, and queries](https://github.com/NVIDIA/infra-controller-rest/blob/fe82b1604a95a9adfd6513de4eadb7094567961b/openapi/spec.yaml#L773-L877) | Proven |
@@ -68,8 +68,8 @@ when every field in that row appears in the cited public schema.
 | Instance delete | `machineHealthIssue`, `category`, `summary`, `details`, `isRepairTenant` | [delete schemas](https://github.com/NVIDIA/infra-controller-rest/blob/fe82b1604a95a9adfd6513de4eadb7094567961b/openapi/spec.yaml#L15585-L15626) | Proven |
 | API error | `message`, `data` | [CarbideAPIError](https://github.com/NVIDIA/infra-controller-rest/blob/fe82b1604a95a9adfd6513de4eadb7094567961b/sdk/standard/model_carbide_api_error.go#L20-L28) | Field names proven; `data` type blocked |
 | Request-repair alert message | `issue_category`, `summary`, `details` | [compatible Core v0.8.0 construction](https://github.com/NVIDIA/infra-controller-core/blob/9d1d15f096f38f782744a37af80537c89e2d6f6b/crates/api/src/handlers/instance.rs#L298-L311) | Supplemental proof; scope disposition required |
-| `BrokenInstance` | `machineId`, `chassisSerial`, `instanceId`, `instanceName`, `model`, `ipAddress`, `site`, `org`, `orgDisplayName`, `message`, `faultInjectionCode`, `rackIdentifier`, `canonicalName`, `instanceStatus`, `instanceStatusUpdateTime`, `machineLabels`, `instanceLabels`, `instanceTypeId`, `instanceTypeName`, `datacenterName`, `clusterId`, `healthAlerts`, `machineStatus`, `serverName` | No Forge schema: this is a Maestro Temporal/Starlark record | Blocked pending explicit scope disposition; all 24 fields preserved |
-| `HealthAlertMessage` | `issueCategory`, `summary`, `details` | No Forge schema: this is nested in the Maestro `BrokenInstance` record | Blocked pending explicit scope disposition; all fields preserved |
+| `BrokenInstance` | `machineId`, `chassisSerial`, `instanceId`, `instanceName`, `model`, `ipAddress`, `site`, `org`, `orgDisplayName`, `message`, `faultInjectionCode`, `rackIdentifier`, `canonicalName`, `instanceStatus`, `instanceStatusUpdateTime`, `machineLabels`, `instanceLabels`, `instanceTypeId`, `instanceTypeName`, `datacenterName`, `clusterId`, `healthAlerts`, `machineStatus`, `serverName` | No Forge schema: this is a Remediation Orchestrator Temporal/Starlark record | Blocked pending explicit scope disposition; all 24 fields preserved |
+| `HealthAlertMessage` | `issueCategory`, `summary`, `details` | No Forge schema: this is nested in the Remediation Orchestrator `BrokenInstance` record | Blocked pending explicit scope disposition; all fields preserved |
 
 ## Blockers
 
@@ -90,7 +90,7 @@ changing behavior during source publication.
 3. The public error schema defines `data` as an arbitrary object. The adapter
    decodes it as `map[string]string`. The field name is proven, but full type
    compatibility is not.
-4. `BrokenInstance` and `HealthAlertMessage` are Maestro Temporal/Starlark
+4. `BrokenInstance` and `HealthAlertMessage` are Remediation Orchestrator Temporal/Starlark
    records rather than Forge REST payloads. Their serialized fields and all 24
    `BrokenInstance` attributes remain unchanged. The owner must explicitly
    exclude these records from the Forge REST proof requirement or identify the

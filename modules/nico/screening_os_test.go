@@ -13,6 +13,7 @@ package nico
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -33,9 +34,14 @@ func screeningImage() ScreeningImageConfig {
 	}
 }
 
+// screeningConfig is validConfig with a screening image and, since the
+// reconciler registers the image against a site, a site on every hall.
 func screeningConfig() ModuleConfig {
 	cfg := validConfig()
 	cfg.ScreeningImage = screeningImage()
+	for i := range cfg.DataHalls {
+		cfg.DataHalls[i].SiteID = testScreeningSiteID
+	}
 	return cfg
 }
 
@@ -117,12 +123,27 @@ func TestScreeningImageDefaults(t *testing.T) {
 	if got := empty.rootFsLabel(); got != "cloudimg-rootfs" {
 		t.Fatalf("rootFsLabel() = %q, want the Ubuntu cloud image label", got)
 	}
-	custom := ScreeningImageConfig{OSName: "custom", RootFsLabel: "rootfs"}
+	if got := empty.syncTimeout(); got != 30*time.Minute {
+		t.Fatalf("syncTimeout() = %s, want 30m", got)
+	}
+	if got := empty.pollInterval(); got != 30*time.Second {
+		t.Fatalf("pollInterval() = %s, want 30s", got)
+	}
+	custom := ScreeningImageConfig{OSName: "custom", RootFsLabel: "rootfs", SyncTimeout: 2 * time.Hour, PollInterval: 5 * time.Minute}
 	if got := custom.baseName(); got != "custom" {
 		t.Fatalf("baseName() = %q, want custom", got)
 	}
 	if got := custom.rootFsLabel(); got != "rootfs" {
 		t.Fatalf("rootFsLabel() = %q, want rootfs", got)
+	}
+	if got := custom.syncTimeout(); got != 2*time.Hour {
+		t.Fatalf("syncTimeout() = %s, want 2h", got)
+	}
+	if got := custom.pollInterval(); got != 5*time.Minute {
+		t.Fatalf("pollInterval() = %s, want 5m", got)
+	}
+	if got := empty.reconcileInterval(); got != time.Hour {
+		t.Fatalf("reconcileInterval() = %s, want 1h", got)
 	}
 }
 
@@ -173,6 +194,18 @@ func TestValidateScreening(t *testing.T) {
 		"auth type alone":       {mutate: func(c *ModuleConfig) { c.ScreeningImage.ImageAuthType = "bearer" }, wantErr: "must be set together"},
 		"token path alone":      {mutate: func(c *ModuleConfig) { c.ScreeningImage.ImageAuthTokenPath = "/run/secrets/t" }, wantErr: "must be set together"},
 		"unknown auth type":     {mutate: func(c *ModuleConfig) { *c = withAuth; c.ScreeningImage.ImageAuthType = "oauth" }, wantErr: "one of basic, bearer, token"},
+		"custom timing": {mutate: func(c *ModuleConfig) {
+			c.ScreeningImage.SyncTimeout = time.Hour
+			c.ScreeningImage.PollInterval = time.Minute
+		}},
+		"stray timing when off":       {mutate: func(c *ModuleConfig) { *c = validConfig(); c.ScreeningImage.PollInterval = time.Minute }, wantErr: "image_url and image_sha are required"},
+		"negative poll interval":      {mutate: func(c *ModuleConfig) { c.ScreeningImage.PollInterval = -time.Second }, wantErr: "poll_interval -1s must be positive"},
+		"negative timeout":            {mutate: func(c *ModuleConfig) { c.ScreeningImage.SyncTimeout = -time.Minute }, wantErr: "must be positive"},
+		"negative reconcile interval": {mutate: func(c *ModuleConfig) { c.ScreeningImage.ReconcileInterval = -time.Hour }, wantErr: "reconcile_interval -1h0m0s must be positive"},
+		"poll slower than sync": {mutate: func(c *ModuleConfig) {
+			c.ScreeningImage.SyncTimeout = time.Minute
+			c.ScreeningImage.PollInterval = 2 * time.Minute
+		}, wantErr: "must not exceed sync_timeout"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := screeningConfig()
@@ -195,11 +228,34 @@ func TestValidateRunsScreeningChecks(t *testing.T) {
 	if err := screeningConfig().Validate(); err != nil {
 		t.Fatalf("Validate() with a full screening config = %v, want nil", err)
 	}
-	broken := screeningConfig()
-	broken.ScreeningImage.ImageSha = "3fa85f64"
-	err := broken.Validate()
-	if err == nil || !strings.Contains(err.Error(), "image_sha") {
-		t.Fatalf("Validate() error = %v, want the screening digest error to surface", err)
+	for name, tc := range map[string]struct {
+		mutate  func(c *ModuleConfig)
+		wantErr string
+	}{
+		"digest error surfaces": {mutate: func(c *ModuleConfig) { c.ScreeningImage.ImageSha = "3fa85f64" }, wantErr: "image_sha"},
+		"hall without site":     {mutate: func(c *ModuleConfig) { c.DataHalls[0].SiteID = "" }, wantErr: "data_halls[0].site_id is required when screening_image is configured"},
+		"rest disabled": {
+			mutate: func(c *ModuleConfig) {
+				c.DisableNICoREST = true
+				c.DataHalls[0].AdminGRPCAddr = "localhost:9090"
+				c.AdminGRPCAuthority = "nico"
+				c.AdminClientCertPath, c.AdminClientKeyPath, c.AdminRootCAPath = "/c", "/k", "/ca"
+			},
+			wantErr: "screening_image requires NICo REST",
+		},
+		"site optional when off": {mutate: func(c *ModuleConfig) { *c = validConfig(); c.DataHalls[0].SiteID = "" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := screeningConfig()
+			tc.mutate(&cfg)
+			err := cfg.Validate()
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("Validate() = %v, want containing %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 

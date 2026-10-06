@@ -15,11 +15,11 @@ package maestro.agentrelay.callhome.v1;
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
-// AgentCallHome carries Maestro relay operations over one Agent-initiated
+// AgentCallHome carries Remediation Orchestrator relay operations over one Agent-initiated
 // connection.
 //
 // The Agent must send RegisterAgent as the first message on a new stream.
-// Maestro must answer with RegistrationResult before sending relay requests.
+// Remediation Orchestrator must answer with RegistrationResult before sending relay requests.
 // A request_id must be unique among requests in flight on the stream, and the
 // Agent must send exactly one terminal RelayResponse for every accepted
 // request. Cancellation is best-effort: a terminal response can race with a
@@ -32,7 +32,7 @@ service AgentCallHome {
     rpc Tunnel(stream TunnelMessage) returns (stream TunnelMessage);
 }
 
-// MaestroReplicaRelay forwards operations to the Maestro replica that owns an
+// MaestroReplicaRelay forwards operations to the Remediation Orchestrator replica that owns an
 // Agent connection. Authentication and authorization are enforced by the
 // internal gRPC listener rather than by fields supplied in these messages.
 service MaestroReplicaRelay {
@@ -49,7 +49,7 @@ message ReplicaRelayRequest {
     RelayRequest request = 4;
 }
 
-// AgentMessage contains one message sent from an Agent to Maestro.
+// AgentMessage contains one message sent from an Agent to Remediation Orchestrator.
 message AgentMessage {
     oneof payload {
         RegisterAgent register = 1;
@@ -58,7 +58,7 @@ message AgentMessage {
     }
 }
 
-// MaestroMessage contains one message sent from Maestro to an Agent.
+// MaestroMessage contains one message sent from Remediation Orchestrator to an Agent.
 message MaestroMessage {
     oneof payload {
         RegistrationResult registration = 1;
@@ -93,7 +93,7 @@ enum Capability {
     CAPABILITY_SSH_TUNNEL = 3;
 }
 
-// RegistrationResult is Maestro's single response to RegisterAgent.
+// RegistrationResult is Remediation Orchestrator's single response to RegisterAgent.
 message RegistrationResult {
     oneof result {
         RegistrationAccepted accepted = 1;
@@ -110,7 +110,7 @@ message RegistrationAccepted {
     // heartbeat_interval is the maximum interval between Agent heartbeats.
     google.protobuf.Duration heartbeat_interval = 2;
 
-    // protocol_version is the version selected by Maestro for this stream.
+    // protocol_version is the version selected by Remediation Orchestrator for this stream.
     uint32 protocol_version = 3;
 }
 
@@ -172,7 +172,7 @@ message CancelRelayRequest {
 }
 
 // OpenTunnelRequest asks the Agent to establish a dedicated Tunnel stream and
-// connect it to target. Only Maestro supplies the target.
+// connect it to target. Only Remediation Orchestrator supplies the target.
 message OpenTunnelRequest {
     // tunnel_id is unique among tunnels in flight for the Agent session.
     string tunnel_id = 1;
@@ -195,7 +195,7 @@ message CancelTunnelRequest {
 // TunnelMessage frames one dedicated TCP tunnel over an Agent-initiated gRPC
 // stream.
 //
-// The Agent sends TunnelAttach first. Maestro validates the authenticated
+// The Agent sends TunnelAttach first. Remediation Orchestrator validates the authenticated
 // Agent identity, active session_id, and pending tunnel_id, then replies with
 // TunnelAccepted. The Agent subsequently sends either TunnelConnected or a
 // RelayError. Data can flow in both directions only after TunnelConnected.
@@ -223,7 +223,7 @@ message ReplicaTunnelOpen {
 }
 
 // TunnelAttach correlates a new Agent stream with an accepted call-home
-// session and a pending request from Maestro.
+// session and a pending request from Remediation Orchestrator.
 message TunnelAttach {
     string session_id = 1;
     string tunnel_id = 2;

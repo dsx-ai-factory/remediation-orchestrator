@@ -28,7 +28,7 @@ require_approval = false
 
 [modules.history]
 
-# The example uses Maestro's Postgres-backed durable key-value store for
+# The example uses Remediation Orchestrator's Postgres-backed durable key-value store for
 # workflow metadata. Slurm and BCM remain the source of truth for node state.
 [modules.kv]
 

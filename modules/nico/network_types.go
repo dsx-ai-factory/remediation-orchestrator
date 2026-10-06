@@ -273,7 +273,7 @@ type ResolveBreakfixNetworkContextArgs struct {
 	BreakfixVPCQuery string `json:"breakfix_vpc_query,omitempty"`
 }
 
-// BreakfixNetworkContext contains the Maestro and Break-Fix VPC pair for one site.
+// BreakfixNetworkContext contains the Remediation Orchestrator and Break-Fix VPC pair for one site.
 type BreakfixNetworkContext struct {
 	DataHall      string `json:"data_hall,omitempty"`
 	SiteID        string `json:"site_id"`

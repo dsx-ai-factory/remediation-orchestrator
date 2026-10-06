@@ -125,7 +125,7 @@ export default defineConfig(({ command }) => ({
         ...(command === 'build'
             ? [
                   visualizer({
-                      title: 'Maestro Frontend Bundle Visualizer',
+                      title: 'Remediation Orchestrator Frontend Bundle Visualizer',
                       filename: 'dist/stats.html',
                       template: 'treemap',
                       gzipSize: true,

@@ -4,8 +4,18 @@
     "title": "Test Result",
     "description": "What a single test measured, over which units, and what was concluded from it. The measurement and the conclusion are kept in separate places on purpose: metrics record what was seen, and the verdict records how that compared against the criteria it was judged by. Pass or fail lives only in the verdict, never inferred from the metrics by a reader.",
     "type": "object",
-    "required": ["test_name", "targets", "metrics", "is_complete"],
+    "required": ["result_id", "test_name", "targets", "metrics", "is_complete"],
     "properties": {
+        "result_id": {
+            "description": "Identifier for this result, so a document outside the record can cite this one result: a particular run of a test over particular units, at a particular time. The shape is the producer's: it has to be unique within this record, nested results included, and stable for as long as the record is, and nothing else. It does not have to be unique across records, so a citation names the record_id beside it.",
+            "type": "string",
+            "examples": [
+                "fast-nccl:single_node/n-03",
+                "multinccl/bisect_r2_upper",
+                "tests/storage/test_mounts::test_mount[node-a]",
+                "3d6f0b9e-1c2a-4f57-8e41-9a0c5b7d2e16"
+            ]
+        },
         "test_name": {
             "description": "Stable test name, consistent across runs so results correlate over time.",
             "type": "string",

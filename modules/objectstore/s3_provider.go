@@ -71,7 +71,7 @@ func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (
 
 		// When we use custom base endpoints, the SDK fails to identify the region. In our case, we don't
 		// really have a region to specify because the object store service is running in the same region
-		// as maestro is and we will ONLY be interacting with that object store service. Setting it to "auto".
+		// as Remediation Orchestrator is and we will ONLY be interacting with that object store service. Setting it to "auto".
 		o.Region = "auto"
 		if mc.Region != "" {
 			// The current use case of this parameter is when we have to read from

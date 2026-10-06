@@ -2028,3 +2028,17 @@ func TestRuntime_DeprecatedParam(t *testing.T) {
 		}
 	})
 }
+
+// a storage no script workflow recorded into reports no running workflow,
+// so a caller can tell the REPL or an agent from a script run
+func TestThreadLocalStorageRunningWorkflow(t *testing.T) {
+	tls := NewThreadLocalStorage("", "")
+	if _, _, ok := tls.RunningWorkflow(); ok {
+		t.Fatal("fresh storage reports a running workflow")
+	}
+	tls.SetRunningWorkflow("pipeline.star", "pipeline_main")
+	script, workflowName, ok := tls.RunningWorkflow()
+	if !ok || script != "pipeline.star" || workflowName != "pipeline_main" {
+		t.Errorf("RunningWorkflow() = (%q, %q, %v), want the recorded pair", script, workflowName, ok)
+	}
+}

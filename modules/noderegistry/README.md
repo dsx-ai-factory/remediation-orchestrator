@@ -8,7 +8,7 @@ The **Node Registry** is a system for storing all identifiers used for a node ac
 - Converting between datacenter node identifier and IP address, for executing commands, through a public cloud API.
 - Other use cases.
 
-The Node Registry consists of Maestro modules to:
+The Node Registry consists of Remediation Orchestrator modules to:
 - Retrieve node identifier information from a database,
 - Gather node identifier information from external sources,
 - Populate node registry information into the node database.
@@ -165,7 +165,7 @@ This section provides a step-by-step guide for onboarding a new cluster into the
 
 ### Step 1: Configure NodeRegistry, ScriptNodeRegistryPopulator and SyncNodeRegistry
 
-1. **Edit your Maestro configuration file** (e.g., `maestro.toml`) to enable the `noderegistry` and `scriptnoderegistrypopulator` modules, and configure `syncnoderegistry` to use the script collector:
+1. **Edit your Remediation Orchestrator configuration file** (e.g., `maestro.toml`) to enable the `noderegistry` and `scriptnoderegistrypopulator` modules, and configure `syncnoderegistry` to use the script collector:
 
     ```toml
     [modules.syncnoderegistry]
@@ -180,7 +180,7 @@ This section provides a step-by-step guide for onboarding a new cluster into the
 
 ### Step 2: Implement a Script Populator
 
-1. **Write a maestro script** in starlark that:
+1. **Write a Remediation Orchestrator script** in starlark that:
     - Connects to your cluster's apis containing node information
     - Extracts node information.
     - Formats each node as a dictionary with required fields:
@@ -197,11 +197,11 @@ This section provides a step-by-step guide for onboarding a new cluster into the
 
 ### Step 3: Deploy the Populator Script
 
-- Ensure the populator script has been deployed to maestro
+- Ensure the populator script has been deployed to Remediation Orchestrator
 
 ### Step 4: Run the Sync Process and Verify
 
-- Wait for maestro's `schedule_populate_node_registry` workflow to run in your cluster (you can also trigger the schedule to force a sync). This should run your populator script
-- Verify the contents of noderegistry are as you expect by visiting the noderegistry page in maestro under Debug > Noderegistry
+- Wait for Remediation Orchestrator's `schedule_populate_node_registry` workflow to run in your cluster (you can also trigger the schedule to force a sync). This should run your populator script
+- Verify the contents of noderegistry are as you expect by visiting the noderegistry page in Remediation Orchestrator under Debug > Noderegistry
 
 You have now onboarded your cluster onto noderegistry

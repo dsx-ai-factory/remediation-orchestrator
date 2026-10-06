@@ -84,7 +84,7 @@ function readTheme(): ChartTheme {
 // the referential stability it requires between renders.
 //
 // Caveat: the window.addEventListener calls run at import time. This is
-// safe because Maestro's bundle is parsed exclusively by a browser (no
+// safe because Remediation Orchestrator's bundle is parsed exclusively by a browser (no
 // SSR, no Node test runtime). If either ever changes, move these inside
 // `subscribe` behind a first-call guard.
 let cachedTheme: ChartTheme = readTheme()

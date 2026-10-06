@@ -84,7 +84,7 @@ func TestEnvironmentExecutesAndReplaysFunction(t *testing.T) {
 		if got := description.ExecutionConfig.WorkflowRunTimeout.AsDuration(); got != expected.runTimeout {
 			t.Fatalf("%s run timeout = %s, want %s", expected.workflowType, got, expected.runTimeout)
 		}
-		// Functions run under the default tenant, as Maestro's own function calls do.
+		// Functions run under the default tenant, as Remediation Orchestrator's own function calls do.
 		var tenantUUID string
 		if decodeErr := converter.GetDefaultDataConverter().FromPayload(description.WorkflowExecutionInfo.SearchAttributes.GetIndexedFields()[workflowexec.SearchAttributeTenantUUID], &tenantUUID); decodeErr != nil {
 			t.Fatal(decodeErr)

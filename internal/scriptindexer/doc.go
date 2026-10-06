@@ -8,18 +8,18 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-// Package scriptindexer provides opt-in analytics and introspection for Maestro script workflows.
+// Package scriptindexer provides opt-in analytics and introspection for Remediation Orchestrator script workflows.
 //
 // # Overview
 //
-// The scriptindexer enables observability into Maestro's Starlark-based workflow executions by
+// The scriptindexer enables observability into the orchestrator's Starlark-based workflow executions by
 // analyzing Temporal workflow histories and extracting structured events. It operates as a
 // background system that replays workflow executions and indexes the results into PostgreSQL
 // for querying and analysis.
 //
 // # Why It Exists
 //
-// Maestro scripts execute as Temporal workflows, providing durability and fault tolerance.
+// Remediation Orchestrator scripts execute as Temporal workflows, providing durability and fault tolerance.
 // However, the raw Temporal history is opaque - it contains low-level execution details but
 // lacks semantic understanding of what the script is doing. The scriptindexer bridges this gap by:
 //
@@ -88,7 +88,7 @@
 //
 // # Usage
 //
-// The indexer integrates seamlessly into Maestro:
+// The indexer integrates seamlessly into Remediation Orchestrator:
 //
 //	indexer := scriptindexer.New(
 //	    ctx, store, dbPool, temporalClient, runtime, logger, config, worker, mux,

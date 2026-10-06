@@ -1,13 +1,13 @@
 ---
 sidebar_position: 2
-description: Configure Maestro's built-in role-based access control and understand its roles and scopes.
+description: Configure Remediation Orchestrator's built-in role-based access control and understand its roles and scopes.
 ---
 
 # Authorization
 
-Maestro's built-in role-based access control (RBAC) maps OIDC groups, role claims, and authenticated client IDs to a role for each tenant. A role grants a set of scopes, which control the UI actions and API endpoints an identity can use.
+Remediation Orchestrator's built-in role-based access control (RBAC) maps OIDC groups, role claims, and authenticated client IDs to a role for each tenant. A role grants a set of scopes, which control the UI actions and API endpoints an identity can use.
 
-Enable built-in RBAC by setting `MAESTRO_AUTHORIZATION_PROVIDER=rbac`. When authorization is disabled, Maestro does not enforce role or scope checks. See the deployment checklist for authentication prerequisites.
+Enable built-in RBAC by setting `MAESTRO_AUTHORIZATION_PROVIDER=rbac`. When authorization is disabled, Remediation Orchestrator does not enforce role or scope checks. See the deployment checklist for authentication prerequisites.
 
 ## How role mapping works
 
@@ -34,7 +34,7 @@ client_id = "script-manager-client-id"
 role = "script-uploader"
 ```
 
-`group` and `claim_role` must exactly match values in the authenticated token. `client_id` must exactly match the calling application's authenticated client ID (`azp` in an Entra v2 token or `appid` in a v1 token). Maestro checks group mappings first, then role mappings, then client mappings. Within each list, the first match wins. If nothing matches, Maestro assigns `default_role`; set it to `no-access` to require an explicit mapping for access. Access is granted only where a tenant grants it, so if `default_role` is absent, or set to something Maestro does not recognize, the identity receives `no-access`. Open tenants are configured with `default_role = "viewer"` rather than relying on an omitted value.
+`group` and `claim_role` must exactly match values in the authenticated token. `client_id` must exactly match the calling application's authenticated client ID (`azp` in an Entra v2 token or `appid` in a v1 token). Remediation Orchestrator checks group mappings first, then role mappings, then client mappings. Within each list, the first match wins. If nothing matches, the orchestrator assigns `default_role`; set it to `no-access` to require an explicit mapping for access. Access is granted only where a tenant grants it, so if `default_role` is absent, or set to an unrecognized role, the identity receives `no-access`. Open tenants are configured with `default_role = "viewer"` rather than relying on an omitted value.
 
 Use the least-privileged role that supports the identity's work. The human roles are hierarchical: each role includes all scopes from the roles above it in the following table. `script-uploader` is separate from that hierarchy.
 
@@ -49,7 +49,7 @@ Use the least-privileged role that supports the identity's work. The human roles
 
 For example, a `maintainer` has every `viewer` and `operator` scope in addition to the scopes listed for `maintainer`.
 
-A role name Maestro does not recognize is reported rather than guessed. The entry is rejected when the config is saved, and a config already in the store is listed on that tenant's detail page. A mapping naming an unknown role still matches its members but grants them nothing, rather than dropping the entry and sending them to the default. Otherwise a typo in a mapping written to hold a group back would hand them the tenant default instead. A `default_role` that was written and does not resolve falls to `no-access`, because a misspelling of `viewer` and a misspelling of `no-access` look the same and only one of those guesses is safe. Leaving `default_role` unset grants nothing either, since access is granted only where a tenant grants it; open tenants set `default_role = "viewer"` explicitly. Role names match exactly, so `Viewer` is not `viewer` and does not resolve; the error lists the names that are accepted.
+A role name Remediation Orchestrator does not recognize is reported rather than guessed. The entry is rejected when the config is saved, and a config already in the store is listed on that tenant's detail page. A mapping naming an unknown role still matches its members but grants them nothing, rather than dropping the entry and sending them to the default. Otherwise a typo in a mapping written to hold a group back would hand them the tenant default instead. A `default_role` that was written and does not resolve falls to `no-access`, because a misspelling of `viewer` and a misspelling of `no-access` look the same and only one of those guesses is safe. Leaving `default_role` unset grants nothing either, since access is granted only where a tenant grants it; open tenants set `default_role = "viewer"` explicitly. Role names match exactly, so `Viewer` is not `viewer` and does not resolve; the error lists the names that are accepted.
 
 `no-access` applies to machine identities the same way it applies to people: a service account whose group, role claim, or client ID is mapped only in the tenants it serves has no access to any other tenant that sets `default_role = "no-access"`. Note that `none` is not a role name. This product already uses that word for the opposite meaning, since `MAESTRO_AUTHORIZATION_PROVIDER = none` turns authorization off entirely.
 
@@ -88,7 +88,7 @@ Modules can add scopes. A module-defined scope is granted to its configured mini
 
 ## Site Admin
 
-Site Admin is a deployment-wide privilege, not a role that can be assigned in a tenant's `[rbac]` mapping. It is intended for operators who administer tenants across the Maestro deployment.
+Site Admin is a deployment-wide privilege, not a role that can be assigned in a tenant's `[rbac]` mapping. It is intended for operators who administer tenants across the Remediation Orchestrator deployment.
 
 Configure the OIDC groups that receive this privilege with `MAESTRO_SITE_ADMIN_GROUPS`, as a comma-separated list. For example:
 
@@ -98,7 +98,7 @@ MAESTRO_SITE_ADMIN_GROUPS=maestro-site-admins,platform-operators
 
 When RBAC is enabled, members of a configured Site Admin group receive the `site:admin` scope and are authorized for all scopes. This includes creating, deleting, and deactivating tenants. Do not add ordinary tenant administrators to a Site Admin group.
 
-If `MAESTRO_SITE_ADMIN_GROUPS` is empty, no user receives `site:admin`. When authorization is disabled, this setting has no effect because Maestro allows all requests.
+If `MAESTRO_SITE_ADMIN_GROUPS` is empty, no user receives `site:admin`. When authorization is disabled, this setting has no effect because Remediation Orchestrator allows all requests.
 
 ## Verify access
 

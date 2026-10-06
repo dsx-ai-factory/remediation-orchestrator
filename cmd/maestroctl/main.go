@@ -85,7 +85,7 @@ func newRootCommand(stdout, stderr io.Writer) *ffcli.Command {
 	scriptsCommand := &ffcli.Command{
 		Name:        "scripts",
 		ShortUsage:  "maestroctl scripts <discover|prepare|validate|plan|deploy|test|format>",
-		ShortHelp:   "Manage Maestro script bundles.",
+		ShortHelp:   "Manage Remediation Orchestrator script bundles.",
 		FlagSet:     scriptsFlags,
 		Subcommands: []*ffcli.Command{newDiscoverCommand(stdout, stderr), newPrepareCommand(stdout, stderr), validateCommand, planCommand, deployCommand, newTestCommand(stdout, stderr), newFormatCommand(stdout, stderr)},
 		Exec: func(context.Context, []string) error {
@@ -98,7 +98,7 @@ func newRootCommand(stdout, stderr io.Writer) *ffcli.Command {
 	return &ffcli.Command{
 		Name:        "maestroctl",
 		ShortUsage:  "maestroctl scripts <discover|prepare|validate|plan|deploy|test|format>",
-		ShortHelp:   "Manage a Maestro deployment.",
+		ShortHelp:   "Manage a Remediation Orchestrator deployment.",
 		FlagSet:     rootFlags,
 		Subcommands: []*ffcli.Command{scriptsCommand},
 		Exec: func(_ context.Context, args []string) error {

@@ -1,6 +1,6 @@
 # starlarkutil Overview
 
-The `starlarkutil` package provides helpers for parsing and validating Starlark snippets used across Maestro workflows.
+The `starlarkutil` package provides helpers for parsing and validating Starlark snippets used across Remediation Orchestrator workflows.
 
 ## Parsing
 - `ParseFunction`: parse a standalone function definition and capture its metadata, parameter list, docstring, and AST.

@@ -33,7 +33,7 @@
         <script
             type="module"
             src="{{frontendDevServerURL}}/@vite/client"
-            onerror="(function(){var b=document.createElement('div');b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;padding:16px 24px;background:#b91c1c;color:#fff;font:bold 16px/1.5 system-ui,sans-serif;text-align:center';b.innerHTML='Vite dev server is not running on <code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>{{frontendDevServerURL}}</code>.<br>This serves statics in local dev. To fix, in a separate terminal, run:<br><code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>bazel run //internal/staticfiles:dev</code><br><br><span style=font-size:13px>Advanced: If you are running Maestro on a different host or port, please set <code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>MAESTRO_FRONTEND_DEV_SERVER_HOST</code> and/or <code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>MAESTRO_FRONTEND_DEV_SERVER_PORT</code> env vars for both backend and frontend servers.</span>';document.addEventListener('DOMContentLoaded',function(){document.body.prepend(b)})})()"
+            onerror="(function(){var b=document.createElement('div');b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;padding:16px 24px;background:#b91c1c;color:#fff;font:bold 16px/1.5 system-ui,sans-serif;text-align:center';b.innerHTML='Vite dev server is not running on <code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>{{frontendDevServerURL}}</code>.<br>This serves statics in local dev. To fix, in a separate terminal, run:<br><code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>bazel run //internal/staticfiles:dev</code><br><br><span style=font-size:13px>Advanced: If you are running Remediation Orchestrator on a different host or port, please set <code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>MAESTRO_FRONTEND_DEV_SERVER_HOST</code> and/or <code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>MAESTRO_FRONTEND_DEV_SERVER_PORT</code> env vars for both backend and frontend servers.</span>';document.addEventListener('DOMContentLoaded',function(){document.body.prepend(b)})})()"
         ></script>
         <script type="module">
             import { injectIntoGlobalHook } from '{{frontendDevServerURL}}/@react-refresh'
@@ -67,7 +67,7 @@
         <link
             rel="icon"
             href="{{logoDataURL}}"
-            type="image/svg+xml"
+            type="image/vnd.microsoft.icon"
         />
         <style>
             :root {
@@ -179,7 +179,11 @@
                         href="/"
                         nve-layout="row gap:xs align:vertical-center"
                     >
-                        <div style="width: 28px">{{logo}}</div><span nve-text="heading sm emphasis semibold">Maestro</span></a
+                        <span
+                            nve-text="body sm emphasis semibold"
+                            style="display: block; max-width: 7rem; white-space: normal"
+                            >Remediation Orchestrator</span
+                        ></a
                     >
                     {{if not (hideNav .)}} {{if hasEnvironments}}
                     <nve-divider orientation="vertical"></nve-divider>

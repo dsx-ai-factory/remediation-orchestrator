@@ -8,7 +8,7 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-// Small utility to see what binaries are available from maestro's registry and run them.
+// Small utility to see what binaries are available from Remediation Orchestrator's registry and run them.
 package main
 
 import (

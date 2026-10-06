@@ -8,7 +8,7 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-# Maestro node health check -- copy this block, paste into the Maestro REPL at
+# Remediation Orchestrator node health check -- copy this block and paste it into the REPL at
 # Set HOSTNAME, then submit. The cluster_id is taken from the REPL session
 # (set via the "Cluster ID" field on Create REPL Session) or the deployment
 # default; no need to hardcode it here.

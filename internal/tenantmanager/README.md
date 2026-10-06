@@ -1,10 +1,10 @@
 # TenantManager
 
-Loader and per-tenant resolved-artifact builder for Maestro tenants.
+Loader and per-tenant resolved-artifact builder for Remediation Orchestrator tenants.
 
 ## Overview
 
-`tenantmanager` is the orchestrator that sits between `tenantstore` (persistence), `moduleloader` (dynamic module introspection), and the rest of Maestro (router, REPL, integration tests). It owns the `TenantManager` struct, which fetches tenant records, parses their TOML config, and assembles a fully resolved `TenantInfo` with artifacts such as `UIRegistry` and `FileSources`.
+`tenantmanager` is the orchestrator that sits between `tenantstore` (persistence), `moduleloader` (dynamic module introspection), and the rest of Remediation Orchestrator (router, REPL, integration tests). It owns the `TenantManager` struct, which fetches tenant records, parses their TOML config, and assembles a fully resolved `TenantInfo` with artifacts such as `UIRegistry` and `FileSources`.
 
 The package is deliberately separate from `internal/tenant`:
 

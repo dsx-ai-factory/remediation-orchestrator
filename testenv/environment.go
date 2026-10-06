@@ -75,7 +75,7 @@ func (ia *integrationActivities) getAllFeatureFlagsFromStore(ctx context.Context
 // to a MeterProvider (and ManualReader) that belongs to a different test.
 var meterProviderMu sync.Mutex
 
-// Environment provides a complete in-process Maestro environment for testing
+// Environment provides a complete in-process Remediation Orchestrator environment for testing
 type Environment struct {
 	// Test context
 	ctx    context.Context
@@ -85,7 +85,7 @@ type Environment struct {
 	clusterID    string
 	datacenterID string
 
-	// Core Maestro services - direct access to primitives
+	// Core Remediation Orchestrator services - direct access to primitives
 	TemporalService temporaltest.TemporalInstance
 
 	Maestro     *core.Maestro
@@ -220,9 +220,11 @@ type Config struct {
 	// Authorization
 	Authorizer   authz.Authorizer // nil → AllowAllAuthorizer
 	TestUserRole string           // non-empty → inject this role for all requests (overridable per-request via X-Test-Role header)
+
+	EnableScriptBundleRoutes bool
 }
 
-// New starts the existing Maestro test harness without Go testing or Bazel asset lookup.
+// New starts the existing Remediation Orchestrator test harness without Go testing or Bazel asset lookup.
 func New(parent context.Context, logger *slog.Logger, cfg Config, opts ...Option) (_ *Environment, resultErr error) {
 	if err := parent.Err(); err != nil {
 		return nil, err

@@ -1,6 +1,6 @@
 # Example breakfix workflows
 
-These scripts form a runnable, breakfix-style example using Maestro,
+These scripts form a runnable, breakfix-style example using Remediation Orchestrator,
 PostgreSQL, Temporal, MiniSlurm, the local BCM simulator, and an
 OpenAI-compatible LLM endpoint:
 
@@ -20,7 +20,9 @@ fails, the workflow leaves the node drained with `needs_attention`. The
 Postgres-backed key-value store holds orchestration metadata; Slurm and BCM
 remain the source of truth for node state.
 
-## Configure Maestro
+<a id="configure-maestro"></a>
+
+## Configure Remediation Orchestrator
 
 Configure the LLM provider through environment variables so credentials and deployment-specific values are not written to tracked files:
 
@@ -39,7 +41,7 @@ api_key = "{env:LLM_API_KEY}"
 default_model = "{env:LLM_MODEL}"
 ```
 
-In the terminal that will run Maestro, export the example configuration:
+In the terminal that will run Remediation Orchestrator, export the example configuration:
 
 ```bash
 export MAESTRO_CONFIG_FILE=config_files/examples/workflows.toml
@@ -52,7 +54,7 @@ The SSH configuration verifies MiniSlurm's host key using
 file through the local Docker connection when it starts. Do not disable
 host-key verification or reuse this disposable fixture's credentials remotely.
 
-PostgreSQL, Temporal, and UI authentication use Maestro's local defaults. To
+PostgreSQL, Temporal, and UI authentication use Remediation Orchestrator's local defaults. To
 see optional configuration flags, run:
 
 ```bash
@@ -61,7 +63,7 @@ bazel run //cmd/maestro -- -h
 
 ## Run locally
 
-From the repository root, start Maestro's local dependencies:
+From the repository root, start Remediation Orchestrator's local dependencies:
 
 ```bash
 docker compose -f docker-compose.yml up -d
@@ -79,7 +81,7 @@ bazel run //third_party/slurm/cmd:cmd -- \
   -known-hosts-file="$HOME/.config/maestro/minislurm_known_hosts"
 ```
 
-Wait until the launcher reports readiness before starting Maestro. See the
+Wait until the launcher reports readiness before starting Remediation Orchestrator. See the
 [MiniSlurm guide](../../../third_party/slurm/README.md) for readiness,
 secure SSH checks, and cleanup. In the projected repository that guide is
 `third_party/slurm/README.md`. The BCM simulator is a separate fixture; its
@@ -91,18 +93,18 @@ Start the BCM simulator in a third terminal:
 bazel run //integration/sim/bcmsim/cmd/bcmsim
 ```
 
-Set `MINISLURM_SSH_PASSWORD` in the Maestro terminal to the password printed by
+Set `MINISLURM_SSH_PASSWORD` in the Remediation Orchestrator terminal to the password printed by
 the local MiniSlurm command. Keep the value in your environment, not in the
 tracked TOML configuration.
 
-Start Maestro in the terminal where you exported the example configuration:
+Start Remediation Orchestrator in the terminal where you exported the example configuration:
 
 ```bash
 bazel run //cmd/maestro -- \
   --load-scripts-from-folder=examples/starlark/breakfix
 ```
 
-Maestro loads every `.star` file from the example directory into PostgreSQL at
+Remediation Orchestrator loads every `.star` file from the example directory into PostgreSQL at
 startup. Its inventory and Slurm sync schedules run every 15 seconds. Wait
 until `worker-1` appears on the [Slurm nodes page](http://localhost:6787/slurm/nodes),
 then submit a remediation request:
@@ -123,7 +125,7 @@ curl --fail-with-body -X POST \
   -d '{}'
 ```
 
-Maestro returns a workflow ID for each request because workflows run
+Remediation Orchestrator returns a workflow ID for each request because workflows run
 asynchronously. Open [Temporal UI](http://localhost:8080) to see the poller
 launch `remediate_node`, the state machine, and the agent child workflow.
 Agent iterations and tool calls are also available on the

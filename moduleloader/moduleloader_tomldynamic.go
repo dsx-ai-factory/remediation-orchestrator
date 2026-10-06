@@ -252,7 +252,7 @@ func moduleSpecs(
 }
 
 // defaultDynamicModuleSpecConstructors is the slice that is populated with
-// all the modules that Maestro supports.
+// all the modules that Remediation Orchestrator supports.
 var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 	// featureflags is always loaded because many modules call IsEnabled without
 	// nil-checking. When a [modules.featureflags] section exists in the TOML its

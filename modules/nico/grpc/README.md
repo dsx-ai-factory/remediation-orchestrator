@@ -6,7 +6,7 @@ activity and a Starlark function. The bindings come from the Core gRPC schema;
 there is no hand-written function list.
 
 The checked-in catalog targets `infra-controller` revision
-`4b53b3ee95c8`, matching Maestro's existing Core protobuf dependency. Older
+`4b53b3ee95c8`, matching Remediation Orchestrator's existing Core protobuf dependency. Older
 NICo deployments can use the same bindings when they remain protobuf wire
 compatible. Calling an RPC that the server does not implement returns the
 normal gRPC `Unimplemented` error.
@@ -112,7 +112,7 @@ returned as names; unknown values remain integers. Integer fields, including
 For a string request field containing a credential, use `{secret:NAME}` in
 place of the value, including inside nested messages or lists. The request
 recorded in Temporal history contains the placeholder, not the resolved
-secret. The activity resolves it through Maestro's secret manager immediately
+secret. The activity resolves it through Remediation Orchestrator's secret manager immediately
 before protobuf conversion. Activity responses are recorded normally,
 including any credentials returned by the server.
 

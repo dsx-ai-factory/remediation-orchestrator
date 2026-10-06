@@ -9,13 +9,13 @@
 // its affiliates is strictly prohibited.
 
 // Package bcm interacts with BCM (Base Command Manager), which is used to build and manage ML clusters.
-// In Maestro-supported systems, this is most commonly used along with Slurm (BCM/Slurm) to provide the
+// In systems supported by Remediation Orchestrator, this is most commonly used along with Slurm (BCM/Slurm) to provide the
 // infrastructure necessary to expose the GPU-hardware to users to execute ML workloads.
 //
 // More info about BCM can be found in the BCM Developer Manual: https://docs.nvidia.com/base-command-manager/manuals/11/developer-manual.pdf.
 //
 // BCM module mostly exposes and interacts with the BCM API.  This is needed to perform direct operations
-// on nodes in contexts where Maestro needs lower-level access in order for its scripted flows to succeed.
+// on nodes in contexts where Remediation Orchestrator needs lower-level access in order for its scripted flows to succeed.
 package bcm
 
 import (
@@ -181,7 +181,7 @@ type FeatureFlagGetter interface {
 }
 
 type ModuleConfig struct {
-	// URL is the URL to the BCM service running on the BCM head node, as accessible to the Maestro service installed in the same data center.
+	// URL is the URL to the BCM service running on the BCM head node, as accessible to the Remediation Orchestrator service installed in the same data center.
 	URL string `toml:"url"`
 	// SlurmClusterID is the cluster ID of the associated Slurm cluster.
 	SlurmClusterID string `toml:"slurm_cluster_id"`

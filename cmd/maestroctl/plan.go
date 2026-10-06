@@ -99,7 +99,7 @@ func (tunnels tunnelFlag) Set(value string) error {
 	return nil
 }
 
-// bundleConnection is how requests reach one deployment's Maestro server.
+// bundleConnection is how requests reach one deployment's Remediation Orchestrator server.
 type bundleConnection struct {
 	server string
 	auth   bundleRequestAuth
@@ -192,7 +192,7 @@ func newPlanCommand(stdout, stderr io.Writer, client *http.Client) *ffcli.Comman
 	return &ffcli.Command{
 		Name:       "plan",
 		ShortUsage: "maestroctl scripts plan [-repository DIR] -deployments GLOB [-results DIR] [-tunnel APP=ADDRESS ...]",
-		ShortHelp:  "Compare each tenant's script bundle with its Maestro server without deploying it.",
+		ShortHelp:  "Compare each tenant's script bundle with its Remediation Orchestrator server without deploying it.",
 		LongHelp: `EXAMPLES
   # A deployment that authenticates with a Teleport app tunnel
   maestroctl scripts plan -repository .prepared-bundles -deployments deployments/site/deployment.yaml \
@@ -347,7 +347,7 @@ func requestBundleJSON[T any](
 	return result, nil
 }
 
-// planEndpoint validates a Maestro server URL and builds its tenant plan URL.
+// planEndpoint validates a Remediation Orchestrator server URL and builds its tenant plan URL.
 func planEndpoint(server, tenantID string) (string, error) {
 	return bundleEndpoint(server, tenantID, "plan")
 }

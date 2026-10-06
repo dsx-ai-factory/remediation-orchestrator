@@ -52,9 +52,9 @@ type Config struct {
 	DexIssuerURL                    string // Dex OIDC issuer URL; empty disables Dex auth
 	DexClientID                     string // Dex client ID for token audience validation
 	EnvironmentID                   string // Stable deployment identifier supplied by the deployment configuration
-	MaestroHostname                 string // Hostname for the maestro instance (not used for listening)
-	MaestroListenAddress            string // Address for the maestro instance to listen on
-	MaestroListenPort               int    // Port for the maestro instance to listen on
+	MaestroHostname                 string // Hostname for the Remediation Orchestrator instance (not used for listening)
+	MaestroListenAddress            string // Address for the Remediation Orchestrator instance to listen on
+	MaestroListenPort               int    // Port for the Remediation Orchestrator instance to listen on
 	EnableAgentCallHome             bool   // Keeps Agent sessions and replica forwarding under one mTLS and lifecycle policy
 	AgentCallHomeListenAddress      string
 	AgentCallHomeListenPort         int
@@ -205,7 +205,7 @@ func newConfigOptions(c *Config) configOptions {
 		{
 			destination:  &c.TemporalAPIKey,
 			defaultValue: "",
-			description:  "Temporal API key; when set, Maestro uses API key credentials and TLS for the Temporal client",
+			description:  "Temporal API key; when set, Remediation Orchestrator uses API key credentials and TLS for the Temporal client",
 			flagName:     "temporal-api-key",
 			envName:      "MAESTRO_TEMPORAL_API_KEY",
 		},
@@ -240,7 +240,7 @@ func newConfigOptions(c *Config) configOptions {
 		{
 			destination:  &c.DBConnectionString,
 			defaultValue: "user=maestro password=maestro host=127.0.0.1 port=5432 dbname=maestro", // an empty string will tell temporal to use reasonable defaults for local dev
-			description:  "connection string for Maestro Postgres database",
+			description:  "connection string for the Remediation Orchestrator Postgres database",
 			flagName:     "db-connection-string",
 			envName:      "MAESTRO_DB_CONNECTION_STRING",
 		},
@@ -275,21 +275,21 @@ func newConfigOptions(c *Config) configOptions {
 		{
 			destination:  &c.EnvironmentID,
 			defaultValue: "",
-			description:  "stable identifier for the Maestro deployment",
+			description:  "stable identifier for the Remediation Orchestrator deployment",
 			flagName:     "environment-id",
 			envName:      "MAESTRO_ENVIRONMENT_ID",
 		},
 		{
 			destination:  &c.MaestroHostname,
 			defaultValue: "localhost:6787",
-			description:  "hostname for the maestro instance",
+			description:  "hostname for the Remediation Orchestrator instance",
 			flagName:     "maestro-hostname",
 			envName:      "MAESTRO_HOST",
 		},
 		{
 			destination:  &c.MaestroListenAddress,
 			defaultValue: "0.0.0.0",
-			description:  "address for the maestro instance to listen on",
+			description:  "address for the Remediation Orchestrator instance to listen on",
 			flagName:     "maestro-listen-address",
 			envName:      "MAESTRO_LISTEN_ADDRESS",
 		},
@@ -303,42 +303,42 @@ func newConfigOptions(c *Config) configOptions {
 		{
 			destination:  &c.AgentCallHomeReplicaID,
 			defaultValue: "",
-			description:  "stable DNS-label identity of this Maestro replica",
+			description:  "stable DNS-label identity of this Remediation Orchestrator replica",
 			flagName:     "agent-call-home-replica-id",
 			envName:      "MAESTRO_AGENT_CALL_HOME_REPLICA_ID",
 		},
 		{
 			destination:  &c.AgentCallHomeReplicaDNSDomain,
 			defaultValue: "",
-			description:  "DNS suffix used to reach individual Maestro replicas for call-home forwarding",
+			description:  "DNS suffix used to reach individual Remediation Orchestrator replicas for call-home forwarding",
 			flagName:     "agent-call-home-replica-dns-domain",
 			envName:      "MAESTRO_AGENT_CALL_HOME_REPLICA_DNS_DOMAIN",
 		},
 		{
 			destination:  &c.AgentCallHomeTrustDomain,
 			defaultValue: "",
-			description:  "SPIFFE trust domain asserted by Agent and Maestro replica certificates",
+			description:  "SPIFFE trust domain asserted by Agent and Remediation Orchestrator replica certificates",
 			flagName:     "agent-call-home-trust-domain",
 			envName:      "MAESTRO_AGENT_CALL_HOME_TRUST_DOMAIN",
 		},
 		{
 			destination:  &c.AgentCallHomeTLSCertFile,
 			defaultValue: "",
-			description:  "path to the certificate presented by this Maestro replica for call-home mTLS",
+			description:  "path to the certificate presented by this Remediation Orchestrator replica for call-home mTLS",
 			flagName:     "agent-call-home-tls-cert-file",
 			envName:      "MAESTRO_AGENT_CALL_HOME_TLS_CERT_FILE",
 		},
 		{
 			destination:  &c.AgentCallHomeTLSKeyFile,
 			defaultValue: "",
-			description:  "path to the private key for this Maestro replica call-home certificate",
+			description:  "path to the private key for this Remediation Orchestrator replica's call-home certificate",
 			flagName:     "agent-call-home-tls-key-file",
 			envName:      "MAESTRO_AGENT_CALL_HOME_TLS_KEY_FILE",
 		},
 		{
 			destination:  &c.AgentCallHomeTLSCAFile,
 			defaultValue: "",
-			description:  "path to the CA bundle used to verify call-home peers and Maestro servers",
+			description:  "path to the CA bundle used to verify call-home peers and Remediation Orchestrator servers",
 			flagName:     "agent-call-home-tls-ca-file",
 			envName:      "MAESTRO_AGENT_CALL_HOME_TLS_CA_FILE",
 		},
@@ -568,7 +568,7 @@ func newConfigOptions(c *Config) configOptions {
 		{
 			destination:  &c.DBPoolMaxConnections,
 			defaultValue: 0,
-			description:  "maximum number of Maestro database connections per process; zero preserves the pgx default",
+			description:  "maximum number of Remediation Orchestrator database connections per process; zero preserves the pgx default",
 			flagName:     "db-pool-max-connections",
 			envName:      "MAESTRO_DB_POOL_MAX_CONNECTIONS",
 		},
@@ -617,7 +617,7 @@ func newConfigOptions(c *Config) configOptions {
 		{
 			destination:  &c.MaestroListenPort,
 			defaultValue: 6787,
-			description:  "port for the maestro instance to listen on",
+			description:  "port for the Remediation Orchestrator instance to listen on",
 			flagName:     "maestro-listen-port",
 			envName:      "MAESTRO_LISTEN_PORT",
 		},

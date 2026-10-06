@@ -153,6 +153,7 @@ from its position in the document.
 | run | `run_id` | `parent_run_id` |
 | commissioned work | `correlation_id` | (echoed, never referenced) |
 | requested test | `invocation_id` | (echoed, never referenced) |
+| result | `result_id`, unique within its record | cited from outside the record, beside its `record_id` |
 | target | `target_id`, in `target_identifiers` | `parent_target_identifier` |
 | artifact | `artifact_id` | `artifact_ids`, `evidence.artifact_ids` |
 | criterion | `criterion_id` | repeated in every copy of the rule; the metric it read is carried, not named |

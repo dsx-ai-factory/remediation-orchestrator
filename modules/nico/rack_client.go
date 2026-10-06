@@ -39,7 +39,7 @@ type definitiveResponseError struct{ msg string }
 
 func (e *definitiveResponseError) Error() string { return e.msg }
 
-// acceptedResponseError is a success response Maestro could not use. The work
+// acceptedResponseError is a success response Remediation Orchestrator could not use. The work
 // exists; only its identifier is lost.
 type acceptedResponseError struct{ msg string }
 
@@ -63,7 +63,7 @@ type rackFirmwareUpdateRequest struct {
 // firmwareUpdateRequest carries NICo's "targeted firmware version". Despite the
 // field name it is not a version number and NICo does not interpret it: it is a
 // contract between the operator and the backend. For RMS-backed rack systems it
-// is the SOT milestone JSON serialised into this string. Maestro passes it
+// is the SOT milestone JSON serialised into this string. Remediation Orchestrator passes it
 // through untouched and neither authors nor validates it.
 type firmwareUpdateRequest struct {
 	SiteID                 string   `json:"siteId"`

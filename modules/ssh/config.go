@@ -17,6 +17,8 @@ import (
 	"net"
 	"strconv"
 	"time"
+
+	"go.temporal.io/sdk/workflow"
 )
 
 const (
@@ -67,6 +69,10 @@ func (tc TeleportConfig) ClusterName() string {
 type ModuleConfig struct {
 	User                         string         `toml:"user" json:"user,omitempty"`                                                     // Username for SSH authentication.
 	GroupName                    string         `toml:"group_name" json:"group_name,omitempty"`                                         // Group name to set as the default group when executing commands.
+	UseTeleport                  *bool          `toml:"use_teleport,omitempty" json:"use_teleport,omitempty"`                           // Whether to use Teleport for SSH connections. When unset, the ssh_use_teleport feature flag is used.
+	UseTeleportDirect            *bool          `toml:"use_teleport_direct,omitempty" json:"use_teleport_direct,omitempty"`             // Whether to use the Teleport direct client options. When unset, the ssh_use_teleport_direct feature flag is used.
+	TunnelUseTeleport            *bool          `toml:"tunnel_use_teleport,omitempty" json:"tunnel_use_teleport,omitempty"`             // Whether SSH tunnels use Teleport. When unset, the ssh_tunnel_use_teleport feature flag is used.
+	TeleportSkipJumpbox          *bool          `toml:"teleport_skip_jumpbox,omitempty" json:"teleport_skip_jumpbox,omitempty"`         // Whether Teleport connects directly to the target. When unset, the ssh_teleport_skip_jumpbox feature flag is used.
 	UseSSHAgent                  bool           `toml:"use_ssh_agent" json:"use_ssh_agent,omitempty"`                                   // Whether to use ssh-agent for authentication.
 	Password                     string         `toml:"password" json:"password,omitempty"`                                             // Password for authentication (if not using agent or key).
 	PrivateKeyPath               string         `toml:"private_key_path" json:"private_key_path,omitempty"`                             // Path to the private key file for authentication.
@@ -113,6 +119,10 @@ func (mc ModuleConfig) normalize() (*ModuleConfig, error) {
 		// Primary fields
 		User:                         mc.User,
 		GroupName:                    mc.GroupName,
+		UseTeleport:                  mc.UseTeleport,
+		UseTeleportDirect:            mc.UseTeleportDirect,
+		TunnelUseTeleport:            mc.TunnelUseTeleport,
+		TeleportSkipJumpbox:          mc.TeleportSkipJumpbox,
 		ExecutionManagementDirectory: mc.ExecutionManagementDirectory,
 		Teleport:                     mc.Teleport,
 		ClientOptions:                mc.ClientOptions,
@@ -222,4 +232,26 @@ func (mc ModuleConfig) normalize() (*ModuleConfig, error) {
 	}
 
 	return normalizedCfg, nil
+}
+
+// GetUseTeleport returns the configured Teleport preference while preserving
+// the value used by a running workflow across tenant configuration changes.
+func (mc *ModuleConfig) GetUseTeleport(ctx workflow.Context) (*bool, error) {
+	return optionalBoolSideEffect(ctx, "useTeleport", mc.UseTeleport)
+}
+
+// GetUseTeleportDirect is the use_teleport_direct counterpart of GetUseTeleport.
+func (mc *ModuleConfig) GetUseTeleportDirect(ctx workflow.Context) (*bool, error) {
+	return optionalBoolSideEffect(ctx, "useTeleportDirect", mc.UseTeleportDirect)
+}
+
+func optionalBoolSideEffect(ctx workflow.Context, name string, value *bool) (*bool, error) {
+	var result *bool
+	encoded := workflow.SideEffect(ctx, func(workflow.Context) interface{} {
+		return value
+	})
+	if err := encoded.Get(&result); err != nil {
+		return nil, fmt.Errorf("failed to get %s from SideEffect: %w", name, err)
+	}
+	return result, nil
 }

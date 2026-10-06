@@ -2,13 +2,13 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "$id": "https://nvidia.com/schemas/screen-test-results/1.0.2",
     "title": "Screen Test Results Schema",
-    "description": "Format for combined_results.json aggregated by Maestro from workflow run and test outputs",
+    "description": "Format for combined_results.json aggregated by Remediation Orchestrator from workflow run and test outputs",
     "type": "object",
     "required": ["id", "date_time", "name", "passed", "workflow"],
     "additionalProperties": false,
     "properties": {
         "id": {
-            "description": "Maestro run ID",
+            "description": "Remediation Orchestrator run ID",
             "type": "string",
             "format": "uuid"
         },
@@ -112,7 +112,7 @@
             }
         },
         "shoreline_context": {
-            "description": "Shoreline/Maestro execution context",
+            "description": "Execution context for Shoreline or Remediation Orchestrator",
             "type": "object",
             "properties": {
                 "node_id": {

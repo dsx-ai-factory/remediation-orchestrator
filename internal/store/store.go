@@ -117,6 +117,17 @@ type WorkflowRegistration struct {
 	MaxConcurrency int
 }
 
+// ScriptDeletionWorkflow lets the confirmation dialog name each registration and show whether it is already disabled.
+type ScriptDeletionWorkflow struct {
+	WorkflowName string `json:"workflow_name"`
+	Disabled     bool   `json:"disabled"`
+}
+
+// ScriptDeletionSummary gives the confirmation dialog the registrations affected by removing a script from the bundle.
+type ScriptDeletionSummary struct {
+	Workflows []ScriptDeletionWorkflow `json:"workflows"`
+}
+
 // WorkflowRun represents a single execution of a script workflow
 type WorkflowRun struct {
 	ID                      int64           `db:"id"`
@@ -183,7 +194,7 @@ var ErrScriptsManaged = errors.New("scripts are managed by an active release")
 // DefaultUser is used when no user information is available
 const DefaultUser = "unknown-user"
 
-// Store is an interface for maestro workflow/script management storage
+// Store is an interface for Remediation Orchestrator workflow/script management storage
 // TODO[ian]: this interface should be split into several and defined at point of use.
 type Store interface {
 	// Scripts
@@ -195,6 +206,7 @@ type Store interface {
 	AddNewScript(ctx context.Context, scriptName, scriptContents string, createdBy string) (*scriptrt.Script, error)
 	WriteScriptsAtomically(ctx context.Context, writes []ScriptWrite, createdBy string) ([]*scriptrt.Script, error)
 	ArchiveScriptsByName(ctx context.Context, name string, archivedBy string) error
+	GetScriptDeletionSummary(ctx context.Context, name string) (*ScriptDeletionSummary, error)
 	InsertScriptDependencies(ctx context.Context, scriptID uuid.UUID, edges []scriptrt.DependencyEdge, createdBy string) error
 	GetScriptDependencies(ctx context.Context, scriptID uuid.UUID) ([]scriptrt.DependencyEdge, error)
 	GetRecentWorkflowDistribution(ctx context.Context, scriptName string, stableID, latestID uuid.UUID, lookbackCount int) (stableCount, latestCount int, err error)

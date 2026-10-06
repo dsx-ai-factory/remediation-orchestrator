@@ -50,7 +50,7 @@ filegroup(
             "*.test.ts",
             "**/*.test.ts",
         ],
-    ),
+    ) + ["//ui/webcomponents:modal_types"],
 )
 
 # Test sources kept separate so they don't end up in the frontend bundle

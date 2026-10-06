@@ -9,7 +9,7 @@
 // its affiliates is strictly prohibited.
 
 /**
- * Table functionality for Maestro
+ * Table functionality for Remediation Orchestrator
  * Handles multi-select, shift+click range selection, bulk actions, and filtering.
  */
 

@@ -1,30 +1,32 @@
 ---
 sidebar_position: 1
-description: SLOs for the Maestro platform itself, owned by the operator team running Maestro
+description: SLOs for the Remediation Orchestrator platform itself, owned by the operator team running it
 ---
 
-# Maestro Platform SLOs
+<a id="maestro-platform-slos"></a>
 
-These signals cover the health of the Maestro database, Temporal runtime, and API. They are the responsibility of the operator team running the Maestro deployment, not the Maestro engineering team.
+# Remediation Orchestrator Platform SLOs
+
+These signals cover the health of the Remediation Orchestrator database, Temporal runtime, and API. They are the responsibility of the operator team running the Remediation Orchestrator deployment, not the Remediation Orchestrator engineering team.
 
 ## Database (PostgreSQL)
 
-Maestro does not probe its own database health. `/healthz` and `/readyz` are shallow process probes that always return `200 OK` regardless of database state. Monitor Postgres externally via a Postgres exporter scraped by your Prometheus stack.
+Remediation Orchestrator does not probe its own database health. `/healthz` and `/readyz` are shallow process probes that always return `200 OK` regardless of database state. Monitor Postgres externally via a Postgres exporter scraped by your Prometheus stack.
 
 Key signals to alert on:
 
-- Disk capacity: Maestro's workflow history accumulates over time; alert before the volume fills
+- Disk capacity: Remediation Orchestrator's workflow history accumulates over time; alert before the volume fills
 - Replication lag: if using a standby
-- Connection pool saturation: Maestro uses `pgxpool`; watch for pool exhaustion under load
+- Connection pool saturation: Remediation Orchestrator uses `pgxpool`; watch for pool exhaustion under load
 - Memory pressure: watch for steady heap growth or OOM kills; a crashed Postgres process interrupts all in-flight workflows
 - I/O saturation: high iowait or disk throughput can directly bottlenecks query execution db operations especially WAL writes
 - CPU saturation: sustained high CPU can delay query execution and processing
 
 ## Temporal
 
-Temporal is the durable execution runtime for all Maestro workflows. The key signal is `temporal_workflow_task_execution_failed`. Maestro code in several modules surfaces non-retryable failures on this metric specifically for Grafana alerting.
+Temporal is the durable execution runtime for all Remediation Orchestrator workflows. The key signal is `temporal_workflow_task_execution_failed`. Remediation Orchestrator code in several modules surfaces non-retryable failures on this metric specifically for Grafana alerting.
 
-Maestro also emits its own Temporal payload metrics via `/metrics`:
+Remediation Orchestrator also emits its own Temporal payload metrics via `/metrics`:
 
 | Metric | Description |
 |--------|-------------|
@@ -32,11 +34,13 @@ Maestro also emits its own Temporal payload metrics via `/metrics`:
 | `maestro_temporal_activity_result_size_bytes` | Histogram of activity result payload sizes |
 | `maestro_temporal_activity_size_alerts_total` | Counter of oversize payload events, tagged by severity (`warning` at 256 KB, `critical_warning` at 1 MB, `error` at 2 MB) |
 
-The Temporal UI is proxied through Maestro at `/temporal/`. If it is unreachable, operators lose visibility into running workflows.
+The Temporal UI is proxied through Remediation Orchestrator at `/temporal/`. If it is unreachable, operators lose visibility into running workflows.
 
 Monitor the Temporal host key metrics such as CPU, memory, and I/O etc. Any of these directly slows workflow task dispatch and history.
 
-## Maestro API and Operator Tooling
+<a id="maestro-api-and-operator-tooling"></a>
+
+## Remediation Orchestrator API and Operator Tooling
 
 | Endpoint | Purpose |
 |----------|---------|
@@ -49,7 +53,7 @@ Alert if the API becomes unreachable or if `GET /api/v1/scripts` returns non-2xx
 
 ## Script Indexer
 
-The script indexer keeps Maestro's workflow registry in sync with committed scripts. Stale indexing means newly pushed scripts are not available for execution.
+The script indexer keeps Remediation Orchestrator's workflow registry in sync with committed scripts. Stale indexing means newly pushed scripts are not available for execution.
 
 | Metric | Description |
 |--------|-------------|

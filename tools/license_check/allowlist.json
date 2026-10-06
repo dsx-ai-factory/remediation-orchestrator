@@ -3,7 +3,7 @@
     "_reasons": {
         "go:github.com/hashicorp/*": "MPL-2.0 (weak copyleft), used unmodified. External distribution needs VP approval per OSRB.",
         "go:github.com/go-sql-driver/mysql": "MPL-2.0 (weak copyleft), used unmodified.",
-        "go:github.com/eclipse/paho.mqtt.golang": "Dual-licensed EPL-2.0 or Eclipse Distribution License v1.0. Using under the permissive EDL-1.0 / BSD-3-Clause option for Maestro MQTT/Event Bus client support, unmodified.",
+        "go:github.com/eclipse/paho.mqtt.golang": "Dual-licensed EPL-2.0 or Eclipse Distribution License v1.0. Using under the permissive EDL-1.0 / BSD-3-Clause option for Remediation Orchestrator MQTT/Event Bus client support, unmodified.",
         "go:github.com/openbao/openbao/api/v2": "MPL-2.0 (weak copyleft), used unmodified by the separately built Dex image.",
         "npm:lightningcss, lightningcss-*": "MPL-2.0 (weak copyleft). Build-time CSS transformer (Tailwind v4 toolchain); only its CSS output ships, not the library. lightningcss-* are its platform-native binaries.",
         "npm:elkjs": "EPL-2.0 (weak copyleft). Layout engine for Mermaid diagrams in the docs site (docs), used unmodified."

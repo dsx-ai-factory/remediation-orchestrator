@@ -122,7 +122,7 @@ func TestNewStore_ServesEmbeddedAndDelegates(t *testing.T) {
 // TestNewStore_AllowsSameBasenameAcrossModules guards the module-scoping fix:
 // two modules each registering a file named "smoketest.star" (as every module
 // smoke test does) must not collide. Before scoping, NewStore keyed by basename
-// and returned a duplicate-name error here, which failed Maestro at startup.
+// and returned a duplicate-name error here, which failed Remediation Orchestrator at startup.
 func TestNewStore_AllowsSameBasenameAcrossModules(t *testing.T) {
 	s, err := newStore(&stubStore{}, []modules.RegisteredSmokeTestScripts{
 		{ModuleName: "dup_mod_a", Files: fstest.MapFS{"smoketest.star": &fstest.MapFile{Data: []byte("def smoke():\n    return True\n")}}},

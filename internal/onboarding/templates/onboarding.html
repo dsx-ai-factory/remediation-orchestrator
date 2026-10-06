@@ -323,6 +323,22 @@
                                 <nve-control-message nve-text="body sm">{{$field.HelpText}}</nve-control-message>
                                 {{end}}
                             </nve-switch>
+                            {{else if eq $field.Type "tristate"}}
+                            <nve-select>
+                                {{template "module_field_label" $field}}
+                                <select
+                                    id="{{$field.ID}}"
+                                    data-json-path="{{$field.JSONPath}}"
+                                    data-field-type="tristate"
+                                >
+                                    <option value="">Unset</option>
+                                    <option value="true">Enabled</option>
+                                    <option value="false">Disabled</option>
+                                </select>
+                                {{if $field.HelpText}}
+                                <nve-control-message nve-text="body sm">{{$field.HelpText}}</nve-control-message>
+                                {{end}}
+                            </nve-select>
                             {{else if eq $field.Type "number"}}
                             <nve-input>
                                 {{template "module_field_label" $field}}
@@ -464,8 +480,8 @@
                         >
                             <h3 nve-text="body medium">Access Controls</h3>
                             <span nve-text="body sm muted"
-                                >Map identity-provider groups and roles to Maestro roles. The first matching mapping wins, so order mappings from most specific
-                                to least specific.</span
+                                >Map identity-provider groups and roles to Remediation Orchestrator roles. The first matching mapping wins, so order mappings
+                                from most specific to least specific.</span
                             >
                         </div>
                         <div
@@ -530,7 +546,7 @@
                                             nve-text="body medium"
                                             >Group mappings</h4
                                         >
-                                        <p nve-text="body sm muted">Map an OIDC group value to a Maestro role.</p>
+                                        <p nve-text="body sm muted">Map an OIDC group value to an orchestrator role.</p>
                                     </div>
                                     <nve-button
                                         id="add-rbac-group-mapping"
@@ -567,7 +583,7 @@
                                             nve-text="body medium"
                                             >Role mappings</h4
                                         >
-                                        <p nve-text="body sm muted">Map an identity-provider role claim to a Maestro role.</p>
+                                        <p nve-text="body sm muted">Map an identity-provider role claim to an orchestrator role.</p>
                                     </div>
                                     <nve-button
                                         id="add-rbac-role-mapping"
@@ -604,7 +620,7 @@
                                             nve-text="body medium"
                                             >Client mappings</h4
                                         >
-                                        <p nve-text="body sm muted">Map an authenticated application client ID to a Maestro role.</p>
+                                        <p nve-text="body sm muted">Map an authenticated application client ID to an orchestrator role.</p>
                                     </div>
                                     <nve-button
                                         id="add-rbac-client-mapping"
@@ -672,7 +688,7 @@
                             style="min-width: 0"
                         >
                             <h3 nve-text="body medium">Secrets</h3>
-                            <span nve-text="body sm muted">Map a Maestro secret name to an environment variable or file.</span>
+                            <span nve-text="body sm muted">Map an orchestrator secret name to an environment variable or file.</span>
                         </div>
                         <div
                             class="step-status"
@@ -703,8 +719,8 @@
                         <nve-divider></nve-divider>
                         <nve-alert-group status="warning">
                             <nve-alert>
-                                <strong>Do not enter secret values.</strong> Configure the environment variable or mount the referenced file on every Maestro
-                                worker before using this mapping.
+                                <strong>Do not enter secret values.</strong> Configure the environment variable or mount the referenced file on every
+                                orchestrator worker before using this mapping.
                             </nve-alert>
                         </nve-alert-group>
                         <section
@@ -744,7 +760,7 @@
                                 style="width: 100%"
                             ></div>
                             <nve-control-message nve-text="body sm"
-                                >Choose how Maestro reads the secret, then enter the environment variable name, file path, or JSON file path and
+                                >Choose how the orchestrator reads the secret, then enter the environment variable name, file path, or JSON file path and
                                 field.</nve-control-message
                             >
                         </section>
@@ -1246,7 +1262,7 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
 
             var roleField = document.createElement('nve-select')
             roleField.style.flex = '0 0 11rem'
-            roleField.innerHTML = '<label>Maestro role</label>'
+            roleField.innerHTML = '<label>Orchestrator role</label>'
             roleField.appendChild(createRBACRoleSelect(mapping && mapping.role))
             row.appendChild(roleField)
 
@@ -1529,7 +1545,7 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
 
         async function maestroSmokeTestError(resp, action) {
             var responseText = (await resp.text()).trim()
-            return 'Maestro ' + action + ' failed with HTTP ' + resp.status + (responseText ? ': ' + responseText : '')
+            return 'Remediation Orchestrator ' + action + ' failed with HTTP ' + resp.status + (responseText ? ': ' + responseText : '')
         }
 
         async function pollWorkflowSmokeTest(moduleName, smokeTestID, configID, startedAt) {
@@ -1809,7 +1825,7 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
                     status: 'failed',
                     message: await maestroSmokeTestError(runResp, 'smoke-test run'),
                     smoke_test_id: moduleName + '.maestro-request',
-                    display_name: 'Maestro request',
+                    display_name: 'Remediation Orchestrator request',
                 }
                 wizardState.moduleStatus[moduleName] = { configId: configID, passed: false, results: [failedResult] }
                 renderSmokeResults(moduleName, [failedResult], 'failed')
@@ -2317,7 +2333,7 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
             var { confirmed } = await maestro.displayModal({
                 title: 'Discard onboarding wizard',
                 content:
-                    '<p nve-text="body">This will soft-delete the in-progress tenant and any module configs added so far. The tenant record stays in the audit history but becomes invisible to the rest of Maestro.</p>',
+                    '<p nve-text="body">This will soft-delete the in-progress tenant and any module configs added so far. The tenant record stays in the audit history but becomes invisible to the rest of the orchestrator.</p>',
                 buttons: [{ label: 'Discard', value: 'discard', color: 'danger' }],
                 cancelLabel: 'Keep editing',
             })
@@ -2628,6 +2644,9 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
                 if (el.type === 'checkbox') {
                     if (!el.checked) return
                     value = true
+                } else if (el.getAttribute('data-field-type') === 'tristate') {
+                    if (el.value !== 'true' && el.value !== 'false') return
+                    value = el.value === 'true'
                 } else if (el.getAttribute('data-field-type') === 'number') {
                     var rawNum = (el.value || '').trim()
                     if (!rawNum) return

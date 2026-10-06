@@ -18,7 +18,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 )
 
-// TemporalWebAuthorizationPath is the stable Maestro endpoint for the NGINX
+// TemporalWebAuthorizationPath is the stable Remediation Orchestrator endpoint for the NGINX
 // auth_request subrequest that protects Temporal Web.
 const TemporalWebAuthorizationPath = "/internal/authz/temporal"
 

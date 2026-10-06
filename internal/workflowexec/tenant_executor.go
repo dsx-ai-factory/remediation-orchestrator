@@ -27,7 +27,7 @@ type TenantExecutor struct {
 	mode Mode
 }
 
-// NewTenantExecutor constructs a tenant workflow executor for the Maestro process.
+// NewTenantExecutor constructs a tenant workflow executor for the Remediation Orchestrator process.
 // Mode is checked when an execution first resolves its tenant.
 func NewTenantExecutor(mode Mode) *TenantExecutor {
 	return &TenantExecutor{mode: mode}

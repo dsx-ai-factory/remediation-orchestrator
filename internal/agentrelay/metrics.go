@@ -56,14 +56,14 @@ func NewMetrics(provider metric.MeterProvider) (*Metrics, error) {
 	meter := provider.Meter("maestro-relay-agent", metric.WithInstrumentationVersion("1.0.0"))
 	requests, err := meter.Int64Counter(
 		"maestro_agent_requests_total",
-		metric.WithDescription("Total requests completed by the Maestro Agent."),
+		metric.WithDescription("Total requests completed by the Remediation Orchestrator Agent."),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create relay request counter: %w", err)
 	}
 	duration, err := meter.Float64Histogram(
 		"maestro_agent_request_duration_seconds",
-		metric.WithDescription("Maestro Agent request duration in seconds."),
+		metric.WithDescription("Remediation Orchestrator Agent request duration in seconds."),
 		metric.WithUnit("s"),
 		metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
 	)
@@ -72,14 +72,14 @@ func NewMetrics(provider metric.MeterProvider) (*Metrics, error) {
 	}
 	upstreamRequests, err := meter.Int64Counter(
 		"maestro_agent_upstream_requests_total",
-		metric.WithDescription("Total requests the Maestro Agent sent to an upstream service."),
+		metric.WithDescription("Total requests the Remediation Orchestrator Agent sent to an upstream service."),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create upstream request counter: %w", err)
 	}
 	mtlsHandshakeFailures, err := meter.Int64Counter(
 		"maestro_agent_mtls_handshake_failures_total",
-		metric.WithDescription("Total failed client mTLS handshakes observed by the Maestro Agent."),
+		metric.WithDescription("Total failed client mTLS handshakes observed by the Remediation Orchestrator Agent."),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create mTLS handshake failure counter: %w", err)

@@ -149,7 +149,7 @@ func (wm *Module) waitForEnabledSignalFilter(ctx workflow.Context, args signalst
 }
 
 func (wm *Module) Doc() string {
-	return "This module provides functionality for working with maestro workflows."
+	return "This module provides functionality for working with Remediation Orchestrator workflows."
 }
 
 func (wm *Module) StarTypes() []scriptrt.StarType {

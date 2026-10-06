@@ -39,7 +39,7 @@ func cdcMetaColTypes() map[string]string {
 // KNOWN LIMITATION: a key-changing UPDATE emits only the update record under
 // the NEW key — no delete tombstone for the OLD key — so a stale row for the
 // old key value stays visible in v_bg_* until the next re-seed (which
-// truncates raw tables). Maestro's schema does not update primary keys in
+// truncates raw tables). Remediation Orchestrator's schema does not update primary keys in
 // practice; a future change expands such updates into tombstone+update.
 
 // recordFromChange builds the raw Delta row for one streamed change. For a delete

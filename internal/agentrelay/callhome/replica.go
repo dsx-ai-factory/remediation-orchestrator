@@ -29,7 +29,7 @@ import (
 )
 
 // ReplicaAuthorizer prevents forwarding RPCs from bypassing authentication
-// between Maestro replicas.
+// between Remediation Orchestrator replicas.
 type ReplicaAuthorizer interface {
 	AuthorizeReplica(context.Context) error
 }
@@ -58,7 +58,7 @@ func (c ReplicaServerConfig) Validate() error {
 	}
 }
 
-// ReplicaServer receives operations that another Maestro replica resolved to
+// ReplicaServer receives operations that another Remediation Orchestrator replica resolved to
 // this replica's Agent session.
 type ReplicaServer struct {
 	callhomev1.UnimplementedMaestroReplicaRelayServer

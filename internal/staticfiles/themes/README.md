@@ -1,6 +1,6 @@
 # CodeMirror Themes
 
-This directory contains custom CodeMirror themes for the Maestro REPL interface. Each theme consists of two files: a JavaScript file defining the syntax highlighting rules and a CSS file defining the colors for both light and dark modes.
+This directory contains custom CodeMirror themes for the Remediation Orchestrator REPL interface. Each theme consists of two files: a JavaScript file defining the syntax highlighting rules and a CSS file defining the colors for both light and dark modes.
 
 ## Theme Structure
 

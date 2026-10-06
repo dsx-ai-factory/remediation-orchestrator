@@ -93,7 +93,7 @@ func NewModule(featureFlagsCfg *ModuleConfig, w worker.Worker, s store.Store, me
 		ScheduleToClose: 365 * 24 * time.Hour,
 	})
 
-	// Register activity that triggers ambient batch signal using Maestro Temporal client
+	// Register activity that triggers ambient batch signal using Remediation Orchestrator's Temporal client
 	module.startBatchSignalFn = temporalutil.RegisterActivity(w, "featureflags", "start_batch_signal", module.startBatchSignal, temporalutil.Timeout{
 		StartToClose:    1 * time.Minute,
 		ScheduleToClose: 5 * time.Minute,

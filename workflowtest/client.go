@@ -41,7 +41,7 @@ type workflowStatus struct {
 	Status     string `json:"status"`
 }
 
-// StartWorkflow submits exactly one request through Maestro's production API.
+// StartWorkflow submits exactly one request through Remediation Orchestrator's production API.
 // It never replays an ambiguous submission.
 func (environment *Environment) StartWorkflow(ctx context.Context, script, function string, arguments any) (Workflow, error) {
 	body, err := json.Marshal(arguments)

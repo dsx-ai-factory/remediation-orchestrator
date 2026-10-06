@@ -4,15 +4,15 @@ sidebar_position: 2
 
 # Starlark / Temporal
 
-Maestro is a Temporal-backed DSL system. Starlark belongs to the workflow side of Temporal execution: it is workflow code interpreted by Maestro. Temporal is the async, event-sourced runtime for Maestro's interpreter.
+Remediation Orchestrator is a Temporal-backed DSL system. Starlark belongs to the workflow side of Temporal execution: it is workflow code interpreted by the orchestrator. Temporal is the async, event-sourced runtime for that interpreter.
 
 That split lets a script branch, wait, call modules, handle failures, and return values in a direct style. Temporal records the durable workflow state underneath.
 
 ## Why Starlark
 
-Starlark gives Maestro a battle-tested interpreter that is easy to embed in Go. It is a deterministic subset of Python, which fits durable workflow execution well.
+Starlark gives Remediation Orchestrator a battle-tested interpreter that is easy to embed in Go. It is a deterministic subset of Python, which fits durable workflow execution well.
 
-Many languages could fill this role. The original authors chose Starlark because it lets Maestro run durable, deterministic Python-shaped workflow code without arbitrary imports, third-party libraries, or the assumptions of a general-purpose Python runtime.
+Many languages could fill this role. The original authors chose Starlark because it lets Remediation Orchestrator run durable, deterministic Python-shaped workflow code without arbitrary imports, third-party libraries, or the assumptions of a general-purpose Python runtime.
 
 For top-level names, modules, and value types available in scripts, see the [Starlark reference](/docs/reference/starlark/).
 
@@ -20,7 +20,7 @@ For top-level names, modules, and value types available in scripts, see the [Sta
 
 Every registered Starlark workflow runs inside the same Temporal workflow type: `script-workflow`.
 
-The Go workflow runs Maestro's Starlark interpreter. At workflow start, Maestro:
+The Go workflow runs Remediation Orchestrator's Starlark interpreter. At workflow start, Remediation Orchestrator:
 
 - selects and fetches the script version through activities
 - resolves `load()` dependencies through activities

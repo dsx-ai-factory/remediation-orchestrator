@@ -110,7 +110,7 @@ func (s *Server) RegisterRoutes(mux router.ServeMux) {
 	mux.HandleFunc("GET /status", s.Status)
 }
 
-// Status reports whether Maestro's core building blocks currently work.
+// Status reports whether Remediation Orchestrator's core building blocks currently work.
 func (s *Server) Status(w http.ResponseWriter, _ *http.Request) {
 	res := s.currentResult()
 	w.Header().Set("Content-Type", "application/json")

@@ -149,7 +149,7 @@ asset.fields(fields=[])      # fetch typed field values
 
 **Scope chain.** The API is a funnel: `Connection` → `Space` / `ServiceDesk` → `WorkTypeScope` / `RequestTypeScope` → `WorkItem`. Each step narrows the target without making an API call. Scripts build scopes at load time (before a workflow context exists) and only hit the network when calling leaf methods like `request()` or `read()`.
 
-**Two primitives.** All work item I/O reduces to `wi.read()` and `wi.write()`. Both exchange `messaging.Revision` objects, the same format used across Maestro modules. Comments, fields, transitions, properties, and remote links are all revisions and can be composed in a single `write` call.
+**Two primitives.** All work item I/O reduces to `wi.read()` and `wi.write()`. Both exchange `messaging.Revision` objects, the same format used across Remediation Orchestrator modules. Comments, fields, transitions, properties, and remote links are all revisions and can be composed in a single `write` call.
 
 **case_jql poller.** `wi.case_jql(jql)` registers a signal in the signalstore keyed by `(connection, work_item_id, jql)`. A shared poller workflow evaluates all registered JQL conditions at the configured interval and fires signals to waiting workflows. This is how `patterns.select` integrates with Jira state without each workflow managing its own poll loop.
 

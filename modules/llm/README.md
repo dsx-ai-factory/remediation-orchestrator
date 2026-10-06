@@ -6,7 +6,7 @@ The LLM module sends requests to a configured `/chat/completions` API and expose
 
 Enabling this module makes outbound HTTPS requests to `base_url`. Each request carries the prompt content and the configured API key to that endpoint. Configure only an endpoint you trust and ensure the prompts comply with your data-handling requirements.
 
-Maestro does not choose an endpoint or model implicitly. Both `base_url` and `api_key` are required, and either `default_model` or at least one capability ladder must be configured.
+Remediation Orchestrator does not choose an endpoint or model implicitly. Both `base_url` and `api_key` are required, and either `default_model` or at least one capability ladder must be configured.
 
 ## Configuration
 

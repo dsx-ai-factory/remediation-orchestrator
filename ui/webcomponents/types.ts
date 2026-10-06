@@ -8,7 +8,7 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-// Shared types for Maestro web components
+// Shared types for Remediation Orchestrator web components
 
 // Color options available for nve-badge (and nve-tag filter chips) elements
 // Based on NVIDIA Elements tag color palette

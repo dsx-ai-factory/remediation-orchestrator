@@ -1,6 +1,8 @@
-# Archive Module for Maestro
+<a id="archive-module-for-maestro"></a>
 
-The Archive module provides functionality for creating and extracting tar.gz archives in Maestro workflows. It works with `scriptrt.File` instances, allowing for fully deferred file processing with lazy evaluation.
+# Archive Module for Remediation Orchestrator
+
+The Archive module provides functionality for creating and extracting tar.gz archives in Remediation Orchestrator workflows. It works with `scriptrt.File` instances, allowing for fully deferred file processing with lazy evaluation.
 
 ## Features
 

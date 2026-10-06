@@ -2,7 +2,7 @@
 
 ## Overview
 
-This directory contains the **Ampli-generated TypeScript wrapper** for Amplitude analytics in Maestro. It provides type-safe event tracking with auto-generated interfaces and classes that match the tracking plan defined in Amplitude Data.
+This directory contains the **Ampli-generated TypeScript wrapper** for Amplitude analytics in Remediation Orchestrator. It provides type-safe event tracking with auto-generated interfaces and classes that match the tracking plan defined in Amplitude Data.
 
 ## Code Structure
 

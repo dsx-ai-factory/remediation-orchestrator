@@ -8,7 +8,7 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-// Package tenant provides multi-tenant context and utilities for Maestro.
+// Package tenant provides multi-tenant context and utilities for Remediation Orchestrator.
 package tenant
 
 import (
@@ -149,7 +149,7 @@ type GroupMapping struct {
 	Role  string `toml:"role" json:"role"`
 }
 
-// ClaimRoleMapping maps a token role claim value to a Maestro role name.
+// ClaimRoleMapping maps a token role claim value to a Remediation Orchestrator role name.
 type ClaimRoleMapping struct {
 	ClaimRole string `toml:"claim_role" json:"claim_role"`
 	Role      string `toml:"role" json:"role"`

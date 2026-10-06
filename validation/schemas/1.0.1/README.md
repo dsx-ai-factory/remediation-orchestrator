@@ -2,14 +2,14 @@
 
 ## Overview
 
-The Screen Test Results Schema Version 1.0.1 is the current production format for GPU cluster validation test results. This format is produced by Maestro, which aggregates wfrun execution metadata with test-specific outputs.
+The Screen Test Results Schema Version 1.0.1 is the current production format for GPU cluster validation test results. This format is produced by Remediation Orchestrator, which aggregates wfrun execution metadata with test-specific outputs.
 The schema defined here as version 1.0.1 was created to reflect the JSON payloads already being used in production.
 While this schema should be sufficient to validate 1.0.1 results, it is not currently used in the production of those results.
 
 **Production Status**: Currently in use
 **Format**: combined_results.json
-**Producers**: Maestro
-**Consumers**: Spyglass, Superset, Maestro
+**Producers**: Remediation Orchestrator
+**Consumers**: Spyglass, Superset, Remediation Orchestrator
 
 ## Schema File
 
@@ -35,7 +35,7 @@ While this schema should be sufficient to validate 1.0.1 results, it is not curr
 ## Key Characteristics
 
 - **Artifact-path based**: Results organized by file paths
-- **Maestro-aggregated**: Combines workflow execution metadata with test outputs
+- **Aggregated by Remediation Orchestrator**: Combines workflow execution metadata with test outputs
 - **Freeform extended_results**: Test-specific output data structure varies by test
 - **Typical Sizes**: 240 KB - 1.4 MB depending on test type and number of hosts
 
@@ -57,7 +57,7 @@ Complete field documentation: [SCHEMA_REFERENCE.md](SCHEMA_REFERENCE.md)
 
 **Top-Level Fields**:
 
-- `id`: Maestro run ID (UUID)
+- `id`: Remediation Orchestrator run ID (UUID)
 - `name`: Test target identifier
 - `date_time`: Unix timestamp
 - `passed`: Overall pass/fail (boolean)
@@ -72,7 +72,7 @@ Complete field documentation: [SCHEMA_REFERENCE.md](SCHEMA_REFERENCE.md)
 - `category`: Test category
 - `message`: Human-readable result
 - `wfrun`: Workflow execution metadata
-- `shoreline`: Maestro context
+- `shoreline`: Remediation Orchestrator context
 - `raw_result`: Raw test output
 
 ## Validation

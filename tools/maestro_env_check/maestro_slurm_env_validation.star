@@ -8,11 +8,11 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-# Maestro setup check — copy this whole block, paste into the Maestro REPL at
+# Remediation Orchestrator setup check — copy this whole block and paste it into the REPL at
 # and submit. Verifies noderegistry, slurm, and the ssh+sg+sudo path.
 
 # Each probe step runs as a separate ssh.bash so we get unambiguous per-step
-# PASS/FAIL. Maestro auto-wraps every command in `sg <group> -c ...`.
+# PASS/FAIL. The orchestrator auto-wraps every command in `sg <group> -c ...`.
 #   id                 -- ssh reachability + svc account + group membership
 #   sudo -n id         -- passwordless sudo to root (`sudo systemctl ...` etc.)
 #   sudo -n -u <self>  -- sudo to a target user (`sudo -u svc-... bash -c ...`).

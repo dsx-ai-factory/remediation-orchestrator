@@ -285,7 +285,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("List of custom resources returned by list_crs", &CRList{}),
 		scriptrt.MakeStarType("Handle to a session pod created by create_pod", &PodHandle{}),
 		scriptrt.MakeStarType("Result of executing a command in a pod via exec_in_pod", &ExecResult{}),
-		scriptrt.MakeStarType("Details about a maestro session pod", &SessionPodDetail{}),
+		scriptrt.MakeStarType("Details about a Remediation Orchestrator session pod", &SessionPodDetail{}),
 		scriptrt.MakeStarType("List of session pods returned by list_session_pods", &SessionPodList{}),
 	}
 }
@@ -1129,7 +1129,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"list_node_pods": scriptrt.MakeStarFn(
-			"List all maestro session pods on a specific node.",
+			"List all Remediation Orchestrator session pods on a specific node.",
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "namespace", Doc: "The namespace to list pods in."},

@@ -9,7 +9,7 @@
 // its affiliates is strictly prohibited.
 
 import React, { useEffect, useRef, useState } from 'react'
-// Keep Monaco page-local because it is a large editor dependency that most Maestro pages do not use.
+// Keep Monaco page-local because it is a large editor dependency that most Remediation Orchestrator pages do not use.
 import '@nvidia-elements/monaco/editor/define.js'
 
 let starlarkDocumentationPromise = null

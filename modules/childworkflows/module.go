@@ -52,7 +52,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 		"run_workflow": scriptrt.MakeStarFn(
 			"Launch a child workflow. Returns immediately with a handle. Call handle.get() to block for the result, or use the handle as a key in patterns.select() for event-driven composition.",
 			[]scriptrt.Param{
-				{Name: "script_name", Doc: "Registered Maestro script containing the workflow."},
+				{Name: "script_name", Doc: "Registered Remediation Orchestrator script containing the workflow."},
 				{Name: "workflow_name", Doc: "Starlark function name to invoke in the child script."},
 				{Name: "args", Doc: "Arguments dict passed to the child workflow function."},
 				{Name: "workflow_id", Doc: "Explicit Temporal workflow ID. If empty, uses the workflow's id_function or generates one.", Optional: true, Default: ""},

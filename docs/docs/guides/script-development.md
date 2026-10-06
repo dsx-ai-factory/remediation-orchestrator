@@ -1,6 +1,6 @@
 ---
 sidebar_position: 4
-description: How to write Maestro scripts in Starlark
+description: How to write Remediation Orchestrator scripts in Starlark
 ---
 
 # Writing Scripts
@@ -10,8 +10,8 @@ entrypoints, scheduling, sharing code, managing inventory, and enabling
 modules for real remediation. It assumes you have already uploaded and run a
 first script — if not, start with [Your First Script](./first-scripts-checklist.md).
 
-A Maestro script is a small Starlark file that wires external services into a
-deterministic workflow. Maestro exposes each registered function as an HTTP
+A Remediation Orchestrator script is a small Starlark file that wires external services into a
+deterministic workflow. Remediation Orchestrator exposes each registered function as an HTTP
 endpoint, handles retries and auth, and records every execution in Temporal.
 
 ## Calling modules
@@ -43,10 +43,10 @@ and timeout enforcement — the script only contains business logic.
 
 ## Enabling modules
 
-Maestro boots with zero modules enabled. The baseline deployment runs scripts
+Remediation Orchestrator boots with zero modules enabled. The baseline deployment runs scripts
 that perform pure logic, but real breakfix requires modules: `command` for SSH
 execution, `noderegistry` for inventory, and `bcm`, `teleport`, or `slurm` as
-the environment requires. Each module is enabled at deploy time by the Maestro
+the environment requires. Each module is enabled at deploy time by the Remediation Orchestrator
 operator; add only the modules a given script actually calls.
 
 The steps in [Your First Script](./first-scripts-checklist.md) work with no
@@ -55,7 +55,7 @@ modules. Real breakfix does not.
 ## Docstring format
 
 The docstring is required whenever a function takes arguments or returns a
-value. Maestro rejects functions that are missing required sections.
+value. Remediation Orchestrator rejects functions that are missing required sections.
 
 ```starlark
 def my_workflow(node_id, retries):
@@ -98,7 +98,7 @@ Decide how workflows start. The three mechanisms compose:
 - **On demand / API:** `POST /api/v1/script/{name}/{function}`. Good for
   operators, CI, and manual remediation.
 - **Scheduled:** declare a schedule with `temporal.schedule()` in your script;
-  Maestro reconciles it on startup. See [Cron schedules](#cron-schedules).
+  Remediation Orchestrator reconciles it on startup. See [Cron schedules](#cron-schedules).
 - **External events:** drive workflows from outside signals (alerts, webhooks).
   See Receiving External Events.
 
@@ -118,7 +118,7 @@ temporal.schedule(
 
 ## Getting results back
 
-When you trigger a workflow via `POST`, Maestro responds immediately with a
+When you trigger a workflow via `POST`, Remediation Orchestrator responds immediately with a
 workflow ID and does the work asynchronously:
 
 ```json
@@ -202,7 +202,7 @@ already exist in storage. Pushing scripts from CI uses this same endpoint.
 
 Breakfix scripts act on nodes identified by serial number. Inventory is not
 automatic — it comes from the `noderegistry` module, which must be enabled at
-maestro deploy time and pointed at your environment's node source.
+Remediation Orchestrator deploy time and pointed at your environment's node source.
 
 Nodes are populated into noderegistry by running a populator script that reads
 and writes entries through the `noderegistry` module. Run it once to seed
@@ -216,7 +216,7 @@ Here is a starting template:
 # script_noderegistry_populator.star
 #
 # Populate the node registry from your environment's source of truth.
-# Upload this script to Maestro and run it once to seed inventory,
+# Upload this script to Remediation Orchestrator and run it once to seed inventory,
 # then schedule it to keep inventory current.
 #
 # Required modules: noderegistry, scriptnoderegistrypopulator
@@ -266,27 +266,29 @@ scriptnoderegistrypopulator.set_noderegistry_populator(
 
 - Put only business logic in scripts. Let modules handle retries, auth, timeouts, and error recovery.
 - One script, one purpose. Avoid general-purpose scripts that try to handle many unrelated cases.
-- Only reference modules your script actually calls — module config blocks with missing env vars prevent Maestro from starting.
-- Scripts live in Maestro's database after upload. Deleting the source file does not remove the script. Use `DELETE /api/v1/script/{name}` to remove it.
-- Circuit breakers limit how many times a workflow can run in a given window. They are configured through the Maestro UI on the Workflows page, not in script code.
+- Only reference modules your script actually calls — module config blocks with missing env vars prevent Remediation Orchestrator from starting.
+- Scripts live in Remediation Orchestrator's database after upload. Deleting the source file does not remove the script. Use `DELETE /api/v1/script/{name}` to remove it.
+- Circuit breakers limit how many times a workflow can run in a given window. They are configured through the Remediation Orchestrator UI on the Workflows page, not in script code.
 
 ## Repairing a broken workflow
 
 When a deployed workflow breaks, the owning team works through the steps below in order.
 
-This section covers breaks caused by the workflow script itself. If the root cause is a Maestro module or service bug, fix and redeploy the service through Contributing instead. If it is platform health - Postgres, Temporal, the API, or the script indexer - see [Platform SLOs](../ops/platform-slos.md).
+This section covers breaks caused by the workflow script itself. If the root cause is a Remediation Orchestrator module or service bug, fix and redeploy the service through Contributing instead. If it is platform health - Postgres, Temporal, the API, or the script indexer - see [Platform SLOs](../ops/platform-slos.md).
 
-- **Diagnose**: find the failing run in the Maestro UI (Debug > Workflow Runs, or the node's monitor page) to see its status, history events, and logs, then open the Temporal UI (proxied at `/temporal/`) to walk the activity timeline - inputs, outputs, retries, and the error - and pinpoint where it broke.
-- **Owner**: resolve the owning team from the script's path in `CODEOWNERS`, or from the "created by" uploader on the script in the Maestro UI. That team owns the fix.
-- **Stop the bleeding**: disable the workflow or trip its circuit breaker from the Workflows page in the Maestro UI so no new runs start on the broken version, and cancel any running instance that is actively causing harm.
+- **Diagnose**: find the failing run in the Remediation Orchestrator UI (Debug > Workflow Runs, or the node's monitor page) to see its status, history events, and logs, then open the Temporal UI (proxied at `/temporal/`) to walk the activity timeline - inputs, outputs, retries, and the error - and pinpoint where it broke.
+- **Owner**: resolve the owning team from the script's path in `CODEOWNERS`, or from the "created by" uploader on the script in the Remediation Orchestrator UI. That team owns the fix.
+- **Stop the bleeding**: disable the workflow or trip its circuit breaker from the Workflows page in the Remediation Orchestrator UI so no new runs start on the broken version, and cancel any running instance that is actively causing harm.
 - **Roll back if a proper fix will take time**: to restore service now instead of fixing forward, revert to the last-known-good version - re-upload the previous script through the same batch flow (this adds a new version, it does not delete the bad one) or shift traffic back with blue/green. Like a fix, this only affects new runs, so in-flight runs still need the restart below.
 - **Fix tracking**: track the break and its fix so the repair is traceable from report to deploy - typically a Jira issue linked to the `fix(...)` merge request.
 - **Deploy the fix**: open a merge request in `maestro-scripts`, review the plan, and merge to let its pipeline deploy the updated tenant bundle. See the deployment instructions in `maestro-scripts/README.md`.
 - **Repair in-flight workflows**: a running workflow keeps the script version it started with, so a deployed fix does not reach it automatically. To move an existing run onto the fix, restart it - this spawns a fresh instance on the latest script. A restart replays the script from the top against the current node, ticket, and reservation state and does not reconcile whatever changed while the original run was live, so first check it will actually make progress rather than re-enter a stale wait or bail out. If a clean restart is not safe, either repair that external state (tickets, tags, reservations) by hand first, or let the stuck run drain and rely on new runs already using the fixed script.
 
-## Appendix: Can Maestro run without modules?
+<a id="appendix-can-maestro-run-without-modules"></a>
 
-Yes. Maestro boots with zero `[modules.*]` blocks — the baseline deployment does
+## Appendix: Can Remediation Orchestrator run without modules?
+
+Yes. Remediation Orchestrator boots with zero `[modules.*]` blocks — the baseline deployment does
 exactly that. The script runtime always provides core builtins (`param`,
 `result`/`ok`/`err`, `struct`, `print`, `load()`), so a script that performs
 pure logic runs with no modules.
@@ -296,5 +298,5 @@ The limits of a module-less deployment:
 - No infrastructure access — no SSH, BCM, Teleport, or Slurm.
 - No node inventory — inventory requires the `noderegistry` module.
 
-So a module-less Maestro is useful for smoke tests and pure-compute helpers, not
+So a Remediation Orchestrator deployment without modules is useful for smoke tests and pure-compute helpers, not
 for remediation. Enable modules as scripts need them.

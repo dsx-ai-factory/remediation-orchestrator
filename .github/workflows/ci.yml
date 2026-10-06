@@ -16,10 +16,7 @@ on:
   merge_group: {}
   push:
     branches:
-      - main
-      # copy-pr-bot publishes approved external contributions here so CI can
-      # use repository secrets without exposing them to the contributor fork.
-      - "pull-request/[0-9]+"
+      - "**"
   workflow_dispatch: {}
 
 permissions:
@@ -205,7 +202,7 @@ jobs:
 
       # Manual image targets are not included in bazel test //... . Build both
       # architectures without pushing or requiring a local Docker daemon.
-      - name: Build Maestro image
+      - name: Build Remediation Orchestrator image
         shell: bash
         env:
           BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}

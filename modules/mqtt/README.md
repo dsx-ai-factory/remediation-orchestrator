@@ -3,7 +3,7 @@
 Provides MQTT event sources for `patterns.select()` via `mqtt.on_topic(topic)`.
 The module holds one MQTT broker connection and keeps topic subscriptions in
 memory while persisting signal metadata in signalstore so subscriptions can be
-rebuilt after a Maestro restart.
+rebuilt after a Remediation Orchestrator restart.
 
 ## Requirements
 

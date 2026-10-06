@@ -1,22 +1,22 @@
 # internal/auth
 
-Auth system for Maestro. Supports browser sessions (OIDC via Dex), bearer tokens, validated Teleport application assertions, NVProxy forwarding, and OIDC bearer tokens validated by an ingress proxy.
+Auth system for Remediation Orchestrator. Supports browser sessions (OIDC via Dex), bearer tokens, validated Teleport application assertions, NVProxy forwarding, and OIDC bearer tokens validated by an ingress proxy.
 
 ## OIDC authentication
 
 Set `MAESTRO_ENABLE_OIDC_AUTH=true` only when an ingress proxy validates OIDC
-bearer tokens and is Maestro's sole ingress. Maestro then reads the already-
+bearer tokens and is Remediation Orchestrator's sole ingress. Remediation Orchestrator then reads the already-
 validated `Authorization: Bearer` token without verifying it again. Dex
 validation remains earlier in the provider chain, so valid Dex bearer tokens
 continue to use the Dex provider.
 
 This setting establishes a trust boundary. Never enable it on a deployment
-where a client can connect directly to Maestro without passing through the
+where a client can connect directly to Remediation Orchestrator without passing through the
 validating proxy.
 
 ## Teleport authentication
 
-Teleport authentication is opt-in. Maestro verifies each `Teleport-Jwt-Assertion` signature with the Teleport JWKS. It allows RS256 and ES256 signatures and verifies the issuer, audience, expiration, not-before time, and subject. The verifier caches JWKS reads and refreshes when Teleport rotates its signing key.
+Teleport authentication is opt-in. Remediation Orchestrator verifies each `Teleport-Jwt-Assertion` signature with the Teleport JWKS. It allows RS256 and ES256 signatures and verifies the issuer, audience, expiration, not-before time, and subject. The verifier caches JWKS reads and refreshes when Teleport rotates its signing key.
 
 Configure the application with these environment variables:
 
@@ -28,14 +28,14 @@ MAESTRO_TELEPORT_AUDIENCE=http://nginx-service.maestro.example.svc.cluster.local
 
 `MAESTRO_TELEPORT_JWKS_URL` is optional. Its default is `https://<issuer>/.well-known/jwks.json`.
 
-After successful validation, Maestro uses `sub` as the user email and extracts groups from `traits.groups` as before.
+After successful validation, Remediation Orchestrator uses `sub` as the user email and extracts groups from `traits.groups` as before.
 
 ## Browser login flow
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
-    participant M as Maestro
+    participant M as Remediation Orchestrator
     participant D as Dex
 
     B->>M: GET /some/page
@@ -105,7 +105,7 @@ claims := auth.ClaimsFromContext(r.Context())
 
 ## Temporal Web authorization endpoint
 
-Maestro exposes `GET /internal/authz/temporal` for an NGINX `auth_request`
+Remediation Orchestrator exposes `GET /internal/authz/temporal` for an NGINX `auth_request`
 subrequest. Temporal Web is shared across the deployment, so the endpoint
 requires membership in a configured deployment-wide Site Admin OIDC group.
 Tenant-local roles do not grant access.
@@ -116,7 +116,7 @@ The response has an empty body:
 |--------|---------|
 | `204` | The request is authenticated and has `site:admin`. |
 | `401` | Authentication claims are missing. |
-| `403` | The caller lacks `site:admin`, or Maestro authorization is disabled or invalid. |
+| `403` | The caller lacks `site:admin`, or Remediation Orchestrator authorization is disabled or invalid. |
 
 The deployment merge request must configure an internal NGINX location for
 this path, forward the original authentication cookie or authorization header,
