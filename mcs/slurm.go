@@ -101,6 +101,19 @@ func (c *ClusterState) applyBuiltInEventLocked(event Event, nodes []*NodeState, 
 		if err := c.applyReservationCommandLocked(event, now); err != nil {
 			return err
 		}
+	case ActionPowerOff:
+		for _, node := range nodes {
+			node.PoweredOff = true
+			node.UpdatedAt = now
+		}
+	case ActionPowerOn:
+		for _, node := range nodes {
+			if node.PoweredOff {
+				node.BootedAt = now
+			}
+			node.PoweredOff = false
+			node.UpdatedAt = now
+		}
 	}
 	c.reconcileReservationsLocked()
 	c.applyQueuedJobPressureLocked(now)

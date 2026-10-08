@@ -242,6 +242,7 @@ func TestAgentCallHomeConfiguration(t *testing.T) {
 	t.Setenv("MAESTRO_AGENT_CALL_HOME_LISTEN_PORT", "10443")
 	t.Setenv("MAESTRO_AGENT_CALL_HOME_REPLICA_ID", "maestro-2")
 	t.Setenv("MAESTRO_AGENT_CALL_HOME_REPLICA_DNS_DOMAIN", "maestro-headless.example.com")
+	t.Setenv("MAESTRO_AGENT_CALL_HOME_REPLICA_TLS_SERVER_NAME", "maestro.example.com")
 	t.Setenv("MAESTRO_AGENT_CALL_HOME_TRUST_DOMAIN", "example.com")
 	t.Setenv("MAESTRO_AGENT_CALL_HOME_TLS_CERT_FILE", "/certs/tls.crt")
 	t.Setenv("MAESTRO_AGENT_CALL_HOME_TLS_KEY_FILE", "/certs/tls.key")
@@ -261,6 +262,9 @@ func TestAgentCallHomeConfiguration(t *testing.T) {
 	if cfg.AgentCallHomeReplicaID != "maestro-2" || cfg.AgentCallHomeReplicaDNSDomain != "maestro-headless.example.com" {
 		t.Fatalf("Agent call-home replica route = %s.%s", cfg.AgentCallHomeReplicaID, cfg.AgentCallHomeReplicaDNSDomain)
 	}
+	if cfg.AgentCallHomeReplicaTLSName != "maestro.example.com" {
+		t.Fatalf("AgentCallHomeReplicaTLSName = %q", cfg.AgentCallHomeReplicaTLSName)
+	}
 	if cfg.AgentCallHomeTrustDomain != "example.com" {
 		t.Fatalf("AgentCallHomeTrustDomain = %q", cfg.AgentCallHomeTrustDomain)
 	}
@@ -278,7 +282,7 @@ func TestAgentCallHomeDisabledByDefault(t *testing.T) {
 	if cfg.EnableAgentCallHome {
 		t.Fatal("EnableAgentCallHome = true, want false")
 	}
-	if cfg.AgentCallHomeReplicaID != "" || cfg.AgentCallHomeReplicaDNSDomain != "" || cfg.AgentCallHomeTrustDomain != "" {
+	if cfg.AgentCallHomeReplicaID != "" || cfg.AgentCallHomeReplicaDNSDomain != "" || cfg.AgentCallHomeReplicaTLSName != "" || cfg.AgentCallHomeTrustDomain != "" {
 		t.Fatal("Agent call-home identity configuration must remain optional when disabled")
 	}
 	if cfg.AgentCallHomeTLSCertFile != "" || cfg.AgentCallHomeTLSKeyFile != "" || cfg.AgentCallHomeTLSCAFile != "" {

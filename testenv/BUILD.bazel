@@ -19,7 +19,6 @@ go_library(
         "environment.go",
         "http.go",
         "initialize.go",
-        "mock_module.go",
         "scripts.go",
         "simulator.go",
         "skip_sleep.go",

@@ -60,6 +60,7 @@ type Config struct {
 	AgentCallHomeListenPort         int
 	AgentCallHomeReplicaID          string
 	AgentCallHomeReplicaDNSDomain   string
+	AgentCallHomeReplicaTLSName     string
 	AgentCallHomeTrustDomain        string
 	AgentCallHomeTLSCertFile        string
 	AgentCallHomeTLSKeyFile         string
@@ -313,6 +314,13 @@ func newConfigOptions(c *Config) configOptions {
 			description:  "DNS suffix used to reach individual Remediation Orchestrator replicas for call-home forwarding",
 			flagName:     "agent-call-home-replica-dns-domain",
 			envName:      "MAESTRO_AGENT_CALL_HOME_REPLICA_DNS_DOMAIN",
+		},
+		{
+			destination:  &c.AgentCallHomeReplicaTLSName,
+			defaultValue: "",
+			description:  "optional TLS server name used to verify Remediation Orchestrator replicas during call-home forwarding",
+			flagName:     "agent-call-home-replica-tls-server-name",
+			envName:      "MAESTRO_AGENT_CALL_HOME_REPLICA_TLS_SERVER_NAME",
 		},
 		{
 			destination:  &c.AgentCallHomeTrustDomain,

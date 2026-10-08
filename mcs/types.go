@@ -67,6 +67,8 @@ const (
 	ActionSlurmDrain        ActionKind = "slurm.drain"
 	ActionSlurmResume       ActionKind = "slurm.resume"
 	ActionSlurmReasonUpdate ActionKind = "slurm.reason_update"
+	ActionPowerOff          ActionKind = "power.off"
+	ActionPowerOn           ActionKind = "power.on"
 )
 
 type OutcomeMode string
@@ -131,10 +133,12 @@ type NodeState struct {
 	DrainReason string
 	Partitions  []string
 	Stale       bool
-	// PoweredOff models out-of-band BCM power state, independent of SSH/health.
-	// A powered-off node reports DOWN to BCM and is brought back up by a
-	// bcm.reset_node power-cycle, not by an SSH-based repair.
-	PoweredOff      bool
+	// PoweredOff is the chassis power state that ipmitool chassis power
+	// commands set. A powered-off node does not answer commands.
+	PoweredOff bool
+	// BootedAt is when chassis power last came on. The zero time means the
+	// node has not been power cycled.
+	BootedAt        time.Time
 	UpdatedAt       time.Time
 	LastBusyAt      time.Time
 	ReasonChangedAt time.Time

@@ -217,14 +217,6 @@ function displayModal<T = void>({
                 bodyEl.insertAdjacentHTML('beforeend', content)
             }
 
-            if (showSubmitErrors) {
-                submitErrorEl = document.createElement('nve-alert')
-                submitErrorEl.setAttribute('role', 'alert')
-                submitErrorEl.setAttribute('status', 'danger')
-                submitErrorEl.hidden = true
-                bodyEl.appendChild(submitErrorEl)
-            }
-
             // Form content
             if (formContent) {
                 formEl = document.createElement('form')
@@ -233,6 +225,14 @@ function displayModal<T = void>({
                 formEl.style.width = '100%'
                 formEl.innerHTML = formContent
                 bodyEl.appendChild(formEl)
+            }
+
+            if (showSubmitErrors) {
+                submitErrorEl = document.createElement('nve-alert')
+                submitErrorEl.setAttribute('role', 'alert')
+                submitErrorEl.setAttribute('status', 'danger')
+                submitErrorEl.hidden = true
+                bodyEl.appendChild(submitErrorEl)
             }
 
             dialog.appendChild(bodyEl)

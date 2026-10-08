@@ -117,6 +117,9 @@ const (
 
 	bcmNodeReadinessVersion = "bcm_node_readiness_wait_for_success"
 
+	// Histories from builds that rejected an empty compartment ID end get_oci_node before get_oci_gpu_memory_cluster.
+	bcmOciNodeOptionalCompartmentVersion = "bcm_oci_node_optional_compartment"
+
 	nodeReadinessPollInterval = 30 * time.Second
 	nodeReadinessMaxDuration  = 10 * time.Minute
 )
@@ -1151,6 +1154,9 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}
 				if cn.Node.CloudSettings == nil {
 					return nil, temporal.NewNonRetryableApplicationError("missing cloud settings from bcm node info", "BCMError", nil)
+				}
+				if cn.Node.CloudSettings.CompartmentID == "" && workflow.GetVersion(ctx, bcmOciNodeOptionalCompartmentVersion, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+					return nil, temporal.NewNonRetryableApplicationError("missing compartment ID from bcm node info", "BCMError", nil)
 				}
 				if cn.Node.CloudSettings.GpuMemoryCluster == "" {
 					return nil, temporal.NewNonRetryableApplicationError("missing gpu memory cluster from bcm node info", "BCMError", nil)

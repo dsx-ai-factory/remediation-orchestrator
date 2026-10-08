@@ -13,10 +13,13 @@ package schemas
 import "embed"
 
 // FS contains bundled schema files (built at build time by genrules in BUILD.bazel).
+// Results schemas are embedded as <version>_bundled.json; dispatch schemas are embedded
+// as dispatch_<version>_bundled.json.
 //
 //go:embed 1.0.1_bundled.json
 //go:embed 1.0.2_bundled.json
 //go:embed 2.0.0_bundled.json
 //go:embed 2.1.0_bundled.json
 //go:embed 3.0.0_bundled.json
+//go:embed dispatch_3.0.0_bundled.json
 var FS embed.FS

@@ -79,6 +79,33 @@ Stop the launcher with `Ctrl-C`. It removes its containers, network and shared
 volumes. The locally built image and dedicated known-hosts file remain for
 reuse. Do not use a Docker-wide prune to clean up this fixture.
 
+## GitHub CI
+
+The projected repository's `MiniSlurm` workflow builds this same Dockerfile on
+a native Linux amd64 Docker runner and executes the standalone smoke test.
+It is separate from the Bazel/BuildBuddy jobs: Docker build and runtime work
+stays on the runner, and no MiniSlurm image is published to a registry.
+
+Default-branch pushes, manual runs, and the twice-weekly scheduled refresh
+build and test the fixture. Other branch pushes and merge-queue runs compare
+the cumulative changes to their base and build only when MiniSlurm or its
+workflow changes. An unrelated change still receives a successful
+`MiniSlurm smoke test` result; an unavailable comparison base runs the test
+rather than silently skipping it.
+
+BuildKit restores its `minislurm-linux-amd64` cache from GitHub Actions.
+Only default-branch runs export the cache; other branches and the merge queue
+are readers. The schedule keeps the cache active during quiet periods, but
+eviction or a first run can still require a full build. This caches build
+layers, not smoke-test results: each selected run starts fresh containers.
+
+For a cold-build measurement, manually dispatch the workflow with `use-cache`
+disabled. Repeat with it enabled to compare the image-build step duration and
+cache-hit logs. The workflow retains smoke-test logs for 14 days. Repository
+owners must add `MiniSlurm smoke test` to the required checks after confirming
+successful branch and merge-queue runs; the workflow cannot set branch
+protection itself.
+
 ## Build inputs and licenses
 
 The development Dockerfile pins the multi-platform Ubuntu base by digest,

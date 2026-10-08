@@ -68,19 +68,6 @@ func (c *ClusterState) GetDomainNodes(domain string) []string {
 	return sortedDomainNodesLocked(c.domainNodes[domain])
 }
 
-func (c *ClusterState) GetNodesInDomain(nodeID string) ([]string, error) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if _, ok := c.nodes[nodeID]; !ok {
-		return nil, fmt.Errorf("node %q not found", nodeID)
-	}
-	domain, ok := c.nodeDomains[nodeID]
-	if !ok {
-		return nil, fmt.Errorf("node %q has no domain", nodeID)
-	}
-	return sortedDomainNodesLocked(c.domainNodes[domain]), nil
-}
-
 func (c *ClusterState) clearNodeDomainLocked(nodeID string) {
 	domain, ok := c.nodeDomains[nodeID]
 	if !ok {

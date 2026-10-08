@@ -160,10 +160,21 @@ func (s *starFn) Doc() string {
 	return s.doc
 }
 
+func implicitStarFnParamCount(fnType reflect.Type) int {
+	if fnType.In(0) == reflect.TypeFor[workflow.Context]() &&
+		fnType.NumIn() > 1 &&
+		fnType.In(1) == reflect.TypeFor[*starlark.Thread]() {
+		return 2
+	}
+	return 1
+}
+
 func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 	if s.gofn.Type().NumIn() == 0 || (s.gofn.Type().In(0) != reflect.TypeFor[*starlark.Thread]() && s.gofn.Type().In(0) != reflect.TypeFor[workflow.Context]()) {
 		return nil, fmt.Errorf("expected a starlark thread or workflow.Context as the first param in go function")
 	}
+
+	implicitParams := implicitStarFnParamCount(s.gofn.Type())
 
 	nDeprecated := 0
 	for _, p := range s.params {
@@ -178,8 +189,8 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 		return nil, fmt.Errorf("at most one Deprecated param is allowed, got %d", nDeprecated)
 	}
 
-	if len(s.params)-nDeprecated != s.gofn.Type().NumIn()-1 {
-		return nil, fmt.Errorf("expected %d non-deprecated params, got %d", s.gofn.Type().NumIn()-1, len(s.params)-nDeprecated)
+	if len(s.params)-nDeprecated != s.gofn.Type().NumIn()-implicitParams {
+		return nil, fmt.Errorf("expected %d non-deprecated params, got %d", s.gofn.Type().NumIn()-implicitParams, len(s.params)-nDeprecated)
 	}
 
 	optionalPosStart := len(s.params)
@@ -217,7 +228,7 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 	}
 
 	for i := optionalPosStart; i < len(s.params); i++ {
-		paramType := s.gofn.Type().In(goArgIndex[i] + 1)
+		paramType := s.gofn.Type().In(goArgIndex[i] + implicitParams)
 
 		if s.params[i].Default == nil {
 			isFunction := paramType == reflect.TypeFor[*starlark.Function]()
@@ -249,7 +260,7 @@ func (s *starFn) Params(rt *Runtime) ([]ArgType, error) {
 			})
 			continue
 		}
-		t := s.gofn.Type().In(goArgIndex[i] + 1)
+		t := s.gofn.Type().In(goArgIndex[i] + implicitParams)
 
 		starType, err := toStarType(rt, t.String())
 		if err != nil {
@@ -339,6 +350,8 @@ func (s *starFn) ToStarValue(rt *Runtime, name string) (starlark.Value, error) {
 // MakeStarFn creates a builtin Starlark function from a Go function.
 //
 //   - The first parameter of the Go function must be a *starlark.Thread or workflow.Context.
+//   - A callback whose first parameter is workflow.Context may optionally receive
+//     *starlark.Thread as its second parameter when it must invoke a Starlark callback.
 //   - The Go function must return an error type.
 //   - Parameter docs must be provided for all parameters, excluding the thread, and in the order that they are defined.
 //   - Optional parameters must come after required parameters.

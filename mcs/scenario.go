@@ -40,7 +40,6 @@ type Scenario struct {
 type NodeTemplate struct {
 	SlurmState    SlurmState           `toml:"slurm_state"`
 	SlurmFlags    []SlurmFlag          `toml:"slurm_flags"`
-	PoweredOff    bool                 `toml:"powered_off"`
 	DrainReason   string               `toml:"drain_reason"`
 	Partitions    []string             `toml:"partitions"`
 	GPUCount      int                  `toml:"gpu_count"`

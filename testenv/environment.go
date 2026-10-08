@@ -178,11 +178,10 @@ type Config struct {
 	FastScheduling bool
 
 	// Module configuration
-	RawTOMLConfig           string                     // Raw TOML config string (e.g., from a file)
-	RawTOMLOverrides        []string                   // Deep-merged over RawTOMLConfig in order
-	ModuleConfigs           map[string]string          // module name -> TOML config (merged after RawTOMLConfig)
-	AdditionalModuleConfigs map[string]string          // module name -> additional TOML config to append (applied after simulators)
-	ModuleOverrides         map[string]scriptrt.Module // moduleName -> Module
+	RawTOMLConfig           string            // Raw TOML config string (e.g., from a file)
+	RawTOMLOverrides        []string          // Deep-merged over RawTOMLConfig in order
+	ModuleConfigs           map[string]string // module name -> TOML config (merged after RawTOMLConfig)
+	AdditionalModuleConfigs map[string]string // module name -> additional TOML config to append (applied after simulators)
 
 	AdditionalModules []scriptrt.ModuleOptions
 
@@ -220,8 +219,6 @@ type Config struct {
 	// Authorization
 	Authorizer   authz.Authorizer // nil → AllowAllAuthorizer
 	TestUserRole string           // non-empty → inject this role for all requests (overridable per-request via X-Test-Role header)
-
-	EnableScriptBundleRoutes bool
 }
 
 // New starts the existing Remediation Orchestrator test harness without Go testing or Bazel asset lookup.

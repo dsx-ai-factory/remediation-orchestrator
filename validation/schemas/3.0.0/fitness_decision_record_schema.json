@@ -1,0 +1,137 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/fitness-decision-record/3.0.0",
+    "title": "Fitness Decision Record Schema",
+    "description": "The fitness decision record: whether one subject is fit, under a named policy, from the test decision records about it. It composes the frameworks' verdicts and never re-decides them: a test that failed stays FAIL here. When the evidence does not settle the question, it says so as UNKNOWN rather than dressing a gap up as a pass or a fail. Each requirement of the policy is named beside what came of applying it, with every result it read, so a decision can be explained, and derived again, from the policy and the store. A decision is taken once the tests it reads have finished, and is never edited; a later decision about the same subject is a new record. A field that refers to another kind of document carries that document's name as its prefix, as test_results_record_id does, so no reader has to guess which kind of document an id belongs to. An id without a prefix, such as record_id, belongs to a fitness decision record.",
+    "type": "object",
+    "required": [
+        "schema_version",
+        "record_id",
+        "subject",
+        "fitness_policy_schema_policy_id",
+        "fitness_policy_schema_policy_version",
+        "decided_by",
+        "decided_at",
+        "fitness_verdict",
+        "assessments"
+    ],
+    "properties": {
+        "schema_version": {
+            "description": "Version of this schema.",
+            "type": "string",
+            "const": "3.0.0"
+        },
+        "record_id": {
+            "description": "Unique id of this fitness decision record.",
+            "type": "string"
+        },
+        "content_hash": {
+            "description": "Integrity and idempotency marker, set by the store rather than by the producer, computed from the parsed document as it is for a test decision record.",
+            "type": "string"
+        },
+        "subject": {
+            "description": "The unit judged, with every identifier the deciding layer knows it by.",
+            "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/target.json"
+        },
+        "fitness_policy_schema_policy_id": {
+            "description": "The policy_id of the fitness policy applied. Each assessment names a requirement in it by requirement_id.",
+            "type": "string"
+        },
+        "fitness_policy_schema_policy_version": {
+            "description": "The policy_version of the fitness policy applied.",
+            "type": "string"
+        },
+        "decided_by": {
+            "description": "The component that reached the decision, and its version. When two decisions over the same records differ, this says whether the component applying the policy changed.",
+            "type": "object",
+            "required": ["name", "version"],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "examples": ["maestro/screentest"]
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "decided_at": {
+            "description": "When the decision was reached.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "fitness_verdict": {
+            "description": "The decision, from the gating (BLOCKING) requirements alone, in fixed precedence. NOT_FIT: a gating requirement was not met. UNKNOWN: otherwise, a gating requirement is INSUFFICIENT. It is never folded into NOT_FIT, because a test that could not run says nothing against the subject. FIT: every gating requirement was met.",
+            "type": "string",
+            "enum": ["FIT", "NOT_FIT", "UNKNOWN"]
+        },
+        "assessments": {
+            "description": "One assessment per requirement of the policy, in the policy's order. Each names its requirement and holds the evidence it selected and the outcome its rule gives on that evidence.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "https://nvidia.com/schemas/fitness-decision-record/3.0.0/definitions/assessment.json"
+            }
+        },
+        "artifacts": {
+            "description": "Files the deciding layer produced with this decision, such as a report for the people acting on it, described once in the shape a test decision record uses. The results it read keep their own artifacts in their own records; these are the decision's.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/artifact.json"
+            }
+        }
+    },
+    "allOf": [
+        {
+            "description": "NOT_FIT needs a requirement that was not met.",
+            "if": {
+                "required": ["fitness_verdict"],
+                "properties": {
+                    "fitness_verdict": {
+                        "const": "NOT_FIT"
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "assessments": {
+                        "contains": {
+                            "required": ["requirement_outcome"],
+                            "properties": {
+                                "requirement_outcome": {
+                                    "const": "NOT_MET"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "description": "UNKNOWN needs a requirement short of evidence.",
+            "if": {
+                "required": ["fitness_verdict"],
+                "properties": {
+                    "fitness_verdict": {
+                        "const": "UNKNOWN"
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "assessments": {
+                        "contains": {
+                            "required": ["requirement_outcome"],
+                            "properties": {
+                                "requirement_outcome": {
+                                    "const": "INSUFFICIENT"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}

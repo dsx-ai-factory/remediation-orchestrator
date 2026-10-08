@@ -2,7 +2,7 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/target.json",
     "title": "Target",
-    "description": "One entity a test ran over. Purely declarative: it records that this unit took part, and says nothing on its own about what a failure implies about it. That separation is the point, because a test measuring five nodes together produces one measurement, not five verdicts. What a result implies about a unit follows from the targets it ran over: a result naming this unit alone speaks about it, and a result naming it among others does not.",
+    "description": "A unit and every identifier it goes by. In a record or a dispatch it is a target, a unit a test ran over. Purely declarative: it records that this unit took part, and says nothing on its own about what a failure implies about it. That separation is the point, because a test measuring five nodes together produces one measurement, not five verdicts. A fitness decision reuses the shape for its subject and the subject's members.",
     "type": "object",
     "required": ["target_identifiers", "target_type"],
     "properties": {

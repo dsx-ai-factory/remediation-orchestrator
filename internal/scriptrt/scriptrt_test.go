@@ -233,6 +233,51 @@ def main():
 	}
 }
 
+func TestRuntime_ExecuteModuleFunctionWithWorkflowContextAndThread(t *testing.T) {
+	script := `
+def main():
+	example.coolfunc("value")
+`
+	called := false
+	rt := NewRuntimeWithModules(slogt.New(t), NewModules(
+		WithModule("example", ModuleFunc("some module", func(*Session, *slog.Logger) StarDict {
+			return StarDict{
+				"coolfunc": MakeStarFn(
+					"Some cool function.",
+					[]Param{{Name: "value", Doc: "A value."}},
+					[]Return{},
+					func(ctx workflow.Context, thread *starlark.Thread, value string) error {
+						threadCtx, ok := TemporalWorkflowContextFromThread(thread)
+						if !ok || workflow.GetInfo(threadCtx).WorkflowExecution.ID != workflow.GetInfo(ctx).WorkflowExecution.ID {
+							return fmt.Errorf("function did not receive the current workflow context and thread")
+						}
+						called = value == "value"
+						return nil
+					},
+				),
+			}
+		})),
+	))
+
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		ses, err := rt.LoadScript(&Script{Name: "test.star", Contents: script})
+		if err != nil {
+			return err
+		}
+		_, err = ses.Execute(ses.globals["main"], &Args{}, WithTemporalThreadModifier(ctx))
+		return err
+	})
+
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	if !called {
+		t.Fatal("function was not called")
+	}
+}
+
 func TestRuntime_NonexistentModuleStaticError(t *testing.T) {
 	script := `
 def entrypoint():

@@ -48,6 +48,16 @@ any later message about the same run into one thread.
 Required at the root: `schema_version`, `record_id`, `correlation_id`,
 `framework`, `started_at`, `results`.
 
+Optional `output_location` is the root the framework put its output under, as a
+URI. It does not depend on the dispatch: a framework may have a destination
+configured of its own, and the dispatch then says nothing about it. The root can
+hold more than the listed `artifacts`, so an investigator can find it from the
+record alone. It is a separate field rather than the dispatch's `capture`,
+because a dispatch's `output_sink` can be a presigned target and a record is
+kept and read widely, and because `delivery` is a request with no meaning as a
+fact. It stays optional because a framework with no such root has nothing to
+put here.
+
 #### `producer` becomes `framework`
 
 2.1.0's `producer{name,version}` is renamed to `framework{name,version}` and is

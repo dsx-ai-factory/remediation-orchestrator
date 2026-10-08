@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -25,6 +26,9 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleplan"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundlerelease"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptserver"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
@@ -256,17 +260,6 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	env.LoadedModules = staticModuleLoadResult.Modules
 	env.Runtime.LoadModules(scriptrt.NewModules(env.Config.AdditionalModules...))
 
-	// Load any mock module overrides
-	if len(env.Config.ModuleOverrides) > 0 {
-		mo := []scriptrt.ModuleOptions{}
-		for moduleName, module := range env.Config.ModuleOverrides {
-			mo = append(mo, scriptrt.WithModule(moduleName, module))
-		}
-		mockModules := scriptrt.NewModules(mo...)
-		env.Runtime.LoadModules(mockModules) // calling LoadModules again will override modules with the same name
-		env.logger.Debug("Loaded mock module overrides", "count", len(env.Config.ModuleOverrides))
-	}
-
 	dynamicDefinitionOptions := env.Config.DynamicDefinitionOptions
 
 	var dynamicInfra moduleloader.ModuleInfra
@@ -346,6 +339,21 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create script server: %w", err)
+	}
+
+	// Match production route availability; bundle releases require the PostgreSQL store.
+	if pgxStore != nil {
+		bundleRuntimeBuilder := func(_ context.Context, _ uuid.UUID, configTOML string) (*scriptrt.Runtime, error) {
+			return moduleloader.ConstructRuntimeFromTOML(env.logger, configTOML, env.TenantWorkflowExecutor, dynamicDefinitionOptions...)
+		}
+		scriptbundleapi.NewServer(
+			env.logger,
+			env.TenantManager,
+			scriptbundleplan.New(pgxStore, bundleRuntimeBuilder),
+			scriptbundlerelease.New(pgxStore, bundleRuntimeBuilder),
+			pgxStore,
+			authorizer,
+		).RegisterRoutes(env.MaestroMux)
 	}
 
 	// Start HTTP server

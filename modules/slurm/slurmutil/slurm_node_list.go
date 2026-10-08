@@ -37,13 +37,14 @@ type nodeInfo struct {
 // The implementation is slice-based (no map iteration) so it is safe to call
 // from Temporal workflow code without tripping workflowcheck.
 func ConvertToNodeListSyntax(hostnames []string) string {
-	return convertToSlurmSyntax(hostnames)
+	return strings.Join(NodeListElements(hostnames), ",")
 }
 
-// convertToSlurmSyntax is the main implementation function
-func convertToSlurmSyntax(hostnames []string) string {
+// NodeListElements returns the comma-separated elements of the SLURM node
+// list for hostnames, sorted, e.g. ["login1", "node[001-003]"].
+func NodeListElements(hostnames []string) []string {
 	if len(hostnames) == 0 {
-		return ""
+		return nil
 	}
 
 	nodeInfos := parseAndDeduplicateNodes(hostnames)
@@ -87,7 +88,7 @@ func convertToSlurmSyntax(hostnames []string) string {
 	}
 
 	sort.Strings(results)
-	return strings.Join(results, ",")
+	return results
 }
 
 // parseAndDeduplicateNodes parses hostnames and removes duplicates

@@ -154,6 +154,7 @@ func loadAgentCallHomeTLS(cfg *config.Config) (*tls.Config, *tls.Config, error) 
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{certificate},
 		RootCAs:      caPool,
+		ServerName:   cfg.AgentCallHomeReplicaTLSName,
 	}
 	return serverTLS, clientTLS, nil
 }

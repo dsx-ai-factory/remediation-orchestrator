@@ -14,12 +14,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -120,6 +122,89 @@ func TestFieldsToRevisions(t *testing.T) {
 			}
 			if tt.checkKey != nil && len(revisions) > 0 {
 				tt.checkKey(t, revisions)
+			}
+		})
+	}
+}
+
+func TestWaitForChangeLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		name, callback, wantError string
+	}{
+		{"timeout", "", "timeout waiting for JQL"},
+		{"false", "def retry():\n    return False\n", "retry function returned false"},
+		{"error", "def retry():\n    return 1 // 0\n", "retry function failed"},
+		{"type", "def retry():\n    return 1\n", "retry function must return bool"},
+		{"arity", "def retry(a, b):\n    return True\n", "retry function must accept 0 or 1"},
+		{"cancel", "def retry():\n    return True\n", "canceled"},
+		{"create failure", "", "failed to create signal"},
+		{"cleanup failure", "", ""},
+		{"legacy", "def retry():\n    return True\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			var retry *starlark.Function
+			if tc.callback != "" {
+				rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules())
+				session, err := rt.LoadScript(&scriptrt.Script{Name: "retry.star", Contents: tc.callback})
+				if err != nil {
+					t.Fatal(err)
+				}
+				value, err := session.GetGlobal("retry")
+				if err != nil {
+					t.Fatal(err)
+				}
+				retry = value.(*starlark.Function)
+			}
+			if tc.name == "legacy" {
+				env.OnGetVersion("jira-wait-for-change-single-registration", workflow.DefaultVersion, workflow.Version(1)).Return(workflow.DefaultVersion)
+			}
+			created := 0
+			var removed []string
+			env.RegisterActivityWithOptions(func(context.Context, map[string]any) (*signalstore.CreateSignalResult, error) {
+				created++
+				if tc.name == "create failure" {
+					return nil, temporal.NewNonRetryableApplicationError("create failed", "test", nil)
+				}
+				return &signalstore.CreateSignalResult{SignalName: fmt.Sprintf("wait-%d", created)}, nil
+			}, activity.RegisterOptions{Name: "signalstore/create_signal"})
+			env.RegisterActivityWithOptions(func(ctx context.Context, args signalstore.RemoveSignalArgs) (*signalstore.RemoveSignalResult, error) {
+				if ctx.Err() != nil {
+					t.Errorf("cleanup context canceled: %v", ctx.Err())
+				}
+				removed = append(removed, args.SignalName)
+				if tc.name == "cleanup failure" {
+					return nil, temporal.NewNonRetryableApplicationError("remove failed", "test", nil)
+				}
+				return &signalstore.RemoveSignalResult{}, nil
+			}, activity.RegisterOptions{Name: "signalstore/remove_signal"})
+			switch tc.name {
+			case "cancel":
+				env.RegisterDelayedCallback(env.CancelWorkflow, 500*time.Millisecond)
+			case "cleanup failure":
+				env.RegisterDelayedCallback(func() { env.SignalWorkflow("wait-1", nil) }, 500*time.Millisecond)
+			case "legacy":
+				env.RegisterDelayedCallback(func() { env.SignalWorkflow("wait-3", nil) }, 2500*time.Millisecond)
+			}
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				request := &LegacyRequest{wi: &WorkItem{ConnectionName: "example", Key: "TEST-1", ID: "1"}}
+				return waitForChange(ctx, request, "status = Done", "1s", retry, &starlark.Thread{Name: "retry"})
+			})
+			err := env.GetWorkflowError()
+			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("error = %v, want %q", err, tc.wantError)
+			}
+			wantRemoved := []string{"wait-1"}
+			wantCreated := 1
+			switch tc.name {
+			case "create failure":
+				wantRemoved = nil
+			case "legacy":
+				wantCreated = 3
+				wantRemoved = []string{"wait-3", "wait-2", "wait-1"}
+			}
+			if created != wantCreated || !slices.Equal(removed, wantRemoved) {
+				t.Fatalf("created=%d removed=%v; want %d %v", created, removed, wantCreated, wantRemoved)
 			}
 		})
 	}
@@ -507,5 +592,57 @@ def retry(request):
 	}
 	if captured.rt != rt {
 		t.Fatal("retry callback request lost its script runtime")
+	}
+}
+
+func TestWaitForChangeReusesRegistration(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	created, removed := 0, 0
+	callbacks := 0
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithBuiltin(scriptrt.ModuleFunc(
+		"Test retry callback.", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
+			return scriptrt.StarDict{"retry_pause": scriptrt.MakeStarFn("Allow a signal during the retry callback.", nil, []scriptrt.Return{{Name: "retry"}}, func(ctx workflow.Context) (bool, error) {
+				callbacks++
+				if callbacks == 2 {
+					env.RegisterDelayedCallback(func() {
+						env.SignalWorkflow(fmt.Sprintf("wait-%d", created), nil)
+						env.SignalWorkflow("retry-finished", nil)
+					}, 0)
+					workflow.GetSignalChannel(ctx, "retry-finished").Receive(ctx, nil)
+				}
+				return true, nil
+			})}
+		},
+	))))
+	session, err := rt.LoadScript(&scriptrt.Script{Name: "retry.star", Contents: "def retry():\n    return retry_pause()\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := session.GetGlobal("retry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &LegacyRequest{wi: &WorkItem{ConnectionName: "example", Key: "TEST-1", ID: "1"}}
+	env.RegisterActivityWithOptions(func(context.Context, map[string]any) (*signalstore.CreateSignalResult, error) {
+		created++
+		return &signalstore.CreateSignalResult{SignalName: fmt.Sprintf("wait-%d", created)}, nil
+	}, activity.RegisterOptions{Name: "signalstore/create_signal"})
+	env.RegisterActivityWithOptions(func(_ context.Context, args signalstore.RemoveSignalArgs) (*signalstore.RemoveSignalResult, error) {
+		removed++
+		if args.SignalName != "wait-1" {
+			t.Errorf("removed %q, want the original registration", args.SignalName)
+		}
+		return &signalstore.RemoveSignalResult{}, nil
+	}, activity.RegisterOptions{Name: "signalstore/remove_signal"})
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		thread := &starlark.Thread{Name: "retry"}
+		scriptrt.WithTemporalThreadModifier(ctx)(thread)
+		return waitForChange(ctx, request, "status = Done", "1s", value.(*starlark.Function), thread)
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	if created != 1 || removed != 1 || callbacks != 2 {
+		t.Fatalf("created=%d removed=%d callbacks=%d, want one registration, one cleanup, and two callbacks", created, removed, callbacks)
 	}
 }

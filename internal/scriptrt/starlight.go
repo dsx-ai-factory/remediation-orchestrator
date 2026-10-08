@@ -515,15 +515,16 @@ func toGoFnArguments(functionName string, gofn reflect.Value, signature starFnSi
 	optionalKwargs := bound.optionalKeywords
 	optionalParams := signature.optionalParams
 	paramIndex := signature.optionalIndex
+	implicitParams := implicitStarFnParamCount(gofn.Type())
 	vals, err := fromTuple(requiredArgs)
 	if err != nil {
 		return nil, fmt.Errorf("error in %s: couldn't convert args from starlark tuple: %w", functionName, err)
 	}
 
-	rvs := make([]reflect.Value, 0, len(requiredArgs)+len(optionalParams)+1)
+	rvs := make([]reflect.Value, 0, len(requiredArgs)+len(optionalParams)+implicitParams)
 	for i, v := range vals {
 		val := reflect.ValueOf(v)
-		argT := gofn.Type().In(i + 1)
+		argT := gofn.Type().In(i + implicitParams)
 
 		if argT == reflect.TypeFor[starlark.Value]() {
 			// if the go type is starlark.Value, just pass it through untouched
@@ -568,7 +569,7 @@ func toGoFnArguments(functionName string, gofn reflect.Value, signature starFnSi
 		if hasKwargMap[index] {
 			return nil, fmt.Errorf("error in %s: multiple values for argument %q", functionName, kwargName)
 		}
-		goI := offset + index + 1
+		goI := offset + index + implicitParams
 
 		var fromVal interface{}
 		fromVal, err = FromStarValue(kwargVal)
@@ -613,7 +614,9 @@ func toGoFnArguments(functionName string, gofn reflect.Value, signature starFnSi
 // prependGoFnContext preserves thread-based bindings while requiring a
 // workflow context for callbacks that declare one.
 func prependGoFnContext(functionName string, gofn reflect.Value, thread *starlark.Thread, rvs []reflect.Value) ([]reflect.Value, error) {
-	// Insert the thread OR workflow context as the first argument if they are present
+	// Insert the thread or workflow context as the first argument if present.
+	// Context-aware callbacks may also request the thread as their second
+	// implicit argument when they need to invoke a Starlark callback.
 	// using workflow context is a super common pattern, so we support extracting it.
 	// other values -may- depend on the thread, so we're maintaining support for that.
 	goFnArgFirstArg := gofn.Type().In(0)
@@ -624,7 +627,11 @@ func prependGoFnContext(functionName string, gofn reflect.Value, thread *starlar
 		if !ok {
 			return nil, fmt.Errorf("cannot call %s from outside temporal workflow", functionName)
 		}
-		rvs = slices.Insert(rvs, 0, reflect.ValueOf(ctx))
+		if implicitStarFnParamCount(gofn.Type()) == 2 {
+			rvs = slices.Insert(rvs, 0, reflect.ValueOf(ctx), reflect.ValueOf(thread))
+		} else {
+			rvs = slices.Insert(rvs, 0, reflect.ValueOf(ctx))
+		}
 	}
 	return rvs, nil
 }

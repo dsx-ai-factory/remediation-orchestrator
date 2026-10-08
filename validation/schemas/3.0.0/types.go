@@ -129,6 +129,10 @@ type RawResult struct {
 	Results   []Result   `json:"results"`
 	Artifacts []Artifact `json:"artifacts,omitempty"`
 
+	// OutputLocation is the root the framework put its output under. It may hold files
+	// beyond the listed Artifacts, and it carries no credentials.
+	OutputLocation string `json:"output_location,omitempty"`
+
 	// Opaque by contract: carried, never interpreted.
 	FrameworkConfig json.RawMessage `json:"framework_config,omitempty"`
 	Extension       json.RawMessage `json:"extension,omitempty"`

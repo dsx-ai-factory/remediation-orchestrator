@@ -217,6 +217,18 @@ func TestLoadAgentCallHomeTLSRequiresClientCertificates(t *testing.T) {
 	if clientTLS.RootCAs == nil || len(clientTLS.Certificates) != 1 {
 		t.Fatal("Agent call-home replica client TLS must verify servers and present a certificate")
 	}
+	if clientTLS.ServerName != "" {
+		t.Fatalf("Agent call-home replica TLS server name = %q, want target-derived default", clientTLS.ServerName)
+	}
+
+	cfg.AgentCallHomeReplicaTLSName = "maestro.example.com"
+	_, clientTLS, err = loadAgentCallHomeTLS(cfg)
+	if err != nil {
+		t.Fatalf("loadAgentCallHomeTLS() with replica TLS server name error = %v", err)
+	}
+	if clientTLS.ServerName != "maestro.example.com" {
+		t.Fatalf("Agent call-home replica TLS server name = %q, want maestro.example.com", clientTLS.ServerName)
+	}
 }
 
 func TestNewMaestroCallHomeServerRegistersServices(t *testing.T) {

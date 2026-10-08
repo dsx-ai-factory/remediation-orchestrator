@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,7 +46,73 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
+
+func TestWaitForNodeStateTimeoutCallback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		retry     bool
+		wantCalls int32
+		wantErr   string
+	}{
+		{name: "true retries", retry: true, wantCalls: 2},
+		{name: "false stops", retry: false, wantCalls: 1, wantErr: `timeout waiting for node "node-1" to reach a desired state`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testSuite := &testsuite.WorkflowTestSuite{}
+			env := testSuite.NewTestWorkflowEnvironment()
+
+			var calls atomic.Int32
+			checkState := func(ctx context.Context, args checkNodeHasReachedStateArgs) (*checkNodeHasReachedStateResult, error) {
+				if calls.Add(1) == 1 {
+					return nil, errors.New("node has not reached the desired state")
+				}
+				return &checkNodeHasReachedStateResult{}, nil
+			}
+			env.RegisterActivityWithOptions(checkState, activity.RegisterOptions{Name: "slurm/test_check_node_has_reached_state"})
+			sm := &Module{
+				checkNodeHasReachedStateFn: temporalutil.NewExecuteActivityFunc(
+					"slurm",
+					"test_check_node_has_reached_state",
+					checkState,
+					temporalutil.Timeout{StartToClose: time.Minute, ScheduleToClose: 24 * time.Hour},
+					// Longer than the 30m timeout so the callback runs before the same activity retries, and short enough that the retry lands in the next wait.
+					temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{InitialInterval: 45 * time.Minute, MaximumInterval: 45 * time.Minute}),
+				),
+			}
+
+			thread := &starlark.Thread{Name: "wait_for_node_state timeout test"}
+			globals, err := starlark.ExecFileOptions(&syntax.FileOptions{}, thread, "test.star", fmt.Sprintf(`
+def retry(node_id):
+    return node_id == "node-1" and %s
+`, map[bool]string{true: "True", false: "False"}[tc.retry]), nil)
+			if err != nil {
+				t.Fatalf("failed to create retry function: %v", err)
+			}
+			retryTimeoutFn, ok := globals["retry"].(*starlark.Function)
+			if !ok {
+				t.Fatalf("retry has type %T, want *starlark.Function", globals["retry"])
+			}
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				return sm.waitForNodeState(ctx, "node-1", []string{"IDLE"}, []string{"NOT_RESPONDING"}, "30m", retryTimeoutFn, thread)
+			})
+
+			err = env.GetWorkflowError()
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("workflow returned error: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("workflow error = %v, want containing %q", err, tc.wantErr)
+			}
+			if got := calls.Load(); got != tc.wantCalls {
+				t.Fatalf("check state activity calls = %d, want %d", got, tc.wantCalls)
+			}
+		})
+	}
+}
 
 func TestClassifyRetryableScontrolError(t *testing.T) {
 	tests := []struct {

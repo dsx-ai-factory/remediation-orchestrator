@@ -19,20 +19,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/replserver"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleapi"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleplan"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundlerelease"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/pgxstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowserver"
@@ -108,29 +101,6 @@ func (env *Environment) startHTTPServer() error {
 
 	// Register base routes needed for API testing
 	env.ScriptServer.RegisterRoutes(env.AuthMux)
-	if env.Config.EnableScriptBundleRoutes {
-		db, ok := env.Store.(*pgxstore.PGXStore)
-		if !ok {
-			return errors.New("script bundle edit API requires the PostgreSQL store")
-		}
-		runtimeBuilder := func(_ context.Context, _ uuid.UUID, configTOML string) (*scriptrt.Runtime, error) {
-			return moduleloader.ConstructRuntimeFromTOML(
-				env.logger,
-				configTOML,
-				env.TenantWorkflowExecutor,
-				env.Config.DynamicDefinitionOptions...,
-			)
-		}
-		bundleServer := scriptbundleapi.NewServer(
-			env.logger,
-			env.TenantManager,
-			scriptbundleplan.New(db, runtimeBuilder),
-			scriptbundlerelease.New(db, runtimeBuilder),
-			db,
-			env.AuthMux.Authorizer(),
-		)
-		bundleServer.RegisterRoutes(env.MaestroMux)
-	}
 	var dynamicSetterLookup moduleloader.DynamicMaintenanceModeSetterLookup
 	maintenanceModeSetter := workflowserver.MaintenanceModeSetter(func(ctx context.Context, enabled bool, updatedBy string) error {
 		if dynamicSetterLookup != nil {

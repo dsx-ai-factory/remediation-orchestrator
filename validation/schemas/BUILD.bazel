@@ -60,6 +60,17 @@ genrule(
     tools = ["//validation/schemas/tools/bundle_schema"],
 )
 
+genrule(
+    name = "dispatch_message_schema_bundled_3_0_0",
+    srcs = [
+        "//validation/schemas/3.0.0:dispatch_message_schema",
+        "//validation/schemas/3.0.0:definitions",
+    ],
+    outs = ["dispatch_3.0.0_bundled.json"],
+    cmd = "DEFS=$$(dirname $$(echo $(locations //validation/schemas/3.0.0:definitions) | (read f _; echo $$f))); $(location //validation/schemas/tools/bundle_schema:bundle_schema) $(location //validation/schemas/3.0.0:dispatch_message_schema) \"$$DEFS\" \"$@\"",
+    tools = ["//validation/schemas/tools/bundle_schema"],
+)
+
 """
 JSON Schema validation and testing for all schema versions.
 """
@@ -70,6 +81,8 @@ test_suite(
     tags = ["schema_validation"],
     tests = [
         "//validation/schemas/3.0.0:validate_dispatch_examples",
+        "//validation/schemas/3.0.0:validate_fitness_examples",
+        "//validation/schemas/3.0.0:validate_policy_examples",
         "//validation/schemas/3.0.0:validate_results_examples",
     ],
 )
@@ -89,6 +102,10 @@ filegroup(
         "//validation/schemas/3.0.0:definitions",
         "//validation/schemas/3.0.0:dispatch_examples",
         "//validation/schemas/3.0.0:dispatch_message_schema",
+        "//validation/schemas/3.0.0:fitness_decision_record_schema",
+        "//validation/schemas/3.0.0:fitness_examples",
+        "//validation/schemas/3.0.0:fitness_policy_schema",
+        "//validation/schemas/3.0.0:policy_examples",
         "//validation/schemas/3.0.0:results_examples",
         "//validation/schemas/3.0.0:screen_test_results_schema",
         "//validation/schemas/3.0.0:vocabularies",
@@ -111,6 +128,7 @@ go_library(
         ":screen_test_results_schema_bundled_2_0_0",
         ":screen_test_results_schema_bundled_2_1_0",
         ":screen_test_results_schema_bundled_3_0_0",
+        ":dispatch_message_schema_bundled_3_0_0",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas",
     visibility = ["//visibility:public"],

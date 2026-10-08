@@ -499,30 +499,40 @@ func waitForChange(ctx workflow.Context, request *LegacyRequest, jql string, tim
 		duration = d
 	}
 
+	singleRegistration := workflow.GetVersion(ctx, "jira-wait-for-change-single-registration", workflow.DefaultVersion, 1) != workflow.DefaultVersion
+	var signalName string
 	for {
-		// Create signal for this JQL condition
-		result, err := executeCreateWorkItemCaseJQLSignal(ctx, map[string]any{
-			"connection_name": request.wi.ConnectionName,
-			"work_item_key":   request.wi.Key,
-			"work_item_id":    request.wi.ID,
-			"jql":             jql,
-		})
-		if err != nil {
-			return fmt.Errorf("failed to create signal: %w", err)
+		// Old histories created a new signal on each timeout and removed them in
+		// reverse order on exit. New waits keep one signal across timeout callbacks.
+		if !singleRegistration || signalName == "" {
+			result, err := executeCreateWorkItemCaseJQLSignal(ctx, map[string]any{
+				"connection_name": request.wi.ConnectionName,
+				"work_item_key":   request.wi.Key,
+				"work_item_id":    request.wi.ID,
+				"jql":             jql,
+			})
+			if err != nil {
+				return fmt.Errorf("failed to create signal: %w", err)
+			}
+			signalName = result.SignalName
+			cleanupSignalName := signalName
+			defer func() {
+				cleanupCtx := ctx
+				if singleRegistration {
+					cleanupCtx, _ = workflow.NewDisconnectedContext(ctx)
+				}
+				_, _ = executeRemoveWorkItemCaseJQLSignal(cleanupCtx, cleanupSignalName)
+			}()
 		}
-
-		signalName := result.SignalName
-
-		// Clean up signal when done
-		defer func() {
-			_, _ = executeRemoveWorkItemCaseJQLSignal(ctx, signalName)
-		}()
 
 		// Wait for signal with timeout
 		received, _ := workflow.GetSignalChannel(ctx, signalName).ReceiveWithTimeout(ctx, duration, nil)
 
 		if received {
 			return nil // JQL matched!
+		}
+		if singleRegistration && ctx.Err() != nil {
+			return ctx.Err()
 		}
 
 		// Timeout occurred

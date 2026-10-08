@@ -305,6 +305,9 @@ type (
 
 type PollerOptions struct {
 	AttemptLimit int
+	// FilterBatchSize bounds each filter call so matches can be delivered before
+	// the rest of a large snapshot is evaluated. Nonpositive values disable batching.
+	FilterBatchSize int
 }
 
 // PollerRegistration holds the result of registering a poller workflow.
@@ -339,8 +342,10 @@ func (r *PollerRegistration) ScheduleOptions(taskQueue string) client.ScheduleOp
 // ScheduleProvider instead.
 func (m *Module) RegisterPollerWorkflow(w worker.Worker, module, kind string, filterFn SignalFilterFunc, pollingInterval time.Duration, options *PollerOptions) *PollerRegistration {
 	attemptLimit := 0
+	filterBatchSize := 0
 	if options != nil {
 		attemptLimit = options.AttemptLimit
+		filterBatchSize = options.FilterBatchSize
 	}
 	signalKind := fmt.Sprintf("%s/%s", module, kind)
 	workflowName := fmt.Sprintf("%s/%s_poller", module, kind)
@@ -351,32 +356,27 @@ func (m *Module) RegisterPollerWorkflow(w worker.Worker, module, kind string, fi
 			return fmt.Errorf("failed to query signals: %w", err)
 		}
 
-		raise, err := filterFn(ctx, SignalFilterArgs{Signals: result.Signals})
-		if err != nil {
-			return fmt.Errorf("failed to filter signals: %w", err)
+		batched := filterBatchSize > 0 && workflow.GetVersion(ctx, "signalstore-poller-filter-batches", workflow.DefaultVersion, 1) != workflow.DefaultVersion
+		if !batched {
+			raise, err := filterFn(ctx, SignalFilterArgs{Signals: result.Signals})
+			if err != nil {
+				return fmt.Errorf("failed to filter signals: %w", err)
+			}
+			return m.deliverPollerSignals(ctx, raise)
 		}
 
 		var errs []error
-		for i, signal := range raise.Filtered {
-			var arg any
-			if i < len(raise.Args) {
-				arg = raise.Args[i]
+		for offset := 0; offset < len(result.Signals); offset += filterBatchSize {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(errs, err)...)
 			}
-			if err := workflow.SignalExternalWorkflow(ctx, signal.WorkflowID, signal.RunID, signal.ID.String(), arg).Get(ctx, nil); err != nil {
-				if errors.Is(err, &temporal.UnknownExternalWorkflowExecutionError{}) {
-					logger := workflow.GetLogger(ctx)
-					logger.Info("attempt to signal defunct workflow", "signal", signal.ID.String(), "error", err, "workflowId", signal.WorkflowID, "runId", signal.RunID)
-					if _, rmerr := m.removeSignalFn(ctx, RemoveSignalArgs{SignalName: signal.ID.String()}).Get(ctx); rmerr != nil {
-						logger.Warn("failed to remove signal for defunct workflow execution", "signal", signal.ID.String(), "error", rmerr, "orig_err", err, "workflowId", signal.WorkflowID, "runId", signal.RunID)
-						errs = append(errs, fmt.Errorf("failed to remove signal for defunct workflow execution: %w", rmerr))
-					}
-					continue
-				}
-				errs = append(errs, fmt.Errorf("failed to signal workflow %q: %w", signal.ID, err))
+			batch := result.Signals[offset:min(offset+filterBatchSize, len(result.Signals))]
+			raise, err := filterFn(ctx, SignalFilterArgs{Signals: batch})
+			if err != nil {
+				errs = append(errs, fmt.Errorf("failed to filter signal batch at offset %d with %d signals: %w", offset, len(batch), err))
+				continue
 			}
-			if _, err := m.markSignalFn(ctx, MarkSignalArgs{SignalName: signal.ID.String()}).Get(ctx); err != nil {
-				errs = append(errs, err)
-			}
+			errs = append(errs, m.deliverPollerSignals(ctx, raise))
 		}
 		return errors.Join(errs...)
 	})
@@ -397,6 +397,32 @@ func (m *Module) RegisterPollerWorkflow(w worker.Worker, module, kind string, fi
 		ScheduleID:      scheduleID,
 		PollingInterval: pollingInterval,
 	}
+}
+
+func (m *Module) deliverPollerSignals(ctx workflow.Context, raise *SignalFilterResult) error {
+	var errs []error
+	for i, signal := range raise.Filtered {
+		var arg any
+		if i < len(raise.Args) {
+			arg = raise.Args[i]
+		}
+		if err := workflow.SignalExternalWorkflow(ctx, signal.WorkflowID, signal.RunID, signal.ID.String(), arg).Get(ctx, nil); err != nil {
+			if errors.Is(err, &temporal.UnknownExternalWorkflowExecutionError{}) {
+				logger := workflow.GetLogger(ctx)
+				logger.Info("attempt to signal defunct workflow", "signal", signal.ID.String(), "error", err, "workflowId", signal.WorkflowID, "runId", signal.RunID)
+				if _, rmerr := m.removeSignalFn(ctx, RemoveSignalArgs{SignalName: signal.ID.String()}).Get(ctx); rmerr != nil {
+					logger.Warn("failed to remove signal for defunct workflow execution", "signal", signal.ID.String(), "error", rmerr, "orig_err", err, "workflowId", signal.WorkflowID, "runId", signal.RunID)
+					errs = append(errs, fmt.Errorf("failed to remove signal for defunct workflow execution: %w", rmerr))
+				}
+				continue
+			}
+			errs = append(errs, fmt.Errorf("failed to signal workflow %q: %w", signal.ID, err))
+		}
+		if _, err := m.markSignalFn(ctx, MarkSignalArgs{SignalName: signal.ID.String()}).Get(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (m *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {

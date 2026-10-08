@@ -348,15 +348,18 @@
     >
         <nve-page-panel-header>Scripts</nve-page-panel-header>
         <nve-page-panel-content>
-            <nve-button
-                id="register-script-btn"
-                container="flat"
-                size="sm"
-                style="width: 100%; margin-bottom: var(--nve-ref-size-100)"
-                onclick="registerNewScript()"
-            >
-                New Script
-            </nve-button>
+            <div class="mb-[var(--nve-ref-size-100)]">
+                <nve-button
+                    id="register-script-btn"
+                    role="button"
+                    aria-label="New Script"
+                    container="flat"
+                    size="sm"
+                    style="--width: 100%"
+                >
+                    New Script
+                </nve-button>
+            </div>
             <div id="scripts-list">
                 <nve-tree
                     behavior-expand
@@ -368,82 +371,6 @@
             </div>
         </nve-page-panel-content>
     </nve-page-panel>
-    <script>
-        // Register a new Starlark script for the current tenant. Uses
-        // window.maestro.fetch so the POST carries the tenant, so the script
-        // lands in this tenant's registry (scripts are per-tenant) and becomes
-        // selectable in the screen test form. On any failure the dialog reopens
-        // pre-filled so the user does not lose what they typed.
-        function escapeForScriptForm(value) {
-            return String(value == null ? '' : value)
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-        }
-        async function registerNewScript(initialName, initialContent) {
-            const result = await window.maestro.displayModal({
-                title: 'Register script',
-                formContent:
-                    '<nve-input><label slot="label">Script name</label>' +
-                    '<input name="name" placeholder="my_validator.star" value="' +
-                    escapeForScriptForm(initialName) +
-                    '" /></nve-input>' +
-                    '<nve-textarea><label slot="label">Script contents</label>' +
-                    '<textarea name="content" rows="16" placeholder="def validate_group(node_group):&#10;    ...">' +
-                    escapeForScriptForm(initialContent) +
-                    '</textarea></nve-textarea>',
-                buttons: [{ label: 'Register', color: 'brand', value: 'register' }],
-            })
-            if (!result.confirmed) return
-            const name = (result.form.name || '').trim()
-            const content = result.form.content || ''
-            if (!name || !content.trim()) {
-                window.maestro.displayNotification({
-                    title: 'Name and contents are required',
-                    type: 'error',
-                })
-                return registerNewScript(name, content)
-            }
-            let response
-            try {
-                response = await window.maestro.fetch('/api/v1/script/batch', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        scripts: [{ name: name, content: content }],
-                    }),
-                })
-            } catch (err) {
-                window.maestro.displayNotification({
-                    title: 'Failed to register script',
-                    description: err instanceof Error ? err.message : String(err),
-                    type: 'error',
-                })
-                return registerNewScript(name, content)
-            }
-            if (!response.ok) {
-                const message = await response.text()
-                window.maestro.displayNotification({
-                    title: 'Failed to register script',
-                    description: message,
-                    type: 'error',
-                })
-                return registerNewScript(name, content)
-            }
-            window.maestro.displayNotification({
-                title: 'Script registered',
-                type: 'success',
-            })
-            location.reload()
-        }
-        // Mirror API enforcement: hide the register action from users without
-        // script write access (POST /api/v1/script/batch requires script:write).
-        if (!window.maestroCaps || !window.maestroCaps['script:write']) {
-            var registerScriptBtn = document.getElementById('register-script-btn')
-            if (registerScriptBtn) registerScriptBtn.style.display = 'none'
-        }
-    </script>
     <nve-page-panel
         size="md"
         class="script-viewer-left-panel-versions"

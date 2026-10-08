@@ -12,8 +12,13 @@ package mcs
 
 import (
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 )
+
+// bmcHostRE matches the BMC host an out-of-band ipmitool command targets.
+var bmcHostRE = regexp.MustCompile(`-H\s+(\S+)`)
 
 func (c *ClusterState) ApplySSHCommand(nodeID, command string) (ActionResult, error) {
 	return c.ApplyEvent(ClassifySSHCommand(nodeID, command))
@@ -35,8 +40,12 @@ func (c *ClusterState) applyEventLocked(event Event, now time.Time) (ActionResul
 	if !ok {
 		return ActionResult{}, fmt.Errorf("node %q not found", event.NodeID)
 	}
+	if node.PoweredOff && !event.Control {
+		return ActionResult{}, fmt.Errorf("ssh: connect to host %s port 22: No route to host", event.NodeID)
+	}
 	// A Slurm node update acts on the nodes it names, wherever scontrol ran,
-	// so their scenarios see it. Other control node commands reach none.
+	// and a chassis power command acts on its -H node, so their scenarios see
+	// it. Other control node commands reach none.
 	nodes := []*NodeState{node}
 	if event.Control {
 		nodes = nil
@@ -46,6 +55,14 @@ func (c *ClusterState) applyEventLocked(event Event, now time.Time) (ActionResul
 		var err error
 		if nodes, err = c.nodesForCommandLocked(event); err != nil {
 			return ActionResult{}, err
+		}
+	case ActionPowerOff, ActionPowerOn:
+		if host := regexFirstSubmatch(bmcHostRE, event.Command); host != "" {
+			target, err := c.bmcHostNodeLocked(host)
+			if err != nil {
+				return ActionResult{}, err
+			}
+			nodes = []*NodeState{target}
 		}
 	}
 	if err := c.applyBuiltInEventLocked(event, nodes, now); err != nil {
@@ -123,4 +140,15 @@ func (c *ClusterState) applyNodeActionLocked(node *NodeState, event Event) (Acti
 		return result, err
 	}
 	return ActionResult{}, nil
+}
+
+// bmcHostNodeLocked returns the node whose BMC is host. A BMC host is the node
+// ID followed by the BMC network domain.
+func (c *ClusterState) bmcHostNodeLocked(host string) (*NodeState, error) {
+	nodeID, _, _ := strings.Cut(host, ".")
+	node, ok := c.nodes[nodeID]
+	if !ok {
+		return nil, fmt.Errorf("Address lookup for %s failed", host)
+	}
+	return node, nil
 }

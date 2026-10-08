@@ -22,7 +22,8 @@ type Event struct {
 	Service    string
 	Attributes map[string]string
 	// Control marks a command run on the Slurm control node. It reaches only
-	// the scenarios of the nodes a Slurm update names.
+	// the scenarios of the nodes a Slurm update names or a chassis power
+	// command targets with -H.
 	Control bool
 }
 
@@ -47,6 +48,10 @@ func ClassifySSHCommand(nodeID, command string) Event {
 		Attributes: make(map[string]string),
 	}
 	switch {
+	case strings.Contains(lower, "ipmitool") && strings.Contains(lower, "chassis power off"):
+		event.Kind = ActionPowerOff
+	case strings.Contains(lower, "ipmitool") && strings.Contains(lower, "chassis power on"):
+		event.Kind = ActionPowerOn
 	case strings.Contains(lower, "nvidia-smi") && (strings.Contains(lower, " -r") || strings.Contains(lower, "--gpu-reset")):
 		event.Kind = ActionGPUReset
 	case strings.Contains(lower, "nvidia-smi"):

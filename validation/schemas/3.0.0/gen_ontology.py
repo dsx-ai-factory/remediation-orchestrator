@@ -11,10 +11,11 @@
 
 """Generate an ontology for each contract in 3.0.0 from its schema files.
 
-The directory holds two roots -- the test decision record and the dispatch
-message -- sharing one definitions/ directory. Each gets its own diagram, built
-from the definitions that root can actually reach, so neither diagram shows the
-other contract's types as orphans.
+The directory holds four roots -- the test decision record, the dispatch
+message, the fitness policy and the fitness decision record -- sharing one
+definitions/ directory. Each gets its own diagram, built from the definitions
+that root can actually reach, so no diagram shows another contract's types as
+orphans.
 
 Containment edges are read from the schema: a $ref to a definition file, or an
 object defined inline. Inline objects get a class of their own, marked
@@ -32,6 +33,10 @@ Writes two files per contract and nothing to stdout:
   ontology_results.excalidraw   the same diagram as an editable Excalidraw scene
   ontology_dispatch.mmd         the same pair, for the dispatch message
   ontology_dispatch.excalidraw
+  ontology_policy.mmd           the same pair, for the fitness policy
+  ontology_policy.excalidraw
+  ontology_fitness.mmd          the same pair, for the fitness decision record
+  ontology_fitness.excalidraw
 
 Both come from one graph model built from the schema, so they cannot drift
 apart. Nothing here needs pasting by hand.
@@ -66,7 +71,7 @@ INLINE_STYLE = {"strokeColor": "#868e96", "backgroundColor": "#f1f3f5", "strokeW
 CONTAIN_STYLE = {"strokeColor": "#1e1e1e", "strokeStyle": "solid"}
 REFER_STYLE = {"strokeColor": "#1971c2", "strokeStyle": "dashed"}
 
-# The two contracts in this directory. Each names its root schema, the class
+# The four contracts in this directory. Each names its root schema, the class
 # that root becomes in the diagram, the by-id relationships JSON Schema cannot
 # express as (from, to, label), and where its three artifacts are written.
 CONTRACTS = [
@@ -93,6 +98,25 @@ CONTRACTS = [
         ],
         "mmd": "ontology_dispatch.mmd",
         "exc": "ontology_dispatch.excalidraw",
+    },
+    {
+        "root_file": "fitness_policy_schema.json",
+        "root_class": "FitnessPolicy",
+        # A requirement's test names results that exist only in records, and a
+        # criterion's metric_name a metric that exists only on the way back, so
+        # those have no class to point at.
+        "id_refs": [],
+        "mmd": "ontology_policy.mmd",
+        "exc": "ontology_policy.excalidraw",
+    },
+    {
+        "root_file": "fitness_decision_record_schema.json",
+        "root_class": "FitnessDecisionRecord",
+        # A result evidence entry names a test decision record, which belongs to
+        # another contract and has no class here.
+        "id_refs": [],
+        "mmd": "ontology_fitness.mmd",
+        "exc": "ontology_fitness.excalidraw",
     },
 ]
 
@@ -219,33 +243,46 @@ def all_refs(node):
             yield from all_refs(v)
 
 
-def forbidden_fields(node, found):
-    """Fields a root excludes where it uses a shared type.
+def uses(node, found, counted=False):
+    """Every place a schema uses a shared type, with the fields that place excludes.
 
-    definitions/ is shared, so a type carries the union of what both contracts
-    need and each use site subtracts what does not apply to it, written as
-    allOf[$ref type, not required field]. Both exclusions in 3.0.0 are on the
-    dispatch's criterion: resolved_from, which only a record stamps, and metric,
-    which does not exist until one comes back. Subtract them here or the diagram
-    advertises fields the contract rejects.
+    definitions/ is shared, so a type carries the union of what every contract
+    needs and each use site subtracts what does not apply to it, written as
+    allOf[$ref type, not required field]. A bare $ref excludes nothing. The
+    criterion is the case in 3.0.0: a dispatch and a policy exclude
+    resolved_from, which only a record stamps, and metric, which does not exist
+    until one comes back.
+
+    found maps each type to one set of excluded fields per use. A field leaves
+    a diagram only when every use of its type in that contract excludes it: the
+    fitness decision reads criterion through a requirement, which excludes
+    metric, and through an evaluation, which requires it, so it keeps metric.
+    counted marks the allOf branch whose $ref has already been recorded with
+    its exclusions, so it is not recorded a second time as a bare use.
     """
     if isinstance(node, dict):
-        branches = node.get("allOf")
-        if isinstance(branches, list):
-            owner = next(
-                (ref_name(b["$ref"]) for b in branches if isinstance(b, dict) and "$ref" in b),
-                None,
-            )
-            if owner:
+        ref = node.get("$ref")
+        if isinstance(ref, str) and not counted:
+            found.setdefault(ref_name(ref), []).append(set())
+        branches = node.get("allOf") if isinstance(node.get("allOf"), list) else []
+        ref_branch = next((b for b in branches if isinstance(b, dict) and "$ref" in b), None)
+        if ref_branch is not None:
+            excluded = {
+                field
+                for b in branches
+                if isinstance(b, dict) and isinstance(b.get("not"), dict)
+                for field in b["not"].get("required", [])
+            }
+            found.setdefault(ref_name(ref_branch["$ref"]), []).append(excluded)
+        for k, v in node.items():
+            if k == "allOf" and v is branches:
                 for b in branches:
-                    if isinstance(b, dict) and isinstance(b.get("not"), dict):
-                        for field in b["not"].get("required", []):
-                            found.add((owner, field))
-        for v in node.values():
-            forbidden_fields(v, found)
+                    uses(b, found, counted=b is ref_branch)
+            elif k != "$ref":
+                uses(v, found)
     elif isinstance(node, list):
         for v in node:
-            forbidden_fields(v, found)
+            uses(v, found)
     return found
 
 
@@ -290,15 +327,19 @@ def load(root_file):
             on_disk[re.sub(r"\.json$", "", f)] = json.load(open(os.path.join(DEFS, f)))
 
     defs = reachable(root, on_disk)
-    excluded = forbidden_fields(root, set())
+    found = uses(root, {})
     for schema in defs.values():
-        forbidden_fields(schema, excluded)
-    for owner, field in excluded:
+        uses(schema, found)
+    for owner, exclusions in found.items():
         if owner in defs:
-            subtract(defs[owner], field)
+            for field in sorted(set.intersection(*exclusions)):
+                subtract(defs[owner], field)
     # Subtracting can strand a type the excluded field was the only route to, so
     # walk again rather than keeping a class nothing points at.
     defs = reachable(root, {**on_disk, **defs})
+    # A definition with no fields, such as the verdict rules, constrains its user
+    # rather than holding data, so it has no class to draw.
+    defs = {name: schema for name, schema in defs.items() if schema.get("properties")}
     return root, dict(sorted(defs.items()))
 
 

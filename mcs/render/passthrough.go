@@ -13,9 +13,17 @@ package render
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 )
+
+// BMCRoute is the BMC network route in the control node's route table.
+const BMCRoute = "198.51.100.0/24"
+
+// uptimeWithoutPowerCycle is the uptime of a node that has not been power
+// cycled, matching the "up 7 days" the uptime renders report.
+const uptimeWithoutPowerCycle = 7 * 24 * time.Hour
 
 func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 	lower := strings.ToLower(ctx.Event.Command)
@@ -51,6 +59,12 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: ctx.Node.ID + "\n"}, true, nil
 	case strings.Contains(lower, "uname"):
 		return mcs.CommandResponse{Stdout: fmt.Sprintf("Linux %s 6.8.0-sim #1 SMP x86_64 GNU/Linux\n", ctx.Node.ID)}, true, nil
+	case strings.Contains(lower, "cat /proc/uptime"):
+		uptime := uptimeWithoutPowerCycle
+		if !ctx.Node.BootedAt.IsZero() {
+			uptime = ctx.Now.Sub(ctx.Node.BootedAt)
+		}
+		return mcs.CommandResponse{Stdout: fmt.Sprintf("%.2f %.2f\n", uptime.Seconds(), uptime.Seconds())}, true, nil
 	case strings.Contains(lower, "uptime"):
 		return mcs.CommandResponse{Stdout: " 00:00:00 up 7 days, 0 users, load average: 0.01, 0.02, 0.03\n"}, true, nil
 	case strings.Contains(lower, "dmidecode -s system-serial-number"):
@@ -89,6 +103,8 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: "FRU Device Description : Builtin FRU Device\nProduct Name : Simulated Node\n"}, true, nil
 	case strings.Contains(lower, "sudo ipmitool lan print"):
 		return mcs.CommandResponse{Stdout: "IP Address Source : Static Address\nIP Address : 192.0.2.10\n"}, true, nil
+	case strings.Contains(lower, "ipmitool -l operator user list"):
+		return mcs.CommandResponse{Stdout: "2\n"}, true, nil
 	case strings.Contains(lower, "ipmitool") && strings.Contains(lower, "chassis bootparam get 5"):
 		return mcs.CommandResponse{Stdout: "Boot parameter version: 1\nBoot Flags : valid\n"}, true, nil
 	case strings.Contains(lower, "lsblk -d -o name,type") && strings.Contains(lower, "grep -c disk"):
@@ -97,6 +113,8 @@ func passthrough(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 		return mcs.CommandResponse{Stdout: "NO_TPM\n"}, true, nil
 
 	// Network and resource checks.
+	case strings.Contains(lower, "ip --json route"):
+		return mcs.CommandResponse{Stdout: `[{"dst":"default","gateway":"192.0.2.1","dev":"eth0","flags":[]},{"dst":"` + BMCRoute + `","gateway":"192.0.2.1","dev":"eth0","flags":[]}]` + "\n"}, true, nil
 	case strings.Contains(lower, "ping -c 3 8.8.8.8") && strings.Contains(lower, "nvcr.io"):
 		return mcs.CommandResponse{Stdout: "3 packets transmitted, 3 received, 0% packet loss\n3 packets transmitted, 3 received, 0% packet loss\n"}, true, nil
 	case strings.Contains(lower, "curl -i") || strings.Contains(lower, "curl -l") || strings.Contains(lower, "curl "):

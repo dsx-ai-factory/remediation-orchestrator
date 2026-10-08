@@ -12,6 +12,7 @@ package slurmutil
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -211,7 +212,7 @@ func TestConvertToNodeListSyntax(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := convertToSlurmSyntax(tt.nodeIDs)
+			result := ConvertToNodeListSyntax(tt.nodeIDs)
 			if result != tt.expected {
 				t.Errorf("ConvertToNodeListSyntax(%v) = %v, want %v", tt.nodeIDs, result, tt.expected)
 			}
@@ -219,15 +220,22 @@ func TestConvertToNodeListSyntax(t *testing.T) {
 	}
 }
 
-// TestConvertToNodeListSyntaxPublicAPI tests the public API function
-func TestConvertToNodeListSyntaxPublicAPI(t *testing.T) {
-	// Test that the public API function works the same as the internal one
-	input := []string{"node001", "node002", "node003"}
-	expected := "node[001-003]"
-
-	result := ConvertToNodeListSyntax(input)
-	if result != expected {
-		t.Errorf("ConvertToNodeListSyntax(%v) = %v, want %v", input, result, expected)
+func TestNodeListElements(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		hostnames []string
+		want      []string
+	}{
+		{name: "empty list", hostnames: nil, want: nil},
+		{name: "single node", hostnames: []string{"node001"}, want: []string{"node001"}},
+		{name: "range keeps its inner commas", hostnames: []string{"node003", "login1", "node001"}, want: []string{"login1", "node[001,003]"}},
+		{name: "one element per prefix", hostnames: []string{"rack2-n01", "rack1-n02", "rack1-n01"}, want: []string{"rack1-n[01-02]", "rack2-n01"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NodeListElements(tc.hostnames); !slices.Equal(got, tc.want) {
+				t.Errorf("NodeListElements(%q) = %q, want %q", tc.hostnames, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -258,7 +266,7 @@ func BenchmarkConvertToNodeListSyntax(b *testing.B) {
 	for _, tc := range testCases {
 		b.Run(tc.name, func(b *testing.B) {
 			for i := 0; i < b.N; i++ {
-				convertToSlurmSyntax(tc.nodes)
+				ConvertToNodeListSyntax(tc.nodes)
 			}
 		})
 	}

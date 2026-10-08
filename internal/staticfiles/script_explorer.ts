@@ -71,6 +71,10 @@ function canAdmin(): boolean {
     return window.maestroCaps['script:admin'] === true
 }
 
+function canWriteScript(): boolean {
+    return window.maestroCaps['script:write'] === true
+}
+
 function escapeHtml(s: string): string {
     const div = document.createElement('div')
     div.textContent = s
@@ -122,10 +126,10 @@ async function bundleResponseError(
     return new Error(message)
 }
 
-async function updateScriptBundle(
-    update: (bundle: ScriptBundlePayload) => ScriptBundlePayload
-): Promise<void> {
-    const url = editBundleURL()
+async function loadScriptBundle(url: string): Promise<{
+    bundle: ScriptBundlePayload
+    etag: string
+}> {
     const snapshotResponse = await window.maestro.fetch(url)
     if (!snapshotResponse.ok) {
         throw await bundleResponseError(
@@ -138,6 +142,14 @@ async function updateScriptBundle(
         throw new Error('The script bundle response did not include an ETag.')
     }
     const bundle = (await snapshotResponse.json()) as ScriptBundlePayload
+    return { bundle, etag }
+}
+
+async function updateScriptBundle(
+    update: (bundle: ScriptBundlePayload) => ScriptBundlePayload
+): Promise<void> {
+    const url = editBundleURL()
+    const { bundle, etag } = await loadScriptBundle(url)
     const updatedBundle = update(bundle)
 
     const updateResponse = await window.maestro.fetch(url, {
@@ -180,6 +192,93 @@ async function deleteScriptFromBundle(name: string): Promise<void> {
             }
         )
         return { ...bundle, files: remainingFiles }
+    })
+}
+
+async function registerScriptInBundle(
+    name: string,
+    content: string,
+    existingNames: Set<string>
+): Promise<void> {
+    await updateScriptBundle(function addScript(bundle) {
+        if (
+            bundle.files.some(function hasLogicalName(file) {
+                return file.path.slice(file.path.lastIndexOf('/') + 1) === name
+            })
+        ) {
+            existingNames.add(name)
+            throw new Error(
+                `A script named "${name}" already exists. Choose a different name.`
+            )
+        }
+        const targetPath = `${bundle.manifest.scripts.root}/${name}`
+        return {
+            ...bundle,
+            files: [...bundle.files, { path: targetPath, content }],
+        }
+    })
+}
+
+async function registerNewScript(): Promise<void> {
+    let bundle: ScriptBundlePayload
+    try {
+        const snapshot = await loadScriptBundle(editBundleURL())
+        bundle = snapshot.bundle
+    } catch (err) {
+        window.maestro.displayError({
+            title: 'Failed to load scripts',
+            error: err instanceof Error ? err : new Error(String(err)),
+        })
+        return
+    }
+    const existingNames = new Set(
+        bundle.files.map(function logicalScriptName(file) {
+            return file.path.slice(file.path.lastIndexOf('/') + 1)
+        })
+    )
+    const result = await window.maestro.displayModal({
+        title: 'Register script',
+        formContent: `<nve-input><label slot="label">Script name</label><input name="name" placeholder="my_validator.star" /></nve-input>
+            <nve-alert id="register-script-name-warning" status="warning" role="status" hidden>A script with this name already exists. Choose a different name.</nve-alert>
+            <nve-textarea><label slot="label">Script contents</label><textarea name="content" rows="16" placeholder="def validate_group(node_group):&#10;    ..."></textarea></nve-textarea>`,
+        showSubmitErrors: true,
+        isSubmitEnabled: function isRegistrationValid(form) {
+            const name = (form.name || '').trim()
+            const duplicate = existingNames.has(name)
+            const warning = getEl('register-script-name-warning')
+            if (warning) warning.hidden = !duplicate
+            return (
+                name !== '' && (form.content || '').trim() !== '' && !duplicate
+            )
+        },
+        buttons: [{ label: 'Register', color: 'brand', value: 'register' }],
+        onSubmit: async function submitRegistration(form) {
+            const name = (form.name || '').trim()
+            const content = form.content || ''
+            if (!name || !content.trim()) {
+                throw new Error('Name and contents are required.')
+            }
+            await registerScriptInBundle(name, content, existingNames)
+        },
+    })
+    if (!result.confirmed) return
+
+    window.location.assign(
+        window.maestro.navigate(
+            `/script?registered_script=${encodeURIComponent(result.form.name.trim())}`
+        )
+    )
+}
+
+function setupRegisterAction(): void {
+    const button = getEl('register-script-btn')
+    if (!button) return
+    if (!canWriteScript()) {
+        button.classList.add('hidden')
+        return
+    }
+    button.addEventListener('click', function openRegistrationDialog() {
+        void registerNewScript()
     })
 }
 
@@ -833,13 +932,16 @@ function run(): void {
     const scriptsList = getEl('scripts-list')
     const versionsItems = getEl('versions-items')
     if (!scriptsList) return
+    setupRegisterAction()
     window.maestro.useSharedTooltip({
         id: 'blue-green-edit-tooltip',
         style: '--width: 200px;',
     })
     const query = new URLSearchParams(window.location.search)
+    const registeredScript = query.get('registered_script')
     const deletedScript = query.get('deleted_script')
-    if (deletedScript) {
+    if (registeredScript || deletedScript) {
+        query.delete('registered_script')
         query.delete('deleted_script')
         const remainingQuery = query.toString()
         window.history.replaceState(
@@ -847,6 +949,14 @@ function run(): void {
             '',
             `${window.location.pathname}${remainingQuery ? `?${remainingQuery}` : ''}${window.location.hash}`
         )
+    }
+    if (registeredScript) {
+        window.maestro.displayNotification({
+            title: 'Script registered',
+            type: 'success',
+        })
+    }
+    if (deletedScript) {
         window.maestro.displayNotification({
             title: 'Script deleted',
             description: `${deletedScript} was deleted.`,

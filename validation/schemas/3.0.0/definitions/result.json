@@ -75,7 +75,7 @@
             "type": "boolean"
         },
         "targets": {
-            "description": "The units this test measured. The metrics are a property of the whole set, not of any one member: a bandwidth figure from five nodes tested together belongs to those five together, and which member a failure implicates cannot be read off it. A test framework that does want to say something about one member gives that member a result of its own, with that unit as its targets and its own metrics and verdict. That is the only way a statement about one unit is made here, and it keeps every metric a description of the set its result ran over.",
+            "description": "The units this test measured. The metrics are a property of the whole set, not of any one member: a bandwidth figure from five nodes tested together belongs to those five together, and which target a failure implicates cannot be read off it. A test framework that does want to say something about one member gives that member a result of its own, with that unit as its targets and its own metrics and verdict. That is the only way a statement about one unit is made here, and it keeps every metric a description of the set its result ran over.",
             "type": "array",
             "minItems": 1,
             "items": {

@@ -24,7 +24,9 @@ JSON Schema definitions for GPU cluster validation test results. Schemas are ver
 - **2.0.0**: [README](2.0.0/README.md) · [Schema](2.0.0/screen_test_results_schema.json) · [Field reference](2.0.0/SCHEMA_REFERENCE.md) · [Examples](2.0.0/examples/)
 - **2.1.0**: [README](2.1.0/README.md) · [Schema](2.1.0/screen_test_results_schema.json) · [Field reference](2.1.0/SCHEMA_REFERENCE.md) · [Examples](2.1.0/examples/)
 - **3.0.0**: [README](3.0.0/README.md) · [Schema](3.0.0/screen_test_results_schema.json) · [Ontology](3.0.0/ontology_results.mmd) · [Changelog](documentation/CHANGELOG_3.0.0.md) · [Examples](3.0.0/examples/results/)
-- **3.0.0 dispatch**: [Schema](3.0.0/dispatch_message_schema.json) · [Ontology](3.0.0/ontology_dispatch.mmd) · [Changelog](documentation/CHANGELOG_DISPATCH_3.0.0.md) · [Examples](3.0.0/examples/dispatch/)
+- **3.0.0 dispatch**: [Schema](3.0.0/dispatch_message_schema.json) · [Ontology](3.0.0/ontology_dispatch.mmd) · [Examples](3.0.0/examples/dispatch/)
+- **3.0.0 fitness policy**: [Schema](3.0.0/fitness_policy_schema.json) · [Ontology](3.0.0/ontology_policy.mmd) · [Examples](3.0.0/examples/policy/)
+- **3.0.0 fitness decision**: [Schema](3.0.0/fitness_decision_record_schema.json) · [Ontology](3.0.0/ontology_fitness.mmd) · [Examples](3.0.0/examples/fitness/)
 
 ### Version naming and layout
 
@@ -33,15 +35,18 @@ Path: `validation/schemas/<version>/screen_test_results_schema.json`.
 
 Each version directory includes: `screen_test_results_schema.json`, `SCHEMA_REFERENCE.md`, `README.md`, `examples/`.
 
-From 3.0.0 the version directory holds **two contracts**, not one. The result
+From 3.0.0 the version directory holds **four contracts**, not one. The result
 schema is joined by `dispatch_message_schema.json`, the downward half of the same
-L2/L3 agreement. They share one version number and one set of files under
-`definitions/` — `target`, `criterion` and `framework` are read by both roots
+L2/L3 agreement, and by L3's own `fitness_policy_schema.json` and
+`fitness_decision_record_schema.json`: the rules L3 applies to records, and what
+applying them to one subject concluded. They share one version number and one set
+of files under `definitions/`. `target` and `criterion` are read by several roots
 rather than copied, which is what keeps them from drifting apart again.
 
 The directory path says `3.0.0` and nothing about which contract; `$id` carries
 that. The result is `screen-test-results/3.0.0`, the dispatch is
-`dispatch-contract/3.0.0`.
+`dispatch-contract/3.0.0`, the policy is `fitness-policy/3.0.0` and the fitness
+decision is `fitness-decision-record/3.0.0`.
 
 ### Characteristics
 
@@ -53,7 +58,7 @@ that. The result is `screen-test-results/3.0.0`, the dispatch is
 
 See [README_GO_TYPES.md](README_GO_TYPES.md) for import paths and usage. Summary:
 
-- **Types:** Import `validation/schemas/1.0.2`, `validation/schemas/2.0.0` and `validation/schemas/3.0.0` (packages are named **v1**, **v2** and **v3**). The 2.0.0 types are canonical for the whole 2.x family. The 3.0.0 types cover the test decision record; nothing types the dispatch message yet.
+- **Types:** Import `validation/schemas/1.0.2`, `validation/schemas/2.0.0` and `validation/schemas/3.0.0` (packages are named **v1**, **v2** and **v3**). The 2.0.0 types are canonical for the whole 2.x family. The 3.0.0 types cover the test decision record; nothing types the dispatch message, the fitness policy or the fitness decision record yet.
 - **Validation:** [validator](validator/) — JSON Schema validation for all versions; run `bazel test //validation/schemas:validate_all_schemas` to validate examples.
 
 ### Validation commands
@@ -68,6 +73,8 @@ bazel test //validation/schemas/2.0.0:validate_examples
 bazel test //validation/schemas/2.1.0:validate_examples
 bazel test //validation/schemas/3.0.0:validate_results_examples
 bazel test //validation/schemas/3.0.0:validate_dispatch_examples
+bazel test //validation/schemas/3.0.0:validate_policy_examples
+bazel test //validation/schemas/3.0.0:validate_fitness_examples
 ```
 
 Manual validation: `bazel run //validation/schemas/tools/validate_schema -- path/to/schema.json path/to/data.json`

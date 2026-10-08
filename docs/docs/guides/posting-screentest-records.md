@@ -33,8 +33,8 @@ sequenceDiagram
 
     FW->>API: POST /api/v1/test-dispatch-results/records?tenant={tenant}<br/>X-Nvproxy-Auth-Token + record
     API->>API: Detect version, validate against the schema
-    API->>DB: Keep the record as submitted, with its violations
-    API-->>FW: 201 { record_id, content_hash, violations }
+    API->>DB: Keep the record as submitted
+    API-->>FW: 201 { record_id, content_hash }
 ```
 
 Everything happens before the response. A `201` means the record is kept.
@@ -57,8 +57,9 @@ Content-Encoding: gzip
 | Auth | `X-Nvproxy-Auth-Token`, carrying a client-credentials token whose application holds the `screentest:ingest` scope. See [Authentication](#authentication-and-provisioning). |
 | Body | One 3.x test decision record, in UTF-8. Up to 16 MB by default, measured after decompression. |
 | `record_id` | Required: a non-empty string of at most 256 bytes. The record is kept under it. |
+| `correlation_id` | Required, under the same rule as `record_id`. It joins the record to its run and to the run's dispatch messages. |
 | `Content-Encoding` | Optional; an uncompressed body is accepted. `gzip`, `deflate` (zlib-wrapped or raw), and `zstd` are accepted; anything else is `415`. |
-| `dry_run` query | `true` validates the record and returns its violations, without keeping anything. |
+| `dry_run` query | `true` validates the record without keeping anything. A record that fails its schema gets the same `422` as it would without `dry_run`. |
 
 Only 3.x records can be posted. 1.x and 2.x results carry no identity of their own and
 keep arriving through the workflow that ran them.
@@ -77,14 +78,7 @@ Every response the endpoint writes is JSON.
 {
   "status": "stored",
   "record_id": "v-20260904T080015-774591-c4d8",
-  "content_hash": "sha256:cde46e83...",
-  "violations": [
-    {
-      "code": "REQUIRED",
-      "path": "/correlation_id",
-      "message": "correlation_id is required"
-    }
-  ]
+  "content_hash": "sha256:cde46e83..."
 }
 ```
 
@@ -99,7 +93,7 @@ where reading it stopped.
 | `409 Conflict` | A different record is already kept under this `record_id`. `stored_content_hash` in the body names the kept one. See [Redelivery And Corrections](#redelivery-and-corrections). |
 | `413 Content Too Large` | The record exceeds the size limit after decompression, or a zstd stream asks for a window larger than that limit (at least 8 MB). |
 | `415 Unsupported Media Type` | `Content-Type` is not `application/json`, or the `Content-Encoding` is not `gzip`, `deflate`, or `zstd`. |
-| `422 Unprocessable Content` | The record's 3.x version has no schema (stage `schema_validation`); its `record_id` is missing or breaks the rule above, or an object in it repeats a key (stage `parsing`); or it holds a value the database cannot keep, such as an escaped NUL character (`\u0000`) anywhere in the document. |
+| `422 Unprocessable Content` | The record's 3.x version has no schema, or the record does not match it, in which case `violations` lists each place (stage `schema_validation`); its `record_id` or `correlation_id` breaks the rule above, or an object in it repeats a key (stage `parsing`); or it holds a value the database cannot keep, such as an escaped NUL character (`\u0000`) anywhere in the document. |
 | `500 Internal Server Error` | Keeping the record failed. Deliver it again. |
 
 ### Errors From Shared Request Handling
@@ -120,9 +114,23 @@ and can refuse it with a response of its own.
 ## Violations
 
 A violation is a place where the record does not match the JSON Schema for its
-`schema_version`. **A violation never rejects a record**: the record is kept, and its
-violations are kept beside it and returned. A record is refused only when Remediation Orchestrator cannot
-key or store it, as the `422` row above lists.
+`schema_version`. **A record with any violation is rejected with `422` and is not kept.**
+The error body lists the violations under `violations`, so the producer sees what to fix
+on the post that carries the bad record.
+
+```json
+{
+  "error": "the body does not match its schema",
+  "stage": "schema_validation",
+  "violations": [
+    {
+      "code": "REQUIRED",
+      "path": "/started_at",
+      "message": "started_at is required"
+    }
+  ]
+}
+```
 
 | Field | What it holds |
 | --- | --- |
@@ -161,14 +169,13 @@ refused, because only one of the values could be kept.
 Kept records are read back from the same collection, with the `screentest:view` scope.
 
 `GET /api/v1/test-dispatch-results/records/{record_id}` returns one record: the fields that
-identify it, its `violations`, `created_at` (when Remediation Orchestrator kept it), and its `document`.
+identify it, `created_at` (when Remediation Orchestrator kept it), and its `document`.
 The document comes back as Remediation Orchestrator stores it, so key order and whitespace can differ from
 what was posted; its `content_hash` still matches it. Send a `/` in a `record_id` as
 `%2F`. A `record_id` the tenant does not keep is `404`.
 
 `GET /api/v1/test-dispatch-results/records` lists summaries of kept records, newest first. A summary
-carries `matches_schema` in place of the violations, and no document; fetch a record by
-its `record_id` for those.
+carries no document; fetch a record by its `record_id` for that.
 
 | Parameter | Selects |
 | --- | --- |
@@ -199,7 +206,6 @@ X-Nvproxy-Auth-Token: <oidc-access-token>
       "framework_version": "0.2.0",
       "retry_record_ids": null,
       "supersession_record_ids": null,
-      "matches_schema": true,
       "created_at": "2026-09-30T19:42:07.123456Z"
     }
   ],
@@ -212,6 +218,29 @@ X-Nvproxy-Auth-Token: <oidc-access-token>
 
 A read names its tenant as a post does. One that names none reads the default tenant, as
 every Remediation Orchestrator read route does. Errors are JSON with an `error` message, as for posting.
+
+## Posting Dispatch Messages
+
+A requester that asks a framework to run can keep its request beside the records
+that answer it. Post each 3.x dispatch message to
+`/api/v1/test-dispatch-results/dispatches`, with the same headers, tenant,
+compression and `dry_run` as a record. The message is validated against the
+dispatch schema for its `schema_version` and kept whole under its `message_id`.
+As with records, `message_id` and `correlation_id` are required (a non-empty string
+of at most 256 bytes); a message missing either is refused with `422`.
+
+Post the message when it is sent, not when its answer arrives. A run that never
+answers is the case a kept dispatch is most useful for.
+
+Responses match the record responses, with `message_id` in place of
+`record_id`. A `message_id` is kept once: the same message again is a duplicate,
+and a different message under it is a 409. A `TEST_CANCEL` or `TEST_STATUS` is a
+new message with its own `message_id` and the run's `correlation_id`.
+
+Read them back with `GET /api/v1/test-dispatch-results/dispatches/<message_id>`,
+or list them filtered by `message_id`, `correlation_id`, `kind`, `framework`,
+`from` and `to`. A run's dispatches and records share a `correlation_id`, so
+filtering both collections by it shows what was asked and what came back.
 
 ## Authentication And Provisioning
 

@@ -2,9 +2,9 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "$id": "https://nvidia.com/schemas/dispatch-contract/3.0.0/definitions/test_invocation_body.json",
     "title": "Test Invocation Body",
-    "description": "What to run, and where the answer goes. One test framework and many invocations, with every invocation naming its own units and its own bars.",
+    "description": "What to run, and optionally where the artifacts go. A test framework that owns its own result destination needs no capture, and absent leaves where results land and how they are delivered to the framework. One test framework and many invocations, with every invocation naming its own units and its own bars.",
     "type": "object",
-    "required": ["invocations", "capture"],
+    "required": ["invocations"],
     "properties": {
         "invocations": {
             "description": "The tests to run.",

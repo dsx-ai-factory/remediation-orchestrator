@@ -155,6 +155,41 @@ describe('displayModal', () => {
         expect(dialog.isConnected).toBe(false)
     })
 
+    test('places form submission errors after the fields and keeps input for retry', async function displaysSubmissionErrorAfterFormFields() {
+        const onSubmit = jest
+            .fn<() => Promise<void>>()
+            .mockRejectedValueOnce(new Error('Save failed'))
+            .mockResolvedValueOnce(undefined)
+        const result = window.maestro.displayModal({
+            title: 'Register script',
+            formContent:
+                '<input name="name" /><textarea name="content"></textarea>',
+            showSubmitErrors: true,
+            buttons: [{ label: 'Register', value: 'register' }],
+            onSubmit,
+        })
+        await Promise.resolve()
+        const dialog = document.querySelector<HTMLElement>('nve-dialog')!
+        const form = dialog.querySelector('form')!
+        const name = form.querySelector<HTMLInputElement>('input')!
+        const content = form.querySelector<HTMLTextAreaElement>('textarea')!
+        name.value = 'example.star'
+        content.value = 'draft script'
+        form.dispatchEvent(new Event('submit', { cancelable: true }))
+        await Promise.resolve()
+        await Promise.resolve()
+
+        const alert = dialog.querySelector<HTMLElement>('nve-alert')!
+        expect(form.nextElementSibling).toBe(alert)
+        expect(alert.textContent).toBe('Save failed')
+        expect(alert.hidden).toBe(false)
+        expect(name.value).toBe('example.star')
+        expect(content.value).toBe('draft script')
+
+        form.dispatchEvent(new Event('submit', { cancelable: true }))
+        await expect(result).resolves.toMatchObject({ confirmed: true })
+    })
+
     test('resolves a successful submission with default options', async () => {
         const result = window.maestro.displayModal({
             title: 'Save changes',

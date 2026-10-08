@@ -331,26 +331,6 @@ func (c *ClusterState) SetNodePartitions(nodeID string, partitions []string) err
 	return nil
 }
 
-// SetNodePoweredOff sets a node's out-of-band BCM power state. A powered-off
-// node reports DOWN to BCM until a power-cycle brings it back up.
-func (c *ClusterState) SetNodePoweredOff(nodeID string, poweredOff bool) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	node, ok := c.nodes[nodeID]
-	if !ok {
-		return fmt.Errorf("node %q not found", nodeID)
-	}
-	node.PoweredOff = poweredOff
-	node.UpdatedAt = c.clockNow()
-	return nil
-}
-
-// PowerOnNode clears a node's powered-off state, modeling a BCM power-cycle
-// bringing the node back up. Idempotent.
-func (c *ClusterState) PowerOnNode(nodeID string) error {
-	return c.SetNodePoweredOff(nodeID, false)
-}
-
 func (c *ClusterState) GetNode(nodeID string) (NodeState, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -456,7 +436,6 @@ func (c *ClusterState) InjectScenario(nodeID string, scenario *Scenario) error {
 	for _, flag := range scenario.NodeState.SlurmFlags {
 		node.SlurmFlags[flag] = true
 	}
-	node.PoweredOff = scenario.NodeState.PoweredOff
 	node.DrainReason = scenario.NodeState.DrainReason
 	if len(scenario.NodeState.Partitions) > 0 {
 		node.Partitions = append([]string{}, scenario.NodeState.Partitions...)

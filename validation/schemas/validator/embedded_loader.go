@@ -16,18 +16,28 @@ import (
 	schemas "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas"
 )
 
-// EmbeddedSchemaLoader loads schemas from Go embed.FS compiled into the binary.
-type EmbeddedSchemaLoader struct{}
+// EmbeddedSchemaLoader loads schemas from Go embed.FS compiled into the binary. One
+// loader serves one contract: the screen test results schemas, or the dispatch message
+// schemas.
+type EmbeddedSchemaLoader struct {
+	// prefix selects the contract's bundles, which are embedded as
+	// <prefix><version>_bundled.json.
+	prefix string
+}
 
-// NewEmbeddedSchemaLoader creates a loader backed by embedded schema files.
+// NewEmbeddedSchemaLoader creates a loader for the screen test results schemas.
 func NewEmbeddedSchemaLoader() *EmbeddedSchemaLoader {
 	return &EmbeddedSchemaLoader{}
 }
 
+// NewEmbeddedDispatchSchemaLoader creates a loader for the dispatch message schemas.
+func NewEmbeddedDispatchSchemaLoader() *EmbeddedSchemaLoader {
+	return &EmbeddedSchemaLoader{prefix: "dispatch_"}
+}
+
 // LoadSchema loads the bundled single-document schema for a version (built at build time). Returns (schema, nil, nil); definitions are always nil.
 func (l *EmbeddedSchemaLoader) LoadSchema(version string) ([]byte, map[string][]byte, error) {
-	// Embedded filenames are version_bundled.json (e.g. 1.0.1_bundled.json) produced by genrules.
-	b, err := schemas.FS.ReadFile(version + "_bundled.json")
+	b, err := schemas.FS.ReadFile(l.prefix + version + "_bundled.json")
 	if err != nil {
 		return nil, nil, fmt.Errorf("unsupported schema version %s: %w", version, err)
 	}

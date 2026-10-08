@@ -1,0 +1,78 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/fitness-policy/3.0.0/definitions/rule.json",
+    "title": "Rule",
+    "description": "How the entries a requirement selected, test results or members, add up to one outcome. An object rather than a bare name, so that a kind can carry parameters of its own. Each kind is defined by what each outcome demands of the evidence.",
+    "type": "object",
+    "required": ["kind"],
+    "properties": {
+        "kind": {
+            "description": "Which rule applies. ALL_PASS: every selected entry passes, and there are at least min_results of them; one failure is enough to miss. ANY_PASS: one passing entry is enough, and the requirement is missed only when every selected entry failed. Over results that ran on a group, the choice is the policy's statement of what a group result says about one of its targets: under ANY_PASS one passing group clears it, under ALL_PASS any failing group holds it. AT_LEAST: at least min_pass selected entries pass. Failures are tolerated for as long as min_pass can still be reached, so over member decisions it is a quorum: 16 of a domain's nodes fit.",
+            "type": "string",
+            "enum": ["ALL_PASS", "ANY_PASS", "AT_LEAST"]
+        },
+        "min_results": {
+            "description": "For ALL_PASS, how many selected entries it takes before the requirement can be met. Absent means 1, so a requirement whose test never ran is unproven rather than passed. 0 makes the absence of results acceptable in itself, which is how a policy asks that nothing failed rather than that something passed: a framework's conclusion about one unit, for instance, exists only for the units it found at fault.",
+            "type": "integer",
+            "minimum": 0,
+            "default": 1
+        },
+        "min_pass": {
+            "description": "For AT_LEAST, how many selected entries have to pass. An absolute count rather than a share, so dropping an entry from the evidence can never make the requirement easier to meet.",
+            "type": "integer",
+            "minimum": 1
+        }
+    },
+    "allOf": [
+        {
+            "description": "min_results belongs to ALL_PASS. Any other kind states its own counting, and a stray count would either repeat it or contradict it.",
+            "if": {
+                "required": ["kind"],
+                "properties": {
+                    "kind": {
+                        "not": {
+                            "const": "ALL_PASS"
+                        }
+                    }
+                }
+            },
+            "then": {
+                "not": {
+                    "required": ["min_results"]
+                }
+            }
+        },
+        {
+            "description": "AT_LEAST needs its count.",
+            "if": {
+                "required": ["kind"],
+                "properties": {
+                    "kind": {
+                        "const": "AT_LEAST"
+                    }
+                }
+            },
+            "then": {
+                "required": ["min_pass"]
+            }
+        },
+        {
+            "description": "min_pass belongs to AT_LEAST.",
+            "if": {
+                "required": ["kind"],
+                "properties": {
+                    "kind": {
+                        "not": {
+                            "const": "AT_LEAST"
+                        }
+                    }
+                }
+            },
+            "then": {
+                "not": {
+                    "required": ["min_pass"]
+                }
+            }
+        }
+    ]
+}
