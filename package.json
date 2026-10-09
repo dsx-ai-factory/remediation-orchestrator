@@ -64,7 +64,8 @@
             "js-yaml@4.3.0": "5.4.2",
             "shelljs@0.8.5": "0.10.0",
             "test-exclude@6.0.0": "8.0.0",
-            "uuid@8.3.2": "14.0.2"
+            "uuid@8.3.2": "14.0.2",
+            "source-map-js": "1.2.2"
         },
         "onlyBuiltDependencies": []
     }

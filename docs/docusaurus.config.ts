@@ -37,6 +37,7 @@ const docusynxPlugins: NonNullable<Config['plugins']> =
                   require.resolve('docusaurus-plugin-docusynx'),
                   {
                       siteName: 'maestro',
+                      rootDocumentId: 'page:index',
                       sourceBaseUrl: 'https://github.com/dsx-ai-factory/remediation-orchestrator',
                       sourceCommit: 'main',
                       sourcePathPrefix: 'docs',

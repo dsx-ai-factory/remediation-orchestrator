@@ -106,7 +106,7 @@
                     <nve-button
                         size="sm"
                         container="flat"
-                        onclick="maestro.copyToClipboard(document.getElementById('token-value').innerText.trim())"
+                        onclick="maestro.copyToClipboard(document.getElementById('token-value').innerText.trim(), { tooltipTrigger: this })"
                     >
                         <nve-icon
                             name="copy"
@@ -177,7 +177,7 @@
                     <nve-button
                         size="sm"
                         container="flat"
-                        onclick="maestro.copyToClipboard(document.getElementById('curl-command').innerText.trim())"
+                        onclick="maestro.copyToClipboard(document.getElementById('curl-command').innerText.trim(), { tooltipTrigger: this })"
                     >
                         <nve-icon
                             name="copy"

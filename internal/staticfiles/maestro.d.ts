@@ -33,6 +33,12 @@ declare global {
             }) => void
             displayError: (options: { title: string; error?: Error }) => void
             displayModal: DisplayModal
+            copyToClipboard: (
+                text: string,
+                options: {
+                    tooltipTrigger: HTMLElement
+                }
+            ) => Promise<boolean>
             useSharedTooltip: (options: { id: string; style?: string }) => void
             useSharedDropdown: (options: { id: string }) => void
             refreshSharedTooltips: () => void

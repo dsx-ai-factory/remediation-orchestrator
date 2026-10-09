@@ -164,6 +164,7 @@ NON_SOURCE_NAMES = {
     ".gitkeep": "Empty directory placeholder",
     "go.sum": "Go dependency checksums",
     "MODULE.bazel.lock": "Bazel module resolution JSON",
+    "pnpm-lock.yaml": "pnpm lockfile, rewritten whole by pnpm",
     "MANIFEST.sha256": "Projection content hashes",
 }
 
@@ -544,7 +545,7 @@ def is_candidate(repo: Path, path: Path, *, include_mdx: bool = False, strict_fi
     # output, and supports the same hash comments as BUILD and BUILD.bazel.
     if named_comment_style(path) is not None:
         return True
-    if path.suffix in EXCLUDED_FILE_SUFFIXES:
+    if path.suffix in EXCLUDED_FILE_SUFFIXES or path.name in NON_SOURCE_NAMES:
         return False
     return (
         path.suffix in BLOCK_COMMENT_EXTENSIONS

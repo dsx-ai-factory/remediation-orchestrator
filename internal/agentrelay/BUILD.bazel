@@ -28,6 +28,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//internal/agentrelay/callhome/v1:callhome",
+        "//internal/agentrelay/tunnelconn",
         "@com_github_nvidia_infra_controller_rest_api//proto/core/gen/v1:gen",
         "@io_opentelemetry_go_otel//attribute",
         "@io_opentelemetry_go_otel_metric//:metric",

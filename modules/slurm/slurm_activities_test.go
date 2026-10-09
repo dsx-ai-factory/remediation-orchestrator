@@ -3227,6 +3227,119 @@ func TestRecordSeenNodesFromSyncReturnsRetryableErrors(t *testing.T) {
 	})
 }
 
+func TestTriggerOnDrainNodeCallbackPassesLatestNodeAndPoliciesToBreakfixExclude(t *testing.T) {
+	executor := &fakeSlurmCallbackWorkflowExecutor{}
+	sa, node := testSlurmCallbackActivities(t, testDrainCallbackScriptWithPolicies("callback"), executor, nil)
+	latestNode := *node
+	latestNode.ActiveReservations = []string{"target-reservation"}
+	seedSlurmCallbackNode(t, &slurmSyncWriter{pool: sa.pool}, t.Context(), &latestNode)
+
+	result, err := executeSlurmActivity[triggerOnDrainNodeCallbacksResult](t, sa.triggerOnDrainNodeCallbacks, triggerOnDrainNodeCallbacksArgs{Node: node})
+	if err != nil {
+		t.Fatalf("triggerOnDrainNodeCallbacks returned error: %v", err)
+	}
+	assertSingleCallbackResult(t, result.Results, triggerCallbackResult{
+		ScriptName:   "callback.star",
+		CallbackName: "callback",
+		Status:       triggerCallbackStatusSkipped,
+		Reason:       "breakfix_exclude_node_fn returned true",
+	})
+	if got := len(executor.calls); got != 0 {
+		t.Fatalf("workflow starts = %d, want 0", got)
+	}
+}
+
+func TestTriggerOnDrainNodeCallbackPassesBreakfixPolicies(t *testing.T) {
+	executor := &fakeSlurmCallbackWorkflowExecutor{}
+	sa, node := testSlurmCallbackActivities(t, testDrainCallbackScriptWithPolicies("callback"), executor, nil)
+	sa.breakfixPolicies = BreakfixPoliciesConfig{
+		BreakfixReservation:       "breakfix",
+		AllowedIngestReservations: []string{"target-reservation"},
+	}
+
+	_, err := executeSlurmActivity[triggerOnDrainNodeCallbacksResult](t, sa.triggerOnDrainNodeCallbacks, triggerOnDrainNodeCallbacksArgs{Node: node})
+	if err != nil {
+		t.Fatalf("triggerOnDrainNodeCallbacks returned error: %v", err)
+	}
+	if got, want := len(executor.calls), 1; got != want {
+		t.Fatalf("workflow starts = %d, want %d", got, want)
+	}
+	policies, ok := executor.calls[0].Args["breakfix_policies"].(*BreakfixPoliciesConfig)
+	if !ok {
+		t.Fatalf("breakfix_policies = %T, want *BreakfixPoliciesConfig", executor.calls[0].Args["breakfix_policies"])
+	}
+	if policies.BreakfixReservation != "breakfix" {
+		t.Fatalf("BreakfixReservation = %q, want %q", policies.BreakfixReservation, "breakfix")
+	}
+	if !reflect.DeepEqual(policies.AllowedIngestReservations, []string{"target-reservation"}) {
+		t.Fatalf("AllowedIngestReservations = %v, want [target-reservation]", policies.AllowedIngestReservations)
+	}
+}
+
+func TestTriggerOnDrainNodeCallbackFallsBackToExcludeNodeFn(t *testing.T) {
+	executor := &fakeSlurmCallbackWorkflowExecutor{}
+	sa, node := testSlurmCallbackActivities(t, testDrainCallbackScriptWithExclude("callback"), executor, nil)
+	latestNode := *node
+	latestNode.ActiveReservations = []string{"target-reservation"}
+	seedSlurmCallbackNode(t, &slurmSyncWriter{pool: sa.pool}, t.Context(), &latestNode)
+
+	result, err := executeSlurmActivity[triggerOnDrainNodeCallbacksResult](t, sa.triggerOnDrainNodeCallbacks, triggerOnDrainNodeCallbacksArgs{Node: node})
+	if err != nil {
+		t.Fatalf("triggerOnDrainNodeCallbacks returned error: %v", err)
+	}
+	assertSingleCallbackResult(t, result.Results, triggerCallbackResult{
+		ScriptName:   "callback.star",
+		CallbackName: "callback",
+		Status:       triggerCallbackStatusSkipped,
+		Reason:       "exclude_node_fn returned true",
+	})
+	if got := len(executor.calls); got != 0 {
+		t.Fatalf("workflow starts = %d, want 0", got)
+	}
+}
+
+func TestOnDrainNodeRejectsMultipleExcludeFunctions(t *testing.T) {
+	script := scriptrt.Script{
+		ID:   uuid.New(),
+		Name: "callback.star",
+		Contents: `
+def exclude_node(node):
+    return False
+
+def exclude_breakfix_node(node, breakfix_policies):
+    return False
+
+def breakfix(node, dry_run=False):
+    pass
+
+wf = register_workflow(breakfix)
+slurm.on_drain_node(
+    "callback",
+    wf,
+    "0s",
+    exclude_node_fn=exclude_node,
+    breakfix_exclude_node_fn=exclude_breakfix_node,
+)
+`,
+	}
+	slurmModule := &Module{}
+	modules := scriptrt.NewModules(
+		scriptrt.WithBuiltin(workflows.NewModule(nil)),
+		scriptrt.WithModule("slurm", scriptrt.ModuleFunc(
+			"slurm module",
+			func(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
+				return slurmModule.ToStarDict(s, l)
+			},
+			slurmModule.StarTypes()...,
+		)),
+	)
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), modules)
+	_, err := rt.LoadScript(&script)
+	if err == nil || !strings.Contains(err.Error(), "exclude_node_fn and breakfix_exclude_node_fn cannot both be provided") {
+		t.Fatalf("LoadScript() error = %v, want mutually exclusive exclusion functions error", err)
+	}
+}
+
 func TestTriggerOnDrainNodeCallbackSkipsWorkflowAlreadyExists(t *testing.T) {
 	executor := &fakeSlurmCallbackWorkflowExecutor{defaultErr: fmt.Errorf("start callback: %w", core.ErrWorkflowAlreadyExists)}
 	sa, node := testSlurmCallbackActivities(t, testDrainCallbackScript("callback"), executor, nil)
@@ -3562,10 +3675,7 @@ func testSlurmCallbackActivities(
 	}
 
 	if executeFnForScript == nil {
-		executeFnForScript = func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
-			t.Fatalf("executeFnForScript should not be called")
-			return nil, nil
-		}
+		executeFnForScript = core.NewMinimal(t.Context(), store, rt, worker.NewMockWorker(), nil).ExecuteFnForScript
 	}
 
 	return &slurmActivities{
@@ -3583,6 +3693,7 @@ func seedSlurmCallbackNode(t *testing.T, syncWriter *slurmSyncWriter, ctx contex
 			ClusterID:       node.ClusterID,
 			NodeID:          node.NodeID,
 			ScontrolState:   node.ScontrolState,
+			Reservations:    node.ActiveReservations,
 			ReasonChangedAt: node.ReasonChangedAt,
 		}},
 		ReservationRows: []ReservationRowContent{{
@@ -3605,6 +3716,57 @@ func testDrainCallbackScript(callbackNames ...string) scriptrt.Script {
 		ID:   uuid.New(),
 		Name: "callback.star",
 		Contents: fmt.Sprintf(`
+def breakfix(node, dry_run=False):
+    pass
+
+wf = register_workflow(breakfix)
+%s`, callbacks.String()),
+	}
+}
+
+func testDrainCallbackScriptWithPolicies(callbackNames ...string) scriptrt.Script {
+	var callbacks strings.Builder
+	for _, callbackName := range callbackNames {
+		fmt.Fprintf(&callbacks, "slurm.on_drain_node(%q, wf, \"0s\", breakfix_exclude_node_fn=exclude_breakfix_node)\n", callbackName)
+	}
+	return scriptrt.Script{
+		ID:   uuid.New(),
+		Name: "callback.star",
+		Contents: fmt.Sprintf(`
+def exclude_breakfix_node(node, breakfix_policies):
+    """Exclude reserved nodes when no ingest reservations are allowed.
+
+    Args:
+        node: slurm.Node, the latest node state.
+        breakfix_policies: slurm.BreakfixPoliciesConfig, the configured policies.
+    """
+    return len(node.active_reservations) > 0 and len(breakfix_policies.allowed_ingest_reservations) == 0
+
+def breakfix(node, breakfix_policies, dry_run=False):
+    pass
+
+wf = register_workflow(breakfix)
+%s`, callbacks.String()),
+	}
+}
+
+func testDrainCallbackScriptWithExclude(callbackNames ...string) scriptrt.Script {
+	var callbacks strings.Builder
+	for _, callbackName := range callbackNames {
+		fmt.Fprintf(&callbacks, "slurm.on_drain_node(%q, wf, \"0s\", exclude_node_fn=exclude_node)\n", callbackName)
+	}
+	return scriptrt.Script{
+		ID:   uuid.New(),
+		Name: "callback.star",
+		Contents: fmt.Sprintf(`
+def exclude_node(node):
+    """Exclude nodes with active reservations.
+
+    Args:
+        node: slurm.Node, the latest node state.
+    """
+    return len(node.active_reservations) > 0
+
 def breakfix(node, dry_run=False):
     pass
 

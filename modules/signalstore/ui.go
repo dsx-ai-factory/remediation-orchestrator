@@ -300,7 +300,7 @@ func (sui *ui) createSignalTable(ctx context.Context, kinds []string) (*htmlutil
 			copyPairs = append(copyPairs, tagContent)
 		}
 		copyValue := strings.Join(copyPairs, ", ")
-		return template.HTML(`<div style="margin-top: -3px; display: flex; align-items: center; gap: 2px"><span>Metadata:</span><nve-copy-button container="flat" size="sm" onclick="maestro.copyToClipboard(this.getAttribute('value'))" value="` + copyValue + `" aria-label="Copy all metadata"></nve-copy-button></div><div style="flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px">` + strings.Join(tags, " ") + `</div>`)
+		return template.HTML(`<div style="margin-top: -3px; display: flex; align-items: center; gap: 2px"><span>Metadata:</span><nve-copy-button container="flat" size="sm" onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })" value="` + copyValue + `" aria-label="Copy all metadata"></nve-copy-button></div><div style="flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px">` + strings.Join(tags, " ") + `</div>`)
 	}
 
 	var rowContextMenuActions []htmlutil.RowAction

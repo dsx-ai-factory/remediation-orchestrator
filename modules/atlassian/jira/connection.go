@@ -12,6 +12,7 @@ package jira
 
 import (
 	"fmt"
+	"strings"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -133,6 +134,15 @@ func (conn *Connection) executeSearchWorkItem(ctx workflow.Context, jql string) 
 	fn := temporalutil.NewExecuteActivityFunc[searchWorkItemArgs, searchWorkItemResult](
 		ModuleName, ActivitySearch, nil, temporalutil.DefaultFastTimeout)
 	return fn(ctx, searchWorkItemArgs{Connection: conn, JQL: jql}).Get(ctx)
+}
+
+func (conn *Connection) executeGetWorkItem(ctx workflow.Context, keyOrID string) (*searchWorkItemResult, error) {
+	fn := temporalutil.NewExecuteActivityFunc[getWorkItemArgs, searchWorkItemResult](
+		ModuleName, ActivityGetWorkItem, nil, temporalutil.DefaultFastTimeout)
+	return fn(ctx, getWorkItemArgs{
+		connectionArgs: connectionArgs{Connection: conn},
+		KeyOrID:        keyOrID,
+	}).Get(ctx)
 }
 
 func (conn *Connection) executeGetSpace(ctx workflow.Context, spaceKeyOrID string) (*getSpaceResult, error) {
@@ -280,10 +290,23 @@ func (conn *Connection) Attrs() scriptrt.StarDict {
 	return attrs
 }
 
+const ensureWorkItemByKeyVersion = "jira-ensure-workitem-by-key"
+
 func (conn *Connection) EnsureWorkItem(ctx workflow.Context, query string, create []*messaging.Revision) (*WorkItem, error) {
+	key := strings.TrimSpace(query)
 	query = ensureJQL(query)
 	if query != "" {
-		result, err := conn.executeSearchWorkItem(ctx, query)
+		var result *searchWorkItemResult
+		var err error
+		// A bare key is read directly on new workflows because Jira's search
+		// index can miss an existing issue, even one it has returned before.
+		// Workflows that searched for a key before this version keep
+		// searching so their event histories stay deterministic.
+		if query != key && workflow.GetVersion(ctx, ensureWorkItemByKeyVersion, workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+			result, err = conn.executeGetWorkItem(ctx, key)
+		} else {
+			result, err = conn.executeSearchWorkItem(ctx, query)
+		}
 		if err != nil {
 			if !isNotFoundErr(err) || create == nil {
 				return nil, err

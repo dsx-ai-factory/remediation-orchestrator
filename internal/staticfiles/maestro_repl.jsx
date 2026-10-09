@@ -1042,6 +1042,14 @@ const CommandGroup = ({ commandNumber, isActive, children }) => {
 const Message = React.memo(({ msg, onCancel, workflowID, commandNumber }) => {
     const [showCellTimeline, setShowCellTimeline] = useState(false)
 
+    const copyLabel = `Copy ${msg.kind === 'user' ? 'command' : 'output'}`
+
+    async function handleCopy(event) {
+        await window.maestro.copyToClipboard(msg.content, {
+            tooltipTrigger: event.currentTarget,
+        })
+    }
+
     const hasCellTimeline =
         msg.kind === 'output' &&
         (msg.execution_status === 'pending' ||
@@ -1210,14 +1218,10 @@ const Message = React.memo(({ msg, onCancel, workflowID, commandNumber }) => {
                                 )}
                                 <nve-icon-button
                                     icon-name="copy"
-                                    aria-label={`Copy ${msg.kind === 'user' ? 'command' : 'output'}`}
+                                    aria-label={copyLabel}
                                     interestfor="repl-actions-tooltip"
-                                    data-tooltip-content={`Copy ${msg.kind === 'user' ? 'command' : 'output'}`}
-                                    onClick={() =>
-                                        window.maestro.copyToClipboard(
-                                            msg.content
-                                        )
-                                    }
+                                    data-tooltip-content={copyLabel}
+                                    onClick={handleCopy}
                                 ></nve-icon-button>
                             </nve-button-group>
                         )}

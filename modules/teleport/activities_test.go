@@ -42,7 +42,7 @@ func TestMergeLabels(t *testing.T) {
 			caller:     map[string]string{"node-type": "gpu"},
 			want: map[string]string{
 				"teleport.example.com/slurm-cluster": "cluster01",
-				"node-type":                        "gpu",
+				"node-type":                          "gpu",
 			},
 		},
 		{

@@ -26,6 +26,8 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/tunnelconn"
 )
 
 const (
@@ -38,7 +40,6 @@ const (
 	tunnelDialMethod       = "/" + tunnelServiceName + "/Dial"
 	tunnelConnectedKey     = "x-maestro-tunnel"
 	tunnelConnectedValue   = "connected"
-	tunnelChunkSize        = 32 * 1024
 	tunnelUpstreamDialWait = 10 * time.Second
 )
 
@@ -247,7 +248,7 @@ func copyStreamToConn(stream grpc.ServerStream, upstream *net.TCPConn) error {
 }
 
 func copyConnToStream(upstream net.Conn, stream grpc.ServerStream) error {
-	buffer := make([]byte, tunnelChunkSize)
+	buffer := make([]byte, tunnelconn.ChunkSize)
 	for {
 		n, err := upstream.Read(buffer)
 		if n > 0 {

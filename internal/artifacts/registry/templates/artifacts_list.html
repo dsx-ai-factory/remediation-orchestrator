@@ -39,7 +39,7 @@
                 </span>
                 <nve-copy-button
                     value="{{ .Checksum }}"
-                    onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                    onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
                     size="sm"
                     container="flat"
                     title="Copy full checksum: {{ .Checksum }}"

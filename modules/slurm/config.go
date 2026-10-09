@@ -11,11 +11,13 @@
 package slurm
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"time"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 )
 
@@ -28,8 +30,9 @@ type ModuleConfig struct {
 	ManagedClusterIDs []string `toml:"managed_cluster_ids" json:"managed_cluster_ids,omitempty"` // deprecated: use cluster_id instead. Only one value is now allowed
 	ClusterID         string   `toml:"cluster_id" json:"cluster_id,omitempty"`                   // replaces ManagedClusterIDs
 
-	FilterAvailableNodesByReservation    bool     `toml:"filter_available_nodes_by_reservation" json:"filter_available_nodes_by_reservation,omitempty"`
-	AllowedReservationsForAvailableNodes []string `toml:"allowed_reservations_for_available_nodes" json:"allowed_reservations_for_available_nodes,omitempty"`
+	FilterAvailableNodesByReservation    bool                   `toml:"filter_available_nodes_by_reservation" json:"filter_available_nodes_by_reservation,omitempty"`
+	AllowedReservationsForAvailableNodes []string               `toml:"allowed_reservations_for_available_nodes" json:"allowed_reservations_for_available_nodes,omitempty"`
+	BreakfixPolicies                     BreakfixPoliciesConfig `toml:"breakfix_policies" json:"breakfix_policies,omitempty"`
 	// MultipleReservationMetric configures metric classification. An omitted config emits zero.
 	MultipleReservationMetric MultipleReservationMetricConfig `toml:"multiple_reservation_metric" json:"multiple_reservation_metric,omitempty"`
 	// ScontrolNodeTag specifies a node tag to filter for nodes that have scontrol available.
@@ -66,6 +69,46 @@ type ModuleConfig struct {
 	// the Slurm DB syncs. This is typically used with integration testing.
 	// Not in the onboarding form because only test configs set it.
 	PollingIntervalOverride string `toml:"polling_interval_override" json:"polling_interval_override,omitempty"`
+}
+
+// BreakfixPoliciesConfig controls node eligibility and handling for breakfix workflows.
+type BreakfixPoliciesConfig struct {
+	// This is the reservation that is used to tag the nodes that are undergoing breakfix remediation.
+	BreakfixReservation string `toml:"breakfix_reservation" json:"breakfix_reservation,omitempty"`
+	// Unreserved nodes remain eligible for breakfix workflows.
+	AllowedIngestReservations []string `toml:"allowed_ingest_reservations" json:"allowed_ingest_reservations,omitempty"`
+}
+
+func (c *BreakfixPoliciesConfig) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"breakfix_reservation": scriptrt.MakeStarValue(
+			"Reservation assigned to nodes during breakfix remediation.",
+			c.BreakfixReservation,
+		),
+		"allowed_ingest_reservations": scriptrt.MakeStarValue(
+			"Reservations from which nodes may enter breakfix remediation.",
+			c.AllowedIngestReservations,
+		),
+	}
+}
+
+func breakfixPoliciesConfigFromParsedConfig(parsedConfig *tenant.ParsedConfig) (BreakfixPoliciesConfig, error) {
+	if parsedConfig == nil {
+		return BreakfixPoliciesConfig{}, nil
+	}
+	slurmConfigValue, ok := parsedConfig.Modules["slurm"]
+	if !ok {
+		return BreakfixPoliciesConfig{}, nil
+	}
+	slurmConfigJSON, err := json.Marshal(slurmConfigValue)
+	if err != nil {
+		return BreakfixPoliciesConfig{}, fmt.Errorf("encode parsed Slurm config: %w", err)
+	}
+	var slurmConfig ModuleConfig
+	if err := json.Unmarshal(slurmConfigJSON, &slurmConfig); err != nil {
+		return BreakfixPoliciesConfig{}, fmt.Errorf("decode parsed Slurm config: %w", err)
+	}
+	return slurmConfig.BreakfixPolicies, nil
 }
 
 // MultipleReservationMetricConfig controls which Slurm reservations contribute to
@@ -251,6 +294,15 @@ func (sc ModuleConfig) Validate() error {
 	if !sc.FilterAvailableNodesByReservation && len(sc.AllowedReservationsForAvailableNodes) > 0 {
 		return fmt.Errorf("When FilterAvailableNodesByReservation is false, AllowedReservationsForAvailableNodes can not be provided")
 	}
+	if reservation := sc.BreakfixPolicies.BreakfixReservation; reservation != "" && !slurmReservationNamePattern.MatchString(reservation) {
+		return fmt.Errorf("breakfix_policies.breakfix_reservation contains invalid reservation name %q", reservation)
+	}
+	for _, reservation := range sc.BreakfixPolicies.AllowedIngestReservations {
+		if !slurmReservationNamePattern.MatchString(reservation) {
+			return fmt.Errorf("breakfix_policies.allowed_ingest_reservations contains invalid reservation name %q", reservation)
+		}
+	}
+
 	if err := sc.MultipleReservationMetric.Validate(); err != nil {
 		return fmt.Errorf("multiple_reservation_metric: %w", err)
 	}

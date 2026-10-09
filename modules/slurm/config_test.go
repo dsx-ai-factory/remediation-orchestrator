@@ -16,6 +16,9 @@ import (
 	"time"
 
 	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
 
 // TestModuleConfigJSONRoundTrip guards the onboarding /config/step path, which
@@ -31,7 +34,11 @@ func TestModuleConfigJSONRoundTrip(t *testing.T) {
 		"cluster_id": "cluster01",
 		"breakfix_batch_size": 10,
 		"scontrol_node_tag": "scontrol-host",
-		"sync_enabled": true
+		"sync_enabled": true,
+		"breakfix_policies": {
+			"breakfix_reservation": "oos_triage_breakfix",
+			"allowed_ingest_reservations": ["res_1", "res_2"]
+		}
 	}`)
 
 	var c ModuleConfig
@@ -53,11 +60,111 @@ func TestModuleConfigJSONRoundTrip(t *testing.T) {
 	if !c.SyncEnabled {
 		t.Error("SyncEnabled = false, want true")
 	}
+	if got := c.BreakfixPolicies.AllowedIngestReservations; len(got) != 2 || got[0] != "res_1" || got[1] != "res_2" {
+		t.Errorf("AllowedIngestReservations = %v, want [res_1 res_2]", got)
+	}
+	if got := c.BreakfixPolicies.BreakfixReservation; got != "oos_triage_breakfix" {
+		t.Errorf("BreakfixReservation = %q, want oos_triage_breakfix", got)
+	}
 
 	// A config that round-trips its snake_case fields must pass Validate.
 	if err := c.Validate(); err != nil {
 		t.Errorf("Validate after round-trip: %v", err)
 	}
+}
+
+func TestBreakfixPoliciesConfigFromParsedConfig(t *testing.T) {
+	cfg, err := breakfixPoliciesConfigFromParsedConfig(&tenant.ParsedConfig{
+		Modules: map[string]any{
+			"slurm": map[string]any{
+				"breakfix_policies": map[string]any{
+					"breakfix_reservation":        "breakfix",
+					"allowed_ingest_reservations": []any{"ingest-a", "ingest-b"},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("breakfixPoliciesConfigFromParsedConfig() error = %v", err)
+	}
+	if cfg.BreakfixReservation != "breakfix" {
+		t.Errorf("BreakfixReservation = %q, want breakfix", cfg.BreakfixReservation)
+	}
+	if got := cfg.AllowedIngestReservations; len(got) != 2 || got[0] != "ingest-a" || got[1] != "ingest-b" {
+		t.Errorf("AllowedIngestReservations = %v, want [ingest-a ingest-b]", got)
+	}
+
+	_, err = breakfixPoliciesConfigFromParsedConfig(&tenant.ParsedConfig{
+		Modules: map[string]any{
+			"slurm": map[string]any{
+				"breakfix_policies": map[string]any{
+					"allowed_ingest_reservations": "not-a-list",
+				},
+			},
+		},
+	})
+	if err == nil {
+		t.Error("breakfixPoliciesConfigFromParsedConfig() error = nil, want typed decode error")
+	}
+}
+
+func TestModuleConfigValidateBreakfixReservation(t *testing.T) {
+	tests := []struct {
+		name        string
+		reservation string
+		wantError   bool
+	}{
+		{name: "omitted"},
+		{name: "valid", reservation: "oos_triage-breakfix.1"},
+		{name: "invalid", reservation: "oos triage", wantError: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config := ModuleConfig{
+				ClusterID:         "cluster",
+				SyncInterval:      "1m",
+				BreakfixBatchSize: 1,
+				ScontrolNodeTag:   "slurm",
+				BreakfixPolicies: BreakfixPoliciesConfig{
+					BreakfixReservation: test.reservation,
+				},
+			}
+			err := config.Validate()
+			if test.wantError && err == nil {
+				t.Fatal("Validate() error = nil, want invalid breakfix reservation error")
+			}
+			if !test.wantError && err != nil {
+				t.Fatalf("Validate() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestConfigDescriptorBreakfixReservation(t *testing.T) {
+	desc, ok := modules.GetModuleConfigDescriptor("slurm")
+	if !ok {
+		t.Fatal("slurm module not registered with a ConfigDescriptor")
+	}
+
+	for _, group := range desc.FieldGroups {
+		for _, row := range group.Rows {
+			for _, field := range row.Fields {
+				if field.JSONPath != "breakfix_policies.breakfix_reservation" {
+					continue
+				}
+				if field.ID != "slurm-breakfix-reservation" {
+					t.Errorf("breakfix reservation field ID = %q, want %q", field.ID, "slurm-breakfix-reservation")
+				}
+				if field.Type != "text" {
+					t.Errorf("breakfix reservation field type = %q, want %q", field.Type, "text")
+				}
+				return
+			}
+		}
+	}
+
+	t.Error("ConfigDescriptor missing breakfix reservation field")
 }
 
 func TestPollingIntervalOverride(t *testing.T) {

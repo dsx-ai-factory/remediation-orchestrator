@@ -112,7 +112,8 @@ type drainNodeCallbackSpecOpts struct {
 	// If provided, this function is called to check if a node should be excluded from the callback.
 	// If it returns true, the callback is not triggered for the node.
 	// The function is called with a dict of node information as argument.
-	ExcludeNodeFn *starlark.Function
+	ExcludeNodeFn         *starlark.Function
+	BreakfixExcludeNodeFn *starlark.Function
 }
 
 type Module struct {
@@ -132,6 +133,7 @@ type Module struct {
 	// Controls reservation filtering for GetAvailableNode.
 	filterAvailableNodesByReservation    bool
 	allowedReservationsForAvailableNodes []string
+	breakfixPolicies                     BreakfixPoliciesConfig
 	// ScontrolNodeTag specifies a node tag to filter for nodes that have scontrol available.
 	// When set, GetScontrolNode will use nodes with this tag when looking for nodes capable
 	// of executing slurm commands. If empty, no tag filtering is applied and any non-stale noderegistry node may be used.
@@ -360,6 +362,7 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 		executeFnForScript: executeFnForScript,
 		pool:               p,
 		metrics:            metrics,
+		breakfixPolicies:   slurmCfg.BreakfixPolicies,
 	}
 	syncWriter := &slurmSyncWriter{
 		pool:                            p,
@@ -382,6 +385,7 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 		disableRateLimiter:                   slurmCfg.DisableRateLimiter,
 		filterAvailableNodesByReservation:    slurmCfg.FilterAvailableNodesByReservation,
 		allowedReservationsForAvailableNodes: slurmCfg.AllowedReservationsForAvailableNodes,
+		breakfixPolicies:                     slurmCfg.BreakfixPolicies,
 		scontrolNodeTag:                      slurmCfg.ScontrolNodeTag,
 		topologyEnabled:                      slurmCfg.TopologyEnabled,
 		topologyName:                         slurmCfg.TopologyName,
@@ -694,6 +698,7 @@ func (sm *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Per-node result for a bulk Slurm state update.", &BulkSetSlurmStateNodeResult{}),
 		scriptrt.MakeStarType("Bulk Slurm state update result.", &BulkSetSlurmStateResult{}),
 		scriptrt.MakeStarType("A parsed drain reason object containing tags and cleaned reason.", &ParsedDrainReason{}),
+		scriptrt.MakeStarType("Breakfix policy snapshot.", &BreakfixPoliciesConfig{}),
 	}
 }
 
@@ -934,11 +939,15 @@ func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarD
 				{Name: "drain_cooldown_duration", Doc: "The duration to wait before draining the node."},
 				{Name: "dry_run", Doc: "Whether to run the workflow in dry-run mode.", Optional: true, Default: true},
 				{Name: "exclude_node_fn", Doc: "A function to exclude a node from the callback.", Optional: true, Default: nil},
+				{Name: "breakfix_exclude_node_fn", Doc: "A function that receives the node and configured breakfix policies and returns whether to exclude the node.", Optional: true, Default: nil},
 			},
 			[]scriptrt.Return{},
-			func(t *starlark.Thread, callbackName string, wf *workflows.Workflow, drainCooldownDurationStr string, dryRun bool, excludeNodeFn *starlark.Function) error {
+			func(t *starlark.Thread, callbackName string, wf *workflows.Workflow, drainCooldownDurationStr string, dryRun bool, excludeNodeFn *starlark.Function, breakfixExcludeNodeFn *starlark.Function) error {
 				if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
 					return fmt.Errorf("cannot call on_drain_node from a temporal workflow")
+				}
+				if excludeNodeFn != nil && breakfixExcludeNodeFn != nil {
+					return fmt.Errorf("exclude_node_fn and breakfix_exclude_node_fn cannot both be provided")
 				}
 
 				drainCooldownDuration, err := time.ParseDuration(drainCooldownDurationStr)
@@ -951,6 +960,7 @@ func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarD
 						DrainCooldownDuration: drainCooldownDuration,
 						DryRun:                dryRun,
 						ExcludeNodeFn:         excludeNodeFn,
+						BreakfixExcludeNodeFn: breakfixExcludeNodeFn,
 					},
 				}
 				return core.RegisterEntrypoint(s, wf.Spec, callbackName, scriptrt.EntrypointTypeOnDrainNode, nil, opts)
@@ -1237,6 +1247,26 @@ func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarD
 				}
 
 				return result, meterFunctionResult(ctx, "check_availability", nil)
+			},
+		),
+		"get_breakfix_policies": scriptrt.MakeStarFn(
+			"Get an immutable snapshot of the breakfix policies.",
+			[]scriptrt.Param{},
+			[]scriptrt.Return{
+				{Name: "policies", Doc: "The configured breakfix policy snapshot."},
+			},
+			func(ctx workflow.Context) (*BreakfixPoliciesConfig, error) {
+				var policies BreakfixPoliciesConfig
+				encoded := workflow.SideEffect(ctx, func(ctx workflow.Context) any {
+					return BreakfixPoliciesConfig{
+						BreakfixReservation:       sm.breakfixPolicies.BreakfixReservation,
+						AllowedIngestReservations: append([]string(nil), sm.breakfixPolicies.AllowedIngestReservations...),
+					}
+				})
+				if err := encoded.Get(&policies); err != nil {
+					return nil, fmt.Errorf("get breakfix policies from workflow side effect: %w", err)
+				}
+				return &policies, nil
 			},
 		),
 	}

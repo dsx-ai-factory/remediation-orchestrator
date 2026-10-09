@@ -365,9 +365,10 @@ function WorkflowAnalysisApp() {
         }
     }
 
-    function handleCopyAnalysisJSON() {
+    function handleCopyAnalysisJSON(event) {
         return window.maestro.copyToClipboard(
-            JSON.stringify(analysisData, null, 2)
+            JSON.stringify(analysisData, null, 2),
+            { tooltipTrigger: event.currentTarget }
         )
     }
 

@@ -26,6 +26,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/tunnelconn"
 )
 
 // ReplicaAuthorizer prevents forwarding RPCs from bypassing authentication
@@ -268,7 +269,7 @@ func copyReplicaStreamToConn(stream callhomev1.MaestroReplicaRelay_TunnelServer,
 }
 
 func copyConnToReplicaStream(connection net.Conn, stream callhomev1.MaestroReplicaRelay_TunnelServer) error {
-	buffer := make([]byte, callHomeTunnelChunkSize)
+	buffer := make([]byte, tunnelconn.ChunkSize)
 	for {
 		n, err := connection.Read(buffer)
 		if n > 0 {

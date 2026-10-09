@@ -123,6 +123,7 @@ go_test(
         "//internal/tenantstore",
         "//internal/topology",
         "//internal/worker",
+        "//modules",
         "//modules/command",
         "//modules/history",
         "//modules/metrics",

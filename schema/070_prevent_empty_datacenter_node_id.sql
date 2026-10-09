@@ -11,7 +11,6 @@
 -- Prevent empty strings in datacenter_node_id column
 -- This addresses the issue where nodes with empty datacenter_node_id cause
 -- version inflation because all empty IDs are treated as the same node.
--- See: the migration rationale
 
 -- Step 1: Fix existing rows with empty datacenter_node_id
 -- This gives each row a unique identifier to stop version inflation

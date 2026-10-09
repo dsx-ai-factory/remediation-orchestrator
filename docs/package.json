@@ -13,7 +13,7 @@
         "@nvidia-elements/styles": "^2.1.2",
         "@nvidia-elements/themes": "^2.0.0",
         "clsx": "^2.1.1",
-        "docusaurus-plugin-docusynx": "0.1.5",
+        "docusaurus-plugin-docusynx": "0.1.6",
         "docusaurus-plugin-openapi-docs": "^5.0.0",
         "docusaurus-plugin-pagefind": "0.2.2",
         "docusaurus-plugin-sass": "^0.2.6",

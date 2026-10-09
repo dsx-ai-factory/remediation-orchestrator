@@ -160,6 +160,15 @@ func rackNamingConfigFromContext(ctx context.Context) RackNamingConfig {
 	return RackNamingConfig{}
 }
 
+func breakfixPoliciesFromContext(ctx context.Context) (BreakfixPoliciesConfig, error) {
+	if tc := tenant.FromContext(ctx); tc != nil {
+		if primary := tc.PrimaryTenant(); primary != nil {
+			return breakfixPoliciesConfigFromParsedConfig(primary.ParsedConfig)
+		}
+	}
+	return BreakfixPoliciesConfig{}, nil
+}
+
 // slurmNodeDBColumnMap maps table column IDs to database column names.
 var slurmNodeDBColumnMap = map[string]string{
 	"reason_changed_at": "n.reason_changed_at",
@@ -756,7 +765,7 @@ func (ui *slurmUI) createSlurmRacksTable(ctx context.Context) (*htmlutil.Table, 
 			if noResNodes, exists := reservations[""]; exists && len(noResNodes) > 0 {
 				nodeList := slurmutil.ConvertToNodeListSyntax(noResNodes)
 				html.WriteString(fmt.Sprintf(
-					`<span role="button" tabindex="0" data-nodes="%s" data-tooltip-content="Copy: %s" interestfor="reservation-tooltip" onclick="maestro.copyToClipboard(this.dataset.nodes)" style="cursor: pointer"><nve-badge color="gray-slate">None (%d)</nve-badge></span>`,
+					`<span role="button" tabindex="0" data-nodes="%s" data-tooltip-content="Copy: %s" interestfor="reservation-tooltip" onclick="maestro.copyToClipboard(this.dataset.nodes, { tooltipTrigger: this })" style="cursor: pointer"><nve-badge color="gray-slate">None (%d)</nve-badge></span>`,
 					template.HTMLEscapeString(nodeList),
 					template.HTMLEscapeString(nodeList),
 					len(noResNodes),
@@ -768,7 +777,7 @@ func (ui *slurmUI) createSlurmRacksTable(ctx context.Context) (*htmlutil.Table, 
 				nodes := reservations[name]
 				nodeList := slurmutil.ConvertToNodeListSyntax(nodes)
 				html.WriteString(fmt.Sprintf(
-					`<span role="button" tabindex="0" data-nodes="%s" data-tooltip-content="Copy: %s" interestfor="reservation-tooltip" onclick="maestro.copyToClipboard(this.dataset.nodes)" style="cursor: pointer"><nve-badge color="purple-lavender">%s (%d)</nve-badge></span>`,
+					`<span role="button" tabindex="0" data-nodes="%s" data-tooltip-content="Copy: %s" interestfor="reservation-tooltip" onclick="maestro.copyToClipboard(this.dataset.nodes, { tooltipTrigger: this })" style="cursor: pointer"><nve-badge color="purple-lavender">%s (%d)</nve-badge></span>`,
 					template.HTMLEscapeString(nodeList),
 					template.HTMLEscapeString(nodeList),
 					template.HTMLEscapeString(name),
@@ -1368,6 +1377,10 @@ func (ui *slurmUI) slurmOverviewEndpoint(w http.ResponseWriter, r *http.Request)
 
 	// Render the table within the overview page
 	pageRenderer := func(tableHTML template.HTML, r *http.Request) ([]byte, error) {
+		breakfixPolicies, err := breakfixPoliciesFromContext(r.Context())
+		if err != nil {
+			return nil, err
+		}
 		return htmlutil.RenderTemplateBytes(r.Context(), templateFS, "templates/slurm_overview.html", htmlutil.MapPage{
 			"Table":               tableHTML,
 			"Title":               "Slurm Overview",
@@ -1379,6 +1392,7 @@ func (ui *slurmUI) slurmOverviewEndpoint(w http.ResponseWriter, r *http.Request)
 			"TotalDrainedNodes":   totalDrainedNodes,
 			"TotalReasons":        totalReasons,
 			"DrainReasonError":    drainReasonError,
+			"BreakfixPolicies":    breakfixPolicies,
 		})
 	}
 

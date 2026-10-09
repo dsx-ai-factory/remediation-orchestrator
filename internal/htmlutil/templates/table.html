@@ -662,7 +662,7 @@
                             >{{formatField $ $column $value}}</span
                         >{{end}} {{if and (formatField $ $column $value) $copyValue}}<nve-copy-button
                             container="flat"
-                            onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                            onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
                             value="{{$copyValue}}"
                             aria-label="Copy {{$column.Header}}"
                         ></nve-copy-button
@@ -1167,7 +1167,7 @@
                             >{{formatField $ $column $value}}</span
                         >{{end}} {{if and (formatField $ $column $value) $copyValue}}<nve-copy-button
                             container="flat"
-                            onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                            onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
                             value="{{$copyValue}}"
                             aria-label="Copy {{$column.Header}}"
                         ></nve-copy-button

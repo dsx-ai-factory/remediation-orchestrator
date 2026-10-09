@@ -304,7 +304,7 @@ function createProgressDialog({
                 <div nve-layout="column gap:xs" style="width:100%;overflow:hidden;min-height:0">
                     <div style="display:flex;justify-content:space-between;align-items:center;width:100%">
                         <span nve-text="label">Results</span>
-                        <nve-copy-button container="flat" size="md" onclick="maestro.copyToClipboard(this.getAttribute('value'))" aria-label="Copy results to clipboard" data-copy-results></nve-copy-button>
+                        <nve-copy-button container="flat" size="md" onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })" aria-label="Copy results to clipboard" data-copy-results></nve-copy-button>
                     </div>
                     <nve-codeblock data-results-text style="--white-space: pre-wrap; max-height:400px;overflow:auto;"> </nve-codeblock>
                 </div>

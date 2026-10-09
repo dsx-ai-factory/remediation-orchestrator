@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -76,6 +77,26 @@ func contextWithRackNamingConfig(ctx context.Context, tenantUUID uuid.UUID, cfg 
 	})
 }
 
+func contextWithBreakfixPolicies(ctx context.Context, tenantUUID uuid.UUID, cfg BreakfixPoliciesConfig) context.Context {
+	parsedConfig := &tenant.ParsedConfig{
+		Modules: map[string]any{
+			"slurm": map[string]any{
+				"breakfix_policies": map[string]any{
+					"breakfix_reservation":        cfg.BreakfixReservation,
+					"allowed_ingest_reservations": cfg.AllowedIngestReservations,
+				},
+			},
+		},
+	}
+	ctx = tenantcontext.WithTenantUUIDInContext(ctx, tenantUUID.String())
+	return tenant.NewContext(ctx, &tenant.TenantContext{
+		SelectedTenants: []uuid.UUID{tenantUUID},
+		TenantInfos: map[uuid.UUID]*tenant.TenantInfo{
+			tenantUUID: {ParsedConfig: parsedConfig},
+		},
+	})
+}
+
 func TestSlurmRacksEndpointRendersConfigurationErrorWithoutTimestamp(t *testing.T) {
 	ui := newSlurmUI(&slurmActivities{})
 	req := httptest.NewRequest(http.MethodGet, "/slurm/racks", nil)
@@ -104,6 +125,75 @@ nodes_per_rack = 18`,
 	}
 	if strings.Contains(body, "Last updated:") {
 		t.Errorf("configuration error response unexpectedly contains a timestamp; body=%s", body)
+	}
+}
+
+func TestBreakfixPoliciesFromContext(t *testing.T) {
+	want := BreakfixPoliciesConfig{
+		BreakfixReservation:       "breakfix",
+		AllowedIngestReservations: []string{"ingest-a", "ingest-b"},
+	}
+	ctx := contextWithBreakfixPolicies(t.Context(), tenant.DefaultTenantUUID, want)
+
+	got, err := breakfixPoliciesFromContext(ctx)
+	if err != nil {
+		t.Fatalf("breakfixPoliciesFromContext() error = %v", err)
+	}
+	if got.BreakfixReservation != want.BreakfixReservation {
+		t.Errorf("BreakfixReservation = %q, want %q", got.BreakfixReservation, want.BreakfixReservation)
+	}
+	if !slices.Equal(got.AllowedIngestReservations, want.AllowedIngestReservations) {
+		t.Errorf("AllowedIngestReservations = %v, want %v", got.AllowedIngestReservations, want.AllowedIngestReservations)
+	}
+}
+
+func TestSlurmOverviewBreakfixReservationPolicyCard(t *testing.T) {
+	tests := []struct {
+		name         string
+		policies     BreakfixPoliciesConfig
+		wantCard     bool
+		wantContents []string
+	}{
+		{
+			name:     "hidden without policy",
+			policies: BreakfixPoliciesConfig{},
+			wantCard: false,
+		},
+		{
+			name: "shows configured policy",
+			policies: BreakfixPoliciesConfig{
+				BreakfixReservation:       "breakfix",
+				AllowedIngestReservations: []string{"ingest-a", "ingest-b"},
+			},
+			wantCard:     true,
+			wantContents: []string{"Breakfix Policies", "Breakfix Reservation", "Allowed Reservations", "breakfix", "ingest-a", "ingest-b"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rendered, err := htmlutil.RenderTemplateBytes(t.Context(), templateFS, "templates/slurm_overview.html", htmlutil.MapPage{
+				"Title":              "Slurm Overview",
+				"LastUpdated":        time.Now(),
+				"ActiveReservations": []string{},
+				"Partitions":         []string{},
+				"BreakfixPolicies":   tt.policies,
+			})
+			if err != nil {
+				t.Fatalf("render template: %v", err)
+			}
+
+			body := string(rendered)
+			hasCard := strings.Contains(body, "Breakfix Policies")
+			if hasCard != tt.wantCard {
+				t.Fatalf("policy card presence = %t, want %t", hasCard, tt.wantCard)
+			}
+			for _, want := range tt.wantContents {
+				if !strings.Contains(body, want) {
+					t.Errorf("policy card missing %q", want)
+				}
+			}
+		})
 	}
 }
 

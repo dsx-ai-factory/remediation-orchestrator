@@ -274,6 +274,20 @@ func TestExecuteCommand(t *testing.T) {
 			expectError: false,
 		},
 		{
+			name:            "successful execution without a user timeout",
+			executionMethod: "ssh",
+			args: ExecuteCommandArgs{
+				Command:            "echo",
+				Args:               []string{"hello"},
+				DisableUserTimeout: true,
+				NodeID:             "123",
+			},
+			mockResult: &ExecuteCommandResult{
+				ExitCode: 0,
+				Stdout:   "hello",
+			},
+		},
+		{
 			name:            "execution error",
 			executionMethod: "ssh",
 			args: ExecuteCommandArgs{
@@ -301,6 +315,9 @@ func TestExecuteCommand(t *testing.T) {
 					}
 					if args.Timeout != tc.args.Timeout {
 						t.Errorf("Expected timeout %v, got %v", tc.args.Timeout, args.Timeout)
+					}
+					if args.DisableUserTimeout != tc.args.DisableUserTimeout {
+						t.Errorf("Expected DisableUserTimeout %t, got %t", tc.args.DisableUserTimeout, args.DisableUserTimeout)
 					}
 					if args.NodeID != tc.args.NodeID {
 						t.Errorf("Expected nodeID %s, got %s", tc.args.NodeID, args.NodeID)

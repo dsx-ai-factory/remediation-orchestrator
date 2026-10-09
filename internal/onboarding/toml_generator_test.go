@@ -21,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 )
 
@@ -623,6 +624,67 @@ port = 2223
 	}
 	if worker.Port != 2223 {
 		t.Errorf("client_options.worker.port = %d", worker.Port)
+	}
+}
+
+func TestSlurmBreakfixPoliciesOnboardingInputs(t *testing.T) {
+	tests := []struct {
+		name  string
+		input func(t *testing.T) *moduleConfigInput
+	}{
+		{
+			name: "form JSON",
+			input: func(t *testing.T) *moduleConfigInput {
+				t.Helper()
+				return &moduleConfigInput{
+					Module: "slurm",
+					Config: json.RawMessage(`{
+						"breakfix_policies": {
+							"breakfix_reservation": "breakfix",
+							"allowed_ingest_reservations": ["ingest-a", "ingest-b"]
+						}
+					}`),
+				}
+			},
+		},
+		{
+			name: "advanced TOML",
+			input: func(t *testing.T) *moduleConfigInput {
+				t.Helper()
+				inputs, err := parseModuleConfigsTOML(`
+[slurm.breakfix_policies]
+breakfix_reservation = "breakfix"
+allowed_ingest_reservations = ["ingest-a", "ingest-b"]
+`)
+				if err != nil {
+					t.Fatalf("parseModuleConfigsTOML: %v", err)
+				}
+				if len(inputs) != 1 {
+					t.Fatalf("inputs = %d entries, want 1", len(inputs))
+				}
+				return &inputs[0]
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config, err := test.input(t).converter()
+			if err != nil {
+				t.Fatalf("converter: %v", err)
+			}
+			slurmConfig, ok := config.(*slurm.ModuleConfig)
+			if !ok {
+				t.Fatalf("config is %T, want *slurm.ModuleConfig", config)
+			}
+			policies := slurmConfig.BreakfixPolicies
+			if policies.BreakfixReservation != "breakfix" {
+				t.Errorf("BreakfixReservation = %q, want breakfix", policies.BreakfixReservation)
+			}
+			if got := policies.AllowedIngestReservations; len(got) != 2 || got[0] != "ingest-a" || got[1] != "ingest-b" {
+				t.Errorf("AllowedIngestReservations = %v, want [ingest-a ingest-b]", got)
+			}
+		})
 	}
 }
 

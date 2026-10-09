@@ -234,6 +234,12 @@ type (
 		Environment map[string]string
 		Args        []string
 		Timeout     time.Duration
+		// DisableUserTimeout leaves long-running commands governed by their activity
+		// lifecycle and workflow cancellation instead of the module default timeout.
+		DisableUserTimeout bool
+		// CancellationGracePeriod controls how long SSH waits after SIGTERM before
+		// escalating to SIGKILL. Zero uses the SSH module default.
+		CancellationGracePeriod time.Duration
 		// Whether descendant processes will be kept alive when command times out or is cancelled.
 		// Default is false; all processes and descendants will be killed.
 		// If set to true, only the wrapper processes (sg, sh, bash) will be killed, and descendants will be kept alive.
@@ -263,8 +269,9 @@ func (m *Module) ExecuteCommand(ctx workflow.Context, args ExecuteCommandArgs) (
 	if err != nil {
 		return nil, fmt.Errorf("failed to check if command module is disabled: %w", err)
 	}
-	// If timeout is not specified, use the module default
-	if args.Timeout == 0 {
+	// If timeout is not specified, use the module default unless the caller needs
+	// cancellation to wait for remote cleanup without a competing user timeout.
+	if args.Timeout == 0 && !args.DisableUserTimeout {
 		defaultTimeout, err := time.ParseDuration(m.config.DefaultTimeout)
 		if err != nil {
 			return nil, fmt.Errorf("invalid default timeout format: %w", err)

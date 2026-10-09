@@ -143,7 +143,7 @@
                                 </div>
                                 <nve-copy-button
                                     container="flat"
-                                    onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                                    onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
                                     value="{{.WorkflowID}}/{{.RunID}}"
                                     aria-label="Copy Workflow ID"
                                     style="flex-shrink: 0"
@@ -169,7 +169,7 @@
                                 </div>
                                 <nve-copy-button
                                     container="flat"
-                                    onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                                    onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
                                     value="{{.ParentWorkflowID}}{{if .ParentRunID}}/{{.ParentRunID}}{{end}}"
                                     aria-label="Copy Parent Workflow ID"
                                     style="flex-shrink: 0"

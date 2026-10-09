@@ -500,6 +500,31 @@ func (c *connectionImpl) IssueSearchJQL(ctx context.Context, jql string, fields 
 	return v3Result, resp, nil
 }
 
+// IssueGet GETs /rest/api/{v}/issue/{k} with the given fields. It reads the
+// issue directly, so it finds an issue the JQL search index has not caught
+// up with. Only structural fields are requested, which have the same shape
+// in v2 and v3.
+func (c *connectionImpl) IssueGet(ctx context.Context, issueKeyOrID string, fields []string) (*models.IssueScheme, *models.ResponseScheme, error) {
+	v := 2
+	if c.isV3 {
+		v = 3
+	}
+	params := url.Values{}
+	params.Set("fields", strings.Join(fields, ","))
+	req, err := c.NewRequest(ctx, http.MethodGet,
+		fmt.Sprintf("rest/api/%d/issue/%s?%s", v, issueKeyOrID, params.Encode()),
+		"application/json", nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	var issue models.IssueScheme
+	resp, err := c.Call(req, &issue)
+	if err != nil {
+		return nil, resp, err
+	}
+	return &issue, resp, nil
+}
+
 // IssueMove transitions an issue to a new status.
 // Calls the transition endpoint with the specified transition ID.
 // Accepts v3 payload type and automatically converts to v2 format when needed.

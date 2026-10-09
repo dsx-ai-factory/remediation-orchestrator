@@ -15,16 +15,22 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 )
 
 const (
+	defaultCancellationGracePeriod               = 5 * time.Second
+	cancellationProbeInterval                    = 100 * time.Millisecond
+	cancellationCleanupExecutionMargin           = time.Minute
+	cancellationCleanupRetryMargin               = 2 * time.Minute
 	cancellationRequestedFileName                = "cancel.requested"
 	processIdentityFileName                      = "cmd.identity"
 	cancellationCleanupActivityName              = "cancel_bash"
@@ -89,13 +95,14 @@ func (m *Module) executeVersionedBash(
 
 	cleanupCtx, _ := workflow.NewDisconnectedContext(ctx)
 	cleanupResult, cleanupErr := m.cancelBashFn(cleanupCtx, cancelBashActivityArgs{
-		Host:                 args.Host,
-		ExecutionHandle:      executionHandle,
-		KeepDescendantsAlive: args.KeepDescendantsAlive,
-		ClientOptionsName:    args.ClientOptionsName,
-		UseTeleport:          args.UseTeleport,
-		TeleportNodeID:       args.TeleportNodeID,
-	}).Get(cleanupCtx)
+		Host:                    args.Host,
+		ExecutionHandle:         executionHandle,
+		KeepDescendantsAlive:    args.KeepDescendantsAlive,
+		CancellationGracePeriod: args.CancellationGracePeriod,
+		ClientOptionsName:       args.ClientOptionsName,
+		UseTeleport:             args.UseTeleport,
+		TeleportNodeID:          args.TeleportNodeID,
+	}, cancellationCleanupActivityOptions(args.CancellationGracePeriod)...).Get(cleanupCtx)
 	if cleanupErr != nil {
 		workflow.GetLogger(ctx).Error("SSH cancellation cleanup failed",
 			"execution_handle", executionHandle,
@@ -117,6 +124,20 @@ func (m *Module) executeVersionedBash(
 		"outcome", cleanupResult.Outcome,
 	)
 	return nil, ctx.Err()
+}
+
+func cancellationCleanupActivityOptions(gracePeriod time.Duration) []temporalutil.ActivityOption {
+	if gracePeriod <= 0 {
+		return nil
+	}
+	startToCloseTimeout := gracePeriod + cancellationCleanupExecutionMargin
+	scheduleToCloseTimeout := startToCloseTimeout + cancellationCleanupRetryMargin
+	return []temporalutil.ActivityOption{
+		func(options *workflow.ActivityOptions) {
+			options.StartToCloseTimeout = startToCloseTimeout
+			options.ScheduleToCloseTimeout = scheduleToCloseTimeout
+		},
+	}
 }
 
 func isWorkflowCancellation(ctx workflow.Context, err error) bool {
@@ -154,7 +175,7 @@ func (sa *sshActivities) cancelBashActivity(ctx context.Context, args cancelBash
 	defer closeClient()
 
 	executor := &sshBashExecutor{client: client, logger: activity.GetLogger(ctx)}
-	result, err := executor.executeCommandDirectly(ctx, renderTerminationCommand(managementDirectory, args.KeepDescendantsAlive))
+	result, err := executor.executeCommandDirectly(ctx, renderTerminationCommandWithGrace(managementDirectory, args.KeepDescendantsAlive, args.CancellationGracePeriod))
 	if err != nil {
 		if sa.metrics != nil {
 			sa.metrics.RecordCancellationCleanup(ctx, cancellationCleanupOutcomeExecutionFailure)
@@ -195,6 +216,14 @@ func (sa *sshActivities) cancelBashActivity(ctx context.Context, args cancelBash
 }
 
 func renderTerminationCommand(managementDirectory string, keepDescendantsAlive bool) string {
+	return renderTerminationCommandWithGrace(managementDirectory, keepDescendantsAlive, 0)
+}
+
+func renderTerminationCommandWithGrace(managementDirectory string, keepDescendantsAlive bool, gracePeriod time.Duration) string {
+	if gracePeriod <= 0 {
+		gracePeriod = defaultCancellationGracePeriod
+	}
+	graceAttempts := int((gracePeriod + cancellationProbeInterval - 1) / cancellationProbeInterval)
 	quotedDirectory := command.ShellQuote(managementDirectory)
 	target := `target="-$pid"`
 	probe := `
@@ -302,7 +331,7 @@ if [ "$status" -ne 0 ]; then
 fi
 kill -TERM -- "$target" 2>/dev/null || true
 attempt=0
-while [ "$attempt" -lt 50 ]; do
+while [ "$attempt" -lt %d ]; do
 	probe_target
 	status=$?
 	if [ "$status" -eq 1 ]; then
@@ -334,5 +363,5 @@ while [ "$attempt" -lt 50 ]; do
 done
 printf 'ssh_cancel_cleanup_survived_kill\n' >&2
 exit 1
-`, quotedDirectory, processIdentityFileName, cancellationRequestedFileName, target, probe)
+`, quotedDirectory, processIdentityFileName, cancellationRequestedFileName, target, probe, graceAttempts)
 }

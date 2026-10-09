@@ -199,6 +199,9 @@ type bashActivityArgs struct {
 	// The command, once launched, is cancelled (terminated) upon expiration of user timeout.
 	// NOTE: User timeout is NOT the same as activity timeout, connection timeout or heartbeat timeout.
 	Timeout time.Duration `json:"timeout"`
+	// CancellationGracePeriod is the interval between SIGTERM and SIGKILL.
+	// Zero preserves the default grace period for existing callers.
+	CancellationGracePeriod time.Duration `json:"cancellation_grace_period,omitempty"`
 	// KeepDescendantsAlive controls whether user-spawned processes survive timeout
 	// termination. When false (default), `kill -- -PGID` terminates the entire
 	// process group: sg, the -c shell, bash -s, the user command, and all
@@ -243,12 +246,13 @@ func newBashActivityResult(result *execResult, managementDirectory string) *bash
 }
 
 type cancelBashActivityArgs struct {
-	Host                 string `json:"host"`
-	ExecutionHandle      string `json:"execution_handle"`
-	KeepDescendantsAlive bool   `json:"keep_descendants_alive"`
-	ClientOptionsName    string `json:"client_options_name,omitempty"`
-	UseTeleport          bool   `json:"use_teleport"`
-	TeleportNodeID       string `json:"teleport_node_id,omitempty"`
+	Host                    string        `json:"host"`
+	ExecutionHandle         string        `json:"execution_handle"`
+	KeepDescendantsAlive    bool          `json:"keep_descendants_alive"`
+	CancellationGracePeriod time.Duration `json:"cancellation_grace_period,omitempty"`
+	ClientOptionsName       string        `json:"client_options_name,omitempty"`
+	UseTeleport             bool          `json:"use_teleport"`
+	TeleportNodeID          string        `json:"teleport_node_id,omitempty"`
 }
 
 type cancelBashActivityResult struct {
@@ -2010,6 +2014,7 @@ func (m *Module) ExecuteCommand(ctx workflow.Context, args command.ExecuteComman
 	}
 	bashArgs := legacyBashArgs
 	bashArgs.KeepDescendantsAlive = args.KeepDescendantsAlive
+	bashArgs.CancellationGracePeriod = args.CancellationGracePeriod
 	result, err := m.executeVersionedBash(ctx, executeCommandCancellationVersion, legacyBashArgs, bashArgs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute command via ssh: %w", err)

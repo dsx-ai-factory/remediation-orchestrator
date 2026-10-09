@@ -49,6 +49,7 @@ const (
 	ActivityGetCreateMeta            = "get_create_meta"
 	ActivityGetIssueType             = "get_issue_type"
 	ActivityGetSpace                 = "get_space"
+	ActivityGetWorkItem              = "get_workitem"
 	ActivitySearch                   = "search"
 	ActivitySearchMultiple           = "search_multiple"
 	ActivityServerInfo               = "serverinfo"
@@ -235,6 +236,11 @@ type (
 	}
 	getSpaceResult struct {
 		Space *models.ProjectScheme
+	}
+
+	getWorkItemArgs struct {
+		connectionArgs
+		KeyOrID string
 	}
 
 	searchWorkItemArgs struct {
@@ -507,6 +513,24 @@ func registerConnectionActivities(w worker.Worker, clients *jiraClientProvider) 
 		}
 		return &getSpaceResult{
 			Space: space,
+		}, nil
+	}, temporalutil.DefaultFastTimeout)
+
+	temporalutil.RegisterActivity(w, string(ModuleName), ActivityGetWorkItem, func(ctx context.Context, args getWorkItemArgs) (*searchWorkItemResult, error) {
+		client, err := clients.Client(ctx, args.Connection.Name)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create client: %w", err)
+		}
+
+		issue, resp, err := client.IssueGet(ctx, args.KeyOrID, []string{"project", "issuetype"})
+		if errors.Is(err, models.ErrNotFound) {
+			return nil, temporal.NewNonRetryableApplicationError("work item not found", "not found", models.ErrNotFound)
+		}
+		if err = atlassian.ErrorFromResponse(resp, err); err != nil {
+			return nil, err
+		}
+		return &searchWorkItemResult{
+			WorkItem: workItemFromIssueScheme(args.Connection, issue),
 		}, nil
 	}, temporalutil.DefaultFastTimeout)
 

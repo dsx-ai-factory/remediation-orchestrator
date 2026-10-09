@@ -64,9 +64,10 @@ export const RawWorkflowEventDetails = React.memo(
                 </div>
             )
 
-        function handleCopyToClipboard() {
+        function handleCopyToClipboard(clickEvent) {
             return window.maestro.copyToClipboard(
-                JSON.stringify(event.details, null, 2)
+                JSON.stringify(event.details, null, 2),
+                { tooltipTrigger: clickEvent.currentTarget }
             )
         }
 

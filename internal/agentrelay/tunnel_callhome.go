@@ -20,6 +20,7 @@ import (
 	"time"
 
 	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/tunnelconn"
 )
 
 // CallHomeTunnelStream is the common typed surface implemented by both sides
@@ -125,9 +126,6 @@ func copyCallHomeStreamToConn(stream CallHomeTunnelStream, upstream *net.TCPConn
 		}
 		switch payload := message.GetPayload().(type) {
 		case *callhomev1.TunnelMessage_Data:
-			if len(payload.Data.GetData()) > tunnelChunkSize {
-				return fmt.Errorf("tunnel data frame exceeds %d bytes", tunnelChunkSize)
-			}
 			if _, err := upstream.Write(payload.Data.GetData()); err != nil {
 				return err
 			}
@@ -142,7 +140,7 @@ func copyCallHomeStreamToConn(stream CallHomeTunnelStream, upstream *net.TCPConn
 }
 
 func copyConnToCallHomeStream(upstream net.Conn, stream CallHomeTunnelStream) error {
-	buffer := make([]byte, tunnelChunkSize)
+	buffer := make([]byte, tunnelconn.ChunkSize)
 	for {
 		n, err := upstream.Read(buffer)
 		if n > 0 {

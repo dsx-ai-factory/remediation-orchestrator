@@ -48,6 +48,7 @@ type slurmActivities struct {
 	executeFnForScript func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error)
 	pool               *pgxpool.Pool
 	metrics            *metrics.Module
+	breakfixPolicies   BreakfixPoliciesConfig
 }
 
 const (
@@ -214,6 +215,10 @@ func (sa *slurmActivities) triggerOnDrainNodeCallback(ctx context.Context, args 
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get opts: %w", err)
 	}
+	policies := BreakfixPoliciesConfig{
+		BreakfixReservation:       sa.breakfixPolicies.BreakfixReservation,
+		AllowedIngestReservations: append([]string(nil), sa.breakfixPolicies.AllowedIngestReservations...),
+	}
 
 	// Refetch the node to get the latest state, as it may have changed since the slurm-sync started.
 	node, err := sa.getNodeByKey(ctx, getNodeByKeyArgs{ClusterID: args.Node.ClusterID, NodeID: args.Node.NodeID})
@@ -232,7 +237,7 @@ func (sa *slurmActivities) triggerOnDrainNodeCallback(ctx context.Context, args 
 	}
 
 	// If the node has been drained recently (defined by drainCooldownDuration), skip the callback.
-	if time.Since(args.Node.ReasonChangedAt) < opts.DrainCooldownDuration {
+	if time.Since(node.Node.ReasonChangedAt) < opts.DrainCooldownDuration {
 		return &triggerCallbackResult{
 			ScriptName:   callback.ScriptName(),
 			CallbackName: callback.Name(),
@@ -241,9 +246,17 @@ func (sa *slurmActivities) triggerOnDrainNodeCallback(ctx context.Context, args 
 		}, nil
 	}
 
-	if opts.ExcludeNodeFn != nil {
+	excludeNodeFn := opts.ExcludeNodeFn
+	excludeArgs := map[string]any{"node": node.Node}
+	excludeReason := "exclude_node_fn returned true"
+	if opts.BreakfixExcludeNodeFn != nil {
+		excludeNodeFn = opts.BreakfixExcludeNodeFn
+		excludeArgs["breakfix_policies"] = &policies
+		excludeReason = "breakfix_exclude_node_fn returned true"
+	}
+	if excludeNodeFn != nil {
 		var handle *scriptrt.ExecuteHandle
-		handle, err = sa.executeFnForScript(ctx, callback.ScriptID(), opts.ExcludeNodeFn, map[string]any{"node": args.Node})
+		handle, err = sa.executeFnForScript(ctx, callback.ScriptID(), excludeNodeFn, excludeArgs)
 		if err != nil {
 			return nil, fmt.Errorf("failed to execute check if node is excluded: %w", err)
 		}
@@ -253,14 +266,17 @@ func (sa *slurmActivities) triggerOnDrainNodeCallback(ctx context.Context, args 
 				ScriptName:   callback.ScriptName(),
 				CallbackName: callback.Name(),
 				Status:       triggerCallbackStatusSkipped,
-				Reason:       "exclude_node_fn returned true",
+				Reason:       excludeReason,
 			}, nil
 		}
 	}
 
 	wfArgs := callback.Args()
-	wfArgs["node"] = args.Node
+	wfArgs["node"] = node.Node
 	wfArgs["dry_run"] = opts.DryRun
+	if opts.BreakfixExcludeNodeFn != nil {
+		wfArgs["breakfix_policies"] = &policies
+	}
 
 	// Node ID is used in the workflow ID for deduplication.
 	prefix := fmt.Sprintf("%s_%s_%s", scriptrt.EntrypointTypeOnDrainNode, callback.ScriptName(), callback.Name())

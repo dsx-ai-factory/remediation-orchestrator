@@ -130,6 +130,31 @@ func init() {
 					},
 				},
 				{
+					Label: "Breakfix Policies",
+					Rows: []modules.FormRow{
+						{Fields: []modules.FormField{
+							{
+								ID:          "slurm-breakfix-reservation",
+								JSONPath:    "breakfix_policies.breakfix_reservation",
+								Label:       "Breakfix Reservation",
+								Type:        "text",
+								Placeholder: "e.g. oos_triage_breakfix",
+								HelpText:    "Reservation assigned to nodes while they undergo breakfix remediation",
+							},
+						}},
+						{Fields: []modules.FormField{
+							{
+								ID:          "slurm-breakfix-allowed-ingest-reservations",
+								JSONPath:    "breakfix_policies.allowed_ingest_reservations",
+								Label:       "Allowed Ingest Reservations",
+								Type:        "text_list",
+								Placeholder: "e.g. res_1, res_2",
+								HelpText:    "Reservations from which nodes may enter a breakfix workflow; nodes without a reservation are also allowed",
+							},
+						}},
+					},
+				},
+				{
 					Label: "Rack Naming",
 					Rows: []modules.FormRow{
 						{Fields: []modules.FormField{

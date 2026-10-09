@@ -263,7 +263,7 @@ func TestDispatcherOpensAgentInitiatedTunnel(t *testing.T) {
 		t.Fatalf("Read() after Agent half-close error = %v, want EOF", err)
 	}
 	cancelSession()
-	callHomeConnection := connection.(*callHomeTunnelConn)
+	callHomeConnection := connection.(interface{ Done() <-chan struct{} })
 	closedCtx, cancelWait := context.WithTimeout(t.Context(), time.Second)
 	defer cancelWait()
 	select {

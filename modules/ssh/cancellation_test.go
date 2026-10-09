@@ -419,9 +419,10 @@ func TestExecuteCommandUsesCancellationHandleAndDescendantPolicy(t *testing.T) {
 	)
 	environment.ExecuteWorkflow(func(ctx workflow.Context) error {
 		_, err := module.ExecuteCommand(ctx, command.ExecuteCommandArgs{
-			Command:              "true",
-			Hostname:             "host.example",
-			KeepDescendantsAlive: true,
+			Command:                 "true",
+			Hostname:                "host.example",
+			KeepDescendantsAlive:    true,
+			CancellationGracePeriod: 45 * time.Second,
 		})
 		return err
 	})
@@ -429,8 +430,31 @@ func TestExecuteCommandUsesCancellationHandleAndDescendantPolicy(t *testing.T) {
 	if err := environment.GetWorkflowError(); err != nil {
 		t.Fatalf("ExecuteCommand() error = %v", err)
 	}
-	if captured.ExecutionHandle == "" || !captured.KeepDescendantsAlive {
+	if captured.ExecutionHandle == "" || !captured.KeepDescendantsAlive || captured.CancellationGracePeriod != 45*time.Second {
 		t.Fatalf("ExecuteCommand() activity input = %#v, want cancellation handle and descendant policy", captured)
+	}
+}
+
+func TestRenderTerminationCommandUsesRequestedGracePeriod(t *testing.T) {
+	command := renderTerminationCommandWithGrace("/tmp/execution", false, 12*time.Second)
+	if !strings.Contains(command, `while [ "$attempt" -lt 120 ]; do`) {
+		t.Fatalf("termination command does not use requested grace period:\n%s", command)
+	}
+}
+
+func TestCancellationCleanupActivityOptionsUseRequestedGracePeriod(t *testing.T) {
+	gracePeriod := 3 * time.Minute
+	var activityOptions workflow.ActivityOptions
+	for _, option := range cancellationCleanupActivityOptions(gracePeriod) {
+		option(&activityOptions)
+	}
+	wantStartToClose := gracePeriod + cancellationCleanupExecutionMargin
+	wantScheduleToClose := wantStartToClose + cancellationCleanupRetryMargin
+	if activityOptions.StartToCloseTimeout != wantStartToClose || activityOptions.ScheduleToCloseTimeout != wantScheduleToClose {
+		t.Fatalf("cleanup timeouts = (%v, %v), want (%v, %v)", activityOptions.StartToCloseTimeout, activityOptions.ScheduleToCloseTimeout, wantStartToClose, wantScheduleToClose)
+	}
+	if options := cancellationCleanupActivityOptions(0); len(options) != 0 {
+		t.Fatalf("default cleanup options = %#v, want registration defaults", options)
 	}
 }
 

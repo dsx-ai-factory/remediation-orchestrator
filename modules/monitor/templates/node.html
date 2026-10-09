@@ -635,7 +635,7 @@ ${initialBashCommandScriptLine}`
             >
             <nve-copy-button
                 container="flat"
-                onclick="maestro.copyToClipboard(this.getAttribute('value'))"
+                onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
                 value="{{.Node.Reason}}"
                 aria-label="Copy Reason"
                 style="flex-shrink: 0"

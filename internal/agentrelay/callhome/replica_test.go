@@ -216,7 +216,7 @@ func TestReplicaForwarderBridgesAgentTunnelAndPropagatesSessionCancellation(t *t
 		t.Fatalf("Read() after half-close error = %v, want EOF", err)
 	}
 	cancelSession()
-	callHomeConnection := connection.(*callHomeTunnelConn)
+	callHomeConnection := connection.(interface{ Done() <-chan struct{} })
 	closedCtx, cancelWait := context.WithTimeout(t.Context(), time.Second)
 	defer cancelWait()
 	select {
