@@ -156,7 +156,7 @@ func TestWritePagesUsesCategoryRoutes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ReadFile(%q) failed: %v", generatedFile, err)
 		}
-		expectedEditURL := "custom_edit_url: " + gitlabEditBaseURL + sourcePath
+		expectedEditURL := "custom_edit_url: " + githubEditBaseURL + sourcePath
 		if !strings.Contains(string(content), expectedEditURL) {
 			t.Errorf("%s did not contain %q", generatedFile, expectedEditURL)
 		}

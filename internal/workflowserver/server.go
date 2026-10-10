@@ -101,7 +101,7 @@ func (s *Server) RegisterRoutes(m *authz.AuthorizedMux) {
 }
 
 // @Summary Disable Workflow
-// @Description Marks a workflow as disabled so new trigger events (drain/reserve callbacks, on_repair_event, etc.) drop with ErrEntrypointDisabled before launching. In-flight workflow executions are unaffected. Separate from the circuit breaker.
+// @Description Marks a workflow as disabled so new trigger events (drain/reserve callbacks, on_stage, etc.) drop with ErrEntrypointDisabled before launching. In-flight workflow executions are unaffected. Separate from the circuit breaker.
 // @Tags workflows
 // @Accept x-www-form-urlencoded
 // @Param script_name path string true "Script name (e.g. breakfix.star)"

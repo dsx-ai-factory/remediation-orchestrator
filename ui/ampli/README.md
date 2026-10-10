@@ -54,8 +54,11 @@ This updates `ui/ampli/wrapper/index.ts` based on the `ampli.json` configuration
 
 ```
 cp ui/ampli/wrapper/index.ts ui/webcomponents/ampli.ts && \
-sed -i "s/dcamaestro: '.*'/dcamaestro: '' \/\/ API key is stored in environment variable MAESTRO_AMPLITUDE_API_KEY/" ui/webcomponents/ampli.ts
+sed -i "s/dcamaestro: '.*'/dcamaestro: '' \/\/ API key is stored in environment variable MAESTRO_AMPLITUDE_API_KEY/" ui/webcomponents/ampli.ts && \
+perl -0pi -e "s/  plan: \{\n(?:    [a-zA-Z]+: '[^'\n]*',?\n)+  \},\n//; s/^ *\* \[(?:View Tracking Plan|Full Setup Instructions|View in Tracking Plan)\]\(https:[^\n]+\)\n//mg" ui/webcomponents/ampli.ts
 ```
+
+The last step removes the tracking-plan metadata and links, which belong to our Amplitude workspace.
 
 
 ## Important Rules

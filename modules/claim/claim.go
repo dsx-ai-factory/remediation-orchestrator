@@ -18,8 +18,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dpurecovery"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
@@ -54,6 +56,7 @@ type Module struct {
 	listClaimsFn             temporalutil.ExecuteActivityFunc[listClaimsArgs, listClaimsResult]
 	checkWorkflowIsRunningFn temporalutil.ExecuteActivityFunc[checkWorkflowIsRunningArgs, checkWorkflowIsRunningResult]
 	releaseClaimFn           temporalutil.ExecuteActivityFunc[releaseClaimArgs, releaseClaimResult]
+	completeDpuRecoveryFn    temporalutil.ExecuteActivityFunc[completeDpuRecoveryArgs, completeDpuRecoveryResult]
 }
 
 // New creates a new claim module
@@ -79,6 +82,8 @@ func New(cfg *ModuleConfig, w worker.Worker, pool *pgxpool.Pool, logger *slog.Lo
 	m.listClaimsFn = temporalutil.RegisterActivity(w, ModuleName, "list_claims", m.listClaimsActivity, temporalutil.DefaultFastTimeout)
 	m.checkWorkflowIsRunningFn = temporalutil.RegisterActivity(w, ModuleName, "check_workflow_is_running", m.checkWorkflowIsRunningActivity, temporalutil.DefaultFastTimeout)
 	m.releaseClaimFn = temporalutil.RegisterActivity(w, ModuleName, "release_claim", m.releaseClaimActivity, temporalutil.DefaultFastTimeout)
+
+	m.completeDpuRecoveryFn = temporalutil.RegisterActivity(w, ModuleName, "complete_dpu_recovery", m.completeDpuRecoveryActivity, temporalutil.DefaultFastTimeout, temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: 3, InitialInterval: time.Second}))
 
 	// Schedule created by moduleloader via ScheduleSpecs.
 	w.RegisterWorkflow(scheduledCleanupWorkflowName, m.scheduledCleanupWorkflow)
@@ -172,11 +177,18 @@ func (m *Module) Doc() string {
 	return "Resource claim management. Counter claims have automatic cleanup; opt-in durable claims remain held until verified completion."
 }
 
+// StarTypes exposes the recovery result type to Starlark so workflows can pass
+// the NICo monitor's typed evidence to complete_dpu_recovery before releasing
+// a durable host claim.
+func (m *Module) StarTypes() []scriptrt.StarType {
+	return []scriptrt.StarType{scriptrt.MakeStarType("Verified DPU recovery or escalation", &dpurecovery.Result{})}
+}
+
 // ToStarDict returns the Starlark API for this module
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	dict := scriptrt.StarDict{
 		"up_to": scriptrt.MakeStarFn(
-			"Claim one resource below the pool limit. Optional caller-supplied durable policy requires limit=1 and an exclusive stable pool per resource; failed workflows retain ownership. Completion is internal until verified recovery is defined. "+
+			"Claim one resource below the pool limit. Optional caller-supplied durable policy requires limit=1 and an exclusive stable pool per resource; failed workflows retain ownership. Completion requires typed verified evidence from the NICo recovery monitor. "+
 				"Examples: claim.up_to(5, pool=\"repairs\"); claim.up_to(1, pool=\"nico-host/\" + host_machine_id, retain_on_failure=True, identity=data_hall + \"/\" + site_id, incident_key=incident_key, max_attempts=2, attempt_window=\"1h\", cooldown=\"10m\"). "+
 				"Durable mode requires enable_durable_claims; identity and policy are immutable for an existing pool. A denial raises an error so repair cannot continue without ownership.",
 			[]scriptrt.Param{
@@ -214,6 +226,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 	}
+	m.addDpuCompletionBinding(dict)
 	return dict
 }
 

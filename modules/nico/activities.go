@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"go.opentelemetry.io/otel"
@@ -52,6 +53,9 @@ type activities struct {
 	halls                 []dataHallEntry
 	waitForVPCPeeringPoll func(context.Context) error
 	screeningImage        ScreeningImageConfig
+	// manifestClient fetches the screening image manifest from the image
+	// store, which is not NICo and takes no NICo credential.
+	manifestClient        *http.Client
 	dpuRemediationEnabled bool
 	dpuPowerRequests      metric.Int64Counter
 	// sshSigner reads Vault SSH certificate-authority material; nil when
@@ -95,6 +99,7 @@ func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activ
 	a := &activities{
 		waitForVPCPeeringPoll: waitForVPCPeeringPoll,
 		screeningImage:        cfg.ScreeningImage,
+		manifestClient:        newScreeningManifestClient(),
 		dpuRemediationEnabled: cfg.EnableDPURemediation,
 		dpuPowerRequests:      dpuPowerRequests,
 	}

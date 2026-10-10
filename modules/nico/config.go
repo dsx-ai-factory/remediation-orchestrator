@@ -66,11 +66,10 @@ type ModuleConfig struct {
 	AgentClientKeyPath  string `toml:"agent_client_key_path"`
 	AgentRootCAPath     string `toml:"agent_root_ca_path"`
 
-	// ScreeningImage describes the image-based operating system Remediation Orchestrator
+	// ScreeningImage describes the operating system definition Remediation Orchestrator
 	// registers in every data hall so that screening instances boot trusting
-	// the SSH certificate authority. All halls share one image; the object
-	// name adds the image digest. Leaving image_url unset
-	// disables screening operating system management for this deployment.
+	// the Vault SSH CA. Leaving manifest_url unset disables screening
+	// operating system management for this deployment.
 	ScreeningImage ScreeningImageConfig `toml:"screening_image"`
 
 	// SSH configures Maestro's Vault-signed SSH access to screening instances.
@@ -269,8 +268,9 @@ func (c ModuleConfig) Validate() error {
 }
 
 // validateScreeningHalls refuses a screening image the reconciler could not
-// register everywhere: creating the operating system is a REST call against
-// exactly one site, so a hall without either would fail on every start.
+// register everywhere: the definition is created over REST, and the site is
+// what lets screeningHalls tell two entries for one hall apart, so a hall
+// without either would fail or double up on every run.
 func (c ModuleConfig) validateScreeningHalls() error {
 	if !c.ScreeningImage.configured() {
 		return nil
@@ -287,19 +287,19 @@ func (c ModuleConfig) validateScreeningHalls() error {
 }
 
 // screeningHalls picks one connection per site. Several data hall entries may
-// reach the same site over different routes, and the operating system lives
-// on the site, so a second entry would only race the first to a conflict.
+// reach the same site over different routes, and that site's NICo holds the
+// definition, so a second entry would only race the first to a conflict.
 // Config order decides which entry does the work, and Validate has already
 // required a site on every entry.
-func (c ModuleConfig) screeningHalls() []screeningHall {
-	halls := make([]screeningHall, 0, len(c.DataHalls))
+func (c ModuleConfig) screeningHalls() []string {
+	halls := make([]string, 0, len(c.DataHalls))
 	seenSites := make(map[string]bool, len(c.DataHalls))
 	for _, dh := range c.DataHalls {
 		if seenSites[dh.SiteID] {
 			continue
 		}
 		seenSites[dh.SiteID] = true
-		halls = append(halls, screeningHall{Cluster: dh.Cluster, SiteID: dh.SiteID})
+		halls = append(halls, dh.Cluster)
 	}
 	return halls
 }

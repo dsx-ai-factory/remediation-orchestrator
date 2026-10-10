@@ -209,6 +209,18 @@ const (
 	OperatingSystemSiteStatusDeleting = "Deleting"
 )
 
+// Operating system definition types the NICo REST API lists. An Image
+// definition is a disk image the site copies onto the node; an iPXE
+// definition is a boot script the node runs on its first boot. A TemplatedIpxe
+// definition references an iPXE template defined on the NICo side by id,
+// with parameters and artifacts; the API marks raw iPXE scripts deprecated
+// in its favour, and the reconciler does not create one yet.
+const (
+	OperatingSystemTypeImage         = "Image"
+	OperatingSystemTypeIPXE          = "iPXE"
+	OperatingSystemTypeTemplatedIPXE = "TemplatedIpxe"
+)
+
 // MatchesVPCPair returns true when the peering connects the two VPC IDs in either order.
 func (p *VPCPeering) MatchesVPCPair(vpcAID, vpcBID string) bool {
 	if p == nil || vpcAID == "" || vpcBID == "" {

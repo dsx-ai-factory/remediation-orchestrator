@@ -8,31 +8,44 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-name: Feature request
+name: Request a feature
 description: Suggest an improvement to the private-preview evaluation experience.
+title: "[Feature]: "
+labels: ["enhancement", "needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
         Remediation Orchestrator is in private preview and is currently not accepting contributions.
         Suggestions do not guarantee adoption, a release commitment, or a response timeframe.
+        Describe the user problem before proposing a solution.
         Read the [proposal policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md) before preparing changes.
         Do not include confidential plans, internal endpoints, credentials, personal data, or production data.
   - type: textarea
     id: problem
     attributes:
-      label: Problem or evaluation use case
-      description: Explain what you are trying to evaluate and what is missing.
+      label: Problem or opportunity
+      description: Who is affected, what are they trying to do, why does it matter, and what concrete example or workflow illustrates the need?
     validations:
       required: true
   - type: textarea
-    id: proposal
+    id: outcome
     attributes:
-      label: Proposed improvement
-      description: Describe the desired behavior and how it fits the included preview.
+      label: Desired outcome
+      description: Describe the capability or result you would like without assuming a specific implementation.
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
       label: Alternatives considered
+      description: Describe current workarounds or other approaches you considered.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Submission checks
+      options:
+        - label: I searched existing issues and any published roadmap material for a similar request.
+          required: true
+        - label: I reviewed the contribution scope in [CONTRIBUTING.md](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
+          required: true

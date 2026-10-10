@@ -1291,6 +1291,18 @@ func TestModuleExportsFunctions(t *testing.T) {
 	if module.createScreeningOSActFn == nil {
 		t.Fatal("create_screening_operating_system activity function was not registered")
 	}
+	if module.listScreeningOSActFn == nil {
+		t.Fatal("the reconciler's list_operating_systems stub was not built")
+	}
+	if module.fetchScreeningManifestActFn == nil {
+		t.Fatal("fetch_screening_image_manifest activity function was not registered")
+	}
+	if _, exposed := dict["fetch_screening_image_manifest"]; exposed {
+		t.Fatal("fetch_screening_image_manifest must not be a Starlark binding; the reconciler is its only caller")
+	}
+	if client := module.activities.manifestClient; client == nil || client.Timeout != defaultScreeningManifestTimeout || client.CheckRedirect == nil {
+		t.Fatalf("manifest client = %+v, want the one newScreeningManifestClient builds, with the timeout and the redirect rule", client)
+	}
 	if _, exposed := dict["create_screening_operating_system"]; exposed {
 		t.Fatal("create_screening_operating_system must not be a Starlark binding; the module registers the image itself")
 	}

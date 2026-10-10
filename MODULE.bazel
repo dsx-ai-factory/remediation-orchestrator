@@ -176,6 +176,7 @@ use_repo(
     "io_k8s_api",
     "io_k8s_apiextensions_apiserver",
     "io_k8s_apimachinery",
+    "io_k8s_apiserver",
     "io_k8s_cli_runtime",
     "io_k8s_client_go",
     "io_k8s_sigs_yaml",
@@ -266,6 +267,12 @@ go_deps_root.gazelle_override(
         "gazelle:proto disable_global",
     ],
     path = "github.com/gravitational/teleport/api",
+)
+go_deps_root.gazelle_override(
+    directives = [
+        "gazelle:proto disable_global",
+    ],
+    path = "sigs.k8s.io/apiserver-network-proxy/konnectivity-client",
 )
 go_deps_root.module_override(
     patch_strip = 1,

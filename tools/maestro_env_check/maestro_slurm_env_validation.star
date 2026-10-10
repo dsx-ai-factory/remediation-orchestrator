@@ -9,6 +9,7 @@
 # its affiliates is strictly prohibited.
 
 # Remediation Orchestrator setup check — copy this whole block and paste it into the REPL at
+#   /debug/repl on your deployment
 # and submit. Verifies noderegistry, slurm, and the ssh+sg+sudo path.
 
 # Each probe step runs as a separate ssh.bash so we get unambiguous per-step

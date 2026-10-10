@@ -8,28 +8,41 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-name: Documentation or evaluation question
-description: Ask a non-security question or report unclear preview documentation.
+name: Request documentation
+description: Report missing, unclear, or incorrect project documentation.
+title: "[Docs]: "
+labels: ["documentation", "needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Questions and documentation feedback are welcome under the
+        Documentation feedback is welcome under the
         [private-preview feedback policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
         No response timeframe is guaranteed. Omit secrets, internal endpoints, confidential information, personal data, and production data.
         Report vulnerabilities privately through [SECURITY.md](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/SECURITY.md).
   - type: input
-    id: document
+    id: location
     attributes:
-      label: Document or snapshot commit
-      description: Link the relevant document or provide the snapshot commit being evaluated.
-  - type: textarea
-    id: question
-    attributes:
-      label: Question or documentation gap
+      label: Documentation location
+      description: Link the affected page or identify the file and section. Write "Missing" when requesting new documentation.
     validations:
       required: true
   - type: textarea
-    id: attempted
+    id: problem
     attributes:
-      label: What you have tried or read
+      label: Problem
+      description: Explain what is incorrect, unclear, outdated, or absent and who it affects.
+    validations:
+      required: true
+  - type: textarea
+    id: proposed_change
+    attributes:
+      label: Suggested improvement
+      description: Describe the correction, example, explanation, or new content that would resolve the problem.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Submission checks
+      options:
+        - label: I searched existing issues for the same documentation problem.
+          required: true

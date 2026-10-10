@@ -11,31 +11,39 @@
 package nico
 
 import (
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"go.temporal.io/sdk/temporal"
 	"gopkg.in/yaml.v3"
 )
 
 const (
-	testScreeningDigest   = "3fa85f64b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8"
-	testScreeningImageSha = "sha256:" + testScreeningDigest
+	testScreeningDigest      = "3fa85f64b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8"
+	testScreeningManifestURL = "https://images.example.com/screening/0.3.0/manifest.json"
+	testScreeningKernelURL   = "https://images.example.com/screening/0.3.0/boot/vmlinuz"
+	testScreeningInitrdURL   = "https://images.example.com/screening/0.3.0/boot/initrd"
+	testScreeningCmdline     = "autoinstall fsck.mode=skip ip=dhcp url=https://images.example.com/screening/0.3.0/screening.iso"
+	testScreeningUserDataKey = "screentest.userdata"
 	// Throwaway ed25519 keys generated for this test; they sign nothing.
 	testScreeningCACert = "ssh-ed25519-cert-v01@openssh.com AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAINLCokgYpbqSPP6K4FQDSiLp0IXoZ/F1yztXrYtHAIV7AAAAIOsBswDRjitfi4orBBFkpOLMgoTghPJCHRH1onmrzV/vAAAAAAAAAAAAAAABAAAABHRlc3QAAAALAAAAB21hZXN0cm8AAAAAAAAAAP//////////AAAAAAAAAIIAAAAVcGVybWl0LVgxMS1mb3J3YXJkaW5nAAAAAAAAABdwZXJtaXQtYWdlbnQtZm9yd2FyZGluZwAAAAAAAAAWcGVybWl0LXBvcnQtZm9yd2FyZGluZwAAAAAAAAAKcGVybWl0LXB0eQAAAAAAAAAOcGVybWl0LXVzZXItcmMAAAAAAAAAAAAAADMAAAALc3NoLWVkMjU1MTkAAAAgQnR05RmAcz04DZpbBI0hb6qqOtK/4wqneLswWWdv/wgAAABTAAAAC3NzaC1lZDI1NTE5AAAAQEHZFxROVtcdsQrpzLTgeA82TQYVyfg+5MTNaQuUG32SR2Yq5rMgO6JfTAxAeAUiRlnQ5XTdh6qC8DmZCiuUZgE="
 	testScreeningCAKey  = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPhqkJNSTsK5057OO8rtgF+/bZIF8n2eEJncq0m7mMdY maestro-screening-ca"
 )
 
+var (
+	testScreeningKernelSha = strings.Repeat("ab", 32)
+	testScreeningInitrdSha = strings.Repeat("cd", 32)
+)
+
 func screeningImage() ScreeningImageConfig {
-	return ScreeningImageConfig{
-		ImageURL:    "https://images.example.com/screening.img",
-		ImageSha:    testScreeningImageSha,
-		RootFsLabel: "cloudimg-rootfs",
-	}
+	return ScreeningImageConfig{ManifestURL: testScreeningManifestURL}
 }
 
 // screeningConfig is validConfig with a screening image and, since the
-// reconciler registers the image against a site, a site on every hall.
+// reconciler dedupes its halls by site, a site on every hall.
 func screeningConfig() ModuleConfig {
 	cfg := validConfig()
 	cfg.ScreeningImage = screeningImage()
@@ -45,74 +53,128 @@ func screeningConfig() ModuleConfig {
 	return cfg
 }
 
-func TestParseScreeningImageDigest(t *testing.T) {
-	sha512 := strings.Repeat("ab", 64)
+// testScreeningManifest is the parsed form of the fixture manifest the
+// manifest tests publish, so the create and reconciler tests share one image.
+func testScreeningManifest() *ScreeningImageManifest {
+	return &ScreeningImageManifest{
+		ISOSha256:        testScreeningDigest,
+		KernelURL:        testScreeningKernelURL,
+		KernelSha256:     testScreeningKernelSha,
+		InitrdURL:        testScreeningInitrdURL,
+		InitrdSha256:     testScreeningInitrdSha,
+		InstallerCmdline: testScreeningCmdline,
+		UserDataKey:      testScreeningUserDataKey,
+	}
+}
+
+func TestParseScreeningSha256(t *testing.T) {
 	for name, tc := range map[string]struct {
 		sha     string
 		want    string
 		wantErr string
 	}{
-		"bare sha256":           {sha: testScreeningDigest, want: testScreeningDigest},
-		"prefixed sha256":       {sha: testScreeningImageSha, want: testScreeningDigest},
-		"uppercase normalized":  {sha: "SHA256:" + strings.ToUpper(testScreeningDigest), want: testScreeningDigest},
-		"surrounding space":     {sha: "  " + testScreeningDigest + " ", want: testScreeningDigest},
-		"bare sha512":           {sha: sha512, want: sha512},
-		"prefixed sha512":       {sha: "sha512:" + sha512, want: sha512},
-		"truncated":             {sha: "3fa85f64", wantErr: "want a full sha256 or sha512"},
-		"prefixed wrong length": {sha: "sha256:3fa85f64", wantErr: "sha256 needs 64"},
-		"unknown algorithm":     {sha: "md5:" + testScreeningDigest, wantErr: "unsupported algorithm"},
-		"not hex":               {sha: strings.Repeat("zz", 32), wantErr: "not hexadecimal"},
-		"empty":                 {sha: "", wantErr: "want a full"},
+		"bare":                 {sha: testScreeningDigest, want: testScreeningDigest},
+		"prefixed":             {sha: "sha256:" + testScreeningDigest, want: testScreeningDigest},
+		"uppercase normalized": {sha: "SHA256:" + strings.ToUpper(testScreeningDigest), want: testScreeningDigest},
+		"surrounding space":    {sha: "  " + testScreeningDigest + " ", want: testScreeningDigest},
+		"truncated":            {sha: "3fa85f64", wantErr: "sha256 needs 64"},
+		"sha512 length":        {sha: strings.Repeat("ab", 64), wantErr: "sha256 needs 64"},
+		"not hex":              {sha: strings.Repeat("zz", 32), wantErr: "not hexadecimal"},
+		"empty":                {sha: "", wantErr: "sha256 needs 64"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := parseScreeningImageDigest(tc.sha)
+			got, err := parseScreeningSha256(tc.sha)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("parseScreeningImageDigest(%q) error = %v, want containing %q", tc.sha, err, tc.wantErr)
+					t.Fatalf("parseScreeningSha256(%q) error = %v, want containing %q", tc.sha, err, tc.wantErr)
 				}
 				return
 			}
 			if err != nil || got != tc.want {
-				t.Fatalf("parseScreeningImageDigest(%q) = (%q, %v), want %q", tc.sha, got, err, tc.want)
+				t.Fatalf("parseScreeningSha256(%q) = (%q, %v), want %q", tc.sha, got, err, tc.want)
 			}
 		})
 	}
 }
 
-func TestScreeningOSNameCarriesImageDigest(t *testing.T) {
-	// Keep the literal: a change here renames every existing object, and the
-	// ensure workflow would then create duplicates instead of reusing them.
-	const want = "maestro-screening-3fa85f64"
+func TestScreeningOSName(t *testing.T) {
 	img := screeningImage()
-	got, err := img.osName()
-	if err != nil {
-		t.Fatalf("osName returned error: %v", err)
+	script := mustRenderBootScript(t, testScreeningManifest())
+	userData := mustRenderUserData(t, testScreeningCAKey)
+	got := screeningOSName(img.osNamePrefix(), testScreeningDigest, script, userData)
+	rolled := testScreeningManifest()
+	rolled.InstallerCmdline += " quiet"
+	// The ISO digest leads so a person can tell image generations apart, and
+	// the content hash follows so any change to what the definition boots is
+	// a new object; the family check must accept the result.
+	if !strings.HasPrefix(got, "maestro-screening-3fa85f64-") || !img.isOSName(got) {
+		t.Fatalf("screeningOSName = %q, want maestro-screening-3fa85f64-<8 hex>", got)
 	}
-	if got != want {
-		t.Fatalf("osName = %q, want %q", got, want)
+	if again := screeningOSName(img.osNamePrefix(), testScreeningDigest, script, userData); again != got {
+		t.Fatalf("name must be deterministic, got %q then %q", got, again)
 	}
-	if prefix := img.osNamePrefix(); prefix != "maestro-screening-" {
-		t.Fatalf("osNamePrefix = %q", prefix)
+	// The delimiter keeps the two documents apart in the hash: without it,
+	// moving a character across the boundary would leave the name unchanged.
+	if screeningOSName(img.osNamePrefix(), testScreeningDigest, "a", "bc") == screeningOSName(img.osNamePrefix(), testScreeningDigest, "ab", "c") {
+		t.Fatal("name must change when content moves between the boot script and the user data")
 	}
+	for name, other := range map[string]string{
+		"new image":           screeningOSName(img.osNamePrefix(), strings.Repeat("0", 64), script, userData),
+		"new command line":    screeningOSName(img.osNamePrefix(), testScreeningDigest, mustRenderBootScript(t, rolled), userData),
+		"rotated ca key":      screeningOSName(img.osNamePrefix(), testScreeningDigest, script, "#cloud-config\n"),
+		"different base name": screeningOSName("screening-", testScreeningDigest, script, userData),
+	} {
+		if other == got {
+			t.Errorf("%s must yield a new name, got %q twice", name, got)
+		}
+	}
+	if upper := screeningOSName(img.osNamePrefix(), strings.ToUpper(testScreeningDigest), script, userData); upper != got {
+		t.Fatalf("the digest must be lowercased, got %q and %q", got, upper)
+	}
+	// The workflow calls this on arguments it did not validate.
+	if short := screeningOSName("maestro-screening-", "abc", script, userData); !strings.HasPrefix(short, "maestro-screening-abc-") {
+		t.Fatalf("a short digest must be used whole rather than panic, got %q", short)
+	}
+}
 
-	bumped := img
-	bumped.ImageSha = "sha256:" + strings.Repeat("0", 64)
-	other, err := bumped.osName()
-	if err != nil {
-		t.Fatalf("osName returned error: %v", err)
+// wantNonRetryable and wantRetryable pin the retry class of an activity error,
+// since a wrong class either loops on a bad argument or gives up on a blip.
+func wantNonRetryable(t *testing.T, err error) {
+	t.Helper()
+	var appErr *temporal.ApplicationError
+	if !errors.As(err, &appErr) || !appErr.NonRetryable() {
+		t.Fatalf("error = %v, want a non-retryable application error", err)
 	}
-	if other == got || !img.isOSName(other) {
-		t.Fatalf("a new image must yield a new name in the same family, got %q and %q", got, other)
-	}
+}
 
-	custom := img
-	custom.OSName = "screening"
-	if got, _ := custom.osName(); got != "screening-3fa85f64" {
-		t.Fatalf("custom base name not applied, got %q", got)
+func wantRetryable(t *testing.T, err error) {
+	t.Helper()
+	var appErr *temporal.ApplicationError
+	if err == nil || (errors.As(err, &appErr) && appErr.NonRetryable()) {
+		t.Fatalf("error = %v, want a retryable error", err)
 	}
-	if _, err := (ScreeningImageConfig{}).osName(); err == nil {
-		t.Fatal("osName without an image sha must fail")
+}
+
+func statusHandler(code int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }
+}
+
+func mustRenderBootScript(t *testing.T, manifest *ScreeningImageManifest) string {
+	t.Helper()
+	script, err := renderScreeningBootScript(manifest)
+	if err != nil {
+		t.Fatalf("renderScreeningBootScript: %v", err)
 	}
+	return script
+}
+
+func mustRenderUserData(t *testing.T, caPublicKey string) string {
+	t.Helper()
+	doc, err := renderScreeningUserData(caPublicKey)
+	if err != nil {
+		t.Fatalf("renderScreeningUserData: %v", err)
+	}
+	return doc
 }
 
 func TestScreeningImageDefaults(t *testing.T) {
@@ -120,30 +182,15 @@ func TestScreeningImageDefaults(t *testing.T) {
 	if got := empty.baseName(); got != defaultScreeningOSName {
 		t.Fatalf("baseName() = %q, want %q", got, defaultScreeningOSName)
 	}
-	if got := empty.rootFsLabel(); got != "cloudimg-rootfs" {
-		t.Fatalf("rootFsLabel() = %q, want the Ubuntu cloud image label", got)
+	if got := empty.reconcileInterval(); got != time.Hour {
+		t.Fatalf("reconcileInterval() = %s, want 1h", got)
 	}
-	if got := empty.syncTimeout(); got != 30*time.Minute {
-		t.Fatalf("syncTimeout() = %s, want 30m", got)
-	}
-	if got := empty.pollInterval(); got != 30*time.Second {
-		t.Fatalf("pollInterval() = %s, want 30s", got)
-	}
-	custom := ScreeningImageConfig{OSName: "custom", RootFsLabel: "rootfs", SyncTimeout: 2 * time.Hour, PollInterval: 5 * time.Minute}
+	custom := ScreeningImageConfig{OSName: "custom", ReconcileInterval: 2 * time.Hour}
 	if got := custom.baseName(); got != "custom" {
 		t.Fatalf("baseName() = %q, want custom", got)
 	}
-	if got := custom.rootFsLabel(); got != "rootfs" {
-		t.Fatalf("rootFsLabel() = %q, want rootfs", got)
-	}
-	if got := custom.syncTimeout(); got != 2*time.Hour {
-		t.Fatalf("syncTimeout() = %s, want 2h", got)
-	}
-	if got := custom.pollInterval(); got != 5*time.Minute {
-		t.Fatalf("pollInterval() = %s, want 5m", got)
-	}
-	if got := empty.reconcileInterval(); got != time.Hour {
-		t.Fatalf("reconcileInterval() = %s, want 1h", got)
+	if got := custom.reconcileInterval(); got != 2*time.Hour {
+		t.Fatalf("reconcileInterval() = %s, want 2h", got)
 	}
 }
 
@@ -153,15 +200,18 @@ func TestIsScreeningOSName(t *testing.T) {
 		candidate string
 		want      bool
 	}{
-		"exact family member": {"maestro-screening-3fa85f64", true},
-		"other image":         {"maestro-screening-00000000", true},
-		"uppercase digest":    {"maestro-screening-3FA85F64", true},
-		"base name extended":  {"maestro-screening-extra-3fa85f64", false},
-		"short digest":        {"maestro-screening-3fa8", false},
-		"long digest":         {"maestro-screening-3fa85f64b1", false},
-		"non hex digest":      {"maestro-screening-zzzzzzzz", false},
-		"different base name": {"screening-3fa85f64", false},
-		"prefix only":         {"maestro-screening-", false},
+		"exact family member":  {"maestro-screening-3fa85f64-0badc0de", true},
+		"other image":          {"maestro-screening-00000000-0badc0de", true},
+		"other content":        {"maestro-screening-3fa85f64-00000000", true},
+		"uppercase digests":    {"maestro-screening-3FA85F64-0BADC0DE", true},
+		"base name extended":   {"maestro-screening-extra-3fa85f64-0badc0de", false},
+		"image digest only":    {"maestro-screening-3fa85f64", false},
+		"short content hash":   {"maestro-screening-3fa85f64-0bad", false},
+		"long content hash":    {"maestro-screening-3fa85f64-0badc0de01", false},
+		"digests run together": {"maestro-screening-3fa85f640badc0de0", false},
+		"non hex content hash": {"maestro-screening-3fa85f64-zzzzzzzz", false},
+		"different base name":  {"screening-3fa85f64-0badc0de", false},
+		"prefix only":          {"maestro-screening-", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := img.isOSName(tc.candidate); got != tc.want {
@@ -172,40 +222,28 @@ func TestIsScreeningOSName(t *testing.T) {
 }
 
 func TestValidateScreening(t *testing.T) {
-	withAuth := screeningConfig()
-	withAuth.ScreeningImage.ImageAuthType = "bearer"
-	withAuth.ScreeningImage.ImageAuthTokenPath = "/run/secrets/image-token"
-
 	for name, tc := range map[string]struct {
 		mutate  func(c *ModuleConfig)
 		wantErr string
 	}{
-		"disabled":              {mutate: func(c *ModuleConfig) { *c = validConfig() }},
-		"full":                  {mutate: func(c *ModuleConfig) {}},
-		"with auth":             {mutate: func(c *ModuleConfig) { *c = withAuth }},
-		"custom name":           {mutate: func(c *ModuleConfig) { c.ScreeningImage.OSName = "screening" }},
-		"stray label when off":  {mutate: func(c *ModuleConfig) { *c = validConfig(); c.ScreeningImage.RootFsLabel = "x" }, wantErr: "image_url and image_sha are required"},
-		"stray name when off":   {mutate: func(c *ModuleConfig) { *c = validConfig(); c.ScreeningImage.OSName = "x" }, wantErr: "image_url and image_sha are required"},
-		"url without sha":       {mutate: func(c *ModuleConfig) { c.ScreeningImage.ImageSha = "" }, wantErr: "must be set together"},
-		"sha without url":       {mutate: func(c *ModuleConfig) { c.ScreeningImage.ImageURL = "" }, wantErr: "must be set together"},
-		"truncated sha":         {mutate: func(c *ModuleConfig) { c.ScreeningImage.ImageSha = "3fa85f64" }, wantErr: "image_sha"},
-		"default root fs label": {mutate: func(c *ModuleConfig) { c.ScreeningImage.RootFsLabel = "" }},
-		"name with space":       {mutate: func(c *ModuleConfig) { c.ScreeningImage.OSName = "bad name" }, wantErr: "must not contain spaces or slashes"},
-		"auth type alone":       {mutate: func(c *ModuleConfig) { c.ScreeningImage.ImageAuthType = "bearer" }, wantErr: "must be set together"},
-		"token path alone":      {mutate: func(c *ModuleConfig) { c.ScreeningImage.ImageAuthTokenPath = "/run/secrets/t" }, wantErr: "must be set together"},
-		"unknown auth type":     {mutate: func(c *ModuleConfig) { *c = withAuth; c.ScreeningImage.ImageAuthType = "oauth" }, wantErr: "one of basic, bearer, token"},
-		"custom timing": {mutate: func(c *ModuleConfig) {
-			c.ScreeningImage.SyncTimeout = time.Hour
-			c.ScreeningImage.PollInterval = time.Minute
-		}},
-		"stray timing when off":       {mutate: func(c *ModuleConfig) { *c = validConfig(); c.ScreeningImage.PollInterval = time.Minute }, wantErr: "image_url and image_sha are required"},
-		"negative poll interval":      {mutate: func(c *ModuleConfig) { c.ScreeningImage.PollInterval = -time.Second }, wantErr: "poll_interval -1s must be positive"},
-		"negative timeout":            {mutate: func(c *ModuleConfig) { c.ScreeningImage.SyncTimeout = -time.Minute }, wantErr: "must be positive"},
-		"negative reconcile interval": {mutate: func(c *ModuleConfig) { c.ScreeningImage.ReconcileInterval = -time.Hour }, wantErr: "reconcile_interval -1h0m0s must be positive"},
-		"poll slower than sync": {mutate: func(c *ModuleConfig) {
-			c.ScreeningImage.SyncTimeout = time.Minute
-			c.ScreeningImage.PollInterval = 2 * time.Minute
-		}, wantErr: "must not exceed sync_timeout"},
+		"disabled":                {mutate: func(c *ModuleConfig) { *c = validConfig() }},
+		"full":                    {mutate: func(c *ModuleConfig) {}},
+		"custom name":             {mutate: func(c *ModuleConfig) { c.ScreeningImage.OSName = "screening" }},
+		"custom interval":         {mutate: func(c *ModuleConfig) { c.ScreeningImage.ReconcileInterval = 2 * time.Hour }},
+		"stray name when off":     {mutate: func(c *ModuleConfig) { *c = validConfig(); c.ScreeningImage.OSName = "x" }, wantErr: "manifest_url is required"},
+		"stray interval when off": {mutate: func(c *ModuleConfig) { *c = validConfig(); c.ScreeningImage.ReconcileInterval = time.Hour }, wantErr: "manifest_url is required"},
+		"relative manifest url":   {mutate: func(c *ModuleConfig) { c.ScreeningImage.ManifestURL = "screening/manifest.json" }, wantErr: "manifest_url"},
+		"manifest url with space": {mutate: func(c *ModuleConfig) { c.ScreeningImage.ManifestURL = "https://images.example.com/a b.json" }, wantErr: "must not contain whitespace"},
+		"manifest url scheme":     {mutate: func(c *ModuleConfig) { c.ScreeningImage.ManifestURL = "ftp://images.example.com/manifest.json" }, wantErr: "absolute http or https URL"},
+		"manifest url plain http": {mutate: func(c *ModuleConfig) { c.ScreeningImage.ManifestURL = "http://images.example.com/manifest.json" }, wantErr: "must start with https://"},
+		"manifest url with credentials": {mutate: func(c *ModuleConfig) {
+			c.ScreeningImage.ManifestURL = "https://user:token@images.example.com/manifest.json"
+		}, wantErr: "must not carry credentials"},
+		"manifest url bad escape":      {mutate: func(c *ModuleConfig) { c.ScreeningImage.ManifestURL = "https://images.example.com/%zz/manifest.json" }, wantErr: "is not a URL"},
+		"manifest url with ipxe token": {mutate: func(c *ModuleConfig) { c.ScreeningImage.ManifestURL = "https://images.example.com/${v}/manifest.json" }, wantErr: "iPXE token"},
+		"name with space":              {mutate: func(c *ModuleConfig) { c.ScreeningImage.OSName = "bad name" }, wantErr: "must not contain spaces or slashes"},
+		"name with slash":              {mutate: func(c *ModuleConfig) { c.ScreeningImage.OSName = "a/b" }, wantErr: "must not contain spaces or slashes"},
+		"negative reconcile interval":  {mutate: func(c *ModuleConfig) { c.ScreeningImage.ReconcileInterval = -time.Hour }, wantErr: "reconcile_interval -1h0m0s must be positive"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := screeningConfig()
@@ -232,8 +270,8 @@ func TestValidateRunsScreeningChecks(t *testing.T) {
 		mutate  func(c *ModuleConfig)
 		wantErr string
 	}{
-		"digest error surfaces": {mutate: func(c *ModuleConfig) { c.ScreeningImage.ImageSha = "3fa85f64" }, wantErr: "image_sha"},
-		"hall without site":     {mutate: func(c *ModuleConfig) { c.DataHalls[0].SiteID = "" }, wantErr: "data_halls[0].site_id is required when screening_image is configured"},
+		"manifest url error surfaces": {mutate: func(c *ModuleConfig) { c.ScreeningImage.ManifestURL = "manifest.json" }, wantErr: "manifest_url"},
+		"hall without site":           {mutate: func(c *ModuleConfig) { c.DataHalls[0].SiteID = "" }, wantErr: "data_halls[0].site_id is required when screening_image is configured"},
 		"rest disabled": {
 			mutate: func(c *ModuleConfig) {
 				c.DisableNICoREST = true
@@ -259,6 +297,67 @@ func TestValidateRunsScreeningChecks(t *testing.T) {
 	}
 }
 
+func TestRenderScreeningBootScript(t *testing.T) {
+	// Keep the literal: NICo hands this script to the node verbatim, and the
+	// kernel line is the contract with the image's installer.
+	const want = "#!ipxe\n" +
+		"kernel " + testScreeningKernelURL + " initrd=initrd " + testScreeningCmdline + " " + testScreeningUserDataKey + "=${tenant-cloudinit-url}user-data\n" +
+		"initrd " + testScreeningInitrdURL + "\n" +
+		"boot\n"
+	got, err := renderScreeningBootScript(testScreeningManifest())
+	if err != nil {
+		t.Fatalf("renderScreeningBootScript returned error: %v", err)
+	}
+	if got != want {
+		t.Fatalf("boot script =\n%s\nwant\n%s", got, want)
+	}
+
+	t.Run("initrd name follows the url", func(t *testing.T) {
+		m := testScreeningManifest()
+		m.InitrdURL = "https://images.example.com/screening/0.3.0/boot/initrd.img?token=public"
+		got, err := renderScreeningBootScript(m)
+		if err != nil {
+			t.Fatalf("renderScreeningBootScript returned error: %v", err)
+		}
+		if !strings.Contains(got, " initrd=initrd.img ") {
+			t.Fatalf("initrd= must name the initrd image iPXE registers:\n%s", got)
+		}
+	})
+	for name, tc := range map[string]struct {
+		mutate  func(m *ScreeningImageManifest)
+		wantErr string
+	}{
+		"nil manifest":                  {mutate: nil, wantErr: "manifest is required"},
+		"kernel url missing":            {mutate: func(m *ScreeningImageManifest) { m.KernelURL = "" }, wantErr: "kernel url: a URL is required"},
+		"kernel url relative":           {mutate: func(m *ScreeningImageManifest) { m.KernelURL = "boot/vmlinuz" }, wantErr: "kernel url"},
+		"kernel url plain http":         {mutate: func(m *ScreeningImageManifest) { m.KernelURL = "http://images.example.com/boot/vmlinuz" }, wantErr: "must start with https://"},
+		"initrd url without name":       {mutate: func(m *ScreeningImageManifest) { m.InitrdURL = "https://images.example.com/" }, wantErr: "initrd="},
+		"multi-line command line":       {mutate: func(m *ScreeningImageManifest) { m.InstallerCmdline = "autoinstall\nquiet" }, wantErr: "single non-empty line"},
+		"empty command line":            {mutate: func(m *ScreeningImageManifest) { m.InstallerCmdline = "" }, wantErr: "single non-empty line"},
+		"command line with ipxe tokens": {mutate: func(m *ScreeningImageManifest) { m.InstallerCmdline = "autoinstall || shell" }, wantErr: "iPXE token"},
+		"kernel url with variable":      {mutate: func(m *ScreeningImageManifest) { m.KernelURL = "https://images.example.com/${arch}/vmlinuz" }, wantErr: "iPXE token"},
+		"command line with separator": {mutate: func(m *ScreeningImageManifest) {
+			m.InstallerCmdline = "quiet ; chain https://images.example.com/x.ipxe"
+		}, wantErr: "iPXE token"},
+		"command line with comment":     {mutate: func(m *ScreeningImageManifest) { m.InstallerCmdline = "console=ttyS0 #debug" }, wantErr: "iPXE token"},
+		"user data key opening comment": {mutate: func(m *ScreeningImageManifest) { m.UserDataKey = "#ds" }, wantErr: "iPXE token"},
+		"user data key with equals":     {mutate: func(m *ScreeningImageManifest) { m.UserDataKey = "a=b" }, wantErr: "single command line token"},
+		"truncated iso digest":          {mutate: func(m *ScreeningImageManifest) { m.ISOSha256 = "3fa85f64" }, wantErr: "iso sha256"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var m *ScreeningImageManifest
+			if tc.mutate != nil {
+				m = testScreeningManifest()
+				tc.mutate(m)
+			}
+			_, err := renderScreeningBootScript(m)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("renderScreeningBootScript error = %v, want containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestRenderScreeningUserData(t *testing.T) {
 	doc, err := renderScreeningUserData("  " + testScreeningCAKey + "\n")
 	if err != nil {
@@ -267,67 +366,50 @@ func TestRenderScreeningUserData(t *testing.T) {
 	if !strings.HasPrefix(doc, "#cloud-config\n") {
 		t.Fatalf("user data must start with the cloud-config header, got %q", doc[:min(len(doc), 40)])
 	}
-	for _, want := range []string{
-		"- name: maestro",
-		"sudo: ALL=(ALL) NOPASSWD:ALL",
-		"path: /etc/ssh/ca.pub",
-		"      " + testScreeningCAKeyCanonical() + "\n",
-		"path: /etc/ssh/sshd_config.d/50-maestro-screening-ca.conf",
-		"TrustedUserCAKeys /etc/ssh/ca.pub",
-		"screening image contract violated, sshd_config lacks Include",
-		"systemctl try-reload-or-restart ssh",
-	} {
-		if !strings.Contains(doc, want) {
-			t.Errorf("user data missing %q:\n%s", want, doc)
+	// The image bakes the login user and the sshd trust; recreating either
+	// here would fight the image, and a second drop-in would be ignored.
+	for _, forbidden := range []string{"users:", "runcmd:", "sshd_config", "TrustedUserCAKeys"} {
+		if strings.Contains(doc, forbidden) {
+			t.Errorf("user data must not carry %q, the image owns it:\n%s", forbidden, doc)
 		}
 	}
-	if strings.Contains(doc, "- default") {
-		t.Fatal("user data must not create the image's default user")
-	}
-	if strings.Contains(doc, ">> /etc/ssh/sshd_config") {
-		t.Fatal("user data must not patch sshd_config; an image without the Include directive has to fail visibly")
-	}
 	if len(doc) > maxScreeningUserDataBytes {
-		t.Fatalf("user data is %d bytes, over the NICo limit", len(doc))
+		t.Fatalf("user data is %d bytes, over the limit", len(doc))
 	}
 }
 
 // TestRenderScreeningUserDataIsValidCloudConfig parses the document the way
-// cloud-init will. A shell command with a colon inside an unquoted scalar
-// reads as a YAML mapping and silently drops the runcmd, which is exactly the
-// kind of mistake string assertions cannot see.
+// cloud-init will, so a YAML mistake shows up here and not as a node that
+// trusts nothing.
 func TestRenderScreeningUserDataIsValidCloudConfig(t *testing.T) {
 	doc, err := renderScreeningUserData(testScreeningCAKey)
 	if err != nil {
 		t.Fatalf("renderScreeningUserData returned error: %v", err)
 	}
 	var parsed struct {
-		Users      []map[string]any `yaml:"users"`
 		WriteFiles []struct {
 			Path        string `yaml:"path"`
+			Append      bool   `yaml:"append"`
 			Permissions string `yaml:"permissions"`
 			Content     string `yaml:"content"`
 		} `yaml:"write_files"`
-		RunCmd []string `yaml:"runcmd"`
 	}
 	decoder := yaml.NewDecoder(strings.NewReader(doc))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&parsed); err != nil {
 		t.Fatalf("rendered user data is not valid cloud-config YAML: %v\n%s", err, doc)
 	}
-	if len(parsed.Users) != 1 || parsed.Users[0]["name"] != "maestro" {
-		t.Fatalf("users = %v, want exactly the maestro user", parsed.Users)
+	if len(parsed.WriteFiles) != 1 {
+		t.Fatalf("write_files = %+v, want exactly the CA key append", parsed.WriteFiles)
 	}
-	if len(parsed.WriteFiles) != 2 || strings.TrimSpace(parsed.WriteFiles[0].Content) != testScreeningCAKeyCanonical() {
-		t.Fatalf("write_files = %+v, want the CA key and the drop-in", parsed.WriteFiles)
+	file := parsed.WriteFiles[0]
+	if file.Path != "/etc/ssh/maestro_ca.pub" || !file.Append || file.Permissions != "0644" {
+		t.Fatalf("write_files[0] = %+v", file)
 	}
-	if len(parsed.RunCmd) != 2 || !strings.HasPrefix(parsed.RunCmd[0], "grep -q") || parsed.RunCmd[1] != "systemctl try-reload-or-restart ssh" {
-		t.Fatalf("runcmd = %q, want the Include assertion then the reload as two string entries", parsed.RunCmd)
-	}
-	// The grep pattern must reach the shell with single backslashes, which the
-	// double-quoted YAML scalar has to spell as doubled ones in the template.
-	if !strings.Contains(parsed.RunCmd[0], `sshd_config.d/\*\.conf'`) || strings.Contains(parsed.RunCmd[0], `\\`) {
-		t.Fatalf("grep pattern escaping wrong after YAML decoding: %q", parsed.RunCmd[0])
+	// A leading newline keeps the key on its own line even if the baked file
+	// does not end with one; the key itself must end the content.
+	if file.Content != "\n"+testScreeningCAKeyCanonical()+"\n" {
+		t.Fatalf("content = %q, want a blank line, the canonical key and a newline", file.Content)
 	}
 }
 

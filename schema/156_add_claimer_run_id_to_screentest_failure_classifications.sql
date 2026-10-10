@@ -8,7 +8,7 @@
 -- without an express license agreement from NVIDIA CORPORATION or
 -- its affiliates is strictly prohibited.
 
--- PRISM agent classification orphan recovery (DCA-8573).
+-- PRISM agent classification orphan recovery.
 --
 -- A Temporal worker crash between activity ACK and workflow durable commit
 -- can leave a row stranded in agent_running while the same execution
@@ -25,7 +25,7 @@ ALTER TABLE screentest_failure_classifications
     ADD COLUMN IF NOT EXISTS recovered_at TIMESTAMPTZ;
 
 COMMENT ON COLUMN screentest_failure_classifications.claimer_run_id IS
-    'Temporal workflow RunID that holds the agent_running lock. NULL when state is not agent_running, or when the row predates DCA-8573. Same-RunID reclaim of agent_running is permitted (worker-crash orphan recovery within the same execution); cross-RunID hijack is refused.';
+    'Temporal workflow RunID that holds the agent_running lock. NULL when state is not agent_running, or when the row predates claimer_run_id tracking. Same-RunID reclaim of agent_running is permitted (worker-crash orphan recovery within the same execution); cross-RunID hijack is refused.';
 
 COMMENT ON COLUMN screentest_failure_classifications.recovered_at IS
     'Timestamp of the most recent same-RunID reclaim by AcquireAgentLock. NULL when no reclaim has occurred. The updated_at trigger does not fire on no-op state transitions, so this column is the operator-visible signal for orphan-recovery diagnosis.';

@@ -607,6 +607,7 @@ var nonRoutedBindings = map[string]bool{
 	"phase_policy_equal":      true,
 	"failure_count_gate":      true,
 	"failure_rate_gate":       true,
+	"dpu_recovery_policy":     true,
 }
 
 // A1: every NICo-backed binding leads with a required data_hall that maps to
@@ -643,8 +644,8 @@ func TestEveryNICoBindingLeadsWithRequiredDataHall(t *testing.T) {
 			t.Fatalf("%s closure = %s, want (workflow.Context, dataHall string, ...)", name, closure)
 		}
 	}
-	if routed != 71 {
-		t.Fatalf("routed bindings = %d, want 71", routed)
+	if routed != 72 {
+		t.Fatalf("routed bindings = %d, want 72", routed)
 	}
 }
 

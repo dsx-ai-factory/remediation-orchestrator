@@ -186,6 +186,26 @@ func TestOIDCAuthenticationConfiguration(t *testing.T) {
 	}
 }
 
+func TestKubernetesAuthenticationConfiguration(t *testing.T) {
+	t.Run("disabled by default", func(t *testing.T) {
+		cfg := configFromArgs(t)
+		if cfg.EnableKubernetesAuth {
+			t.Fatal("Kubernetes authentication must be opt-in")
+		}
+	})
+	t.Run("environment", func(t *testing.T) {
+		t.Setenv("MAESTRO_ENABLE_KUBERNETES_AUTH", "true")
+		t.Setenv("MAESTRO_KUBERNETES_AUTH_ISSUER", "https://kubernetes.example.com")
+		t.Setenv("MAESTRO_KUBERNETES_AUTH_AUDIENCE", "script-delivery")
+		t.Setenv("MAESTRO_KUBERNETES_AUTH_REVIEW_TIMEOUT", "3s")
+		cfg := configFromArgs(t)
+		if !cfg.EnableKubernetesAuth || cfg.KubernetesAuthIssuer != "https://kubernetes.example.com" ||
+			cfg.KubernetesAuthAudience != "script-delivery" || cfg.KubernetesAuthReviewTimeout != 3*time.Second {
+			t.Fatal("Kubernetes authentication environment configuration was not preserved")
+		}
+	})
+}
+
 func TestMaestroListenPortFlagOverridesEnv(t *testing.T) {
 	t.Setenv("MAESTRO_LISTEN_PORT", "23456")
 

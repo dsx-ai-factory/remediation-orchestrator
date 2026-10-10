@@ -9,6 +9,7 @@
 # its affiliates is strictly prohibited.
 
 # Remediation Orchestrator single node validation -- copy this block and paste it into the REPL at
+#   /debug/repl on your deployment.
 # Set HOSTNAME. The cluster_id is taken from the REPL session (set via the
 # "Cluster ID" field on Create REPL Session) or the deployment default.
 # For real validation, fill CONFIG from the env's breakfix cluster_config;

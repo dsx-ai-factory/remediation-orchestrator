@@ -12,7 +12,7 @@ import type * as Preset from '@docusaurus/preset-classic'
 import type { Config } from '@docusaurus/types'
 import { themes as prismThemes } from 'prism-react-renderer'
 
-const gitlabEditBaseUrl =
+const githubEditBaseUrl =
     'https://github.com/dsx-ai-factory/remediation-orchestrator/edit/main/'
 
 const darkTheme = {
@@ -38,7 +38,8 @@ const docusynxPlugins: NonNullable<Config['plugins']> =
                   {
                       siteName: 'maestro',
                       rootDocumentId: 'page:index',
-                      sourceBaseUrl: 'https://github.com/dsx-ai-factory/remediation-orchestrator',
+                      sourceBaseUrl:
+                          'https://github.com/dsx-ai-factory/remediation-orchestrator',
                       sourceCommit: 'main',
                       sourcePathPrefix: 'docs',
                       strict: true,
@@ -185,7 +186,7 @@ const config: Config = {
                             return undefined
                         }
 
-                        return `${gitlabEditBaseUrl}docs/docs/${docPath}`
+                        return `${githubEditBaseUrl}docs/docs/${docPath}`
                     },
                     sidebarItemsGenerator: async function sidebarItemsGenerator(
                         args
@@ -260,10 +261,10 @@ const config: Config = {
                 {
                     href: 'https://github.com/dsx-ai-factory/remediation-orchestrator',
                     position: 'right',
-                    label: 'GitLab',
+                    label: 'GitHub',
                 },
                 {
-                    href: 'https://github.com/dsx-ai-factory/remediation-orchestrator/-/tree/main/docs',
+                    href: 'https://github.com/dsx-ai-factory/remediation-orchestrator/tree/main/docs',
                     position: 'right',
                     label: 'Docs Source',
                 },

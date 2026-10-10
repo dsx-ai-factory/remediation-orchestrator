@@ -36,7 +36,6 @@
             "type": "string",
             "examples": [
                 "nvcr.io/nvidia/pytorch:25.06-py3",
-                "nvcr.io/0535090098804401/prd/screen_test-prd:v3.2.0",
                 "docker.io/nvidia/cuda:12.0-base"
             ]
         },

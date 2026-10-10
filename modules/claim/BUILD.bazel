@@ -16,11 +16,13 @@ go_library(
     srcs = [
         "activities.go",
         "claim.go",
+        "dpu_completion.go",
         "store.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/claim",
     visibility = ["//visibility:public"],
     deps = [
+        "//internal/dpurecovery",
         "//internal/scriptrt",
         "//internal/temporalutil",
         "//internal/worker",
@@ -38,6 +40,7 @@ go_test(
     name = "claim_test",
     srcs = [
         "activities_test.go",
+        "dpu_completion_test.go",
         "store_test.go",
         "testmain_test.go",
     ],
@@ -48,6 +51,7 @@ go_test(
     ],
     deps = [
         "//internal/dbtest",
+        "//internal/dpurecovery",
         "//internal/scriptrt",
         "//internal/worker",
         "@com_github_jackc_pgx_v5//:pgx",

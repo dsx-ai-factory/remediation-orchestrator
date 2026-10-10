@@ -216,7 +216,7 @@ Support for nested test structures:
 - Extended_results → organized (raw_output per test)
 
 
-All examples rederived using validated 1.0.1 production data:
+All examples regenerated using validated 1.0.1 production data:
 
 - **SNST**: 6,300+ lines with healthcheck details (75 checks), NVSSVT outputs, runtime metadata
 - **MNST**: 600-8,900 lines with per-host results (30-612 entries) and clear node associations

@@ -173,7 +173,7 @@ Execution metadata from wfrun:
 
 - **Type**: string
 - **Description**: Container image used for execution
-- **Examples**: `"docker://nvcr.io/0535090098804401/prd/health-prd:v4.3.0"`
+- **Examples**: `"docker://nvcr.io/nvidia/pytorch:25.06-py3"`
 
 #### `command`
 

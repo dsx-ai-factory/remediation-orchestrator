@@ -26,53 +26,46 @@ const (
 
 	// screeningOSReconcilerScheduleID names the Temporal schedule that reruns
 	// the reconciler. The loader creates or updates it at every start, so a
-	// rolled image or an added hall lands in the schedule's arguments, and
-	// the default overlap policy skips a tick while a previous run still
-	// polls, so two runs never race on one hall.
+	// new manifest URL or an added hall lands in the schedule's arguments,
+	// and the default overlap policy skips a tick while a previous run is
+	// still going, so two runs never race on one hall.
 	screeningOSReconcilerScheduleID = "schedule_nico_screening_operating_system_reconciler"
 )
 
-// screeningListTimeout keeps the reconciler's listing short. The run polls on
-// its own cadence, so a listing that kept retrying for the shared stub's half
-// hour would hold a hall long past its sync_timeout. The activity is the
-// module's list_operating_systems; only this stub's timeouts differ.
-var screeningListTimeout = temporalutil.Timeout{
+// screeningStepTimeout keeps a single reconciler step short. The schedule
+// reruns hourly, so a step that kept retrying on its own for the default half
+// hour would hold a run long past the point where the next run should take
+// over. The listing runs the module's list_operating_systems activity on
+// these timeouts instead of the shared stub's, and the create and manifest
+// activities register with them.
+var screeningStepTimeout = temporalutil.Timeout{
 	StartToClose:    time.Minute,
 	ScheduleToClose: 3 * time.Minute,
 }
 
-// screeningHall is one hall the run converges: the connection label the
-// activities route by, and the site whose sync status NICo should report,
-// since that site is the one instances boot from.
-type screeningHall struct {
-	Cluster string `json:"cluster"`
-	SiteID  string `json:"site_id"`
-}
-
 // screeningOSReconcileArgs is everything the workflow needs, resolved from
 // config when the spec is built so the workflow itself reads no config and
-// replays the same way whatever the process is running now.
+// replays the same way whatever the process is running now. The definition
+// name is not among them: it depends on the manifest and the CA key, which
+// every run reads afresh so a republished image or a rotated key is picked
+// up without a restart.
 type screeningOSReconcileArgs struct {
-	OperatingSystemName string          `json:"operating_system_name"`
-	DataHalls           []screeningHall `json:"data_halls"`
-	PollInterval        time.Duration   `json:"poll_interval"`
-	SyncTimeout         time.Duration   `json:"sync_timeout"`
+	// OSNamePrefix is the configured base name and separator; the run appends
+	// the ISO digest and the content hash it derives from what it read.
+	OSNamePrefix string   `json:"os_name_prefix"`
+	ManifestURL  string   `json:"manifest_url"`
+	DataHalls    []string `json:"data_halls"`
 }
 
 func (a *screeningOSReconcileArgs) validate() error {
-	if a.OperatingSystemName == "" {
-		return errors.New("operating system name is required")
+	if a.OSNamePrefix == "" {
+		return errors.New("operating system name prefix is required")
+	}
+	if a.ManifestURL == "" {
+		return errors.New("manifest url is required")
 	}
 	if len(a.DataHalls) == 0 {
 		return errors.New("at least one data hall is required")
-	}
-	for _, hall := range a.DataHalls {
-		if hall.Cluster == "" {
-			return errors.New("every data hall needs a cluster label")
-		}
-	}
-	if a.PollInterval <= 0 || a.SyncTimeout <= 0 || a.PollInterval > a.SyncTimeout {
-		return fmt.Errorf("poll interval %s and sync timeout %s must be positive with the interval no longer than the timeout", a.PollInterval, a.SyncTimeout)
 	}
 	return nil
 }
@@ -88,9 +81,9 @@ type readScreeningCAPublicKeyResult struct {
 // ScheduleSpecs hands the loader the reconciler schedule once the module has
 // both a screening image to register and the activities to do it with. The
 // first run fires on creation, then every reconcile_interval, so a hall that
-// appears while Maestro is running is picked up without a restart.
+// appears while Remediation Orchestrator is running is picked up without a restart.
 func (m *Module) ScheduleSpecs(taskQueue string) []temporalclient.ScheduleOptions {
-	if m.screeningReconcile == nil || m.listScreeningOSActFn == nil || m.readScreeningCAActFn == nil {
+	if m.screeningReconcile == nil || m.listScreeningOSActFn == nil || m.readScreeningCAActFn == nil || m.fetchScreeningManifestActFn == nil {
 		return nil
 	}
 	return []temporalclient.ScheduleOptions{{
@@ -109,42 +102,74 @@ func (m *Module) ScheduleSpecs(taskQueue string) []temporalclient.ScheduleOption
 }
 
 // screeningReconcileArgs resolves the reconciler's start arguments from config
-// once, at module construction, so a bad value is an error from NewModule and
-// the spec builder has nothing left that can fail. Returns nil when no
-// screening image is configured.
-func (c ModuleConfig) screeningReconcileArgs() (*screeningOSReconcileArgs, error) {
+// once, at module construction. Returns nil when no screening image is
+// configured.
+func (c ModuleConfig) screeningReconcileArgs() *screeningOSReconcileArgs {
 	image := c.ScreeningImage
 	if !image.configured() {
-		return nil, nil
-	}
-	name, err := image.osName()
-	if err != nil {
-		return nil, fmt.Errorf("screening_image.image_sha: %w", err)
+		return nil
 	}
 	return &screeningOSReconcileArgs{
-		OperatingSystemName: name,
-		DataHalls:           c.screeningHalls(),
-		PollInterval:        image.pollInterval(),
-		SyncTimeout:         image.syncTimeout(),
-	}, nil
+		OSNamePrefix: image.osNamePrefix(),
+		ManifestURL:  image.ManifestURL,
+		DataHalls:    c.screeningHalls(),
+	}
+}
+
+// screeningOSTarget is the definition one run converges every hall on. It is
+// fixed once the CA key and the manifest are read, so every hall gets the
+// same object however long the run takes.
+type screeningOSTarget struct {
+	name        string
+	manifest    *ScreeningImageManifest
+	caPublicKey string
 }
 
 // reconcileScreeningOperatingSystems makes sure every configured hall has the
-// screening operating system registered and Synced on its site. Halls are
-// independent NICo instances, so they run in parallel and one hall's failure
-// never stops another. The error names every hall that did not converge, so
-// the run is visibly failed in Temporal without blocking module load. The
-// empty result is the shape the dynamic module loader accepts for workflows
-// with arguments.
+// screening operating system registered and Ready. Halls are independent NICo
+// instances, so they run in parallel and one hall's failure never stops
+// another. The error names every hall that did not converge, so the run is
+// visibly failed in Temporal without blocking module load. The empty result
+// is the shape the dynamic module loader accepts for workflows with
+// arguments.
 func (m *Module) reconcileScreeningOperatingSystems(ctx workflow.Context, args screeningOSReconcileArgs) (*struct{}, error) {
 	if err := args.validate(); err != nil {
 		return nil, fmt.Errorf("screening operating system reconciler: %w", err)
 	}
+	if m.readScreeningCAActFn == nil {
+		// ScheduleSpecs withholds the schedule until the seam is wired, so only
+		// a manual start reaches this. Refusing it beats calling a nil stub,
+		// which would panic and have Temporal retry the workflow task forever.
+		return nil, errors.New("screening ca public key activity is not wired")
+	}
 	log := workflow.GetLogger(ctx)
 	ca, err := m.readScreeningCAActFn(ctx, readScreeningCAPublicKeyArgs{}).Get(ctx)
 	if err != nil {
-		log.Error("nico.screening_os_reconciler: could not read the CA public key, no hall reconciled", "operating_system", args.OperatingSystemName, "error", err.Error())
+		log.Error("nico.screening_os_reconciler: could not read the CA public key, no hall reconciled", "manifest_url", args.ManifestURL, "error", err.Error())
 		return nil, fmt.Errorf("read screening ca public key: %w", err)
+	}
+	manifest, err := m.fetchScreeningManifestActFn(ctx, fetchScreeningImageManifestArgs{ManifestURL: args.ManifestURL}).Get(ctx)
+	if err != nil {
+		log.Error("nico.screening_os_reconciler: could not read the image manifest, no hall reconciled", "manifest_url", args.ManifestURL, "error", err.Error())
+		return nil, fmt.Errorf("fetch screening image manifest: %w", err)
+	}
+	// The documents are rendered here only to name the object; both renderers
+	// are pure, so the replay sees the same name, and a manifest or key that
+	// cannot render fails the run once instead of once per hall.
+	bootScript, err := renderScreeningBootScript(manifest)
+	if err != nil {
+		log.Error("nico.screening_os_reconciler: manifest does not render to a boot script, no hall reconciled", "manifest_url", args.ManifestURL, "error", err.Error())
+		return nil, fmt.Errorf("render screening boot script: %w", err)
+	}
+	userData, err := renderScreeningUserData(ca.PublicKey)
+	if err != nil {
+		log.Error("nico.screening_os_reconciler: CA public key does not render to user data, no hall reconciled", "error", err.Error())
+		return nil, fmt.Errorf("render screening user data: %w", err)
+	}
+	target := screeningOSTarget{
+		name:        screeningOSName(args.OSNamePrefix, manifest.ISOSha256, bootScript, userData),
+		manifest:    manifest,
+		caPublicKey: ca.PublicKey,
 	}
 
 	hallErrs := make([]error, len(args.DataHalls))
@@ -153,7 +178,7 @@ func (m *Module) reconcileScreeningOperatingSystems(ctx workflow.Context, args s
 		wg.Add(1)
 		workflow.Go(ctx, func(ctx workflow.Context) {
 			defer wg.Done()
-			hallErrs[i] = m.ensureScreeningOperatingSystem(ctx, hall, args, ca.PublicKey)
+			hallErrs[i] = m.ensureScreeningOperatingSystem(ctx, hall, target)
 		})
 	}
 	wg.Wait(ctx)
@@ -163,26 +188,32 @@ func (m *Module) reconcileScreeningOperatingSystems(ctx workflow.Context, args s
 	var failed []error
 	for i, hallErr := range hallErrs {
 		if hallErr != nil {
-			log.Error("nico.screening_os_reconciler: hall did not converge", "data_hall", args.DataHalls[i].Cluster, "operating_system", args.OperatingSystemName, "error", hallErr.Error())
-			failed = append(failed, fmt.Errorf("data hall %q: %w", args.DataHalls[i].Cluster, hallErr))
+			log.Error("nico.screening_os_reconciler: hall did not converge", "data_hall", args.DataHalls[i], "operating_system", target.name, "error", hallErr.Error())
+			failed = append(failed, fmt.Errorf("data hall %q: %w", args.DataHalls[i], hallErr))
 		}
 	}
 	return nil, errors.Join(failed...)
 }
 
 // ensureScreeningOperatingSystem converges one hall: reuse the definition if
-// it is there, create it if not, then wait for the site to sync it.
-func (m *Module) ensureScreeningOperatingSystem(ctx workflow.Context, hall screeningHall, args screeningOSReconcileArgs, caPublicKey string) error {
-	state, err := m.lookupScreeningOS(ctx, hall, args.OperatingSystemName, 0)
+// it is there, create it if not, then confirm it is usable. Since the name
+// pins the content, a definition found under it is the one this run would
+// create.
+func (m *Module) ensureScreeningOperatingSystem(ctx workflow.Context, hall string, target screeningOSTarget) error {
+	state, err := m.lookupScreeningOS(ctx, hall, target.name)
 	if err != nil {
 		return err
 	}
 	if state == nil {
-		if state, err = m.createOrAdoptScreeningOS(ctx, hall, args, caPublicKey); err != nil {
+		if state, err = m.createOrAdoptScreeningOS(ctx, hall, target); err != nil {
 			return err
 		}
 	}
-	return m.awaitScreeningOperatingSystemSynced(ctx, hall, args, state)
+	if err = screeningDefinitionUsable(target.name, state); err != nil {
+		return err
+	}
+	workflow.GetLogger(ctx).Info("nico.screening_os_reconciler: definition ready", "data_hall", hall, "operating_system", target.name, "operating_system_id", state.ID)
+	return nil
 }
 
 // createOrAdoptScreeningOS registers the definition, or takes the one another
@@ -190,51 +221,59 @@ func (m *Module) ensureScreeningOperatingSystem(ctx workflow.Context, hall scree
 // so the hall is listed once more and that object is adopted. The name is
 // unique per tenant, so a second miss is a NICo inconsistency and is
 // reported, since looping on it would hide the problem.
-func (m *Module) createOrAdoptScreeningOS(ctx workflow.Context, hall screeningHall, args screeningOSReconcileArgs, caPublicKey string) (*OperatingSystem, error) {
+func (m *Module) createOrAdoptScreeningOS(ctx workflow.Context, hall string, target screeningOSTarget) (*OperatingSystem, error) {
 	log := workflow.GetLogger(ctx)
-	created, err := m.createScreeningOSActFn(ctx, CreateScreeningOperatingSystemArgs{DataHall: hall.Cluster, CAPublicKey: caPublicKey}).Get(ctx)
+	created, err := m.createScreeningOSActFn(ctx, CreateScreeningOperatingSystemArgs{
+		DataHall:    hall,
+		Manifest:    *target.manifest,
+		CAPublicKey: target.caPublicKey,
+	}).Get(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("create operating system %q: %w", args.OperatingSystemName, err)
+		return nil, fmt.Errorf("create operating system %q: %w", target.name, err)
 	}
-	// The activity names the object from the worker's live config while this
-	// run reconciles the name it started with, so a config roll under a running
-	// reconciler must surface here, whether the create succeeded or conflicted,
-	// and not as a lookup that never finds anything.
-	if created.Name != "" && created.Name != args.OperatingSystemName {
-		return nil, fmt.Errorf("create returned operating system %q, this run reconciles %q: screening_image changed while it was running", created.Name, args.OperatingSystemName)
+	// The activity names the object from the worker's live os_name and its
+	// own rendering while this run reconciles the name it derived at the
+	// start, so a config or worker roll under a running reconciler must
+	// surface here, whether the create succeeded or conflicted, and not as a
+	// listing that never finds anything.
+	if created.Name != "" && created.Name != target.name {
+		return nil, fmt.Errorf("create returned operating system %q, this run reconciles %q: screening_image or the worker changed while it was running", created.Name, target.name)
 	}
 	if !created.Success {
-		return nil, fmt.Errorf("create operating system %q: %s", args.OperatingSystemName, created.Error)
+		return nil, fmt.Errorf("create operating system %q: %s", target.name, created.Error)
 	}
 	if !created.Created {
-		log.Info("nico.screening_os_reconciler: definition appeared during create, reusing it", "data_hall", hall.Cluster, "operating_system", args.OperatingSystemName)
-		state, err := m.lookupScreeningOS(ctx, hall, args.OperatingSystemName, 0)
-		if err != nil {
-			return nil, err
-		}
-		if state == nil {
-			return nil, fmt.Errorf("operating system %q reported as existing by NICo but not listed", args.OperatingSystemName)
-		}
-		return state, nil
+		log.Info("nico.screening_os_reconciler: definition appeared during create, reusing it", "data_hall", hall, "operating_system", target.name)
+		return m.relistScreeningOS(ctx, hall, target.name, "reported as existing by NICo but not listed")
 	}
-	log.Info("nico.screening_os_reconciler: created definition", "data_hall", hall.Cluster, "operating_system", created.Name, "operating_system_id", created.OperatingSystemID, "status", created.Status)
-	return &OperatingSystem{ID: created.OperatingSystemID, Name: created.Name, Status: created.Status, IsActive: true}, nil
+	log.Info("nico.screening_os_reconciler: created definition", "data_hall", hall, "operating_system", created.Name, "operating_system_id", created.OperatingSystemID, "status", created.Status)
+	if created.Status == "" {
+		// A create response without a status is not a verdict on the
+		// definition; read it back rather than fail the hall on an echo.
+		return m.relistScreeningOS(ctx, hall, target.name, "created but not listed")
+	}
+	return &OperatingSystem{ID: created.OperatingSystemID, Name: created.Name, Status: created.Status, IsActive: created.IsActive}, nil
 }
 
-// lookupScreeningOS lists the hall's definitions through the module's shared
-// list activity, filtered to the hall's site so the sync status that comes
-// back is that site's, and picks ours out. Nil means the definition is not
-// there. A positive within caps the listing's own timeouts, so a poll never
-// outlives the sync window it serves; zero leaves the stub's defaults.
-func (m *Module) lookupScreeningOS(ctx workflow.Context, hall screeningHall, name string, within time.Duration) (*OperatingSystem, error) {
-	var options []temporalutil.ActivityOption
-	if within > 0 && within < screeningListTimeout.ScheduleToClose {
-		options = append(options,
-			temporalutil.WithActivityScheduleToCloseTimeout(within),
-			temporalutil.WithActivityStartToCloseTimeout(min(within, screeningListTimeout.StartToClose)),
-		)
+// relistScreeningOS reads a definition NICo has just told us about; not
+// finding it is reported with the caller's words for how NICo spoke of it.
+func (m *Module) relistScreeningOS(ctx workflow.Context, hall, name, missing string) (*OperatingSystem, error) {
+	state, err := m.lookupScreeningOS(ctx, hall, name)
+	if err != nil {
+		return nil, err
 	}
-	result, err := m.listScreeningOSActFn(ctx, ListOperatingSystemsArgs{DataHall: hall.Cluster, SiteID: hall.SiteID}, options...).Get(ctx)
+	if state == nil {
+		return nil, fmt.Errorf("operating system %q %s", name, missing)
+	}
+	return state, nil
+}
+
+// lookupScreeningOS lists the hall's iPXE definitions through the module's
+// shared list activity and picks ours out. No site filter is sent: an iPXE
+// definition belongs to the tenant and carries no site association. Nil
+// means the definition is not there.
+func (m *Module) lookupScreeningOS(ctx workflow.Context, hall, name string) (*OperatingSystem, error) {
+	result, err := m.listScreeningOSActFn(ctx, ListOperatingSystemsArgs{DataHall: hall, Type: OperatingSystemTypeIPXE}).Get(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list operating systems for %q: %w", name, err)
 	}
@@ -256,7 +295,7 @@ func selectScreeningOperatingSystem(systems []*OperatingSystem, name string) (*O
 		}
 		if system.IsActive {
 			if active != nil {
-				return nil, fmt.Errorf("%d active operating systems are named %q", 2, name)
+				return nil, fmt.Errorf("more than one active operating system is named %q", name)
 			}
 			active = system
 		} else if inactive == nil {
@@ -269,58 +308,19 @@ func selectScreeningOperatingSystem(systems []*OperatingSystem, name string) (*O
 	return inactive, nil
 }
 
-// awaitScreeningOperatingSystemSynced polls until the hall's site reports the
-// definition Synced. A site in Error or Deleting, or a definition in Error or
-// Deactivated, is terminal: image fields are immutable and the name is taken,
-// so nothing can be recreated in place and a person has to look at the hall.
-//
-// sync_timeout is a bound on the run, not a hint: no read starts at or after
-// the deadline, and each read is capped to the time left, so a NICo that
-// stops answering cannot stretch a hall past its window and the failure the
-// run reports is the timeout, with the read error attached.
-func (m *Module) awaitScreeningOperatingSystemSynced(ctx workflow.Context, hall screeningHall, args screeningOSReconcileArgs, state *OperatingSystem) error {
-	log := workflow.GetLogger(ctx)
-	deadline := workflow.Now(ctx).Add(args.SyncTimeout)
-	timedOut := func(readErr error) error {
-		log.Warn("nico.screening_os_reconciler: sync timeout reached", "data_hall", hall.Cluster, "operating_system", args.OperatingSystemName, "operating_system_id", state.ID, "sync_timeout", args.SyncTimeout, "last_site_sync_status", state.SiteSyncStatus, "last_status", state.Status)
-		if readErr != nil {
-			return fmt.Errorf("operating system %q (%s) not synced after %s, last site sync status %q, last read failed: %w", args.OperatingSystemName, state.ID, args.SyncTimeout, state.SiteSyncStatus, readErr)
-		}
-		return fmt.Errorf("operating system %q (%s) not synced after %s, last site sync status %q", args.OperatingSystemName, state.ID, args.SyncTimeout, state.SiteSyncStatus)
+// screeningDefinitionUsable is a single check, not a poll: NICo marks an iPXE
+// definition Ready as it creates it, there is no site sync to wait for, and
+// the API documents no other transition for the type. Error and Deactivated
+// are terminal with the name still taken, so nothing can be recreated in
+// place and a person has to look at the hall; any other status, or an
+// inactive definition, is reported for the same reason rather than waited
+// on, and the next scheduled run checks again.
+func screeningDefinitionUsable(name string, state *OperatingSystem) error {
+	if state.Status == OperatingSystemStatusReady && state.IsActive {
+		return nil
 	}
-	for {
-		// Terminal states win over a Synced site: a deactivated definition
-		// can still carry a Synced association and nothing can boot from it.
-		switch {
-		case state.SiteSyncStatus == OperatingSystemSiteStatusError, state.SiteSyncStatus == OperatingSystemSiteStatusDeleting,
-			state.Status == OperatingSystemStatusError, state.Status == OperatingSystemStatusDeactivated, !state.IsActive:
-			return fmt.Errorf("operating system %q (%s) is %q on the hall's site with definition status %q, nothing safe to recreate", args.OperatingSystemName, state.ID, state.SiteSyncStatus, state.Status)
-		case state.SiteSyncStatus == OperatingSystemSiteStatusSynced:
-			log.Info("nico.screening_os_reconciler: definition synced", "data_hall", hall.Cluster, "operating_system", args.OperatingSystemName, "operating_system_id", state.ID)
-			return nil
-		}
-		remaining := deadline.Sub(workflow.Now(ctx))
-		if remaining <= 0 {
-			return timedOut(nil)
-		}
-		// The last sleep is clipped so the deadline is checked on time and not
-		// up to a full interval late.
-		if err := workflow.Sleep(ctx, min(args.PollInterval, remaining)); err != nil {
-			return err
-		}
-		if remaining = deadline.Sub(workflow.Now(ctx)); remaining <= 0 {
-			return timedOut(nil)
-		}
-		next, err := m.lookupScreeningOS(ctx, hall, args.OperatingSystemName, remaining)
-		if err != nil {
-			if deadline.Sub(workflow.Now(ctx)) <= 0 {
-				return timedOut(err)
-			}
-			return err
-		}
-		if next == nil {
-			return fmt.Errorf("operating system %q (%s) disappeared while syncing", args.OperatingSystemName, state.ID)
-		}
-		state = next
+	if !state.IsActive {
+		return fmt.Errorf("operating system %q (%s) is inactive with status %q; nothing safe to recreate under that name", name, state.ID, state.Status)
 	}
+	return fmt.Errorf("operating system %q (%s) has status %q, want %s; nothing safe to recreate under that name", name, state.ID, state.Status, OperatingSystemStatusReady)
 }

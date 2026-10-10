@@ -12,9 +12,9 @@ services:
     # ----- DEX (OIDC Provider) -----
     # NOTE(G3): This is a patched version of dex:
     #  For why see -> //third_party/dex/README.md
-    #  To push -> bazel run //third_party/dex:dex.image.push --config release
+    #  To build -> bazel run //third_party/dex:dex.image.local_load
     dex:
-        image: nvcr.io/0535090098804401/prd/src_maestro_third_party_dex@sha256:ad0fd29b780002abf33ac86124e5091efad6fd82250468481cf3a40fedb26ec3
+        image: dex:latest
         command: ['serve', '/etc/dex/config.yaml']
         environment:
             - DEX_API_CONNECTORS_CRUD=true

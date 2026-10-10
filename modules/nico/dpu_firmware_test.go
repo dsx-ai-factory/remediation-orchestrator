@@ -171,7 +171,7 @@ func TestDpuReprovisionActivityUsesVerifiedTarget(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
 					t.Fatalf("DpuReprovisionActivity error = %v, want %q", err, tt.wantError)
 				}
-			} else if err != nil || result == nil || result.DpuMachineID != "dpu-1" || result.Mode != tt.mode {
+			} else if err != nil || result == nil || result.DpuMachineID != "dpu-1" || result.Mode != tt.mode || result.SiteID != dpuTestSiteID || result.SubmittedAt.IsZero() || result.AcceptedAt.Before(result.SubmittedAt) {
 				t.Fatalf("DpuReprovisionActivity result = %#v, error = %v", result, err)
 			}
 			if patched != tt.wantPatch {
