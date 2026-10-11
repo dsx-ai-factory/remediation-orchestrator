@@ -14,27 +14,32 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 )
 
 const testScreeningSiteID = "9b7f8f66-30f3-4f56-9f7e-2a4dc4b1c111"
 
-func validCreateRequest() OperatingSystemCreateRequest {
+// validCreateRequest is the request the reconciler would send for the shared
+// fixtures, rendered by the production code so the template cannot drift from
+// the test.
+func validCreateRequest(t *testing.T) OperatingSystemCreateRequest {
+	t.Helper()
 	return OperatingSystemCreateRequest{
-		Name:        "maestro-screening-3fa85f64",
-		SiteIDs:     []string{testScreeningSiteID},
-		ImageURL:    "https://images.example.com/screening.img",
-		ImageSha:    testScreeningDigest,
-		RootFsLabel: "cloudimg-rootfs",
-		UserData:    "#cloud-config\n",
+		Name:       screeningFixtureName(t),
+		IPXEScript: mustRenderBootScript(t, testScreeningManifest()),
+		UserData:   mustRenderUserData(t, testScreeningCAKey),
+	}
+}
+
+func createArgs() CreateScreeningOperatingSystemArgs {
+	return CreateScreeningOperatingSystemArgs{
+		DataHall:    "dh1",
+		Manifest:    *testScreeningManifest(),
+		CAPublicKey: testScreeningCAKey,
 	}
 }
 
@@ -43,20 +48,15 @@ func TestOperatingSystemCreateRequestValidate(t *testing.T) {
 		mutate  func(r *OperatingSystemCreateRequest)
 		wantErr string
 	}{
-		"valid":               {mutate: func(r *OperatingSystemCreateRequest) {}},
-		"with auth":           {mutate: func(r *OperatingSystemCreateRequest) { r.ImageAuthType, r.ImageAuthToken = "bearer", "t" }},
-		"empty name":          {mutate: func(r *OperatingSystemCreateRequest) { r.Name = " " }, wantErr: "name is required"},
-		"no site":             {mutate: func(r *OperatingSystemCreateRequest) { r.SiteIDs = nil }, wantErr: "exactly one site"},
-		"two sites":           {mutate: func(r *OperatingSystemCreateRequest) { r.SiteIDs = append(r.SiteIDs, testScreeningSiteID) }, wantErr: "exactly one site"},
-		"site not uuid":       {mutate: func(r *OperatingSystemCreateRequest) { r.SiteIDs = []string{"site-1"} }, wantErr: "must be a UUID"},
-		"missing image sha":   {mutate: func(r *OperatingSystemCreateRequest) { r.ImageSha = "" }, wantErr: "imageUrl, imageSha and rootFsLabel"},
-		"missing root fs":     {mutate: func(r *OperatingSystemCreateRequest) { r.RootFsLabel = "" }, wantErr: "imageUrl, imageSha and rootFsLabel"},
-		"empty user data":     {mutate: func(r *OperatingSystemCreateRequest) { r.UserData = "" }, wantErr: "userData is required"},
-		"oversized user data": {mutate: func(r *OperatingSystemCreateRequest) { r.UserData = strings.Repeat("x", maxScreeningUserDataBytes+1) }, wantErr: "over the"},
-		"auth type alone":     {mutate: func(r *OperatingSystemCreateRequest) { r.ImageAuthType = "bearer" }, wantErr: "set together"},
+		"valid":                {mutate: func(r *OperatingSystemCreateRequest) {}},
+		"empty name":           {mutate: func(r *OperatingSystemCreateRequest) { r.Name = " " }, wantErr: "name is required"},
+		"empty script":         {mutate: func(r *OperatingSystemCreateRequest) { r.IPXEScript = "" }, wantErr: "#!ipxe"},
+		"script without magic": {mutate: func(r *OperatingSystemCreateRequest) { r.IPXEScript = "kernel x\nboot\n" }, wantErr: "#!ipxe"},
+		"empty user data":      {mutate: func(r *OperatingSystemCreateRequest) { r.UserData = "" }, wantErr: "userData is required"},
+		"oversized user data":  {mutate: func(r *OperatingSystemCreateRequest) { r.UserData = strings.Repeat("x", maxScreeningUserDataBytes+1) }, wantErr: "over the"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := validCreateRequest()
+			r := validCreateRequest(t)
 			tc.mutate(&r)
 			err := r.Validate()
 			if tc.wantErr == "" {
@@ -82,28 +82,29 @@ func TestCreateOperatingSystemPostsBodyAndDecodes(t *testing.T) {
 			t.Errorf("decode body: %v", err)
 		}
 		w.WriteHeader(http.StatusCreated)
-		writeJSON(t, w, map[string]any{"id": "os-1", "name": "maestro-screening-3fa85f64", "status": "Pending", "isActive": true})
+		writeJSON(t, w, map[string]any{"id": "os-1", "name": "maestro-screening-3fa85f64-0badc0de", "status": "Ready", "isActive": true})
 	})
 
-	created, err := c.CreateOperatingSystem(context.Background(), validCreateRequest())
+	request := validCreateRequest(t)
+	created, err := c.CreateOperatingSystem(context.Background(), request)
 	if err != nil {
 		t.Fatalf("CreateOperatingSystem returned error: %v", err)
 	}
-	if created.ID != "os-1" || created.Status != "Pending" {
+	if created.ID != "os-1" || created.Status != "Ready" || !created.IsActive {
 		t.Fatalf("unexpected response projection: %+v", created)
 	}
-	sites, _ := body["siteIds"].([]any)
-	if len(sites) != 1 || sites[0] != testScreeningSiteID {
-		t.Fatalf("siteIds = %v, want exactly the requested site", body["siteIds"])
+	if body["ipxeScript"] != request.IPXEScript || body["userData"] != request.UserData || body["name"] != request.Name {
+		t.Fatalf("body dropped fields: %v", body)
 	}
 	if allow, ok := body["allowOverride"]; !ok || allow != false {
 		t.Fatalf("allowOverride must be sent explicitly as false, got %v (present %t)", allow, ok)
 	}
-	if body["userData"] != "#cloud-config\n" || body["rootFsLabel"] != "cloudimg-rootfs" {
-		t.Fatalf("body dropped fields: %v", body)
-	}
-	if _, present := body["imageAuthToken"]; present {
-		t.Fatalf("imageAuthToken must be omitted when no credential is configured, got %v", body["imageAuthToken"])
+	// NICo rejects siteIds on an iPXE definition even when empty, and image
+	// fields would make it an Image one.
+	for _, forbidden := range []string{"siteIds", "imageUrl", "imageSha", "rootFsLabel", "imageAuthType", "imageAuthToken"} {
+		if _, present := body[forbidden]; present {
+			t.Fatalf("body must not carry %q for an iPXE definition: %v", forbidden, body)
+		}
 	}
 }
 
@@ -111,7 +112,7 @@ func TestCreateOperatingSystemConflictIsTyped(t *testing.T) {
 	c := restClient(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 	})
-	_, err := c.CreateOperatingSystem(context.Background(), validCreateRequest())
+	_, err := c.CreateOperatingSystem(context.Background(), validCreateRequest(t))
 	if !errors.As(err, new(*conflictError)) {
 		t.Fatalf("error = %v, want *conflictError", err)
 	}
@@ -148,26 +149,29 @@ func TestCreateScreeningOperatingSystemActivityCreates(t *testing.T) {
 			t.Errorf("decode body: %v", err)
 		}
 		w.WriteHeader(http.StatusCreated)
-		writeJSON(t, w, map[string]any{"id": "os-1", "name": body["name"], "status": "Pending", "isActive": true})
+		writeJSON(t, w, map[string]any{"id": "os-1", "name": body["name"], "status": "Ready", "isActive": true})
 	})
 
-	result, err := runCreateScreeningOS(t, a, CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: testScreeningSiteID, CAPublicKey: testScreeningCAKey})
+	result, err := runCreateScreeningOS(t, a, createArgs())
 	if err != nil {
 		t.Fatalf("activity returned error: %v", err)
 	}
-	if !result.Success || !result.Created || result.OperatingSystemID != "os-1" || result.Cluster != "dh1" || result.Status != "Pending" {
+	if !result.Success || !result.Created || result.OperatingSystemID != "os-1" || result.Cluster != "dh1" || result.Status != "Ready" || !result.IsActive {
 		t.Fatalf("unexpected result: %+v", result)
 	}
-	// The name and user data are derived, never supplied by the caller.
-	if result.Name != "maestro-screening-3fa85f64" || body["name"] != result.Name {
-		t.Fatalf("name = %q (body %v), want the digest derived name", result.Name, body["name"])
+	// The name, boot script and user data are derived, never supplied by the caller.
+	if want := screeningFixtureName(t); result.Name != want || body["name"] != result.Name {
+		t.Fatalf("name = %q (body %v), want %q derived from the manifest and the rendered documents", result.Name, body["name"], want)
+	}
+	// The script's exact text is TestRenderScreeningBootScript's contract;
+	// here only the wiring matters: rendered from this manifest.
+	script, _ := body["ipxeScript"].(string)
+	if !strings.HasPrefix(script, "#!ipxe\n") || !strings.Contains(script, testScreeningUserDataKey+"="+screeningUserDataSource) {
+		t.Fatalf("boot script was not rendered from the arguments:\n%s", script)
 	}
 	userData, _ := body["userData"].(string)
-	if !strings.Contains(userData, "TrustedUserCAKeys /etc/ssh/ca.pub") || !strings.Contains(userData, testScreeningCAKeyCanonical()) {
+	if !strings.Contains(userData, "path: /etc/ssh/maestro_ca.pub") || !strings.Contains(userData, testScreeningCAKeyCanonical()) {
 		t.Fatalf("user data was not rendered from the CA key:\n%s", userData)
-	}
-	if body["imageSha"] != testScreeningImageSha || body["imageUrl"] != a.screeningImage.ImageURL {
-		t.Fatalf("image fields not taken from config: %v", body)
 	}
 }
 
@@ -175,11 +179,11 @@ func TestCreateScreeningOperatingSystemActivityReportsConflict(t *testing.T) {
 	a := screeningActivities(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 	})
-	result, err := runCreateScreeningOS(t, a, CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: testScreeningSiteID, CAPublicKey: testScreeningCAKey})
+	result, err := runCreateScreeningOS(t, a, createArgs())
 	if err != nil {
 		t.Fatalf("a conflict must not fail the activity, got %v", err)
 	}
-	if !result.Success || result.Created || result.Name != "maestro-screening-3fa85f64" || result.OperatingSystemID != "" {
+	if !result.Success || result.Created || result.Name != screeningFixtureName(t) || result.OperatingSystemID != "" {
 		t.Fatalf("unexpected result: %+v", result)
 	}
 	if result.Error != "" {
@@ -187,156 +191,80 @@ func TestCreateScreeningOperatingSystemActivityReportsConflict(t *testing.T) {
 	}
 }
 
-func TestOperatingSystemCreateRequestStringRedactsToken(t *testing.T) {
-	r := validCreateRequest()
-	r.ImageAuthType, r.ImageAuthToken = "bearer", "secret-token"
-	rendered := fmt.Sprintf("%v %s", r, r)
-	if strings.Contains(rendered, "secret-token") {
-		t.Fatalf("credential leaked through String(): %s", rendered)
-	}
-	if !strings.Contains(rendered, "[redacted]") || !strings.Contains(rendered, r.Name) {
-		t.Fatalf("String() should keep identity fields and mark the token, got %s", rendered)
-	}
-}
-
-func TestCreateScreeningOperatingSystemActivitySendsImageCredential(t *testing.T) {
-	tokenPath := filepath.Join(t.TempDir(), "image-token")
-	if err := os.WriteFile(tokenPath, []byte("secret-token\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var body map[string]any
-	a := screeningActivities(t, func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Errorf("decode body: %v", err)
-		}
-		w.WriteHeader(http.StatusCreated)
-		writeJSON(t, w, map[string]any{"id": "os-1", "name": body["name"]})
-	})
-	a.screeningImage.ImageAuthType = "bearer"
-	a.screeningImage.ImageAuthTokenPath = tokenPath
-
-	if _, err := runCreateScreeningOS(t, a, CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: testScreeningSiteID, CAPublicKey: testScreeningCAKey}); err != nil {
-		t.Fatalf("activity returned error: %v", err)
-	}
-	if body["imageAuthType"] != "bearer" || body["imageAuthToken"] != "secret-token" {
-		t.Fatalf("credential not read from file and trimmed: type=%v token=%v", body["imageAuthType"], body["imageAuthToken"])
-	}
-}
-
 func TestCreateScreeningOperatingSystemActivityErrors(t *testing.T) {
-	nonRetryable := func(t *testing.T, err error) {
-		var appErr *temporal.ApplicationError
-		if !errors.As(err, &appErr) || !appErr.NonRetryable() {
-			t.Fatalf("error = %v, want a non-retryable application error", err)
-		}
-	}
-	retryable := func(t *testing.T, err error) {
-		var appErr *temporal.ApplicationError
-		if err == nil || (errors.As(err, &appErr) && appErr.NonRetryable()) {
-			t.Fatalf("error = %v, want a retryable error", err)
-		}
-	}
-	status := func(code int) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }
-	}
-
 	for name, tc := range map[string]struct {
 		activities func(t *testing.T) *activities
-		args       CreateScreeningOperatingSystemArgs
+		mutate     func(args *CreateScreeningOperatingSystemArgs)
 		wantErr    func(t *testing.T, err error)
-		wantResult func(t *testing.T, r *CreateScreeningOperatingSystemResult)
+		// wantMsg pins the branch, since most rows share the non-retryable class.
+		wantMsg string
 	}{
 		"image not configured": {
 			activities: func(t *testing.T) *activities {
-				a := screeningActivities(t, status(http.StatusCreated))
+				a := screeningActivities(t, statusHandler(http.StatusCreated))
 				a.screeningImage = ScreeningImageConfig{}
 				return a
 			},
-			args:    CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: testScreeningSiteID, CAPublicKey: testScreeningCAKey},
-			wantErr: nonRetryable,
-		},
-		"hall without site id": {
-			activities: func(t *testing.T) *activities {
-				a := screeningActivities(t, status(http.StatusCreated))
-				a.halls[0].siteID = ""
-				return a
-			},
-			args:    CreateScreeningOperatingSystemArgs{DataHall: "dh1", CAPublicKey: testScreeningCAKey},
-			wantErr: nonRetryable,
-		},
-		"token file missing is retryable": {
-			activities: func(t *testing.T) *activities {
-				a := screeningActivities(t, status(http.StatusCreated))
-				a.screeningImage.ImageAuthType = "bearer"
-				a.screeningImage.ImageAuthTokenPath = filepath.Join(t.TempDir(), "absent")
-				return a
-			},
-			args:    CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: testScreeningSiteID, CAPublicKey: testScreeningCAKey},
-			wantErr: retryable,
-		},
-		"token file blank": {
-			activities: func(t *testing.T) *activities {
-				a := screeningActivities(t, status(http.StatusCreated))
-				path := filepath.Join(t.TempDir(), "blank")
-				if err := os.WriteFile(path, []byte(" \n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				a.screeningImage.ImageAuthType = "bearer"
-				a.screeningImage.ImageAuthTokenPath = path
-				return a
-			},
-			args:    CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: testScreeningSiteID, CAPublicKey: testScreeningCAKey},
-			wantErr: nonRetryable,
-		},
-		"site id not a uuid": {
-			activities: func(t *testing.T) *activities {
-				a := screeningActivities(t, status(http.StatusCreated))
-				a.halls[0].siteID = ""
-				return a
-			},
-			args:    CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: "site-1", CAPublicKey: testScreeningCAKey},
-			wantErr: nonRetryable,
+			wantErr: wantNonRetryable,
+			wantMsg: "not configured",
 		},
 		"bad ca key": {
-			activities: func(t *testing.T) *activities { return screeningActivities(t, status(http.StatusCreated)) },
-			args:       CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: testScreeningSiteID, CAPublicKey: "ssh-rsa notbase64"},
-			wantErr:    nonRetryable,
+			activities: func(t *testing.T) *activities { return screeningActivities(t, statusHandler(http.StatusCreated)) },
+			mutate:     func(args *CreateScreeningOperatingSystemArgs) { args.CAPublicKey = "ssh-rsa notbase64" },
+			wantErr:    wantNonRetryable,
+			wantMsg:    "not an OpenSSH public key",
+		},
+		"manifest without kernel": {
+			activities: func(t *testing.T) *activities { return screeningActivities(t, statusHandler(http.StatusCreated)) },
+			mutate:     func(args *CreateScreeningOperatingSystemArgs) { args.Manifest.KernelURL = "" },
+			wantErr:    wantNonRetryable,
+			wantMsg:    "kernel url",
+		},
+		"manifest with short digest": {
+			activities: func(t *testing.T) *activities { return screeningActivities(t, statusHandler(http.StatusCreated)) },
+			mutate:     func(args *CreateScreeningOperatingSystemArgs) { args.Manifest.ISOSha256 = "3fa85f64" },
+			wantErr:    wantNonRetryable,
+			wantMsg:    "iso sha256",
 		},
 		"forbidden": {
-			activities: func(t *testing.T) *activities { return screeningActivities(t, status(http.StatusForbidden)) },
-			args:       CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: testScreeningSiteID, CAPublicKey: testScreeningCAKey},
-			wantErr:    nonRetryable,
+			activities: func(t *testing.T) *activities { return screeningActivities(t, statusHandler(http.StatusForbidden)) },
+			wantErr:    wantNonRetryable,
+			wantMsg:    "403",
 		},
 		"server error": {
-			activities: func(t *testing.T) *activities { return screeningActivities(t, status(http.StatusInternalServerError)) },
-			args:       CreateScreeningOperatingSystemArgs{DataHall: "dh1", SiteID: testScreeningSiteID, CAPublicKey: testScreeningCAKey},
-			wantErr:    retryable,
+			activities: func(t *testing.T) *activities {
+				return screeningActivities(t, statusHandler(http.StatusInternalServerError))
+			},
+			wantErr: wantRetryable,
+			wantMsg: "500",
 		},
 		"unknown data hall": {
-			activities: func(t *testing.T) *activities { return screeningActivities(t, status(http.StatusCreated)) },
-			args:       CreateScreeningOperatingSystemArgs{DataHall: "dh99", CAPublicKey: testScreeningCAKey},
-			wantErr:    nonRetryable,
+			activities: func(t *testing.T) *activities { return screeningActivities(t, statusHandler(http.StatusCreated)) },
+			mutate:     func(args *CreateScreeningOperatingSystemArgs) { args.DataHall = "dh99" },
+			wantErr:    wantNonRetryable,
+			wantMsg:    "unknown data hall",
 		},
 		"data hall omitted with several halls": {
 			activities: func(t *testing.T) *activities {
-				a := screeningActivities(t, status(http.StatusCreated))
+				a := screeningActivities(t, statusHandler(http.StatusCreated))
 				a.halls = append(a.halls, dataHallEntry{cluster: "dh2", siteID: testScreeningSiteID, client: a.halls[0].client})
 				return a
 			},
-			args:    CreateScreeningOperatingSystemArgs{SiteID: testScreeningSiteID, CAPublicKey: testScreeningCAKey},
-			wantErr: nonRetryable,
+			mutate:  func(args *CreateScreeningOperatingSystemArgs) { args.DataHall = "" },
+			wantErr: wantNonRetryable,
+			wantMsg: "data_hall is required",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			result, err := runCreateScreeningOS(t, tc.activities(t), tc.args)
-			if tc.wantErr != nil {
-				tc.wantErr(t, err)
-				return
+			args := createArgs()
+			if tc.mutate != nil {
+				tc.mutate(&args)
 			}
-			if err != nil {
-				t.Fatalf("activity returned error: %v", err)
+			_, err := runCreateScreeningOS(t, tc.activities(t), args)
+			tc.wantErr(t, err)
+			if !strings.Contains(err.Error(), tc.wantMsg) {
+				t.Fatalf("error = %v, want it to name the branch with %q", err, tc.wantMsg)
 			}
-			tc.wantResult(t, result)
 		})
 	}
 }

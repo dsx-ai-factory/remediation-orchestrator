@@ -51,3 +51,8 @@ incident deduplication, and cooldown. Preflight reads and power dispatch are
 not atomic; preserve allocation exclusion throughout the action. Keep the
 remediation switch off for unattended use until those policies and a live
 site compatibility test have been validated.
+
+For owner-bound monitoring, bounded read retries, stable health validation, and
+verified durable-claim completion, see [DPU recovery validation](dpu-recovery.md).
+The recovery monitor requires REST as well as admin gRPC, an explicit approved
+site contract, and preserved NICo allocation exclusion.

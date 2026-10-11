@@ -27,19 +27,23 @@ import (
 
 // Config holds settings for the auth system.
 type Config struct {
-	RedirectURL      string // OAuth2 callback URL; must match Dex staticClients redirectURIs
-	DexBackendURL    string
-	DexIssuerURL     string
-	DexClientID      string
-	DexClientSecret  string
-	DexGRPCAddr      string
-	DisableNVProxy   bool
-	EnableOIDC       bool
-	EnableTeleport   bool
-	TeleportIssuer   string
-	TeleportAudience string
-	TeleportJWKSURL  string
-	RequireUIAuth    bool // when true (and DexBackendURL is set), unauthenticated requests redirect to login
+	RedirectURL             string // OAuth2 callback URL; must match Dex staticClients redirectURIs
+	DexBackendURL           string
+	DexIssuerURL            string
+	DexClientID             string
+	DexClientSecret         string
+	DexGRPCAddr             string
+	DisableNVProxy          bool
+	EnableOIDC              bool
+	EnableTeleport          bool
+	EnableKubernetes        bool
+	KubernetesIssuer        string
+	KubernetesAudience      string
+	KubernetesReviewTimeout time.Duration
+	TeleportIssuer          string
+	TeleportAudience        string
+	TeleportJWKSURL         string
+	RequireUIAuth           bool // when true (and DexBackendURL is set), unauthenticated requests redirect to login
 }
 
 // System holds the auth chain and session cleanup lifecycle.
@@ -85,16 +89,20 @@ func Setup(ctx context.Context, cfg Config, sessions session.Store, mux *http.Se
 	}
 
 	chainCfg := authprovider.Config{
-		DexIssuerURL:     cfg.DexIssuerURL,
-		DexBackendURL:    cfg.DexBackendURL,
-		DexClientID:      cfg.DexClientID,
-		SessionStore:     sessions,
-		DisableNVProxy:   cfg.DisableNVProxy,
-		EnableOIDC:       cfg.EnableOIDC,
-		EnableTeleport:   cfg.EnableTeleport,
-		TeleportIssuer:   cfg.TeleportIssuer,
-		TeleportAudience: cfg.TeleportAudience,
-		TeleportJWKSURL:  cfg.TeleportJWKSURL,
+		DexIssuerURL:            cfg.DexIssuerURL,
+		DexBackendURL:           cfg.DexBackendURL,
+		DexClientID:             cfg.DexClientID,
+		SessionStore:            sessions,
+		DisableNVProxy:          cfg.DisableNVProxy,
+		EnableOIDC:              cfg.EnableOIDC,
+		EnableTeleport:          cfg.EnableTeleport,
+		EnableKubernetes:        cfg.EnableKubernetes,
+		KubernetesIssuer:        cfg.KubernetesIssuer,
+		KubernetesAudience:      cfg.KubernetesAudience,
+		KubernetesReviewTimeout: cfg.KubernetesReviewTimeout,
+		TeleportIssuer:          cfg.TeleportIssuer,
+		TeleportAudience:        cfg.TeleportAudience,
+		TeleportJWKSURL:         cfg.TeleportJWKSURL,
 	}
 	chain, err := authprovider.NewChain(ctx, chainCfg, logger)
 	if err != nil {

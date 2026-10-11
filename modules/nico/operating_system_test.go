@@ -50,7 +50,7 @@ func TestListOperatingSystemsQueryAndProjection(t *testing.T) {
 		}})
 	})
 
-	systems, err := c.ListOperatingSystems(context.Background(), operatingSystemsTestSiteID)
+	systems, err := c.ListOperatingSystemsOfType(context.Background(), OperatingSystemTypeImage, operatingSystemsTestSiteID)
 	if err != nil {
 		t.Fatalf("ListOperatingSystems returned error: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestListOperatingSystemsSyncStatusRequiresProvenance(t *testing.T) {
 		}})
 	})
 
-	systems, err := c.ListOperatingSystems(context.Background(), operatingSystemsTestSiteID)
+	systems, err := c.ListOperatingSystemsOfType(context.Background(), OperatingSystemTypeImage, operatingSystemsTestSiteID)
 	if err != nil {
 		t.Fatalf("ListOperatingSystems returned error: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestListOperatingSystemsPaginates(t *testing.T) {
 		}
 	})
 
-	systems, err := c.ListOperatingSystems(context.Background(), "")
+	systems, err := c.ListOperatingSystemsOfType(context.Background(), OperatingSystemTypeImage, "")
 	if err != nil {
 		t.Fatalf("ListOperatingSystems returned error: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestListOperatingSystemsSoleAssociationStandsForQueriedSite(t *testing.T) {
 		}})
 	})
 
-	systems, err := c.ListOperatingSystems(context.Background(), operatingSystemsTestSiteID)
+	systems, err := c.ListOperatingSystemsOfType(context.Background(), OperatingSystemTypeImage, operatingSystemsTestSiteID)
 	if err != nil {
 		t.Fatalf("ListOperatingSystems returned error: %v", err)
 	}
@@ -165,7 +165,7 @@ func TestListOperatingSystemsOmitsSiteIDWhenUnsupplied(t *testing.T) {
 		writeJSON(t, w, []map[string]any{{"id": "os-1", "name": "screening"}})
 	})
 
-	systems, err := c.ListOperatingSystems(context.Background(), "")
+	systems, err := c.ListOperatingSystemsOfType(context.Background(), OperatingSystemTypeImage, "")
 	if err != nil {
 		t.Fatalf("ListOperatingSystems returned error: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestListOperatingSystemsStopsAtPageCap(t *testing.T) {
 		writeJSON(t, w, fullPage)
 	})
 
-	_, err := c.ListOperatingSystems(context.Background(), "")
+	_, err := c.ListOperatingSystemsOfType(context.Background(), OperatingSystemTypeImage, "")
 	if err == nil || !strings.Contains(err.Error(), "did not terminate") {
 		t.Fatalf("err = %v, want page-cap termination error", err)
 	}
@@ -259,5 +259,81 @@ func TestListOperatingSystemsActivitySingleHall(t *testing.T) {
 	}
 	if result.OperatingSystems[0].DataHall != "dh1" {
 		t.Fatalf("DataHall = %q, want dh1", result.OperatingSystems[0].DataHall)
+	}
+}
+
+// TestListOperatingSystemsActivityType pins the type contract: empty keeps the
+// Image default the Starlark binding was written with, iPXE is forwarded, and
+// anything else is refused before NICo is asked.
+func TestListOperatingSystemsActivityType(t *testing.T) {
+	for name, tc := range map[string]struct {
+		osType    string
+		wantQuery string
+		wantErr   string
+	}{
+		"empty sends no type filter":  {osType: ""},
+		"ipxe is forwarded":           {osType: OperatingSystemTypeIPXE, wantQuery: OperatingSystemTypeIPXE},
+		"templated ipxe is forwarded": {osType: OperatingSystemTypeTemplatedIPXE, wantQuery: OperatingSystemTypeTemplatedIPXE},
+		"unknown is refused":          {osType: "Disk", wantErr: "must be empty, Image, iPXE or TemplatedIpxe"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			served := false
+			c := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+				served = true
+				if tc.wantQuery == "" {
+					if r.URL.Query().Has("type") {
+						t.Errorf("type must be omitted when no filter is asked for, got %q", r.URL.Query().Get("type"))
+					}
+				} else {
+					wantQueryValues(t, r.URL.Query(), map[string]string{"type": tc.wantQuery})
+				}
+				writeJSON(t, w, []map[string]any{})
+			})
+			a := &activities{halls: []dataHallEntry{{cluster: "dh1", client: c}}}
+
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestActivityEnvironment()
+			env.RegisterActivity(a.listOperatingSystemsActivity)
+			_, err := env.ExecuteActivity(a.listOperatingSystemsActivity, ListOperatingSystemsArgs{DataHall: "dh1", Type: tc.osType})
+			if tc.wantErr != "" {
+				wantNonRetryable(t, err)
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				if served {
+					t.Fatal("an unknown type must be refused before NICo is asked")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ExecuteActivity returned error: %v", err)
+			}
+			if !served {
+				t.Fatal("the listing was never requested")
+			}
+		})
+	}
+}
+
+func TestListOperatingSystemsOfTypeSendsTypeAndOmitsSiteID(t *testing.T) {
+	c := restClient(t, func(w http.ResponseWriter, r *http.Request) {
+		wantQueryValues(t, r.URL.Query(), map[string]string{
+			"type":       "iPXE",
+			"pageSize":   "100",
+			"pageNumber": "1",
+		})
+		if r.URL.Query().Has("siteId") {
+			t.Errorf("siteId must be omitted when not supplied, got %q", r.URL.Query().Get("siteId"))
+		}
+		writeJSON(t, w, []map[string]any{{
+			"id": "os-1", "name": "maestro-screening-3fa85f64", "type": "iPXE", "isActive": true, "status": "Ready",
+		}})
+	})
+	systems, err := c.ListOperatingSystemsOfType(context.Background(), OperatingSystemTypeIPXE, "")
+	if err != nil {
+		t.Fatalf("ListOperatingSystemsOfType returned error: %v", err)
+	}
+	if len(systems) != 1 || systems[0].Type != "iPXE" || systems[0].SiteSyncStatus != "" {
+		t.Fatalf("projection = %+v, want the iPXE definition with no site status", systems)
 	}
 }

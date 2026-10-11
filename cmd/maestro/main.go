@@ -253,19 +253,23 @@ func setGoMemoryLimit(logger *slog.Logger, maestroConfig *config.Config) error {
 
 func authConfigFromMaestro(maestroConfig *config.Config) auth.Config {
 	return auth.Config{
-		DexIssuerURL:     maestroConfig.DexIssuerURL,
-		DexBackendURL:    maestroConfig.DexBackendURL,
-		DexClientID:      maestroConfig.DexClientID,
-		DexClientSecret:  maestroConfig.DexClientSecret,
-		DexGRPCAddr:      maestroConfig.DexGRPCAddr,
-		DisableNVProxy:   maestroConfig.DisableNVProxyAuth,
-		EnableOIDC:       maestroConfig.EnableOIDCAuth,
-		EnableTeleport:   maestroConfig.EnableTeleportAuth,
-		TeleportIssuer:   maestroConfig.TeleportIssuer,
-		TeleportAudience: maestroConfig.TeleportAudience,
-		TeleportJWKSURL:  maestroConfig.TeleportJWKSURL,
-		RedirectURL:      maestroConfig.AuthRedirectURL,
-		RequireUIAuth:    maestroConfig.RequireUIAuth,
+		DexIssuerURL:            maestroConfig.DexIssuerURL,
+		DexBackendURL:           maestroConfig.DexBackendURL,
+		DexClientID:             maestroConfig.DexClientID,
+		DexClientSecret:         maestroConfig.DexClientSecret,
+		DexGRPCAddr:             maestroConfig.DexGRPCAddr,
+		DisableNVProxy:          maestroConfig.DisableNVProxyAuth,
+		EnableOIDC:              maestroConfig.EnableOIDCAuth,
+		EnableTeleport:          maestroConfig.EnableTeleportAuth,
+		EnableKubernetes:        maestroConfig.EnableKubernetesAuth,
+		KubernetesIssuer:        maestroConfig.KubernetesAuthIssuer,
+		KubernetesAudience:      maestroConfig.KubernetesAuthAudience,
+		KubernetesReviewTimeout: maestroConfig.KubernetesAuthReviewTimeout,
+		TeleportIssuer:          maestroConfig.TeleportIssuer,
+		TeleportAudience:        maestroConfig.TeleportAudience,
+		TeleportJWKSURL:         maestroConfig.TeleportJWKSURL,
+		RedirectURL:             maestroConfig.AuthRedirectURL,
+		RequireUIAuth:           maestroConfig.RequireUIAuth,
 	}
 }
 

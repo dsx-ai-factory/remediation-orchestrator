@@ -10,11 +10,16 @@
 package nico
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"go.temporal.io/sdk/activity"
 	temporalclient "go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 )
@@ -26,21 +31,21 @@ func TestReconcileScreeningOperatingSystems(t *testing.T) {
 		wantLookups int
 		wantCreates int
 	}{
-		"already synced": {
-			setup:       func(f *fakeScreeningNICo) { f.lookups["dh1"] = []lookupAnswer{osSynced()} },
+		"already ready": {
+			setup:       func(f *fakeScreeningNICo) { f.lookups["dh1"] = []lookupAnswer{osReady()} },
 			wantLookups: 1,
 		},
-		"created then synced": {
+		"created ready": {
 			setup: func(f *fakeScreeningNICo) {
-				f.lookups["dh1"] = []lookupAnswer{osMissing(), osSyncing(), osSynced()}
-				f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-1", Name: testScreeningOSName, Status: OperatingSystemStatusPending}
+				f.lookups["dh1"] = []lookupAnswer{osMissing()}
+				f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-1", Name: testScreeningOSName, Status: OperatingSystemStatusReady, IsActive: true}
 			},
-			wantLookups: 3,
+			wantLookups: 1,
 			wantCreates: 1,
 		},
 		"conflict reuses the winner": {
 			setup: func(f *fakeScreeningNICo) {
-				f.lookups["dh1"] = []lookupAnswer{osMissing(), osSynced()}
+				f.lookups["dh1"] = []lookupAnswer{osMissing(), osReady()}
 				f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: false, Name: testScreeningOSName}
 			},
 			wantLookups: 2,
@@ -55,31 +60,44 @@ func TestReconcileScreeningOperatingSystems(t *testing.T) {
 			wantLookups: 2,
 			wantCreates: 1,
 		},
-		"never syncs": {
-			setup:       func(f *fakeScreeningNICo) { f.lookups["dh1"] = []lookupAnswer{osSyncing()} },
-			wantErr:     "not synced after 1m0s",
-			wantLookups: 6,
+		"created but not ready": {
+			setup: func(f *fakeScreeningNICo) {
+				f.lookups["dh1"] = []lookupAnswer{osMissing()}
+				f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-1", Name: testScreeningOSName, Status: OperatingSystemStatusPending, IsActive: true}
+			},
+			wantErr:     `has status "Pending", want Ready`,
+			wantLookups: 1,
+			wantCreates: 1,
 		},
-		"site sync error": {
+		"found but pending": {
+			setup:       func(f *fakeScreeningNICo) { f.lookups["dh1"] = []lookupAnswer{osPending()} },
+			wantErr:     `has status "Pending", want Ready`,
+			wantLookups: 1,
+		},
+		"definition error": {
 			setup:       func(f *fakeScreeningNICo) { f.lookups["dh1"] = []lookupAnswer{osErrored()} },
 			wantErr:     "nothing safe to recreate",
 			wantLookups: 1,
 		},
-		"synced site but deactivated definition": {
+		"created without a status echo reads it back": {
 			setup: func(f *fakeScreeningNICo) {
-				gone := osSynced()
-				gone[0].Status = OperatingSystemStatusDeactivated
-				f.lookups["dh1"] = []lookupAnswer{gone}
+				f.lookups["dh1"] = []lookupAnswer{osMissing(), osReady()}
+				f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-1", Name: testScreeningOSName}
 			},
-			wantErr:     "nothing safe to recreate",
-			wantLookups: 1,
+			wantLookups: 2,
+			wantCreates: 1,
 		},
-		"definition deactivated": {
+		"created without a status echo and then missing": {
 			setup: func(f *fakeScreeningNICo) {
-				gone := osSyncing()
-				gone[0].Status = OperatingSystemStatusDeactivated
-				f.lookups["dh1"] = []lookupAnswer{gone}
+				f.lookups["dh1"] = []lookupAnswer{osMissing()}
+				f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-1", Name: testScreeningOSName}
 			},
+			wantErr:     "created but not listed",
+			wantLookups: 2,
+			wantCreates: 1,
+		},
+		"definition deleting": {
+			setup:       func(f *fakeScreeningNICo) { f.lookups["dh1"] = []lookupAnswer{osDeleting()} },
 			wantErr:     "nothing safe to recreate",
 			wantLookups: 1,
 		},
@@ -92,47 +110,23 @@ func TestReconcileScreeningOperatingSystems(t *testing.T) {
 			wantLookups: 2,
 			wantCreates: 1,
 		},
-		"lookup fails mid poll": {
-			setup: func(f *fakeScreeningNICo) {
-				f.lookups["dh1"] = []lookupAnswer{osSyncing()}
-				f.failLookupAt["dh1"] = 2
-			},
-			wantErr:     "list operating systems",
-			wantLookups: 2,
-		},
 		"conflict on a different image": {
 			setup: func(f *fakeScreeningNICo) {
 				f.lookups["dh1"] = []lookupAnswer{osMissing()}
 				f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: false, Name: "maestro-screening-deadbeef"}
 			},
-			wantErr:     "screening_image changed while it was running",
+			wantErr:     "screening_image or the worker changed while it was running",
 			wantLookups: 1,
 			wantCreates: 1,
 		},
 		"create names a different image": {
 			setup: func(f *fakeScreeningNICo) {
 				f.lookups["dh1"] = []lookupAnswer{osMissing()}
-				f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-9", Name: "maestro-screening-deadbeef"}
+				f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-9", Name: "maestro-screening-deadbeef", Status: OperatingSystemStatusReady, IsActive: true}
 			},
-			wantErr:     "screening_image changed while it was running",
+			wantErr:     "screening_image or the worker changed while it was running",
 			wantLookups: 1,
 			wantCreates: 1,
-		},
-		"definition status error": {
-			setup: func(f *fakeScreeningNICo) {
-				broken := osSyncing()
-				broken[0].Status = OperatingSystemStatusError
-				f.lookups["dh1"] = []lookupAnswer{broken}
-			},
-			wantErr:     "nothing safe to recreate",
-			wantLookups: 1,
-		},
-		"disappears while syncing": {
-			setup: func(f *fakeScreeningNICo) {
-				f.lookups["dh1"] = []lookupAnswer{osSyncing(), osMissing()}
-			},
-			wantErr:     "disappeared while syncing",
-			wantLookups: 2,
 		},
 		"lookup fails": {
 			setup:       func(f *fakeScreeningNICo) { f.lookupErr["dh1"] = nonRetryableFake("nico down") },
@@ -172,6 +166,9 @@ func TestReconcileScreeningOperatingSystems(t *testing.T) {
 			if lookups != tc.wantLookups || creates != tc.wantCreates {
 				t.Fatalf("lookups = %d creates = %d, want %d and %d", lookups, creates, tc.wantLookups, tc.wantCreates)
 			}
+			if fake.manifestCalls != 1 {
+				t.Fatalf("manifest fetched %d times, want once per run", fake.manifestCalls)
+			}
 		})
 	}
 }
@@ -179,9 +176,9 @@ func TestReconcileScreeningOperatingSystems(t *testing.T) {
 func TestReconcileScreeningOperatingSystemsHallsAreIndependent(t *testing.T) {
 	fake := newFakeScreeningNICo()
 	fake.lookups["dh1"] = []lookupAnswer{osErrored()}
-	fake.lookups["dh2"] = []lookupAnswer{osMissing(), osSynced()}
-	fake.create["dh2"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-2", Name: testScreeningOSName}
-	fake.lookups["dh3"] = []lookupAnswer{osSynced()}
+	fake.lookups["dh2"] = []lookupAnswer{osMissing()}
+	fake.create["dh2"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-2", Name: testScreeningOSName, Status: OperatingSystemStatusReady, IsActive: true}
+	fake.lookups["dh3"] = []lookupAnswer{osReady()}
 
 	err := runReconciler(t, fake, reconcileArgs("dh1", "dh2", "dh3"))
 	if err == nil || !strings.Contains(err.Error(), `data hall "dh1"`) {
@@ -211,47 +208,6 @@ func TestReconcileScreeningOperatingSystemsNamesEveryFailedHall(t *testing.T) {
 	}
 }
 
-func TestReconcileScreeningOperatingSystemsHallsWaitInParallel(t *testing.T) {
-	fake := newFakeScreeningNICo()
-	fake.lookups["dh1"] = []lookupAnswer{osSyncing()}
-	fake.lookups["dh2"] = []lookupAnswer{osSyncing()}
-	args := reconcileArgs("dh1", "dh2")
-
-	env := newReconcilerEnv(fake)
-	start := env.Now()
-	env.ExecuteWorkflow(reconcilerModule().reconcileScreeningOperatingSystems, args)
-	if err := env.GetWorkflowError(); err == nil {
-		t.Fatal("workflow succeeded, want both halls to time out")
-	}
-	// Two halls waiting one after the other would take two timeouts.
-	if elapsed := env.Now().Sub(start); elapsed >= 2*args.SyncTimeout {
-		t.Fatalf("elapsed %s, halls waited sequentially", elapsed)
-	}
-}
-
-func TestReconcileScreeningOperatingSystemsClipsTheLastPoll(t *testing.T) {
-	fake := newFakeScreeningNICo()
-	fake.lookups["dh1"] = []lookupAnswer{osSyncing()}
-	args := reconcileArgs("dh1")
-	args.PollInterval = 25 * time.Second
-
-	env := newReconcilerEnv(fake)
-	start := env.Now()
-	env.ExecuteWorkflow(reconcilerModule().reconcileScreeningOperatingSystems, args)
-	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "not synced after") {
-		t.Fatalf("workflow error = %v, want the sync timeout", err)
-	}
-	// Reads at 0s, 25s and 50s, then a 10s sleep to the 60s deadline and no
-	// read there: three lookups, and the run ends exactly at the timeout
-	// instead of starting a read it could not finish inside the window.
-	if elapsed := env.Now().Sub(start); elapsed != args.SyncTimeout {
-		t.Fatalf("elapsed %s, want exactly %s", elapsed, args.SyncTimeout)
-	}
-	if lookups, _ := fake.calls("dh1"); lookups != 3 {
-		t.Fatalf("lookups = %d, want 3", lookups)
-	}
-}
-
 func TestReconcileScreeningOperatingSystemsStopsWithoutCAKey(t *testing.T) {
 	fake := newFakeScreeningNICo()
 	fake.caErr = nonRetryableFake("vault unreachable")
@@ -261,17 +217,78 @@ func TestReconcileScreeningOperatingSystemsStopsWithoutCAKey(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "read screening ca public key") {
 		t.Fatalf("workflow error = %v, want the CA read failure", err)
 	}
+	if lookups, creates := fake.calls("dh1"); lookups != 0 || creates != 0 || fake.manifestCalls != 0 {
+		t.Fatalf("lookups = %d creates = %d manifests = %d, want nothing read without a CA key", lookups, creates, fake.manifestCalls)
+	}
+}
+
+func TestReconcileScreeningOperatingSystemsStopsWithoutManifest(t *testing.T) {
+	fake := newFakeScreeningNICo()
+	fake.manifestErr = nonRetryableFake("manifest 404")
+	fake.lookups["dh1"] = []lookupAnswer{osMissing()}
+
+	err := runReconciler(t, fake, reconcileArgs("dh1"))
+	if err == nil || !strings.Contains(err.Error(), "fetch screening image manifest") {
+		t.Fatalf("workflow error = %v, want the manifest failure", err)
+	}
 	if lookups, creates := fake.calls("dh1"); lookups != 0 || creates != 0 {
-		t.Fatalf("lookups = %d creates = %d, want no NICo calls without a CA key", lookups, creates)
+		t.Fatalf("lookups = %d creates = %d, want no NICo calls without a manifest", lookups, creates)
+	}
+}
+
+// The renderers run once in the workflow before any hall is touched, so a
+// manifest or key that cannot render fails the run after the single manifest
+// read and before any NICo call.
+func TestReconcileScreeningOperatingSystemsStopsWhenRenderingFails(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate  func(f *fakeScreeningNICo)
+		wantErr string
+	}{
+		"manifest without kernel":  {mutate: func(f *fakeScreeningNICo) { f.manifest.KernelURL = "" }, wantErr: "render screening boot script"},
+		"ca key that is not a key": {mutate: func(f *fakeScreeningNICo) { f.caPublicKey = "ssh-rsa notbase64" }, wantErr: "render screening user data"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeScreeningNICo()
+			tc.mutate(fake)
+			fake.lookups["dh1"] = []lookupAnswer{osMissing()}
+
+			err := runReconciler(t, fake, reconcileArgs("dh1"))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("workflow error = %v, want %q", err, tc.wantErr)
+			}
+			if lookups, creates := fake.calls("dh1"); lookups != 0 || creates != 0 || fake.manifestCalls != 1 {
+				t.Fatalf("lookups = %d creates = %d manifests = %d, want one manifest read and no NICo call", lookups, creates, fake.manifestCalls)
+			}
+		})
+	}
+}
+
+// TestReconcileScreeningOperatingSystemsRefusesUnwiredCASeam covers a manual
+// start before the CA read is wired: the run must fail with a message rather
+// than panic on the nil stub.
+func TestReconcileScreeningOperatingSystemsRefusesUnwiredCASeam(t *testing.T) {
+	fake := newFakeScreeningNICo()
+	m := reconcilerModule()
+	m.readScreeningCAActFn = nil
+	env := newReconcilerEnv(fake)
+	env.ExecuteWorkflow(m.reconcileScreeningOperatingSystems, reconcileArgs("dh1"))
+	if !env.IsWorkflowCompleted() {
+		t.Fatal("workflow did not complete")
+	}
+	err := env.GetWorkflowError()
+	if err == nil || !strings.Contains(err.Error(), "not wired") {
+		t.Fatalf("workflow error = %v, want the unwired seam named", err)
+	}
+	if lookups, creates := fake.calls("dh1"); lookups != 0 || creates != 0 || fake.manifestCalls != 0 {
+		t.Fatalf("lookups = %d creates = %d manifests = %d, want nothing read", lookups, creates, fake.manifestCalls)
 	}
 }
 
 func TestReconcileScreeningOperatingSystemsRejectsBadArgs(t *testing.T) {
 	for name, mutate := range map[string]func(a *screeningOSReconcileArgs){
-		"no halls":              func(a *screeningOSReconcileArgs) { a.DataHalls = nil },
-		"no name":               func(a *screeningOSReconcileArgs) { a.OperatingSystemName = "" },
-		"zero poll interval":    func(a *screeningOSReconcileArgs) { a.PollInterval = 0 },
-		"poll slower than sync": func(a *screeningOSReconcileArgs) { a.PollInterval = 2 * a.SyncTimeout },
+		"no halls":        func(a *screeningOSReconcileArgs) { a.DataHalls = nil },
+		"no name prefix":  func(a *screeningOSReconcileArgs) { a.OSNamePrefix = "" },
+		"no manifest url": func(a *screeningOSReconcileArgs) { a.ManifestURL = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newFakeScreeningNICo()
@@ -281,10 +298,53 @@ func TestReconcileScreeningOperatingSystemsRejectsBadArgs(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "screening operating system reconciler") {
 				t.Fatalf("workflow error = %v, want argument rejection", err)
 			}
-			if lookups, creates := fake.calls("dh1"); lookups != 0 || creates != 0 {
-				t.Fatalf("lookups = %d creates = %d, want none", lookups, creates)
+			if lookups, creates := fake.calls("dh1"); lookups != 0 || creates != 0 || fake.manifestCalls != 0 {
+				t.Fatalf("lookups = %d creates = %d manifests = %d, want none", lookups, creates, fake.manifestCalls)
 			}
 		})
+	}
+}
+
+// TestScreeningManifestStubDispatchesToRegisteredActivity runs the module's
+// own manifest stub against what NewModule registered on the worker. The
+// registration tests only check the stub for nil, so a stub built with the
+// wrong name, or one that returns nothing, is caught only here.
+func TestScreeningManifestStubDispatchesToRegisteredActivity(t *testing.T) {
+	w := newRecordingWorker()
+	cfg := screeningConfig()
+	m, err := NewModule(&cfg, w)
+	if err != nil {
+		t.Fatalf("NewModule: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		_, _ = rw.Write(screeningManifestJSON(t, nil))
+	}))
+	t.Cleanup(srv.Close)
+	m.activities.manifestClient.Transport = srv.Client().Transport
+
+	const registered = "nico/fetch_screening_image_manifest"
+	act, ok := w.activities[registered]
+	if !ok {
+		t.Fatalf("NewModule registered %v, want %s among them", w.names(), registered)
+	}
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(act, activity.RegisterOptions{Name: registered})
+	env.ExecuteWorkflow(func(ctx workflow.Context) (*ScreeningImageManifest, error) {
+		return m.fetchScreeningManifestActFn(ctx, fetchScreeningImageManifestArgs{ManifestURL: srv.URL + "/screening/0.3.0/manifest.json"}).Get(ctx)
+	})
+	if !env.IsWorkflowCompleted() {
+		t.Fatal("workflow did not complete")
+	}
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("the stub did not reach the registered activity: %v", err)
+	}
+	var got ScreeningImageManifest
+	if err := env.GetWorkflowResult(&got); err != nil {
+		t.Fatalf("decode result: %v", err)
+	}
+	if want := testScreeningManifest(); got != *want {
+		t.Fatalf("manifest = %+v, want %+v", got, *want)
 	}
 }
 
@@ -328,19 +388,24 @@ func TestScheduleSpecs(t *testing.T) {
 
 	t.Run("dormant until the CA activity is wired", func(t *testing.T) {
 		m := newModule(t, screeningConfig())
-		if m.listScreeningOSActFn == nil {
-			t.Fatal("NewModule must build the reconciler's list stub")
+		if m.listScreeningOSActFn == nil || m.fetchScreeningManifestActFn == nil {
+			t.Fatal("NewModule must build the list stub and register the manifest activity")
 		}
 		if specs := m.ScheduleSpecs("q"); specs != nil {
 			t.Fatalf("specs = %+v, want none while the CA read is unwired", specs)
 		}
 	})
-	t.Run("dormant with the CA read wired but no list stub", func(t *testing.T) {
-		m := newModule(t, screeningConfig())
-		wire(m)
-		m.listScreeningOSActFn = nil
-		if specs := m.ScheduleSpecs("q"); specs != nil {
-			t.Fatalf("specs = %+v, want none", specs)
+	t.Run("dormant with the CA read wired but a seam missing", func(t *testing.T) {
+		for name, unwire := range map[string]func(m *Module){
+			"list":     func(m *Module) { m.listScreeningOSActFn = nil },
+			"manifest": func(m *Module) { m.fetchScreeningManifestActFn = nil },
+		} {
+			m := newModule(t, screeningConfig())
+			wire(m)
+			unwire(m)
+			if specs := m.ScheduleSpecs("q"); specs != nil {
+				t.Fatalf("%s unwired: specs = %+v, want none", name, specs)
+			}
 		}
 	})
 	t.Run("nothing to reconcile without a screening image", func(t *testing.T) {
@@ -352,7 +417,6 @@ func TestScheduleSpecs(t *testing.T) {
 	})
 	t.Run("one schedule carrying the resolved config", func(t *testing.T) {
 		cfg := screeningConfig()
-		cfg.ScreeningImage.SyncTimeout = 45 * time.Minute
 		cfg.ScreeningImage.ReconcileInterval = 2 * time.Hour
 		m := newModule(t, cfg)
 		wire(m)
@@ -367,24 +431,12 @@ func TestScheduleSpecs(t *testing.T) {
 		if len(spec.Spec.Intervals) != 1 || spec.Spec.Intervals[0].Every != 2*time.Hour {
 			t.Fatalf("intervals = %+v, want one of 2h", spec.Spec.Intervals)
 		}
-		want := screeningOSReconcileArgs{
-			OperatingSystemName: testScreeningOSName,
-			DataHalls:           []screeningHall{{Cluster: "dh1", SiteID: testScreeningSiteID}, {Cluster: "dh2", SiteID: "site-2"}},
-			PollInterval:        30 * time.Second,
-			SyncTimeout:         45 * time.Minute,
-		}
-		if args.OperatingSystemName != want.OperatingSystemName || args.PollInterval != want.PollInterval || args.SyncTimeout != want.SyncTimeout || hallClusters(args.DataHalls) != hallClusters(want.DataHalls) {
+		want := reconcileArgs("dh1", "dh2")
+		if args.OSNamePrefix != want.OSNamePrefix || args.ManifestURL != want.ManifestURL || strings.Join(args.DataHalls, ",") != strings.Join(want.DataHalls, ",") {
 			t.Fatalf("args = %+v, want %+v", args, want)
 		}
 		if err := args.validate(); err != nil {
 			t.Fatalf("schedule args must validate: %v", err)
-		}
-		// The site rides along so each hall's listing is filtered to the
-		// site instances boot from.
-		for i, hall := range want.DataHalls {
-			if args.DataHalls[i] != hall {
-				t.Fatalf("halls = %+v, want %+v", args.DataHalls, want.DataHalls)
-			}
 		}
 	})
 	t.Run("hourly by default", func(t *testing.T) {
@@ -395,17 +447,17 @@ func TestScheduleSpecs(t *testing.T) {
 			t.Fatalf("interval = %s, want 1h", spec.Spec.Intervals[0].Every)
 		}
 	})
-	t.Run("arguments follow the image", func(t *testing.T) {
+	t.Run("arguments follow the manifest", func(t *testing.T) {
 		current := newModule(t, screeningConfig())
 		wire(current)
 		rolled := screeningConfig()
-		rolled.ScreeningImage.ImageSha = strings.Repeat("a", 64)
+		rolled.ScreeningImage.ManifestURL = "https://images.example.com/screening/0.4.0/manifest.json"
 		next := newModule(t, rolled)
 		wire(next)
 		currentSpec, currentArgs := scheduleArgs(t, current)
 		nextSpec, nextArgs := scheduleArgs(t, next)
-		if currentArgs.OperatingSystemName == nextArgs.OperatingSystemName {
-			t.Fatalf("operating system name %q did not change with the image", nextArgs.OperatingSystemName)
+		if currentArgs.ManifestURL == nextArgs.ManifestURL {
+			t.Fatalf("manifest url %q did not change with the config", nextArgs.ManifestURL)
 		}
 		if currentSpec.ID != nextSpec.ID {
 			t.Fatalf("schedule IDs %q and %q must stay the same so the loader updates in place", currentSpec.ID, nextSpec.ID)
@@ -417,7 +469,7 @@ func TestScheduleSpecs(t *testing.T) {
 		m := newModule(t, cfg)
 		wire(m)
 		_, args := scheduleArgs(t, m)
-		if got := hallClusters(args.DataHalls); got != "dh1,dh2" {
+		if got := strings.Join(args.DataHalls, ","); got != "dh1,dh2" {
 			t.Fatalf("halls = %q, want the first entry per site", got)
 		}
 	})
@@ -427,7 +479,7 @@ func TestSelectScreeningOperatingSystem(t *testing.T) {
 	ours := func(id string, active bool) *OperatingSystem {
 		return &OperatingSystem{ID: id, Name: testScreeningOSName, IsActive: active, Status: OperatingSystemStatusReady}
 	}
-	other := &OperatingSystem{ID: "os-9", Name: "maestro-screening-deadbeef", IsActive: true}
+	other := &OperatingSystem{ID: "os-9", Name: "maestro-screening-deadbeef-00000000", IsActive: true}
 	for name, tc := range map[string]struct {
 		systems []*OperatingSystem
 		wantID  string
@@ -454,6 +506,45 @@ func TestSelectScreeningOperatingSystem(t *testing.T) {
 			}
 			if (got == nil) != (tc.wantID == "") || (got != nil && got.ID != tc.wantID) {
 				t.Fatalf("got %+v, want id %q", got, tc.wantID)
+			}
+		})
+	}
+}
+
+// TestReconcileScreeningOperatingSystemsRefusesInactiveDefinition covers the
+// IsActive half of the usability check in both places a definition reaches
+// it: a listing row and a create echo. A Ready status alone is not enough.
+func TestReconcileScreeningOperatingSystemsRefusesInactiveDefinition(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup       func(f *fakeScreeningNICo)
+		wantCreates int
+	}{
+		"deactivated in the listing": {setup: func(f *fakeScreeningNICo) {
+			gone := osReady()
+			gone[0].IsActive = false
+			gone[0].Status = OperatingSystemStatusDeactivated
+			f.lookups["dh1"] = []lookupAnswer{gone}
+		}},
+		"ready but inactive in the listing": {setup: func(f *fakeScreeningNICo) {
+			idle := osReady()
+			idle[0].IsActive = false
+			f.lookups["dh1"] = []lookupAnswer{idle}
+		}},
+		"ready but inactive in the create echo": {setup: func(f *fakeScreeningNICo) {
+			f.lookups["dh1"] = []lookupAnswer{osMissing()}
+			f.create["dh1"] = CreateScreeningOperatingSystemResult{Success: true, Created: true, OperatingSystemID: "os-1", Name: testScreeningOSName, Status: OperatingSystemStatusReady}
+		}, wantCreates: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeScreeningNICo()
+			tc.setup(fake)
+
+			err := runReconciler(t, fake, reconcileArgs("dh1"))
+			if err == nil || !strings.Contains(err.Error(), "is inactive") {
+				t.Fatalf("workflow error = %v, want the inactive definition named", err)
+			}
+			if _, creates := fake.calls("dh1"); creates != tc.wantCreates {
+				t.Fatalf("creates = %d, want %d: the name is still taken", creates, tc.wantCreates)
 			}
 		})
 	}

@@ -318,6 +318,21 @@ func TestOIDCAuthenticationWiring(t *testing.T) {
 	}
 }
 
+func TestKubernetesAuthenticationWiring(t *testing.T) {
+	maestroConfig := &config.Config{
+		EnableKubernetesAuth:        true,
+		KubernetesAuthIssuer:        "https://kubernetes.example.com",
+		KubernetesAuthAudience:      "maestro",
+		KubernetesAuthReviewTimeout: 3 * time.Second,
+	}
+	got := authConfigFromMaestro(maestroConfig)
+	if !got.EnableKubernetes || got.KubernetesIssuer != maestroConfig.KubernetesAuthIssuer ||
+		got.KubernetesAudience != maestroConfig.KubernetesAuthAudience ||
+		got.KubernetesReviewTimeout != maestroConfig.KubernetesAuthReviewTimeout {
+		t.Fatal("Kubernetes authentication settings were not passed to the auth system")
+	}
+}
+
 // writeTempCerts generates a self-signed CA and a client cert signed by it,
 // writes all PEM files to dir, and returns their paths.
 func writeTempCerts(t *testing.T, dir string) (certFile, keyFile, caFile string) {

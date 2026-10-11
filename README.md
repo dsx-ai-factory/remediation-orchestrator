@@ -336,6 +336,12 @@ manifests are outside this bundled-source inventory.
 
 ## Reporting issues
 
-Report non-security defects and suggestions through
-[GitHub issues](https://github.com/dsx-ai-factory/remediation-orchestrator/issues). Include reproduction
-steps, expected and actual behavior, and the output of `./print_env.sh`.
+For general usage or evaluation questions, use
+[GitHub Discussions](https://github.com/dsx-ai-factory/remediation-orchestrator/discussions).
+Existing maintainers review questions and moderate Discussions under the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+Report bugs, feature requests, and documentation defects or requests through
+[GitHub issues](https://github.com/dsx-ai-factory/remediation-orchestrator/issues).
+For bugs, include reproduction steps, expected and actual behavior, and the
+output of `./print_env.sh`.

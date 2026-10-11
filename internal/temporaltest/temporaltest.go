@@ -715,9 +715,10 @@ func getTemporalServerInternal(ctx context.Context, dbPath string, frontendPort,
 
 // TriggerScheduledWorkflowRun force triggers a workflow execution for a scheduled workflow.
 // It will wait 10 seconds to get the workflow ID and run after triggering it.
+// A run of the schedule already in progress queues the new one behind it.
 func TriggerScheduledWorkflowRun(t *testing.T, ctx context.Context, tc client.Client, scheduleID string) client.WorkflowRun {
 	t.Helper()
-	run, err := TriggerScheduledWorkflow(ctx, tc, scheduleID, client.ScheduleTriggerOptions{})
+	run, err := TriggerScheduledWorkflow(ctx, tc, scheduleID, client.ScheduleTriggerOptions{Overlap: enums.SCHEDULE_OVERLAP_POLICY_BUFFER_ONE})
 	if err != nil {
 		t.Fatal(err)
 	}

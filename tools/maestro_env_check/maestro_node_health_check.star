@@ -9,6 +9,7 @@
 # its affiliates is strictly prohibited.
 
 # Remediation Orchestrator node health check -- copy this block and paste it into the REPL at
+#   /debug/repl on your deployment.
 # Set HOSTNAME, then submit. The cluster_id is taken from the REPL session
 # (set via the "Cluster ID" field on Create REPL Session) or the deployment
 # default; no need to hardcode it here.

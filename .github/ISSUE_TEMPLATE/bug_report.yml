@@ -8,8 +8,10 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-name: Bug report
+name: Report a bug
 description: Report a non-security defect in the private-preview evaluation snapshot.
+title: "[Bug]: "
+labels: ["bug", "needs-triage"]
 body:
   - type: markdown
     attributes:
@@ -20,10 +22,10 @@ body:
         Do not include secrets, confidential information, personal data, or production data.
         Report security vulnerabilities privately through [SECURITY.md](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/SECURITY.md).
   - type: input
-    id: snapshot
+    id: version
     attributes:
-      label: Snapshot commit
-      description: The commit from git rev-parse HEAD in your evaluation checkout.
+      label: Version or commit
+      description: Identify the affected release, package version, or commit. For a source checkout, use git rev-parse HEAD.
     validations:
       required: true
   - type: textarea
@@ -37,7 +39,7 @@ body:
     id: reproduce
     attributes:
       label: Steps to reproduce
-      description: Provide a minimal example using the local demo or synthetic data where possible.
+      description: Provide the smallest code, configuration, or synthetic data that reproduces the problem, any required setup, and the exact commands to run. Use the local demo where possible.
     validations:
       required: true
   - type: textarea
@@ -53,3 +55,12 @@ body:
       description: Review logs for sensitive content before sharing them.
     validations:
       required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Submission checks
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I removed secrets, credentials, private links, and sensitive data from this report.
+          required: true

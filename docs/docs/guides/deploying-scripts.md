@@ -123,6 +123,44 @@ variables, such as on a developer's machine, it sends your own token from
 `MAESTRO_TOKEN` instead. A token fits one server, so `-deployments` must then
 match a single `bearer` or `nvproxy` deployment.
 
+#### In-cluster ServiceAccount tokens
+
+Kubernetes authentication is disabled by default. Enable it on Maestro with
+`MAESTRO_ENABLE_KUBERNETES_AUTH=true`, set `MAESTRO_KUBERNETES_AUTH_ISSUER`
+to the cluster's ServiceAccount token issuer, and set
+`MAESTRO_KUBERNETES_AUTH_AUDIENCE` to the audience requested by the caller's
+projected token. `MAESTRO_KUBERNETES_AUTH_REVIEW_TIMEOUT` defaults to `5s`.
+Maestro uses its own in-cluster credentials to call TokenReview and needs
+Kubernetes RBAC permission to `create` `authentication.k8s.io/tokenreviews`.
+
+Set `MAESTRO_DISABLE_NVPROXY_AUTH=true` and leave `MAESTRO_ENABLE_OIDC_AUTH`
+disabled. These proxy-trusting providers cannot be combined with Kubernetes
+authentication. Verified Dex and Teleport authentication remain supported.
+
+The provider authenticates identity only. With Maestro RBAC enabled, configure
+the caller's permissions in each tenant, for example:
+
+```toml
+[[rbac.client_mappings]]
+client_id = "kubernetes:system:serviceaccount:automation:script-uploader"
+role = "script-uploader"
+```
+
+For a short-lived upload job, read the projected token immediately before
+invoking `maestroctl`:
+
+```sh
+export MAESTRO_TOKEN="$(cat /var/run/maestro/token)"
+maestroctl scripts plan -deployments site-a -tenants default
+maestroctl scripts deploy -deployments site-a -tenants default
+```
+
+Use a `bearer` deployment with an HTTPS URL. `maestro_api_scope` is still
+required by the deployment schema, but is not used when `MAESTRO_TOKEN` supplies
+the credential and client-credentials environment variables are unset. A
+long-running uploader must reread the projected token as Kubernetes rotates it.
+Enabling this provider does not enable HTTPS or Maestro authorization.
+
 ### 3.2 nvproxy
 
 `nvproxy` gets the same token and sends it in the `X-Nvproxy-Auth-Token`

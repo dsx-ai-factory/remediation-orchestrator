@@ -51,6 +51,7 @@ const (
 
 var (
 	errClaimInvalid          = errors.New("invalid durable claim")
+	errClaimOwnerMismatch    = errors.New("durable claim completion requires the current owner and incident")
 	errClaimIdentityMismatch = errors.New("durable claim identity mismatch")
 )
 
@@ -210,10 +211,10 @@ func (s *claimStore) tryAcquire(ctx context.Context, args upToArgs, owner claimO
 	return claimAcquired, nil
 }
 
-// complete is intentionally not exposed to scripts until a verified recovery contract exists.
-func (s *claimStore) complete(ctx context.Context, args durableClaimArgs, owner claimOwner) error {
+// Completion remains internal; scripts reach it only through verified recovery evidence.
+func (s *claimStore) complete(ctx context.Context, args durableClaimArgs, owner claimOwner, validFrom, validUntil time.Time) error {
 	if args.Pool == "" || args.Identity == "" || args.IncidentKey == "" ||
-		owner.WorkflowID == "" || owner.RunID == "" {
+		owner.WorkflowID == "" || owner.RunID == "" || validFrom.IsZero() || !validUntil.After(validFrom) {
 		return fmt.Errorf("%w: completion requires pool, identity, incident, workflow, and run IDs", errClaimInvalid)
 	}
 	if s.pool == nil {
@@ -224,11 +225,10 @@ func (s *claimStore) complete(ctx context.Context, args durableClaimArgs, owner 
 		return fmt.Errorf("begin durable claim completion: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	var now time.Time
 	var identity, workflowID, runID, incidentKey, completedWorkflowID, completedRunID, completedIncidentKey string
 	var cooldownUS int64
 	rows, err := tx.Query(ctx, `
-		SELECT clock_timestamp(), identity, workflow_id, run_id, incident_key,
+		SELECT identity, workflow_id, run_id, incident_key,
 			last_completed_workflow_id, last_completed_run_id, last_completed_incident_key, cooldown_us
 		FROM durable_claims
 		WHERE pool_name = @pool FOR UPDATE`, pgx.NamedArgs{"pool": args.Pool})
@@ -236,7 +236,7 @@ func (s *claimStore) complete(ctx context.Context, args durableClaimArgs, owner 
 		return fmt.Errorf("query durable claim for completion: %w", err)
 	}
 	_, err = pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (struct{}, error) {
-		return struct{}{}, row.Scan(&now, &identity, &workflowID, &runID, &incidentKey,
+		return struct{}{}, row.Scan(&identity, &workflowID, &runID, &incidentKey,
 			&completedWorkflowID, &completedRunID, &completedIncidentKey, &cooldownUS)
 	})
 	if err != nil {
@@ -249,20 +249,23 @@ func (s *claimStore) complete(ctx context.Context, args durableClaimArgs, owner 
 		return nil
 	}
 	if workflowID != owner.WorkflowID || runID != owner.RunID || incidentKey != args.IncidentKey {
-		return errors.New("durable claim completion requires the current owner and incident")
+		return errClaimOwnerMismatch
 	}
-	_, err = tx.Exec(ctx, `
+	completed, err := tx.Exec(ctx, `
 		UPDATE durable_claims
 		SET workflow_id = '', run_id = '', incident_key = '',
 			last_completed_workflow_id = @workflow, last_completed_run_id = @run,
 			last_completed_incident_key = @incident,
-			cooldown_until = @cooldown_until, updated_at = clock_timestamp()
-		WHERE pool_name = @pool`, pgx.NamedArgs{
+			cooldown_until = clock_timestamp() + @cooldown_us * interval '1 microsecond', updated_at = clock_timestamp()
+		WHERE pool_name = @pool AND clock_timestamp() >= @valid_from AND clock_timestamp() < @valid_until`, pgx.NamedArgs{
 		"pool": args.Pool, "workflow": owner.WorkflowID, "run": owner.RunID, "incident": args.IncidentKey,
-		"cooldown_until": now.Add(time.Duration(cooldownUS) * time.Microsecond),
+		"cooldown_us": cooldownUS, "valid_from": validFrom, "valid_until": validUntil,
 	})
 	if err != nil {
 		return fmt.Errorf("complete durable claim: %w", err)
+	}
+	if completed.RowsAffected() != 1 {
+		return fmt.Errorf("%w: recovery evidence expired before claim completion", errClaimInvalid)
 	}
 	err = tx.Commit(ctx)
 	if err != nil {

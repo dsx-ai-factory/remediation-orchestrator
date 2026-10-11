@@ -117,18 +117,18 @@ func TestDurableClaimDurabilityAndLimits(t *testing.T) {
 	}
 
 	wrongOwner := claimOwner{WorkflowID: "other", RunID: "other-run"}
-	if err := restartedStore.complete(ctx, args, wrongOwner); err == nil {
+	if err := restartedStore.complete(ctx, args, wrongOwner, time.Now().Add(-time.Minute), time.Now().Add(time.Minute)); err == nil {
 		t.Fatal("non-owner completed the claim")
 	}
-	if err := restartedStore.complete(ctx, args, winner); err != nil {
+	if err := restartedStore.complete(ctx, args, winner, time.Now().Add(-time.Minute), time.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("owner completion: %v", err)
 	}
-	if err := restartedStore.complete(ctx, args, winner); err != nil {
+	if err := restartedStore.complete(ctx, args, winner, time.Now().Add(-time.Minute), time.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("idempotent owner completion: %v", err)
 	}
 	wrongIncident := args
 	wrongIncident.IncidentKey = "different-incident"
-	if err := restartedStore.complete(ctx, wrongIncident, winner); err == nil {
+	if err := restartedStore.complete(ctx, wrongIncident, winner, time.Now().Add(-time.Minute), time.Now().Add(time.Minute)); err == nil {
 		t.Fatal("different incident reused an earlier completion")
 	}
 	second := claimOwner{WorkflowID: "second", RunID: "second-run"}
@@ -146,7 +146,7 @@ func TestDurableClaimDurabilityAndLimits(t *testing.T) {
 	if got, err := tryAcquireDurable(restartedStore, ctx, args, second, policy); err != nil || got != claimAcquired {
 		t.Fatalf("second attempt = %q, %v; want acquired", got, err)
 	}
-	if err := restartedStore.complete(ctx, args, second); err != nil {
+	if err := restartedStore.complete(ctx, args, second, time.Now().Add(-time.Minute), time.Now().Add(time.Minute)); err != nil {
 		t.Fatalf("complete second attempt: %v", err)
 	}
 	if _, err := pool.Exec(ctx,
@@ -251,7 +251,7 @@ func TestDurableClaimsShareCounterPoolAndSurviveRelease(t *testing.T) {
 	if _, err := tryAcquireDurable(store, t.Context(), args, owner, changed); err == nil || !strings.Contains(err.Error(), "policy differs") {
 		t.Fatalf("changed policy: %v", err)
 	}
-	if err := store.complete(t.Context(), args, owner); err != nil {
+	if err := store.complete(t.Context(), args, owner, time.Now().Add(-time.Minute), time.Now().Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := store.tryAcquire(t.Context(), counter, other); err != nil || got != claimBusy {

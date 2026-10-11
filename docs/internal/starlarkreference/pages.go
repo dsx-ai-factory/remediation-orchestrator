@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	gitlabEditBaseURL            = "https://github.com/dsx-ai-factory/remediation-orchestrator/edit/main/"
+	githubEditBaseURL            = "https://github.com/dsx-ai-factory/remediation-orchestrator/edit/main/"
 	pageGeneratorSourcePath      = "docs/internal/starlarkreference/pages.go"
 	referenceGeneratorSourcePath = "docs/internal/starlarkreference/reference.go"
 	coreBuiltinDocsSourcePath    = "internal/scriptrt/core_builtin_docs.go"
@@ -193,7 +193,7 @@ func (page generatedPage) withEditURL() (string, error) {
 	if !strings.HasPrefix(page.content, frontMatterStart) {
 		return "", fmt.Errorf("page has no front matter")
 	}
-	frontMatter := fmt.Sprintf("%scustom_edit_url: %s%s\n", frontMatterStart, gitlabEditBaseURL, page.sourcePath)
+	frontMatter := fmt.Sprintf("%scustom_edit_url: %s%s\n", frontMatterStart, githubEditBaseURL, page.sourcePath)
 	return strings.Replace(page.content, frontMatterStart, frontMatter, 1), nil
 }
 

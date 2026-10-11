@@ -79,10 +79,106 @@ func TestChainAllFailReturnsNil(t *testing.T) {
 	}
 }
 
+func TestConfigValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  Config
+		wantErr string
+	}{
+		{
+			name: "NVProxy without Kubernetes",
+		},
+		{
+			name:   "upstream-validated OIDC without Kubernetes",
+			config: Config{EnableOIDC: true, DisableNVProxy: true},
+		},
+		{
+			name:   "both proxy providers without Kubernetes",
+			config: Config{EnableOIDC: true},
+		},
+		{
+			name:    "Kubernetes with NVProxy",
+			config:  Config{EnableKubernetes: true},
+			wantErr: "kubernetes authentication requires NVProxy authentication to be disabled",
+		},
+		{
+			name:    "Kubernetes with upstream-validated OIDC",
+			config:  Config{EnableKubernetes: true, DisableNVProxy: true, EnableOIDC: true},
+			wantErr: "kubernetes authentication cannot be combined with upstream-validated OIDC authentication",
+		},
+		{
+			name:    "Kubernetes with both proxy providers",
+			config:  Config{EnableKubernetes: true, EnableOIDC: true},
+			wantErr: "kubernetes authentication requires NVProxy authentication to be disabled",
+		},
+		{
+			name:   "Kubernetes without proxy providers",
+			config: Config{EnableKubernetes: true, DisableNVProxy: true},
+		},
+		{
+			name: "Kubernetes with verified Dex and Teleport",
+			config: Config{
+				EnableKubernetes: true,
+				DisableNVProxy:   true,
+				DexIssuerURL:     "https://dex.example.com",
+				EnableTeleport:   true,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.config.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || err.Error() != tt.wantErr {
+				t.Fatalf("Validate() error = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestNewChainRejectsUnsafeKubernetesProviderCombinations(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  Config
+		wantErr string
+	}{
+		{
+			name:    "NVProxy",
+			config:  Config{EnableKubernetes: true},
+			wantErr: "kubernetes authentication requires NVProxy authentication to be disabled",
+		},
+		{
+			name:    "upstream-validated OIDC",
+			config:  Config{EnableKubernetes: true, DisableNVProxy: true, EnableOIDC: true},
+			wantErr: "kubernetes authentication cannot be combined with upstream-validated OIDC authentication",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewChain(t.Context(), tt.config, slogt.New(t))
+			if err == nil || err.Error() != tt.wantErr {
+				t.Fatalf("NewChain() error = %v, want %q before Kubernetes initialization", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestNewChainRequiresTeleportVerificationConfiguration(t *testing.T) {
 	_, err := NewChain(t.Context(), Config{EnableTeleport: true}, slogt.New(t))
 	if err == nil {
 		t.Fatal("NewChain() error = nil, want missing Teleport configuration error")
+	}
+}
+
+func TestNewChainRequiresKubernetesVerificationConfiguration(t *testing.T) {
+	_, err := NewChain(t.Context(), Config{EnableKubernetes: true, DisableNVProxy: true}, slogt.New(t))
+	if err == nil || !strings.Contains(err.Error(), "kubernetes token issuer is required") {
+		t.Fatalf("NewChain() error = %v, want missing Kubernetes token issuer error", err)
 	}
 }
 

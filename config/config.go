@@ -68,29 +68,33 @@ type Config struct {
 	AgentCallHomeHeartbeatInterval  time.Duration
 	AgentCallHomeLeaseDuration      time.Duration
 	AgentCallHomeOperationTimeout   time.Duration
-	FrontendDevServerHost           string // Host for the frontend dev server (default: localhost)
-	FrontendDevServerPort           int    // Port for the frontend dev server; 0 = production mode (use manifest)
-	StaticDir                       string // Filesystem path for frontend production assets (e.g. /var/static in OCI)
-	DexBackendURL                   string // Internal Dex address for proxy + token exchange; empty = no browser login
-	DexGRPCAddr                     string // Dex gRPC address for listing connectors
-	DexClientSecret                 string // OAuth2 client secret
-	AuthRedirectURL                 string // OAuth2 callback URL (e.g. https://maestro.example.com/auth/callback)
-	DisableNVProxyAuth              bool   // Remove NVProxy from chain
-	EnableOIDCAuth                  bool   // Trust OIDC bearer tokens validated by the ingress proxy
-	EnableTeleportAuth              bool   // Add the validated Teleport-Jwt-Assertion provider to the chain
-	TeleportIssuer                  string // Expected Teleport JWT issuer
-	TeleportAudience                string // Expected Teleport application audience
-	TeleportJWKSURL                 string // Teleport JWKS URL; empty derives it from the issuer
-	EnablePprof                     bool   // Serve Go runtime profiles on the loopback interface
-	DisableStartupSchemaMigrations  bool   // Verify schema version instead of migrating during serving startup
-	UseStructuredLogging            bool   // Flag to use structured logging; ONLY FOR LOCAL DEVELOPMENT
-	EnableOnboardingUI              bool   // Flag to enable the tenant onboarding UI at /onboarding
-	EnableDynamicModules            bool   // Enable dynamic module loading via TOML config
-	AmplitudeAPIKey                 string // Amplitude analytics API key; empty disables tracking
-	AuthorizationProvider           string // Authorization provider to use; default is "none" (no authorization), other option is "rbac"
-	SiteAdminGroups                 string // Comma-separated OIDC groups allowed to administer tenants across the deployment
-	TenantReaperStaleAfterDays      int    // Days a tenant may sit in configuring with no updates before the reaper soft-deletes it
-	TenantReaperIntervalHours       int    // How often, in hours, the onboarding reaper runs
+	FrontendDevServerHost           string        // Host for the frontend dev server (default: localhost)
+	FrontendDevServerPort           int           // Port for the frontend dev server; 0 = production mode (use manifest)
+	StaticDir                       string        // Filesystem path for frontend production assets (e.g. /var/static in OCI)
+	DexBackendURL                   string        // Internal Dex address for proxy + token exchange; empty = no browser login
+	DexGRPCAddr                     string        // Dex gRPC address for listing connectors
+	DexClientSecret                 string        // OAuth2 client secret
+	AuthRedirectURL                 string        // OAuth2 callback URL (e.g. https://maestro.example.com/auth/callback)
+	DisableNVProxyAuth              bool          // Remove NVProxy from chain
+	EnableOIDCAuth                  bool          // Trust OIDC bearer tokens validated by the ingress proxy
+	EnableTeleportAuth              bool          // Add the validated Teleport-Jwt-Assertion provider to the chain
+	EnableKubernetesAuth            bool          // Validate ServiceAccount tokens using Kubernetes TokenReview
+	KubernetesAuthIssuer            string        // ServiceAccount token issuer used to select Kubernetes authentication
+	KubernetesAuthAudience          string        // Required audience for ServiceAccount tokens
+	KubernetesAuthReviewTimeout     time.Duration // Deadline for Kubernetes token validation
+	TeleportIssuer                  string        // Expected Teleport JWT issuer
+	TeleportAudience                string        // Expected Teleport application audience
+	TeleportJWKSURL                 string        // Teleport JWKS URL; empty derives it from the issuer
+	EnablePprof                     bool          // Serve Go runtime profiles on the loopback interface
+	DisableStartupSchemaMigrations  bool          // Verify schema version instead of migrating during serving startup
+	UseStructuredLogging            bool          // Flag to use structured logging; ONLY FOR LOCAL DEVELOPMENT
+	EnableOnboardingUI              bool          // Flag to enable the tenant onboarding UI at /onboarding
+	EnableDynamicModules            bool          // Enable dynamic module loading via TOML config
+	AmplitudeAPIKey                 string        // Amplitude analytics API key; empty disables tracking
+	AuthorizationProvider           string        // Authorization provider to use; default is "none" (no authorization), other option is "rbac"
+	SiteAdminGroups                 string        // Comma-separated OIDC groups allowed to administer tenants across the deployment
+	TenantReaperStaleAfterDays      int           // Days a tenant may sit in configuring with no updates before the reaper soft-deletes it
+	TenantReaperIntervalHours       int           // How often, in hours, the onboarding reaper runs
 
 	TemporalResourceTunerTargetMemory         float64       // Target memory utilization for the Temporal resource-based worker tuner
 	TemporalResourceTunerTargetCPU            float64       // Target CPU utilization for the Temporal resource-based worker tuner
@@ -435,6 +439,20 @@ func newConfigOptions(c *Config) configOptions {
 			envName:      "MAESTRO_SITE_ADMIN_GROUPS",
 		},
 		{
+			destination:  &c.KubernetesAuthIssuer,
+			defaultValue: "",
+			description:  "ServiceAccount token issuer; required when Kubernetes authentication is enabled",
+			flagName:     "kubernetes-auth-issuer",
+			envName:      "MAESTRO_KUBERNETES_AUTH_ISSUER",
+		},
+		{
+			destination:  &c.KubernetesAuthAudience,
+			defaultValue: "",
+			description:  "required ServiceAccount token audience; required when Kubernetes authentication is enabled",
+			flagName:     "kubernetes-auth-audience",
+			envName:      "MAESTRO_KUBERNETES_AUTH_AUDIENCE",
+		},
+		{
 			destination:  &c.TeleportIssuer,
 			defaultValue: "",
 			description:  "expected Teleport JWT issuer; required when Teleport authentication is enabled",
@@ -555,6 +573,13 @@ func newConfigOptions(c *Config) configOptions {
 			description:  "trust OIDC bearer tokens already validated by the ingress proxy",
 			flagName:     "enable-oidc-auth",
 			envName:      "MAESTRO_ENABLE_OIDC_AUTH",
+		},
+		{
+			destination:  &c.EnableKubernetesAuth,
+			defaultValue: false,
+			description:  "validate ServiceAccount bearer tokens using the in-cluster Kubernetes API",
+			flagName:     "enable-kubernetes-auth",
+			envName:      "MAESTRO_ENABLE_KUBERNETES_AUTH",
 		},
 		{
 			destination:  &c.EnableTeleportAuth,
@@ -684,6 +709,13 @@ func newConfigOptions(c *Config) configOptions {
 	}
 
 	durationOptions := []configOption[time.Duration]{
+		{
+			destination:  &c.KubernetesAuthReviewTimeout,
+			defaultValue: 5 * time.Second,
+			description:  "deadline for Kubernetes token review, including retries",
+			flagName:     "kubernetes-auth-review-timeout",
+			envName:      "MAESTRO_KUBERNETES_AUTH_REVIEW_TIMEOUT",
+		},
 		{
 			destination:  &c.AgentCallHomeHeartbeatInterval,
 			defaultValue: 10 * time.Second,

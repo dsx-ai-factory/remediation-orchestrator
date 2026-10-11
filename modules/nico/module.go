@@ -18,6 +18,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dpurecovery"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
@@ -25,8 +26,9 @@ import (
 )
 
 type Module struct {
-	config     *ModuleConfig
-	activities *activities
+	readDpuRecoveryActFn temporalutil.ExecuteActivityFunc[DpuRecoveryArgs, DpuRecoverySample]
+	config               *ModuleConfig
+	activities           *activities
 	// screeningReconcile is the reconciler's schedule arguments, resolved from
 	// config in NewModule; nil when no screening image is configured.
 	screeningReconcile *screeningOSReconcileArgs
@@ -58,9 +60,10 @@ type Module struct {
 	ensureTenantOperationsVPCActFn temporalutil.ExecuteActivityFunc[EnsureTenantOperationsVPCArgs, EnsureTenantOperationsVPCResult]
 	createScreeningOSActFn         temporalutil.ExecuteActivityFunc[CreateScreeningOperatingSystemArgs, CreateScreeningOperatingSystemResult]
 	// listScreeningOSActFn is the list_operating_systems activity on the
-	// reconciler's own timeouts; see screeningListTimeout.
+	// reconciler's own timeouts; see screeningStepTimeout.
 	listScreeningOSActFn              temporalutil.ExecuteActivityFunc[ListOperatingSystemsArgs, ListOperatingSystemsResult]
 	readScreeningCAActFn              temporalutil.ExecuteActivityFunc[readScreeningCAPublicKeyArgs, readScreeningCAPublicKeyResult]
+	fetchScreeningManifestActFn       temporalutil.ExecuteActivityFunc[fetchScreeningImageManifestArgs, ScreeningImageManifest]
 	resolveMachineNetworkContextActFn temporalutil.ExecuteActivityFunc[ResolveMachineNetworkContextArgs, ResolveMachineNetworkContextResult]
 	resolveBreakfixNetworkCtx         temporalutil.ExecuteActivityFunc[ResolveBreakfixNetworkContextArgs, ResolveBreakfixNetworkContextResult]
 	listVPCsActFn                     temporalutil.ExecuteActivityFunc[ListVPCsArgs, ListVPCsResult]
@@ -164,14 +167,10 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	if err != nil {
 		return nil, fmt.Errorf("nico module: %w", err)
 	}
-	screeningReconcile, err := cfg.screeningReconcileArgs()
-	if err != nil {
-		return nil, fmt.Errorf("nico module: %w", err)
-	}
 	m := &Module{
 		config:             cfg,
 		activities:         acts,
-		screeningReconcile: screeningReconcile,
+		screeningReconcile: cfg.screeningReconcileArgs(),
 	}
 
 	if w == nil {
@@ -197,6 +196,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 		m.activities.GetMachineActivity, temporalutil.DefaultFastTimeout,
 	)
 	m.registerDpuSafetyActivities(w, moduleName)
+	m.registerDpuRecoveryActivity(w, moduleName)
 	m.registerDpuPowerActivity(w, moduleName)
 	m.healthOverrideAddRESTActFn = temporalutil.RegisterActivity(
 		w, moduleName, "health_override_add",
@@ -230,6 +230,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.registerRepairActivities(w)
 	m.registerNetworkActivities(w)
 	m.registerScreeningOperatingSystemActivities(w, moduleName)
+	m.registerScreeningManifestActivities(w, moduleName)
 	w.RegisterWorkflow(screeningOSReconcilerWorkflowName, m.reconcileScreeningOperatingSystems)
 	m.registerDpuFirmwareActivities(w, moduleName)
 	m.registerRackActivities(w, moduleName)
@@ -239,7 +240,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.registerSSHActivities(w, moduleName)
 	m.registerClaimedNodeActivities(w, moduleName)
 	m.registerOperatingSystemActivities(w, moduleName)
-	m.listScreeningOSActFn = temporalutil.NewExecuteActivityFunc(moduleName, "list_operating_systems", m.activities.listOperatingSystemsActivity, screeningListTimeout)
+	m.listScreeningOSActFn = temporalutil.NewExecuteActivityFunc(moduleName, "list_operating_systems", m.activities.listOperatingSystemsActivity, screeningStepTimeout)
 	return m, nil
 }
 
@@ -285,6 +286,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Accepted NICo DPU reprovisioning request", &DpuReprovisionResult{}),
 	}
 	types = append(types, dpuSafetyStarTypes()...)
+	types = append(types, scriptrt.MakeStarType("Explicit DPU recovery policy", &DpuRecoveryPolicy{}), scriptrt.MakeStarType("Verified DPU recovery or escalation", &dpurecovery.Result{}))
 	types = append(types, scriptrt.MakeStarType("Accepted NICo DPU power request", &DpuPowerResult{}))
 	types = append(types, adminStarTypes()...)
 	types = append(types, m.networkStarTypes()...)
@@ -626,6 +628,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	}
 	m.addAdminBindings(dict)
 	m.addDpuSafetyBindings(dict)
+	m.addDpuRecoveryBindings(dict)
 	m.addDpuPowerBinding(dict)
 	m.addRackBindings(dict)
 	m.addTrayBindings(dict)

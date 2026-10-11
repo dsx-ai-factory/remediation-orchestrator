@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
@@ -38,12 +39,19 @@ type DpuReprovisionArgs struct {
 }
 
 // DpuReprovisionResult reports that NICo accepted a request, not that the
-// reprovisioning and firmware verification have finished.
+// reprovisioning and firmware verification have finished. Its submission window
+// and workflow/incident identity bind recovery to this accepted Set operation.
 type DpuReprovisionResult struct {
-	Cluster       string `json:"cluster"`
-	HostMachineID string `json:"host_machine_id"`
-	DpuMachineID  string `json:"dpu_machine_id"`
-	Mode          string `json:"mode"`
+	Cluster       string    `json:"cluster"`
+	HostMachineID string    `json:"host_machine_id"`
+	DpuMachineID  string    `json:"dpu_machine_id"`
+	Mode          string    `json:"mode"`
+	SiteID        string    `json:"site_id"`
+	IncidentKey   string    `json:"incident_key"`
+	WorkflowID    string    `json:"workflow_id"`
+	RunID         string    `json:"run_id"`
+	SubmittedAt   time.Time `json:"submitted_at"`
+	AcceptedAt    time.Time `json:"accepted_at"`
 }
 
 // Attrs exposes the accepted request to Starlark without implying that NICo
@@ -91,17 +99,20 @@ func (a *activities) DpuReprovisionActivity(ctx context.Context, args DpuReprovi
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.validateDpuTarget(ctx, client, args.DpuTargetRequest); err != nil {
+	target, err := a.validateDpuTarget(ctx, client, args.DpuTargetRequest)
+	if err != nil {
 		return nil, err
 	}
+	submittedAt := time.Now().UTC()
 	if err := client.RequestDpuReprovision(ctx, args.HostMachineID, args.Mode, args.AcknowledgeAttachedInstance); err != nil {
 		activity.GetLogger(ctx).Info("nico.dpu_reprovision: error",
 			"cluster", entry.cluster, "host_machine_id", args.HostMachineID, "dpu_machine_id", args.DpuMachineID, "mode", args.Mode, "error", err.Error())
 		return nil, classifySubmissionError(err)
 	}
+	acceptedAt := time.Now().UTC()
 	activity.GetLogger(ctx).Info("nico.dpu_reprovision: accepted",
 		"cluster", entry.cluster, "host_machine_id", args.HostMachineID, "dpu_machine_id", args.DpuMachineID, "mode", args.Mode)
-	return &DpuReprovisionResult{Cluster: entry.cluster, HostMachineID: args.HostMachineID, DpuMachineID: args.DpuMachineID, Mode: args.Mode}, nil
+	return &DpuReprovisionResult{Cluster: entry.cluster, HostMachineID: args.HostMachineID, DpuMachineID: args.DpuMachineID, Mode: args.Mode, SiteID: target.Host.SiteID, SubmittedAt: submittedAt, AcceptedAt: acceptedAt}, nil
 }
 
 func (m *Module) registerDpuFirmwareActivities(w worker.Worker, moduleName string) {
@@ -131,13 +142,14 @@ func (m *Module) addDpuFirmwareBindings(dict scriptrt.StarDict) {
 			{Name: "expected_instance_id", Doc: "Current attached Instance ID checked before submission, required for an assigned host; not enforced atomically by PATCH.", Optional: true, Default: ""},
 			{Name: "expected_tenant_id", Doc: "Current owning Tenant ID checked before submission, required for an assigned host; not enforced atomically by PATCH.", Optional: true, Default: ""},
 			{Name: "acknowledge_attached_instance", Doc: "Explicitly acknowledge disruption of the attached Instance across all host DPUs; defaults to false.", Optional: true, Default: false},
+			{Name: "incident_key", Doc: "Stable incident key required when this receipt will be used for firmware recovery.", Optional: true, Default: ""},
 		},
 		[]scriptrt.Return{{Name: "result", Doc: "DpuReprovisionResult for the accepted Set request."}},
-		func(ctx workflow.Context, dataHall, hostMachineID, dpuMachineID, siteID, expectedInstanceID, expectedTenantID string, acknowledgeAttachedInstance bool) (*DpuReprovisionResult, error) {
+		func(ctx workflow.Context, dataHall, hostMachineID, dpuMachineID, siteID, expectedInstanceID, expectedTenantID string, acknowledgeAttachedInstance bool, incidentKey string) (*DpuReprovisionResult, error) {
 			return m.requestDpuReprovision(ctx, dataHall, DpuTargetRequest{
 				HostMachineID: hostMachineID, DpuMachineID: dpuMachineID, SiteID: siteID,
 				ExpectedInstanceID: expectedInstanceID, ExpectedTenantID: expectedTenantID, AcknowledgeAttachedInstance: acknowledgeAttachedInstance,
-			}, dpuReprovisionSet)
+			}, dpuReprovisionSet, incidentKey)
 		},
 	)
 	dict["dpu_reprovision_clear"] = scriptrt.MakeStarFn(
@@ -160,12 +172,12 @@ func (m *Module) addDpuFirmwareBindings(dict scriptrt.StarDict) {
 			return m.requestDpuReprovision(ctx, dataHall, DpuTargetRequest{
 				HostMachineID: hostMachineID, DpuMachineID: dpuMachineID, SiteID: siteID,
 				ExpectedInstanceID: expectedInstanceID, ExpectedTenantID: expectedTenantID, AcknowledgeAttachedInstance: acknowledgeAttachedInstance,
-			}, dpuReprovisionClear)
+			}, dpuReprovisionClear, "")
 		},
 	)
 }
 
-func (m *Module) requestDpuReprovision(ctx workflow.Context, dataHall string, target DpuTargetRequest, mode string) (*DpuReprovisionResult, error) {
+func (m *Module) requestDpuReprovision(ctx workflow.Context, dataHall string, target DpuTargetRequest, mode, incidentKey string) (*DpuReprovisionResult, error) {
 	dataHall, err := m.routeDataHall(ctx, dataHall)
 	if err != nil {
 		return nil, err
@@ -176,5 +188,9 @@ func (m *Module) requestDpuReprovision(ctx workflow.Context, dataHall string, ta
 	if err != nil {
 		return nil, fmt.Errorf("dpu reprovision %s activity failed: %w", mode, err)
 	}
+	info := workflow.GetInfo(ctx)
+	result.IncidentKey = incidentKey
+	result.WorkflowID = info.WorkflowExecution.ID
+	result.RunID = info.WorkflowExecution.RunID
 	return result, nil
 }
