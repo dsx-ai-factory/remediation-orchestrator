@@ -59,7 +59,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 const (

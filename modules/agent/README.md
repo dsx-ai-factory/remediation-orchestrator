@@ -266,9 +266,9 @@ agent.execute(
 )
 ```
 
-## Debug Page
+## Agents Page
 
-The agent module provides a debug interface at `/debug/agents` that lets you inspect your agent runs.
+The agent module provides a page at `/system/agents` (**System > Agents**) that lets you inspect your agent runs.
 
 The timeline dot colors are currently determined based on the tool name by rules that may need adjustment as new tools are added.
 See `toolColorRules` in [`agent_ui.go`](agent_ui.go).

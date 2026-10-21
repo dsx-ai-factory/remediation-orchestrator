@@ -1,0 +1,43 @@
+{
+    "external_hosts": [
+        "github.com",
+        "pkg.go.dev",
+        "docusaurus.io",
+        "developer.hashicorp.com",
+        "external-secrets.io",
+        "www.postgresql.org",
+        "tesseract-ocr.github.io",
+        "docs.temporal.io",
+        "www.rfc-editor.org",
+        "cdn.teleport.dev",
+        "schema.org"
+    ],
+    "modules": {
+        "agent": "agent",
+        "archive": "archive",
+        "childworkflow": "childworkflows",
+        "command": "command",
+        "cycletracker": "cycletracker",
+        "domains": "domains",
+        "featureflags": "featureflags",
+        "globals": "globals",
+        "history": "history",
+        "http": "http",
+        "insights": "insights",
+        "jira": "atlassian",
+        "kubernetes": "kubernetes",
+        "llm": "llm",
+        "messaging": "messaging",
+        "metrics": "metrics",
+        "monitor": "monitor",
+        "noderegistry": "noderegistry",
+        "objectstore": "objectstore",
+        "patterns": "patterns",
+        "signalstore": "signalstore",
+        "slack": "slack",
+        "slurm": "slurm",
+        "ssh": "ssh",
+        "stringutils": "stringutils",
+        "temporal": "temporal"
+    }
+}

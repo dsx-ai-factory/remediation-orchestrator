@@ -27,12 +27,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 /*

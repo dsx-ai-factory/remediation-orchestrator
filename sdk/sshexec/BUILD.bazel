@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "sshexec",
+    srcs = [
+        "management.go",
+        "sshexec.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/sshexec",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/execartifacts",
+        "//sdk/shellquote",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_sdk//log",
+        "@org_golang_x_crypto//ssh",
+    ],
+)
+
+# size, flaky and tags are hand-written: gazelle does not manage them, and the
+# executor cases drive a container through sshdockersim.
+go_test(
+    name = "sshexec_test",
+    size = "large",
+    srcs = [
+        "management_test.go",
+        "setsid_nohup_test.go",
+        "sshexec_test.go",
+    ],
+    embed = [":sshexec"],
+    flaky = True,
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//integration/sim/sshdockersim",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@org_golang_x_crypto//ssh",
+    ],
+)

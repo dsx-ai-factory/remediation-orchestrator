@@ -13,7 +13,7 @@ package ocisr
 import (
 	"github.com/oracle/oci-go-sdk/v65/cims"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 type incidentState struct {

@@ -4,7 +4,7 @@ Snippet scripts surfaced in the Remediation Orchestrator REPL UI.
 
 Each `.star` file here is staged into Remediation Orchestrator's binary at build time
 (per-file `copy_file` rule driven by the `SNIPPET_SCRIPTS` list in
-`//internal/replserver:BUILD.bazel`, then embedded via Go's
+`//sdk/replserver:BUILD.bazel`, then embedded via Go's
 `embed.FS`) and exposed in the REPL through:
 
 - **Create REPL Session** dialog → "Script (optional)" dropdown that
@@ -17,9 +17,9 @@ Each `.star` file here is staged into Remediation Orchestrator's binary at build
 
 1. Drop `<your_snippet>.star` in this directory.
 2. Append the filename to `SNIPPET_SCRIPTS` in
-   [`internal/replserver/BUILD.bazel`](../../internal/replserver/BUILD.bazel).
+   [`sdk/replserver/BUILD.bazel`](../../sdk/replserver/BUILD.bazel).
 3. Append a matching entry to the `Snippets` slice in
-   [`internal/replserver/repl_server.go`](../../internal/replserver/repl_server.go):
+   [`sdk/replserver/repl_server.go`](../../sdk/replserver/repl_server.go):
    ```go
    {
        ID:       "your_snippet",

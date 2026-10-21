@@ -21,7 +21,7 @@ import (
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -192,7 +192,7 @@ func TestWritePagesRejectsDuplicateTypePages(t *testing.T) {
 			Types: []scriptrt.StarTypeDoc{{
 				Name: "Duplicate",
 				Location: &scriptrt.SourceLocation{
-					File: "internal/scriptrt/duplicate.go",
+					File: "sdk/scriptrt/duplicate.go",
 				},
 			}},
 		},

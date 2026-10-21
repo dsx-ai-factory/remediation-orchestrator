@@ -22,10 +22,10 @@ import (
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 )
 
 // Read gets the set of revisions that have been applied to a Jira work item. We can specify a time interval and only include changes that
@@ -67,6 +67,13 @@ import (
 //	Issue properties have 'created' fields that let us identify properties created in the time interval. Although properties can be deleted,
 //	there isn't an available record of the removal, so they won't appear in the mutation. Generally we don't want to transfer properties
 //	from one system to another, since they tend to be app specific, so we store properties as metadata.
+//
+// Field selection:
+//
+//	WithFieldParticipation chooses the fields to read, and only those are fetched from Jira. With no field list, only
+//	status and summary are read. Pass ["*all"] to read every field. Comments are read only when "comment" is named,
+//	and ["-*all"] reads no fields, for callers that only need properties. Exclusions on their own apply to the default,
+//	so ["-summary"] reads status only; ["*all", "-comment"] reads everything but comments.
 func (wi *WorkItem) Read(ctx workflow.Context, options ...ConfigOption) ([]*messaging.Revision, error) {
 	workflow.GetLogger(ctx).Debug("workitem.read", "workitem", wi)
 	cfg, err := newConfigFromWorkItem(ctx, wi, options...)
@@ -336,7 +343,10 @@ func collectCommentRevisions(ctx workflow.Context, cfg *config) iter.Seq2[*messa
 			}
 			opts = appendJSDPublicHeader(opts, comment.jsdPublic)
 
-			if comment.created.Before(*cfg.Since) {
+			// A comment created exactly at the read's start time was returned by
+			// an earlier read, so only its edit is new. Report the edit time so
+			// the caller's cursor moves past it.
+			if !comment.created.After(*cfg.Since) {
 				if !yield(
 					messaging.Comment(
 						append(opts,

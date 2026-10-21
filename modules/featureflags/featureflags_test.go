@@ -21,13 +21,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.temporal.io/api/workflowservice/v1"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/pgxstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/pgxstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )

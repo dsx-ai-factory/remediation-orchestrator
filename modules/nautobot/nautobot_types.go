@@ -15,7 +15,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 type ResourceInfo struct {

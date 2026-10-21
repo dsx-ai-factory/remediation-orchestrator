@@ -16,13 +16,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func TestMigrateTo229BackfillsMainPipelineTag(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 228)
+	schematest.MigrateTo(t, pool, 228)
 
 	seedRun := func(tenantUUID, runID string, tags ...string) {
 		t.Helper()
@@ -67,18 +68,18 @@ func TestMigrateTo229BackfillsMainPipelineTag(t *testing.T) {
 	seedRun(tenant.DefaultTenantUUID.String(), "legacy-canary", "e2e_touchless_pipeline", "e2e_v3_canary")
 	seedRun(tenant.DefaultTenantUUID.String(), "manual", "manual")
 	seedRun(tenant.DefaultTenantUUID.String(), "already-main", "e2e_touchless_pipeline", "main")
-	seedRun(testTenantUUID, "other-tenant-main", "e2e_touchless_pipeline")
+	seedRun(schematest.TestTenantUUID, "other-tenant-main", "e2e_touchless_pipeline")
 
-	migrateSchemaTo(t, pool, 229)
+	schematest.MigrateTo(t, pool, 229)
 	assertMainTaggedRuns(t, pool, tenant.DefaultTenantUUID.String(), []string{"already-main", "legacy-main"})
-	assertMainTaggedRuns(t, pool, testTenantUUID, []string{"other-tenant-main"})
+	assertMainTaggedRuns(t, pool, schematest.TestTenantUUID, []string{"other-tenant-main"})
 
 	// The down migration deliberately preserves data. Reapplying the migration
 	// must therefore leave exactly one main association on every matching run.
-	migrateSchemaTo(t, pool, 228)
-	migrateSchemaTo(t, pool, 229)
+	schematest.MigrateTo(t, pool, 228)
+	schematest.MigrateTo(t, pool, 229)
 	assertMainTaggedRuns(t, pool, tenant.DefaultTenantUUID.String(), []string{"already-main", "legacy-main"})
-	assertMainTaggedRuns(t, pool, testTenantUUID, []string{"other-tenant-main"})
+	assertMainTaggedRuns(t, pool, schematest.TestTenantUUID, []string{"other-tenant-main"})
 }
 
 func assertMainTaggedRuns(t *testing.T, pool *pgxpool.Pool, tenantUUID string, want []string) {

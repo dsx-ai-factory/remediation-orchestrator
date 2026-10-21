@@ -21,10 +21,10 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func TestGetNode(t *testing.T) {

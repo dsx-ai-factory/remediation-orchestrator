@@ -30,9 +30,9 @@ The hostname fields optionally group rows on the overview page. Both Teleport fi
 
 ## Local Development
 
-1. Follow the Configuring local Remediation Orchestrator instructions in SCRIPT_DEVELOPMENT.md. The example configuration at local_config.example.toml includes Monitor, History, Slurm, and Node Registry.
-2. To load local UI test data, set `MAESTRO_POPULATE_HISTORY_DB=true`. Also set `MAESTRO_POPULATE_SLURM_DB=true` if you want Slurm-backed node data. See the configuration README.
-3. Follow the Running local Remediation Orchestrator instructions in SCRIPT_DEVELOPMENT.md.
+1. Follow the Configuring local Remediation Orchestrator instructions in [SCRIPT_DEVELOPMENT.md](../../SCRIPT_DEVELOPMENT.md). The example configuration at local_config.example.toml includes Monitor, History, Slurm, and Node Registry.
+2. To load local UI test data, set `MAESTRO_POPULATE_HISTORY_DB=true`. Also set `MAESTRO_POPULATE_SLURM_DB=true` if you want Slurm-backed node data. See the [configuration README](../../config/README.md).
+3. Follow the Running local Remediation Orchestrator instructions in [SCRIPT_DEVELOPMENT.md](../../SCRIPT_DEVELOPMENT.md).
 
 The overview is available at <http://localhost:6787/monitor>. Individual node pages use the `node` endpoint, for example <http://localhost:6787/monitor/node?nodeId=node-0130>.
 

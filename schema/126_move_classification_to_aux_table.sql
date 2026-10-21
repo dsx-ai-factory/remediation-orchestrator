@@ -8,7 +8,7 @@
 -- without an express license agreement from NVIDIA CORPORATION or
 -- its affiliates is strictly prohibited.
 
--- PRISM failure classification (DCA-7974): move per-failure classification ownership metadata
+-- Screen test failure classification: move per-failure classification ownership metadata
 -- out of screentest_test_failures and into a dedicated 1:1 aux table.
 --
 -- Failure rows describe what failed (test_name, error_message, test_step, created_at).

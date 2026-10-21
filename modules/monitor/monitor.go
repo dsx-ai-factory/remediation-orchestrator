@@ -23,16 +23,16 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 const ModuleName = "monitor"
@@ -282,7 +282,7 @@ func (m *Module) monitorOverview(w http.ResponseWriter, r *http.Request) {
 	pageRenderer := func(tableHTML template.HTML, r *http.Request) ([]byte, error) {
 		return htmlutil.RenderTemplateBytes(r.Context(), templateFS, "templates/overview.html", htmlutil.MapPage{
 			"Table":          tableHTML,
-			"Title":          fmt.Sprintf("%s Cluster Monitor", strings.ToUpper(op.datacenter)),
+			"Title":          fmt.Sprintf("Nodes in Break/Fix - %s", strings.ToUpper(op.datacenter)),
 			"Documentation":  op.getDocumentation(),
 			"DashboardLinks": op.getDashboardLinks(),
 		})

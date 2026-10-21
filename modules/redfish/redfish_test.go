@@ -24,6 +24,7 @@ import (
 	gofishredfish "github.com/stmcginnis/gofish/redfish"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 // createMockSSHModule creates a mock SSH module for testing
@@ -954,4 +955,45 @@ func TestConfirmResetSuccessTimestampLogic(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNewModuleTunnelOptional(t *testing.T) {
+	secrets := map[string]string{"REDFISH_PASSWORD": "pw"}
+
+	t.Run("no tunnel_host and no ssh module connects directly", func(t *testing.T) {
+		m, err := NewModule(&ModuleConfig{Secrets: secrets}, worker.NewMockWorker(), nil, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if m.ssh != nil {
+			t.Fatal("expected no ssh module when tunnel_host is unset")
+		}
+	})
+
+	t.Run("no tunnel_host ignores a loaded ssh module", func(t *testing.T) {
+		m, err := NewModule(&ModuleConfig{Secrets: secrets}, worker.NewMockWorker(), &ssh.Module{}, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if m.ssh != nil {
+			t.Fatal("expected ssh module to be unused when tunnel_host is unset")
+		}
+	})
+
+	t.Run("tunnel_host without ssh module is rejected", func(t *testing.T) {
+		_, err := NewModule(&ModuleConfig{TunnelHost: "bastion.example.com", Secrets: secrets}, worker.NewMockWorker(), nil, nil)
+		if err == nil {
+			t.Fatal("expected error when tunnel_host is set without the ssh module")
+		}
+	})
+
+	t.Run("tunnel_host with ssh module tunnels", func(t *testing.T) {
+		m, err := NewModule(&ModuleConfig{TunnelHost: "bastion.example.com", Secrets: secrets}, worker.NewMockWorker(), &ssh.Module{}, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if m.ssh == nil {
+			t.Fatal("expected ssh module to be retained when tunnel_host is set")
+		}
+	})
 }

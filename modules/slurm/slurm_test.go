@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -32,20 +33,20 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/commandtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ratelimiter"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/commandtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ratelimiter"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
@@ -552,22 +553,22 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 		return env, sm, mockExecutor, c
 	}
 
-	nodeIDs := []string{"nvl72d001-T01", "nvl72d001-T02", "nvl72d001-T03"}
+	nodeIDs := []string{"node-01", "node-02", "node-03"}
 	nodes := []*Node{
 		{
 			ClusterID:            "test-cluster",
-			NodeID:               "nvl72d001-T01",
+			NodeID:               "node-01",
 			ActiveReservations:   []string{"old-a", "old-b"},
 			InactiveReservations: []string{"old-c"},
 		},
 		{
 			ClusterID:          "test-cluster",
-			NodeID:             "nvl72d001-T02",
+			NodeID:             "node-02",
 			ActiveReservations: []string{"old-a"},
 		},
 		{
 			ClusterID:          "test-cluster",
-			NodeID:             "nvl72d001-T03",
+			NodeID:             "node-03",
 			ActiveReservations: []string{},
 		},
 	}
@@ -660,9 +661,9 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			t.Fatalf("ExactNodeIDsFilter = %v, want %v", c.getNodesArgs[0].ExactNodeIDsFilter, nodeIDs)
 		}
 		for _, args := range [][]string{
-			{"update", "reservation=old-a", "nodes-=nvl72d001-T[01-02]"},
-			{"update", "reservation=old-c", "nodes-=nvl72d001-T01"},
-			{"update", "reservation=new-reservation", "nodes+=nvl72d001-T[01-03]"},
+			{"update", "reservation=old-a", "nodes-=node-[01-02]"},
+			{"update", "reservation=old-c", "nodes-=node-01"},
+			{"update", "reservation=new-reservation", "nodes+=node-[01-03]"},
 		} {
 			mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
@@ -705,7 +706,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "reservation=old-a", "nodes-=nvl72d001-T[01-02]"},
+				Args:    []string{"update", "reservation=old-a", "nodes-=node-[01-02]"},
 			}): invalidReservationResponse,
 		})
 
@@ -726,7 +727,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "reservation=new-reservation", "nodes+=nvl72d001-T[01-03]"},
+				Args:    []string{"update", "reservation=new-reservation", "nodes+=node-[01-03]"},
 			}): targetAddFailure,
 		})
 
@@ -742,8 +743,8 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			t.Fatalf("RemoveAllAndAddNewReservationBatch error = %q, want add failure", err.Error())
 		}
 		for _, args := range [][]string{
-			{"update", "reservation=old-a", "nodes+=nvl72d001-T[01-02]"},
-			{"update", "reservation=old-c", "nodes+=nvl72d001-T01"},
+			{"update", "reservation=old-a", "nodes+=node-[01-02]"},
+			{"update", "reservation=old-c", "nodes+=node-01"},
 		} {
 			mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
@@ -767,12 +768,12 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "reservation=new-reservation", "nodes+=nvl72d001-T[01-03]"},
+				Args:    []string{"update", "reservation=new-reservation", "nodes+=node-[01-03]"},
 			}): targetAddFailure,
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "reservation=old-c", "nodes+=nvl72d001-T01"},
+				Args:    []string{"update", "reservation=old-c", "nodes+=node-01"},
 			}): oldCRestoreFailure,
 		})
 
@@ -795,7 +796,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 		mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 			NodeID:  "scontrol-node-id",
 			Command: "$(which scontrol)",
-			Args:    []string{"update", "reservation=old-a", "nodes+=nvl72d001-T[01-02]"},
+			Args:    []string{"update", "reservation=old-a", "nodes+=node-[01-02]"},
 		})
 		if got := mockExecutor.GetExecuteCommandCallCount(); got != 6 {
 			t.Fatalf("command call count = %d, want 6 (which, two removals, failed add, failed restore, successful restore)", got)
@@ -810,7 +811,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "reservation=old-c", "nodes-=nvl72d001-T01"},
+				Args:    []string{"update", "reservation=old-c", "nodes-=node-01"},
 			}): oldCRemoveFailure,
 		})
 
@@ -828,7 +829,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 		mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 			NodeID:  "scontrol-node-id",
 			Command: "$(which scontrol)",
-			Args:    []string{"update", "reservation=old-a", "nodes+=nvl72d001-T[01-02]"},
+			Args:    []string{"update", "reservation=old-a", "nodes+=node-[01-02]"},
 		})
 		if got := mockExecutor.GetExecuteCommandCallCount(); got != 4 {
 			t.Fatalf("command call count = %d, want 4 (which, successful remove, failed remove, restore)", got)
@@ -859,10 +860,86 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 		mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 			NodeID:  "scontrol-node-id",
 			Command: "$(which scontrol)",
-			Args:    []string{"update", "reservation=old-a", "nodes+=nvl72d001-T[01-02]"},
+			Args:    []string{"update", "reservation=old-a", "nodes+=node-[01-02]"},
 		})
 		if got := mockExecutor.GetExecuteCommandCallCount(); got != 3 {
 			t.Fatalf("command call count = %d, want 3 (which, landed remove, restore)", got)
+		}
+	})
+
+	t.Run("strip without add issues only the removals", func(t *testing.T) {
+		env, sm, mockExecutor, _ := setup(t, nodes, nil, nil)
+
+		env.ExecuteWorkflow(func(ctx workflow.Context) error {
+			return sm.RemoveNodesFromAllReservationsBatch(ctx, nodeIDs, []string{"old-a", "old-c"}, false)
+		})
+
+		if err := env.GetWorkflowError(); err != nil {
+			t.Fatalf("RemoveNodesFromAllReservationsBatch returned error: %v", err)
+		}
+		for _, args := range [][]string{
+			{"update", "reservation=old-a", "nodes-=node-[01-02]"},
+			{"update", "reservation=old-c", "nodes-=node-01"},
+		} {
+			mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
+				NodeID:  "scontrol-node-id",
+				Command: "$(which scontrol)",
+				Args:    args,
+			})
+		}
+		if got := mockExecutor.GetExecuteCommandCallCount(); got != 3 {
+			t.Fatalf("command call count = %d, want 3 (which, two removals, no add)", got)
+		}
+	})
+
+	t.Run("strip later failure restores earlier successful removals", func(t *testing.T) {
+		oldCRemoveFailure := &commandtest.MockCommandResponse{
+			Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "old-c rejected removal"},
+		}
+		env, sm, mockExecutor, _ := setup(t, nodes[:2], nil, map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
+				NodeID:  "scontrol-node-id",
+				Command: "$(which scontrol)",
+				Args:    []string{"update", "reservation=old-c", "nodes-=node-01"},
+			}): oldCRemoveFailure,
+		})
+
+		env.ExecuteWorkflow(func(ctx workflow.Context) error {
+			return sm.RemoveNodesFromAllReservationsBatch(ctx, nodeIDs[:2], []string{"old-a", "old-c"}, false)
+		})
+
+		err := env.GetWorkflowError()
+		if err == nil {
+			t.Fatal("RemoveNodesFromAllReservationsBatch returned nil error, want remove failure")
+		}
+		if !strings.Contains(err.Error(), "old-c rejected removal") {
+			t.Fatalf("RemoveNodesFromAllReservationsBatch error = %q, want old-c remove failure", err.Error())
+		}
+		mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
+			NodeID:  "scontrol-node-id",
+			Command: "$(which scontrol)",
+			Args:    []string{"update", "reservation=old-a", "nodes+=node-[01-02]"},
+		})
+		if got := mockExecutor.GetExecuteCommandCallCount(); got != 4 {
+			t.Fatalf("command call count = %d, want 4 (which, successful remove, failed remove, restore)", got)
+		}
+	})
+
+	t.Run("strip with an empty node list is a no-op", func(t *testing.T) {
+		var testSuite testsuite.WorkflowTestSuite
+		env := testSuite.NewTestWorkflowEnvironment()
+		mockExecutor := commandtest.NewMockCommandExecutor(nil)
+		sm := &Module{command: mockExecutor}
+
+		env.ExecuteWorkflow(func(ctx workflow.Context) error {
+			return sm.RemoveNodesFromAllReservationsBatch(ctx, nil, nil, false)
+		})
+
+		if err := env.GetWorkflowError(); err != nil {
+			t.Fatalf("RemoveNodesFromAllReservationsBatch returned error: %v", err)
+		}
+		if got := mockExecutor.GetExecuteCommandCallCount(); got != 0 {
+			t.Fatalf("command call count = %d, want 0", got)
 		}
 	})
 
@@ -1787,8 +1864,8 @@ func TestGetRecentDrainEvents(t *testing.T) {
 			nodeID: "nvl72D008-T03",
 			start:  time.Date(2025, 11, 14, 20, 0, 0, 0, time.UTC),
 			limit:  10,
-			stdout: `gcp-iad-cs-001|nvl72D008-T03|2025-11-14T12:52:43|2025-11-14T13:01:22|DRAIN|[HC] SEND_TO_PROVIDER (S6r9ZLlz) hw_drv_gpu_nvlink_active: found 'inActive': 1 times not 0 times; hw_drv_gpu_nvlink_error_counters: expected 18 lanes but found 0 for a GPU; hw_drv_gpu_nvlink_bandwidth_count_speed: expected bandwidth of|slurm(450)
-gcp-iad-cs-001|nvl72D008-T03|2025-11-14T14:52:43|Unknown|DRAIN|[HC] GPU_RESET (kb319pl) other_reason: Some other reason|slurm(450)`,
+			stdout: `example-cluster-v1|nvl72D008-T03|2025-11-14T12:52:43|2025-11-14T13:01:22|DRAIN|[HC] SEND_TO_PROVIDER (S6r9ZLlz) hw_drv_gpu_nvlink_active: found 'inActive': 1 times not 0 times; hw_drv_gpu_nvlink_error_counters: expected 18 lanes but found 0 for a GPU; hw_drv_gpu_nvlink_bandwidth_count_speed: expected bandwidth of|slurm(450)
+example-cluster-v1|nvl72D008-T03|2025-11-14T14:52:43|Unknown|DRAIN|[HC] GPU_RESET (kb319pl) other_reason: Some other reason|slurm(450)`,
 			expectedArgs: []string{
 				"--parsable2",
 				"--noheader",
@@ -1819,8 +1896,8 @@ gcp-iad-cs-001|nvl72D008-T03|2025-11-14T14:52:43|Unknown|DRAIN|[HC] GPU_RESET (k
 			nodeID: "nvl72D008-T03",
 			start:  time.Date(2025, 11, 14, 20, 0, 0, 0, time.UTC),
 			limit:  1,
-			stdout: `gcp-iad-cs-001|nvl72D008-T03|2025-11-14T12:52:43|2025-11-14T13:01:22|DRAIN|[HC] SEND_TO_PROVIDER (S6r9ZLlz) hw_drv_gpu_nvlink_active: found 'inActive': 1 times not 0 times; hw_drv_gpu_nvlink_error_counters: expected 18 lanes but found 0 for a GPU; hw_drv_gpu_nvlink_bandwidth_count_speed: expected bandwidth of|slurm(450)
-gcp-iad-cs-001|nvl72D008-T03|2025-11-14T14:52:43|Unknown|DRAIN|[HC] GPU_RESET (kb319pl) other_reason: Some other reason|slurm(450)`,
+			stdout: `example-cluster-v1|nvl72D008-T03|2025-11-14T12:52:43|2025-11-14T13:01:22|DRAIN|[HC] SEND_TO_PROVIDER (S6r9ZLlz) hw_drv_gpu_nvlink_active: found 'inActive': 1 times not 0 times; hw_drv_gpu_nvlink_error_counters: expected 18 lanes but found 0 for a GPU; hw_drv_gpu_nvlink_bandwidth_count_speed: expected bandwidth of|slurm(450)
+example-cluster-v1|nvl72D008-T03|2025-11-14T14:52:43|Unknown|DRAIN|[HC] GPU_RESET (kb319pl) other_reason: Some other reason|slurm(450)`,
 			expectedArgs: []string{
 				"--parsable2",
 				"--noheader",
@@ -2414,17 +2491,6 @@ func TestModule_RegisterAuthorizedRoutes(t *testing.T) {
 	authMux := authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer())
 	mod := &Module{sa: &slurmActivities{}, rackNamingConfig: RackNamingConfig{}}
 	mod.RegisterAuthorizedRoutes(authMux)
-
-	redirectReq := httptest.NewRequest(http.MethodGet, "/debug/slurm", nil)
-	redirectResp := httptest.NewRecorder()
-	mux.ServeHTTP(redirectResp, redirectReq)
-
-	if redirectResp.Code != http.StatusMovedPermanently {
-		t.Fatalf("GET /debug/slurm status = %d, want %d", redirectResp.Code, http.StatusMovedPermanently)
-	}
-	if location := redirectResp.Header().Get("Location"); location != "/slurm/nodes" {
-		t.Fatalf("GET /debug/slurm Location = %q, want %q", location, "/slurm/nodes")
-	}
 
 	apiReq := httptest.NewRequest(http.MethodGet, "/api/v1/slurm/node_state?page=bad", nil)
 	apiResp := httptest.NewRecorder()
@@ -3483,6 +3549,51 @@ func TestGetAllNodes(t *testing.T) {
 		}
 	})
 
+	t.Run("paged read of 2592 nodes is three pages syncing once", func(t *testing.T) {
+		nodes := makeNodes(2592)
+		env, sm, pageCalls := setup(t, nodes, 0)
+		syncs := 0
+		sm.getLastUpdateTimeFn = temporalutil.NewExecuteActivityFunc[getLastUpdateTimeArgs, getLastUpdateTimeResult](
+			"slurm", "get_last_update_time", nil, temporalutil.DefaultFastTimeout)
+		sm.pollUntilLastUpdateAfterFn = temporalutil.NewExecuteActivityFunc[checkIfLastUpdateAfterArgs, checkIfLastUpdateAfterResult](
+			"slurm", "poll_until_last_update_after", nil, temporalutil.DefaultFastTimeout)
+		env.RegisterActivityWithOptions(
+			func(_ context.Context, _ getLastUpdateTimeArgs) (*getLastUpdateTimeResult, error) {
+				return &getLastUpdateTimeResult{}, nil
+			},
+			activity.RegisterOptions{Name: "slurm/get_last_update_time"},
+		)
+		env.RegisterActivityWithOptions(
+			func(_ context.Context, _ checkIfLastUpdateAfterArgs) (*checkIfLastUpdateAfterResult, error) {
+				syncs++
+				return &checkIfLastUpdateAfterResult{}, nil
+			},
+			activity.RegisterOptions{Name: "slurm/poll_until_last_update_after"},
+		)
+
+		env.ExecuteWorkflow(func(ctx workflow.Context) ([]*Node, error) {
+			return sm.GetAllNodesPaged(ctx, NodeFilters{}, true, 1000)
+		})
+		if err := env.GetWorkflowError(); err != nil {
+			t.Fatalf("GetAllNodesPaged: %v", err)
+		}
+		var got []*Node
+		if err := env.GetWorkflowResult(&got); err != nil {
+			t.Fatalf("result: %v", err)
+		}
+		if len(got) != len(nodes) || len(*pageCalls) != 3 {
+			t.Fatalf("nodes = %d in %d pages, want %d in 3", len(got), len(*pageCalls), len(nodes))
+		}
+		for i, call := range *pageCalls {
+			if call.PageSize != 1000 {
+				t.Errorf("read %d page size = %d, want 1000", i, call.PageSize)
+			}
+		}
+		if syncs != 1 {
+			t.Errorf("sync waits = %d, want one before the first page", syncs)
+		}
+	})
+
 	t.Run("empty population reads one page", func(t *testing.T) {
 		env, sm, pageCalls := setup(t, nil, 0)
 
@@ -3560,4 +3671,256 @@ func TestGetActiveReservationsWorkflowMethod(t *testing.T) {
 			t.Error("a reservation read error was swallowed")
 		}
 	})
+}
+
+// eventRecordingExecutor logs commands beside the stale marks so tests can pin their order
+type eventRecordingExecutor struct {
+	*commandtest.MockCommandExecutor
+	events *[]string
+}
+
+func (e eventRecordingExecutor) ExecuteCommand(ctx workflow.Context, args command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+	*e.events = append(*e.events, "command "+args.NodeID)
+	return e.MockCommandExecutor.ExecuteCommand(ctx, args)
+}
+
+// carriedError is an error that crossed the workflow boundary as text, keeping
+// the one sentinel identity the tests check
+type carriedError struct {
+	text       string
+	notStarted bool
+}
+
+func (e *carriedError) Error() string { return e.text }
+
+func (e *carriedError) Is(target error) bool {
+	return e.notStarted && target == ErrScontrolNotStarted
+}
+
+func TestRunScontrolUpdates(t *testing.T) {
+	const script = "(\n  timeout 30 $(which scontrol) update 'a=b' || exit 1\n)\n"
+	tagged := func(id string) *noderegistry.DatacenterNode {
+		return &noderegistry.DatacenterNode{
+			ClusterID: "test-cluster", DatacenterNodeID: id, Hostname: id, Tags: []string{"scontrol-host"},
+			Sync: noderegistry.SyncInfo{Status: noderegistry.SyncStatusCurrent},
+		}
+	}
+	untagged := tagged("untagged")
+	untagged.Tags = nil
+
+	// markErrOn is the 1-based stale mark that fails, zero for none
+	run := func(t *testing.T, nodes []*noderegistry.DatacenterNode, response *commandtest.MockCommandResponse, markErrOn int, markErr error) (*command.ExecuteCommandResult, []string, *commandtest.MockCommandExecutor, error) {
+		t.Helper()
+		var testSuite testsuite.WorkflowTestSuite
+		env := testSuite.NewTestWorkflowEnvironment()
+		var events []string
+		marks := 0
+		env.RegisterActivityWithOptions(
+			func(_ context.Context, args markNodesAsStaleArgs) (*markNodesAsStaleResult, error) {
+				events = append(events, "stale "+strings.Join(args.NodeIDs, ","))
+				marks++
+				if marks >= markErrOn && markErrOn > 0 {
+					return nil, markErr
+				}
+				return &markNodesAsStaleResult{}, nil
+			},
+			activity.RegisterOptions{Name: "slurm/mark_nodes_as_stale"},
+		)
+		mock := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: "scontrol-1", Command: script, Timeout: 90 * time.Second}): response,
+		})
+		sm := &Module{
+			clusterID:       "test-cluster",
+			command:         eventRecordingExecutor{MockCommandExecutor: mock, events: &events},
+			noderegistry:    &noderegistry.MockNodeRegistry{Nodes: nodes},
+			scontrolNodeTag: "scontrol-host",
+			markNodesAsStaleFn: temporalutil.NewExecuteActivityFunc[markNodesAsStaleArgs, markNodesAsStaleResult](
+				"slurm", "mark_nodes_as_stale", nil, temporalutil.DefaultFastTimeout),
+		}
+		// a workflow error drops the result, so the error travels as text beside it
+		type outcome struct {
+			Result     *command.ExecuteCommandResult
+			Err        string
+			NotStarted bool
+		}
+		env.ExecuteWorkflow(func(ctx workflow.Context) (outcome, error) {
+			result, err := sm.RunScontrolUpdates(ctx, []string{"n1", "n2"}, script, 90*time.Second)
+			if err != nil {
+				return outcome{Result: result, Err: err.Error(), NotStarted: errors.Is(err, ErrScontrolNotStarted)}, nil
+			}
+			return outcome{Result: result}, nil
+		})
+		if err := env.GetWorkflowError(); err != nil {
+			t.Fatalf("workflow: %v", err)
+		}
+		var got outcome
+		if err := env.GetWorkflowResult(&got); err != nil {
+			t.Fatalf("workflow result: %v", err)
+		}
+		if got.Err != "" {
+			return got.Result, events, mock, &carriedError{text: got.Err, notStarted: got.NotStarted}
+		}
+		return got.Result, events, mock, nil
+	}
+	wantEvents := func(t *testing.T, got []string, want ...string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("events = %v, want %v", got, want)
+		}
+	}
+
+	t.Run("marks stale around one command on the first tagged host without a probe", func(t *testing.T) {
+		result, events, mock, err := run(t, []*noderegistry.DatacenterNode{untagged, tagged("scontrol-1"), tagged("scontrol-2")},
+			&commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{Stdout: "group n[1-2] exit=0\n"}}, 0, nil)
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		if result.Stdout != "group n[1-2] exit=0\n" {
+			t.Errorf("stdout = %q", result.Stdout)
+		}
+		wantEvents(t, events, "stale n1,n2", "command scontrol-1", "stale n1,n2")
+		if got := mock.GetExecuteCommandCallCount(); got != 1 {
+			t.Errorf("commands = %d, want 1: a probe would be a second command", got)
+		}
+		mock.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{NodeID: "scontrol-1", Command: script, Timeout: 90 * time.Second})
+	})
+
+	t.Run("a non-zero exit is a result and still marks stale after", func(t *testing.T) {
+		result, events, _, err := run(t, []*noderegistry.DatacenterNode{tagged("scontrol-1")},
+			&commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{ExitCode: 3, Stdout: "group n[1-2] exit=3\n"}}, 0, nil)
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		if result.ExitCode != 3 {
+			t.Errorf("exit code = %d, want 3", result.ExitCode)
+		}
+		wantEvents(t, events, "stale n1,n2", "command scontrol-1", "stale n1,n2")
+	})
+
+	t.Run("a failed mark after the script returns the result with the error", func(t *testing.T) {
+		result, events, _, err := run(t, []*noderegistry.DatacenterNode{tagged("scontrol-1")},
+			&commandtest.MockCommandResponse{Result: &command.ExecuteCommandResult{Stdout: "group n[1-2] exit=0\n"}}, 2, fmt.Errorf("db down"))
+		if err == nil || !strings.Contains(err.Error(), "db down") {
+			t.Errorf("err = %v, want the mark failure", err)
+		}
+		if result == nil || result.Stdout != "group n[1-2] exit=0\n" {
+			t.Errorf("result = %+v, want the script's result alongside the error", result)
+		}
+		if len(events) < 3 || events[1] != "command scontrol-1" {
+			t.Errorf("events = %v, want the command between the marks", events)
+		}
+	})
+
+	t.Run("a transport failure is an error and still marks stale after", func(t *testing.T) {
+		t.Parallel()
+		_, events, _, err := run(t, []*noderegistry.DatacenterNode{tagged("scontrol-1")},
+			&commandtest.MockCommandResponse{Error: fmt.Errorf("connection lost")}, 0, nil)
+		if err == nil || !strings.Contains(err.Error(), "connection lost") {
+			t.Errorf("err = %v, want the transport failure", err)
+		}
+		if errors.Is(err, ErrScontrolNotStarted) {
+			t.Errorf("err = %v, want no sentinel once the command started", err)
+		}
+		wantEvents(t, events, "stale n1,n2", "command scontrol-1", "stale n1,n2")
+	})
+
+	t.Run("no tagged host is an error and still marks stale after", func(t *testing.T) {
+		t.Parallel()
+		_, events, _, err := run(t, []*noderegistry.DatacenterNode{untagged}, &commandtest.MockCommandResponse{}, 0, nil)
+		if err == nil || !strings.Contains(err.Error(), "no scontrol host") {
+			t.Errorf("err = %v, want no scontrol host", err)
+		}
+		if !errors.Is(err, ErrScontrolNotStarted) {
+			t.Errorf("err = %v, want the not-started sentinel: no command was sent", err)
+		}
+		wantEvents(t, events, "stale n1,n2", "stale n1,n2")
+	})
+
+	t.Run("a failed first mark runs nothing", func(t *testing.T) {
+		t.Parallel()
+		_, events, mock, err := run(t, []*noderegistry.DatacenterNode{tagged("scontrol-1")}, &commandtest.MockCommandResponse{}, 1, fmt.Errorf("db down"))
+		if err == nil || !strings.Contains(err.Error(), "db down") {
+			t.Errorf("err = %v, want the mark failure", err)
+		}
+		if !errors.Is(err, ErrScontrolNotStarted) {
+			t.Errorf("err = %v, want the not-started sentinel", err)
+		}
+		// the activity retries its own failure, so only the absence of a command is pinned
+		if slices.Contains(events, "command scontrol-1") || mock.GetExecuteCommandCallCount() != 0 {
+			t.Errorf("events = %v, want no command after a failed first mark", events)
+		}
+	})
+}
+
+func TestScontrolInvocation(t *testing.T) {
+	for _, tc := range []struct {
+		useSudo bool
+		want    string
+	}{
+		{useSudo: true, want: "sudo $(which scontrol)"},
+		{useSudo: false, want: "$(which scontrol)"},
+	} {
+		t.Run(fmt.Sprintf("sudo=%t", tc.useSudo), func(t *testing.T) {
+			var testSuite testsuite.WorkflowTestSuite
+			env := testSuite.NewTestWorkflowEnvironment()
+			sm := &Module{useSudo: tc.useSudo}
+			env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) { return sm.ScontrolInvocation(ctx) })
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow: %v", err)
+			}
+			var got string
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatalf("workflow result: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("invocation = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestScontrolHostFiltersAreShared(t *testing.T) {
+	sm := &Module{clusterID: "test-cluster", scontrolNodeTag: "scontrol-host"}
+	wantFilters := noderegistry.ListNodesWithFiltersArgs{
+		ClusterIDs: []string{"test-cluster"},
+		SyncStatus: noderegistry.SyncStatusCurrent,
+		Page:       1,
+		PageSize:   10,
+		Randomize:  true,
+		Tags:       []string{"scontrol-host"},
+	}
+	if got := sm.scontrolHostFilters(); !reflect.DeepEqual(got, wantFilters) {
+		t.Errorf("filters = %+v, want %+v", got, wantFilters)
+	}
+
+	node := &noderegistry.DatacenterNode{
+		ClusterID: "test-cluster", DatacenterNodeID: "scontrol-1", Tags: []string{"scontrol-host"},
+		Sync: noderegistry.SyncInfo{Status: noderegistry.SyncStatusCurrent},
+	}
+	mock := commandtest.NewMockCommandExecutor(map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
+		commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{NodeID: "scontrol-1", Command: "which", Args: []string{"scontrol"}}): {
+			Result: &command.ExecuteCommandResult{},
+		},
+	})
+	sm.command = mock
+	sm.noderegistry = &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{node}}
+	var testSuite testsuite.WorkflowTestSuite
+	env := testSuite.NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
+		got, err := sm.GetScontrolNode(ctx, false)
+		if err != nil {
+			return "", err
+		}
+		return got.DatacenterNodeID, nil
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("workflow: %v", err)
+	}
+	var id string
+	if err := env.GetWorkflowResult(&id); err != nil {
+		t.Fatalf("workflow result: %v", err)
+	}
+	if id != "scontrol-1" {
+		t.Errorf("host = %q, want scontrol-1", id)
+	}
 }

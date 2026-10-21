@@ -21,10 +21,10 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 // Module handles recidivism detection and analysis.

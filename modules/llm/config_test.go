@@ -14,7 +14,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/llmclient"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/llmclient"
 )
 
 func TestModuleConfig_Validate(t *testing.T) {

@@ -927,7 +927,7 @@ func (p *wikiParser) tokenizeInline(text string) []textSegment {
 			}
 		}
 
-		current += string(text[i])
+		current += text[i : i+1]
 		i++
 	}
 

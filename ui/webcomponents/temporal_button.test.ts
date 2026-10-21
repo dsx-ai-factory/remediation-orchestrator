@@ -68,12 +68,12 @@ describe('temporal-button navigation', () => {
             clickBadge(element, 'Timeline')
             clickBadge(element, 'Debug')
             for (const [index, path] of [
-                '/script/timeline',
-                '/script/debug',
+                '/script/analysis?view=timeline',
+                '/script/analysis?view=debugger',
             ].entries()) {
                 expect(open).toHaveBeenNthCalledWith(
                     index + 1,
-                    `${path}?workflow_id=tenant%3Aworkflow%2Fid&run_id=run%3Fattempt%3D1&tenant=page%2Ftenant`,
+                    `${path}&workflow_id=tenant%3Aworkflow%2Fid&run_id=run%3Fattempt%3D1&tenant=page%2Ftenant`,
                     '_blank'
                 )
             }
@@ -89,13 +89,13 @@ describe('temporal-button navigation', () => {
         sessionStorage.setItem('selectedTenantID', 'new tenant')
         clickBadge(element, 'Timeline')
         expect(open).toHaveBeenLastCalledWith(
-            '/script/timeline?workflow_id=tenant%3Aworkflow%2Fid&run_id=run%3Fattempt%3D1&tenant=new+tenant',
+            '/script/analysis?view=timeline&workflow_id=tenant%3Aworkflow%2Fid&run_id=run%3Fattempt%3D1&tenant=new+tenant',
             '_blank'
         )
         sessionStorage.clear()
         clickBadge(element, 'Debug')
         expect(open).toHaveBeenLastCalledWith(
-            '/script/debug?workflow_id=tenant%3Aworkflow%2Fid&run_id=run%3Fattempt%3D1',
+            '/script/analysis?view=debugger&workflow_id=tenant%3Aworkflow%2Fid&run_id=run%3Fattempt%3D1',
             '_blank'
         )
     })

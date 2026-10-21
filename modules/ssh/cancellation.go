@@ -13,7 +13,6 @@ package ssh
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,38 +21,19 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sshexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 const (
-	defaultCancellationGracePeriod               = 5 * time.Second
-	cancellationProbeInterval                    = 100 * time.Millisecond
-	cancellationCleanupExecutionMargin           = time.Minute
-	cancellationCleanupRetryMargin               = 2 * time.Minute
-	cancellationRequestedFileName                = "cancel.requested"
-	processIdentityFileName                      = "cmd.identity"
-	cancellationCleanupActivityName              = "cancel_bash"
-	cancellationCleanupOutcomeNoProcess          = "no_process"
-	cancellationCleanupOutcomeAlreadyCompleted   = "already_completed"
-	cancellationCleanupOutcomeAlreadyStopped     = "already_stopped"
-	cancellationCleanupOutcomeTerminated         = "terminated"
-	cancellationCleanupOutcomeKilled             = "killed"
+	cancellationCleanupExecutionMargin = time.Minute
+	cancellationCleanupRetryMargin     = 2 * time.Minute
+	cancellationCleanupActivityName    = "cancel_bash"
+	// Classifications this side records; the remote script never prints them.
 	cancellationCleanupOutcomeConnectionFailure  = "connection_failure"
 	cancellationCleanupOutcomeExecutionFailure   = "execution_failure"
 	cancellationCleanupOutcomeTerminationFailure = "termination_failure"
 )
-
-func bashManagementDirectory(baseDirectory, runID, activityID, executionHandle string) (string, error) {
-	if executionHandle == "" {
-		return filepath.Join(baseDirectory, runID, activityID), nil
-	}
-	parsedHandle, err := uuid.Parse(executionHandle)
-	if err != nil || parsedHandle.String() != executionHandle {
-		return "", fmt.Errorf("invalid SSH execution handle")
-	}
-	return filepath.Join(baseDirectory, runID, executionHandle), nil
-}
 
 func newBashExecutionHandle(ctx workflow.Context) (string, error) {
 	encoded := workflow.SideEffect(ctx, func(workflow.Context) interface{} {
@@ -151,7 +131,7 @@ func (sa *sshActivities) cancelBashActivity(ctx context.Context, args cancelBash
 	}
 
 	activityInfo := activity.GetInfo(ctx)
-	managementDirectory, err := bashManagementDirectory(
+	managementDirectory, err := sshexec.ManagementDirectory(
 		sa.config.ExecutionManagementDirectory,
 		activityInfo.WorkflowExecution.RunID,
 		activityInfo.ActivityID,
@@ -174,8 +154,8 @@ func (sa *sshActivities) cancelBashActivity(ctx context.Context, args cancelBash
 	}
 	defer closeClient()
 
-	executor := &sshBashExecutor{client: client, logger: activity.GetLogger(ctx)}
-	result, err := executor.executeCommandDirectly(ctx, renderTerminationCommandWithGrace(managementDirectory, args.KeepDescendantsAlive, args.CancellationGracePeriod))
+	executor := &sshexec.Executor{Client: client, Logger: activity.GetLogger(ctx)}
+	result, err := executor.ExecuteDirectly(ctx, sshexec.TerminationCommand(managementDirectory, args.KeepDescendantsAlive, args.CancellationGracePeriod))
 	if err != nil {
 		if sa.metrics != nil {
 			sa.metrics.RecordCancellationCleanup(ctx, cancellationCleanupOutcomeExecutionFailure)
@@ -193,13 +173,7 @@ func (sa *sshActivities) cancelBashActivity(ctx context.Context, args cancelBash
 			fmt.Errorf("cleanup exited with status %d: %s", result.ExitCode, strings.TrimSpace(result.Stderr)),
 		)
 	}
-	switch outcome {
-	case cancellationCleanupOutcomeNoProcess,
-		cancellationCleanupOutcomeAlreadyCompleted,
-		cancellationCleanupOutcomeAlreadyStopped,
-		cancellationCleanupOutcomeTerminated,
-		cancellationCleanupOutcomeKilled:
-	default:
+	if !sshexec.IsCleanupOutcome(outcome) {
 		if sa.metrics != nil {
 			sa.metrics.RecordCancellationCleanup(ctx, cancellationCleanupOutcomeExecutionFailure)
 		}
@@ -213,155 +187,4 @@ func (sa *sshActivities) cancelBashActivity(ctx context.Context, args cancelBash
 		sa.metrics.RecordCancellationCleanup(ctx, outcome)
 	}
 	return &cancelBashActivityResult{Outcome: outcome}, nil
-}
-
-func renderTerminationCommand(managementDirectory string, keepDescendantsAlive bool) string {
-	return renderTerminationCommandWithGrace(managementDirectory, keepDescendantsAlive, 0)
-}
-
-func renderTerminationCommandWithGrace(managementDirectory string, keepDescendantsAlive bool, gracePeriod time.Duration) string {
-	if gracePeriod <= 0 {
-		gracePeriod = defaultCancellationGracePeriod
-	}
-	graceAttempts := int((gracePeriod + cancellationProbeInterval - 1) / cancellationProbeInterval)
-	quotedDirectory := command.ShellQuote(managementDirectory)
-	target := `target="-$pid"`
-	probe := `
-	ps -eo pgid=,sess=,stat= | awk -v pgid="$pid" -v session="$expected_session" '
-		$1 == pgid && $3 !~ /^Z/ { found=1; if ($2 != session) mismatch=1 }
-		END { if (mismatch) exit 2; exit found ? 0 : 1 }
-	'
-	status=$?
-	[ "$status" -eq 1 ] && return 1
-	[ "$status" -eq 0 ] || return 2
-	if [ -r "/proc/$pid/stat" ] || ps -p "$pid" >/dev/null 2>&1; then
-		current_session=$(ps -o sess= -p "$pid" 2>/dev/null | tr -d ' ')
-		current_started=$(read_process_started "$pid") || return 2
-		[ "$current_session" = "$expected_session" ] && [ "$current_started" = "$expected_started" ] || return 2
-	fi
-	return 0`
-	if keepDescendantsAlive {
-		target = `target="$pid"`
-		probe = `
-	state=$(ps -o stat= -p "$pid" 2>/dev/null) || return 1
-	case "$state" in Z*) return 1 ;; esac
-	current_session=$(ps -o sess= -p "$pid" 2>/dev/null | tr -d ' ')
-	current_started=$(read_process_started "$pid") || return 2
-	[ "$current_session" = "$expected_session" ] && [ "$current_started" = "$expected_started" ] || return 2
-	return 0`
-	}
-	return fmt.Sprintf(`management_directory=%s
-pid_file="$management_directory/cmd.pid"
-identity_file="$management_directory/%s"
-exit_file="$management_directory/cmd.exit"
-directory_created=false
-prelaunch_file="$management_directory/cancel.prelaunch"
-if ! mkdir -p "$(dirname "$management_directory")"; then
-	printf 'ssh_cancel_cleanup_directory_failed\n' >&2
-	exit 1
-fi
-if mkdir "$management_directory" 2>/dev/null; then
-	directory_created=true
-	if ! (umask 0077; printf 'cancel\n' > "$prelaunch_file"); then
-		printf 'ssh_cancel_cleanup_tombstone_failed\n' >&2
-		exit 1
-	fi
-elif [ ! -d "$management_directory" ]; then
-	printf 'ssh_cancel_cleanup_directory_failed\n' >&2
-	exit 1
-fi
-cancel_tmp="$management_directory/.cancel.requested.$$"
-if ! (umask 0077; printf 'cancel\n' > "$cancel_tmp") || ! mv -f "$cancel_tmp" "$management_directory/%s"; then
-	rm -f "$cancel_tmp"
-	printf 'ssh_cancel_cleanup_tombstone_failed\n' >&2
-	exit 1
-fi
-attempt=0
-while [ "$attempt" -lt 50 ] && { [ ! -s "$pid_file" ] || [ ! -s "$identity_file" ]; }; do
-	attempt=$((attempt + 1))
-	sleep 0.1
-done
-if [ ! -s "$pid_file" ] || [ ! -s "$identity_file" ]; then
-	if [ "$directory_created" = true ] || [ -s "$prelaunch_file" ]; then
-		printf 'no_process\n'
-		exit 0
-	fi
-	printf 'ssh_cancel_cleanup_missing_pid\n' >&2
-	exit 1
-fi
-pid=$(cat "$pid_file")
-case "$pid" in
-	''|*[!0-9]*|0) printf 'ssh_cancel_cleanup_invalid_pid\n' >&2; exit 1 ;;
-esac
-IFS='|' read -r identity_pid expected_session expected_started < "$identity_file"
-if [ "$identity_pid" != "$pid" ] || [ -z "$expected_session" ] || [ -z "$expected_started" ]; then
-	printf 'ssh_cancel_cleanup_invalid_identity\n' >&2
-	exit 1
-fi
-read_process_started() {
-	process_pid=$1
-	if [ -r "/proc/$process_pid/stat" ]; then
-		process_stat=$(cat "/proc/$process_pid/stat") || return 1
-		process_stat=${process_stat##*) }
-		set -- $process_stat
-		[ "$#" -ge 20 ] || return 1
-		printf 'proc:%%s\n' "${20}"
-		return 0
-	fi
-	process_started=$(ps -o lstart= -p "$process_pid" 2>/dev/null) || return 1
-	printf 'ps:%%s\n' "$process_started"
-}
-%s
-probe_target() {
-	%s
-}
-probe_target
-status=$?
-if [ "$status" -eq 1 ]; then
-	if [ -s "$exit_file" ]; then
-		printf 'already_completed\n'
-	else
-		printf 'already_stopped\n'
-	fi
-	exit 0
-fi
-if [ "$status" -ne 0 ]; then
-	printf 'ssh_cancel_cleanup_identity_mismatch\n' >&2
-	exit 1
-fi
-kill -TERM -- "$target" 2>/dev/null || true
-attempt=0
-while [ "$attempt" -lt %d ]; do
-	probe_target
-	status=$?
-	if [ "$status" -eq 1 ]; then
-		printf 'terminated\n'
-		exit 0
-	fi
-	if [ "$status" -ne 0 ]; then
-		printf 'ssh_cancel_cleanup_identity_mismatch\n' >&2
-		exit 1
-	fi
-	attempt=$((attempt + 1))
-	sleep 0.1
-done
-kill -KILL -- "$target" 2>/dev/null || true
-attempt=0
-while [ "$attempt" -lt 50 ]; do
-	probe_target
-	status=$?
-	if [ "$status" -eq 1 ]; then
-		printf 'killed\n'
-		exit 0
-	fi
-	if [ "$status" -ne 0 ]; then
-		printf 'ssh_cancel_cleanup_identity_mismatch\n' >&2
-		exit 1
-	fi
-	attempt=$((attempt + 1))
-	sleep 0.1
-done
-printf 'ssh_cancel_cleanup_survived_kill\n' >&2
-exit 1
-`, quotedDirectory, processIdentityFileName, cancellationRequestedFileName, target, probe, graceAttempts)
 }

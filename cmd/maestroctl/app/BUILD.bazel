@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "app",
+    srcs = [
+        "app.go",
+        "deploy.go",
+        "discover.go",
+        "format.go",
+        "plan.go",
+        "postgresql.go",
+        "prepare.go",
+        "repository.go",
+        "tenants.go",
+        "test.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/cmd/maestroctl/app",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/scriptbundle",
+        "//sdk/scriptbundleapi",
+        "//sdk/scriptbundleplan",
+        "//sdk/scriptprepare",
+        "//sdk/scripttest",
+        "//sdk/version",
+        "//third_party/starlark-go/syntax",
+        "@com_github_bazelbuild_buildtools//build",
+        "@com_github_bmatcuk_doublestar_v4//:doublestar",
+        "@com_github_peterbourgon_ff_v3//ffcli",
+        "@com_github_xi2_xz//:xz",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+        "@org_golang_x_oauth2//:oauth2",
+        "@org_golang_x_oauth2//clientcredentials",
+    ],
+)
+
+go_test(
+    name = "app_test",
+    srcs = [
+        "app_test.go",
+        "deploy_test.go",
+        "discover_test.go",
+        "format_test.go",
+        "modules_link_test.go",
+        "plan_test.go",
+        "postgresql_test.go",
+        "prepare_test.go",
+        "repository_test.go",
+        "test_test.go",
+    ],
+    data = [
+        "//cmd/maestroctl",
+        "//third_party/embedded_postgres:embedded_postgres_txz",
+    ],
+    embed = [":app"],
+    # Proves a downloaded tree runs real PostgreSQL; the download is served locally.
+    tags = ["block-network"],
+    x_defs = {
+        "maestroctlPath": "$(rlocationpath //cmd/maestroctl)",
+        "postgreSQLTxzPath": "$(rlocationpath //third_party/embedded_postgres:embedded_postgres_txz)",
+    },
+    deps = [
+        "//modules/all",
+        "//sdk/scriptbundle",
+        "//sdk/scriptbundleapi",
+        "//sdk/scriptbundleplan",
+        "//sdk/scriptbundlerelease",
+        "//sdk/version",
+        "@rules_go//go/runfiles",
+    ],
+)

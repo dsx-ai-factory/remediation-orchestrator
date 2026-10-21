@@ -13,7 +13,7 @@ package cycletracker
 import (
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 
 	"github.com/neilotoole/slogt"
 

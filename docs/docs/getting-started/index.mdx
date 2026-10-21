@@ -1,0 +1,45 @@
+---
+title: Getting Started
+sidebar_position: 1
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */}
+
+import ComposeBlock from '@site/src/components/ComposeBlock';
+import Link from '@docusaurus/Link';
+
+# Getting Started
+
+## Prerequisites
+
+- Docker compose
+- A checkout of this repository and Bazel, to build the `maestro:latest` image
+
+<a id="run-maestro"></a>
+
+## Run Remediation Orchestrator
+
+Download <Link to="pathname:///docker-compose.yml" target="_self" download>docker-compose.yml</Link>. Build the image from your checkout, then start the stack next to the compose file:
+
+```bash
+bazel run //cmd/maestro:maestro.image.local_load
+docker compose up
+```
+
+Remediation Orchestrator will be available at [http://localhost:6787](http://localhost:6787).
+
+The Compose stack uses sample credentials for local evaluation. For a hosted
+deployment, follow the [deployment checklist](../guides/deployment-checklist.md)
+with your own configuration and secrets.
+
+<ComposeBlock />

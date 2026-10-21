@@ -26,14 +26,14 @@ import (
 	sdktemporal "go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporaltest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 type schedulesUIFixture struct {
@@ -350,7 +350,7 @@ func TestSchedulesListHandlerPreservesTenantQueryParam(t *testing.T) {
 		SelectedTenants: []uuid.UUID{tenantA},
 		TenantID:        "tenant-a",
 	})
-	req := httptest.NewRequest(http.MethodGet, "/debug/schedules?"+router.TenantQueryParam+"=tenant-a", nil).WithContext(ctxA)
+	req := httptest.NewRequest(http.MethodGet, "/workflows/schedules?"+router.TenantQueryParam+"=tenant-a", nil).WithContext(ctxA)
 	rr := httptest.NewRecorder()
 
 	f.tui.schedulesListHandler(rr, req)

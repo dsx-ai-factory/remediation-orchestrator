@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "indexer",
+    srcs = [
+        "http.go",
+        "indexer.go",
+        "indexer_store.go",
+        "metrics.go",
+        "retention.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/indexer",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/core",
+        "//sdk/htmlutil",
+        "//sdk/telemetry",
+        "//sdk/temporalutil",
+        "//sdk/tenantcontext",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//workflow",
+        "@io_temporal_go_sdk_contrib_opentelemetry//:opentelemetry",
+        "@org_golang_x_sync//errgroup",
+    ],
+)
+
+go_test(
+    name = "indexer_test",
+    srcs = [
+        "http_tenant_test.go",
+        "http_test.go",
+        "indexer_test.go",
+    ],
+    embed = [":indexer"],
+    deps = [
+        "//sdk/core",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//testsuite",
+    ],
+)

@@ -18,7 +18,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 // Verifies migration 232: the sniff dispatcher event log and coverage snapshot
@@ -27,7 +28,7 @@ import (
 func TestMigrateTo232_AddsSniffCoverageTables(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
-	migrateSchemaTo(t, pool, 232)
+	schematest.MigrateTo(t, pool, 232)
 
 	t.Run("column and constraint shape", func(t *testing.T) {
 		assertTenantUUIDColumn(t, pool, "screentest_sniff_dispatcher_events", true, false)
@@ -46,7 +47,7 @@ func TestMigrateTo232_AddsSniffCoverageTables(t *testing.T) {
 			{"screentest_sniff_node_test_state", "screentest_sniff_node_test_state_verdict_pair_check"},
 			{"screentest_sniff_node_test_state", "screentest_sniff_node_test_state_last_event_id_fkey"},
 		} {
-			exists, validated := queryConstraint(t, pool, tc.table, tc.constraint)
+			exists, validated := schematest.QueryConstraint(t, pool, tc.table, tc.constraint)
 			if !exists || !validated {
 				t.Errorf("constraint %s: exists=%t validated=%t, want both true", tc.constraint, exists, validated)
 			}
@@ -75,7 +76,7 @@ func TestMigrateTo232_AddsSniffCoverageTables(t *testing.T) {
 			VALUES (@tenant_uuid, now(), 'wf-1', 'run-1', @hostname, @test_name, @event_type)
 			RETURNING id`,
 			pgx.NamedArgs{
-				"tenant_uuid": testTenantUUID, "hostname": hostname,
+				"tenant_uuid": schematest.TestTenantUUID, "hostname": hostname,
 				"test_name": testName, "event_type": eventType,
 			}).Scan(&id)
 		return id, err
@@ -159,28 +160,28 @@ func TestMigrateTo232_AddsSniffCoverageTables(t *testing.T) {
 			t.Fatalf("seed event: %v", err)
 		}
 
-		if err = insertState(t, testTenantUUID, "eligible", "PASSED", true, &eventID); err != nil {
+		if err = insertState(t, schematest.TestTenantUUID, "eligible", "PASSED", true, &eventID); err != nil {
 			t.Errorf("valid state row rejected: %v", err)
 		}
 		cleanupState(t)
 		// No datacenter node id is the normal shape for a node the registry
 		// does not know; the insert helper never sets one.
-		if err = insertState(t, testTenantUUID, "not-in-registry", "", false, nil); err != nil {
+		if err = insertState(t, schematest.TestTenantUUID, "not-in-registry", "", false, nil); err != nil {
 			t.Errorf("state row without datacenter_node_id rejected: %v", err)
 		}
 		cleanupState(t)
-		if err = insertState(t, testTenantUUID, "reserved", "", false, nil); err != nil {
+		if err = insertState(t, schematest.TestTenantUUID, "reserved", "", false, nil); err != nil {
 			t.Errorf("reserved disposition rejected: %v", err)
 		}
 		cleanupState(t)
 
-		assertPgError(t, insertState(t, testTenantUUID, "on-vacation", "", false, nil), checkViolation, "unknown disposition")
-		assertPgError(t, insertState(t, testTenantUUID, "eligible", "PASSED", false, nil), checkViolation, "verdict without timestamp")
-		assertPgError(t, insertState(t, testTenantUUID, "eligible", "", true, nil), checkViolation, "timestamp without verdict")
-		assertPgError(t, insertState(t, testTenantUUID, "eligible", "UNKNOWN", true, nil), checkViolation, "non-verdict in latest_verdict")
+		assertPgError(t, insertState(t, schematest.TestTenantUUID, "on-vacation", "", false, nil), checkViolation, "unknown disposition")
+		assertPgError(t, insertState(t, schematest.TestTenantUUID, "eligible", "PASSED", false, nil), checkViolation, "verdict without timestamp")
+		assertPgError(t, insertState(t, schematest.TestTenantUUID, "eligible", "", true, nil), checkViolation, "timestamp without verdict")
+		assertPgError(t, insertState(t, schematest.TestTenantUUID, "eligible", "UNKNOWN", true, nil), checkViolation, "non-verdict in latest_verdict")
 
 		danglingEventID := eventID + 100_000
-		assertPgError(t, insertState(t, testTenantUUID, "eligible", "", false, &danglingEventID), fkViolation, "dangling last_event_id")
+		assertPgError(t, insertState(t, schematest.TestTenantUUID, "eligible", "", false, &danglingEventID), fkViolation, "dangling last_event_id")
 
 		// The FK is compound so a snapshot row cannot point at another
 		// tenant's event, which is what makes the tenant scoping hold.
@@ -194,7 +195,7 @@ func TestMigrateTo232_AddsSniffCoverageTables(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed event: %v", err)
 		}
-		if err = insertState(t, testTenantUUID, "eligible", "", false, &eventID); err != nil {
+		if err = insertState(t, schematest.TestTenantUUID, "eligible", "", false, &eventID); err != nil {
 			t.Fatalf("seed state: %v", err)
 		}
 
@@ -215,18 +216,18 @@ func TestMigrateTo232_AddsSniffCoverageTables(t *testing.T) {
 		if lastEventID != nil {
 			t.Errorf("last_event_id = %d after event delete, want NULL", *lastEventID)
 		}
-		if tenantUUID != testTenantUUID {
-			t.Errorf("tenant_uuid = %s after event delete, want %s untouched", tenantUUID, testTenantUUID)
+		if tenantUUID != schematest.TestTenantUUID {
+			t.Errorf("tenant_uuid = %s after event delete, want %s untouched", tenantUUID, schematest.TestTenantUUID)
 		}
 	})
 
 	t.Run("down migration drops both tables and up recreates them", func(t *testing.T) {
-		migrateSchemaTo(t, pool, 231)
+		schematest.MigrateTo(t, pool, 231)
 		for _, table := range []string{"screentest_sniff_dispatcher_events", "screentest_sniff_node_test_state"} {
 			assertSniffRelationMissing(t, pool, table)
 		}
 
-		migrateSchemaTo(t, pool, 232)
+		schematest.MigrateTo(t, pool, 232)
 		if _, err := insertEvent(t, "LAUNCHED", &hostname, &testName); err != nil {
 			t.Errorf("insert after round trip rejected: %v", err)
 		}

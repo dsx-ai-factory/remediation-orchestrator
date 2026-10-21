@@ -11,6 +11,7 @@
 package slurm
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -20,11 +21,11 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ratelimiter"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ratelimiter"
 )
 
 // Tests for slurm-specific rate limiter integration
-// The core rate limiter workflow tests are in internal/ratelimiter/ratelimiter_test.go
+// The core rate limiter workflow tests are in sdk/ratelimiter/ratelimiter_test.go
 // These tests verify the slurm module's integration with the generic rate limiter
 
 func waitForRateLimitPermission(ctx workflow.Context) {
@@ -32,6 +33,30 @@ func waitForRateLimitPermission(ctx workflow.Context) {
 		Identifier: slurmRateLimiterIdentifier,
 		WorkflowID: ratelimiter.GetWorkflowName(slurmRateLimiterIdentifier),
 	})
+}
+
+func mockRateLimitGrant(t *testing.T, env *testsuite.TestWorkflowEnvironment, workflowID string, wrongFirst bool) {
+	t.Helper()
+	env.OnSignalExternalWorkflow("default-test-namespace", workflowID, "", "wait-for-rate-limit", mock.Anything).
+		Return(nil).Run(func(args mock.Arguments) {
+		data, err := json.Marshal(args.Get(4))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var request struct {
+			RequestID          string
+			CallbackSignalName string
+		}
+		if err := json.Unmarshal(data, &request); err != nil {
+			t.Fatal(err)
+		}
+		delay := 100 * time.Millisecond
+		if wrongFirst {
+			env.RegisterDelayedCallback(func() { env.SignalWorkflow(request.CallbackSignalName, "wrong-request-id") }, delay)
+			delay *= 2
+		}
+		env.RegisterDelayedCallback(func() { env.SignalWorkflow(request.CallbackSignalName, request.RequestID) }, delay)
+	}).Once()
 }
 
 func TestWaitForRateLimitPermission_Success(t *testing.T) {
@@ -46,19 +71,17 @@ func TestWaitForRateLimitPermission_Success(t *testing.T) {
 
 	env.RegisterWorkflow(testWorkflow)
 
-	// Mock the signal to rate limiter - we need to use mock.Anything to match the struct
 	workflowName := ratelimiter.GetWorkflowName(slurmRateLimiterIdentifier)
-	env.OnSignalExternalWorkflow("default-test-namespace", workflowName, "", "wait-for-rate-limit", mock.Anything).Return(nil).Once()
-
-	// Simulate receiving permission signal
-	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow("call-permitted-by-rate-limiter", "test-request-id")
-	}, 100*time.Millisecond)
+	mockRateLimitGrant(t, env, workflowName, false)
+	started := env.Now()
 
 	env.ExecuteWorkflow(testWorkflow)
 
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
+	if elapsed := env.Now().Sub(started); elapsed != 100*time.Millisecond {
+		t.Fatalf("permission wait = %s, want 100ms", elapsed)
+	}
 }
 
 func TestWaitForRateLimitPermission_Timeout(t *testing.T) {
@@ -96,23 +119,17 @@ func TestWaitForRateLimitPermission_WrongRequestID(t *testing.T) {
 
 	env.RegisterWorkflow(testWorkflow)
 
-	// Mock the signal to rate limiter
 	workflowName := ratelimiter.GetWorkflowName(slurmRateLimiterIdentifier)
-	env.OnSignalExternalWorkflow("default-test-namespace", workflowName, "", "wait-for-rate-limit", mock.Anything).Return(nil).Once()
-
-	// Send wrong request ID first, then correct one
-	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow("call-permitted-by-rate-limiter", "wrong-request-id")
-	}, 100*time.Millisecond)
-
-	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow("call-permitted-by-rate-limiter", "correct-request-id")
-	}, 200*time.Millisecond)
+	mockRateLimitGrant(t, env, workflowName, true)
+	started := env.Now()
 
 	env.ExecuteWorkflow(testWorkflow)
 
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
+	if elapsed := env.Now().Sub(started); elapsed != 200*time.Millisecond {
+		t.Fatalf("permission wait = %s, want 200ms", elapsed)
+	}
 }
 
 func TestWaitForRateLimitPermission_SignalError(t *testing.T) {
@@ -149,17 +166,16 @@ func TestWaitForRateLimitPermission_UsesCorrectWorkflowName(t *testing.T) {
 
 	env.RegisterWorkflow(testWorkflow)
 
-	// Verify it uses the slurm rate limiter workflow name
-	env.OnSignalExternalWorkflow("default-test-namespace", "slurm_rate_limiter", "", "wait-for-rate-limit", mock.Anything).Return(nil).Once()
-
-	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow("call-permitted-by-rate-limiter", "test-request-id")
-	}, 100*time.Millisecond)
+	mockRateLimitGrant(t, env, "slurm_rate_limiter", false)
+	started := env.Now()
 
 	env.ExecuteWorkflow(testWorkflow)
 
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
+	if elapsed := env.Now().Sub(started); elapsed != 100*time.Millisecond {
+		t.Fatalf("permission wait = %s, want 100ms", elapsed)
+	}
 }
 
 func TestSlurmRateLimiterIdentifier(t *testing.T) {

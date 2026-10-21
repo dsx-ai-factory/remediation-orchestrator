@@ -19,7 +19,6 @@ import (
 	"net/netip"
 	"os"
 	"sort"
-	"strings"
 	"time"
 
 	pgx "github.com/jackc/pgx/v5"
@@ -46,13 +45,14 @@ import (
 	watchtools "k8s.io/client-go/tools/watch"
 	executil "k8s.io/client-go/util/exec"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
-	topo "github.com/dsx-ai-factory/remediation-orchestrator/internal/topology"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/shellquote"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	topo "github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 )
 
 // Activities holds the kubeconfig path and provides helpers for interacting
@@ -295,15 +295,17 @@ func (a *Activities) executeOnNode(ctx context.Context, args executeOnNodeArgs) 
 	}, nil
 }
 
+func podShellCommand(command string, args []string) []string {
+	// Command intentionally supports shell programs; Args must remain literal data.
+	for _, arg := range args {
+		command += " " + shellquote.Quote(arg)
+	}
+	return []string{"/bin/sh", "-c", command}
+}
+
 // createExecutorPod creates an ephemeral pod that runs the specified command on a node.
 func (a *Activities) createExecutorPod(ctx context.Context, clientset kubernetes.Interface, podName string, args executeOnNodeArgs) (*coreV1.Pod, error) {
-	// Build the full command string and run it through a shell
-	// This allows running commands like "echo hello" or "cat /etc/hosts | grep foo"
-	fullCmd := args.Command
-	if len(args.Args) > 0 {
-		fullCmd = args.Command + " " + strings.Join(args.Args, " ")
-	}
-	cmd := []string{"/bin/sh", "-c", fullCmd}
+	cmd := podShellCommand(args.Command, args.Args)
 
 	env := make([]coreV1.EnvVar, 0, len(args.Environment))
 	for k, v := range args.Environment {
@@ -1847,11 +1849,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		}
 	}
 
-	fullCmd := args.Command
-	if len(args.Args) > 0 {
-		fullCmd = args.Command + " " + strings.Join(args.Args, " ")
-	}
-	cmd := []string{"/bin/sh", "-c", fullCmd}
+	cmd := podShellCommand(args.Command, args.Args)
 
 	req := clientset.CoreV1().RESTClient().Post().
 		Resource("pods").

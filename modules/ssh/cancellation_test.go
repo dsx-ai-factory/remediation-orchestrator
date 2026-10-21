@@ -11,15 +11,8 @@
 package ssh
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
-	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -28,216 +21,12 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sshexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
-
-func TestTerminationCommandStopsRemoteProcessAfterTerm(t *testing.T) {
-	command := exec.Command("tail", "-f", "/dev/null")
-	if err := command.Start(); err != nil {
-		t.Fatalf("start process: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = command.Process.Kill()
-		_ = command.Wait()
-	})
-
-	managementDirectory := t.TempDir()
-	writeManagedProcessIdentity(t, managementDirectory, command.Process.Pid)
-	result, err := exec.CommandContext(t.Context(), "bash", "-c", renderTerminationCommand(managementDirectory, true)).CombinedOutput()
-	if err != nil {
-		t.Fatalf("termination command: %v: %s", err, result)
-	}
-	if got := strings.TrimSpace(string(result)); got != cancellationCleanupOutcomeTerminated {
-		t.Fatalf("termination outcome = %q, want %q", got, cancellationCleanupOutcomeTerminated)
-	}
-}
-
-func TestTerminationCommandWaitsForKillToTakeEffect(t *testing.T) {
-	command := exec.Command("bash", "-c", `trap '' TERM; exec tail -f /dev/null`)
-	if err := command.Start(); err != nil {
-		t.Fatalf("start process: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = command.Process.Kill()
-		_ = command.Wait()
-	})
-
-	managementDirectory := t.TempDir()
-	writeManagedProcessIdentity(t, managementDirectory, command.Process.Pid)
-	result, err := exec.CommandContext(t.Context(), "bash", "-c", renderTerminationCommand(managementDirectory, true)).CombinedOutput()
-	if err != nil {
-		t.Fatalf("termination command: %v: %s", err, result)
-	}
-	if got := strings.TrimSpace(string(result)); got != cancellationCleanupOutcomeKilled {
-		t.Fatalf("termination outcome = %q, want %q", got, cancellationCleanupOutcomeKilled)
-	}
-}
-
-func TestTerminationCommandStopsRemoteProcessGroup(t *testing.T) {
-	command := exec.Command("tail", "-f", "/dev/null")
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := command.Start(); err != nil {
-		t.Fatalf("start process group: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = command.Process.Kill()
-		_ = command.Wait()
-	})
-
-	managementDirectory := t.TempDir()
-	writeManagedProcessIdentity(t, managementDirectory, command.Process.Pid)
-	result, err := exec.CommandContext(t.Context(), "bash", "-c", renderTerminationCommand(managementDirectory, false)).CombinedOutput()
-	if err != nil {
-		t.Fatalf("process-group termination command: %v: %s", err, result)
-	}
-	if got := strings.TrimSpace(string(result)); got != cancellationCleanupOutcomeTerminated {
-		t.Fatalf("process-group termination outcome = %q, want %q", got, cancellationCleanupOutcomeTerminated)
-	}
-}
-
-func TestTerminationCommandTreatsMissingDirectoryAsNoProcess(t *testing.T) {
-	managementDirectory := filepath.Join(t.TempDir(), "not-created")
-	result, err := exec.CommandContext(t.Context(), "bash", "-c", renderTerminationCommand(managementDirectory, false)).CombinedOutput()
-	if err != nil {
-		t.Fatalf("termination command: %v: %s", err, result)
-	}
-	if got := strings.TrimSpace(string(result)); got != cancellationCleanupOutcomeNoProcess {
-		t.Fatalf("termination outcome = %q, want %q", got, cancellationCleanupOutcomeNoProcess)
-	}
-	if _, err := os.Stat(filepath.Join(managementDirectory, cancellationRequestedFileName)); err != nil {
-		t.Fatalf("cancellation tombstone was not persisted before reporting no process: %v", err)
-	}
-}
-
-func TestTerminationCommandFailsWhenLaunchedProcessHasNoPID(t *testing.T) {
-	result, err := exec.CommandContext(t.Context(), "bash", "-c", renderTerminationCommand(t.TempDir(), false)).CombinedOutput()
-	if err == nil {
-		t.Fatalf("termination command output = %q, want missing-PID failure", result)
-	}
-	if !strings.Contains(string(result), "ssh_cancel_cleanup_missing_pid") {
-		t.Fatalf("termination command output = %q, want bounded missing-PID classification", result)
-	}
-}
-
-func TestTerminationCommandDoesNotTrustCompletedFileWithLiveProcessGroup(t *testing.T) {
-	command := exec.Command("tail", "-f", "/dev/null")
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := command.Start(); err != nil {
-		t.Fatalf("start process group: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = command.Process.Kill()
-		_ = command.Wait()
-	})
-
-	managementDirectory := t.TempDir()
-	writeManagedProcessIdentity(t, managementDirectory, command.Process.Pid)
-	if err := os.WriteFile(filepath.Join(managementDirectory, "cmd.exit"), []byte("0\n"), 0o600); err != nil {
-		t.Fatalf("write completed marker: %v", err)
-	}
-	result, err := exec.CommandContext(t.Context(), "bash", "-c", renderTerminationCommand(managementDirectory, false)).CombinedOutput()
-	if err != nil {
-		t.Fatalf("termination command: %v: %s", err, result)
-	}
-	if got := strings.TrimSpace(string(result)); got == cancellationCleanupOutcomeAlreadyCompleted {
-		t.Fatalf("termination outcome = %q, must prove the process group stopped despite cmd.exit", got)
-	}
-}
-
-func TestTerminationCommandRejectsStaleProcessIdentity(t *testing.T) {
-	command := exec.Command("tail", "-f", "/dev/null")
-	if err := command.Start(); err != nil {
-		t.Fatalf("start process: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = command.Process.Kill()
-		_ = command.Wait()
-	})
-
-	managementDirectory := t.TempDir()
-	if err := os.WriteFile(filepath.Join(managementDirectory, "cmd.pid"), []byte(strconv.Itoa(command.Process.Pid)), 0o600); err != nil {
-		t.Fatalf("write PID file: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(managementDirectory, processIdentityFileName), []byte(strconv.Itoa(command.Process.Pid)+"|stale-session|stale-start\n"), 0o600); err != nil {
-		t.Fatalf("write stale process identity: %v", err)
-	}
-	result, err := exec.CommandContext(t.Context(), "bash", "-c", renderTerminationCommand(managementDirectory, true)).CombinedOutput()
-	if err == nil {
-		t.Fatalf("termination command output = %q, want identity failure", result)
-	}
-	if !strings.Contains(string(result), "ssh_cancel_cleanup_identity_mismatch") {
-		t.Fatalf("termination command output = %q, want identity mismatch", result)
-	}
-	if err := command.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("stale identity caused the unrelated process to be signaled: %v", err)
-	}
-}
-
-func TestTerminationCommandKeepsDescendantsAliveWhenRequested(t *testing.T) {
-	command := exec.CommandContext(t.Context(), "bash", "-c", `tail -f /dev/null & printf '%s\n' "$!"; wait`)
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	childPIDStream, pipeErr := command.StdoutPipe()
-	if pipeErr != nil {
-		t.Fatalf("open descendant PID stream: %v", pipeErr)
-	}
-	if startErr := command.Start(); startErr != nil {
-		t.Fatalf("start wrapper and descendant: %v", startErr)
-	}
-	t.Cleanup(func() {
-		_ = command.Process.Kill()
-		_ = command.Wait()
-	})
-	childPIDText, err := bufio.NewReader(childPIDStream).ReadString('\n')
-	if err != nil {
-		t.Fatalf("receive descendant PID: %v", err)
-	}
-	childPID, err := strconv.Atoi(strings.TrimSpace(childPIDText))
-	if err != nil {
-		t.Fatalf("parse descendant PID: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = syscall.Kill(childPID, syscall.SIGKILL)
-	})
-
-	managementDirectory := t.TempDir()
-	writeManagedProcessIdentity(t, managementDirectory, command.Process.Pid)
-	result, err := exec.CommandContext(t.Context(), "bash", "-c", renderTerminationCommand(managementDirectory, true)).CombinedOutput()
-	if err != nil {
-		t.Fatalf("termination command: %v: %s", err, result)
-	}
-	if err := syscall.Kill(childPID, 0); err != nil {
-		t.Fatalf("descendant did not survive wrapper-only cancellation: %v", err)
-	}
-}
-
-func writeManagedProcessIdentity(t *testing.T, managementDirectory string, pid int) {
-	t.Helper()
-	identity, err := exec.CommandContext(t.Context(), "bash", "-c", `
-pid=$1
-session=$(ps -o sess= -p "$pid" | tr -d ' ')
-if [ -r "/proc/$pid/stat" ]; then
-	stat=$(cat "/proc/$pid/stat")
-	stat=${stat##*) }
-	set -- $stat
-	started="proc:${20}"
-else
-	started="ps:$(ps -o lstart= -p "$pid")"
-fi
-printf '%s|%s|%s\n' "$pid" "$session" "$started"
-`, "bash", strconv.Itoa(pid)).Output()
-	if err != nil {
-		t.Fatalf("read process identity: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(managementDirectory, "cmd.pid"), []byte(strconv.Itoa(pid)), 0o600); err != nil {
-		t.Fatalf("write PID file: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(managementDirectory, processIdentityFileName), identity, 0o600); err != nil {
-		t.Fatalf("write process identity: %v", err)
-	}
-}
 
 func TestVersionedBashCleansUpCancellationDuringRetryBackoff(t *testing.T) {
 	module := cancellationWorkflowTestModule()
@@ -254,7 +43,7 @@ func TestVersionedBashCleansUpCancellationDuringRetryBackoff(t *testing.T) {
 	environment.RegisterActivityWithOptions(
 		func(_ context.Context, args cancelBashActivityArgs) (*cancelBashActivityResult, error) {
 			cleanupArgs = args
-			return &cancelBashActivityResult{Outcome: cancellationCleanupOutcomeTerminated}, nil
+			return &cancelBashActivityResult{Outcome: sshexec.OutcomeTerminated}, nil
 		},
 		activity.RegisterOptions{Name: "ssh/" + cancellationCleanupActivityName},
 	)
@@ -292,7 +81,7 @@ func TestVersionedBashWaitsForActiveAttemptCleanup(t *testing.T) {
 				return nil, errors.New("cleanup used a different execution handle")
 			}
 			cleanupCompleted = true
-			return &cancelBashActivityResult{Outcome: cancellationCleanupOutcomeTerminated}, nil
+			return &cancelBashActivityResult{Outcome: sshexec.OutcomeTerminated}, nil
 		},
 		activity.RegisterOptions{Name: "ssh/" + cancellationCleanupActivityName},
 	)
@@ -435,13 +224,6 @@ func TestExecuteCommandUsesCancellationHandleAndDescendantPolicy(t *testing.T) {
 	}
 }
 
-func TestRenderTerminationCommandUsesRequestedGracePeriod(t *testing.T) {
-	command := renderTerminationCommandWithGrace("/tmp/execution", false, 12*time.Second)
-	if !strings.Contains(command, `while [ "$attempt" -lt 120 ]; do`) {
-		t.Fatalf("termination command does not use requested grace period:\n%s", command)
-	}
-}
-
 func TestCancellationCleanupActivityOptionsUseRequestedGracePeriod(t *testing.T) {
 	gracePeriod := 3 * time.Minute
 	var activityOptions workflow.ActivityOptions
@@ -455,12 +237,6 @@ func TestCancellationCleanupActivityOptionsUseRequestedGracePeriod(t *testing.T)
 	}
 	if options := cancellationCleanupActivityOptions(0); len(options) != 0 {
 		t.Fatalf("default cleanup options = %#v, want registration defaults", options)
-	}
-}
-
-func TestBashManagementDirectoryRejectsUntrustedHandle(t *testing.T) {
-	if _, err := bashManagementDirectory("/var/lib/maestro", "run", "activity", "../other"); err == nil {
-		t.Fatal("bashManagementDirectory() accepted a path-like execution handle")
 	}
 }
 

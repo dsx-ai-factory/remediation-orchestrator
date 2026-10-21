@@ -18,8 +18,8 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dpurecovery"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dpurecovery"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 type (
@@ -55,14 +55,33 @@ func (m *Module) addDpuCompletionBinding(dict scriptrt.StarDict) {
 		"Complete this workflow run's durable nico-host/<host-id> claim using fresh typed evidence from nico.wait_for_dpu_recovery. Requires the same verified data-hall/site identity and incident; foreign, failed, expired, or dictionary evidence is rejected. The recorded cooldown starts on completion. NICo allocation exclusion is not removed. Example: claim.complete_dpu_recovery(recovery_result).",
 		[]scriptrt.Param{{Name: "recovery", Doc: "Recovered typed result returned in this workflow by NICo's recovery monitor."}},
 		[]scriptrt.Return{{Name: "completed", Doc: "Whether verified owner completion succeeded."}},
-		func(ctx workflow.Context, evidence *dpurecovery.Result) (bool, error) {
+		func(ctx workflow.Context, evidence *dpurecovery.Result) (completed bool, returnErr error) {
+			outcome := "rejected"
+			defer func() {
+				workflow.GetMetricsHandler(ctx).WithTags(map[string]string{"outcome": outcome}).Counter("maestro_dpu_claim_completions_total").Inc(1)
+				info := workflow.GetInfo(ctx)
+				fields := []any{"operation", "claim_completion", "outcome", outcome, "workflow_id", info.WorkflowExecution.ID, "run_id", info.WorkflowExecution.RunID}
+				if evidence != nil {
+					fields = append(fields, "host_machine_id", evidence.HostMachineID, "incident_key", evidence.IncidentKey, "data_hall", evidence.DataHall, "site_id", evidence.SiteID)
+				}
+				if returnErr != nil {
+					fields = append(fields, "error", returnErr.Error())
+					workflow.GetLogger(ctx).Warn("DPU remediation audit", fields...)
+					return
+				}
+				workflow.GetLogger(ctx).Info("DPU remediation audit", fields...)
+			}()
 			info := workflow.GetInfo(ctx)
 			if err := evidence.ValidateOwner(info.WorkflowExecution.ID, info.WorkflowExecution.RunID, workflow.Now(ctx)); err != nil {
 				return false, err
 			}
+			outcome = "failed"
 			result, err := m.completeDpuRecoveryFn(ctx, completeDpuRecoveryArgs{Evidence: evidence}).Get(ctx)
 			if err != nil {
 				return false, err
+			}
+			if result.Completed {
+				outcome = "completed"
 			}
 			return result.Completed, nil
 		},

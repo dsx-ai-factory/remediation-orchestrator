@@ -21,12 +21,13 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sshexec"
 )
 
 func TestNewBashActivityResultIncludesNodeLocalArtifacts(t *testing.T) {
 	t.Parallel()
 
-	got := newBashActivityResult(&execResult{
+	got := newBashActivityResult(&sshexec.Result{
 		ExitCode: 17,
 		Stdout:   "synthetic stdout",
 		Stderr:   "synthetic stderr",

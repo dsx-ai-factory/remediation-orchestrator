@@ -20,8 +20,8 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	coreV1 "k8s.io/api/core/v1"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -30,12 +30,12 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 const (
@@ -809,7 +809,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "command", Doc: "The command to execute."},
 				{Name: "timeout", Doc: "Timeout for the command execution as a duration string (e.g. '5m', '1h'). Defaults to 5m.", Optional: true, Default: "5m"},
 				{Name: "image", Doc: "The container image to use. Defaults to busybox:latest.", Optional: true, Default: "busybox:latest"},
-				{Name: "args", Doc: "Arguments to pass to the command.", Optional: true, Default: []string{}},
+				{Name: "args", Doc: "Literal arguments to append to the command; shell syntax belongs in command.", Optional: true, Default: []string{}},
 				{Name: "env", Doc: "Environment variables as a dict.", Optional: true, Default: map[string]string{}},
 			},
 			[]scriptrt.Return{
@@ -1071,7 +1071,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			[]scriptrt.Param{
 				{Name: "pod", Doc: "The PodHandle from create_pod or pod_handle."},
 				{Name: "command", Doc: "The command to execute."},
-				{Name: "args", Doc: "Arguments to pass to the command.", Optional: true, Default: []string{}},
+				{Name: "args", Doc: "Literal arguments to append to the command; shell syntax belongs in command.", Optional: true, Default: []string{}},
 				{Name: "timeout", Doc: "Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m.", Optional: true, Default: "5m"},
 			},
 			[]scriptrt.Return{

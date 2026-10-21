@@ -162,11 +162,12 @@ class TemporalButton extends HTMLElement {
     }
 
     private getMaestroURL(path: string): string {
-        const query = new URLSearchParams({
-            workflow_id: this._workflowID || '',
-            run_id: this._runID || '',
-        })
-        return window.maestro.navigate(`${path}?${query}`)
+        const destination = new URL(path, window.location.origin)
+        destination.searchParams.set('workflow_id', this._workflowID || '')
+        destination.searchParams.set('run_id', this._runID || '')
+        return window.maestro.navigate(
+            `${destination.pathname}${destination.search}${destination.hash}`
+        )
     }
 
     private getGrafanaURL(): string {
@@ -298,13 +299,13 @@ class TemporalButton extends HTMLElement {
 
         const badges: string[] = [
             this.renderBadge({
-                url: '/script/timeline',
+                url: '/script/analysis?view=timeline',
                 tooltip: 'Timeline',
                 icon: TEMPORAL_ICONS.timeline,
                 tenantAware: true,
             }),
             this.renderBadge({
-                url: '/script/debug',
+                url: '/script/analysis?view=debugger',
                 tooltip: 'Debug',
                 icon: TEMPORAL_ICONS.debug,
                 tenantAware: true,

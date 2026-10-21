@@ -53,7 +53,7 @@ deployments/
         scripts/
           *.star
   site-b/
-    deployment.yaml           authentication: nvproxy
+    deployment.yaml           authentication: bearer
     tenants/
       team-x/
         maestro.yaml
@@ -95,13 +95,14 @@ Add a `.gitignore`:
 .ci-bin/
 .prepared-bundles/
 selected-tenants
+base-registry
 results/
 ```
 
 ## 3. Add a deployment
 
 For each Remediation Orchestrator server, create `deployments/<deployment>/deployment.yaml`. It
-says how CI reaches the server, with one of three authentication methods.
+says how CI reaches the server, with one of the following authentication methods.
 Unknown, missing, or mixed fields fail the pipeline.
 
 ### 3.1 bearer
@@ -121,7 +122,7 @@ maestro_api_scope: api://maestro-site-a/.default
 for one token per deployment, requesting `maestro_api_scope`. Without those
 variables, such as on a developer's machine, it sends your own token from
 `MAESTRO_TOKEN` instead. A token fits one server, so `-deployments` must then
-match a single `bearer` or `nvproxy` deployment.
+select a single deployment.
 
 #### In-cluster ServiceAccount tokens
 
@@ -161,19 +162,7 @@ the credential and client-credentials environment variables are unset. A
 long-running uploader must reread the projected token as Kubernetes rotates it.
 Enabling this provider does not enable HTTPS or Maestro authorization.
 
-### 3.2 nvproxy
-
-`nvproxy` gets the same token and sends it in the `X-Nvproxy-Auth-Token`
-header, for servers behind NVProxy:
-
-```yaml
-schema_version: 1
-authentication: nvproxy
-maestro_url: https://maestro.site-b.example.com
-maestro_api_scope: api://maestro-site-b/.default
-```
-
-### 3.3 teleport
+### 3.2 teleport
 
 `teleport` reaches the server through a local Teleport application tunnel,
 which carries the identity, so `maestroctl` sends no token:
@@ -595,8 +584,12 @@ discover:
       base="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-${CI_COMMIT_BEFORE_SHA:-}}"
       if [ -n "${base}" ] && git cat-file -e "${base}^{commit}" 2>/dev/null &&
         git diff --quiet "${base}" HEAD -- ci/ .gitlab-ci.yml; then
+        set --
+        if git show "${base}:template_registry.bzl" > base-registry 2>/dev/null; then
+          set -- -base-registry base-registry
+        fi
         git diff --name-only --no-renames -z "${base}" HEAD |
-          ./.ci-bin/maestroctl scripts discover -deployments "${DEPLOYMENTS}" -changed-files - > selected-tenants
+          ./.ci-bin/maestroctl scripts discover -deployments "${DEPLOYMENTS}" -changed-files - "$@" > selected-tenants
       else
         ./.ci-bin/maestroctl scripts discover -deployments "${DEPLOYMENTS}" > selected-tenants
       fi
@@ -678,9 +671,11 @@ deploy:
 
 1. Open a merge request that adds a tenant. The `plan` job lists, for each
    selected tenant, the scripts a deploy would create, update, or remove, and
-   keeps each tenant's `plan.json` in its `results/` artifact. A tenant's first
-   deploy adopts the scripts that were uploaded another way, so review its plan
-   before merging.
+   keeps each tenant's `plan.json` in its `results/` artifact. A deploy keeps
+   live scripts that the bundle leaves out, so a tenant's first deploy adopts
+   the scripts that were uploaded another way. If the tenant config sets
+   `uploads_remove_omitted_scripts = true`, a deploy removes those scripts
+   instead. Review a tenant's first plan before merging.
 2. Merge the merge request. The `deploy` job on the default branch deploys the
    changed bundles and keeps each tenant's `deploy.json` in its `results/`
    artifact.
@@ -708,11 +703,20 @@ such as `deployments/*/deployment.yaml`. Each match must be
   `git diff --name-only -z` writes:
   - A change under a tenant directory selects that tenant.
   - A change to `deployment.yaml` selects every tenant in that deployment.
-  - A change to `maestro-repository.yaml`, `_shared/`, `_templates/`,
-    `_configs/`, or `template_registry.bzl` selects every tenant.
+  - A change to `maestro-repository.yaml` selects every tenant.
+  - A change under `_shared/` selects the tenants whose bundles load that
+    script, and the tenants whose bundles fail to load.
+  - A change under `_templates/` or `_configs/` selects the tenants whose
+    generated scripts read that file, or would read it if it existed.
+  - A change to `template_registry.bzl` selects the tenants whose generated
+    scripts it adds, removes, or moves. This needs `-base-registry FILE`, the
+    registry before the changes. Without it every tenant is selected.
   - Any other change selects nothing.
 
-  A glob that matches no `deployment.yaml` is an error.
+  A glob that matches no `deployment.yaml` is an error. Each `-skip site-b`
+  or `-skip site-a/default` leaves that deployment or tenant out of the output,
+  whatever selected it, and notes it on standard error. An entry that names
+  no deployment or tenant the glob finds is an error.
 - `prepare` writes the named tenants to `.prepared-bundles/` with their shared
   and generated scripts, their `deployment.yaml`, and
   `maestro-repository.yaml`, so the output is a repository of its own.
@@ -731,7 +735,8 @@ such as `deployments/*/deployment.yaml`. Each match must be
 ### 9.2 Jobs
 
 - `discover` pipes the files changed since the merge request base, or since
-  the previous commit on the default branch, to `maestroctl scripts discover`.
+  the previous commit on the default branch, to `maestroctl scripts discover`,
+  with the base commit's `template_registry.bzl` when it has one.
   When `ci/` or `.gitlab-ci.yml` changed, or the base commit is not usable, it
   selects every tenant instead. `maestroctl scripts prepare` then stages the
   selected tenants in `.prepared-bundles/` for the later jobs.

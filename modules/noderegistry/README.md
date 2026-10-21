@@ -202,6 +202,6 @@ This section provides a step-by-step guide for onboarding a new cluster into the
 ### Step 4: Run the Sync Process and Verify
 
 - Wait for Remediation Orchestrator's `schedule_populate_node_registry` workflow to run in your cluster (you can also trigger the schedule to force a sync). This should run your populator script
-- Verify the contents of noderegistry are as you expect by visiting the noderegistry page in Remediation Orchestrator under Debug > Noderegistry
+- Verify the contents of noderegistry are as you expect by visiting the noderegistry page in Remediation Orchestrator under System > Node Registry (`/system/noderegistry`)
 
 You have now onboarded your cluster onto noderegistry

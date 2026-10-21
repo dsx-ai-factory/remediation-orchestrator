@@ -41,6 +41,27 @@ function getCurrentTimezone(): string {
     )
 }
 
+function getShortTimezoneName(timezone: string): string {
+    try {
+        const formatter = new Intl.DateTimeFormat('en-US', {
+            timeZone: timezone,
+            timeZoneName: 'short',
+        })
+        const timezoneName = formatter
+            .formatToParts(new Date())
+            .find((part) => {
+                return part.type === 'timeZoneName'
+            })
+        return timezoneName?.value ?? ''
+    } catch (error) {
+        console.warn(
+            `Unable to get short timezone name for ${timezone}:`,
+            error
+        )
+        return ''
+    }
+}
+
 // time-renderer component
 class TimeRenderer extends HTMLElement {
     private _timestamp: string | null
@@ -307,28 +328,6 @@ class TimezoneSelector extends HTMLElement {
     private render(): void {
         const currentTimezone = getCurrentTimezone()
 
-        // Helper function to get current timezone abbreviation (PST, EDT, etc.)
-        const getTimezoneAbbreviation = (timezone: string): string => {
-            try {
-                const now = new Date()
-                const formatter = new Intl.DateTimeFormat('en-US', {
-                    timeZone: timezone,
-                    timeZoneName: 'short',
-                })
-                const parts = formatter.formatToParts(now)
-                const tzPart = parts.find((part) => {
-                    return part.type === 'timeZoneName'
-                })
-                return tzPart ? tzPart.value : ''
-            } catch (e) {
-                console.warn(
-                    `Unable to get timezone abbreviation for ${timezone}:`,
-                    e
-                )
-                return ''
-            }
-        }
-
         // Curated list of timezones for worldwide coverage with city names
         const timezoneData: TimezoneOption[] = [
             { value: 'UTC', label: 'UTC' },
@@ -357,13 +356,13 @@ class TimezoneSelector extends HTMLElement {
             { value: 'Pacific/Auckland', label: 'Auckland' },
         ]
 
-        // Add timezone abbreviations to labels
+        // Add short timezone names to labels
         const timezones: TimezoneOption[] = timezoneData.map((tz) => {
-            const abbr = getTimezoneAbbreviation(tz.value)
-            const abbrStr = abbr ? ` (${abbr})` : ''
+            const shortName = getShortTimezoneName(tz.value)
+            const shortNameLabel = shortName ? ` (${shortName})` : ''
             return {
                 value: tz.value,
-                label: `${tz.label}${abbrStr}`,
+                label: `${tz.label}${shortNameLabel}`,
             }
         })
 
@@ -429,7 +428,46 @@ class TimezoneSelector extends HTMLElement {
     }
 }
 
+class TimezoneIndicator extends HTMLElement {
+    private readonly _boundHandleTimezoneChange: () => void
+
+    constructor() {
+        super()
+        this._boundHandleTimezoneChange = this.handleTimezoneChange.bind(this)
+    }
+
+    connectedCallback(): void {
+        this.setAttribute('nve-text', 'label sm muted')
+        window.addEventListener(
+            TIMEZONE_CHANGED_EVENT,
+            this._boundHandleTimezoneChange
+        )
+        this.render()
+    }
+
+    disconnectedCallback(): void {
+        window.removeEventListener(
+            TIMEZONE_CHANGED_EVENT,
+            this._boundHandleTimezoneChange
+        )
+    }
+
+    private handleTimezoneChange(): void {
+        this.render()
+    }
+
+    private render(): void {
+        const timezone = getCurrentTimezone()
+        const shortName = getShortTimezoneName(timezone)
+        const label = shortName || timezone
+        this.textContent = label
+        this.setAttribute('aria-label', `Timezone: ${timezone}`)
+        this.title = `Timezone: ${timezone}`
+    }
+}
+
 export default function () {
     customElements.define('time-renderer', TimeRenderer)
     customElements.define('timezone-selector', TimezoneSelector)
+    customElements.define('timezone-indicator', TimezoneIndicator)
 }

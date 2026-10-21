@@ -15,18 +15,22 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router/routertest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router/routertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func TestProviderRecidivismUI_RendersAggregatedRows(t *testing.T) {
@@ -149,5 +153,71 @@ func TestProviderRecidivismUI_CSVExport(t *testing.T) {
 	}
 	if !strings.Contains(rec.Header().Get("Content-Type"), "text/csv") {
 		t.Errorf("expected CSV Content-Type, got %s", rec.Header().Get("Content-Type"))
+	}
+}
+
+// The page reads script_workflow_events, which carries no tenant; the filter
+// goes through the run. Each tenant sees its own assignments and no other
+// tenant's, and a request without a tenant resolves to the default one.
+func TestProviderRecidivismUI_FiltersByTenant(t *testing.T) {
+	logger := slogt.New(t)
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := context.Background()
+	base := time.Now().Add(-1 * time.Hour).UTC()
+	otherTenant := uuid.New()
+
+	seedRun := func(workflowID string, tenantUUID uuid.UUID, hostname string) {
+		t.Helper()
+		var runID int64
+		if err := pool.QueryRow(ctx, `
+			INSERT INTO script_workflow_runs (workflow_id, run_id, script_name, script_sha256, started_at, status, indexed_by_version, tenant_uuid)
+			VALUES ($1, 'run', 'test-script', 'deadbeef', $2, 'COMPLETED', 1, $3)
+			RETURNING id
+		`, workflowID, base, tenantUUID).Scan(&runID); err != nil {
+			t.Fatalf("insert run for %s: %v", hostname, err)
+		}
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO script_workflow_events (workflow_run_id, sequence_id, event_type, event_data, function_name, event_timestamp)
+			VALUES ($1, 1, 'FunctionCall', $2::jsonb, 'add_history_record', $3)
+		`, runID, fmt.Sprintf(`{"details":{"args":["%s","%s", {}]}}`, hostname, history.ASSIGNED_TO_PROVIDER), base); err != nil {
+			t.Fatalf("insert event for %s: %v", hostname, err)
+		}
+		// The second UNION branch reads record_v2 events, where the hostname
+		// is the second argument and the tags the fourth; it carries the same
+		// tenant filter and needs its own row to prove it.
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO script_workflow_events (workflow_run_id, sequence_id, event_type, event_data, function_name, event_timestamp)
+			VALUES ($1, 2, 'FunctionCall', $2::jsonb, 'history.record_v2', $3)
+		`, runID, fmt.Sprintf(`{"details":{"args":["cluster-1","%s-v2","%s", {}]}}`, hostname, history.ASSIGNED_TO_PROVIDER), base); err != nil {
+			t.Fatalf("insert record_v2 event for %s: %v", hostname, err)
+		}
+	}
+	seedRun("wf-default", tenant.DefaultTenantUUID, "node-default")
+	seedRun("wf-other", otherTenant, "node-other")
+
+	m := &Module{pool: pool, logger: logger}
+	from := base.Add(-time.Hour)
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		want string
+	}{
+		{name: "no tenant on the context resolves to the default tenant", ctx: ctx, want: "node-default"},
+		{name: "a tenant on the context sees only its own events", ctx: tenantcontext.WithTenantUUIDInContext(ctx, otherTenant.String()), want: "node-other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := m.fetchLocalHistory(tc.ctx, from, 100)
+			if err != nil {
+				t.Fatalf("fetchLocalHistory: %v", err)
+			}
+			var got []string
+			for _, row := range rows {
+				got = append(got, row.Hostname)
+			}
+			slices.Sort(got)
+			if want := []string{tc.want, tc.want + "-v2"}; !slices.Equal(got, want) {
+				t.Fatalf("hostnames = %v, want %v (one row per UNION branch, both tenant-scoped)", got, want)
+			}
+		})
 	}
 }

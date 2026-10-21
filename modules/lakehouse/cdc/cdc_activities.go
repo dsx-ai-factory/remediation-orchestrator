@@ -147,5 +147,8 @@ func (mod *Service) cdcWatchdogTickActivity(ctx context.Context, args cdcWatchdo
 	if err != nil {
 		return nil, fmt.Errorf("watchdog tick: %w", err)
 	}
+	if mod.cfg.CDCRepairEnabled {
+		mod.refreshXidWatermark(ctx, pool, wd) // best-effort under its own deadline; logs and swallows (cdc_repair.go)
+	}
 	return &cdcWatchdogTickResult{State: next}, nil
 }

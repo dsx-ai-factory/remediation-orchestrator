@@ -631,7 +631,7 @@ func TestFileSource_OpenFile_ProviderError(t *testing.T) {
 	t.Parallel()
 	mockProvider := new(MockObjectStoreProvider)
 	mockProvider.On("GetObjectReader", mock.Anything, "bucket", "file.txt", ([]byte)(nil), (*uint)(nil)).Return(
-		(io.ReadCloser)(nil), errors.New("not found"),
+		io.ReadCloser(nil), errors.New("not found"),
 	)
 
 	fs := newFileSource(mockProvider)

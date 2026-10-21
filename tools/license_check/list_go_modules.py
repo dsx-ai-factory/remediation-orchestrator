@@ -18,7 +18,8 @@ in-repo replace-only modules.
 Besides `require` entries, versioned `replace` targets are also emitted so
 the module cache contains the versions the build actually resolves to (e.g.
 fork pins); the third-party-notices projection step reads those from the
-cache. Local directory replace targets are skipped.
+cache. Local directory replace targets, and the modules they replace, are
+skipped.
 """
 
 from __future__ import annotations
@@ -41,9 +42,22 @@ def _replace_target(clause: str) -> str | None:
     return f"{m.group(1)}@{m.group(2)}"
 
 
+def _local_replace_source(clause: str) -> str | None:
+    """Return the replaced module path when a replace clause points at a local
+    directory, which `go mod download` cannot fetch."""
+    clause = re.sub(r"//.*$", "", clause)
+    if "=>" not in clause:
+        return None
+    lhs, rhs = (side.strip() for side in clause.split("=>", 1))
+    if not rhs.startswith((".", "/")):
+        return None
+    return lhs.split()[0]
+
+
 def list_modules(gomod_path: str) -> list[str]:
     mods: dict[str, str] = {}
     replace_targets: set[str] = set()
+    local_replaced: set[str] = set()
     in_require = False
     in_replace = False
     with open(gomod_path) as f:
@@ -68,6 +82,9 @@ def list_modules(gomod_path: str) -> list[str]:
                 target = _replace_target(s[len("replace ") :])
                 if target:
                     replace_targets.add(target)
+                local = _local_replace_source(s[len("replace ") :])
+                if local:
+                    local_replaced.add(local)
                 continue
             if in_require:
                 s = re.sub(r"//.*$", "", s).strip()
@@ -79,7 +96,10 @@ def list_modules(gomod_path: str) -> list[str]:
                 target = _replace_target(s)
                 if target:
                     replace_targets.add(target)
-    entries = {f"{path}@{ver}" for path, ver in mods.items()}
+                local = _local_replace_source(s)
+                if local:
+                    local_replaced.add(local)
+    entries = {f"{path}@{ver}" for path, ver in mods.items() if path not in local_replaced}
     entries.update(replace_targets)
     return sorted(entries)
 

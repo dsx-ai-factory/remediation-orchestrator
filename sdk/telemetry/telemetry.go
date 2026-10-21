@@ -1,0 +1,164 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+//
+// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+// property and proprietary rights in and to this material, related
+// documentation and any modifications thereto. Any use, reproduction,
+// disclosure or distribution of this material and related documentation
+// without an express license agreement from NVIDIA CORPORATION or
+// its affiliates is strictly prohibited.
+
+package telemetry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/contrib/instrumentation/runtime"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/exporters/prometheus"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/resource"
+	"go.opentelemetry.io/otel/sdk/trace"
+	semconv "go.opentelemetry.io/otel/semconv/v1.27.0"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/version"
+)
+
+// OTelConfig holds configuration for the OpenTelemetry SDK setup.
+type OTelConfig struct {
+	MetricsEndpoint string
+	TracesEndpoint  string
+	EnvironmentID   string
+}
+
+// SetupOTelSDK bootstraps the OpenTelemetry pipeline.
+// If it does not return an error, make sure to call shutdown for proper cleanup.
+func SetupOTelSDK(ctx context.Context, cfg OTelConfig) (shutdown func(context.Context) error, h http.Handler, err error) {
+	var shutdownFuncs []func(context.Context) error
+
+	// shutdown calls cleanup functions registered via shutdownFuncs.
+	// The errors from the calls are joined.
+	// Each registered cleanup will be invoked once.
+	shutdown = func(ctx context.Context) error {
+		var shutdownErr error
+		for _, fn := range shutdownFuncs {
+			shutdownErr = errors.Join(shutdownErr, fn(ctx))
+		}
+		shutdownFuncs = nil
+		return shutdownErr
+	}
+
+	// handleErr calls shutdown for cleanup and makes sure that all errors are returned.
+	handleErr := func(inErr error) {
+		err = errors.Join(inErr, shutdown(ctx))
+	}
+
+	res := buildResourceAttributes(cfg.EnvironmentID)
+
+	// Set up propagator.
+	prop := newPropagator()
+	otel.SetTextMapPropagator(prop)
+
+	// Set up trace provider.
+	tracerProvider, err := newTraceProvider(ctx, cfg.TracesEndpoint, res)
+	if err != nil {
+		handleErr(err)
+		return shutdown, h, err
+	}
+	shutdownFuncs = append(shutdownFuncs, tracerProvider.Shutdown)
+	otel.SetTracerProvider(tracerProvider)
+
+	// Set up meter provider.
+	meterProvider, err := newMeterProvider(ctx, cfg.MetricsEndpoint, res)
+	if err != nil {
+		handleErr(err)
+		return shutdown, h, err
+	}
+	shutdownFuncs = append(shutdownFuncs, meterProvider.Shutdown)
+	otel.SetMeterProvider(meterProvider)
+
+	// Start runtime metrics collection
+	err = runtime.Start(runtime.WithMeterProvider(meterProvider))
+	if err != nil {
+		handleErr(err)
+		return shutdown, h, err
+	}
+
+	h = otelhttp.NewHandler(nil, "metrics")
+	// not doing logging here for now, as of October 2024, logging in otel seems a bit too cutting edge
+
+	return shutdown, h, err
+}
+
+func newPropagator() propagation.TextMapPropagator {
+	return propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{},
+		propagation.Baggage{},
+	)
+}
+
+func newTraceProvider(ctx context.Context, endpoint string, res *resource.Resource) (*trace.TracerProvider, error) {
+	traceExporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpoint(endpoint), otlptracehttp.WithInsecure())
+	if err != nil {
+		return nil, err
+	}
+
+	traceProvider := trace.NewTracerProvider(
+		trace.WithBatcher(traceExporter, trace.WithBatchTimeout(time.Second)),
+		trace.WithResource(res),
+	)
+	return traceProvider, nil
+}
+
+func newMeterProvider(ctx context.Context, endpoint string, res *resource.Resource) (*metric.MeterProvider, error) {
+	metricExporter, err := otlpmetrichttp.New(ctx, otlpmetrichttp.WithEndpoint(endpoint), otlpmetrichttp.WithInsecure())
+	if err != nil {
+		return nil, err
+	}
+
+	prometheusExporter, err := prometheus.New()
+	if err != nil {
+		return nil, fmt.Errorf("creating prometheus exporter: %w", err)
+	}
+
+	meterProvider := metric.NewMeterProvider(
+		metric.WithReader(metric.NewPeriodicReader(metricExporter, metric.WithInterval(10*time.Second))),
+		metric.WithReader(prometheusExporter),
+		metric.WithResource(res),
+	)
+
+	return meterProvider, nil
+}
+
+// buildResourceAttributes creates OpenTelemetry resource attributes with basic
+// service info that doesn't change during the process lifetime.
+func buildResourceAttributes(environmentID string) *resource.Resource {
+	attrs := []attribute.KeyValue{
+		semconv.ServiceName("maestro"),
+		semconv.ServiceVersion(version.Version),
+	}
+
+	if environmentID != "" {
+		attrs = append(
+			attrs,
+			semconv.DeploymentName(environmentID),
+		)
+	}
+
+	// Add pod name so k8sattributes processor can match to pod and add metadata
+	if hostname := os.Getenv("HOSTNAME"); hostname != "" {
+		attrs = append(attrs, semconv.K8SPodName(hostname))
+	}
+
+	return resource.NewWithAttributes(semconv.SchemaURL, attrs...)
+}

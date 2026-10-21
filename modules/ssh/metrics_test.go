@@ -14,8 +14,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 func TestBaseAttrsCarriesTenantFromActivityContext(t *testing.T) {

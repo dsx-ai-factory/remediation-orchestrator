@@ -16,10 +16,10 @@ import (
 
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 )
 
 func fieldSchemaFormat(schema *models.IssueFieldSchemaScheme) string {

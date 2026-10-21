@@ -21,10 +21,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/jackc/pgx/v5"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 //go:embed templates/*
@@ -82,6 +86,10 @@ func (m *Module) fetchLocalHistory(ctx context.Context, from time.Time, limit in
 	if m.pool == nil {
 		return nil, fmt.Errorf("database pool is not configured")
 	}
+	// Events carry no tenant of their own; the run does. Scoping through the
+	// run keeps a tenant's page to its own history, as the script indexer
+	// pages do.
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	const baseQuery = `
 		WITH provider_history AS (
 			SELECT
@@ -89,7 +97,9 @@ func (m *Module) fetchLocalHistory(ctx context.Context, from time.Time, limit in
 				e.event_data->'details'->'args'->>0      AS hostname,
 				e.event_data->'details'->'args'->2       AS tags
 			FROM script_workflow_events e
-			WHERE e.event_type = 'FunctionCall'
+			INNER JOIN script_workflow_runs r ON r.id = e.workflow_run_id
+			WHERE r.tenant_uuid = @tenant_uuid
+				AND e.event_type = 'FunctionCall'
 				AND e.function_name = 'add_history_record'
 				AND e.event_data @> '{"details":{"args":["ASSIGNED_TO_PROVIDER"]}}'::jsonb
 				AND jsonb_typeof(e.event_data->'details'->'args'->2) = 'object'
@@ -99,18 +109,24 @@ func (m *Module) fetchLocalHistory(ctx context.Context, from time.Time, limit in
 				e.event_data->'details'->'args'->>1       AS hostname,
 				e.event_data->'details'->'args'->3        AS tags
 			FROM script_workflow_events e
-			WHERE e.event_type = 'FunctionCall'
+			INNER JOIN script_workflow_runs r ON r.id = e.workflow_run_id
+			WHERE r.tenant_uuid = @tenant_uuid
+				AND e.event_type = 'FunctionCall'
 				AND e.function_name = 'history.record_v2'
 				AND e.event_data @> '{"details":{"args":["ASSIGNED_TO_PROVIDER"]}}'::jsonb
 				AND jsonb_typeof(e.event_data->'details'->'args'->3) = 'object'
 		)
 		SELECT hostname, tags, occurred_at
 		FROM provider_history
-		WHERE occurred_at >= $1
+		WHERE occurred_at >= @from
 		ORDER BY occurred_at DESC
-		LIMIT $2
+		LIMIT @limit
 	`
-	rows, err := m.pool.Query(ctx, baseQuery, from.UTC(), limit)
+	rows, err := m.pool.Query(ctx, baseQuery, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID,
+		"from":        from.UTC(),
+		"limit":       limit,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("query failed: %w", err)
 	}

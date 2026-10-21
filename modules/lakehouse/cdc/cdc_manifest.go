@@ -91,6 +91,13 @@ type cdcManifest struct {
 	SlotCreatedAt string `json:"slot_created_at"` // informational (humans debug with clocks, the invariant uses LSNs)
 	SavedAt       string `json:"saved_at"`
 	SeedComplete  bool   `json:"seed_complete"`
+
+	// Repair bookkeeping (cdc_repair.go) — zero for every run that was never repaired in place.
+	ApplierFloorLSN string            `json:"applier_floor_lsn,omitempty"` // the run's FIRST C: the applier floors here, not at a repair's new C
+	Epoch           int               `json:"epoch,omitempty"`             // repairs of this run; part of the stager and seed-complete fences
+	RepairPending   bool              `json:"repair_pending,omitempty"`    // a repair's seed is owed (set with the new slot, cleared when it completes)
+	FullTables      []string          `json:"full_tables,omitempty"`       // raw tables the repair created: read in full by the repair seed
+	LastRepairModes map[string]string `json:"last_repair_modes,omitempty"` // how the last repair read each table
 }
 
 // readManifest returns nil (no error) when no manifest exists. Durability is

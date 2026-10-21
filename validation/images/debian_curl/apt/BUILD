@@ -12,7 +12,7 @@
 Package manifest generation for Debian/Ubuntu APT packages.
 
 This BUILD file generates package manifests and lockfiles for different Ubuntu distributions
-(noble) and architectures (amd64, arm64) using a hacky, manual approach.
+(jammy, noble) and architectures (amd64, arm64) using a hacky, manual approach.
 
 Current implementation problems:
 - Uses yq (a YAML processor) to dynamically generate YAML files at build time
@@ -45,6 +45,7 @@ PACKAGES = [
 # Ubuntu distribution codenames to build package manifests for.
 # Each distro has different package versions and dependencies.
 DISTROS = [
+    "jammy",  # Ubuntu 22.04 LTS
     "noble",  # Ubuntu 24.04 LTS
 ]
 
@@ -55,10 +56,11 @@ ARCHS = [
 ]
 
 # APT repository URLs for each architecture.
-# These point to the public Ubuntu snapshot used by the projected locks.
+# Pin the public snapshot so package updates remain reproducible.
+# Advance it only after verifying the package versions and checksums in the locks.
 ARCH_URLS = {
-    "amd64": "https://snapshot.ubuntu.com/ubuntu/20260207T000000Z/",
-    "arm64": "https://snapshot.ubuntu.com/ubuntu/20260207T000000Z/",
+    "amd64": "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/",
+    "arm64": "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/",
 }
 
 # Generates a simple text file listing package names, one per line.

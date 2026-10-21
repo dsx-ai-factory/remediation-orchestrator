@@ -105,27 +105,41 @@ func TestInstancePendingUpdateIsExposed(t *testing.T) {
 
 func TestDpuReprovisionActivityUsesVerifiedTarget(t *testing.T) {
 	for _, tt := range []struct {
-		name      string
-		enabled   bool
-		mode      string
-		dpuHostID string
-		assigned  bool
-		approve   bool
-		wantError string
-		wantPatch bool
+		name        string
+		enabled     bool
+		noREST      bool
+		mode        string
+		dpuHostID   string
+		assigned    bool
+		approve     bool
+		wantError   string
+		wantPatch   bool
+		status      int
+		readStatus  int
+		wantOutcome string
+		wantStage   string
 	}{
-		{name: "disabled before any call", mode: dpuReprovisionSet, dpuHostID: "host-1", wantError: "disabled"},
-		{name: "wrong DPU relation", enabled: true, mode: dpuReprovisionSet, dpuHostID: "other-host", wantError: "host relation"},
-		{name: "assigned without approval", enabled: true, mode: dpuReprovisionSet, dpuHostID: "host-1", assigned: true, wantError: "attached instance requires"},
-		{name: "assigned with matching approval", enabled: true, mode: dpuReprovisionSet, dpuHostID: "host-1", assigned: true, approve: true, wantPatch: true},
-		{name: "valid Set", enabled: true, mode: dpuReprovisionSet, dpuHostID: "host-1", wantPatch: true},
-		{name: "valid Clear", enabled: true, mode: dpuReprovisionClear, dpuHostID: "host-1", wantPatch: true},
+		{name: "REST transport required", wantOutcome: "configuration_failure", wantStage: "configuration", noREST: true, enabled: true, mode: dpuReprovisionSet, wantError: "REST client not configured"},
+		{name: "disabled before any call", wantOutcome: "rejected", wantStage: "preflight", mode: dpuReprovisionSet, dpuHostID: "host-1", wantError: "disabled"},
+		{name: "failed read prevents submission", wantOutcome: "preflight_failure", wantStage: "preflight", enabled: true, mode: dpuReprovisionSet, readStatus: http.StatusInternalServerError, wantError: "500"},
+		{name: "wrong DPU relation", wantOutcome: "rejected", wantStage: "preflight", enabled: true, mode: dpuReprovisionSet, dpuHostID: "other-host", wantError: "host relation"},
+		{name: "assigned without approval", wantOutcome: "rejected", wantStage: "preflight", enabled: true, mode: dpuReprovisionSet, dpuHostID: "host-1", assigned: true, wantError: "attached instance requires"},
+		{name: "assigned with matching approval", wantOutcome: "accepted", wantStage: "submission", enabled: true, mode: dpuReprovisionSet, dpuHostID: "host-1", assigned: true, approve: true, wantPatch: true},
+		{name: "valid Set", wantOutcome: "accepted", wantStage: "submission", enabled: true, mode: dpuReprovisionSet, dpuHostID: "host-1", wantPatch: true},
+		{name: "ambiguous Set failure", enabled: true, mode: dpuReprovisionSet, dpuHostID: "host-1", status: 500, wantError: "500", wantPatch: true, wantOutcome: "ambiguous_failure", wantStage: "submission"},
+		{name: "definite Set rejection", enabled: true, mode: dpuReprovisionSet, dpuHostID: "host-1", status: 403, wantError: "403", wantPatch: true, wantOutcome: "rejected", wantStage: "submission"},
+		{name: "invalid mode", enabled: true, mode: "unexpected-mode", wantError: "Set or Clear", wantOutcome: "rejected", wantStage: "preflight"},
+		{name: "valid Clear", wantOutcome: "accepted", wantStage: "submission", enabled: true, mode: dpuReprovisionClear, dpuHostID: "host-1", wantPatch: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			patched := false
 			rest := restClient(t, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/v2/org/test/nico/machine/host-1":
+					if tt.readStatus != 0 {
+						w.WriteHeader(tt.readStatus)
+						return
+					}
 					host := dpuTestHost()
 					if tt.assigned {
 						host = dpuTestAssignedHost()
@@ -151,13 +165,25 @@ func TestDpuReprovisionActivityUsesVerifiedTarget(t *testing.T) {
 					if body.Mode != tt.mode || body.AcknowledgeAttachedInstance != tt.approve || body.UpdateFirmware {
 						t.Errorf("reprovision request = %#v", body)
 					}
-					w.WriteHeader(http.StatusAccepted)
+					if tt.status != 0 {
+						w.WriteHeader(tt.status)
+					} else {
+						w.WriteHeader(http.StatusAccepted)
+					}
 				default:
 					t.Errorf("unexpected NICo request: %s %s", r.Method, r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 				}
 			})
-			a := &activities{dpuRemediationEnabled: tt.enabled, halls: []dataHallEntry{{cluster: "dh1", client: rest}}}
+			reader, meter := dpuMetricReader(t)
+			counter, err := meter.Int64Counter("maestro_nico_dpu_reprovision_requests_total")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.noREST {
+				rest = nil
+			}
+			a := &activities{metrics: nicoActivityMetrics{dpuReprovisionRequests: counter}, dpuRemediationEnabled: tt.enabled, halls: []dataHallEntry{{cluster: "dh1", client: rest}}}
 			target := dpuTestRequest()
 			if tt.approve {
 				target.ExpectedInstanceID = "instance-1"
@@ -174,6 +200,7 @@ func TestDpuReprovisionActivityUsesVerifiedTarget(t *testing.T) {
 			} else if err != nil || result == nil || result.DpuMachineID != "dpu-1" || result.Mode != tt.mode || result.SiteID != dpuTestSiteID || result.SubmittedAt.IsZero() || result.AcceptedAt.Before(result.SubmittedAt) {
 				t.Fatalf("DpuReprovisionActivity result = %#v, error = %v", result, err)
 			}
+			assertDpuCounter(t, reader, "maestro_nico_dpu_reprovision_requests_total", map[string]string{"mode": dpuReprovisionModeLabel(tt.mode), "outcome": tt.wantOutcome, "stage": tt.wantStage})
 			if patched != tt.wantPatch {
 				t.Errorf("PATCH sent = %t, want %t", patched, tt.wantPatch)
 			}
@@ -188,7 +215,7 @@ func TestDpuReprovisionBindingsPreserveTargetAndAcknowledgement(t *testing.T) {
 		wantMode string
 		wantAck  bool
 	}{
-		{name: "set unassigned", call: `nico.dpu_reprovision_set("dh-direct", "host-1", "dpu-1")`, wantMode: dpuReprovisionSet},
+		{name: "set unassigned", call: `nico.dpu_reprovision_set("dh-direct", "host-1", "dpu-1", incident_key="incident-1")`, wantMode: dpuReprovisionSet},
 		{name: "clear assigned", call: `nico.dpu_reprovision_clear("dh-direct", "host-1", "dpu-1", site_id="site-1", expected_instance_id="instance-1", expected_tenant_id="tenant-1", acknowledge_attached_instance=True)`, wantMode: dpuReprovisionClear, wantAck: true},
 		{name: "set assigned", call: `nico.dpu_reprovision_set("dh-direct", "host-1", "dpu-1", site_id="site-1", expected_instance_id="instance-1", expected_tenant_id="tenant-1", acknowledge_attached_instance=True)`, wantMode: dpuReprovisionSet, wantAck: true},
 		{name: "clear unassigned", call: `nico.dpu_reprovision_clear("dh-direct", "host-1", "dpu-1")`, wantMode: dpuReprovisionClear},
@@ -206,6 +233,9 @@ func TestDpuReprovisionBindingsPreserveTargetAndAcknowledgement(t *testing.T) {
 			}
 			if got.DataHall != "dh-direct" || got.HostMachineID != "host-1" || got.DpuMachineID != "dpu-1" || got.Mode != tt.wantMode || got.AcknowledgeAttachedInstance != tt.wantAck {
 				t.Errorf("activity args = %#v", got)
+			}
+			if tt.name == "set unassigned" && got.IncidentKey != "incident-1" {
+				t.Fatalf("incident correlation lost: %#v", got)
 			}
 			if tt.wantAck && (got.SiteID != "site-1" || got.ExpectedInstanceID != "instance-1" || got.ExpectedTenantID != "tenant-1") {
 				t.Errorf("approved target args = %#v", got.DpuTargetRequest)

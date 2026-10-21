@@ -8,7 +8,7 @@
 -- without an express license agreement from NVIDIA CORPORATION or
 -- its affiliates is strictly prohibited.
 
--- PRISM (DCA-7977): description column on screentest_failure_classifications.
+-- Failure classification: description column on screentest_failure_classifications.
 -- Persists the agent's evidence-sentence (per classify_failure PROMPT
 -- "Describe the evidence in one sentence."). Nullable; only the agent
 -- classifier path writes it. Operator UI, run-level dashboards, and
@@ -16,7 +16,7 @@
 -- triage support and recommendation reasoning.
 --
 -- ALTER TABLE ... ADD COLUMN (nullable, no default) on an empty/dormant
--- production table (PRISM aux is still gated off in prod) is metadata-only
+-- production table (classification aux is still gated off in prod) is metadata-only
 -- in PostgreSQL — no rewrite. Safe under SHARE UPDATE EXCLUSIVE.
 
 ALTER TABLE screentest_failure_classifications

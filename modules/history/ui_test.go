@@ -25,15 +25,15 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router/routertest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router/routertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func TestHistory_RunLocalWebServer(t *testing.T) {

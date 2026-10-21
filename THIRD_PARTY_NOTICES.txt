@@ -13,8 +13,8 @@ clsx v2.1.1
   Source: https://github.com/lukeed/clsx
   License: MIT
   Projected paths:
-    - internal/staticfiles/third_party/clsx.js
-    - internal/staticfiles/third_party/clsx.LICENSE.txt
+    - sdk/staticfiles/third_party/clsx.js
+    - sdk/staticfiles/third_party/clsx.LICENSE.txt
 
 ctreminiom/go-atlassian v2.7.1
   Source: https://github.com/ctreminiom/go-atlassian
@@ -28,7 +28,7 @@ Databricks Zerobus SDK for Go v1.1.1
   Projected paths:
     - bazel/patches/zerobus-sdk-go.patch
 
-Dex v0.0.0-20250829100637-2dce75009acf
+Dex v0.0.0-20260805084507-3b2ad9a2169e
   Source: https://github.com/dexidp/dex
   License: Apache-2.0
   Projected paths:
@@ -45,8 +45,14 @@ LUCI docstring parser
   Source: https://chromium.googlesource.com/infra/luci/luci-go
   License: Apache-2.0
   Projected paths:
-    - internal/scriptrt/docstring/docstring.go
-    - internal/scriptrt/docstring/docstring_test.go
+    - sdk/scriptrt/docstring/docstring.go
+    - sdk/scriptrt/docstring/docstring_test.go
+
+quasilyte/go-ruleguard/dsl v0.3.23
+  Source: https://github.com/quasilyte/go-ruleguard
+  License: BSD-3-Clause
+  Projected paths:
+    - tools/go/ruleguard/third_party/dsl
 
 rules_go v0.59.0
   Source: https://github.com/bazel-contrib/rules_go
@@ -54,26 +60,26 @@ rules_go v0.59.0
   Projected paths:
     - third_party/rules_go/*.patch
 
-Temporal Go SDK v1.39.0
-  Source: https://github.com/temporalio/sdk-go
-  License: MIT
+sluongng/nogo-analyzer v0.0.0-20260723125808-cd483053fba7
+  Source: https://github.com/sluongng/nogo-analyzer
+  License: Apache-2.0
   Projected paths:
-    - third_party/io_temporal_go_sdk/*.patch
+    - third_party/nogo-analyzer
 
 Temporal workflowcheck v0.3.0
   Source: https://github.com/temporalio/sdk-go
   License: MIT
   Projected paths:
-    - internal/temporalutil/analysis/passes/workflowchecker/checker.go
-    - internal/temporalutil/analysis/passes/workflowchecker/determinism/*.go
+    - sdk/temporalutil/analysis/passes/workflowchecker/checker.go
+    - sdk/temporalutil/analysis/passes/workflowchecker/determinism/*.go
 
 uiw react-codemirror themes
   Source: https://github.com/uiwjs/react-codemirror
   License: MIT
   Projected paths:
-    - internal/staticfiles/themes/*.css
-    - internal/staticfiles/themes/*.js
-    - internal/staticfiles/themes/LICENSE.txt
+    - sdk/staticfiles/themes/*.css
+    - sdk/staticfiles/themes/*.js
+    - sdk/staticfiles/themes/LICENSE.txt
 
 Licenses
 --------
@@ -82,9 +88,10 @@ Licenses
 Apache-2.0
 Applies to:
   - Databricks Zerobus SDK for Go v1.1.1
-  - Dex v0.0.0-20250829100637-2dce75009acf
+  - Dex v0.0.0-20260805084507-3b2ad9a2169e
   - LUCI docstring parser
   - rules_go v0.59.0
+  - sluongng/nogo-analyzer v0.0.0-20260723125808-cd483053fba7
 License text from: canonical Apache-2.0 template embedded in the projection tooling
 ================================================================================
 
@@ -328,35 +335,41 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
-MIT
+BSD-3-Clause
 Applies to:
-  - Temporal Go SDK v1.39.0
-License text from: canonical MIT template embedded in the projection tooling
+  - quasilyte/go-ruleguard/dsl v0.3.23
+License text from: tools/go/ruleguard/third_party/dsl/LICENSE
 ================================================================================
 
-MIT License
+BSD 3-Clause License
 
-Copyright (c) 2020 Temporal Technologies Inc. All rights reserved.
+Copyright (c) 2022, Iskander (Alex) Sharipov / quasilyte
+All rights reserved.
 
-Copyright (c) 2020 Uber Technologies, Inc.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ================================================================================
 MIT
@@ -449,7 +462,7 @@ SOFTWARE.
 MIT
 Applies to:
   - uiw react-codemirror themes
-License text from: internal/staticfiles/themes/LICENSE.txt
+License text from: sdk/staticfiles/themes/LICENSE.txt
 ================================================================================
 
 MIT License

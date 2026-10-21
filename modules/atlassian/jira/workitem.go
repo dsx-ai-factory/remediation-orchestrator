@@ -20,11 +20,11 @@ import (
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/patterns"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -216,7 +216,7 @@ func (wi *WorkItem) Attrs() scriptrt.StarDict {
 			}),
 		"read": scriptrt.MakeStarFn("Get the changes to the work item.",
 			[]scriptrt.Param{
-				{Name: "fields", Doc: "The list of fields to get changes for. Use '*all' to indicate all fields. Precede names with '-' to exclude them. By default all fields are included.", Optional: true, Default: []string{"*all"}},
+				{Name: "fields", Doc: "The list of fields to read, by ID or display name. When omitted, only status and summary are read. Pass ['*all'] to read every field. Comments are read only when 'comment' is named. Precede names with '-' to exclude them; exclusions on their own apply to the default, so ['-summary'] reads status only, and ['*all', '-comment'] reads everything but comments. ['-*all'] reads no fields, which is useful when only properties are needed.", Optional: true, Default: ([]string)(nil)},
 				{Name: "properties", Doc: "The list of properties to get changes for. Use '*all' to indicate all fields. Precede names with '-' to exclude them. By default, no properties are included.", Optional: true, Default: []string{}},
 				{Name: "private_comments", Doc: "True to include comments that are marked private (internal in Jira SM).", Optional: true, Default: false},
 				{Name: "public_roles", Doc: "Overrides the public_roles set on the connection for this read. Role or group names that are allowed past the visibility filter. A comment whose visibility is restricted to one of these roles/groups is included as if it were public. Comments with no visibility restriction are public regardless of this setting; the legacy \"All Users\" sentinel is now a no-op.", Optional: true, Default: ([]string)(nil)},
@@ -233,7 +233,7 @@ func (wi *WorkItem) Attrs() scriptrt.StarDict {
 					roles = publicRoles
 				}
 				return wi.Read(ctx,
-					WithFieldParticipation(fields),
+					WithFieldParticipation(starlarkReadFields(ctx, fields)),
 					WithPropertyParticipation(properties),
 					SetPrivateComments(privateComments),
 					WithPublicRoles(roles),
@@ -243,7 +243,7 @@ func (wi *WorkItem) Attrs() scriptrt.StarDict {
 			}),
 		"write": scriptrt.MakeStarFn("update", []scriptrt.Param{
 			{Name: "revisions", Doc: "The list of revisions representing the changes done to the work item."},
-			{Name: "fields", Doc: "The list of fields to get changes for. Use '*all' to indicate all fields. Precede names with '-' to exclude them. By default all fields are included.", Optional: true, Default: []string{"*all"}},
+			{Name: "fields", Doc: "Filters which revisions are written, by field ID or display name. By default revisions for every field are written. Use '*all' to indicate all fields. Precede names with '-' to exclude them. Only the fields the revisions touch are fetched from Jira, whatever this list contains.", Optional: true, Default: []string{"*all"}},
 			{Name: "properties", Doc: "The list of properties to get changes for. Use '*all' to indicate all fields. Precede names with '-' to exclude them. By default, no properties are included.", Optional: true, Default: []string{}},
 			{Name: "private_comments", Doc: "True to include comments that are marked private (internal in Jira SM).", Optional: true, Default: false},
 			{Name: "public_roles", Doc: "Overrides the public_roles set on the connection for this write. Role or group names that are allowed past the visibility filter. A comment whose visibility is restricted to one of these roles/groups is written; comments restricted to a role/group not on the list are silently skipped, mirroring the read-side filter. private_comments=True bypasses this entirely.", Optional: true, Default: ([]string)(nil)},

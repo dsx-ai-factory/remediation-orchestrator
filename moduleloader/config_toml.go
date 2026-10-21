@@ -26,6 +26,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 type ParsedTOMLConfig struct {
@@ -135,10 +136,9 @@ func newConfigFromTOML(input string, opts configFromTOMLOptions) (*ParsedTOMLCon
 		return nil, err
 	}
 
-	// Convert environments to modules.Environment slice
-	environments := make([]modules.Environment, len(config.Environments))
+	environments := make([]tenant.Environment, len(config.Environments))
 	for i, env := range config.Environments {
-		environments[i] = modules.Environment{
+		environments[i] = tenant.Environment{
 			Name:        env.Name,
 			URL:         env.URL,
 			Color:       env.Color,
@@ -169,7 +169,7 @@ func newConfigFromTOML(input string, opts configFromTOMLOptions) (*ParsedTOMLCon
 // configured under [loglevels].path_levels. Keys are path fragments
 // matched against log call sites (e.g. "modules/ssh");
 // values are slog level names ("debug", "info", "warn", "error").
-// Consumed at startup by internal/loglevels, which parses and validates
+// Consumed at startup by sdk/loglevels, which parses and validates
 // the level names. Returns a defensive copy so mutation by callers
 // cannot leak back into the parsed config.
 func (pt *ParsedTOMLConfig) LogPathLevelOverrides() map[string]string {

@@ -28,7 +28,7 @@ js_library(
     name = "example.com_embedsrcs_eslint",
     srcs = [":templates"],
     visibility = ["//visibility:public"],
-    deps = ["//internal/staticfiles:tailwind_srcs_js_library"],
+    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
 )
 
 filegroup(

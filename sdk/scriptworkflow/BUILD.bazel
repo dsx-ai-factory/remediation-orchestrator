@@ -1,0 +1,107 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "scriptworkflow",
+    srcs = [
+        "ambientfeatureflags.go",
+        "cell_analysis.go",
+        "incident_history.go",
+        "interceptor.go",
+        "script_version_selection.go",
+        "script_workflow.go",
+        "script_workflow_activities.go",
+        "script_workflow_analysis.go",
+        "script_workflow_analysis_events.go",
+        "script_workflow_analysis_filters.go",
+        "script_workflow_analysis_report.go",
+        "script_workflow_analysis_spool.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/core",
+        "//sdk/identity",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/temporalcodec",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/wfutil",
+        "//sdk/worker",
+        "//third_party/starlark-go/starlark",
+        "@com_github_google_uuid//:uuid",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+        "@io_opentelemetry_go_otel_metric//noop",
+        "@io_temporal_go_api//batch/v1:batch",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//history/v1:history",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//interceptor",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//worker",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "scriptworkflow_test",
+    srcs = [
+        "ambientfeatureflags_test.go",
+        "cell_analysis_test.go",
+        "dynamic_config_test.go",
+        "incident_history_test.go",
+        "resolve_dependency_scripts_test.go",
+        "script_version_selection_test.go",
+        "script_workflow_analysis_spool_test.go",
+        "script_workflow_analysis_test.go",
+        "script_workflow_featureflags_test.go",
+        "script_workflow_indexing_test.go",
+        "temporal_namespace_test.go",
+    ],
+    embed = [":scriptworkflow"],
+    deps = [
+        "//sdk/core",
+        "//sdk/identity",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/store/mockstore",
+        "//sdk/temporalcodec",
+        "//sdk/temporaltest",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/worker",
+        "//third_party/starlark-go/starlark",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//history/v1:history",
+        "@io_temporal_go_api//temporalproto",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)

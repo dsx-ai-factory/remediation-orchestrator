@@ -17,13 +17,13 @@
 version: 1
 sources:
   - channel: noble main
-    url: https://snapshot.ubuntu.com/ubuntu/20260207T000000Z/
+    url: https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/
   - channel: noble-security main
-    url: https://snapshot.ubuntu.com/ubuntu/20260207T000000Z/
+    url: https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/
   - channel: noble-updates main
-    url: https://snapshot.ubuntu.com/ubuntu/20260207T000000Z/
+    url: https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/
   - channel: noble universe
-    url: https://snapshot.ubuntu.com/ubuntu/20260207T000000Z/
+    url: https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/
 archs:
   - amd64
 packages:

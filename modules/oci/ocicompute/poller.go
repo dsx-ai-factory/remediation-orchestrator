@@ -18,8 +18,8 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 const (

@@ -18,16 +18,18 @@ import (
 	"time"
 
 	pahomqtt "github.com/eclipse/paho.mqtt.golang"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ssaauth"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ssaauth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 const (
@@ -41,9 +43,10 @@ var _ core.ScheduleProvider = (*Module)(nil)
 
 // Module exposes MQTT event sources to Starlark workflows.
 type Module struct {
-	cfg    *ModuleConfig
-	sc     signalstore.Client
-	logger *slog.Logger
+	consumerHealthChecks metric.Int64Counter
+	cfg                  *ModuleConfig
+	sc                   signalstore.Client
+	logger               *slog.Logger
 
 	machineStateEntrypoints machineStateEntrypointProvider
 	taskQueue               string
@@ -63,10 +66,17 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, ss *signalstoremod.Module, lo
 	if ss == nil {
 		return nil, fmt.Errorf("mqtt module requires the signalstore module")
 	}
+	healthChecks, err := otel.GetMeterProvider().Meter("maestro-mqtt").Int64Counter(
+		"maestro_mqtt_consumer_health_checks_total", metric.WithDescription("MQTT maintenance activity attempts by observed connection or refresh outcome"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create MQTT consumer health counter: %w", err)
+	}
 	m := &Module{
-		cfg:    cfg,
-		sc:     ss.Client,
-		logger: logger,
+		consumerHealthChecks: healthChecks,
+		cfg:                  cfg,
+		sc:                   ss.Client,
+		logger:               logger,
 	}
 	for _, opt := range opts {
 		opt(m)

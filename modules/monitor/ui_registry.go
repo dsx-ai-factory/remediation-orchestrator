@@ -10,17 +10,17 @@
 
 package monitor
 
-import "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+import "github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 
 func (m *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{
 		ModuleName: ModuleName,
 		NavItems: []tenant.NavItem{{
-			ID:    "monitor",
-			Label: "Monitor",
-			Order: 0,
+			ID:    tenant.NavGroupBreakFix,
+			Label: tenant.NavGroupBreakFixLabel,
+			Order: tenant.NavGroupBreakFixOrder,
 			Children: []tenant.NavItem{
-				{ID: "monitor-overview", Label: "Overview", Path: "/monitor", Order: 10},
+				{ID: "monitor-overview", Label: "Nodes in Break/Fix", Path: "/monitor", Order: 10},
 			},
 		}},
 	}

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	pahomqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/google/uuid"
@@ -29,10 +30,10 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 func TestMQTTTopicMatch(t *testing.T) {
@@ -620,6 +621,9 @@ func TestRegistryMachineStateStartsOneWorkflowPerIncident(t *testing.T) {
 	if requests[0].WorkflowID != requests[1].WorkflowID {
 		t.Fatalf("duplicate incident workflow IDs differ: %q != %q", requests[0].WorkflowID, requests[1].WorkflowID)
 	}
+	if !requests[0].BoundHistory || !requests[1].BoundHistory {
+		t.Fatal("machine-state incidents must opt into history protection")
+	}
 	if requests[0].TaskQueue != "task-queue" {
 		t.Fatalf("TaskQueue = %q, want task-queue", requests[0].TaskQueue)
 	}
@@ -1008,5 +1012,37 @@ func TestRegistryMachineStateRefreshSubscriptionLifecycle(t *testing.T) {
 	}
 	if !slices.Contains(mqttClient.unsubscribedTopics(), NICOMachineStateTopic) {
 		t.Fatalf("unsubscribed topics = %v, want %q", mqttClient.unsubscribedTopics(), NICOMachineStateTopic)
+	}
+}
+
+func TestMachineStateSustainedTrafficKeepsBoundedIncidentDispatch(t *testing.T) {
+	mqttClient := newMockMQTTClient()
+	registry := newTestRegistry(t, mqttClient, &mockTemporalClient{}, nil)
+	started := make(map[string]bool)
+	registry.configureMachineStateStarter("task-queue", func(_ context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+		if !req.BoundHistory {
+			t.Fatal("incident missing its history guard")
+		}
+		if started[req.WorkflowID] {
+			return nil, core.ErrWorkflowAlreadyExists
+		}
+		started[req.WorkflowID] = true
+		return nil, nil
+	})
+	entrypoint := scriptrt.NewTestEntrypoint("repair", EntrypointTypeOnMachineState, uuid.New(), "repair.star")
+	if err := registry.refreshMachineStateEntrypoints(t.Context(), []*scriptrt.Entrypoint{entrypoint}); err != nil {
+		t.Fatal(err)
+	}
+	first := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for incident := 0; incident < 1000; incident++ {
+		payload := fmt.Sprintf(`{"machine_id":"host-1","timestamp":%q,"managed_host_state":{"state":"failed","machine_id":"dpu-1","details":{"failed_at":%q,"source":"state-machine"}}}`, first.Add(time.Duration(incident)*time.Second).Format(time.RFC3339Nano), first.Add(time.Duration(incident)*time.Second).Format(time.RFC3339Nano))
+		for delivery := 0; delivery < 2; delivery++ {
+			if msg := mqttClient.simulateMessage("NICO/v1/machine/host-1/state", payload); !msg.isAcknowledged() {
+				t.Fatal("incident delivery was not acknowledged")
+			}
+		}
+	}
+	if len(started) != 1000 {
+		t.Fatalf("incident executions=%d; want 1000 deduplicated, individually guarded workflows", len(started))
 	}
 }

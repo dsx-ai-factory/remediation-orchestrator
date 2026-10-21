@@ -46,8 +46,7 @@ wait for external systems or people and recover after a service restart.
 For more detail, see the [architecture overview](docs/docs/concepts/architecture.mdx),
 [authorization guide](docs/docs/guides/authorization.md),
 [secrets management guide](docs/docs/guides/secrets-management.md), and
-[documentation sources](docs/). [Agent guidance](AGENTS.md) covers automated
-assistance with this evaluation snapshot.
+[documentation sources](docs/).
 
 ## Prerequisites
 
@@ -71,9 +70,9 @@ Build the production frontend, then start Remediation Orchestrator with the
 credential-free local example:
 
 ```sh
-bazelisk build //internal/staticfiles:frontend
+bazelisk build //sdk/staticfiles:frontend
 
-MAESTRO_STATIC_DIR="$(bazelisk info bazel-bin)/internal/staticfiles" \
+MAESTRO_STATIC_DIR="$(bazelisk info bazel-bin)/sdk/staticfiles" \
 MAESTRO_CONFIG_FILE=config_files/examples/local_demo.toml \
 MAESTRO_FRONTEND_DEV_SERVER_PORT=0 \
 bazelisk run //cmd/maestro -- \
@@ -105,9 +104,9 @@ Stop Remediation Orchestrator with `Ctrl-C`, then stop its dependencies:
 docker compose down
 ```
 
-The workflows under `examples/starlark/breakfix` are included as a reference,
-but their MiniSlurm, BCM simulator, and LLM fixtures are not part of this narrow
-evaluation snapshot. Use `local_demo` for an end-to-end local smoke test.
+The workflows under `examples/starlark/breakfix` also need MiniSlurm, the BCM
+simulator, and an LLM endpoint you provide; their README covers the setup. Use
+`local_demo` for an end-to-end local smoke test.
 
 To build without starting the service, or run the repository's tests:
 
@@ -116,7 +115,14 @@ bazelisk build //cmd/maestro
 bazelisk test -- //... -//docs:docusaurus_test
 ```
 
-The documentation build test is currently excluded from the snapshot's CI.
+The Documentation workflow builds the site and generated API and Starlark
+references with GitHub Pages routing. To check the documentation locally:
+
+```sh
+bazelisk build //docs:build
+```
+
+See [Pages setup](.github/PAGES.md) for publishing and custom-domain configuration.
 
 To build the container image (including production frontend assets):
 
@@ -204,7 +210,7 @@ versions used by an existing root script; upload the root script again to
 adopt the updated dependencies. Older script versions without pinned
 dependencies retain latest-version lookup.
 
-[Blue-green script deployment](internal/scriptworkflow/blue-green.md) routes
+[Blue-green script deployment](sdk/scriptworkflow/blue-green.md) routes
 new executions between root script versions. Each root version uses its own
 pinned dependency versions.
 
@@ -239,19 +245,17 @@ The following groups are a navigation aid, with examples from this snapshot:
 
 | Area | Example modules |
 | --- | --- |
-| Scripting and workflow primitives | `builtins`, `patterns`, `workflows`, `childworkflows`, `validation` |
+| Scripting and workflow primitives | `builtins`, `patterns`, `workflows`, `childworkflows` |
 | Node and fleet inventory | `noderegistry`, `nautobot`, `teleport` |
 | Remote execution and infrastructure | `command`, `ssh`, `redfish`, `enroot`, `kubernetes`, `gcp`, `oci` |
 | Scheduler and cluster management | `slurm`, `bcm` |
 | Observability and data | `grafana`, `metrics`, `history`, `monitor`, `analysis`, `signalstore` |
-| Storage and data transfer | `artifacts`, `archive`, `objectstore`, `filetransfer`, `kv` |
+| Storage and data transfer | `archive`, `objectstore`, `filetransfer`, `kv` |
 | Ticketing and messaging | `atlassian`, `slack`, `messaging`, `mqtt`, `http` |
 | Fleet reliability | `recidivism`, `providerrecidivism`, `claim` |
 | Diagnosis support | `agent`, `llm`, `nico` |
 
-This snapshot includes the following modules:
-
-`agent`, `analysis`, `archive`, `artifacts`, `atlassian`, `bcm`, `builtins`, `causalgraph`, `childworkflows`, `claim`, `command`, `cycletracker`, `domains`, `enroot`, `example`, `featureflags`, `filetransfer`, `gcp`, `globals`, `grafana`, `healthmonitor`, `history`, `http`, `kubernetes`, `kv`, `lakehouse`, `llm`, `maestro`, `messaging`, `metrics`, `modelrec`, `monitor`, `mqtt`, `nautobot`, `nico`, `noderegistry`, `objectstore`, `oci`, `patterns`, `providerrecidivism`, `recidivism`, `redfish`, `signalstore`, `slack`, `slurm`, `ssh`, `stringutils`, `teleport`, `temporal`, `truant`, `validation`, `workflows`
+The [modules](modules/) directory holds every module in this snapshot.
 
 A module is included only after its source, dependencies, and external
 interfaces are suitable for the public projection. Inclusion does not enable
@@ -326,8 +330,8 @@ Bundled third-party software retains its respective license:
 | Component | License | License text |
 | --- | --- | --- |
 | google/starlark-go | BSD-3-Clause | [Starlark license](third_party/starlark-go/LICENSE) |
-| uiw react-codemirror themes | MIT | [Theme license](internal/staticfiles/themes/LICENSE.txt) |
-| clsx | MIT | [clsx license](internal/staticfiles/third_party/clsx.LICENSE.txt) |
+| uiw react-codemirror themes | MIT | [Theme license](sdk/staticfiles/themes/LICENSE.txt) |
+| clsx | MIT | [clsx license](sdk/staticfiles/third_party/clsx.LICENSE.txt) |
 
 See [Third-Party Notices](THIRD_PARTY_NOTICES.txt) for the complete bundled-source
 license texts and [the third-party inventory](third_party/README.md) for source

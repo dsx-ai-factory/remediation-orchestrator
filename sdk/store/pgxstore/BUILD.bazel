@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "pgxstore",
+    srcs = [
+        "blue_green.go",
+        "pgxstore.go",
+        "script_bundle_edit.go",
+        "script_bundle_plan.go",
+        "script_bundle_release.go",
+        "script_bundle_traffic.go",
+        "script_mutation.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/pgxstore",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/scriptbundle",
+        "//sdk/scriptbundlerelease",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/tenantstore",
+        "@com_github_exaring_otelpgx//:otelpgx",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_vgarvardt_pgx_google_uuid_v5//:pgx-google-uuid",
+    ],
+)
+
+go_test(
+    name = "pgxstore_test",
+    srcs = [
+        "blue_green_test.go",
+        "feature_flags_test.go",
+        "maintenance_test.go",
+        "script_bundle_edit_test.go",
+        "script_bundle_http_integration_test.go",
+        "script_bundle_plan_test.go",
+        "script_bundle_preserve_test.go",
+        "script_bundle_release_test.go",
+        "script_bundle_traffic_atomicity_test.go",
+        "script_bundle_traffic_race_test.go",
+        "script_bundle_traffic_validation_test.go",
+        "script_release_visibility_test.go",
+        "tenant_filter_test.go",
+        "testmain_test.go",
+    ],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        ":pgxstore",
+        "//sdk/auth/authz",
+        "//sdk/dbtest",
+        "//sdk/router",
+        "//sdk/scriptbundle",
+        "//sdk/scriptbundleapi",
+        "//sdk/scriptbundleplan",
+        "//sdk/scriptbundlerelease",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/tenantstore",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)

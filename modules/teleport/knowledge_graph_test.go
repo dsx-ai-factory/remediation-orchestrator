@@ -14,8 +14,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 )
 
 // makeNode builds a Node for use in tests.

@@ -1,6 +1,6 @@
 # Bundled third-party source
 
-Generated from the reviewed inventory for this evaluation snapshot.
+Built from the reviewed inventory for this evaluation snapshot.
 This inventory includes vendored source, adapted source outside this directory,
 and upstream-derived patches. Bazel build wiring is not itself a vendored copy
 of the dependency it downloads. Dependencies referenced only by manifests are
@@ -13,8 +13,8 @@ License: **MIT**
 
 Projected paths:
 
-- `internal/staticfiles/third_party/clsx.js`
-- `internal/staticfiles/third_party/clsx.LICENSE.txt`
+- `sdk/staticfiles/third_party/clsx.js`
+- `sdk/staticfiles/third_party/clsx.LICENSE.txt`
 
 ## ctreminiom/go-atlassian v2.7.1
 
@@ -34,7 +34,7 @@ Projected paths:
 
 - `bazel/patches/zerobus-sdk-go.patch`
 
-## Dex v0.0.0-20250829100637-2dce75009acf
+## Dex v0.0.0-20260805084507-3b2ad9a2169e
 
 Upstream: [Dex](https://github.com/dexidp/dex)  
 License: **Apache-2.0**
@@ -60,8 +60,17 @@ License: **Apache-2.0**
 
 Projected paths:
 
-- `internal/scriptrt/docstring/docstring.go`
-- `internal/scriptrt/docstring/docstring_test.go`
+- `sdk/scriptrt/docstring/docstring.go`
+- `sdk/scriptrt/docstring/docstring_test.go`
+
+## quasilyte/go-ruleguard/dsl v0.3.23
+
+Upstream: [quasilyte/go-ruleguard/dsl](https://github.com/quasilyte/go-ruleguard)  
+License: **BSD-3-Clause**
+
+Projected paths:
+
+- `tools/go/ruleguard/third_party/dsl`
 
 ## rules_go v0.59.0
 
@@ -72,14 +81,14 @@ Projected paths:
 
 - `third_party/rules_go/*.patch`
 
-## Temporal Go SDK v1.39.0
+## sluongng/nogo-analyzer v0.0.0-20260723125808-cd483053fba7
 
-Upstream: [Temporal Go SDK](https://github.com/temporalio/sdk-go)  
-License: **MIT**
+Upstream: [sluongng/nogo-analyzer](https://github.com/sluongng/nogo-analyzer)  
+License: **Apache-2.0**
 
 Projected paths:
 
-- `third_party/io_temporal_go_sdk/*.patch`
+- `third_party/nogo-analyzer`
 
 ## Temporal workflowcheck v0.3.0
 
@@ -88,8 +97,8 @@ License: **MIT**
 
 Projected paths:
 
-- `internal/temporalutil/analysis/passes/workflowchecker/checker.go`
-- `internal/temporalutil/analysis/passes/workflowchecker/determinism/*.go`
+- `sdk/temporalutil/analysis/passes/workflowchecker/checker.go`
+- `sdk/temporalutil/analysis/passes/workflowchecker/determinism/*.go`
 
 ## uiw react-codemirror themes
 
@@ -98,7 +107,7 @@ License: **MIT**
 
 Projected paths:
 
-- `internal/staticfiles/themes/*.css`
-- `internal/staticfiles/themes/*.js`
-- `internal/staticfiles/themes/LICENSE.txt`
+- `sdk/staticfiles/themes/*.css`
+- `sdk/staticfiles/themes/*.js`
+- `sdk/staticfiles/themes/LICENSE.txt`
 

@@ -27,12 +27,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 //go:embed templates/*
@@ -185,10 +185,6 @@ func (ui *slurmUI) registerAuthorizedRoutes(mux *authz.AuthorizedMux) {
 	mux.HandleFunc("GET /slurm/racks/reservations", rbac.ScopeSlurmView, ui.racksReservationsEndpoint)
 
 	mux.HandleFunc("PUT /slurm/racks/{cluster_id}/{rack_name}/metadata", rbac.ScopeSlurmRackAdmin, ui.handleUpdateRackMetadata)
-
-	mux.HandleFunc("GET /debug/slurm", rbac.ScopeSlurmView, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/slurm/nodes", http.StatusMovedPermanently)
-	}))
 }
 
 func (ui *slurmUI) slurmRacksEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -722,20 +718,16 @@ func (ui *slurmUI) createSlurmRacksTable(ctx context.Context) (*htmlutil.Table, 
 				if t, err := time.Parse(time.RFC3339, val); err == nil {
 					val = htmlutil.FormatDuration(time.Since(t))
 				}
-				b.WriteString(fmt.Sprintf(
-					`<nve-badge color="gray-slate">%s: %s</nve-badge>`,
+				fmt.Fprintf(&b, `<nve-badge color="gray-slate">%s: %s</nve-badge>`,
 					template.HTMLEscapeString(k),
-					template.HTMLEscapeString(val),
-				))
+					template.HTMLEscapeString(val))
 			}
 			b.WriteString(`</div>`)
 			if canEditRackMetadata {
-				b.WriteString(fmt.Sprintf(
-					`<nve-icon-button class="flex-shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity" container="flat" aria-label="Edit metadata" title="Edit metadata" data-edit-md data-cluster-id="%s" data-rack-name="%s" data-metadata="%s"><nve-icon name="edit" style="width: 1em; height: 1em"></nve-icon></nve-icon-button>`,
+				fmt.Fprintf(&b, `<nve-icon-button class="flex-shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity" container="flat" aria-label="Edit metadata" title="Edit metadata" data-edit-md data-cluster-id="%s" data-rack-name="%s" data-metadata="%s"><nve-icon name="edit" style="width: 1em; height: 1em"></nve-icon></nve-icon-button>`,
 					template.HTMLEscapeString(cell.ClusterID),
 					template.HTMLEscapeString(cell.RackName),
-					template.HTMLEscapeString(string(raw)),
-				))
+					template.HTMLEscapeString(string(raw)))
 			}
 			b.WriteString(`</div>`)
 			return template.HTML(b.String())
@@ -764,25 +756,21 @@ func (ui *slurmUI) createSlurmRacksTable(ctx context.Context) (*htmlutil.Table, 
 			// Show "No reservation" first if there are nodes without reservations
 			if noResNodes, exists := reservations[""]; exists && len(noResNodes) > 0 {
 				nodeList := slurmutil.ConvertToNodeListSyntax(noResNodes)
-				html.WriteString(fmt.Sprintf(
-					`<span role="button" tabindex="0" data-nodes="%s" data-tooltip-content="Copy: %s" interestfor="reservation-tooltip" onclick="maestro.copyToClipboard(this.dataset.nodes, { tooltipTrigger: this })" style="cursor: pointer"><nve-badge color="gray-slate">None (%d)</nve-badge></span>`,
+				fmt.Fprintf(&html, `<span role="button" tabindex="0" data-nodes="%s" data-tooltip-content="Copy: %s" interestfor="reservation-tooltip" onclick="maestro.copyToClipboard(this.dataset.nodes, { tooltipTrigger: this })" style="cursor: pointer"><nve-badge color="gray-slate">None (%d)</nve-badge></span>`,
 					template.HTMLEscapeString(nodeList),
 					template.HTMLEscapeString(nodeList),
-					len(noResNodes),
-				))
+					len(noResNodes))
 			}
 
 			// Then show all reservations
 			for _, name := range names {
 				nodes := reservations[name]
 				nodeList := slurmutil.ConvertToNodeListSyntax(nodes)
-				html.WriteString(fmt.Sprintf(
-					`<span role="button" tabindex="0" data-nodes="%s" data-tooltip-content="Copy: %s" interestfor="reservation-tooltip" onclick="maestro.copyToClipboard(this.dataset.nodes, { tooltipTrigger: this })" style="cursor: pointer"><nve-badge color="purple-lavender">%s (%d)</nve-badge></span>`,
+				fmt.Fprintf(&html, `<span role="button" tabindex="0" data-nodes="%s" data-tooltip-content="Copy: %s" interestfor="reservation-tooltip" onclick="maestro.copyToClipboard(this.dataset.nodes, { tooltipTrigger: this })" style="cursor: pointer"><nve-badge color="purple-lavender">%s (%d)</nve-badge></span>`,
 					template.HTMLEscapeString(nodeList),
 					template.HTMLEscapeString(nodeList),
 					template.HTMLEscapeString(name),
-					len(nodes),
-				))
+					len(nodes))
 			}
 			html.WriteString(`</div>`)
 			return template.HTML(html.String())
@@ -813,13 +801,11 @@ func (ui *slurmUI) createSlurmRacksTable(ctx context.Context) (*htmlutil.Table, 
 					// ID used by shared tooltip (data-tooltip-content-id references this)
 					// style="display:none" prevents FOUC before JS runs
 					tooltipID := "rack-node-tt-" + template.HTMLEscapeString(node.NodeID)
-					heatmapHTML.WriteString(fmt.Sprintf(
-						`<rack-node id="%s" node-id="%s" state="%s" style="display:none">%s</rack-node>`,
+					fmt.Fprintf(&heatmapHTML, `<rack-node id="%s" node-id="%s" state="%s" style="display:none">%s</rack-node>`,
 						tooltipID,
 						template.HTMLEscapeString(node.NodeID),
 						template.HTMLEscapeString(primaryState),
-						popupContent,
-					))
+						popupContent)
 				}
 			}
 
@@ -1100,13 +1086,7 @@ func (ui *slurmUI) createSlurmNodeTable(ctx context.Context, temporalUIBasePath 
 			reservations := strings.Split(val, ", ")
 			return htmlutil.FormatSlurmReservations(reservations)
 		},
-		"reason": func(value any) template.HTML {
-			val, ok := value.(string)
-			if !ok || val == "" {
-				return ""
-			}
-			return template.HTML(val)
-		},
+		"reason": formatSlurmNodeReason,
 		"reason_changed_at": func(value any) template.HTML {
 			val, ok := value.(time.Time)
 			if !ok || val.IsZero() {
@@ -1764,4 +1744,12 @@ func FormatArray(items []string) template.HTML {
 		spans = append(spans, fmt.Sprintf(`<span class="inline-flex items-center px-1.5 py-0.5 nv-badge nv-badge--color-gray">%s</span>`, item))
 	}
 	return template.HTML(strings.Join(spans, " "))
+}
+
+func formatSlurmNodeReason(value any) template.HTML {
+	val, ok := value.(string)
+	if !ok {
+		return ""
+	}
+	return template.HTML(template.HTMLEscapeString(val))
 }

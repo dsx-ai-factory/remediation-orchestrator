@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# DO NOT EDIT. Make changes to packages.yaml, and run
+#
+#    bazel run //integration/sim/sshdockersim/ssh_server/apt:update
+#
+# to regenerate this file.
+
+version: 1
+sources:
+  - channel: noble main
+    url: https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/
+  - channel: noble-security main
+    url: https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/
+  - channel: noble-updates main
+    url: https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/
+  - channel: noble universe
+    url: https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/
+archs:
+  - arm64
+packages:
+  - openssh-server
+  - sudo-ldap
+  - login

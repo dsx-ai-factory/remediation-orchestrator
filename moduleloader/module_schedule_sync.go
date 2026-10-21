@@ -13,6 +13,7 @@ package moduleloader
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -21,17 +22,18 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	temporalmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/temporal"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 const (
@@ -54,6 +56,7 @@ type moduleScheduleSyncActivities struct {
 	materializedViewManager *core.MaterializedViewManager
 	dynamicLoading          bool
 	opts                    []DynamicDefinitionOption
+	skips                   *skipReporter
 }
 
 type (
@@ -243,6 +246,10 @@ func (a *moduleScheduleSyncActivities) loadTenantModules(ctx context.Context, ar
 	if err != nil {
 		return nil, fmt.Errorf("failed to load modules for tenant %s: %w", args.TenantUUID, err)
 	}
+	// This build leaves placeholders unresolved, so a skip that depends on a
+	// resolved secret shows only in the HTTP mux build's report.
+	metricTenant := tenantcontext.ResolveMetricTenant(identity.TenantIdentity{TenantID: args.TenantID, TenantUUID: args.TenantUUID})
+	a.skips.report(ctx, metricTenant, skipSourceScheduleSync, configuredButSkipped(l, parsed, loaded))
 	return loaded, nil
 }
 
@@ -549,6 +556,7 @@ func RegisterModuleScheduleSync(
 	dynamicLoading bool,
 	opts ...DynamicDefinitionOption,
 ) *ModuleScheduleSyncWorkflow {
+	parsedOpts := parseDynamicDefinitionOptions(opts...)
 	a := &moduleScheduleSyncActivities{
 		tenantStore:             ts,
 		dcg:                     dcg,
@@ -560,6 +568,7 @@ func RegisterModuleScheduleSync(
 		materializedViewManager: materializedViewManager,
 		dynamicLoading:          dynamicLoading,
 		opts:                    opts,
+		skips:                   parsedOpts.skipReporterOrDefault(slog.Default()),
 	}
 
 	msw := &ModuleScheduleSyncWorkflow{tenantWorkflowExecutor: tenantWorkflowExecutor}

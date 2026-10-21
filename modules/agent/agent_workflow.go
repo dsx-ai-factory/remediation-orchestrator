@@ -18,11 +18,11 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -519,7 +519,7 @@ CRITICAL: Execute EXACTLY ONE tool call per iteration. This incremental approach
 
 	prompt.WriteString("\n\nAVAILABLE FINAL CHOICES (use choose(CHOICE, DESCRIPTION) when ready):\n")
 	for choice, desc := range wfutil.Iterate(args.Choices) {
-		prompt.WriteString(fmt.Sprintf("- %s: %s\n", choice, desc))
+		fmt.Fprintf(&prompt, "- %s: %s\n", choice, desc)
 	}
 
 	prompt.WriteString(`
@@ -583,7 +583,7 @@ func (mod *Module) GetAvailableToolsInfo(tools []RegisteredTool) string {
 	for _, tool := range tools {
 		switch tool.ToolType {
 		case ToolTypeFunction:
-			info.WriteString(fmt.Sprintf("## %s\n%s\n```starlark\n%s()\n```\n\n", tool.Name, tool.Docstring, tool.Name))
+			fmt.Fprintf(&info, "## %s\n%s\n```starlark\n%s()\n```\n\n", tool.Name, tool.Docstring, tool.Name)
 		case ToolTypeExpression:
 			docstring := tool.Docstring
 			if moduleDoc, ok := moduleDocs[tool.Name]; ok && moduleDoc != "" {
@@ -596,9 +596,9 @@ func (mod *Module) GetAvailableToolsInfo(tools []RegisteredTool) string {
 			if docstring == "" {
 				docstring = fmt.Sprintf("Execute %s.%s", tool.ModuleName, tool.FunctionName)
 			}
-			info.WriteString(fmt.Sprintf("## %s\n%s\n```starlark\n%s\n```\n\n", tool.Name, docstring, tool.Source))
+			fmt.Fprintf(&info, "## %s\n%s\n```starlark\n%s\n```\n\n", tool.Name, docstring, tool.Source)
 		default:
-			info.WriteString(fmt.Sprintf("## %s\n%s\n\n", tool.Name, tool.Docstring))
+			fmt.Fprintf(&info, "## %s\n%s\n\n", tool.Name, tool.Docstring)
 		}
 	}
 

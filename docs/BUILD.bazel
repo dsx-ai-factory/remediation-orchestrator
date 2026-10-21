@@ -32,8 +32,15 @@ copy_file(
 
 copy_file(
     name = "swagger_json",
-    src = "//internal/docserver:swagger_docs",
+    src = "//sdk/docserver:swagger",
     out = "static/swagger.json",
+)
+
+# The generator decides which modules the reference documents. The repository
+# .bazelrc can point this at a generator that links more modules.
+label_flag(
+    name = "starlark_reference_generator",
+    build_setting_default = "//docs/cmd/genstarlarkreference",
 )
 
 run_binary(
@@ -50,7 +57,7 @@ run_binary(
         "-starlark-spec=$(location //third_party/starlark-go/doc:spec.md)",
     ],
     out_dirs = ["docs/reference/starlark"],
-    tool = "//docs/cmd/genstarlarkreference",
+    tool = ":starlark_reference_generator",
 )
 
 filegroup(
@@ -66,6 +73,19 @@ filegroup(
         ],
         allow_empty = True,
     ),
+)
+
+filegroup(
+    name = "projection_test_guides",
+    srcs = [
+        "docs/guides/agent.md",
+        "docs/guides/deploying-scripts.md",
+        "docs/guides/deployment-checklist.md",
+        "docs/guides/file-handling.md",
+        "public-scope.json",
+        "starlark_reference_modules.toml",
+    ],
+    visibility = ["//visibility:public"],
 )
 
 DOCUSAURUS_SRCS = [
@@ -107,6 +127,26 @@ docusaurus_bin.docusaurus(
     # future.faster.lightningCssMinimizer).
     env = {"USE_SIMPLE_CSS_MINIFIER": "true"},
     out_dirs = ["build"],
+    visibility = ["//visibility:public"],
+)
+
+docusaurus_bin.docusaurus(
+    name = "pages_build",
+    srcs = DOCUSAURUS_SRCS_WITH_API,
+    args = [
+        "build",
+        "--out-dir",
+        "pages",
+    ],
+    chdir = package_name(),
+    env = {
+        "DOCS_BASE_URL": "$(DOCS_BASE_URL)",
+        "DOCS_SITE_URL": "$(DOCS_SITE_URL)",
+        "USE_SIMPLE_CSS_MINIFIER": "true",
+    },
+    out_dirs = ["pages"],
+    # Pages metadata is supplied explicitly by the publishing workflow.
+    tags = ["manual"],
     visibility = ["//visibility:public"],
 )
 

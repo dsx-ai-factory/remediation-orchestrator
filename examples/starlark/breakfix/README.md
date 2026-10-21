@@ -83,9 +83,7 @@ bazel run //third_party/slurm/cmd:cmd -- \
 
 Wait until the launcher reports readiness before starting Remediation Orchestrator. See the
 [MiniSlurm guide](../../../third_party/slurm/README.md) for readiness,
-secure SSH checks, and cleanup. In the projected repository that guide is
-`third_party/slurm/README.md`. The BCM simulator is a separate fixture; its
-availability in a projected repository must be handled separately.
+secure SSH checks, and cleanup.
 
 Start the BCM simulator in a third terminal:
 
@@ -129,7 +127,7 @@ Remediation Orchestrator returns a workflow ID for each request because workflow
 asynchronously. Open [Temporal UI](http://localhost:8080) to see the poller
 launch `remediate_node`, the state machine, and the agent child workflow.
 Agent iterations and tool calls are also available on the
-[agent debug page](http://localhost:6787/debug/agents).
+[agent debug page](http://localhost:6787/system/agents).
 
 When finished, stop MiniSlurm and the BCM simulator with `Ctrl-C`, then stop
 the local dependencies:

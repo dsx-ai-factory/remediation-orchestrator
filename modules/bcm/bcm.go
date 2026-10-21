@@ -41,20 +41,20 @@ import (
 
 	ocicore "github.com/oracle/oci-go-sdk/v65/core"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/cspdiscovereddomainsstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/entrypointpoller"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ratelimiter"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute"
 	sshmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/cspdiscovereddomainsstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/entrypointpoller"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ratelimiter"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 // OciComputeProvider is the interface BCM requires for interacting with OCI compute resources.

@@ -26,9 +26,9 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 type fakeObjectStorageClient struct {

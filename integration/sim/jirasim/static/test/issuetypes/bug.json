@@ -1,0 +1,354 @@
+{
+    "issuetypeID": "1",
+    "issuetypeName": "Bug",
+    "transitions": [
+        {
+            "from": null,
+            "targets": [
+                {
+                    "id": "1",
+                    "name": "Create Issue",
+                    "to": {
+                        "id": "1",
+                        "name": "Open",
+                        "description": "The issue is open and ready for the assignee to start work on it",
+                        "iconUrl": "http://localhost/images/icons/statuses/open.png",
+                        "statusCategory": {
+                            "id": 2,
+                            "key": "new",
+                            "name": "To Do",
+                            "colorName": "blue-gray"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        },
+        {
+            "from": {
+                "id": "1",
+                "name": "Open",
+                "description": "The issue is open and ready for the assignee to start work on it",
+                "iconUrl": "http://localhost/images/icons/statuses/open.png",
+                "statusCategory": {
+                    "id": 2,
+                    "key": "new",
+                    "name": "To Do",
+                    "colorName": "blue-gray"
+                }
+            },
+            "targets": [
+                {
+                    "id": "11",
+                    "name": "Start Progress",
+                    "to": {
+                        "id": "3",
+                        "name": "In Progress",
+                        "description": "This issue is being actively worked on at the moment by the assignee",
+                        "iconUrl": "http://localhost/images/icons/statuses/inprogress.png",
+                        "statusCategory": {
+                            "id": 4,
+                            "key": "indeterminate",
+                            "name": "In Progress",
+                            "colorName": "yellow"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                },
+                {
+                    "id": "21",
+                    "name": "Close Issue",
+                    "to": {
+                        "id": "6",
+                        "name": "Closed",
+                        "description": "The issue is considered finished and the resolution is correct",
+                        "iconUrl": "http://localhost/images/icons/statuses/closed.png",
+                        "statusCategory": {
+                            "id": 3,
+                            "key": "done",
+                            "name": "Done",
+                            "colorName": "green"
+                        }
+                    },
+                    "hasScreen": true,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        },
+        {
+            "from": {
+                "id": "3",
+                "name": "In Progress",
+                "description": "This issue is being actively worked on at the moment by the assignee",
+                "iconUrl": "http://localhost/images/icons/statuses/inprogress.png",
+                "statusCategory": {
+                    "id": 4,
+                    "key": "indeterminate",
+                    "name": "In Progress",
+                    "colorName": "yellow"
+                }
+            },
+            "targets": [
+                {
+                    "id": "31",
+                    "name": "Stop Progress",
+                    "to": {
+                        "id": "1",
+                        "name": "Open",
+                        "description": "The issue is open and ready for the assignee to start work on it",
+                        "iconUrl": "http://localhost/images/icons/statuses/open.png",
+                        "statusCategory": {
+                            "id": 2,
+                            "key": "new",
+                            "name": "To Do",
+                            "colorName": "blue-gray"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                },
+                {
+                    "id": "41",
+                    "name": "Resolve Issue",
+                    "to": {
+                        "id": "5",
+                        "name": "Resolved",
+                        "description": "A resolution has been taken, and it is awaiting verification by reporter",
+                        "iconUrl": "http://localhost/images/icons/statuses/resolved.png",
+                        "statusCategory": {
+                            "id": 3,
+                            "key": "done",
+                            "name": "Done",
+                            "colorName": "green"
+                        }
+                    },
+                    "hasScreen": true,
+                    "isAvailable": true,
+                    "isGlobal": true
+                },
+                {
+                    "id": "51",
+                    "name": "Mark as In Review",
+                    "to": {
+                        "id": "10004",
+                        "name": "In Review",
+                        "description": "The issue is being reviewed",
+                        "iconUrl": "http://localhost/images/icons/statuses/generic.png",
+                        "statusCategory": {
+                            "id": 4,
+                            "key": "indeterminate",
+                            "name": "In Progress",
+                            "colorName": "yellow"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        },
+        {
+            "from": {
+                "id": "10004",
+                "name": "In Review",
+                "description": "The issue is being reviewed",
+                "iconUrl": "http://localhost/images/icons/statuses/generic.png",
+                "statusCategory": {
+                    "id": 4,
+                    "key": "indeterminate",
+                    "name": "In Progress",
+                    "colorName": "yellow"
+                }
+            },
+            "targets": [
+                {
+                    "id": "61",
+                    "name": "Approve",
+                    "to": {
+                        "id": "5",
+                        "name": "Resolved",
+                        "description": "A resolution has been taken, and it is awaiting verification by reporter",
+                        "iconUrl": "http://localhost/images/icons/statuses/resolved.png",
+                        "statusCategory": {
+                            "id": 3,
+                            "key": "done",
+                            "name": "Done",
+                            "colorName": "green"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                },
+                {
+                    "id": "71",
+                    "name": "Request Changes",
+                    "to": {
+                        "id": "3",
+                        "name": "In Progress",
+                        "description": "This issue is being actively worked on at the moment by the assignee",
+                        "iconUrl": "http://localhost/images/icons/statuses/inprogress.png",
+                        "statusCategory": {
+                            "id": 4,
+                            "key": "indeterminate",
+                            "name": "In Progress",
+                            "colorName": "yellow"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        },
+        {
+            "from": {
+                "id": "5",
+                "name": "Resolved",
+                "description": "A resolution has been taken, and it is awaiting verification by reporter",
+                "iconUrl": "http://localhost/images/icons/statuses/resolved.png",
+                "statusCategory": {
+                    "id": 3,
+                    "key": "done",
+                    "name": "Done",
+                    "colorName": "green"
+                }
+            },
+            "targets": [
+                {
+                    "id": "81",
+                    "name": "Close Issue",
+                    "to": {
+                        "id": "6",
+                        "name": "Closed",
+                        "description": "The issue is considered finished and the resolution is correct",
+                        "iconUrl": "http://localhost/images/icons/statuses/closed.png",
+                        "statusCategory": {
+                            "id": 3,
+                            "key": "done",
+                            "name": "Done",
+                            "colorName": "green"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                },
+                {
+                    "id": "91",
+                    "name": "Reopen Issue",
+                    "to": {
+                        "id": "4",
+                        "name": "Reopened",
+                        "description": "This issue was once resolved, but the resolution was deemed incorrect",
+                        "iconUrl": "http://localhost/images/icons/statuses/reopened.png",
+                        "statusCategory": {
+                            "id": 2,
+                            "key": "new",
+                            "name": "To Do",
+                            "colorName": "blue-gray"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        },
+        {
+            "from": {
+                "id": "4",
+                "name": "Reopened",
+                "description": "This issue was once resolved, but the resolution was deemed incorrect",
+                "iconUrl": "http://localhost/images/icons/statuses/reopened.png",
+                "statusCategory": {
+                    "id": 2,
+                    "key": "new",
+                    "name": "To Do",
+                    "colorName": "blue-gray"
+                }
+            },
+            "targets": [
+                {
+                    "id": "101",
+                    "name": "Start Progress",
+                    "to": {
+                        "id": "3",
+                        "name": "In Progress",
+                        "description": "This issue is being actively worked on at the moment by the assignee",
+                        "iconUrl": "http://localhost/images/icons/statuses/inprogress.png",
+                        "statusCategory": {
+                            "id": 4,
+                            "key": "indeterminate",
+                            "name": "In Progress",
+                            "colorName": "yellow"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                },
+                {
+                    "id": "111",
+                    "name": "Close Issue",
+                    "to": {
+                        "id": "6",
+                        "name": "Closed",
+                        "description": "The issue is considered finished and the resolution is correct",
+                        "iconUrl": "http://localhost/images/icons/statuses/closed.png",
+                        "statusCategory": {
+                            "id": 3,
+                            "key": "done",
+                            "name": "Done",
+                            "colorName": "green"
+                        }
+                    },
+                    "hasScreen": true,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        },
+        {
+            "from": {
+                "id": "6",
+                "name": "Closed",
+                "description": "The issue is considered finished and the resolution is correct",
+                "iconUrl": "http://localhost/images/icons/statuses/closed.png",
+                "statusCategory": {
+                    "id": 3,
+                    "key": "done",
+                    "name": "Done",
+                    "colorName": "green"
+                }
+            },
+            "targets": [
+                {
+                    "id": "121",
+                    "name": "Reopen Issue",
+                    "to": {
+                        "id": "4",
+                        "name": "Reopened",
+                        "description": "This issue was once resolved, but the resolution was deemed incorrect",
+                        "iconUrl": "http://localhost/images/icons/statuses/reopened.png",
+                        "statusCategory": {
+                            "id": 2,
+                            "key": "new",
+                            "name": "To Do",
+                            "colorName": "blue-gray"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        }
+    ]
+}

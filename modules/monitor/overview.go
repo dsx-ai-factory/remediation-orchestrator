@@ -19,10 +19,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 )
 
 type overviewPage struct {
@@ -415,33 +415,21 @@ func overviewWorkflowRowActions(grafanaBase string) []htmlutil.RowAction {
 	}
 }
 
-// getCurrentNodeStatus returns the event that represents the current node status
-// If the latest event is a CLOSED event, then we need to find the event with a OPEN ticket
+// getCurrentNodeStatus shares ownership selection with Insights so activity
+// events cannot make the same node appear assigned to different teams.
 func getCurrentNodeStatus(events []*history.NodeHistory) (*history.NodeHistory, error) {
 	if len(events) == 0 {
 		return nil, fmt.Errorf("no events found")
 	}
-	// Sort the events by occurred_at time descending (newest first)
+	// SQL uses event IDs to resolve equal timestamps; keep fallback activity consistent.
 	sort.Slice(events, func(i, j int) bool {
+		if events[i].OccurredAt.Equal(events[j].OccurredAt) {
+			return events[i].ID > events[j].ID
+		}
 		return events[i].OccurredAt.After(events[j].OccurredAt)
 	})
-
-	currentStateEvent := events[0]
-	closedTickets := map[string]bool{}
-	if currentStateEvent.Tags["resolved"] == "true" || currentStateEvent.Tags["status"] == "CLOSED" {
-		for _, event := range events {
-			if event.EventType == history.ASSIGNED_TO_ENGINEER || event.EventType == history.ASSIGNED_TO_OPERATOR || event.EventType == history.ASSIGNED_TO_PROVIDER {
-				if event.Tags["resolved"] == "false" || (event.Tags["resolved"] == "" && event.Tags["status"] == "OPEN") {
-					if event.Tags["ticket"] != "" && !closedTickets[event.Tags["ticket"]] {
-						currentStateEvent = event
-						break
-					}
-				}
-				if event.Tags["ticket"] != "" && event.Tags["status"] == "CLOSED" {
-					closedTickets[event.Tags["ticket"]] = true
-				}
-			}
-		}
+	if owner := history.CurrentOwnershipEvent(events); owner != nil {
+		return owner, nil
 	}
-	return currentStateEvent, nil
+	return events[0], nil
 }

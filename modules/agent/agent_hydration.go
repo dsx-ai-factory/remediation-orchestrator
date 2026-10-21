@@ -24,11 +24,12 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflownames"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalcodec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflownames"
 )
 
 // isMetricsActivity returns true if the activity is a metrics activity.
@@ -202,7 +203,7 @@ func (mod *Module) hydrateOneWorkflow(ctx context.Context, workflowID, runID str
 		case enums.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED:
 			attrs := event.GetWorkflowExecutionStartedEventAttributes()
 			if attrs != nil && attrs.Input != nil && len(attrs.Input.Payloads) > 0 {
-				if err := json.Unmarshal(attrs.Input.Payloads[0].Data, &wfArgs); err != nil {
+				if err := temporalcodec.FromPayload(attrs.Input.Payloads[0], &wfArgs); err != nil {
 					return fmt.Errorf("failed to unmarshal workflow args: %w", err)
 				}
 			}
@@ -230,27 +231,29 @@ func (mod *Module) hydrateOneWorkflow(ctx context.Context, workflowID, runID str
 			// Extract messages from index_message activities (new workflows)
 			if activityType == "agent/index_message" {
 				var msgArgs indexMessageArgs
-				if err := json.Unmarshal(attrs.Input.Payloads[0].Data, &msgArgs); err == nil {
-					messages = append(messages, msgArgs)
+				if err := temporalcodec.FromPayload(attrs.Input.Payloads[0], &msgArgs); err != nil {
+					return fmt.Errorf("decode indexed message: %w", err)
 				}
+				messages = append(messages, msgArgs)
 			}
 
 			// Extract tool calls from index_tool_call activities (new workflows)
 			if activityType == "agent/index_tool_call" {
 				var toolArgs indexToolCallArgs
-				if err := json.Unmarshal(attrs.Input.Payloads[0].Data, &toolArgs); err == nil {
-					indexedToolCalls = append(indexedToolCalls, toolArgs)
+				if err := temporalcodec.FromPayload(attrs.Input.Payloads[0], &toolArgs); err != nil {
+					return fmt.Errorf("decode indexed tool call: %w", err)
 				}
+				indexedToolCalls = append(indexedToolCalls, toolArgs)
 			}
 
 			// For older workflows without index_* activities, extract from generate_code
 			if activityType == "agent/generate_code" {
 				var genArgs generateCodeArgs
-				if err := json.Unmarshal(attrs.Input.Payloads[0].Data, &genArgs); err == nil {
-					// Each generate_code call has the full message history up to that point
-					// We'll use the last one to get all messages
-					allLLMMessages = genArgs.Messages
+				if err := temporalcodec.FromPayload(attrs.Input.Payloads[0], &genArgs); err != nil {
+					return fmt.Errorf("decode generated messages: %w", err)
 				}
+				// Each call contains the full message history; use the last one.
+				allLLMMessages = genArgs.Messages
 			}
 
 		case enums.EVENT_TYPE_ACTIVITY_TASK_COMPLETED:
@@ -270,7 +273,11 @@ func (mod *Module) hydrateOneWorkflow(ctx context.Context, workflowID, runID str
 				toolCallSeq++
 				var toolOutput *string
 				if attrs.Result != nil && len(attrs.Result.Payloads) > 0 {
-					output := string(attrs.Result.Payloads[0].Data)
+					decoded, err := temporalcodec.DecodePayload(attrs.Result.Payloads[0])
+					if err != nil {
+						return fmt.Errorf("decode tool result for event %d: %w", event.EventId, err)
+					}
+					output := string(decoded.Data)
 					toolOutput = &output
 				}
 
@@ -288,7 +295,9 @@ func (mod *Module) hydrateOneWorkflow(ctx context.Context, workflowID, runID str
 			attrs := event.GetWorkflowExecutionCompletedEventAttributes()
 			if attrs != nil && attrs.Result != nil && len(attrs.Result.Payloads) > 0 {
 				wfResult = &AgentWorkflowResults{}
-				_ = json.Unmarshal(attrs.Result.Payloads[0].Data, wfResult)
+				if err := temporalcodec.FromPayload(attrs.Result.Payloads[0], wfResult); err != nil {
+					return fmt.Errorf("decode workflow result: %w", err)
+				}
 			}
 			if event.EventTime != nil {
 				t := event.EventTime.AsTime()

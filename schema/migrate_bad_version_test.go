@@ -20,8 +20,8 @@ import (
 	"github.com/jackc/tern/v2/migrate"
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 func TestCheckVersion(t *testing.T) {

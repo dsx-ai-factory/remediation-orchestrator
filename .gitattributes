@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+MODULE.bazel rules-lint-ignored
+third_party/starlark-go/**/*.star rules-lint-ignored
+# A hash-pinned upstream snapshot (.github/scripts/foreign_source_files.json);
+# formatting it would change the pinned source.
+third_party/starlark-go/**/*.go rules-lint-ignored
+rules/swaggo/test/golden_swagger.json rules-lint-ignored
+third_party/java/maven_install.json rules-lint-ignored
+tools/go/ruleguard/third_party/dsl/** rules-lint-ignored

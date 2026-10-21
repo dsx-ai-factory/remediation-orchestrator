@@ -14,15 +14,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"reflect"
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 
@@ -36,69 +35,54 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/cspdiscovereddomainsstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/mcpserver"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/secrets"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflownames"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/artifacts"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
-
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/builtins"
 	causalgraphmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/childworkflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
-
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/cycletracker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/domains"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/enroot"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/globals"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/healthmonitor"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
-
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/insights"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
-
+	maestromod "github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/syncnoderegistry"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ociobjectstorage"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocisr"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/patterns"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/providerrecidivism"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
-
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/redfish"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
@@ -106,8 +90,24 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/stringutils"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport"
 	temporalmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/temporal"
-
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/cspdiscovereddomainsstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/hostinventory"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/mcpserver"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflownames"
 )
 
 // DynamicConfigGetter fetches dynamic module configuration for a tenant.
@@ -129,52 +129,60 @@ type DynamicActivityTenantResolver interface {
 // modules.Loader to actually construct the desired module(s).
 type ModuleSpecConstructor func(*ParsedTOMLConfig, ModuleInfra) modules.ModuleSpec
 
-// ModuleInfra holds infrastructure dependencies available to dynamic module specs.
+// ModuleInfra is modules.Infra plus what stays private to the loader. That is
+// the authorizer, the singletons whose types live in module packages, the
+// metadata-only flag and the construction options tests inject. A new platform
+// service goes on modules.Infra. A field here needs a reason a module must not
+// see it.
 type ModuleInfra struct {
-	Pool       *pgxpool.Pool
-	Mux        router.ServeMux
-	Logger     *slog.Logger
-	Store      store.Store
-	Runtime    *scriptrt.Runtime
-	Authorizer authz.Authorizer
-
+	modules.Infra
+	// Authorizer wraps each tenant mux into its AuthorizedMux. Modules never
+	// see it, since their routes carry scopes through RegisterAuthorizedRoutes.
+	Authorizer                 authz.Authorizer
 	NodeRegistrySyncRunBuffers *noderegistry.SyncRunBuffers
-	TenantWorkflowExecutor     *workflowexec.TenantExecutor
 	NICoCallHomeDispatcher     nico.CallHomeDispatcher
 	metadataOnly               bool
+	// tenantID names the tenant a build is for and labels the loader's own
+	// warnings. Activity dispatch and the HTTP mux cache set it on their
+	// per-build copy, and the static loader leaves it empty. A module must not
+	// see it. A module takes the tenant from each call's context, which carries
+	// the identity the caller was authorized as.
+	tenantID string
+	// Construction-only dependencies tests inject; see ModuleLoadOption.
+	constructors map[string]modules.Constructor
+	agentOptions []agent.ModuleOption
 }
-
-// noopServeMux silently discards all route registrations.
-type noopServeMux struct{}
-
-func (noopServeMux) Handle(string, http.Handler)                                 {}
-func (noopServeMux) HandleFunc(string, func(http.ResponseWriter, *http.Request)) {}
 
 // NoopModuleInfra returns a ModuleInfra with safe defaults for fields that are
 // unavailable inside a workflow context. Modules constructed with this infra
 // produce valid starlark bindings; actual work is dispatched via activities to
 // the Temporal worker where real infra is available.
 func NoopModuleInfra() ModuleInfra {
-	executor := workflowexec.NewTenantExecutor(workflowexec.ModeSingle)
-	return ModuleInfra{
-		Logger:                 slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Mux:                    noopServeMux{},
-		TenantWorkflowExecutor: executor,
-		metadataOnly:           true,
-	}
+	return ModuleInfra{Infra: modules.NoopInfra(), metadataOnly: true}
 }
 
 type DynamicDefinitionOption func(*dynamicDefinitionOptions)
 
 type dynamicDefinitionOptions struct {
 	additionalSpecs []ModuleSpecConstructor
-	// legacyWorkflowNames maps a bare (unprefixed) workflow name to its
-	// "module/func" form. Modules that register bare names — and in-flight
-	// executions whose history froze a bare type name — are rewritten through
-	// this map before splitting so they route under the dynamic dispatcher
-	// (see WithLegacyWorkflowNames, DCA-8835). Names that already contain a
-	// slash miss the map and dispatch unchanged.
-	legacyWorkflowNames map[string]string
+	// skipReporter replaces the reporter of configured modules a tenant build
+	// skipped, so a test can read what was reported.
+	skipReporter *skipReporter
+}
+
+func withSkipReporter(r *skipReporter) DynamicDefinitionOption {
+	return func(o *dynamicDefinitionOptions) {
+		o.skipReporter = r
+	}
+}
+
+// skipReporterOrDefault returns the reporter the options name, or one that
+// logs to logger and counts on the module loader's meter.
+func (o *dynamicDefinitionOptions) skipReporterOrDefault(logger *slog.Logger) *skipReporter {
+	if o.skipReporter != nil {
+		return o.skipReporter
+	}
+	return newSkipReporter(logger, otel.Meter(meterScopeModuleLoader))
 }
 
 // WithAdditionalModuleSpec adds a dynamic module spec that receives the parsed
@@ -185,33 +193,28 @@ func WithAdditionalModuleSpec(specFn ModuleSpecConstructor) DynamicDefinitionOpt
 	}
 }
 
-// WithLegacyWorkflowNames registers a mapping from bare (unprefixed) workflow
-// type names to their module-prefixed dynamic-dispatch form ("module/func").
-// DynamicWorkflowDefinition applies it before routing so a module that
-// registers bare workflow names — or an in-flight execution whose history froze
-// a bare type name — still routes under the dynamic dispatcher, which otherwise
-// requires a "module/func" name. The dispatcher stays module-agnostic; the
-// mapping is supplied by the owning module at the composition root (DCA-8835).
+// legacyWorkflowNames maps each bare workflow name a registered module
+// declares to its "module/func" form. Modules that register bare names, and
+// in-flight executions whose history froze a bare type name, are rewritten
+// through this map before splitting so they route under the dynamic
+// dispatcher. Names that already contain a slash miss the map and dispatch
+// unchanged.
 //
-// Entries merge across calls. A bare name registered by two modules with
-// different prefixed targets is a composition-root wiring bug — the dispatcher
-// would route that bare name to whichever module registered last, silently. We
-// panic on such a collision rather than last-write-wins: this runs once at
-// startup, so failing the process immediately beats letting a mis-routed
-// workflow surface in production. Re-registering the same bare name to the same
-// target is idempotent and allowed.
-func WithLegacyWorkflowNames(names map[string]string) DynamicDefinitionOption {
-	return func(o *dynamicDefinitionOptions) {
-		if o.legacyWorkflowNames == nil {
-			o.legacyWorkflowNames = make(map[string]string, len(names))
-		}
-		for bare, prefixed := range names {
-			if existing, ok := o.legacyWorkflowNames[bare]; ok && existing != prefixed {
-				panic(fmt.Sprintf("WithLegacyWorkflowNames: bare workflow name %q already mapped to %q, refusing to overwrite with %q", bare, existing, prefixed))
+// A bare name declared by two modules would route to whichever came last, so
+// it panics instead: this runs once at startup, and failing the process beats
+// a mis-routed workflow in production.
+func legacyWorkflowNames(regs []modules.Registered) map[string]string {
+	names := map[string]string{}
+	for _, r := range regs {
+		for _, bare := range r.LegacyWorkflowNames {
+			prefixed := r.Name + "/" + bare
+			if existing, ok := names[bare]; ok && existing != prefixed {
+				panic(fmt.Sprintf("bare workflow name %q maps to both %q and %q", bare, existing, prefixed))
 			}
-			o.legacyWorkflowNames[bare] = prefixed
+			names[bare] = prefixed
 		}
 	}
+	return names
 }
 
 func parseDynamicDefinitionOptions(opts ...DynamicDefinitionOption) dynamicDefinitionOptions {
@@ -232,28 +235,107 @@ func moduleSpecs(
 	infra ModuleInfra,
 	additionalModuleSpecConstructors ...ModuleSpecConstructor,
 ) []modules.ModuleSpec {
+	processHostname := infra.Config.MaestroHostname
+	if processHostname != "" {
+		parsed.SetMaestroHostname(processHostname)
+	}
+
+	// mergeSpecs refuses a name that is both listed here and registered
+	// through RegisterConstruct.
+	infra.WarnUnresolvedName = infra.unresolvedNameWarning(parsed)
+
 	moduleSpecs := []modules.ModuleSpec{}
-	for _, msc := range slices.Concat(defaultDynamicModuleSpecConstructors, additionalModuleSpecConstructors) {
+	for _, msc := range slices.Concat(defaultModuleSpecConstructors, additionalModuleSpecConstructors) {
 		moduleSpecs = append(moduleSpecs, msc(parsed, infra))
 	}
-	moduleNames := []string{}
-	for moduleName := range parsed.modules {
-		if strings.HasPrefix(moduleName, "objectstore_") {
-			moduleNames = append(moduleNames, moduleName)
-		}
-	}
-	slices.Sort(moduleNames)
-	for _, moduleName := range moduleNames {
-		moduleSpecs = append(moduleSpecs, NewModuleSpec(moduleName, func(cfg *objectstore.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-			return objectstore.NewModule(moduleName, cfg, w)
-		})(parsed, infra))
-	}
-	return moduleSpecs
+	moduleSpecs = append(moduleSpecs, familySpecs(parsed, infra, moduleSpecs)...)
+	return mergeSpecs(moduleSpecs, registrySpecs(parsed, infra))
 }
 
-// defaultDynamicModuleSpecConstructors is the slice that is populated with
-// all the modules that Remediation Orchestrator supports.
-var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
+// moduleFamilies are the module kinds a deployment instantiates more than
+// once, one table per instance, named by prefix. "llm" has no separator by
+// history: the plain [modules.llm] table is one member of its own family.
+var moduleFamilies = []struct {
+	prefix string
+	spec   func(name string) ModuleSpecConstructor
+}{
+	{"objectstore_", func(name string) ModuleSpecConstructor {
+		return NewModuleSpec(name, func(cfg *objectstore.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+			return objectstore.NewModule(name, cfg, w)
+		})
+	}},
+	{"bcm_", bcmModuleSpec},
+	{"llm", llmModuleSpec},
+	// jirasm and jsmassets keep each instance in a process-wide map keyed by
+	// module name, which reattaches clients to objects that crossed an
+	// activity boundary. Built per tenant, a second tenant with the same table
+	// name would replace the first one's entry, and the per-activity rebuilds
+	// would write the map concurrently.
+	// TODO: build them per tenant once that map is keyed by tenant and config
+	// instance and safe for concurrent use.
+	{"jirasm_", func(name string) ModuleSpecConstructor {
+		return NewModuleSpec(name, func(cfg *jirasm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+			if err := infra.RequireCore(name); err != nil {
+				return nil, err
+			}
+			sm, sw, err := cfg.JiraClients()
+			if err != nil {
+				return nil, err
+			}
+			signalstoreMod, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
+			if err != nil {
+				return nil, err
+			}
+			m := infra.Maestro(w)
+			return jirasm.New(cfg, name, infra.Store, w, sm, sw, signalstoreMod, parsed.moduleConfig.Datacenter, m.GetEntrypoints, m.ExecuteWorkflowFromWorkflow)
+		})
+	}},
+	{"jsmassets_", func(name string) ModuleSpecConstructor {
+		return NewModuleSpec(name, func(cfg *jsmassets.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+			if err := infra.RequireCore(name); err != nil {
+				return nil, err
+			}
+			jsma, err := cfg.JiraAssetsClient()
+			if err != nil {
+				return nil, err
+			}
+			return jsmassets.New(cfg, name, w, jsma), nil
+		})
+	}},
+}
+
+// familySpecs returns one spec per configured table that belongs to a family,
+// in a stable order, skipping names the list already has ("bcm", "llm") so
+// those are never defined twice.
+func familySpecs(parsed *ParsedTOMLConfig, infra ModuleInfra, listed []modules.ModuleSpec) []modules.ModuleSpec {
+	have := make(map[string]bool, len(listed))
+	for _, spec := range listed {
+		have[spec.Name] = true
+	}
+	names := make([]string, 0, len(parsed.modules))
+	for name := range parsed.modules {
+		if !have[name] {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	var specs []modules.ModuleSpec
+	for _, name := range names {
+		for _, family := range moduleFamilies {
+			if strings.HasPrefix(name, family.prefix) {
+				specs = append(specs, family.spec(name)(parsed, infra))
+				break
+			}
+		}
+	}
+	return specs
+}
+
+// defaultModuleSpecConstructors builds the modules that do not register
+// themselves. Both loaders read it and merge the registry's specs in after it.
+// ModuleInfra carries what differs between them.
+// TODO: delete once every module registers through modules.RegisterConstruct.
+var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 	// featureflags is always loaded because many modules call IsEnabled without
 	// nil-checking. When a [modules.featureflags] section exists in the TOML its
 	// values are used; otherwise a default (empty) config is applied.
@@ -274,67 +356,33 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 	}),
 
 	NewModuleSpec("claim", func(cfg *claim.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		// Metadata extraction never executes claim activities. Keep the pool
+		// requirement for runtime construction without changing the parsed config.
+		if infra.metadataOnly && cfg != nil {
+			metadataConfig := *cfg
+			metadataConfig.EnableDurableClaims = false
+			cfg = &metadataConfig
+		}
 		return claim.New(cfg, w, infra.Pool, infra.Logger)
 	}),
 
-	NewModuleSpec("bcm", func(cfg *bcm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		var ociComputeModule bcm.OciComputeProvider
-		if cfg.EnableOciBCM {
-			var err error
-			ociComputeModule, _, err = modules.LoadOptionalDependency[*ocicompute.Module](l, "ocicompute")
-			if err != nil {
-				return nil, err
-			}
-		}
+	bcmModuleSpec("bcm"),
 
-		featureFlagsModule, err := modules.LoadDependency[*featureflags.Module](l, "featureflags")
-		if err != nil {
-			return nil, err
-		}
-		commandModule, _, err := modules.LoadOptionalDependency[*command.Module](l, "command")
-		if err != nil {
-			return nil, err
-		}
-		sshModule, _, err := modules.LoadOptionalDependency[*ssh.Module](l, "ssh")
-		if err != nil {
-			return nil, err
-		}
-
-		m := core.NewWorkflowMinimal(infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor)
-		cspStore := cspdiscovereddomainsstore.NewPgxCSPDiscoveredDomainsStore(infra.Pool)
-		var kg knowledge.Graph
-		if infra.Pool != nil {
-			kg = knowledge.New(infra.Pool)
-		}
-		return bcm.NewModule(
-			"bcm",
-			cfg,
-			w,
-			infra.Store,
-			infra.Runtime,
-			m.GetEntrypoints,
-			m.ExecuteWorkflowFromWorkflow,
-			ociComputeModule,
-			featureFlagsModule,
-			commandModule,
-			sshModule,
-			parsed.moduleConfig.Datacenter,
-			cspStore,
-			kg,
-		)
-	}),
+	// The exact table stays listed so a dependent without it gets the skip
+	// sentinel rather than a lookup failure; llm* siblings come from families.
+	llmModuleSpec(llm.ModuleName),
 
 	NewModuleSpec("gcp", func(cfg *gcp.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		var bcmModule *bcm.Module
 		if cfg.BCMModuleName != "" {
 			var err error
-			bcmModule, _, err = modules.LoadOptionalDependency[*bcm.Module](l, cfg.BCMModuleName)
+			bcmModule, _, err = modules.LoadConfiguredNamed[*bcm.Module](l, infra.Infra, "modules.gcp.bcm_module_name", cfg.BCMModuleName)
 			if err != nil {
 				return nil, err
 			}
 		}
 
-		m := core.NewWorkflowMinimal(infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor)
+		m := infra.Maestro(w)
 		cspStore := cspdiscovereddomainsstore.NewPgxCSPDiscoveredDomainsStore(infra.Pool)
 		var kg knowledge.Graph
 		if infra.Pool != nil {
@@ -351,25 +399,13 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		)
 	}),
 
-	NewModuleSpec("ssh", func(cfg *ssh.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		nrMod, err := modules.LoadDependency[*noderegistry.Module](l, "noderegistry")
-		if err != nil {
-			return nil, err
-		}
-		ffMod, _, err := modules.LoadOptionalDependency[*featureflags.Module](l, "featureflags")
-		if err != nil {
-			return nil, err
-		}
-		return ssh.NewModule(cfg, w, nrMod, ffMod, parsed.moduleConfig.Datacenter)
-	}),
-
 	NewModuleSpec(kubernetes.ModuleName, func(cfg *kubernetes.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		ssMod, _, err := modules.LoadOptionalDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
 		if err != nil {
 			return nil, err
 		}
 		executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
-			return core.NewMinimal(ctx, infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor).ExecuteWorkflow(ctx, req)
+			return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
 		}
 		return kubernetes.NewModule(cfg, w, infra.Store, executeWorkflow, infra.Pool, ssMod, infra.TenantWorkflowExecutor)
 	}),
@@ -383,7 +419,11 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		if ok {
 			executors["ssh"] = sshMod
 		}
-		ffMod, _, err := modules.LoadOptionalDependency[*featureflags.Module](l, "featureflags")
+		if len(executors) == 0 {
+			return nil, fmt.Errorf("no command executors available, at least one must be loaded")
+		}
+		// Hard: featureflags is always loaded and command calls it unguarded.
+		ffMod, err := modules.LoadDependency[*featureflags.Module](l, "featureflags")
 		if err != nil {
 			return nil, err
 		}
@@ -402,6 +442,30 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		return kv.NewModule(w, infra.Pool), nil
 	}),
 
+	NewModuleSpec(insights.ModuleName, func(cfg *insights.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		historyMod, err := modules.LoadDependency[*history.Module](l, "history")
+		if err != nil {
+			return nil, err
+		}
+		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
+		if err != nil {
+			return nil, err
+		}
+		slurmMod, _, err := modules.LoadOptionalDependency[*slurm.Module](l, "slurm")
+		if err != nil {
+			return nil, err
+		}
+		hostSummaries, err := loadHostInventoryProvider(l, hostinventory.Providers())
+		if err != nil {
+			return nil, err
+		}
+		recidivismMod, _, err := modules.LoadOptionalDependency[*recidivism.Module](l, "recidivism")
+		if err != nil {
+			return nil, err
+		}
+		return insights.NewModule(cfg, infra.Pool, slurmMod, hostSummaries, historyMod, metricsMod, recidivismMod, w, infra.Logger)
+	}),
+
 	NewModuleSpec("slack", func(cfg *slack.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		return slack.NewModule(cfg, w)
 	}),
@@ -415,9 +479,13 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		if err != nil {
 			return nil, fmt.Errorf("filetransfer module requires command: %w", err)
 		}
-		objectstoreModule, err := modules.LoadDependency[*objectstore.Module](l, "objectstore")
+		objectstoreModuleName := cfg.ObjectStoreModule
+		if objectstoreModuleName == "" {
+			objectstoreModuleName = "objectstore"
+		}
+		objectstoreModule, err := modules.LoadDependency[*objectstore.Module](l, objectstoreModuleName)
 		if err != nil {
-			return nil, fmt.Errorf("filetransfer module requires objectstore: %w", err)
+			return nil, fmt.Errorf("filetransfer module requires %s: %w", objectstoreModuleName, err)
 		}
 		return filetransfer.NewModule(cfg, commandModule, objectstoreModule)
 	}),
@@ -437,15 +505,11 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 	NewModuleSpec("nico", func(cfg *nico.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		if infra.NICoCallHomeDispatcher == nil {
 			if infra.metadataOnly {
-				return nico.NewModule(cfg, w, nico.WithCallHomeBindingsOnly())
+				return nico.NewModule(cfg, w, nico.WithTenantWorkflowExecutor(infra.TenantWorkflowExecutor), nico.WithCallHomeBindingsOnly())
 			}
-			return nico.NewModule(cfg, w)
+			return nico.NewModule(cfg, w, nico.WithTenantWorkflowExecutor(infra.TenantWorkflowExecutor))
 		}
-		return nico.NewModule(cfg, w, nico.WithCallHomeDispatcher(infra.NICoCallHomeDispatcher))
-	}),
-
-	NewModuleSpec(llm.ModuleName, func(cfg *llm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return llm.NewModule(*cfg, llm.ModuleName, w)
+		return nico.NewModule(cfg, w, nico.WithTenantWorkflowExecutor(infra.TenantWorkflowExecutor), nico.WithCallHomeDispatcher(infra.NICoCallHomeDispatcher))
 	}),
 
 	NewModuleSpec("modelrec", func(cfg *modelrec.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
@@ -469,7 +533,12 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		if err != nil {
 			return nil, err
 		}
-		return agent.NewModule(*cfg, llmMod, infra.Runtime, infra.Logger, w, metricsMod, infra.Pool, infra.Store, parsed.moduleConfig.TemporalUIBaseURL, infra.TenantWorkflowExecutor, workflownames.DynamicAgentWorkflow)
+		workflowName := workflownames.DynamicAgentWorkflow
+		if infra.Core != nil {
+			// Single-tenant histories recorded the bare name; keep them replayable.
+			workflowName = agent.AgentWorkflowName
+		}
+		return agent.NewModule(*cfg, llmMod, infra.Runtime, infra.Logger, w, metricsMod, infra.Pool, infra.Store, parsed.moduleConfig.TemporalUIBaseURL, infra.TenantWorkflowExecutor, workflowName, infra.agentOptions...)
 	}),
 
 	NewModuleSpec(causalgraphmodule.ModuleName, func(cfg *causalgraphmodule.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
@@ -498,7 +567,7 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		opts := []mqtt.Option{}
 		if infra.Store != nil && infra.Runtime != nil && infra.TenantWorkflowExecutor != nil {
 			executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
-				return core.NewMinimal(ctx, infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor).ExecuteWorkflow(ctx, req)
+				return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
 			}
 			opts = append(opts, mqtt.WithMachineStateWorkflowStarter(infra.Store, w.TaskQueue(), executeWorkflow))
 		}
@@ -510,7 +579,7 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		if err != nil {
 			return nil, err
 		}
-		m := core.NewWorkflowMinimal(infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor)
+		m := infra.Maestro(w)
 		return jira.New(infra.Store, w, *cfg, signalstoreModule, m.GetEntrypoints, m.ExecuteWorkflowFromWorkflow)
 	}),
 
@@ -519,17 +588,27 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		if err != nil {
 			return nil, err
 		}
-		m := core.NewWorkflowMinimal(infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor)
-		return ocicompute.NewModule(cfg, w, infra.Runtime, sig, m.GetEntrypoints, m.ExecuteWorkflowFromWorkflow, ocicompute.ModuleName)
+		m := infra.Maestro(w)
+		temporalName := ocicompute.ModuleName
+		if infra.Core != nil {
+			// Single-tenant histories recorded the legacy name; keep them replayable.
+			temporalName = ocicompute.LegacyTemporalModuleName
+		}
+		return ocicompute.NewModule(cfg, w, infra.Runtime, sig, m.GetEntrypoints, m.ExecuteWorkflowFromWorkflow, temporalName)
 	}),
 
 	NewModuleSpec("nautobot", func(cfg *nautobot.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
-			return core.NewMinimal(ctx, infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor).ExecuteWorkflow(ctx, req)
+			return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
 		}
 		executeFnForScript := func(ctx context.Context, scriptID uuid.UUID, fn *starlark.Function, args map[string]any) (*scriptrt.ExecuteHandle, error) {
-			return core.NewMinimal(ctx, infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor).ExecuteFnForScript(ctx, scriptID, fn, args)
+			return infra.MaestroCtx(ctx, w).ExecuteFnForScript(ctx, scriptID, fn, args)
 		}
+		// TODO: give nautobot's callback launcher an activity-context task queue
+		// fallback. w.TaskQueue() is empty under the capturing worker and the
+		// launcher uses it for client-side workflow starts, the defect that keeps
+		// truant, grafana and forge single-tenant. The rest of the module works,
+		// so the spec stays.
 		return nautobot.NewModule(cfg, w, infra.Store, infra.Pool, w.TaskQueue(), executeWorkflow, executeFnForScript)
 	}),
 
@@ -543,14 +622,6 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 
 	NewModuleSpec(ociobjectstorage.ModuleName, func(cfg *ociobjectstorage.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		return ociobjectstorage.NewModule(cfg, w)
-	}),
-
-	NewModuleSpec("artifacts", func(cfg *artifacts.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		sshMod, _, err := modules.LoadOptionalDependency[*ssh.Module](l, "ssh")
-		if err != nil {
-			return nil, err
-		}
-		return artifacts.NewModule(w, *cfg, sshMod)
 	}),
 
 	// Knowledge graph sync (enable_knowledge_graph_sync) is not wired up here:
@@ -586,10 +657,10 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 			return nil, err
 		}
 		executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
-			return core.NewMinimal(ctx, infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor).ExecuteWorkflow(ctx, req)
+			return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
 		}
 		executeFnForScript := func(ctx context.Context, scriptID uuid.UUID, fn *starlark.Function, args map[string]any) (*scriptrt.ExecuteHandle, error) {
-			return core.NewMinimal(ctx, infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor).ExecuteFnForScript(ctx, scriptID, fn, args)
+			return infra.MaestroCtx(ctx, w).ExecuteFnForScript(ctx, scriptID, fn, args)
 		}
 		return slurm.NewModule(
 			cfg,
@@ -604,27 +675,31 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		)
 	}),
 
+	// Skipped when neither slurm nor kubernetes is loaded: domains.NewModule
+	// returns no module without a topology source, and binding that nil would
+	// panic on the first call. A configured provider is a hard dependency, so
+	// a broken one fails domains instead of quietly dropping the topology.
 	NewAlwaysLoadedModuleSpec("domains", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		// Match the static loader's provider precedence without requiring a
-		// separate config section for this topology-backed module.
-		m := core.NewWorkflowMinimal(infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor)
-		if _, configured := parsed.modules["slurm"]; configured {
-			slurmMod, err := modules.LoadDependency[*slurm.Module](l, "slurm")
-			if err != nil {
-				return nil, err
-			}
-			return domains.NewModule(slurmDomainsTopologyAdapter{sm: slurmMod}, slurmMod.GetClusterID, w, m.JoinCoordinator, infra.Pool)
+		var topology domains.TopologyProvider
+		var clusterIDFn func() string
+		slurmMod, slurmLoaded, err := loadIfConfigured[*slurm.Module](l, parsed, "slurm")
+		if err != nil {
+			return nil, err
 		}
-		if _, configured := parsed.modules[kubernetes.ModuleName]; configured {
-			k8sMod, err := modules.LoadDependency[*kubernetes.Module](l, kubernetes.ModuleName)
-			if err != nil {
-				return nil, err
-			}
-			return domains.NewModule(k8sMod.GetActivities(), nil, w, m.JoinCoordinator, infra.Pool)
+		k8sMod, k8sLoaded, err := loadIfConfigured[*kubernetes.Module](l, parsed, kubernetes.ModuleName)
+		if err != nil {
+			return nil, err
 		}
-		// LoadAll treats ErrDependencyNotConfigured as an intentional skip,
-		// matching the static loader's omission of domains without a topology provider.
-		return nil, fmt.Errorf("%w: domains requires slurm or kubernetes", modules.ErrDependencyNotConfigured)
+		switch {
+		case slurmLoaded:
+			topology = slurmDomainsTopologyAdapter{sm: slurmMod}
+			clusterIDFn = slurmMod.GetClusterID
+		case k8sLoaded:
+			topology = k8sMod.GetActivities()
+		default:
+			return nil, fmt.Errorf("%w: domains requires slurm or kubernetes", modules.ErrDependencyNotConfigured)
+		}
+		return domains.NewModule(topology, clusterIDFn, w, infra.Maestro(w).JoinCoordinator, infra.Pool)
 	}),
 
 	NewModuleSpec("recidivism", func(cfg *recidivism.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
@@ -668,7 +743,7 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 	}),
 
 	NewModuleSpec("scriptnoderegistrypopulator", func(cfg *scriptnoderegistrypopulator.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		m := core.NewWorkflowMinimal(infra.Store, infra.Runtime, w, infra.TenantWorkflowExecutor)
+		m := infra.Maestro(w)
 		executeChildWorkflow := func(ctx workflow.Context, req core.WorkflowExecutionRequest) (*core.ChildWorkflowResult, error) {
 			return m.ExecuteChildWorkflow(ctx, req)
 		}
@@ -681,7 +756,7 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 
 		return scriptnoderegistrypopulator.NewModule(
 			cfg,
-			"",
+			w.TaskQueue(),
 			executeChildWorkflow,
 			queryWorkflowResult,
 			getEntrypoints,
@@ -731,25 +806,27 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		)
 	}),
 
-	NewAlwaysLoadedModuleSpec("metrics", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return metrics.NewModule(w, otel.GetMeterProvider(), parsed.moduleConfig.Datacenter, infra.Logger), nil
-	}),
-
-	// Static-loader builtins replicated here so tenants get them in their
-	// per-tenant runtime. These have no real infra dependencies.
 	NewAlwaysLoadedBuiltinSpec("builtins", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return builtins.NewModule(builtins.BuiltinModuleConfig{
-			ClusterIdGetter: func() string { return "" },
-		}, w)
-	}),
-	NewAlwaysLoadedBuiltinSpec("workflows", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return workflows.NewModule(infra.Store), nil
+		// GetClusterID handles a nil receiver and answers "" without slurm,
+		// so a deployment without slurm gets an empty cluster ID.
+		var slurmMod *slurm.Module
+		if mod, loaded, err := modules.LoadOptionalDependency[*slurm.Module](l, "slurm"); err != nil {
+			return nil, err
+		} else if loaded {
+			slurmMod = mod
+		}
+		return builtins.NewModule(builtins.BuiltinModuleConfig{ClusterIdGetter: slurmMod.GetClusterID}, w)
 	}),
 	NewAlwaysLoadedModuleSpec("stringutils", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		return stringutils.NewModule(), nil
 	}),
 	NewAlwaysLoadedModuleSpec("globals", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		return globals.NewModule(), nil
+	}),
+	// Under the dynamic loader the worker has no task queue, and an empty child
+	// queue inherits the parent's, so children land on the tenant's worker.
+	NewAlwaysLoadedModuleSpec("childworkflow", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		return childworkflows.New(infra.Maestro(w), w.TaskQueue()), nil
 	}),
 	NewAlwaysLoadedModuleSpec("patterns", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		return patterns.New(), nil
@@ -758,17 +835,147 @@ var defaultDynamicModuleSpecConstructors = []ModuleSpecConstructor{
 		return messaging.New(), nil
 	}),
 
-	NewModuleSpecNoConfig("noderegistry", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+	// A single-tenant deployment always builds noderegistry: ssh, slurm and
+	// most hardware modules depend on it, and its table only tunes it. A
+	// tenant opts in with the table, since the module adds a navigation entry.
+	NewAlwaysLoadedModuleSpec("noderegistry", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		nrCfg, err := getConfig[noderegistry.ModuleConfig](parsed, "noderegistry")
+		switch {
+		case errors.Is(err, ErrModuleNotFound) && infra.Core == nil:
+			return nil, fmt.Errorf("%w: %q", modules.ErrDependencyNotConfigured, "noderegistry")
+		case errors.Is(err, ErrModuleNotFound):
+			// No table on a single-tenant deployment: NewModule applies the defaults.
+		case err != nil:
+			return nil, err
+		}
 		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
 		if err != nil {
 			return nil, err
 		}
-		nrCfg, _ := getConfig[noderegistry.ModuleConfig](parsed, "noderegistry")
 		return noderegistry.NewModule(w, infra.Pool, metricsMod, infra.Store, knowledge.New(infra.Pool), nrCfg, resolveClusterID(parsed), infra.NodeRegistrySyncRunBuffers, infra.TenantWorkflowExecutor)
 	}),
 
+	// read_file, read_file_content and create_large_file dispatch bare,
+	// multi-argument activities the dynamic router can neither route (no
+	// module prefix) nor invoke (not a single struct argument). Without Core
+	// the spec passes no worker, which drops both the registrations and the
+	// bindings, so a call to one fails as an undefined attribute when it runs
+	// instead of dispatching to an activity nobody serves. With Core they
+	// register on the process worker, which serves them. The file sources and
+	// create_file need no activity and work either way.
 	NewModuleSpec("testing", func(cfg *scriptrt.TestingModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return scriptrt.NewTestingModuleWithConfig(w, cfg), nil
+		var activityWorker worker.Worker
+		if infra.Core != nil {
+			activityWorker = w
+		}
+		return scriptrt.NewTestingModuleWithConfig(activityWorker, cfg), nil
+	}),
+
+	NewModuleSpec("redfish", func(cfg *redfish.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		// ssh only tunnels the Redfish queries; without a tunnel_host they go
+		// straight to the BMC. A tunnel_host without ssh, or a missing
+		// REDFISH_PASSWORD, reads as not configured, so the tenant's other
+		// modules still load.
+		sshMod, _, err := modules.LoadOptionalDependency[*ssh.Module](l, "ssh")
+		if err != nil {
+			return nil, err
+		}
+		if cfg.TunnelHost != "" && sshMod == nil {
+			return nil, fmt.Errorf("redfish tunnel_host requires ssh: %w", modules.ErrDependencyNotConfigured)
+		}
+		if cfg.Secrets["REDFISH_PASSWORD"] == "" {
+			return nil, fmt.Errorf("redfish requires REDFISH_PASSWORD: %w", modules.ErrDependencyNotConfigured)
+		}
+		// A nil credential provider selects the static REDFISH_PASSWORD secret,
+		// the same choice the static loader makes until a vault module exists.
+		return redfish.NewModule(cfg, w, sshMod, nil)
+	}),
+
+	NewModuleSpec("providerrecidivism", func(cfg *providerrecidivism.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		return providerrecidivism.NewModule(w, infra.Logger, infra.Pool), nil
+	}),
+
+	NewModuleSpec("analysis", func(cfg *analysis.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		llmMod, err := modules.LoadDependency[*llm.Module](l, llm.ModuleName)
+		if err != nil {
+			return nil, err
+		}
+		causalGraphMod, causalGraphLoaded, err := modules.LoadOptionalDependency[*causalgraphmodule.Module](l, causalgraphmodule.ModuleName)
+		if err != nil {
+			return nil, err
+		}
+		options := []analysis.ModuleOption{analysis.WithDBPool(infra.Pool)}
+		if causalGraphLoaded {
+			options = append(options, analysis.WithCausalGraphBuilder(causalGraphMod.Builder()))
+		}
+		return analysis.NewModule(cfg.WithDefaults(), llmMod, infra.Runtime, infra.Logger, w, options...)
+	}),
+
+	// Config-less modules every runtime builds.
+	NewAlwaysLoadedModuleSpec("archive", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		return archive.NewModule(w), nil
+	}),
+
+	NewAlwaysLoadedModuleSpec("cycletracker", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		return cycletracker.NewModule(), nil
+	}),
+
+	NewAlwaysLoadedModuleSpec("healthmonitor", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		if err := infra.RequireCore("healthmonitor"); err != nil {
+			return nil, err
+		}
+		m := infra.Core
+		return healthmonitor.NewModule(
+			w,
+			m.Client,
+			infra.Store,
+			m.GetEntrypoints,
+			m.ExecuteChildWorkflow,
+			m.QueryWorkflowResult,
+			infra.Logger,
+			parsed.moduleConfig.TemporalUIBaseURL,
+			infra.TenantWorkflowExecutor,
+			identity.TenantIdentity{
+				TenantUUID: tenant.DefaultTenantUUID.String(),
+				TenantID:   tenant.DefaultTenantID,
+			},
+		)
+	}),
+
+	NewModuleSpec("grafana", func(cfg *grafana.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		if err := infra.RequireCore("grafana"); err != nil {
+			return nil, err
+		}
+		return grafana.NewModule(cfg, infra.Store, w.TaskQueue(), infra.Core.ExecuteWorkflow)
+	}),
+
+	NewModuleSpec("truant", func(cfg *truant.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		if err := infra.RequireCore("truant"); err != nil {
+			return nil, err
+		}
+		slurmMod, _, err := modules.LoadOptionalDependency[*slurm.Module](l, "slurm")
+		if err != nil {
+			return nil, err
+		}
+		if fc := cfg.FactCheckActionHandlerConfig; fc != nil && fc.Enabled && slurmMod != nil && fc.ClusterID != slurmMod.GetClusterID() {
+			return nil, fmt.Errorf("truant fact_check cluster_id (%s) must match the slurm module cluster ID (%s)", fc.ClusterID, slurmMod.GetClusterID())
+		}
+		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
+		if err != nil {
+			return nil, err
+		}
+		return truant.NewModule(cfg, w, infra.Store, w.TaskQueue(), infra.Core.ExecuteWorkflow, slurmMod, metricsMod, parsed.moduleConfig.Datacenter)
+	}),
+
+	NewModuleSpec("maestro", func(cfg *maestromod.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		if err := infra.RequireCore("maestro"); err != nil {
+			return nil, err
+		}
+		signalstoreMod, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
+		if err != nil {
+			return nil, err
+		}
+		return maestromod.NewModule(cfg, infra.Store, w, signalstoreMod, infra.Core)
 	}),
 }
 
@@ -780,26 +987,6 @@ func NewModuleSpecNoConfig(
 ) ModuleSpecConstructor {
 	return newModuleSpec(name, false, false, func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		if _, ok := parsed.modules[name]; !ok {
-			return nil, fmt.Errorf("%w: %q", modules.ErrDependencyNotConfigured, name)
-		}
-		return construct(parsed, infra, l, w)
-	})
-}
-
-// NewSubmoduleSpec loads a zero-config submodule whenever a different,
-// parent module is present in the TOML config, instead of requiring its own
-// section. Use this for a submodule that has no configuration of its own and
-// whose existence is implied entirely by its parent's presence, so tenants
-// never need to configure it separately. Mirrors the static loader's existing
-// pattern of constructing such a submodule inside its parent's
-// addModuleIfConfigLoaded closure.
-func NewSubmoduleSpec(
-	name string,
-	parentModuleName string,
-	construct func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error),
-) ModuleSpecConstructor {
-	return newModuleSpec(name, false, false, func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if _, ok := parsed.modules[parentModuleName]; !ok {
 			return nil, fmt.Errorf("%w: %q", modules.ErrDependencyNotConfigured, name)
 		}
 		return construct(parsed, infra, l, w)
@@ -837,11 +1024,25 @@ func newModuleSpec(
 		return modules.ModuleSpec{
 			Name: name,
 			Load: func(l *modules.Loader) (modules.ModuleFeatures, error) {
+				if infra.Core != nil {
+					// Static path: registrations go straight to the process worker,
+					// so there is nothing to capture or route.
+					mod, err := construct(parsed, infra, l, infra.Core.Worker)
+					if err != nil {
+						return modules.ModuleFeatures{}, configuredButUnloadable(parsed, name, err)
+					}
+					return modules.ModuleFeatures{Name: name, Module: mod, IsBuiltin: isBuiltin, AutoLoaded: autoLoaded}, nil
+				}
 				cw := newCapturingWorker()
 				// Dynamic workflows are reflect-invoked by the dispatcher, so
 				// captured workflow registrations must use its supported shapes.
 				mod, err := construct(parsed, infra, l, cw)
 				if err != nil {
+					return modules.ModuleFeatures{}, fmt.Errorf("module %q: %w", name, err)
+				}
+				// A registration outside this spec's namespace is unreachable
+				// through the router, and TrimPrefix below would hide that.
+				if err := cw.checkPrefixes(name); err != nil {
 					return modules.ModuleFeatures{}, err
 				}
 
@@ -856,6 +1057,90 @@ func newModuleSpec(
 			},
 		}
 	}
+}
+
+// configuredButUnloadable keeps the static loader's contract: a module whose
+// table is present and which still cannot load fails the load, instead of
+// reading as not configured, which LoadAll would skip. The %v is deliberate:
+// it drops the sentinel from the chain. The dynamic loader keeps the skip so
+// one tenant's unloadable module does not take down the rest of that
+// tenant's runtime.
+func configuredButUnloadable(parsed *ParsedTOMLConfig, name string, err error) error {
+	if _, configured := parsed.modules[name]; configured && errors.Is(err, modules.ErrDependencyNotConfigured) {
+		return fmt.Errorf("module %q is configured but cannot load: %v", name, err)
+	}
+	return fmt.Errorf("module %q: %w", name, err)
+}
+
+// unresolvedNameWarning is the modules.Infra.WarnUnresolvedName hook for a
+// build. Only builds that run modules log: metadata-only builds mostly hold a
+// discard logger and would use up the one warning.
+func (infra ModuleInfra) unresolvedNameWarning(parsed *ParsedTOMLConfig) func(setting, name string) {
+	if infra.metadataOnly {
+		return nil
+	}
+	return func(setting, name string) {
+		warnUnresolvedName(infra.Logger, infra.tenantID, parsed.moduleConfig.Datacenter, setting, name)
+	}
+}
+
+const unresolvedNameMessage = "configured module name loads no module; continuing without it"
+
+type unresolvedName struct{ tenantID, setting, name string }
+
+// warnedUnresolvedNames keeps the warning to once per tenant: activity
+// dispatch rebuilds a tenant's modules for every activity, which would
+// otherwise repeat it on each one. It is keyed by tenant because tenants can
+// share a datacenter or leave it blank.
+var warnedUnresolvedNames sync.Map
+
+func warnUnresolvedName(logger *slog.Logger, tenantID, datacenter, setting, name string) {
+	if _, warned := warnedUnresolvedNames.LoadOrStore(unresolvedName{tenantID, setting, name}, struct{}{}); warned {
+		return
+	}
+	logger.Warn(unresolvedNameMessage, "setting", setting, "configured_module", name, "tenant", tenantID, "datacenter", datacenter)
+}
+
+// loadHostInventoryProvider loads the named hostinventory providers and
+// returns the one that is configured, or nil when none is. Two configured
+// providers are an error because host determination reads one inventory.
+func loadHostInventoryProvider(l *modules.Loader, names []string) (hostinventory.Provider, error) {
+	var provider hostinventory.Provider
+	var loaded []string
+	for _, name := range names {
+		mod, ok, err := modules.LoadOptionalNamed[scriptrt.Module](l, name)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		p, isProvider := mod.(hostinventory.Provider)
+		if !isProvider {
+			return nil, fmt.Errorf("module %q is registered as a host inventory provider but %T does not implement it", name, mod)
+		}
+		provider = p
+		loaded = append(loaded, name)
+	}
+	if len(loaded) > 1 {
+		return nil, fmt.Errorf("modules %s all implement hostinventory.Provider; load only one", strings.Join(loaded, ", "))
+	}
+	return provider, nil
+}
+
+// loadIfConfigured resolves a dependency as hard when its table is present
+// and as absent when it is not, so a configured but broken provider fails the
+// dependent module instead of silently degrading it.
+func loadIfConfigured[M scriptrt.Module](l *modules.Loader, parsed *ParsedTOMLConfig, name string) (M, bool, error) {
+	var zero M
+	if _, ok := parsed.modules[name]; !ok {
+		return zero, false, nil
+	}
+	mod, err := modules.LoadDependency[M](l, name)
+	if err != nil {
+		return zero, false, err
+	}
+	return mod, true, nil
 }
 
 func NewModuleSpec[MC modules.ModuleConfig](
@@ -916,6 +1201,9 @@ func ConstructDocsRuntimeFromTOML(logger *slog.Logger, configTOML string, opts .
 type DynamicMuxResult struct {
 	Mux                   *http.ServeMux
 	MaintenanceModeSetter func(ctx context.Context, enabled bool, updatedBy string) error
+	// skipped are the configured modules the build skipped, for the mux
+	// cache to report against the tenant it built for.
+	skipped []skippedModule
 }
 
 // BuildHTTPMuxFromTOML constructs tenant HTTP routes from TOML without changing
@@ -927,13 +1215,12 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 	}
 
 	httpMux := http.NewServeMux()
-	infra.Mux = router.WithRouteTags(httpMux)
 	if infra.Logger == nil {
 		infra.Logger = logger
 	}
 
 	parsedOpts := parseDynamicDefinitionOptions(opts...)
-	_, featuresByName, err := constructRuntimeFromParsedTOML(logger, parsed, infra, parsedOpts.additionalSpecs...)
+	_, featuresByName, skipped, err := constructTenantRuntime(logger, parsed, infra, parsedOpts.additionalSpecs...)
 	if err != nil {
 		return nil, err
 	}
@@ -941,10 +1228,11 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 	if authorizer == nil {
 		authorizer = authz.NewAllowAllAuthorizer()
 	}
-	authMux := authz.NewAuthorizedMux(infra.Mux, authorizer)
+	authMux := authz.NewAuthorizedMux(router.WithRouteTags(httpMux), authorizer)
 	mods := moduleMapFromFeatures(featuresByName)
 	registerModuleScopes(mods)
 	registerModuleRoutes(authMux, mods)
+	registerDisabledModulePages(authMux, mods)
 
 	// Each tenant mux carries its own MCP handler wired to that tenant's
 	// module instances. Tool backends then track module presence per tenant,
@@ -953,7 +1241,7 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 	// is skipped in dynamic mode so this route is not shadowed.
 	mcpserver.NewMcpServer(mcpserver.NewModuleRegistryFromMap(mods)).RegisterRoutes(authMux)
 
-	result := &DynamicMuxResult{Mux: httpMux}
+	result := &DynamicMuxResult{Mux: httpMux, skipped: skipped}
 	type maintenanceModeManager interface {
 		SetMaintenanceMode(ctx context.Context, enabled bool, updatedBy string) error
 	}
@@ -980,13 +1268,25 @@ func constructRuntimeFromParsedTOML(
 	infra ModuleInfra,
 	additionalModuleSpecConstructors ...ModuleSpecConstructor,
 ) (*scriptrt.Runtime, map[string]modules.ModuleFeatures, error) {
+	rt, featuresByName, _, err := constructTenantRuntime(logger, parsed, infra, additionalModuleSpecConstructors...)
+	return rt, featuresByName, err
+}
+
+// constructTenantRuntime is constructRuntimeFromParsedTOML that also returns
+// the configured modules the build skipped.
+func constructTenantRuntime(
+	logger *slog.Logger,
+	parsed *ParsedTOMLConfig,
+	infra ModuleInfra,
+	additionalModuleSpecConstructors ...ModuleSpecConstructor,
+) (*scriptrt.Runtime, map[string]modules.ModuleFeatures, []skippedModule, error) {
 	rt := scriptrt.NewRuntime(logger)
 	infra.Runtime = rt
 
 	l := modules.NewLoader(moduleSpecs(parsed, infra, additionalModuleSpecConstructors...)...)
 	loaded, err := l.LoadAll()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	featuresByName := map[string]modules.ModuleFeatures{}
@@ -1003,7 +1303,7 @@ func constructRuntimeFromParsedTOML(
 		}
 	}
 	rt.LoadModules(scriptrt.NewModules(moduleOpts...))
-	return rt, featuresByName, nil
+	return rt, featuresByName, configuredButSkipped(l, parsed, loaded), nil
 }
 
 // BuildUIRegistryFromTOML constructs modules from TOML purely for UI metadata extraction.
@@ -1089,26 +1389,33 @@ const (
 	// meterScopeModuleLoader is the OTEL meter scope for moduleloader instruments.
 	meterScopeModuleLoader = "maestro-moduleloader"
 	// dynamicWorkflowTenantContextVersion preserves the legacy config-fetch
-	// command for workflow histories created before tenant validation.
+	// command for workflow histories created before tenant checks.
 	dynamicWorkflowTenantContextVersion = "moduleloader_dynamic_workflow_tenant_context"
 	// metricDynamicActivityDefaultTenantFallbackTotal counts single-mode
 	// compatibility dispatches that resolve missing context to the default tenant.
 	metricDynamicActivityDefaultTenantFallbackTotal = "maestro_dynamic_activity_default_tenant_fallback_total"
 )
 
+// activityDispatchInfra is the infra activity dispatch builds modules with.
+// Activities execute module I/O, so construction must reject missing process
+// dependencies even when infra originated from NoopModuleInfra. The sync-run
+// buffers are set once here, so every dispatch shares them.
+func activityDispatchInfra(infra ModuleInfra) ModuleInfra {
+	infra.metadataOnly = false
+	if infra.NodeRegistrySyncRunBuffers == nil {
+		infra.NodeRegistrySyncRunBuffers = noderegistry.NewSyncRunBuffers()
+	}
+	return infra
+}
+
 func DynamicActivityDefinition(
 	tenantResolver DynamicActivityTenantResolver,
 	infra ModuleInfra,
 	opts ...DynamicDefinitionOption,
 ) func(context.Context, converter.EncodedValues) (any, error) {
-	// Activities execute module I/O, so construction must reject missing
-	// process dependencies even when infra originated from NoopModuleInfra.
-	infra.metadataOnly = false
+	infra = activityDispatchInfra(infra)
 	parsedOpts := parseDynamicDefinitionOptions(opts...)
 	tenantWorkflowExecutor := workflowexec.MustTenantExecutor(infra.TenantWorkflowExecutor)
-	if infra.NodeRegistrySyncRunBuffers == nil {
-		infra.NodeRegistrySyncRunBuffers = noderegistry.NewSyncRunBuffers()
-	}
 
 	// Single mode preserves the legacy implicit-default behavior and counts it.
 	// Multi mode rejects missing identity before this counter is incremented.
@@ -1187,7 +1494,9 @@ func DynamicActivityDefinition(
 			)
 		}
 
-		_, featuresByName, err := constructRuntimeFromParsedTOML(infra.Logger, parsed, infra, parsedOpts.additionalSpecs...)
+		tenantInfra := infra
+		tenantInfra.tenantID = tenantIdentity.TenantID
+		_, featuresByName, err := constructRuntimeFromParsedTOML(infra.Logger, parsed, tenantInfra, parsedOpts.additionalSpecs...)
 		if err != nil {
 			return nil, temporal.NewNonRetryableApplicationError(
 				fmt.Sprintf("failed to get activities for tenant %q: %v", tenantConfigID, err), "DynamicActivityLoading", err,
@@ -1303,6 +1612,7 @@ func DynamicConfigActivity(dcg DynamicConfigGetter) func(context.Context, dynami
 // the worker under DynamicConfigActivityName.
 func DynamicWorkflowDefinition(infra ModuleInfra, opts ...DynamicDefinitionOption) func(workflow.Context, converter.EncodedValues) (any, error) {
 	parsedOpts := parseDynamicDefinitionOptions(opts...)
+	legacyNames := legacyWorkflowNames(modules.RegisteredConstructs())
 	tenantWorkflowExecutor := workflowexec.MustTenantExecutor(infra.TenantWorkflowExecutor)
 
 	return func(ctx workflow.Context, encodedValues converter.EncodedValues) (result any, retErr error) {
@@ -1317,7 +1627,7 @@ func DynamicWorkflowDefinition(infra ModuleInfra, opts ...DynamicDefinitionOptio
 		}()
 
 		fullName := workflow.GetInfo(ctx).WorkflowType.Name
-		name, err := parseModuleFunctionName(remap(fullName, parsedOpts.legacyWorkflowNames))
+		name, err := parseModuleFunctionName(remap(fullName, legacyNames))
 		if err != nil {
 			return nil, temporal.NewNonRetryableApplicationError(
 				fmt.Sprintf("failed to parse workflow name %q: %v", fullName, err), "DynamicWorkflowRouting", err,
@@ -1327,7 +1637,7 @@ func DynamicWorkflowDefinition(infra ModuleInfra, opts ...DynamicDefinitionOptio
 		var tenantConfigID, tenantID string
 		if workflow.GetVersion(ctx, dynamicWorkflowTenantContextVersion, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
 			// Existing histories must schedule the same first activity with the
-			// same input that was recorded before tenant validation was added.
+			// same input that was recorded before tenant checks were added.
 			tenantConfigID = tenantcontext.FromWorkflowContext(ctx)
 			if tenantConfigID == "" {
 				tenantConfigID = tenant.DefaultTenantID
@@ -1507,4 +1817,67 @@ func validateErrorReturn(fnType reflect.Type, index int, ordinal string) error {
 		return fmt.Errorf("expected %s return value to be error", ordinal)
 	}
 	return nil
+}
+
+// bcmModuleSpec builds one BCM instance under the given name. The plain
+// "bcm" table and every bcm_* table go through it.
+func bcmModuleSpec(name string) ModuleSpecConstructor {
+	return NewModuleSpec(name, func(cfg *bcm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		// Assign only when loaded: a nil *ocicompute.Module stored in the
+		// interface would pass bcm's nil checks and panic on first use.
+		var ociComputeModule bcm.OciComputeProvider
+		if cfg.EnableOciBCM {
+			ociMod, loaded, err := modules.LoadOptionalDependency[*ocicompute.Module](l, "ocicompute")
+			if err != nil {
+				return nil, err
+			}
+			if loaded {
+				ociComputeModule = ociMod
+			}
+		}
+
+		featureFlagsModule, err := modules.LoadDependency[*featureflags.Module](l, "featureflags")
+		if err != nil {
+			return nil, err
+		}
+		commandModule, _, err := modules.LoadOptionalDependency[*command.Module](l, "command")
+		if err != nil {
+			return nil, err
+		}
+		sshModule, _, err := modules.LoadOptionalDependency[*ssh.Module](l, "ssh")
+		if err != nil {
+			return nil, err
+		}
+
+		m := infra.Maestro(w)
+		cspStore := cspdiscovereddomainsstore.NewPgxCSPDiscoveredDomainsStore(infra.Pool)
+		var kg knowledge.Graph
+		if infra.Pool != nil {
+			kg = knowledge.New(infra.Pool)
+		}
+		return bcm.NewModule(
+			name,
+			cfg,
+			w,
+			infra.Store,
+			infra.Runtime,
+			m.GetEntrypoints,
+			m.ExecuteWorkflowFromWorkflow,
+			ociComputeModule,
+			featureFlagsModule,
+			commandModule,
+			sshModule,
+			parsed.moduleConfig.Datacenter,
+			cspStore,
+			kg,
+		)
+	})
+}
+
+// llmModuleSpec builds one LLM client under the given name; the plain "llm"
+// table and every llm* table go through it.
+func llmModuleSpec(name string) ModuleSpecConstructor {
+	return NewModuleSpec(name, func(cfg *llm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
+		return llm.NewModule(*cfg, name, w)
+	})
 }

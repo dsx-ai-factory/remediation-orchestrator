@@ -16,8 +16,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/starlarkutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/starlarkutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
 )
 

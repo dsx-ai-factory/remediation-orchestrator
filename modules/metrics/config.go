@@ -23,3 +23,7 @@ type ModuleConfig struct{}
 func (mc ModuleConfig) Validate() error {
 	return nil
 }
+
+// AutoLoad marks metrics as present on every tenant, because dependents load
+// it as a hard dependency.
+func (ModuleConfig) AutoLoad() bool { return true }

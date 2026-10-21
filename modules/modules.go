@@ -16,16 +16,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
-
-// Environment represents a Remediation Orchestrator environment for the environment switcher
-type Environment struct {
-	Name        string
-	URL         string
-	Color       string
-	Description string
-}
 
 // Config contains configuration values that are relevant for all Remediation Orchestrator modules
 type Config struct {
@@ -36,7 +29,7 @@ type Config struct {
 	TemporalUIBaseURL        string
 	WorkflowLogsBaseURL      string
 	MaestroHostname          string
-	Environments             []Environment
+	Environments             []tenant.Environment
 }
 
 // ModuleConfig is an interface that should be satisfied by the configuration that is defined
@@ -57,7 +50,11 @@ type ModuleConfigEncoder interface {
 type Loader struct {
 	specByName map[string]ModuleSpec
 
-	loaded       map[string]ModuleFeatures
+	loaded map[string]ModuleFeatures
+	// failed remembers a spec's load error so a later dependent gets the same
+	// answer without rerunning the constructor, which on the static path would
+	// register the same activities on the real worker a second time.
+	failed       map[string]error
 	loadingStack []string
 }
 
@@ -65,6 +62,7 @@ func NewLoader(specs ...ModuleSpec) *Loader {
 	l := &Loader{
 		specByName: map[string]ModuleSpec{},
 		loaded:     map[string]ModuleFeatures{},
+		failed:     map[string]error{},
 	}
 	for _, spec := range specs {
 		l.specByName[spec.Name] = spec
@@ -83,6 +81,15 @@ func NewActivities(activityMap map[string]any) Activities {
 func (a Activities) Get(activityName string) (any, bool) {
 	act, ok := a.a[activityName]
 	return act, ok
+}
+
+// Names returns the registered activity names in unspecified order.
+func (a Activities) Names() []string {
+	names := make([]string, 0, len(a.a))
+	for name := range a.a {
+		names = append(names, name)
+	}
+	return names
 }
 
 type Workflows struct {
@@ -135,6 +142,14 @@ type ModuleSpec struct {
 	Load func(*Loader) (ModuleFeatures, error)
 }
 
+// Has reports whether a spec is registered under name. Callers resolving a
+// dependency whose name comes from config use it to read an unknown name as
+// absent, while a name written in code stays a hard lookup error.
+func (l *Loader) Has(name string) bool {
+	_, ok := l.specByName[name]
+	return ok
+}
+
 func (l *Loader) LoadByName(name string) (ModuleFeatures, error) {
 	features, loaded, err := l.ensureLoaded(name, true)
 	if err != nil {
@@ -171,6 +186,12 @@ func (l *Loader) ensureLoaded(name string, required bool) (ModuleFeatures, bool,
 	if features, ok := l.loaded[name]; ok {
 		return features, true, nil
 	}
+	if err, ok := l.failed[name]; ok {
+		if errors.Is(err, ErrDependencyNotConfigured) && !required {
+			return ModuleFeatures{}, false, nil
+		}
+		return ModuleFeatures{}, false, err
+	}
 
 	// get the module spec, which provides the function which can get us the ModuleFeatures
 	spec, ok := l.specByName[name]
@@ -195,10 +216,12 @@ func (l *Loader) ensureLoaded(name string, required bool) (ModuleFeatures, bool,
 	// actually load the module
 	features, err := spec.Load(l)
 	if err != nil {
+		err = fmt.Errorf("error loading module: %w", err)
+		l.failed[name] = err
 		if errors.Is(err, ErrDependencyNotConfigured) && !required {
 			return ModuleFeatures{}, false, nil
 		}
-		return ModuleFeatures{}, false, fmt.Errorf("error loading module: %w", err)
+		return ModuleFeatures{}, false, err
 	}
 
 	// store the ModuleFeatures into the loader so it can be efficiently loaded
@@ -211,6 +234,11 @@ func (l *Loader) ensureLoaded(name string, required bool) (ModuleFeatures, bool,
 // ErrDependencyNotConfigured indicates the dependency exists but is not configured in TOML.
 var ErrDependencyNotConfigured = errors.New("dependency not configured")
 
+// ErrSingleTenantOnly is the ErrDependencyNotConfigured of a module that runs
+// only under the single-tenant loader. LoadAll skips it like any other, and the
+// tenant skip report counts it as by design, without a warning.
+var ErrSingleTenantOnly = fmt.Errorf("%w: runs only under the single-tenant loader", ErrDependencyNotConfigured)
+
 func LoadDependency[M scriptrt.Module](l *Loader, name string) (M, error) {
 	var zero M
 	features, err := l.LoadByName(name)
@@ -222,6 +250,30 @@ func LoadDependency[M scriptrt.Module](l *Loader, name string) (M, error) {
 		return zero, fmt.Errorf("dependency %q has unexpected type %T", name, features.Module)
 	}
 	return concrete, nil
+}
+
+// LoadOptionalNamed resolves an optional dependency whose name comes from
+// config. A name with no spec reads as absent: the operator pointed at a
+// module that is not configured, which is not a wiring bug in this code.
+func LoadOptionalNamed[M scriptrt.Module](l *Loader, name string) (M, bool, error) {
+	if !l.Has(name) {
+		var zero M
+		return zero, false, nil
+	}
+	return LoadOptionalDependency[M](l, name)
+}
+
+// LoadConfiguredNamed is LoadOptionalNamed for a name an operator set in a
+// module's table. The dependency stays optional, but a name that loads no
+// module goes to infra.WarnUnresolvedName, since a typo would otherwise
+// disable the integration without a trace. A name whose module fails returns
+// that error instead.
+func LoadConfiguredNamed[M scriptrt.Module](l *Loader, infra Infra, setting, name string) (M, bool, error) {
+	mod, ok, err := LoadOptionalNamed[M](l, name)
+	if err == nil && !ok && infra.WarnUnresolvedName != nil {
+		infra.WarnUnresolvedName(setting, name)
+	}
+	return mod, ok, err
 }
 
 func LoadOptionalDependency[M scriptrt.Module](l *Loader, name string) (M, bool, error) {

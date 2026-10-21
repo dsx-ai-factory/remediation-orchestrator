@@ -19,7 +19,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 // testScreeningOSName is the name the fixtures derive for the default run:
@@ -106,7 +106,7 @@ func (f *fakeScreeningNICo) list(_ context.Context, args ListOperatingSystemsArg
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if args.Type != OperatingSystemTypeIPXE || args.SiteID != "" {
-		return nil, temporal.NewNonRetryableApplicationError("listing must ask for iPXE definitions without a site filter, got type "+args.Type+" site "+args.SiteID, nicoAPIErrorType, nil)
+		return nil, temporal.NewNonRetryableApplicationError("listing must ask for iPXE definitions without a site filter, got type "+string(args.Type)+" site "+args.SiteID, nicoAPIErrorType, nil)
 	}
 	call := f.lookupCalls[args.DataHall]
 	f.lookupCalls[args.DataHall]++
@@ -140,11 +140,17 @@ func (f *fakeScreeningNICo) createOS(_ context.Context, args CreateScreeningOper
 	return &result, nil
 }
 
-func (f *fakeScreeningNICo) readCA(context.Context, readScreeningCAPublicKeyArgs) (*readScreeningCAPublicKeyResult, error) {
+// readCA also enforces the call's timeouts: the ssh activity registers on
+// the module default, so the cap exists only if the workflow passes it.
+func (f *fakeScreeningNICo) readCA(ctx context.Context, _ FetchSSHUserCAPublicKeyArgs) (*FetchSSHUserCAPublicKeyResult, error) {
+	info := activity.GetInfo(ctx)
+	if info.StartToCloseTimeout != screeningStepTimeout.StartToClose || info.ScheduleToCloseTimeout != screeningStepTimeout.ScheduleToClose {
+		return nil, temporal.NewNonRetryableApplicationError("ca read must run on the step timeouts, got "+info.StartToCloseTimeout.String()+"/"+info.ScheduleToCloseTimeout.String(), nicoAPIErrorType, nil)
+	}
 	if f.caErr != nil {
 		return nil, f.caErr
 	}
-	return &readScreeningCAPublicKeyResult{PublicKey: f.caPublicKey}, nil
+	return &FetchSSHUserCAPublicKeyResult{PublicKey: f.caPublicKey}, nil
 }
 
 func (f *fakeScreeningNICo) fetchManifest(_ context.Context, args fetchScreeningImageManifestArgs) (*ScreeningImageManifest, error) {
@@ -172,10 +178,10 @@ func nonRetryableFake(msg string) error {
 
 func reconcilerModule() *Module {
 	return &Module{
-		createScreeningOSActFn:      temporalutil.NewExecuteActivityFunc[CreateScreeningOperatingSystemArgs, CreateScreeningOperatingSystemResult]("nico", "create_screening_operating_system", nil, screeningStepTimeout),
-		listScreeningOSActFn:        temporalutil.NewExecuteActivityFunc[ListOperatingSystemsArgs, ListOperatingSystemsResult]("nico", "list_operating_systems", nil, screeningStepTimeout),
-		readScreeningCAActFn:        temporalutil.NewExecuteActivityFunc[readScreeningCAPublicKeyArgs, readScreeningCAPublicKeyResult]("nico", "read_screening_ca_public_key", nil, temporalutil.DefaultFastTimeout),
-		fetchScreeningManifestActFn: temporalutil.NewExecuteActivityFunc[fetchScreeningImageManifestArgs, ScreeningImageManifest]("nico", "fetch_screening_image_manifest", nil, screeningStepTimeout),
+		createScreeningOSActFn:       temporalutil.NewExecuteActivityFunc[CreateScreeningOperatingSystemArgs, CreateScreeningOperatingSystemResult]("nico", "create_screening_operating_system", nil, screeningStepTimeout),
+		listScreeningOSActFn:         temporalutil.NewExecuteActivityFunc[ListOperatingSystemsArgs, ListOperatingSystemsResult]("nico", "list_operating_systems", nil, screeningStepTimeout),
+		fetchSSHUserCAPublicKeyActFn: temporalutil.NewExecuteActivityFunc[FetchSSHUserCAPublicKeyArgs, FetchSSHUserCAPublicKeyResult]("nico", "fetch_ssh_user_ca_public_key", nil, temporalutil.DefaultFastTimeout),
+		fetchScreeningManifestActFn:  temporalutil.NewExecuteActivityFunc[fetchScreeningImageManifestArgs, ScreeningImageManifest]("nico", "fetch_screening_image_manifest", nil, screeningStepTimeout),
 	}
 }
 
@@ -219,7 +225,7 @@ func newReconcilerEnv(fake *fakeScreeningNICo) *testsuite.TestWorkflowEnvironmen
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(fake.list, activity.RegisterOptions{Name: "nico/list_operating_systems"})
 	env.RegisterActivityWithOptions(fake.createOS, activity.RegisterOptions{Name: "nico/create_screening_operating_system"})
-	env.RegisterActivityWithOptions(fake.readCA, activity.RegisterOptions{Name: "nico/read_screening_ca_public_key"})
+	env.RegisterActivityWithOptions(fake.readCA, activity.RegisterOptions{Name: "nico/fetch_ssh_user_ca_public_key"})
 	env.RegisterActivityWithOptions(fake.fetchManifest, activity.RegisterOptions{Name: "nico/fetch_screening_image_manifest"})
 	return env
 }

@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 type tenantScopedObjectStoreProvider struct {
@@ -100,4 +100,22 @@ func (p *tenantScopedObjectStoreProvider) CreateReadOnlyPresignedURL(ctx context
 func (p *tenantScopedObjectStoreProvider) CreateWritePresignedPost(ctx context.Context, bucketName, objectKey string, duration time.Duration, l *slog.Logger) (*PresignedPost, error) {
 	tenantPrefix := tenantObjectPrefix(ctx)
 	return p.provider.CreateWritePresignedPost(ctx, bucketName, scopedObjectKey(tenantPrefix, objectKey), duration, l)
+}
+
+func (p *tenantScopedObjectStoreProvider) CreateImmutableWritePresignedURL(ctx context.Context, bucketName, objectKey string, duration time.Duration, l *slog.Logger) (*PresignedRequest, error) {
+	provider, ok := p.provider.(immutableObjectStoreProvider)
+	if !ok {
+		return nil, fmt.Errorf("object store backend does not support immutable writes")
+	}
+	tenantPrefix := tenantObjectPrefix(ctx)
+	return provider.CreateImmutableWritePresignedURL(ctx, bucketName, scopedObjectKey(tenantPrefix, objectKey), duration, l)
+}
+
+func (p *tenantScopedObjectStoreProvider) VerifyObject(ctx context.Context, bucketName, objectKey, expectedSHA256 string, expectedSize int64) (*VerifiedObject, error) {
+	provider, ok := p.provider.(immutableObjectStoreProvider)
+	if !ok {
+		return nil, fmt.Errorf("object store backend does not support immutable object verification")
+	}
+	tenantPrefix := tenantObjectPrefix(ctx)
+	return provider.VerifyObject(ctx, bucketName, scopedObjectKey(tenantPrefix, objectKey), expectedSHA256, expectedSize)
 }

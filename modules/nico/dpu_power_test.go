@@ -28,8 +28,8 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
@@ -48,19 +48,21 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 		powerErr            error
 		wantError           string
 		wantDispatch        int
+		wantOutcome         string
+		wantStage           string
 	}{
-		{name: "admin transport required", siteID: dpuTestSiteID, noAdmin: true, wantError: "admin gRPC client not configured"},
-		{name: "unassigned DPU via gRPC only", siteID: dpuTestSiteID, wantDispatch: 1},
-		{name: "attached instance blocked", siteID: dpuTestSiteID, assigned: true, wantError: "attached or ambiguous instance"},
-		{name: "acknowledgement cannot permit attached restart", siteID: dpuTestSiteID, assigned: true, acknowledged: true, wantError: "does not support attached-instance"},
-		{name: "multiple attached instances", siteID: dpuTestSiteID, ambiguous: true, wantError: "attached or ambiguous instance"},
-		{name: "missing DPU", siteID: dpuTestSiteID, missingDpu: true, wantError: "identity is missing"},
-		{name: "conflicting host relations", siteID: dpuTestSiteID, conflictingRelation: true, wantError: "host relation"},
-		{name: "failed read prevents dispatch", siteID: dpuTestSiteID, readErr: status.Error(codes.Unavailable, "read failed"), wantError: "read failed"},
-		{name: "wrong host relation", siteID: dpuTestSiteID, wrongRelation: true, wantError: "host relation"},
-		{name: "missing configured site", wantError: "configured NICo site"},
-		{name: "wrong requested site", siteID: dpuTestSiteID, expectedSiteID: "other-site", wantError: "configured NICo site"},
-		{name: "ambiguous dispatch surfaces without a retry", siteID: dpuTestSiteID, powerErr: status.Error(codes.DeadlineExceeded, "response lost"), wantError: "response lost", wantDispatch: 1},
+		{name: "admin transport required", wantOutcome: "configuration_failure", wantStage: "configuration", siteID: dpuTestSiteID, noAdmin: true, wantError: "admin gRPC client not configured"},
+		{name: "unassigned DPU via gRPC only", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, wantDispatch: 1},
+		{name: "attached instance blocked", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, wantError: "attached or ambiguous instance"},
+		{name: "acknowledgement cannot permit attached restart", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, wantError: "does not support attached-instance"},
+		{name: "multiple attached instances", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, ambiguous: true, wantError: "attached or ambiguous instance"},
+		{name: "missing DPU", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, missingDpu: true, wantError: "identity is missing"},
+		{name: "conflicting host relations", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, conflictingRelation: true, wantError: "host relation"},
+		{name: "failed read prevents dispatch", wantOutcome: "preflight_failure", wantStage: "preflight", siteID: dpuTestSiteID, readErr: status.Error(codes.Unavailable, "read failed"), wantError: "read failed"},
+		{name: "wrong host relation", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, wrongRelation: true, wantError: "host relation"},
+		{name: "missing configured site", wantOutcome: "rejected", wantStage: "preflight", wantError: "configured NICo site"},
+		{name: "wrong requested site", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, expectedSiteID: "other-site", wantError: "configured NICo site"},
+		{name: "ambiguous dispatch surfaces without a retry", wantOutcome: "ambiguous_failure", wantStage: "submission", siteID: dpuTestSiteID, powerErr: status.Error(codes.DeadlineExceeded, "response lost"), wantError: "response lost", wantDispatch: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -115,7 +117,12 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 			if tt.noAdmin {
 				admin = nil
 			}
-			a := &activities{dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", siteID: tt.siteID, admin: admin}}}
+			reader, meter := dpuMetricReader(t)
+			counter, err := meter.Int64Counter("maestro_nico_dpu_power_requests_total")
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := &activities{metrics: nicoActivityMetrics{dpuPowerRequests: counter}, dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", siteID: tt.siteID, admin: admin}}}
 			req := DpuTargetRequest{HostMachineID: "host-1", DpuMachineID: "dpu-1", SiteID: tt.expectedSiteID}
 			if tt.acknowledged {
 				req.AcknowledgeAttachedInstance = true
@@ -130,6 +137,7 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 			} else if err != nil || result == nil || !result.Accepted || result.DpuMachineID != "dpu-1" || result.SiteID != dpuTestSiteID || result.Action != "GracefulRestart" {
 				t.Fatalf("result = %#v, error = %v", result, err)
 			}
+			assertDpuCounter(t, reader, "maestro_nico_dpu_power_requests_total", map[string]string{"outcome": tt.wantOutcome, "stage": tt.wantStage})
 			if dispatched != tt.wantDispatch {
 				t.Fatalf("power dispatches = %d, want %d", dispatched, tt.wantDispatch)
 			}
@@ -193,7 +201,7 @@ func TestDpuPowerBindingDoesNotRetryAmbiguousDispatch(t *testing.T) {
 	calls := 0
 	env.RegisterActivityWithOptions(func(_ context.Context, args DpuPowerArgs) (*DpuPowerResult, error) {
 		calls++
-		if args.DataHall != "dh1" || args.HostMachineID != "host-1" || args.DpuMachineID != "dpu-1" || args.SiteID != dpuTestSiteID {
+		if args.DataHall != "dh1" || args.HostMachineID != "host-1" || args.DpuMachineID != "dpu-1" || args.SiteID != dpuTestSiteID || args.IncidentKey != "incident-1" {
 			t.Errorf("wrong routed args: %#v", args)
 		}
 		return nil, status.Error(codes.DeadlineExceeded, "response lost after dispatch")
@@ -201,7 +209,7 @@ func TestDpuPowerBindingDoesNotRetryAmbiguousDispatch(t *testing.T) {
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", mod)))
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		repl := scriptrt.NewREPLSession(rt, nil, scriptrt.WithTemporalThreadModifier(ctx))
-		_, _, err := repl.Execute(`nico.dpu_power("dh1", "host-1", "dpu-1", site_id="` + dpuTestSiteID + `")`)
+		_, _, err := repl.Execute(`nico.dpu_power("dh1", "host-1", "dpu-1", site_id="` + dpuTestSiteID + `", incident_key="incident-1")`)
 		return err
 	})
 	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "response lost after dispatch") {

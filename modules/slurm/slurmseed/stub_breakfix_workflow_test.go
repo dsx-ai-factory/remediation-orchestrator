@@ -26,11 +26,11 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 type fakeStubWorkflowClient struct {
@@ -72,6 +72,8 @@ type fakeWorkflowRun struct {
 func (f *fakeWorkflowRun) GetID() string {
 	return f.id
 }
+
+func (f *fakeWorkflowRun) GetFirstExecutionRunID() string { return f.GetRunID() }
 
 func (f *fakeWorkflowRun) GetRunID() string {
 	return f.runID

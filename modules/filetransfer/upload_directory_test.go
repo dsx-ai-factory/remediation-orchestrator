@@ -24,23 +24,58 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 type fakeWritePresignedPostCreator struct {
-	post     *objectstore.PresignedPost
-	err      error
-	path     string
-	duration time.Duration
+	post             *objectstore.PresignedPost
+	err              error
+	path             string
+	duration         time.Duration
+	immutableRequest *objectstore.PresignedRequest
+	verifiedObject   *objectstore.VerifiedObject
+	verifyCalls      int
+	verifiedSHA256   string
+	verifiedSize     int64
 }
 
 func (f *fakeWritePresignedPostCreator) CreateWritePresignedPost(_ workflow.Context, path string, duration time.Duration) (*objectstore.PresignedPost, error) {
 	f.path = path
 	f.duration = duration
 	return f.post, f.err
+}
+
+func (f *fakeWritePresignedPostCreator) CreateImmutableWritePresignedURL(_ workflow.Context, path string, duration time.Duration) (*objectstore.PresignedRequest, error) {
+	f.path = path
+	f.duration = duration
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.immutableRequest == nil {
+		return &objectstore.PresignedRequest{
+			URL:          "https://uploads.example.test/immutable",
+			Method:       "PUT",
+			SignedHeader: map[string][]string{"x-goog-if-generation-match": {"0"}},
+		}, nil
+	}
+	return f.immutableRequest, nil
+}
+
+func (f *fakeWritePresignedPostCreator) VerifyObject(_ workflow.Context, path, expectedSHA256 string, expectedSize int64) (*objectstore.VerifiedObject, error) {
+	f.path = path
+	f.verifyCalls++
+	f.verifiedSHA256 = expectedSHA256
+	f.verifiedSize = expectedSize
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.verifiedObject != nil {
+		return f.verifiedObject, nil
+	}
+	return &objectstore.VerifiedObject{ObjectPath: path, SHA256: expectedSHA256, Size: expectedSize}, nil
 }
 
 type recordingCommandExecutor struct {
@@ -307,7 +342,7 @@ func TestUploadDirectoryRejectsInvalidArgumentsAndResponses(t *testing.T) {
 func TestNewModuleRequiresDependencies(t *testing.T) {
 	t.Parallel()
 
-	config := &ModuleConfig{}
+	config := &ModuleConfig{ObjectStoreModule: "objectstore"}
 	presigner := &fakeWritePresignedPostCreator{}
 	executor := &recordingCommandExecutor{}
 	if _, err := NewModule(config, executor, presigner); err != nil {
@@ -321,6 +356,33 @@ func TestNewModuleRequiresDependencies(t *testing.T) {
 	}
 	if _, err := NewModule(config, executor, nil); err == nil || !strings.Contains(err.Error(), "objectstore") {
 		t.Fatalf("NewModule(nil objectstore) error = %v", err)
+	}
+}
+
+func TestModuleConfigValidate(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		config  ModuleConfig
+		wantErr string
+	}{
+		{name: "default objectstore module"},
+		{name: "base objectstore module", config: ModuleConfig{ObjectStoreModule: "objectstore"}},
+		{name: "named objectstore module", config: ModuleConfig{ObjectStoreModule: "objectstore_repairlogs"}},
+		{name: "invalid module name", config: ModuleConfig{ObjectStoreModule: "repairlogs"}, wantErr: "must be objectstore or start with objectstore_"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			err := test.config.Validate()
+			if test.wantErr == "" && err != nil {
+				t.Fatalf("Validate() error = %v", err)
+			}
+			if test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+				t.Fatalf("Validate() error = %v, want containing %q", err, test.wantErr)
+			}
+		})
 	}
 }
 
@@ -352,21 +414,23 @@ func TestUploadDirectoryPublicAPIs(t *testing.T) {
 		Fields: map[string]string{"key": "physical/uploads/"},
 	}}
 	executor := &recordingCommandExecutor{results: []*command.ExecuteCommandResult{{ExitCode: 0}}}
-	module, err := NewModule(&ModuleConfig{}, executor, presigner)
+	module, err := NewModule(&ModuleConfig{ObjectStoreModule: "objectstore"}, executor, presigner)
 	if err != nil {
 		t.Fatalf("NewModule() error = %v", err)
 	}
 
 	dict := module.ToStarDict(&scriptrt.Session{}, slogt.New(t))
-	if len(dict) != 1 {
-		t.Fatalf("ToStarDict() function count = %d, want 1", len(dict))
+	if len(dict) != 2 {
+		t.Fatalf("ToStarDict() function count = %d, want 2", len(dict))
 	}
-	uploadDirectoryFn, ok := dict["upload_directory"]
-	if !ok {
-		t.Fatal("ToStarDict() is missing upload_directory")
-	}
-	if !strings.Contains(uploadDirectoryFn.Doc(), "Example:") {
-		t.Errorf("upload_directory documentation is missing an example: %q", uploadDirectoryFn.Doc())
+	for _, name := range []string{"upload_directory", "upload_verified_gzip"} {
+		fn, ok := dict[name]
+		if !ok {
+			t.Fatalf("ToStarDict() is missing %s", name)
+		}
+		if !strings.Contains(fn.Doc(), "Example:") {
+			t.Errorf("%s documentation is missing an example: %q", name, fn.Doc())
+		}
 	}
 
 	modules := scriptrt.NewModules(scriptrt.WithModule(ModuleName, scriptrt.ModuleFunc(

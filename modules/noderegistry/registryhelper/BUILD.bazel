@@ -31,7 +31,7 @@ go_test(
         "no-remote",
     ],
     deps = [
-        "//internal/dbtest",
         "//modules/noderegistry",
+        "//sdk/dbtest",
     ],
 )

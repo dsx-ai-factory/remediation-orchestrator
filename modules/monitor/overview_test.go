@@ -23,12 +23,12 @@ import (
 
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func TestNodeEventTableProvider_GetData(t *testing.T) {
@@ -641,6 +641,70 @@ func TestGetCurrentNodeStatus(t *testing.T) {
 						t.Errorf("Expected tag %s to be %s, got %s", k, v, statusEvent.Tags[k])
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestGetCurrentNodeStatusRetainsOwnershipAcrossActivities(t *testing.T) {
+	baseTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, activity := range []string{history.VALIDATION, history.DIAGNOSED, history.AUTOMATED_REMEDIATION} {
+		t.Run(activity, func(t *testing.T) {
+			assignment := &history.NodeHistory{
+				EventType: history.ASSIGNED_TO_ENGINEER, OccurredAt: baseTime,
+				Tags: map[string]string{"ticket": "TICKET-1", "resolved": "false"},
+			}
+			events := []*history.NodeHistory{
+				assignment,
+				{EventType: activity, OccurredAt: baseTime.Add(time.Hour)},
+			}
+			got, err := getCurrentNodeStatus(events)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != assignment {
+				t.Fatalf("current status = %+v, want unresolved assignment %+v", got, assignment)
+			}
+		})
+	}
+}
+
+func TestGetCurrentNodeStatusEqualTimesUseEventID(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	provider := &history.NodeHistory{
+		ID: 1, EventType: history.ASSIGNED_TO_PROVIDER, OccurredAt: now.Add(-time.Hour),
+		Tags: map[string]string{"ticket": "TICKET-1", "resolved": "false"},
+	}
+	events := []*history.NodeHistory{
+		{ID: 2, EventType: history.ASSIGNED_TO_ENGINEER, OccurredAt: now, Tags: map[string]string{"ticket": "TICKET-2", "resolved": "false"}},
+		{ID: 3, EventType: history.ASSIGNED_TO_ENGINEER, OccurredAt: now, Tags: map[string]string{"ticket": "TICKET-2", "resolved": "true"}},
+		provider,
+	}
+	got, err := getCurrentNodeStatus(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != provider {
+		t.Fatalf("current status = %+v, want unresolved provider %+v", got, provider)
+	}
+}
+
+func TestGetCurrentNodeStatusDoesNotRestorePreviousBreakfixOwner(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, boundary := range []string{history.ENTERED_BREAKFIX, history.EXITED_BREAKFIX} {
+		t.Run(boundary, func(t *testing.T) {
+			latest := &history.NodeHistory{EventType: history.VALIDATION, OccurredAt: now}
+			events := []*history.NodeHistory{
+				latest,
+				{EventType: boundary, OccurredAt: now.Add(-time.Hour)},
+				{EventType: history.ASSIGNED_TO_ENGINEER, OccurredAt: now.Add(-2 * time.Hour), Tags: map[string]string{"resolved": "false"}},
+			}
+			got, err := getCurrentNodeStatus(events)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != latest {
+				t.Fatalf("current status = %+v, want latest activity %+v", got, latest)
 			}
 		})
 	}

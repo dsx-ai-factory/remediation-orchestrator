@@ -36,7 +36,7 @@ def maestro_workflow_test(
             script,
             config,
             "//cmd/maestro:maestro",
-            "//internal/dbtest",
+            "//sdk/dbtest",
             "//third_party/embedded_postgres",
         ],
         env = {

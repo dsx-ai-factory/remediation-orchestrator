@@ -27,12 +27,12 @@ import (
 	"go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 //go:embed templates/*
@@ -45,10 +45,10 @@ type ui struct {
 
 // ServeMux is used to return additional http servers from a module
 func (sui *ui) registerAuthorizedRoutes(mux *authz.AuthorizedMux) {
-	mux.HandleFunc("GET /debug/signals/", rbac.ScopeSignalsRead, sui.workflowSignalsPage)
+	mux.HandleFunc("GET /system/signals/", rbac.ScopeSignalsRead, sui.workflowSignalsPage)
 
-	mux.HandleFunc("POST /debug/signals/{signal_id}/reset", rbac.ScopeSignalsWrite, sui.resetSignal)
-	mux.HandleFunc("POST /debug/signals/{signal_id}/remove", rbac.ScopeSignalsWrite, sui.removeSignal)
+	mux.HandleFunc("POST /system/signals/{signal_id}/reset", rbac.ScopeSignalsWrite, sui.resetSignal)
+	mux.HandleFunc("POST /system/signals/{signal_id}/remove", rbac.ScopeSignalsWrite, sui.removeSignal)
 }
 
 // workflowSignalsPage renders the HTML list page.
@@ -327,7 +327,7 @@ func (sui *ui) createSignalTable(ctx context.Context, kinds []string) (*htmlutil
 						return nil
 					}
 					return map[string]string{
-						"hx-post":    fmt.Sprintf("/debug/signals/%s/reset", url.PathEscape(id)),
+						"hx-post":    fmt.Sprintf("/system/signals/%s/reset", url.PathEscape(id)),
 						"hx-target":  "#entrypoints-container",
 						"hx-confirm": "Are you sure you want to reset the signal?",
 						"hx-trigger": "click",
@@ -349,7 +349,7 @@ func (sui *ui) createSignalTable(ctx context.Context, kinds []string) (*htmlutil
 					}
 					return map[string]string{
 						"data-delete-signal": "",
-						"data-endpoint":      fmt.Sprintf("/debug/signals/%s/remove", url.PathEscape(id)),
+						"data-endpoint":      fmt.Sprintf("/system/signals/%s/remove", url.PathEscape(id)),
 					}
 				},
 			},
@@ -360,7 +360,7 @@ func (sui *ui) createSignalTable(ctx context.Context, kinds []string) (*htmlutil
 	table, err := htmlutil.NewTable(
 		htmlutil.TableOptions{
 			ID:              "workflow-signals",
-			BasePath:        "/debug/signals",
+			BasePath:        "/system/signals",
 			PageSizes:       []int{25, 50, 100, 250},
 			FieldFormatters: fieldFormatters,
 			SubRowAccordion: &htmlutil.SubRowAccordion{
@@ -494,7 +494,7 @@ func (sui *ui) resetSignal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// reset the request's url because table.CreateHandler checks it against the table's basepath.
-	r.URL.Path = "/debug/signals"
+	r.URL.Path = "/system/signals"
 	sui.refreshTable(w, r)
 }
 
@@ -514,7 +514,7 @@ func (sui *ui) removeSignal(w http.ResponseWriter, r *http.Request) {
 
 	// HTMX requests get a refreshed table partial; plain fetch gets a simple 200.
 	if r.Header.Get("HX-Request") == "true" {
-		r.URL.Path = "/debug/signals"
+		r.URL.Path = "/system/signals"
 		sui.refreshTable(w, r)
 		return
 	}

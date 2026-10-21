@@ -21,7 +21,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ssaauth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ssaauth"
 )
 
 const (

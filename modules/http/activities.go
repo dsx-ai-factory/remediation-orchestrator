@@ -13,11 +13,15 @@ package http
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"mime/multipart"
+	"net"
 	stdhttp "net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,7 +30,8 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 )
 
 // multipartPart is one form-data part. File is opened inside the activity via its
@@ -38,11 +43,15 @@ type multipartPart struct {
 }
 
 type requestActivityArgs struct {
-	Method      string            `json:"method"`
-	URL         string            `json:"url"`
-	Headers     map[string]string `json:"headers"`
-	Body        string            `json:"body,omitempty"`
-	ContentType string            `json:"content_type,omitempty"`
+	Method        string            `json:"method"`
+	URL           string            `json:"url"`
+	URLBaseSecret string            `json:"url_base_secret,omitempty"`
+	Query         map[string]any    `json:"query,omitempty"`
+	QuerySecrets  map[string]string `json:"query_secrets,omitempty"`
+	Headers       map[string]string `json:"headers"`
+	Body          string            `json:"body,omitempty"`
+	BodySecrets   map[string]string `json:"body_secrets,omitempty"`
+	ContentType   string            `json:"content_type,omitempty"`
 	// AuthProfile names a configured OAuth2 client-credentials profile. When set,
 	// a bearer token is minted inside the activity and added as Authorization.
 	AuthProfile string          `json:"auth_profile,omitempty"`
@@ -107,14 +116,25 @@ func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Respons
 	reqCtx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 
+	if len(args.BodySecrets) > 0 {
+		resolvedBody, err := resolveBodySecrets(reqCtx, args.Body, args.BodySecrets)
+		if err != nil {
+			return nil, err
+		}
+		args.Body = resolvedBody
+	}
 	body, contentType, err := a.requestBody(reqCtx, args)
 	if err != nil {
 		return nil, err
 	}
 
-	req, err := stdhttp.NewRequestWithContext(reqCtx, args.Method, args.URL, body)
+	requestURL, err := resolveRequestURL(reqCtx, args)
 	if err != nil {
-		return nil, fmt.Errorf("http: build request: %w", err)
+		return nil, err
+	}
+	req, err := stdhttp.NewRequestWithContext(reqCtx, args.Method, requestURL, body)
+	if err != nil {
+		return nil, fmt.Errorf("http: invalid request URL")
 	}
 
 	resolvedHeaders, err := resolveHeaders(reqCtx, args.Headers)
@@ -135,7 +155,7 @@ func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Respons
 
 	resp, err := a.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("http: request failed: %w", err)
+		return nil, safeRequestError(err)
 	}
 	defer resp.Body.Close()
 
@@ -149,6 +169,111 @@ func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Respons
 		StatusCode: resp.StatusCode,
 		RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
 	}, nil
+}
+
+type requestError struct {
+	permanent bool
+	blocked   bool
+}
+
+func (e *requestError) Error() string {
+	if e.blocked {
+		return "http: auth profile URL not permitted"
+	}
+	return "http: request failed"
+}
+
+func safeRequestError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	var dnsErr *net.DNSError
+	return &requestError{
+		permanent: errors.As(err, &dnsErr) && dnsErr.IsNotFound,
+		blocked:   errors.Is(err, errAuthURLNotPermitted),
+	}
+}
+
+func queryValueString(value any) (string, error) {
+	switch value := value.(type) {
+	case string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
+		return fmt.Sprint(value), nil
+	default:
+		return "", fmt.Errorf("http: query values must be strings, numbers, or booleans")
+	}
+}
+
+func resolveRequestURL(ctx context.Context, args requestActivityArgs) (string, error) {
+	rawURL := args.URL
+	if args.URLBaseSecret != "" {
+		if !strings.HasPrefix(rawURL, "/") || strings.HasPrefix(rawURL, "//") {
+			return "", fmt.Errorf("http: secret-backed URL requires an absolute path")
+		}
+		base, err := secrets.Get(ctx, args.URLBaseSecret)
+		if err != nil {
+			return "", fmt.Errorf("http: URL base secret %q: %w", args.URLBaseSecret, err)
+		}
+		parsedBase, err := url.Parse(base)
+		if err != nil || (parsedBase.Scheme != "http" && parsedBase.Scheme != "https") || parsedBase.Host == "" || parsedBase.User != nil || parsedBase.RawQuery != "" || parsedBase.Fragment != "" {
+			return "", fmt.Errorf("http: invalid secret-backed URL base")
+		}
+		rawURL = strings.TrimRight(base, "/") + rawURL
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return "", fmt.Errorf("http: invalid request URL")
+	}
+	query := parsed.Query()
+	for key, value := range args.Query {
+		if _, exists := args.QuerySecrets[key]; exists {
+			return "", fmt.Errorf("http: query key %q has both a value and a secret", key)
+		}
+		text, err := queryValueString(value)
+		if err != nil {
+			return "", err
+		}
+		query.Set(key, text)
+	}
+	for key, name := range args.QuerySecrets {
+		if query.Has(key) {
+			return "", fmt.Errorf("http: query key %q already exists in URL", key)
+		}
+		value, err := secrets.Get(ctx, name)
+		if err != nil {
+			return "", fmt.Errorf("http: query secret %q: %w", name, err)
+		}
+		query.Set(key, value)
+	}
+	if len(args.Query) > 0 || len(args.QuerySecrets) > 0 {
+		parsed.RawQuery = query.Encode()
+	}
+	return parsed.String(), nil
+}
+
+func resolveBodySecrets(ctx context.Context, body string, fields map[string]string) (string, error) {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &object); err != nil || object == nil {
+		return "", fmt.Errorf("http: body_secrets requires a JSON object body")
+	}
+	for field, name := range fields {
+		if _, exists := object[field]; exists {
+			return "", fmt.Errorf("http: body secret field %q already exists", field)
+		}
+		value, err := secrets.Get(ctx, name)
+		if err != nil {
+			return "", fmt.Errorf("http: body secret %q: %w", name, err)
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return "", fmt.Errorf("http: encode body secret field %q: %w", field, err)
+		}
+		object[field] = encoded
+	}
+	encoded, err := json.Marshal(object)
+	if err != nil {
+		return "", fmt.Errorf("http: encode request body: %w", err)
+	}
+	return string(encoded), nil
 }
 
 func parseRetryAfter(value string, now time.Time) time.Duration {

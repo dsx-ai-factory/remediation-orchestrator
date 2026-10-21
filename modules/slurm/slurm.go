@@ -38,18 +38,6 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/nodeprobe"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ratelimiter"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
-	topo "github.com/dsx-ai-factory/remediation-orchestrator/internal/topology"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
@@ -57,6 +45,18 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nodeprobe"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ratelimiter"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	topo "github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 const (
@@ -182,6 +182,7 @@ type Module struct {
 
 	// rackNamingConfig is used by the monitor module for rack-level grouping when present.
 	rackNamingConfig RackNamingConfig
+	topologySource   string // "" means TopologySourceSlurm
 	// rackNameRegex caches the compiled NodeIDPattern for GetDomainName, which
 	// is called per hostname on hot paths; nil when rack naming is not
 	// configured. The config is immutable after construction, so compiling
@@ -392,6 +393,7 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 		excludeFromSyncNodeIDRegex:           slurmCfg.ExcludeFromSyncNodeIDRegex,
 		skipRealSync:                         slurmCfg.SkipRealSync,
 		rackNamingConfig:                     slurmCfg.RackNamingPattern,
+		topologySource:                       slurmCfg.TopologySource,
 		slurmUpdatesPerSecond:                slurmCfg.SlurmUpdatesPerSecond,
 	}
 
@@ -2329,7 +2331,12 @@ func (sm *Module) GetNodeReservationConflicts(ctx workflow.Context, nodeID, rese
 // GetAllNodes returns every node matching the filters, reading through the
 // pagination internally so callers do not re-implement page arithmetic
 func (sm *Module) GetAllNodes(ctx workflow.Context, nodeFilters NodeFilters, waitForSync bool) ([]*Node, error) {
-	const pageSize = NodeReadPageSize
+	return sm.GetAllNodesPaged(ctx, nodeFilters, waitForSync, NodeReadPageSize)
+}
+
+// GetAllNodesPaged is GetAllNodes with the caller's page size, for readers
+// whose payload limit needs smaller pages than the shared default
+func (sm *Module) GetAllNodesPaged(ctx workflow.Context, nodeFilters NodeFilters, waitForSync bool, pageSize int) ([]*Node, error) {
 	var nodes []*Node
 	for page := 1; ; page++ {
 		// sync once, before the first page; later pages read the same table
@@ -2428,54 +2435,15 @@ func (sm *Module) RemoveAllAndAddNewReservationBatch(ctx workflow.Context, nodeI
 	if err := validateSlurmReservationName(newReservation); err != nil {
 		return err
 	}
-	for _, reservation := range safeReservations {
-		if err := validateSlurmReservationName(reservation); err != nil {
-			return err
-		}
-	}
-
-	_, err := sm.markNodesAsStaleFn(ctx, markNodesAsStaleArgs{ClusterID: sm.GetClusterID(), NodeIDs: nodeIDs}).Get(ctx)
+	availableNode, removedGroups, err := sm.removeReservationsBatch(ctx, nodeIDs, safeReservations, waitForSync)
 	if err != nil {
-		return fmt.Errorf("failed to mark %d nodes in cluster %s as stale: %w", len(nodeIDs), sm.GetClusterID(), err)
-	}
-
-	nodes, err := sm.getNodesByExactNodeIDs(ctx, nodeIDs, waitForSync)
-	if err != nil {
-		return fmt.Errorf("failed to get nodes from table before reservation move: %w", err)
-	}
-	for _, nodeID := range nodeIDs {
-		if !slices.ContainsFunc(nodes, func(node *Node) bool {
-			return node.NodeID == nodeID
-		}) {
-			return fmt.Errorf("failed to get node %s from table before reservation move", nodeID)
-		}
-	}
-
-	availableNode, err := sm.GetScontrolNode(ctx, false)
-	if err != nil {
-		return fmt.Errorf("failed to get scontrol node: %w", err)
-	}
-
-	reservationGroups := reservationNodeIDsToRemove(nodes, safeReservations)
-	for _, group := range reservationGroups {
-		if validationErr := validateSlurmReservationName(group.reservation); validationErr != nil {
-			return validationErr
-		}
-	}
-	// a single scontrol update is all-or-nothing, so a failed command does not
-	// need rollback for its own node list, rollback is only for earlier commands
-	// that already succeeded, for example, if old-res-a removal succeeds and old-res-b
-	// removal fails, old-res-b likely did not change, but old-res-a must be restored
-	// before returning the failure
-	removedGroups, err := sm.removeNodesFromReservationsBatch(ctx, availableNode, reservationGroups)
-	if err != nil {
-		return sm.restoreRemovedReservationGroups(ctx, availableNode, removedGroups, err)
+		return err
 	}
 
 	// a target add failure can leave the cohort detached from reservations that
 	// were removed above, restore those old memberships before returning the
-	// target add error, an add that landed keeps the move even when the stale
-	// mark after it fails
+	// target add error, an add that landed keeps the move even when its command
+	// reports an error
 	if added, err := sm.addNodesToReservationBatch(ctx, availableNode, nodeIDs, newReservation); err != nil {
 		if added {
 			return err
@@ -2485,6 +2453,67 @@ func (sm *Module) RemoveAllAndAddNewReservationBatch(ctx workflow.Context, nodeI
 
 	logger.Info("successfully moved nodes to reservation", "cluster", sm.GetClusterID(), "node_count", len(nodeIDs), "reservation", newReservation)
 	return nil
+}
+
+// RemoveNodesFromAllReservationsBatch is the strip without the add: a later
+// failure restores, best effort, the removals that landed. An empty
+// safeReservations treats every reservation as removable
+func (sm *Module) RemoveNodesFromAllReservationsBatch(ctx workflow.Context, nodeIDs []string, safeReservations []string, waitForSync bool) error {
+	if len(nodeIDs) == 0 {
+		return nil
+	}
+	_, _, err := sm.removeReservationsBatch(ctx, nodeIDs, safeReservations, waitForSync)
+	return err
+}
+
+// removeReservationsBatch removes the removable reservations of every node,
+// returning the groups it removed so a caller can restore them. A failure has
+// already restored what it could
+func (sm *Module) removeReservationsBatch(ctx workflow.Context, nodeIDs []string, safeReservations []string, waitForSync bool) (*noderegistry.DatacenterNode, []reservationNodeIDs, error) {
+	for _, reservation := range safeReservations {
+		if err := validateSlurmReservationName(reservation); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	_, err := sm.markNodesAsStaleFn(ctx, markNodesAsStaleArgs{ClusterID: sm.GetClusterID(), NodeIDs: nodeIDs}).Get(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to mark %d nodes in cluster %s as stale: %w", len(nodeIDs), sm.GetClusterID(), err)
+	}
+
+	nodes, err := sm.getNodesByExactNodeIDs(ctx, nodeIDs, waitForSync)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get nodes from table before reservation update: %w", err)
+	}
+	for _, nodeID := range nodeIDs {
+		if !slices.ContainsFunc(nodes, func(node *Node) bool {
+			return node.NodeID == nodeID
+		}) {
+			return nil, nil, fmt.Errorf("failed to get node %s from table before reservation update", nodeID)
+		}
+	}
+
+	availableNode, err := sm.GetScontrolNode(ctx, false)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to get scontrol node: %w", err)
+	}
+
+	reservationGroups := reservationNodeIDsToRemove(nodes, safeReservations)
+	for _, group := range reservationGroups {
+		if validationErr := validateSlurmReservationName(group.reservation); validationErr != nil {
+			return nil, nil, validationErr
+		}
+	}
+	// a single scontrol update is all-or-nothing, so a failed command does not
+	// need rollback for its own node list, rollback is only for earlier commands
+	// that already succeeded, for example, if old-res-a removal succeeds and old-res-b
+	// removal fails, old-res-b likely did not change, but old-res-a must be restored
+	// before returning the failure
+	removedGroups, err := sm.removeNodesFromReservationsBatch(ctx, availableNode, reservationGroups)
+	if err != nil {
+		return nil, nil, sm.restoreRemovedReservationGroups(ctx, availableNode, removedGroups, err)
+	}
+	return availableNode, removedGroups, nil
 }
 
 func (sm *Module) removeNodesFromReservationsBatch(ctx workflow.Context, availableNode *noderegistry.DatacenterNode, reservationGroups []reservationNodeIDs) ([]reservationNodeIDs, error) {
@@ -2626,6 +2655,22 @@ func reservationNodeIDsToRemove(nodes []*Node, safeReservations []string) []rese
 		sort.Strings(groups[i].nodeIDs)
 	}
 	return groups
+}
+
+// ReservationStrip is one reservation's removable members, kept per reservation so a failed update can be undone on that reservation alone
+type ReservationStrip struct {
+	Reservation string
+	NodeIDs     []string
+}
+
+// ReservationStrips builds from node rows the caller already holds, so a caller that just read them needs no second read
+func ReservationStrips(nodes []*Node, safeReservations []string) []ReservationStrip {
+	groups := reservationNodeIDsToRemove(nodes, safeReservations)
+	strips := make([]ReservationStrip, len(groups))
+	for i, group := range groups {
+		strips[i] = ReservationStrip{Reservation: group.reservation, NodeIDs: group.nodeIDs}
+	}
+	return strips
 }
 
 func (sm *Module) RemoveNodeFromAllReservations(ctx workflow.Context, nodeID string, safeReservationsToRemove []string, waitForSync bool) error {
@@ -2805,7 +2850,7 @@ func (sm *Module) GetRecentDrainEventsVia(ctx workflow.Context, availableNode *n
 	// Parse the output into a list of DrainEvent objects
 	// Example output:
 	// Cluster|NodeName|TimeStart|TimeEnd|State|Reason|User <-- header line omitted with --noheader argument
-	// gcp-iad-cs-001|nvl72D008-T03|2025-11-14T12:52:43|2025-11-14T13:01:22|DRAIN|[HC] SEND_TO_PROVIDER (S6r9ZLlz) hw_drv_gpu_nvlink_active: found 'inActive': 1 times not 0 times; hw_drv_gpu_nvlink_error_counters: expected 18 lanes but found 0 for a GPU; hw_drv_gpu_nvlink_bandwidth_count_speed: expected bandwidth of|slurm(450)
+	// example-cluster-v1|nvl72D008-T03|2025-11-14T12:52:43|2025-11-14T13:01:22|DRAIN|[HC] SEND_TO_PROVIDER (S6r9ZLlz) hw_drv_gpu_nvlink_active: found 'inActive': 1 times not 0 times; hw_drv_gpu_nvlink_error_counters: expected 18 lanes but found 0 for a GPU; hw_drv_gpu_nvlink_bandwidth_count_speed: expected bandwidth of|slurm(450)
 	reader := csv.NewReader(strings.NewReader(res.Stdout))
 	reader.Comma = '|'
 	records, err := reader.ReadAll()
@@ -3028,6 +3073,17 @@ func (sm *Module) GetAvailableDatacenterNode(ctx workflow.Context, waitForSync b
 	return nil, fmt.Errorf("failed to get datacenter node after %d attempts", maxAttempts)
 }
 
+func (sm *Module) scontrolHostFilters() noderegistry.ListNodesWithFiltersArgs {
+	return noderegistry.ListNodesWithFiltersArgs{
+		ClusterIDs: []string{sm.GetClusterID()},
+		SyncStatus: noderegistry.SyncStatusCurrent, // only use current nodes for scontrol logic
+		Page:       1,                              // 1-based pagination
+		PageSize:   10,                             // Equivalent to the old MaxNodes: 10
+		Randomize:  true,                           // Use random ordering for node selection
+		Tags:       []string{sm.scontrolNodeTag},
+	}
+}
+
 // GetScontrolNode returns a datacenter node that has scontrol available and can be used to execute slurm commands.
 // It first tries to find nodes with the scontrol tag, tests them for scontrol availability, and falls back to
 // GetAvailableDatacenterNode if no suitable node is found.
@@ -3040,15 +3096,7 @@ func (sm *Module) GetScontrolNode(ctx workflow.Context, waitForSync bool) (*node
 		return nil, fmt.Errorf("incompatible workflow version: legacy scontrol-node feature-flag path has been removed, workflow must be restarted")
 	}
 
-	// Prepare the arguments for ListNodesWithFilters
-	args := noderegistry.ListNodesWithFiltersArgs{
-		ClusterIDs: []string{sm.GetClusterID()},
-		SyncStatus: noderegistry.SyncStatusCurrent, // only use current nodes for scontrol logic
-		Page:       1,                              // 1-based pagination
-		PageSize:   10,                             // Equivalent to the old MaxNodes: 10
-		Randomize:  true,                           // Use random ordering for node selection
-		Tags:       []string{sm.scontrolNodeTag},
-	}
+	args := sm.scontrolHostFilters()
 
 	// Get nodes from noderegistry
 	result, err := sm.noderegistry.ListNodesWithFilters(ctx, args)
@@ -3169,6 +3217,56 @@ func (sm *Module) scontrolUpdate(
 		return res, errors.Join(err, fmt.Errorf("failed to mark %d nodes as stale after scontrol update: %w", len(nodeIDs), staleErr))
 	}
 	return res, err
+}
+
+// ErrScontrolNotStarted marks a RunScontrolUpdates failure before any command was sent, so
+// the caller knows no node was touched
+var ErrScontrolNotStarted = errors.New("scontrol updates not started")
+
+// ScontrolInvocation is the scontrol command prefix a script run by RunScontrolUpdates uses
+func (sm *Module) ScontrolInvocation(ctx workflow.Context) (string, error) {
+	name, args, err := sm.scontrolCommand(ctx)
+	if err != nil {
+		return "", err
+	}
+	return strings.Join(append([]string{name}, args...), " "), nil
+}
+
+// RunScontrolUpdates runs a script of scontrol updates to nodeIDs on the first tagged
+// scontrol host over one connection; hosts come in random order, so a caller retrying
+// after a dead host draws another. A non-zero exit is a result, since the script reports
+// what landed; nodeIDs are marked stale before and after because updates may land anyway
+func (sm *Module) RunScontrolUpdates(
+	ctx workflow.Context, nodeIDs []string, script string, timeout time.Duration,
+) (*command.ExecuteCommandResult, error) {
+	markStale := func() error {
+		_, err := sm.markNodesAsStaleFn(ctx, markNodesAsStaleArgs{ClusterID: sm.GetClusterID(), NodeIDs: nodeIDs}).Get(ctx)
+		return err
+	}
+	if err := markStale(); err != nil {
+		return nil, fmt.Errorf("%w: failed to mark %d nodes in cluster %s as stale: %w", ErrScontrolNotStarted, len(nodeIDs), sm.GetClusterID(), err)
+	}
+	res, err := sm.runOnScontrolHost(ctx, script, timeout)
+	if staleErr := markStale(); staleErr != nil {
+		err = errors.Join(err, fmt.Errorf("failed to mark %d nodes as stale after scontrol script: %w", len(nodeIDs), staleErr))
+	}
+	return res, err
+}
+
+// runOnScontrolHost sends the script to the first registered scontrol host
+func (sm *Module) runOnScontrolHost(ctx workflow.Context, script string, timeout time.Duration) (*command.ExecuteCommandResult, error) {
+	candidates, err := sm.noderegistry.ListNodesWithFilters(ctx, sm.scontrolHostFilters())
+	if err != nil {
+		return nil, fmt.Errorf("%w: failed to get nodes from noderegistry: %w", ErrScontrolNotStarted, err)
+	}
+	if len(candidates.Nodes) == 0 {
+		return nil, fmt.Errorf("%w: no scontrol host is registered for cluster %s with tag %q", ErrScontrolNotStarted, sm.GetClusterID(), sm.scontrolNodeTag)
+	}
+	return sm.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+		NodeID:  candidates.Nodes[0].DatacenterNodeID,
+		Command: script,
+		Timeout: timeout,
+	})
 }
 
 func (sm *Module) scontrolCommand(ctx workflow.Context, args ...string) (string, []string, error) {

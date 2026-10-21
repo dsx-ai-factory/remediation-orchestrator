@@ -1,0 +1,145 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "insights",
+    srcs = [
+        "activities.go",
+        "api.go",
+        "automation_policy.go",
+        "breakfix_effectiveness.go",
+        "config.go",
+        "db_metrics.go",
+        "helpers.go",
+        "host_determination.go",
+        "host_determination_summary.go",
+        "host_determination_ui.go",
+        "irregular_hosts.go",
+        "irregularity_types.go",
+        "metrics.go",
+        "module.go",
+        "mttr.go",
+        "node_routed.go",
+        "operator_dashboard_ui.go",
+        "overdue_provider.go",
+        "rule.go",
+        "ui.go",
+        "ui_registry.go",
+        "workflow_counts.go",
+        "workflow_timeseries.go",
+    ],
+    embedsrcs = [
+        "templates/determination.html",
+        "templates/operator_dashboard.html",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/insights",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/history",
+        "//modules/metrics",
+        "//modules/recidivism",
+        "//modules/slurm",
+        "//modules/slurm/slurmutil",
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/core",
+        "//sdk/hostinventory",
+        "//sdk/htmlutil",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/worker",
+        "//third_party/starlark-go/starlark",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_x_sync//errgroup",
+    ],
+)
+
+go_test(
+    name = "insights_test",
+    srcs = [
+        "api_test.go",
+        "breakfix_effectiveness_test.go",
+        "config_test.go",
+        "db_metrics_test.go",
+        "host_determination_summary_test.go",
+        "host_determination_test.go",
+        "irregular_hosts_test.go",
+        "mttr_test.go",
+        "node_routed_test.go",
+        "node_routed_timeseries_test.go",
+        "operator_dashboard_ui_test.go",
+        "overdue_provider_test.go",
+        "rule_test.go",
+        "testmain_test.go",
+        "ui_test.go",
+        "workflow_counts_test.go",
+        "workflow_timeseries_test.go",
+    ],
+    embed = [":insights"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//modules/history",
+        "//modules/slurm",
+        "//sdk/auth/authz",
+        "//sdk/core",
+        "//sdk/dbtest",
+        "//sdk/hostinventory",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/worker",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//client",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = [
+        "//modules/insights:templates",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/determination.html",
+        "templates/operator_dashboard.html",
+    ],
+)
+
+js_library(
+    name = "insights_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)

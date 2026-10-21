@@ -62,6 +62,8 @@ func ClassifySSHCommand(nodeID, command string) Event {
 		event.Kind = ActionDCGMIDiag
 	case strings.Contains(lower, "sinfo"):
 		event.Kind = ActionSinfo
+	case strings.Contains(lower, "scontrol") && scontrolPingRE.MatchString(lower):
+		event.Kind = ActionScontrolPing
 	case strings.Contains(lower, "scontrol") && strings.Contains(lower, "show"):
 		event.Kind = ActionScontrolShow
 	case strings.Contains(lower, "scontrol") && strings.Contains(lower, "update") && strings.Contains(lower, "state=drain"):
@@ -91,6 +93,11 @@ func ClassifySSHCommand(nodeID, command string) Event {
 	}
 	return event
 }
+
+// scontrolPingRE matches the ping subcommand only: a bare word match would also
+// catch a name such as reservation=ping, and the invocation may carry flags
+// before the verb
+var scontrolPingRE = regexp.MustCompile(`\bscontrol\b[^;&|]*\sping(?:[\s>]|$)`)
 
 var serviceCommandRE = regexp.MustCompile(`\bsystemctl\s+(restart|stop|start|status|is-active)\s+([a-z0-9_.@-]+)`)
 

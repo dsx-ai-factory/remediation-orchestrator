@@ -11,11 +11,13 @@
 package modules
 
 import (
+	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 type moduleBase struct{}
@@ -183,5 +185,60 @@ func TestLoaderDependencyCycle(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "module dependency cycle detected") {
 		t.Fatalf("expected cycle error, got %v", err)
+	}
+}
+
+// A spec that fails loads once. Dependents asking again get the memoized
+// error, so a constructor that already registered on a real worker does not
+// run a second time and panic on the duplicate, hiding the first error.
+func TestLoaderMemoizesFailures(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	broken := ModuleSpec{Name: "broken", Load: func(*Loader) (ModuleFeatures, error) {
+		calls++
+		return ModuleFeatures{}, errors.New("boom")
+	}}
+	dependent := func(name string) ModuleSpec {
+		return ModuleSpec{Name: name, Load: func(l *Loader) (ModuleFeatures, error) {
+			if _, err := LoadDependency[stubModule](l, "broken"); err != nil {
+				return ModuleFeatures{}, err
+			}
+			return ModuleFeatures{Name: name}, nil
+		}}
+	}
+	l := NewLoader(broken, dependent("a"), dependent("b"))
+	if _, err := l.LoadAll(); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("LoadAll = %v, want boom", err)
+	}
+	if calls != 1 {
+		t.Fatalf("broken constructor ran %d times, want 1", calls)
+	}
+
+	// The skip sentinel is memoized the same way and still reads as a skip.
+	skips := 0
+	l = NewLoader(ModuleSpec{Name: "off", Load: func(*Loader) (ModuleFeatures, error) {
+		skips++
+		return ModuleFeatures{}, ErrDependencyNotConfigured
+	}}, ModuleSpec{Name: "c", Load: func(l *Loader) (ModuleFeatures, error) {
+		_, _, err := LoadOptionalDependency[stubModule](l, "off")
+		return ModuleFeatures{Name: "c"}, err
+	}})
+	if _, err := l.LoadAll(); err != nil {
+		t.Fatalf("LoadAll with a skipped dependency = %v", err)
+	}
+	if skips != 1 {
+		t.Fatalf("skipped constructor ran %d times, want 1", skips)
+	}
+}
+
+func TestActivitiesNamesListsEveryRegisteredActivity(t *testing.T) {
+	t.Parallel()
+	got := NewActivities(map[string]any{"get": nil, "put": nil}).Names()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"get", "put"}) {
+		t.Fatalf("Names() = %q, want [get put]", got)
+	}
+	if empty := NewActivities(nil).Names(); len(empty) != 0 {
+		t.Fatalf("Names() with no activities = %q, want none", empty)
 	}
 }

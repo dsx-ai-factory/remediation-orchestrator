@@ -14,7 +14,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 )
 
 func TestSSHIdentityLogFields(t *testing.T) {

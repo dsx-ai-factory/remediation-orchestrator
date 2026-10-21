@@ -10,10 +10,10 @@
 
 // Package llm provides a Starlark module that exposes LLM chat to workflow
 // scripts. It also owns all model/capability resolution -- the underlying
-// internal/llmclient.Service is a connection-only executor.
+// sdk/llmclient.Service is a connection-only executor.
 //
 // Consumer modules should use the types defined here (Message, ChatArgs,
-// ChatResult) rather than importing internal/llmclient directly.
+// ChatResult) rather than importing sdk/llmclient directly.
 package llm
 
 import (
@@ -23,9 +23,9 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/llmclient"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/llmclient"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 const ModuleName = "llm"
@@ -46,7 +46,7 @@ type ChatArgs struct {
 	Model      string    `json:"model,omitempty"`
 }
 
-// Module wraps an internal/llmclient.Service together with the capability/model
+// Module wraps an sdk/llmclient.Service together with the capability/model
 // resolution policy loaded from [modules.llm].
 type Module struct {
 	cfg     ModuleConfig

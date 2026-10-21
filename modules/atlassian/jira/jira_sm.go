@@ -10,7 +10,7 @@
 
 package jira
 
-import "github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+import "github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 
 // ServiceManagementNamespace provides the jira.sm namespace for Jira Service Management functionality.
 type ServiceManagementNamespace struct {

@@ -18,7 +18,7 @@
         name="period"
         class="filter-input"
         aria-label="Time period"
-        hx-get="/debug/agents/dashboard?page=1"
+        hx-get="/dashboards/agents?page=1"
         hx-target="#table-content-agent-dashboard-table"
         hx-trigger="period-changed"
         hx-include=".filter-input"
@@ -212,7 +212,7 @@
 
         async function updateDurationData() {
             await durationChart.update(async () => {
-                const response = await window.maestro.fetch(`/debug/agents/dashboard/duration_stats${buildQueryString()}`)
+                const response = await window.maestro.fetch(`/dashboards/agents/duration_stats${buildQueryString()}`)
                 if (!response.ok) {
                     throw new Error(`HTTP error! status: ${response.status}`)
                 }
@@ -256,7 +256,7 @@
 
         async function updateChoiceData() {
             await choiceChart.update(async () => {
-                const response = await window.maestro.fetch(`/debug/agents/dashboard/choice_stats${buildQueryString()}`)
+                const response = await window.maestro.fetch(`/dashboards/agents/choice_stats${buildQueryString()}`)
                 if (!response.ok) {
                     throw new Error(`HTTP error! status: ${response.status}`)
                 }
@@ -279,7 +279,7 @@
 
         async function updateChoiceOverTimeData() {
             await choiceOverTimeChart.update(async () => {
-                const response = await window.maestro.fetch(`/debug/agents/dashboard/choice_over_time_stats${buildQueryString()}`)
+                const response = await window.maestro.fetch(`/dashboards/agents/choice_over_time_stats${buildQueryString()}`)
                 if (!response.ok) {
                     throw new Error(`HTTP error! status: ${response.status}`)
                 }

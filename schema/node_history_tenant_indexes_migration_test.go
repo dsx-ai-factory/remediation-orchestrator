@@ -17,7 +17,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 const (
@@ -75,26 +76,26 @@ var nodeHistoryIndexSpecs = []nodeHistoryIndexSpec{
 
 func TestMigrateTo197_ReplacesNodeHistoryIndexes(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 196)
+	schematest.MigrateTo(t, pool, 196)
 
 	assertNodeHistoryIndexes(t, pool, false)
 	assertNodeHistoryIndex(t, pool, nodeHistoryTenantIndex, false, nodeHistoryTenantIndexDefinition)
 
-	migrateSchemaTo(t, pool, 197)
+	schematest.MigrateTo(t, pool, 197)
 
 	assertMigrationVersion(t, pool, 197)
 	assertNodeHistoryIndexes(t, pool, true)
 	assertIndexMissing(t, pool, nodeHistoryTenantIndex)
 	assertNodeHistoryTemporaryIndexesMissing(t, pool)
 
-	migrateSchemaTo(t, pool, 196)
+	schematest.MigrateTo(t, pool, 196)
 
 	assertMigrationVersion(t, pool, 196)
 	assertNodeHistoryIndexes(t, pool, false)
 	assertNodeHistoryIndex(t, pool, nodeHistoryTenantIndex, false, nodeHistoryTenantIndexDefinition)
 	assertNodeHistoryTemporaryIndexesMissing(t, pool)
 
-	migrateSchemaTo(t, pool, 197)
+	schematest.MigrateTo(t, pool, 197)
 
 	assertMigrationVersion(t, pool, 197)
 	assertNodeHistoryIndexes(t, pool, true)
@@ -150,10 +151,10 @@ func TestMigrateTo197_RebuildsExistingNodeHistoryIndexes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pool := dbtest.NewMaestroTestDBNoMigrate(t)
-			migrateSchemaTo(t, pool, 196)
+			schematest.MigrateTo(t, pool, 196)
 			tt.prepare(t, pool)
 
-			migrateSchemaTo(t, pool, 197)
+			schematest.MigrateTo(t, pool, 197)
 
 			assertMigrationVersion(t, pool, 197)
 			assertNodeHistoryIndexes(t, pool, true)
@@ -165,23 +166,23 @@ func TestMigrateTo197_RebuildsExistingNodeHistoryIndexes(t *testing.T) {
 
 func TestMigrateTo199_OrdersNodeHistoryBreakfixIndexByRecency(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 198)
+	schematest.MigrateTo(t, pool, 198)
 
 	assertNodeHistoryIndex(t, pool, nodeHistoryBreakfixIndex, true, nodeHistoryBreakfixIndexCurrent)
 
-	migrateSchemaTo(t, pool, 199)
+	schematest.MigrateTo(t, pool, 199)
 
 	assertMigrationVersion(t, pool, 199)
 	assertNodeHistoryIndex(t, pool, nodeHistoryBreakfixIndex, true, nodeHistoryBreakfixIndexByRecency)
 	assertNodeHistoryTemporaryIndexesMissing(t, pool)
 
-	migrateSchemaTo(t, pool, 198)
+	schematest.MigrateTo(t, pool, 198)
 
 	assertMigrationVersion(t, pool, 198)
 	assertNodeHistoryIndex(t, pool, nodeHistoryBreakfixIndex, true, nodeHistoryBreakfixIndexCurrent)
 	assertNodeHistoryTemporaryIndexesMissing(t, pool)
 
-	migrateSchemaTo(t, pool, 200)
+	schematest.MigrateTo(t, pool, 200)
 
 	assertMigrationVersion(t, pool, 200)
 	assertNodeHistoryIndex(t, pool, nodeHistoryBreakfixIndex, true, nodeHistoryBreakfixIndexByRecency)
@@ -229,10 +230,10 @@ func TestMigrateTo199_RebuildsExistingNodeHistoryBreakfixIndex(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pool := dbtest.NewMaestroTestDBNoMigrate(t)
-			migrateSchemaTo(t, pool, 198)
+			schematest.MigrateTo(t, pool, 198)
 			tt.prepare(t, pool)
 
-			migrateSchemaTo(t, pool, 199)
+			schematest.MigrateTo(t, pool, 199)
 
 			assertMigrationVersion(t, pool, 199)
 			assertNodeHistoryIndex(t, pool, nodeHistoryBreakfixIndex, true, nodeHistoryBreakfixIndexByRecency)

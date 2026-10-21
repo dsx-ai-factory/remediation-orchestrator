@@ -21,7 +21,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func TestReconcileScreeningOperatingSystems(t *testing.T) {
@@ -214,8 +214,8 @@ func TestReconcileScreeningOperatingSystemsStopsWithoutCAKey(t *testing.T) {
 	fake.lookups["dh1"] = []lookupAnswer{osMissing()}
 
 	err := runReconciler(t, fake, reconcileArgs("dh1"))
-	if err == nil || !strings.Contains(err.Error(), "read screening ca public key") {
-		t.Fatalf("workflow error = %v, want the CA read failure", err)
+	if err == nil || !strings.Contains(err.Error(), "read screening ca public key") || !strings.Contains(err.Error(), "vault unreachable") {
+		t.Fatalf("workflow error = %v, want the CA read failure with the activity's own message", err)
 	}
 	if lookups, creates := fake.calls("dh1"); lookups != 0 || creates != 0 || fake.manifestCalls != 0 {
 		t.Fatalf("lookups = %d creates = %d manifests = %d, want nothing read without a CA key", lookups, creates, fake.manifestCalls)
@@ -264,12 +264,12 @@ func TestReconcileScreeningOperatingSystemsStopsWhenRenderingFails(t *testing.T)
 }
 
 // TestReconcileScreeningOperatingSystemsRefusesUnwiredCASeam covers a manual
-// start before the CA read is wired: the run must fail with a message rather
-// than panic on the nil stub.
+// start on a module built without the CA seam: the run must fail with a
+// message rather than panic on the nil stub.
 func TestReconcileScreeningOperatingSystemsRefusesUnwiredCASeam(t *testing.T) {
 	fake := newFakeScreeningNICo()
 	m := reconcilerModule()
-	m.readScreeningCAActFn = nil
+	m.fetchSSHUserCAPublicKeyActFn = nil
 	env := newReconcilerEnv(fake)
 	env.ExecuteWorkflow(m.reconcileScreeningOperatingSystems, reconcileArgs("dh1"))
 	if !env.IsWorkflowCompleted() {
@@ -363,9 +363,6 @@ func TestScheduleSpecs(t *testing.T) {
 		})
 		return m
 	}
-	wire := func(m *Module) {
-		m.readScreeningCAActFn = reconcilerModule().readScreeningCAActFn
-	}
 	scheduleArgs := func(t *testing.T, m *Module) (temporalclient.ScheduleOptions, screeningOSReconcileArgs) {
 		t.Helper()
 		specs := m.ScheduleSpecs("test-task-queue")
@@ -386,22 +383,33 @@ func TestScheduleSpecs(t *testing.T) {
 		return specs[0], args
 	}
 
-	t.Run("dormant until the CA activity is wired", func(t *testing.T) {
+	t.Run("NewModule wires every seam", func(t *testing.T) {
 		m := newModule(t, screeningConfig())
-		if m.listScreeningOSActFn == nil || m.fetchScreeningManifestActFn == nil {
-			t.Fatal("NewModule must build the list stub and register the manifest activity")
+		if m.listScreeningOSActFn == nil || m.createScreeningOSActFn == nil || m.fetchSSHUserCAPublicKeyActFn == nil || m.fetchScreeningManifestActFn == nil {
+			t.Fatal("NewModule must build the list stub and register the create, CA read and manifest activities")
 		}
-		if specs := m.ScheduleSpecs("q"); specs != nil {
-			t.Fatalf("specs = %+v, want none while the CA read is unwired", specs)
+		if specs := m.ScheduleSpecs("q"); len(specs) != 1 {
+			t.Fatalf("specs = %+v, want the schedule once the ssh table and the image are configured", specs)
 		}
 	})
-	t.Run("dormant with the CA read wired but a seam missing", func(t *testing.T) {
+	t.Run("no schedule without the ssh table", func(t *testing.T) {
+		// Validate refuses this combination, so the gate is reached only by
+		// a module whose config was edited after construction; it still must
+		// not hand the loader a run that can only fail on the CA read.
+		m := newModule(t, screeningConfig())
+		m.config.SSH = nil
+		if specs := m.ScheduleSpecs("q"); specs != nil {
+			t.Fatalf("specs = %+v, want none without [modules.nico.ssh]", specs)
+		}
+	})
+	t.Run("dormant with a seam missing", func(t *testing.T) {
 		for name, unwire := range map[string]func(m *Module){
 			"list":     func(m *Module) { m.listScreeningOSActFn = nil },
+			"create":   func(m *Module) { m.createScreeningOSActFn = nil },
+			"ca read":  func(m *Module) { m.fetchSSHUserCAPublicKeyActFn = nil },
 			"manifest": func(m *Module) { m.fetchScreeningManifestActFn = nil },
 		} {
 			m := newModule(t, screeningConfig())
-			wire(m)
 			unwire(m)
 			if specs := m.ScheduleSpecs("q"); specs != nil {
 				t.Fatalf("%s unwired: specs = %+v, want none", name, specs)
@@ -409,8 +417,10 @@ func TestScheduleSpecs(t *testing.T) {
 		}
 	})
 	t.Run("nothing to reconcile without a screening image", func(t *testing.T) {
-		m := newModule(t, validConfig())
-		wire(m)
+		cfg := validConfig()
+		ssh := validSSHConfig()
+		cfg.SSH = &ssh
+		m := newModule(t, cfg)
 		if specs := m.ScheduleSpecs("q"); specs != nil {
 			t.Fatalf("specs = %+v, want none", specs)
 		}
@@ -419,7 +429,6 @@ func TestScheduleSpecs(t *testing.T) {
 		cfg := screeningConfig()
 		cfg.ScreeningImage.ReconcileInterval = 2 * time.Hour
 		m := newModule(t, cfg)
-		wire(m)
 		spec, args := scheduleArgs(t, m)
 		action := spec.Action.(*temporalclient.ScheduleWorkflowAction)
 		if spec.ID != screeningOSReconcilerScheduleID || action.ID != screeningOSReconcilerScheduleID || action.Workflow != screeningOSReconcilerWorkflowName || action.TaskQueue != "test-task-queue" {
@@ -441,7 +450,6 @@ func TestScheduleSpecs(t *testing.T) {
 	})
 	t.Run("hourly by default", func(t *testing.T) {
 		m := newModule(t, screeningConfig())
-		wire(m)
 		spec, _ := scheduleArgs(t, m)
 		if spec.Spec.Intervals[0].Every != time.Hour {
 			t.Fatalf("interval = %s, want 1h", spec.Spec.Intervals[0].Every)
@@ -449,11 +457,9 @@ func TestScheduleSpecs(t *testing.T) {
 	})
 	t.Run("arguments follow the manifest", func(t *testing.T) {
 		current := newModule(t, screeningConfig())
-		wire(current)
 		rolled := screeningConfig()
 		rolled.ScreeningImage.ManifestURL = "https://images.example.com/screening/0.4.0/manifest.json"
 		next := newModule(t, rolled)
-		wire(next)
 		currentSpec, currentArgs := scheduleArgs(t, current)
 		nextSpec, nextArgs := scheduleArgs(t, next)
 		if currentArgs.ManifestURL == nextArgs.ManifestURL {
@@ -467,7 +473,6 @@ func TestScheduleSpecs(t *testing.T) {
 		cfg := screeningConfig()
 		cfg.DataHalls = append(cfg.DataHalls, DataHallConfig{Cluster: "dh1-direct", RESTBaseURL: "https://nico1b.example.com", SiteID: cfg.DataHalls[0].SiteID})
 		m := newModule(t, cfg)
-		wire(m)
 		_, args := scheduleArgs(t, m)
 		if got := strings.Join(args.DataHalls, ","); got != "dh1,dh2" {
 			t.Fatalf("halls = %q, want the first entry per site", got)

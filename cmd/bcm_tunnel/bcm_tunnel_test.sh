@@ -11,7 +11,7 @@
 
 set -euo pipefail
 
-SCRIPT="${TEST_SRCDIR}/${TEST_WORKSPACE}/cmd/bcm_tunnel/bcm_tunnel.sh"
+SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/bcm_tunnel.sh"
 TEST_ROOT="$(mktemp -d "${TEST_TMPDIR}/bcm-tunnel-test.XXXXXX")"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 

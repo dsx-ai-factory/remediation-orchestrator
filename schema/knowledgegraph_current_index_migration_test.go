@@ -16,7 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 const (
@@ -26,21 +27,21 @@ const (
 
 func TestMigrateTo201_AddsCurrentKnowledgeGraphFactsIndex(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 200)
+	schematest.MigrateTo(t, pool, 200)
 
 	assertIndexMissing(t, pool, currentKnowledgeGraphFactsIndex)
 
-	migrateSchemaTo(t, pool, 201)
+	schematest.MigrateTo(t, pool, 201)
 
 	assertMigrationVersion(t, pool, 201)
 	assertCurrentKnowledgeGraphFactsIndex(t, pool)
 
-	migrateSchemaTo(t, pool, 200)
+	schematest.MigrateTo(t, pool, 200)
 
 	assertMigrationVersion(t, pool, 200)
 	assertIndexMissing(t, pool, currentKnowledgeGraphFactsIndex)
 
-	migrateSchemaTo(t, pool, 201)
+	schematest.MigrateTo(t, pool, 201)
 
 	assertMigrationVersion(t, pool, 201)
 	assertCurrentKnowledgeGraphFactsIndex(t, pool)
@@ -99,10 +100,10 @@ func TestMigrateTo201_RebuildsExistingCurrentKnowledgeGraphFactsIndex(t *testing
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pool := dbtest.NewMaestroTestDBNoMigrate(t)
-			migrateSchemaTo(t, pool, 200)
+			schematest.MigrateTo(t, pool, 200)
 			tt.prepare(t, pool)
 
-			migrateSchemaTo(t, pool, 201)
+			schematest.MigrateTo(t, pool, 201)
 
 			assertMigrationVersion(t, pool, 201)
 			assertCurrentKnowledgeGraphFactsIndex(t, pool)

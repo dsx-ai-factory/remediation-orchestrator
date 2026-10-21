@@ -1,0 +1,2207 @@
+{
+    "packages": [
+        {
+            "arch": "arm64",
+            "dependencies": [
+                {
+                    "key": "zlib1g_1-1.2.11.dfsg-2ubuntu9.2_arm64",
+                    "name": "zlib1g",
+                    "version": "1:1.2.11.dfsg-2ubuntu9.2"
+                },
+                {
+                    "key": "libc6_2.35-0ubuntu3.13_arm64",
+                    "name": "libc6",
+                    "version": "2.35-0ubuntu3.13"
+                },
+                {
+                    "key": "libcrypt1_1-4.4.27-1_arm64",
+                    "name": "libcrypt1",
+                    "version": "1:4.4.27-1"
+                },
+                {
+                    "key": "libgcc-s1_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "libgcc-s1",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "gcc-12-base_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "gcc-12-base",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "libcurl4_7.81.0-1ubuntu1.21_arm64",
+                    "name": "libcurl4",
+                    "version": "7.81.0-1ubuntu1.21"
+                },
+                {
+                    "key": "libzstd1_1.4.8-p-dfsg-3build1_arm64",
+                    "name": "libzstd1",
+                    "version": "1.4.8+dfsg-3build1"
+                },
+                {
+                    "key": "libssl3_3.0.2-0ubuntu1.21_arm64",
+                    "name": "libssl3",
+                    "version": "3.0.2-0ubuntu1.21"
+                },
+                {
+                    "key": "debconf_1.5.79ubuntu1_arm64",
+                    "name": "debconf",
+                    "version": "1.5.79ubuntu1"
+                },
+                {
+                    "key": "perl-base_5.34.0-3ubuntu1.5_arm64",
+                    "name": "perl-base",
+                    "version": "5.34.0-3ubuntu1.5"
+                },
+                {
+                    "key": "dpkg_1.21.1ubuntu2.6_arm64",
+                    "name": "dpkg",
+                    "version": "1.21.1ubuntu2.6"
+                },
+                {
+                    "key": "tar_1.34-p-dfsg-1ubuntu0.1.22.04.2_arm64",
+                    "name": "tar",
+                    "version": "1.34+dfsg-1ubuntu0.1.22.04.2"
+                },
+                {
+                    "key": "libselinux1_3.3-1build2_arm64",
+                    "name": "libselinux1",
+                    "version": "3.3-1build2"
+                },
+                {
+                    "key": "libpcre2-8-0_10.39-3ubuntu0.1_arm64",
+                    "name": "libpcre2-8-0",
+                    "version": "10.39-3ubuntu0.1"
+                },
+                {
+                    "key": "libacl1_2.3.1-1_arm64",
+                    "name": "libacl1",
+                    "version": "2.3.1-1"
+                },
+                {
+                    "key": "liblzma5_5.2.5-2ubuntu1_arm64",
+                    "name": "liblzma5",
+                    "version": "5.2.5-2ubuntu1"
+                },
+                {
+                    "key": "libbz2-1.0_1.0.8-5build1_arm64",
+                    "name": "libbz2-1.0",
+                    "version": "1.0.8-5build1"
+                },
+                {
+                    "key": "libssh-4_0.9.6-2ubuntu0.22.04.5_arm64",
+                    "name": "libssh-4",
+                    "version": "0.9.6-2ubuntu0.22.04.5"
+                },
+                {
+                    "key": "libgssapi-krb5-2_1.19.2-2ubuntu0.7_arm64",
+                    "name": "libgssapi-krb5-2",
+                    "version": "1.19.2-2ubuntu0.7"
+                },
+                {
+                    "key": "libkrb5support0_1.19.2-2ubuntu0.7_arm64",
+                    "name": "libkrb5support0",
+                    "version": "1.19.2-2ubuntu0.7"
+                },
+                {
+                    "key": "libkrb5-3_1.19.2-2ubuntu0.7_arm64",
+                    "name": "libkrb5-3",
+                    "version": "1.19.2-2ubuntu0.7"
+                },
+                {
+                    "key": "libkeyutils1_1.6.1-2ubuntu3_arm64",
+                    "name": "libkeyutils1",
+                    "version": "1.6.1-2ubuntu3"
+                },
+                {
+                    "key": "libk5crypto3_1.19.2-2ubuntu0.7_arm64",
+                    "name": "libk5crypto3",
+                    "version": "1.19.2-2ubuntu0.7"
+                },
+                {
+                    "key": "libcom-err2_1.46.5-2ubuntu1.2_arm64",
+                    "name": "libcom-err2",
+                    "version": "1.46.5-2ubuntu1.2"
+                },
+                {
+                    "key": "librtmp1_2.4-p-20151223.gitfa8646d.1-2build4_arm64",
+                    "name": "librtmp1",
+                    "version": "2.4+20151223.gitfa8646d.1-2build4"
+                },
+                {
+                    "key": "libnettle8_3.7.3-1build2_arm64",
+                    "name": "libnettle8",
+                    "version": "3.7.3-1build2"
+                },
+                {
+                    "key": "libhogweed6_3.7.3-1build2_arm64",
+                    "name": "libhogweed6",
+                    "version": "3.7.3-1build2"
+                },
+                {
+                    "key": "libgmp10_2-6.2.1-p-dfsg-3ubuntu1_arm64",
+                    "name": "libgmp10",
+                    "version": "2:6.2.1+dfsg-3ubuntu1"
+                },
+                {
+                    "key": "libgnutls30_3.7.3-4ubuntu1.7_arm64",
+                    "name": "libgnutls30",
+                    "version": "3.7.3-4ubuntu1.7"
+                },
+                {
+                    "key": "libunistring2_1.0-1_arm64",
+                    "name": "libunistring2",
+                    "version": "1.0-1"
+                },
+                {
+                    "key": "libtasn1-6_4.18.0-4ubuntu0.2_arm64",
+                    "name": "libtasn1-6",
+                    "version": "4.18.0-4ubuntu0.2"
+                },
+                {
+                    "key": "libp11-kit0_0.24.0-6build1_arm64",
+                    "name": "libp11-kit0",
+                    "version": "0.24.0-6build1"
+                },
+                {
+                    "key": "libffi8_3.4.2-4_arm64",
+                    "name": "libffi8",
+                    "version": "3.4.2-4"
+                },
+                {
+                    "key": "libidn2-0_2.3.2-2build1_arm64",
+                    "name": "libidn2-0",
+                    "version": "2.3.2-2build1"
+                },
+                {
+                    "key": "libpsl5_0.21.0-1.2build2_arm64",
+                    "name": "libpsl5",
+                    "version": "0.21.0-1.2build2"
+                },
+                {
+                    "key": "libnghttp2-14_1.43.0-1ubuntu0.2_arm64",
+                    "name": "libnghttp2-14",
+                    "version": "1.43.0-1ubuntu0.2"
+                },
+                {
+                    "key": "libldap-2.5-0_2.5.20-p-dfsg-0ubuntu0.22.04.1_arm64",
+                    "name": "libldap-2.5-0",
+                    "version": "2.5.20+dfsg-0ubuntu0.22.04.1"
+                },
+                {
+                    "key": "libsasl2-2_2.1.27-p-dfsg2-3ubuntu1.2_arm64",
+                    "name": "libsasl2-2",
+                    "version": "2.1.27+dfsg2-3ubuntu1.2"
+                },
+                {
+                    "key": "libsasl2-modules-db_2.1.27-p-dfsg2-3ubuntu1.2_arm64",
+                    "name": "libsasl2-modules-db",
+                    "version": "2.1.27+dfsg2-3ubuntu1.2"
+                },
+                {
+                    "key": "libdb5.3_5.3.28-p-dfsg1-0.8ubuntu3_arm64",
+                    "name": "libdb5.3",
+                    "version": "5.3.28+dfsg1-0.8ubuntu3"
+                },
+                {
+                    "key": "libbrotli1_1.0.9-2build6_arm64",
+                    "name": "libbrotli1",
+                    "version": "1.0.9-2build6"
+                }
+            ],
+            "key": "curl_7.81.0-1ubuntu1.21_arm64",
+            "name": "curl",
+            "sha256": "1a3f37d2ca1c64dd345f6d89cc6d7c71bbc2fbda38eb0e30fd938dbd2f4aecff",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/c/curl/curl_7.81.0-1ubuntu1.21_arm64.deb"
+            ],
+            "version": "7.81.0-1ubuntu1.21"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "zlib1g_1-1.2.11.dfsg-2ubuntu9.2_arm64",
+            "name": "zlib1g",
+            "sha256": "cfd99d1ca41e710fdd3f68bfdc4d36dd24e14377656764f00b215b89cf6976e8",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/z/zlib/zlib1g_1.2.11.dfsg-2ubuntu9.2_arm64.deb"
+            ],
+            "version": "1:1.2.11.dfsg-2ubuntu9.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libc6_2.35-0ubuntu3.13_arm64",
+            "name": "libc6",
+            "sha256": "39268442551926cf1234a382cd0b2748d9e1db709cac1747d07bbff4b0d76a35",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/glibc/libc6_2.35-0ubuntu3.13_arm64.deb"
+            ],
+            "version": "2.35-0ubuntu3.13"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libcrypt1_1-4.4.27-1_arm64",
+            "name": "libcrypt1",
+            "sha256": "fb5f8d59de95bbb118a635e83e2a92077e13c6d297980dae3119df057bf88111",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libxcrypt/libcrypt1_4.4.27-1_arm64.deb"
+            ],
+            "version": "1:4.4.27-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgcc-s1_12.3.0-1ubuntu1_22.04.2_arm64",
+            "name": "libgcc-s1",
+            "sha256": "2cdb56f6e7e1561b42b11b86185e7e1dcaddb711fb2846584f5f2073280ceb51",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/gcc-12/libgcc-s1_12.3.0-1ubuntu1~22.04.2_arm64.deb"
+            ],
+            "version": "12.3.0-1ubuntu1~22.04.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "gcc-12-base_12.3.0-1ubuntu1_22.04.2_arm64",
+            "name": "gcc-12-base",
+            "sha256": "d0b4f83965afeb7fff803fe1fd46535547ecd2da4aa4c9fda42bd72600c874e0",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/gcc-12/gcc-12-base_12.3.0-1ubuntu1~22.04.2_arm64.deb"
+            ],
+            "version": "12.3.0-1ubuntu1~22.04.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libcurl4_7.81.0-1ubuntu1.21_arm64",
+            "name": "libcurl4",
+            "sha256": "8068fafd808f61a7a3cc7a31a0e5db7ca57aa25660afe507b272e56c9f43b906",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/c/curl/libcurl4_7.81.0-1ubuntu1.21_arm64.deb"
+            ],
+            "version": "7.81.0-1ubuntu1.21"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libzstd1_1.4.8-p-dfsg-3build1_arm64",
+            "name": "libzstd1",
+            "sha256": "0102eb80384c2432c4be819663341a1c4e511d05f13ec1467643696531ec6491",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libz/libzstd/libzstd1_1.4.8+dfsg-3build1_arm64.deb"
+            ],
+            "version": "1.4.8+dfsg-3build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libssl3_3.0.2-0ubuntu1.21_arm64",
+            "name": "libssl3",
+            "sha256": "7bf5a83643f0b789a838c1336d53b7135ced46f27d7f4202b59fe6998430b5d6",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/o/openssl/libssl3_3.0.2-0ubuntu1.21_arm64.deb"
+            ],
+            "version": "3.0.2-0ubuntu1.21"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "debconf_1.5.79ubuntu1_arm64",
+            "name": "debconf",
+            "sha256": "395a65b3a9539304391456d4d0e5531f4249f297b6e67eb0fcaf2ff77ddc3dc3",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/d/debconf/debconf_1.5.79ubuntu1_all.deb"
+            ],
+            "version": "1.5.79ubuntu1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "perl-base_5.34.0-3ubuntu1.5_arm64",
+            "name": "perl-base",
+            "sha256": "e1fc70a2677ae524c7b76b0783da822b62823ad53c083e1e596f7ac8ddec9deb",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/perl/perl-base_5.34.0-3ubuntu1.5_arm64.deb"
+            ],
+            "version": "5.34.0-3ubuntu1.5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "dpkg_1.21.1ubuntu2.6_arm64",
+            "name": "dpkg",
+            "sha256": "5ddd0d969425aa8876e13aa5262894125a619e049194eeefaee17acaee5188a5",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/d/dpkg/dpkg_1.21.1ubuntu2.6_arm64.deb"
+            ],
+            "version": "1.21.1ubuntu2.6"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "tar_1.34-p-dfsg-1ubuntu0.1.22.04.2_arm64",
+            "name": "tar",
+            "sha256": "3ba08974e2f6d2c9fd39dff19e45b84f577d41cd12765f03da89ba1698f035b5",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/t/tar/tar_1.34+dfsg-1ubuntu0.1.22.04.2_arm64.deb"
+            ],
+            "version": "1.34+dfsg-1ubuntu0.1.22.04.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libselinux1_3.3-1build2_arm64",
+            "name": "libselinux1",
+            "sha256": "3a0726b2174a40fa28e74712867aa6e40d3d725543e8f668af9e9e59a28c817c",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libs/libselinux/libselinux1_3.3-1build2_arm64.deb"
+            ],
+            "version": "3.3-1build2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libpcre2-8-0_10.39-3ubuntu0.1_arm64",
+            "name": "libpcre2-8-0",
+            "sha256": "b85beefd54108f1c34a89cb26688eb1b2eeaa099e4995091295a1d39f9c67a91",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/pcre2/libpcre2-8-0_10.39-3ubuntu0.1_arm64.deb"
+            ],
+            "version": "10.39-3ubuntu0.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libacl1_2.3.1-1_arm64",
+            "name": "libacl1",
+            "sha256": "328e91b2d6e8ee44ad669fc7276b74f208bc781baf1ecdd7dbf5f092f8b41712",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/a/acl/libacl1_2.3.1-1_arm64.deb"
+            ],
+            "version": "2.3.1-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "liblzma5_5.2.5-2ubuntu1_arm64",
+            "name": "liblzma5",
+            "sha256": "21f64a20db61954e19ecdd2641d9aace2617b2bf3d55267184e2405d4bd65fdb",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/x/xz-utils/liblzma5_5.2.5-2ubuntu1_arm64.deb"
+            ],
+            "version": "5.2.5-2ubuntu1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libbz2-1.0_1.0.8-5build1_arm64",
+            "name": "libbz2-1.0",
+            "sha256": "30fe3f2d662bb1c87a4b77e5b8f17a67dfcadfec319d0da2ece6cba98f9f8cb5",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/b/bzip2/libbz2-1.0_1.0.8-5build1_arm64.deb"
+            ],
+            "version": "1.0.8-5build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libssh-4_0.9.6-2ubuntu0.22.04.5_arm64",
+            "name": "libssh-4",
+            "sha256": "d4b49683386b4882dfe0efdcf35956e7dbd2e4f3febb39ecdac219ed645d54b6",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libs/libssh/libssh-4_0.9.6-2ubuntu0.22.04.5_arm64.deb"
+            ],
+            "version": "0.9.6-2ubuntu0.22.04.5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgssapi-krb5-2_1.19.2-2ubuntu0.7_arm64",
+            "name": "libgssapi-krb5-2",
+            "sha256": "b3c80583687b29b0d77d00fd5354771b2898b639a95351ae282e3c55b5d661c7",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/k/krb5/libgssapi-krb5-2_1.19.2-2ubuntu0.7_arm64.deb"
+            ],
+            "version": "1.19.2-2ubuntu0.7"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libkrb5support0_1.19.2-2ubuntu0.7_arm64",
+            "name": "libkrb5support0",
+            "sha256": "34093e3f5a23f62d56edbc7391dbbb6929f3c28af4d695443dc93b7f277ac5b2",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/k/krb5/libkrb5support0_1.19.2-2ubuntu0.7_arm64.deb"
+            ],
+            "version": "1.19.2-2ubuntu0.7"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libkrb5-3_1.19.2-2ubuntu0.7_arm64",
+            "name": "libkrb5-3",
+            "sha256": "e756885855f5410fe27fdd282fd4a7f958044d8fbdf65ec865b50f0b2f58059f",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/k/krb5/libkrb5-3_1.19.2-2ubuntu0.7_arm64.deb"
+            ],
+            "version": "1.19.2-2ubuntu0.7"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libkeyutils1_1.6.1-2ubuntu3_arm64",
+            "name": "libkeyutils1",
+            "sha256": "fc26b34c487ea5187585ee0f2c67c738b97e8bae434cca4b546d86743b9e6c80",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/k/keyutils/libkeyutils1_1.6.1-2ubuntu3_arm64.deb"
+            ],
+            "version": "1.6.1-2ubuntu3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libk5crypto3_1.19.2-2ubuntu0.7_arm64",
+            "name": "libk5crypto3",
+            "sha256": "1c40940deb3cb2842bcf8d907e1307abdbabbe1368e704835bf1beddc4377043",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/k/krb5/libk5crypto3_1.19.2-2ubuntu0.7_arm64.deb"
+            ],
+            "version": "1.19.2-2ubuntu0.7"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libcom-err2_1.46.5-2ubuntu1.2_arm64",
+            "name": "libcom-err2",
+            "sha256": "3a7b6a2b34c2171b7c8f9ddae58c93b6e416fcd9ac4fa8eb5a15a1a8f3f99afa",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/e/e2fsprogs/libcom-err2_1.46.5-2ubuntu1.2_arm64.deb"
+            ],
+            "version": "1.46.5-2ubuntu1.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "librtmp1_2.4-p-20151223.gitfa8646d.1-2build4_arm64",
+            "name": "librtmp1",
+            "sha256": "f3b867a5a81382f8edcabfd3415465158eb952f018f960090141b5e188b8b28c",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-2build4_arm64.deb"
+            ],
+            "version": "2.4+20151223.gitfa8646d.1-2build4"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libnettle8_3.7.3-1build2_arm64",
+            "name": "libnettle8",
+            "sha256": "bcd667d9a51c2474f7ffc52807ab4a24f8b877b6da1a6f5b75e50e48ec4d634a",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/n/nettle/libnettle8_3.7.3-1build2_arm64.deb"
+            ],
+            "version": "3.7.3-1build2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libhogweed6_3.7.3-1build2_arm64",
+            "name": "libhogweed6",
+            "sha256": "844e5d093dd3982a85c134d47a9e22b129123fb817eb3eea96e936805b0f5170",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/n/nettle/libhogweed6_3.7.3-1build2_arm64.deb"
+            ],
+            "version": "3.7.3-1build2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgmp10_2-6.2.1-p-dfsg-3ubuntu1_arm64",
+            "name": "libgmp10",
+            "sha256": "32233a3bf7c8b19e86ef3629334f0bece716bb163605d12e0d3a443d57a401d7",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/gmp/libgmp10_6.2.1+dfsg-3ubuntu1_arm64.deb"
+            ],
+            "version": "2:6.2.1+dfsg-3ubuntu1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgnutls30_3.7.3-4ubuntu1.7_arm64",
+            "name": "libgnutls30",
+            "sha256": "bd8c6d842df1041d817ad1e34c1c5b38e5fca62f87b2d6a823bf439a4bf31e58",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/gnutls28/libgnutls30_3.7.3-4ubuntu1.7_arm64.deb"
+            ],
+            "version": "3.7.3-4ubuntu1.7"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libunistring2_1.0-1_arm64",
+            "name": "libunistring2",
+            "sha256": "59e4af5c1fac70d1fbc19f3c732331ace8449f1f7112887e7b56b8370bd8942b",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libu/libunistring/libunistring2_1.0-1_arm64.deb"
+            ],
+            "version": "1.0-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libtasn1-6_4.18.0-4ubuntu0.2_arm64",
+            "name": "libtasn1-6",
+            "sha256": "d9f0ed3ca0cb86f6116bb59388aea92b021c05797b4fba7451a2fed594cb1e1e",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libt/libtasn1-6/libtasn1-6_4.18.0-4ubuntu0.2_arm64.deb"
+            ],
+            "version": "4.18.0-4ubuntu0.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libp11-kit0_0.24.0-6build1_arm64",
+            "name": "libp11-kit0",
+            "sha256": "541bdd2f81d5caaa83465c1b524ed94e8e5851eba5469a8dce23b92e8e90a0cc",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/p11-kit/libp11-kit0_0.24.0-6build1_arm64.deb"
+            ],
+            "version": "0.24.0-6build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libffi8_3.4.2-4_arm64",
+            "name": "libffi8",
+            "sha256": "a0cdf938e8da19bd2252c681f80268609a32d06496a1f8d0ebe1fa41debec697",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libf/libffi/libffi8_3.4.2-4_arm64.deb"
+            ],
+            "version": "3.4.2-4"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libidn2-0_2.3.2-2build1_arm64",
+            "name": "libidn2-0",
+            "sha256": "aeb29cc8deedc0710a97e44088ef0271dfe1197e77c0a0fc0c5602e14aeb938f",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libi/libidn2/libidn2-0_2.3.2-2build1_arm64.deb"
+            ],
+            "version": "2.3.2-2build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libpsl5_0.21.0-1.2build2_arm64",
+            "name": "libpsl5",
+            "sha256": "8439cc8b11a848f91746c27b76bf55d0426d07fa4146e4bc3bc2d3e74ed7ab9e",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libp/libpsl/libpsl5_0.21.0-1.2build2_arm64.deb"
+            ],
+            "version": "0.21.0-1.2build2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libnghttp2-14_1.43.0-1ubuntu0.2_arm64",
+            "name": "libnghttp2-14",
+            "sha256": "251cd71df420644a93f5dc688d2763c17c150f676ed910628482da36f11a9881",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.43.0-1ubuntu0.2_arm64.deb"
+            ],
+            "version": "1.43.0-1ubuntu0.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libldap-2.5-0_2.5.20-p-dfsg-0ubuntu0.22.04.1_arm64",
+            "name": "libldap-2.5-0",
+            "sha256": "305ec2bf85ad8e8a6309b1a48e601f172503a267ca90d511ccbb098cdf009d6b",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/o/openldap/libldap-2.5-0_2.5.20+dfsg-0ubuntu0.22.04.1_arm64.deb"
+            ],
+            "version": "2.5.20+dfsg-0ubuntu0.22.04.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libsasl2-2_2.1.27-p-dfsg2-3ubuntu1.2_arm64",
+            "name": "libsasl2-2",
+            "sha256": "d4f60677a0024f2b888a563f1d396a1f43fe22097e01d0a7048695c3c1ef8e18",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/c/cyrus-sasl2/libsasl2-2_2.1.27+dfsg2-3ubuntu1.2_arm64.deb"
+            ],
+            "version": "2.1.27+dfsg2-3ubuntu1.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libsasl2-modules-db_2.1.27-p-dfsg2-3ubuntu1.2_arm64",
+            "name": "libsasl2-modules-db",
+            "sha256": "438df2296b2f828ab05287fadbf1a29f2e3bc0d618807b01128829313be91895",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.27+dfsg2-3ubuntu1.2_arm64.deb"
+            ],
+            "version": "2.1.27+dfsg2-3ubuntu1.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libdb5.3_5.3.28-p-dfsg1-0.8ubuntu3_arm64",
+            "name": "libdb5.3",
+            "sha256": "e5b672aeaca690b3b7ee97b03dbc07ddb49be7b6ea0a770fa6707666ca1cef59",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/d/db5.3/libdb5.3_5.3.28+dfsg1-0.8ubuntu3_arm64.deb"
+            ],
+            "version": "5.3.28+dfsg1-0.8ubuntu3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libbrotli1_1.0.9-2build6_arm64",
+            "name": "libbrotli1",
+            "sha256": "6ce71a1452d7ec3ed2404db11a4d0aea1326b8fa9bb904493b49ff873b70d6a5",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/b/brotli/libbrotli1_1.0.9-2build6_arm64.deb"
+            ],
+            "version": "1.0.9-2build6"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [
+                {
+                    "key": "lsb-base_11.1.0ubuntu4_arm64",
+                    "name": "lsb-base",
+                    "version": "11.1.0ubuntu4"
+                },
+                {
+                    "key": "libssl3_3.0.2-0ubuntu1.21_arm64",
+                    "name": "libssl3",
+                    "version": "3.0.2-0ubuntu1.21"
+                },
+                {
+                    "key": "debconf_1.5.79ubuntu1_arm64",
+                    "name": "debconf",
+                    "version": "1.5.79ubuntu1"
+                },
+                {
+                    "key": "perl-base_5.34.0-3ubuntu1.5_arm64",
+                    "name": "perl-base",
+                    "version": "5.34.0-3ubuntu1.5"
+                },
+                {
+                    "key": "dpkg_1.21.1ubuntu2.6_arm64",
+                    "name": "dpkg",
+                    "version": "1.21.1ubuntu2.6"
+                },
+                {
+                    "key": "tar_1.34-p-dfsg-1ubuntu0.1.22.04.2_arm64",
+                    "name": "tar",
+                    "version": "1.34+dfsg-1ubuntu0.1.22.04.2"
+                },
+                {
+                    "key": "libselinux1_3.3-1build2_arm64",
+                    "name": "libselinux1",
+                    "version": "3.3-1build2"
+                },
+                {
+                    "key": "libpcre2-8-0_10.39-3ubuntu0.1_arm64",
+                    "name": "libpcre2-8-0",
+                    "version": "10.39-3ubuntu0.1"
+                },
+                {
+                    "key": "libc6_2.35-0ubuntu3.13_arm64",
+                    "name": "libc6",
+                    "version": "2.35-0ubuntu3.13"
+                },
+                {
+                    "key": "libcrypt1_1-4.4.27-1_arm64",
+                    "name": "libcrypt1",
+                    "version": "1:4.4.27-1"
+                },
+                {
+                    "key": "libgcc-s1_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "libgcc-s1",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "gcc-12-base_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "gcc-12-base",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "libacl1_2.3.1-1_arm64",
+                    "name": "libacl1",
+                    "version": "2.3.1-1"
+                },
+                {
+                    "key": "zlib1g_1-1.2.11.dfsg-2ubuntu9.2_arm64",
+                    "name": "zlib1g",
+                    "version": "1:1.2.11.dfsg-2ubuntu9.2"
+                },
+                {
+                    "key": "libzstd1_1.4.8-p-dfsg-3build1_arm64",
+                    "name": "libzstd1",
+                    "version": "1.4.8+dfsg-3build1"
+                },
+                {
+                    "key": "liblzma5_5.2.5-2ubuntu1_arm64",
+                    "name": "liblzma5",
+                    "version": "5.2.5-2ubuntu1"
+                },
+                {
+                    "key": "libbz2-1.0_1.0.8-5build1_arm64",
+                    "name": "libbz2-1.0",
+                    "version": "1.0.8-5build1"
+                },
+                {
+                    "key": "libreadline8_8.1.2-1_arm64",
+                    "name": "libreadline8",
+                    "version": "8.1.2-1"
+                },
+                {
+                    "key": "libtinfo6_6.3-2ubuntu0.1_arm64",
+                    "name": "libtinfo6",
+                    "version": "6.3-2ubuntu0.1"
+                },
+                {
+                    "key": "readline-common_8.1.2-1_arm64",
+                    "name": "readline-common",
+                    "version": "8.1.2-1"
+                },
+                {
+                    "key": "libfreeipmi17_1.6.9-2ubuntu0.22.04.2_arm64",
+                    "name": "libfreeipmi17",
+                    "version": "1.6.9-2ubuntu0.22.04.2"
+                },
+                {
+                    "key": "libgcrypt20_1.9.4-3ubuntu3_arm64",
+                    "name": "libgcrypt20",
+                    "version": "1.9.4-3ubuntu3"
+                },
+                {
+                    "key": "libgpg-error0_1.43-3_arm64",
+                    "name": "libgpg-error0",
+                    "version": "1.43-3"
+                },
+                {
+                    "key": "freeipmi-common_1.6.9-2ubuntu0.22.04.2_arm64",
+                    "name": "freeipmi-common",
+                    "version": "1.6.9-2ubuntu0.22.04.2"
+                },
+                {
+                    "key": "init-system-helpers_1.62_arm64",
+                    "name": "init-system-helpers",
+                    "version": "1.62"
+                }
+            ],
+            "key": "ipmitool_1.8.18-11ubuntu2_arm64",
+            "name": "ipmitool",
+            "sha256": "d1ed0b64e0c1686456ecd0cff8dca12efa0819655e318615366572b0c64fb6d0",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/universe/i/ipmitool/ipmitool_1.8.18-11ubuntu2_arm64.deb"
+            ],
+            "version": "1.8.18-11ubuntu2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "lsb-base_11.1.0ubuntu4_arm64",
+            "name": "lsb-base",
+            "sha256": "23ac3e99b0c2cd0179a7f40fa5a24248345e16c515f222164dad2a638b4f04cf",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/l/lsb/lsb-base_11.1.0ubuntu4_all.deb"
+            ],
+            "version": "11.1.0ubuntu4"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libreadline8_8.1.2-1_arm64",
+            "name": "libreadline8",
+            "sha256": "54291f2dd185d3a759227b31b7de4269e495a084fdad89e24a9cc4d0d20888a7",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/r/readline/libreadline8_8.1.2-1_arm64.deb"
+            ],
+            "version": "8.1.2-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libtinfo6_6.3-2ubuntu0.1_arm64",
+            "name": "libtinfo6",
+            "sha256": "7e569c3b4ec24a0c1d0a2d6d22493b98a725f72771f3444cfdd8e2f6fa9b7a5b",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/n/ncurses/libtinfo6_6.3-2ubuntu0.1_arm64.deb"
+            ],
+            "version": "6.3-2ubuntu0.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "readline-common_8.1.2-1_arm64",
+            "name": "readline-common",
+            "sha256": "a78d02935f6107a12d3d349c25ce4f92fcdcbf6b65e37f1f5a13a9054b5b9e94",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/r/readline/readline-common_8.1.2-1_all.deb"
+            ],
+            "version": "8.1.2-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libfreeipmi17_1.6.9-2ubuntu0.22.04.2_arm64",
+            "name": "libfreeipmi17",
+            "sha256": "9f2c6d95f48147c44abdbe5da26ac70a787e15a481918a6c52492c07ff32e8c4",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/f/freeipmi/libfreeipmi17_1.6.9-2ubuntu0.22.04.2_arm64.deb"
+            ],
+            "version": "1.6.9-2ubuntu0.22.04.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgcrypt20_1.9.4-3ubuntu3_arm64",
+            "name": "libgcrypt20",
+            "sha256": "874132c1265159f0914848390eca9597bd79b9d57cd157a8543264650290e808",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libg/libgcrypt20/libgcrypt20_1.9.4-3ubuntu3_arm64.deb"
+            ],
+            "version": "1.9.4-3ubuntu3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgpg-error0_1.43-3_arm64",
+            "name": "libgpg-error0",
+            "sha256": "ffa9029cdeb2786e0db1f614f3d2205f75f466a66b25e22aa89ecdf814491875",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libg/libgpg-error/libgpg-error0_1.43-3_arm64.deb"
+            ],
+            "version": "1.43-3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "freeipmi-common_1.6.9-2ubuntu0.22.04.2_arm64",
+            "name": "freeipmi-common",
+            "sha256": "3136ae9318ae8c1c3ced548a3f1910d08cb11720e288f558d5fb4567fa647eac",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/f/freeipmi/freeipmi-common_1.6.9-2ubuntu0.22.04.2_all.deb"
+            ],
+            "version": "1.6.9-2ubuntu0.22.04.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "init-system-helpers_1.62_arm64",
+            "name": "init-system-helpers",
+            "sha256": "810bc27b9b3cecab056d80d726de535ca68f00fcd955683bf46674d779f4e710",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/i/init-system-helpers/init-system-helpers_1.62_all.deb"
+            ],
+            "version": "1.62"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [
+                {
+                    "key": "libibumad3_39.0-1_arm64",
+                    "name": "libibumad3",
+                    "version": "39.0-1"
+                },
+                {
+                    "key": "libc6_2.35-0ubuntu3.13_arm64",
+                    "name": "libc6",
+                    "version": "2.35-0ubuntu3.13"
+                },
+                {
+                    "key": "libcrypt1_1-4.4.27-1_arm64",
+                    "name": "libcrypt1",
+                    "version": "1:4.4.27-1"
+                },
+                {
+                    "key": "libgcc-s1_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "libgcc-s1",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "gcc-12-base_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "gcc-12-base",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "libibmad5_39.0-1_arm64",
+                    "name": "libibmad5",
+                    "version": "39.0-1"
+                },
+                {
+                    "key": "perl_5.34.0-3ubuntu1.5_arm64",
+                    "name": "perl",
+                    "version": "5.34.0-3ubuntu1.5"
+                },
+                {
+                    "key": "libperl5.34_5.34.0-3ubuntu1.5_arm64",
+                    "name": "libperl5.34",
+                    "version": "5.34.0-3ubuntu1.5"
+                },
+                {
+                    "key": "perl-modules-5.34_5.34.0-3ubuntu1.5_arm64",
+                    "name": "perl-modules-5.34",
+                    "version": "5.34.0-3ubuntu1.5"
+                },
+                {
+                    "key": "perl-base_5.34.0-3ubuntu1.5_arm64",
+                    "name": "perl-base",
+                    "version": "5.34.0-3ubuntu1.5"
+                },
+                {
+                    "key": "dpkg_1.21.1ubuntu2.6_arm64",
+                    "name": "dpkg",
+                    "version": "1.21.1ubuntu2.6"
+                },
+                {
+                    "key": "tar_1.34-p-dfsg-1ubuntu0.1.22.04.2_arm64",
+                    "name": "tar",
+                    "version": "1.34+dfsg-1ubuntu0.1.22.04.2"
+                },
+                {
+                    "key": "libselinux1_3.3-1build2_arm64",
+                    "name": "libselinux1",
+                    "version": "3.3-1build2"
+                },
+                {
+                    "key": "libpcre2-8-0_10.39-3ubuntu0.1_arm64",
+                    "name": "libpcre2-8-0",
+                    "version": "10.39-3ubuntu0.1"
+                },
+                {
+                    "key": "libacl1_2.3.1-1_arm64",
+                    "name": "libacl1",
+                    "version": "2.3.1-1"
+                },
+                {
+                    "key": "zlib1g_1-1.2.11.dfsg-2ubuntu9.2_arm64",
+                    "name": "zlib1g",
+                    "version": "1:1.2.11.dfsg-2ubuntu9.2"
+                },
+                {
+                    "key": "libzstd1_1.4.8-p-dfsg-3build1_arm64",
+                    "name": "libzstd1",
+                    "version": "1.4.8+dfsg-3build1"
+                },
+                {
+                    "key": "liblzma5_5.2.5-2ubuntu1_arm64",
+                    "name": "liblzma5",
+                    "version": "5.2.5-2ubuntu1"
+                },
+                {
+                    "key": "libbz2-1.0_1.0.8-5build1_arm64",
+                    "name": "libbz2-1.0",
+                    "version": "1.0.8-5build1"
+                },
+                {
+                    "key": "libgdbm6_1.23-1_arm64",
+                    "name": "libgdbm6",
+                    "version": "1.23-1"
+                },
+                {
+                    "key": "libgdbm-compat4_1.23-1_arm64",
+                    "name": "libgdbm-compat4",
+                    "version": "1.23-1"
+                },
+                {
+                    "key": "libdb5.3_5.3.28-p-dfsg1-0.8ubuntu3_arm64",
+                    "name": "libdb5.3",
+                    "version": "5.3.28+dfsg1-0.8ubuntu3"
+                },
+                {
+                    "key": "libibnetdisc5_39.0-1_arm64",
+                    "name": "libibnetdisc5",
+                    "version": "39.0-1"
+                }
+            ],
+            "key": "infiniband-diags_39.0-1_arm64",
+            "name": "infiniband-diags",
+            "sha256": "07ef4941919e529b1f1dc35365ad35736a92304a708177d05b00ccf565eaaf2a",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/universe/r/rdma-core/infiniband-diags_39.0-1_arm64.deb"
+            ],
+            "version": "39.0-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libibumad3_39.0-1_arm64",
+            "name": "libibumad3",
+            "sha256": "5e457f5bd38df9e809e02e968593cbbb01210d81050990096a38ae2e7b9737bb",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/r/rdma-core/libibumad3_39.0-1_arm64.deb"
+            ],
+            "version": "39.0-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libibmad5_39.0-1_arm64",
+            "name": "libibmad5",
+            "sha256": "82acbe815a8e6f4141cbecddddff0a6386a1e79166514f5af2f79eac6033e030",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/r/rdma-core/libibmad5_39.0-1_arm64.deb"
+            ],
+            "version": "39.0-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "perl_5.34.0-3ubuntu1.5_arm64",
+            "name": "perl",
+            "sha256": "2cf8921ac53580c4ea17457e03980ffd9924eb4212af67cd503480760eb7c70a",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/perl/perl_5.34.0-3ubuntu1.5_arm64.deb"
+            ],
+            "version": "5.34.0-3ubuntu1.5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libperl5.34_5.34.0-3ubuntu1.5_arm64",
+            "name": "libperl5.34",
+            "sha256": "959ba6051ac36f69af7a9a26be1e68fd5ff4180e623e4e3407412b59e6bd8a16",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/perl/libperl5.34_5.34.0-3ubuntu1.5_arm64.deb"
+            ],
+            "version": "5.34.0-3ubuntu1.5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "perl-modules-5.34_5.34.0-3ubuntu1.5_arm64",
+            "name": "perl-modules-5.34",
+            "sha256": "7673ee4b2cc15608422912905160dd5bcbe49acffe6badaf12b5773ff27653cb",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/perl/perl-modules-5.34_5.34.0-3ubuntu1.5_all.deb"
+            ],
+            "version": "5.34.0-3ubuntu1.5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgdbm6_1.23-1_arm64",
+            "name": "libgdbm6",
+            "sha256": "66551e3d26e5c401b2aa69ff2093150893ea8df400edc4540673f3985f0b7cab",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/gdbm/libgdbm6_1.23-1_arm64.deb"
+            ],
+            "version": "1.23-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgdbm-compat4_1.23-1_arm64",
+            "name": "libgdbm-compat4",
+            "sha256": "819cc2c04e24caff921b3ceb349b1476675648e035b43f86f8a7a81322ba95c8",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/gdbm/libgdbm-compat4_1.23-1_arm64.deb"
+            ],
+            "version": "1.23-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libibnetdisc5_39.0-1_arm64",
+            "name": "libibnetdisc5",
+            "sha256": "14e9523d8b9fd5a4422a776fad8e1ca5c686dac5e793c08c0dfbc82d1ce8b6b1",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/r/rdma-core/libibnetdisc5_39.0-1_arm64.deb"
+            ],
+            "version": "39.0-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [
+                {
+                    "key": "libc6_2.35-0ubuntu3.13_arm64",
+                    "name": "libc6",
+                    "version": "2.35-0ubuntu3.13"
+                },
+                {
+                    "key": "libcrypt1_1-4.4.27-1_arm64",
+                    "name": "libcrypt1",
+                    "version": "1:4.4.27-1"
+                },
+                {
+                    "key": "libgcc-s1_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "libgcc-s1",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "gcc-12-base_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "gcc-12-base",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "libjq1_1.6-2.1ubuntu3.1_arm64",
+                    "name": "libjq1",
+                    "version": "1.6-2.1ubuntu3.1"
+                },
+                {
+                    "key": "libonig5_6.9.7.1-2build1_arm64",
+                    "name": "libonig5",
+                    "version": "6.9.7.1-2build1"
+                }
+            ],
+            "key": "jq_1.6-2.1ubuntu3.1_arm64",
+            "name": "jq",
+            "sha256": "5ba0fc25839db406ac8583f2e4ef4af234997eb99d9a84df883de65c7c19713f",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/j/jq/jq_1.6-2.1ubuntu3.1_arm64.deb"
+            ],
+            "version": "1.6-2.1ubuntu3.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libjq1_1.6-2.1ubuntu3.1_arm64",
+            "name": "libjq1",
+            "sha256": "2a4554113c7861718dd6d128bd75a597cc424a2f900a8eb04aaee5cacbc5a2de",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/j/jq/libjq1_1.6-2.1ubuntu3.1_arm64.deb"
+            ],
+            "version": "1.6-2.1ubuntu3.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libonig5_6.9.7.1-2build1_arm64",
+            "name": "libonig5",
+            "sha256": "38624d0a72080e17a09d10a95f0336747c5f26d5c809ca5b357c7c138be99a7b",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libo/libonig/libonig5_6.9.7.1-2build1_arm64.deb"
+            ],
+            "version": "6.9.7.1-2build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [
+                {
+                    "key": "tesseract-ocr-osd_1-4.00_git30-7274cfa-1.1_arm64",
+                    "name": "tesseract-ocr-osd",
+                    "version": "1:4.00~git30-7274cfa-1.1"
+                },
+                {
+                    "key": "tesseract-ocr-eng_1-4.00_git30-7274cfa-1.1_arm64",
+                    "name": "tesseract-ocr-eng",
+                    "version": "1:4.00~git30-7274cfa-1.1"
+                },
+                {
+                    "key": "libtesseract4_4.1.1-2.1build1_arm64",
+                    "name": "libtesseract4",
+                    "version": "4.1.1-2.1build1"
+                },
+                {
+                    "key": "libstdc-p--p-6_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "libstdc++6",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "libgcc-s1_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "libgcc-s1",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "libc6_2.35-0ubuntu3.13_arm64",
+                    "name": "libc6",
+                    "version": "2.35-0ubuntu3.13"
+                },
+                {
+                    "key": "libcrypt1_1-4.4.27-1_arm64",
+                    "name": "libcrypt1",
+                    "version": "1:4.4.27-1"
+                },
+                {
+                    "key": "gcc-12-base_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "gcc-12-base",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "liblept5_1.82.0-3build1_arm64",
+                    "name": "liblept5",
+                    "version": "1.82.0-3build1"
+                },
+                {
+                    "key": "zlib1g_1-1.2.11.dfsg-2ubuntu9.2_arm64",
+                    "name": "zlib1g",
+                    "version": "1:1.2.11.dfsg-2ubuntu9.2"
+                },
+                {
+                    "key": "libwebpmux3_1.2.2-2ubuntu0.22.04.2_arm64",
+                    "name": "libwebpmux3",
+                    "version": "1.2.2-2ubuntu0.22.04.2"
+                },
+                {
+                    "key": "libwebp7_1.2.2-2ubuntu0.22.04.2_arm64",
+                    "name": "libwebp7",
+                    "version": "1.2.2-2ubuntu0.22.04.2"
+                },
+                {
+                    "key": "libtiff5_4.3.0-6ubuntu0.12_arm64",
+                    "name": "libtiff5",
+                    "version": "4.3.0-6ubuntu0.12"
+                },
+                {
+                    "key": "libzstd1_1.4.8-p-dfsg-3build1_arm64",
+                    "name": "libzstd1",
+                    "version": "1.4.8+dfsg-3build1"
+                },
+                {
+                    "key": "liblzma5_5.2.5-2ubuntu1_arm64",
+                    "name": "liblzma5",
+                    "version": "5.2.5-2ubuntu1"
+                },
+                {
+                    "key": "libjpeg8_8c-2ubuntu10_arm64",
+                    "name": "libjpeg8",
+                    "version": "8c-2ubuntu10"
+                },
+                {
+                    "key": "libjpeg-turbo8_2.1.2-0ubuntu1_arm64",
+                    "name": "libjpeg-turbo8",
+                    "version": "2.1.2-0ubuntu1"
+                },
+                {
+                    "key": "libjbig0_2.1-3.1ubuntu0.22.04.1_arm64",
+                    "name": "libjbig0",
+                    "version": "2.1-3.1ubuntu0.22.04.1"
+                },
+                {
+                    "key": "libdeflate0_1.10-2_arm64",
+                    "name": "libdeflate0",
+                    "version": "1.10-2"
+                },
+                {
+                    "key": "libpng16-16_1.6.37-3ubuntu0.3_arm64",
+                    "name": "libpng16-16",
+                    "version": "1.6.37-3ubuntu0.3"
+                },
+                {
+                    "key": "libopenjp2-7_2.4.0-6ubuntu0.4_arm64",
+                    "name": "libopenjp2-7",
+                    "version": "2.4.0-6ubuntu0.4"
+                },
+                {
+                    "key": "libgif7_5.1.9-2ubuntu0.1_arm64",
+                    "name": "libgif7",
+                    "version": "5.1.9-2ubuntu0.1"
+                },
+                {
+                    "key": "libgomp1_12.3.0-1ubuntu1_22.04.2_arm64",
+                    "name": "libgomp1",
+                    "version": "12.3.0-1ubuntu1~22.04.2"
+                },
+                {
+                    "key": "libarchive13_3.6.0-1ubuntu1.5_arm64",
+                    "name": "libarchive13",
+                    "version": "3.6.0-1ubuntu1.5"
+                },
+                {
+                    "key": "libxml2_2.9.13-p-dfsg-1ubuntu0.11_arm64",
+                    "name": "libxml2",
+                    "version": "2.9.13+dfsg-1ubuntu0.11"
+                },
+                {
+                    "key": "libicu70_70.1-2_arm64",
+                    "name": "libicu70",
+                    "version": "70.1-2"
+                },
+                {
+                    "key": "libnettle8_3.7.3-1build2_arm64",
+                    "name": "libnettle8",
+                    "version": "3.7.3-1build2"
+                },
+                {
+                    "key": "liblz4-1_1.9.3-2build2_arm64",
+                    "name": "liblz4-1",
+                    "version": "1.9.3-2build2"
+                },
+                {
+                    "key": "libbz2-1.0_1.0.8-5build1_arm64",
+                    "name": "libbz2-1.0",
+                    "version": "1.0.8-5build1"
+                },
+                {
+                    "key": "libacl1_2.3.1-1_arm64",
+                    "name": "libacl1",
+                    "version": "2.3.1-1"
+                },
+                {
+                    "key": "libpangoft2-1.0-0_1.50.6-p-ds-2ubuntu1_arm64",
+                    "name": "libpangoft2-1.0-0",
+                    "version": "1.50.6+ds-2ubuntu1"
+                },
+                {
+                    "key": "libpango-1.0-0_1.50.6-p-ds-2ubuntu1_arm64",
+                    "name": "libpango-1.0-0",
+                    "version": "1.50.6+ds-2ubuntu1"
+                },
+                {
+                    "key": "libthai0_0.1.29-1build1_arm64",
+                    "name": "libthai0",
+                    "version": "0.1.29-1build1"
+                },
+                {
+                    "key": "libdatrie1_0.2.13-2_arm64",
+                    "name": "libdatrie1",
+                    "version": "0.2.13-2"
+                },
+                {
+                    "key": "libthai-data_0.1.29-1build1_arm64",
+                    "name": "libthai-data",
+                    "version": "0.1.29-1build1"
+                },
+                {
+                    "key": "libharfbuzz0b_2.7.4-1ubuntu3.2_arm64",
+                    "name": "libharfbuzz0b",
+                    "version": "2.7.4-1ubuntu3.2"
+                },
+                {
+                    "key": "libgraphite2-3_1.3.14-1build2_arm64",
+                    "name": "libgraphite2-3",
+                    "version": "1.3.14-1build2"
+                },
+                {
+                    "key": "libglib2.0-0_2.72.4-0ubuntu2.9_arm64",
+                    "name": "libglib2.0-0",
+                    "version": "2.72.4-0ubuntu2.9"
+                },
+                {
+                    "key": "libselinux1_3.3-1build2_arm64",
+                    "name": "libselinux1",
+                    "version": "3.3-1build2"
+                },
+                {
+                    "key": "libpcre2-8-0_10.39-3ubuntu0.1_arm64",
+                    "name": "libpcre2-8-0",
+                    "version": "10.39-3ubuntu0.1"
+                },
+                {
+                    "key": "libpcre3_2-8.39-13ubuntu0.22.04.1_arm64",
+                    "name": "libpcre3",
+                    "version": "2:8.39-13ubuntu0.22.04.1"
+                },
+                {
+                    "key": "libmount1_2.37.2-4ubuntu3.4_arm64",
+                    "name": "libmount1",
+                    "version": "2.37.2-4ubuntu3.4"
+                },
+                {
+                    "key": "libblkid1_2.37.2-4ubuntu3.4_arm64",
+                    "name": "libblkid1",
+                    "version": "2.37.2-4ubuntu3.4"
+                },
+                {
+                    "key": "libffi8_3.4.2-4_arm64",
+                    "name": "libffi8",
+                    "version": "3.4.2-4"
+                },
+                {
+                    "key": "libfreetype6_2.11.1-p-dfsg-1ubuntu0.3_arm64",
+                    "name": "libfreetype6",
+                    "version": "2.11.1+dfsg-1ubuntu0.3"
+                },
+                {
+                    "key": "libbrotli1_1.0.9-2build6_arm64",
+                    "name": "libbrotli1",
+                    "version": "1.0.9-2build6"
+                },
+                {
+                    "key": "libfribidi0_1.0.8-2ubuntu3.1_arm64",
+                    "name": "libfribidi0",
+                    "version": "1.0.8-2ubuntu3.1"
+                },
+                {
+                    "key": "fontconfig_2.13.1-4.2ubuntu5_arm64",
+                    "name": "fontconfig",
+                    "version": "2.13.1-4.2ubuntu5"
+                },
+                {
+                    "key": "fontconfig-config_2.13.1-4.2ubuntu5_arm64",
+                    "name": "fontconfig-config",
+                    "version": "2.13.1-4.2ubuntu5"
+                },
+                {
+                    "key": "fonts-dejavu-core_2.37-2build1_arm64",
+                    "name": "fonts-dejavu-core",
+                    "version": "2.37-2build1"
+                },
+                {
+                    "key": "ucf_3.0043_arm64",
+                    "name": "ucf",
+                    "version": "3.0043"
+                },
+                {
+                    "key": "sensible-utils_0.0.17_arm64",
+                    "name": "sensible-utils",
+                    "version": "0.0.17"
+                },
+                {
+                    "key": "coreutils_8.32-4.1ubuntu1.2_arm64",
+                    "name": "coreutils",
+                    "version": "8.32-4.1ubuntu1.2"
+                },
+                {
+                    "key": "libgmp10_2-6.2.1-p-dfsg-3ubuntu1_arm64",
+                    "name": "libgmp10",
+                    "version": "2:6.2.1+dfsg-3ubuntu1"
+                },
+                {
+                    "key": "libattr1_1-2.5.1-1build1_arm64",
+                    "name": "libattr1",
+                    "version": "1:2.5.1-1build1"
+                },
+                {
+                    "key": "debconf_1.5.79ubuntu1_arm64",
+                    "name": "debconf",
+                    "version": "1.5.79ubuntu1"
+                },
+                {
+                    "key": "perl-base_5.34.0-3ubuntu1.5_arm64",
+                    "name": "perl-base",
+                    "version": "5.34.0-3ubuntu1.5"
+                },
+                {
+                    "key": "dpkg_1.21.1ubuntu2.6_arm64",
+                    "name": "dpkg",
+                    "version": "1.21.1ubuntu2.6"
+                },
+                {
+                    "key": "tar_1.34-p-dfsg-1ubuntu0.1.22.04.2_arm64",
+                    "name": "tar",
+                    "version": "1.34+dfsg-1ubuntu0.1.22.04.2"
+                },
+                {
+                    "key": "libfontconfig1_2.13.1-4.2ubuntu5_arm64",
+                    "name": "libfontconfig1",
+                    "version": "2.13.1-4.2ubuntu5"
+                },
+                {
+                    "key": "libuuid1_2.37.2-4ubuntu3.4_arm64",
+                    "name": "libuuid1",
+                    "version": "2.37.2-4ubuntu3.4"
+                },
+                {
+                    "key": "libexpat1_2.4.7-1ubuntu0.7_arm64",
+                    "name": "libexpat1",
+                    "version": "2.4.7-1ubuntu0.7"
+                },
+                {
+                    "key": "libpangocairo-1.0-0_1.50.6-p-ds-2ubuntu1_arm64",
+                    "name": "libpangocairo-1.0-0",
+                    "version": "1.50.6+ds-2ubuntu1"
+                },
+                {
+                    "key": "libcairo2_1.16.0-5ubuntu2_arm64",
+                    "name": "libcairo2",
+                    "version": "1.16.0-5ubuntu2"
+                },
+                {
+                    "key": "libxrender1_1-0.9.10-1build4_arm64",
+                    "name": "libxrender1",
+                    "version": "1:0.9.10-1build4"
+                },
+                {
+                    "key": "libx11-6_2-1.7.5-1ubuntu0.3_arm64",
+                    "name": "libx11-6",
+                    "version": "2:1.7.5-1ubuntu0.3"
+                },
+                {
+                    "key": "libx11-data_2-1.7.5-1ubuntu0.3_arm64",
+                    "name": "libx11-data",
+                    "version": "2:1.7.5-1ubuntu0.3"
+                },
+                {
+                    "key": "libxcb1_1.14-3ubuntu3_arm64",
+                    "name": "libxcb1",
+                    "version": "1.14-3ubuntu3"
+                },
+                {
+                    "key": "libxdmcp6_1-1.1.3-0ubuntu5_arm64",
+                    "name": "libxdmcp6",
+                    "version": "1:1.1.3-0ubuntu5"
+                },
+                {
+                    "key": "libbsd0_0.11.5-1_arm64",
+                    "name": "libbsd0",
+                    "version": "0.11.5-1"
+                },
+                {
+                    "key": "libmd0_1.0.4-1build1_arm64",
+                    "name": "libmd0",
+                    "version": "1.0.4-1build1"
+                },
+                {
+                    "key": "libxau6_1-1.0.9-1build5_arm64",
+                    "name": "libxau6",
+                    "version": "1:1.0.9-1build5"
+                },
+                {
+                    "key": "libxext6_2-1.3.4-1build1_arm64",
+                    "name": "libxext6",
+                    "version": "2:1.3.4-1build1"
+                },
+                {
+                    "key": "libxcb-shm0_1.14-3ubuntu3_arm64",
+                    "name": "libxcb-shm0",
+                    "version": "1.14-3ubuntu3"
+                },
+                {
+                    "key": "libxcb-render0_1.14-3ubuntu3_arm64",
+                    "name": "libxcb-render0",
+                    "version": "1.14-3ubuntu3"
+                },
+                {
+                    "key": "libpixman-1-0_0.40.0-1ubuntu0.22.04.1_arm64",
+                    "name": "libpixman-1-0",
+                    "version": "0.40.0-1ubuntu0.22.04.1"
+                }
+            ],
+            "key": "tesseract-ocr_4.1.1-2.1build1_arm64",
+            "name": "tesseract-ocr",
+            "sha256": "d4bb7318aa5d86bc93eb67ec6e247053c8057aec5ab8f9c4dd451528cb2e0b56",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/universe/t/tesseract/tesseract-ocr_4.1.1-2.1build1_arm64.deb"
+            ],
+            "version": "4.1.1-2.1build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "tesseract-ocr-osd_1-4.00_git30-7274cfa-1.1_arm64",
+            "name": "tesseract-ocr-osd",
+            "sha256": "7dba7b3dfa1a5b4fcb2542faa9d8fdad94fbb7070a5e9d931083c61dcc5cb172",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/universe/t/tesseract-lang/tesseract-ocr-osd_4.00~git30-7274cfa-1.1_all.deb"
+            ],
+            "version": "1:4.00~git30-7274cfa-1.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "tesseract-ocr-eng_1-4.00_git30-7274cfa-1.1_arm64",
+            "name": "tesseract-ocr-eng",
+            "sha256": "a4709bd43f71c83f9171071dddaf87a125f467d5258bd323048d49b054ef5eb8",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/universe/t/tesseract-lang/tesseract-ocr-eng_4.00~git30-7274cfa-1.1_all.deb"
+            ],
+            "version": "1:4.00~git30-7274cfa-1.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libtesseract4_4.1.1-2.1build1_arm64",
+            "name": "libtesseract4",
+            "sha256": "43dc5353b083fd90e6c4d564280b3cf1fcf4b95d8b87483bc050d6df6429887a",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/universe/t/tesseract/libtesseract4_4.1.1-2.1build1_arm64.deb"
+            ],
+            "version": "4.1.1-2.1build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libstdc-p--p-6_12.3.0-1ubuntu1_22.04.2_arm64",
+            "name": "libstdc++6",
+            "sha256": "9f3fa4da3bc393064faa6ffb6132f940f5c77ba04de5abf2e3ce84aee3e49e0d",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/gcc-12/libstdc++6_12.3.0-1ubuntu1~22.04.2_arm64.deb"
+            ],
+            "version": "12.3.0-1ubuntu1~22.04.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "liblept5_1.82.0-3build1_arm64",
+            "name": "liblept5",
+            "sha256": "a885697fcc060ccede35f5e1a9eb75aeae194a356237c57c52f42e07229867db",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/universe/l/leptonlib/liblept5_1.82.0-3build1_arm64.deb"
+            ],
+            "version": "1.82.0-3build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libwebpmux3_1.2.2-2ubuntu0.22.04.2_arm64",
+            "name": "libwebpmux3",
+            "sha256": "bc4635e586c5ba014eb27ce43114676a30f1cce7ded601c4419e10e16cf97328",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libw/libwebp/libwebpmux3_1.2.2-2ubuntu0.22.04.2_arm64.deb"
+            ],
+            "version": "1.2.2-2ubuntu0.22.04.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libwebp7_1.2.2-2ubuntu0.22.04.2_arm64",
+            "name": "libwebp7",
+            "sha256": "c5fcf65ad8dc5feea5b5f8416a9c09b0fe4c02260bf9883986fd2ef9aaac83c6",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libw/libwebp/libwebp7_1.2.2-2ubuntu0.22.04.2_arm64.deb"
+            ],
+            "version": "1.2.2-2ubuntu0.22.04.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libtiff5_4.3.0-6ubuntu0.12_arm64",
+            "name": "libtiff5",
+            "sha256": "6f0c0e8311a86aa8911fe28eae8fcac2427ec41dc2702628005ed1505119ae0f",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/t/tiff/libtiff5_4.3.0-6ubuntu0.12_arm64.deb"
+            ],
+            "version": "4.3.0-6ubuntu0.12"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libjpeg8_8c-2ubuntu10_arm64",
+            "name": "libjpeg8",
+            "sha256": "a1e7946a29418db54695ac9ecfb9b708835df1a6449fde117e82eda3601d18b6",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libj/libjpeg8-empty/libjpeg8_8c-2ubuntu10_arm64.deb"
+            ],
+            "version": "8c-2ubuntu10"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libjpeg-turbo8_2.1.2-0ubuntu1_arm64",
+            "name": "libjpeg-turbo8",
+            "sha256": "1c47447261097e6a2105f4ae6f0bf2c7b1e8c6b8209c8ea40286c69c20f43818",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libj/libjpeg-turbo/libjpeg-turbo8_2.1.2-0ubuntu1_arm64.deb"
+            ],
+            "version": "2.1.2-0ubuntu1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libjbig0_2.1-3.1ubuntu0.22.04.1_arm64",
+            "name": "libjbig0",
+            "sha256": "decef038b335ceff72e50178d128269a49b41d99724e1189f5a3926a9c2d1b92",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/j/jbigkit/libjbig0_2.1-3.1ubuntu0.22.04.1_arm64.deb"
+            ],
+            "version": "2.1-3.1ubuntu0.22.04.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libdeflate0_1.10-2_arm64",
+            "name": "libdeflate0",
+            "sha256": "9f9d90c88b9f81c167c582311975a4c8d505ac85b163fc2abb1406476e88cc9e",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libd/libdeflate/libdeflate0_1.10-2_arm64.deb"
+            ],
+            "version": "1.10-2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libpng16-16_1.6.37-3ubuntu0.3_arm64",
+            "name": "libpng16-16",
+            "sha256": "4132fb08b26a4f3d348632ebaac28b2bd95f30264c669567a3650e930cbc43ae",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libp/libpng1.6/libpng16-16_1.6.37-3ubuntu0.3_arm64.deb"
+            ],
+            "version": "1.6.37-3ubuntu0.3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libopenjp2-7_2.4.0-6ubuntu0.4_arm64",
+            "name": "libopenjp2-7",
+            "sha256": "3a13b47c9d09d67dd6444a51668ce2923d2ca14c7a77e307499d83284a8e01e7",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/o/openjpeg2/libopenjp2-7_2.4.0-6ubuntu0.4_arm64.deb"
+            ],
+            "version": "2.4.0-6ubuntu0.4"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgif7_5.1.9-2ubuntu0.1_arm64",
+            "name": "libgif7",
+            "sha256": "a1cb957d0ce0f121e43e88d03cd23ad72519ef8ecbd29d8aa7e6616c0ff5a54c",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/giflib/libgif7_5.1.9-2ubuntu0.1_arm64.deb"
+            ],
+            "version": "5.1.9-2ubuntu0.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgomp1_12.3.0-1ubuntu1_22.04.2_arm64",
+            "name": "libgomp1",
+            "sha256": "74a1f85cb2abd56ef5a35499dfda8557db1cfb8511f7ff023222c6a52a17fec3",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/gcc-12/libgomp1_12.3.0-1ubuntu1~22.04.2_arm64.deb"
+            ],
+            "version": "12.3.0-1ubuntu1~22.04.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libarchive13_3.6.0-1ubuntu1.5_arm64",
+            "name": "libarchive13",
+            "sha256": "14edad9b4c472ffbb9301c3f0820f0f6b84ac8db5fafb32fb57efd3947a965f9",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/liba/libarchive/libarchive13_3.6.0-1ubuntu1.5_arm64.deb"
+            ],
+            "version": "3.6.0-1ubuntu1.5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libxml2_2.9.13-p-dfsg-1ubuntu0.11_arm64",
+            "name": "libxml2",
+            "sha256": "313e94b051c3e3974dea06c4576dc2b42f04cf7aba6c9dbb2f14135c218c7be7",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libxml2/libxml2_2.9.13+dfsg-1ubuntu0.11_arm64.deb"
+            ],
+            "version": "2.9.13+dfsg-1ubuntu0.11"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libicu70_70.1-2_arm64",
+            "name": "libicu70",
+            "sha256": "ac68372cf4a976e6a206858fd9b28c68e49d37d650b9b8653270038a6e7bc174",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/i/icu/libicu70_70.1-2_arm64.deb"
+            ],
+            "version": "70.1-2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "liblz4-1_1.9.3-2build2_arm64",
+            "name": "liblz4-1",
+            "sha256": "3e2274893e0963c758f0d18ba80d033736909373247a7deb211e9ff590a09133",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/l/lz4/liblz4-1_1.9.3-2build2_arm64.deb"
+            ],
+            "version": "1.9.3-2build2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libpangoft2-1.0-0_1.50.6-p-ds-2ubuntu1_arm64",
+            "name": "libpangoft2-1.0-0",
+            "sha256": "f4e40602c5448b396ddc4f50b906830b79637911c6ef6070f49afaa6b2e0d2c6",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/pango1.0/libpangoft2-1.0-0_1.50.6+ds-2ubuntu1_arm64.deb"
+            ],
+            "version": "1.50.6+ds-2ubuntu1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libpango-1.0-0_1.50.6-p-ds-2ubuntu1_arm64",
+            "name": "libpango-1.0-0",
+            "sha256": "84ef47ba445bd2680be589c8c8d725477a01034dc74f1c37c26e5488bb033407",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/pango1.0/libpango-1.0-0_1.50.6+ds-2ubuntu1_arm64.deb"
+            ],
+            "version": "1.50.6+ds-2ubuntu1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libthai0_0.1.29-1build1_arm64",
+            "name": "libthai0",
+            "sha256": "f09af6bd95835f053dfbc21f16efaf4ae6236165bc984e7fde46534eb4066988",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libt/libthai/libthai0_0.1.29-1build1_arm64.deb"
+            ],
+            "version": "0.1.29-1build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libdatrie1_0.2.13-2_arm64",
+            "name": "libdatrie1",
+            "sha256": "e39534ea64ed96a814aaac778341e06aeaa8a4096afc5e19544f6c3c59d18003",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libd/libdatrie/libdatrie1_0.2.13-2_arm64.deb"
+            ],
+            "version": "0.2.13-2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libthai-data_0.1.29-1build1_arm64",
+            "name": "libthai-data",
+            "sha256": "63afa587e6d40d6bc71b0e4d353b0936e2d919e48476418f0a0e3d9542d29714",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libt/libthai/libthai-data_0.1.29-1build1_all.deb"
+            ],
+            "version": "0.1.29-1build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libharfbuzz0b_2.7.4-1ubuntu3.2_arm64",
+            "name": "libharfbuzz0b",
+            "sha256": "7f4117fe9697ec1f8010c72aed15c5afa6e9e8e29504f0a73bc0eb7d7df4366a",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/h/harfbuzz/libharfbuzz0b_2.7.4-1ubuntu3.2_arm64.deb"
+            ],
+            "version": "2.7.4-1ubuntu3.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libgraphite2-3_1.3.14-1build2_arm64",
+            "name": "libgraphite2-3",
+            "sha256": "7d59dd2ccc523919defb7b1cf705755ad3c0e6756b3220731d619e9034794504",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/graphite2/libgraphite2-3_1.3.14-1build2_arm64.deb"
+            ],
+            "version": "1.3.14-1build2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libglib2.0-0_2.72.4-0ubuntu2.9_arm64",
+            "name": "libglib2.0-0",
+            "sha256": "4b246213a6886d200a17d65c7e0a724541d94494d5fe076a94800f2097822aa3",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/g/glib2.0/libglib2.0-0_2.72.4-0ubuntu2.9_arm64.deb"
+            ],
+            "version": "2.72.4-0ubuntu2.9"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libpcre3_2-8.39-13ubuntu0.22.04.1_arm64",
+            "name": "libpcre3",
+            "sha256": "ff6766bf08ccdb87b684339cceeb64a35bb34412b4978d7d0798a9bca6b71a22",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/pcre3/libpcre3_8.39-13ubuntu0.22.04.1_arm64.deb"
+            ],
+            "version": "2:8.39-13ubuntu0.22.04.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libmount1_2.37.2-4ubuntu3.4_arm64",
+            "name": "libmount1",
+            "sha256": "0d9ac080a2f63d2915cefbb2343ba6e3ef5a5904e1818caa6bbcd6a76a026c7c",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/u/util-linux/libmount1_2.37.2-4ubuntu3.4_arm64.deb"
+            ],
+            "version": "2.37.2-4ubuntu3.4"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libblkid1_2.37.2-4ubuntu3.4_arm64",
+            "name": "libblkid1",
+            "sha256": "c6837afffc36933bec12104b8a596443398d616ca6c90c59a4a48202e063d170",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/u/util-linux/libblkid1_2.37.2-4ubuntu3.4_arm64.deb"
+            ],
+            "version": "2.37.2-4ubuntu3.4"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libfreetype6_2.11.1-p-dfsg-1ubuntu0.3_arm64",
+            "name": "libfreetype6",
+            "sha256": "2dfec0077df5cef76c6247610ed4d164ec6ce27fb2982313275ead0832ac745d",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/f/freetype/libfreetype6_2.11.1+dfsg-1ubuntu0.3_arm64.deb"
+            ],
+            "version": "2.11.1+dfsg-1ubuntu0.3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libfribidi0_1.0.8-2ubuntu3.1_arm64",
+            "name": "libfribidi0",
+            "sha256": "4a907f0dce32ca68434762906fba65affad120a3710a553192e0ed8eca6f6553",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/f/fribidi/libfribidi0_1.0.8-2ubuntu3.1_arm64.deb"
+            ],
+            "version": "1.0.8-2ubuntu3.1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "fontconfig_2.13.1-4.2ubuntu5_arm64",
+            "name": "fontconfig",
+            "sha256": "f1297cd2938cf5cf522b436f2fa58ec70634b0883a7f6354e56bd84f35cf76f1",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/f/fontconfig/fontconfig_2.13.1-4.2ubuntu5_arm64.deb"
+            ],
+            "version": "2.13.1-4.2ubuntu5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "fontconfig-config_2.13.1-4.2ubuntu5_arm64",
+            "name": "fontconfig-config",
+            "sha256": "c40405fa036d1732e269fabd4c5b40076b973a226da1df6921d4b7e7a1e2ff72",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/f/fontconfig/fontconfig-config_2.13.1-4.2ubuntu5_all.deb"
+            ],
+            "version": "2.13.1-4.2ubuntu5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "fonts-dejavu-core_2.37-2build1_arm64",
+            "name": "fonts-dejavu-core",
+            "sha256": "c33fe8bf33b50d99d6448804a090123b1bbba37d7a8703c630695676d110a47d",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-2build1_all.deb"
+            ],
+            "version": "2.37-2build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "ucf_3.0043_arm64",
+            "name": "ucf",
+            "sha256": "a3fad168a58304fa4c9838158440660419a584855e2b2b881f980287c31a4819",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/u/ucf/ucf_3.0043_all.deb"
+            ],
+            "version": "3.0043"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "sensible-utils_0.0.17_arm64",
+            "name": "sensible-utils",
+            "sha256": "68fa82f5a319ffe48f51ea874117be3d6781c5f6b2ac4f172485fa690ebde4a3",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/s/sensible-utils/sensible-utils_0.0.17_all.deb"
+            ],
+            "version": "0.0.17"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "coreutils_8.32-4.1ubuntu1.2_arm64",
+            "name": "coreutils",
+            "sha256": "e391d098c6892439a256294466caf8f5c4823fa6e86fb5351a88ccc33b965580",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/c/coreutils/coreutils_8.32-4.1ubuntu1.2_arm64.deb"
+            ],
+            "version": "8.32-4.1ubuntu1.2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libattr1_1-2.5.1-1build1_arm64",
+            "name": "libattr1",
+            "sha256": "31e67357107cfbbc56ddcce75aacc119c1ab4e41c7f769e4818a185f88aef207",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/a/attr/libattr1_2.5.1-1build1_arm64.deb"
+            ],
+            "version": "1:2.5.1-1build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libfontconfig1_2.13.1-4.2ubuntu5_arm64",
+            "name": "libfontconfig1",
+            "sha256": "4acdc48678549bfd1b7b0cc3b976d754fc08dea0643ca6806ffc913fb0e9ade4",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/f/fontconfig/libfontconfig1_2.13.1-4.2ubuntu5_arm64.deb"
+            ],
+            "version": "2.13.1-4.2ubuntu5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libuuid1_2.37.2-4ubuntu3.4_arm64",
+            "name": "libuuid1",
+            "sha256": "18e11fcba5fb4bc4f464fc23ac33ab8420dc4fa69bd3a1030960890ed322fcdf",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/u/util-linux/libuuid1_2.37.2-4ubuntu3.4_arm64.deb"
+            ],
+            "version": "2.37.2-4ubuntu3.4"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libexpat1_2.4.7-1ubuntu0.7_arm64",
+            "name": "libexpat1",
+            "sha256": "3aadedf056004f171d4db2be31a4318b9beb99023ad76337b11ef31cba6c13b7",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/e/expat/libexpat1_2.4.7-1ubuntu0.7_arm64.deb"
+            ],
+            "version": "2.4.7-1ubuntu0.7"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libpangocairo-1.0-0_1.50.6-p-ds-2ubuntu1_arm64",
+            "name": "libpangocairo-1.0-0",
+            "sha256": "fb2eb102c7025e241c6ecb4247542e602b4fedcedea563d0083249eb6496951d",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/pango1.0/libpangocairo-1.0-0_1.50.6+ds-2ubuntu1_arm64.deb"
+            ],
+            "version": "1.50.6+ds-2ubuntu1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libcairo2_1.16.0-5ubuntu2_arm64",
+            "name": "libcairo2",
+            "sha256": "29c47595fb1bd0a0708b9eeff821b324d9b4d84d5ad5c201e30e4ca9309cfd4f",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/c/cairo/libcairo2_1.16.0-5ubuntu2_arm64.deb"
+            ],
+            "version": "1.16.0-5ubuntu2"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libxrender1_1-0.9.10-1build4_arm64",
+            "name": "libxrender1",
+            "sha256": "e9a67645ce73ac119f5ebbf95ea42de5a39dddc03f57bfbacb28d82419d3e6b1",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libxrender/libxrender1_0.9.10-1build4_arm64.deb"
+            ],
+            "version": "1:0.9.10-1build4"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libx11-6_2-1.7.5-1ubuntu0.3_arm64",
+            "name": "libx11-6",
+            "sha256": "3cabb679c6f3a72c8ad7e26a4382e012df35abe1f5b521a7e4d91090bc35a2bd",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libx11/libx11-6_1.7.5-1ubuntu0.3_arm64.deb"
+            ],
+            "version": "2:1.7.5-1ubuntu0.3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libx11-data_2-1.7.5-1ubuntu0.3_arm64",
+            "name": "libx11-data",
+            "sha256": "d2510de2e1aee7c2bcb149c1d8fac53f73efcf33f08664f563612fc16d16d4d9",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libx11/libx11-data_1.7.5-1ubuntu0.3_all.deb"
+            ],
+            "version": "2:1.7.5-1ubuntu0.3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libxcb1_1.14-3ubuntu3_arm64",
+            "name": "libxcb1",
+            "sha256": "0774d9a96623001eb0bb2d6931b773655deb86de43d4c0840ec5f1dfa85c6810",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libxcb/libxcb1_1.14-3ubuntu3_arm64.deb"
+            ],
+            "version": "1.14-3ubuntu3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libxdmcp6_1-1.1.3-0ubuntu5_arm64",
+            "name": "libxdmcp6",
+            "sha256": "aa2a89a256c30844db3831e0b027d31c0d3a9f0e3108aa7dd1310a80fa21b453",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libxdmcp/libxdmcp6_1.1.3-0ubuntu5_arm64.deb"
+            ],
+            "version": "1:1.1.3-0ubuntu5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libbsd0_0.11.5-1_arm64",
+            "name": "libbsd0",
+            "sha256": "19703bfe6fde9a161e42f5107451a46cc182a62dd0621a55d06aec7dc372991d",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libb/libbsd/libbsd0_0.11.5-1_arm64.deb"
+            ],
+            "version": "0.11.5-1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libmd0_1.0.4-1build1_arm64",
+            "name": "libmd0",
+            "sha256": "6f87f19f71411a94ae370f7f9bcf4c7dfb5d4393f11de99634ac3137448ad678",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libm/libmd/libmd0_1.0.4-1build1_arm64.deb"
+            ],
+            "version": "1.0.4-1build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libxau6_1-1.0.9-1build5_arm64",
+            "name": "libxau6",
+            "sha256": "077ac2db5df32b02e68e3d4de0b4cc11e0114bf2ee8a94866a437757d1722d92",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libxau/libxau6_1.0.9-1build5_arm64.deb"
+            ],
+            "version": "1:1.0.9-1build5"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libxext6_2-1.3.4-1build1_arm64",
+            "name": "libxext6",
+            "sha256": "8abb17f19b47e22e0e85b85e7c59ed0cba5faea335e18eccbe499242608e984f",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libxext/libxext6_1.3.4-1build1_arm64.deb"
+            ],
+            "version": "2:1.3.4-1build1"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libxcb-shm0_1.14-3ubuntu3_arm64",
+            "name": "libxcb-shm0",
+            "sha256": "53129da6a73a040b970305e81fb63ca1ed71b14a556e5847d41086136d5331ad",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libxcb/libxcb-shm0_1.14-3ubuntu3_arm64.deb"
+            ],
+            "version": "1.14-3ubuntu3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libxcb-render0_1.14-3ubuntu3_arm64",
+            "name": "libxcb-render0",
+            "sha256": "3d2bea3a894696841d0c6fdd2d55e99d3d2e58c3bd803629f63cf9ea01e477bf",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/libx/libxcb/libxcb-render0_1.14-3ubuntu3_arm64.deb"
+            ],
+            "version": "1.14-3ubuntu3"
+        },
+        {
+            "arch": "arm64",
+            "dependencies": [],
+            "key": "libpixman-1-0_0.40.0-1ubuntu0.22.04.1_arm64",
+            "name": "libpixman-1-0",
+            "sha256": "37947fe112a097a2611b55a33a97ac0737a4051c1f98a962f149fcc397f60c45",
+            "urls": [
+                "https://snapshot.ubuntu.com/ubuntu/20260211T000000Z/pool/main/p/pixman/libpixman-1-0_0.40.0-1ubuntu0.22.04.1_arm64.deb"
+            ],
+            "version": "0.40.0-1ubuntu0.22.04.1"
+        }
+    ],
+    "version": 1
+}

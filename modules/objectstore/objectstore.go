@@ -17,13 +17,15 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 const (
@@ -51,6 +53,9 @@ type ModuleConfig struct {
 
 	// GCS Signing Options (optional)
 	SignerServiceAccountEmail string `toml:"signer_service_account_email"`
+	// CredentialsFile optionally scopes GCS authentication to this module
+	// instead of changing process-wide Google application credentials.
+	CredentialsFile string `toml:"credentials_file"`
 }
 
 func (mc ModuleConfig) Validate() error {
@@ -60,6 +65,9 @@ func (mc ModuleConfig) Validate() error {
 
 	switch mc.backend() {
 	case backendS3:
+		if mc.CredentialsFile != "" {
+			return errors.New("credentials file is only supported for gcs backend")
+		}
 		if mc.SignerServiceAccountEmail != "" {
 			return errors.New("signer service account email is only supported for gcs backend")
 		}
@@ -74,6 +82,9 @@ func (mc ModuleConfig) Validate() error {
 		}
 	case backendGCS:
 		// GCS uses default Google credentials; no extra config needed.
+		if mc.CredentialsFile != "" && (!filepath.IsAbs(mc.CredentialsFile) || filepath.Clean(mc.CredentialsFile) == string(filepath.Separator)) {
+			return errors.New("credentials file must be an absolute non-root path")
+		}
 	default:
 		return fmt.Errorf("unsupported backend: %s", mc.Backend)
 	}
@@ -97,6 +108,8 @@ type Module struct {
 	uploadFileFn                     temporalutil.ExecuteActivityFunc[UploadFileArgs, UploadFileResult]
 	createReadOnlyPresignedRequestFn temporalutil.ExecuteActivityFunc[CreateReadOnlyPresignedRequestArgs, CreateReadOnlyPresignedRequestResult]
 	createWritePresignedPostFn       temporalutil.ExecuteActivityFunc[CreateWritePresignedPostArgs, CreateWritePresignedPostResult]
+	createImmutableWriteRequestFn    temporalutil.ExecuteActivityFunc[CreateImmutableWritePresignedRequestArgs, CreateImmutableWritePresignedRequestResult]
+	verifyObjectFn                   temporalutil.ExecuteActivityFunc[VerifyObjectArgs, VerifyObjectResult]
 }
 
 func NewModule(moduleName string, mc *ModuleConfig, w worker.Worker) (*Module, error) {
@@ -126,6 +139,8 @@ func NewModule(moduleName string, mc *ModuleConfig, w worker.Worker) (*Module, e
 	m.uploadFileFn = temporalutil.RegisterActivity(w, moduleName, "upload_file", activity.uploadFile, temporalutil.DefaultSlowTimeout)
 	m.createReadOnlyPresignedRequestFn = temporalutil.RegisterActivity(w, moduleName, "create_read_only_presigned_url", activity.createReadOnlyPresignedRequest, temporalutil.DefaultSlowTimeout)
 	m.createWritePresignedPostFn = temporalutil.RegisterActivity(w, moduleName, "create_write_presigned_post", activity.createWritePresignedPost, temporalutil.DefaultSlowTimeout)
+	m.createImmutableWriteRequestFn = temporalutil.RegisterActivity(w, moduleName, "create_immutable_write_presigned_url", activity.createImmutableWritePresignedRequest, temporalutil.DefaultSlowTimeout)
+	m.verifyObjectFn = temporalutil.RegisterActivity(w, moduleName, "verify_object", activity.verifyObject, temporalutil.DefaultSlowTimeout)
 
 	return m, nil
 }
@@ -241,6 +256,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 	return []scriptrt.StarType{
 		scriptrt.MakeStarType("A presigned request for a file in object storage.", &PresignedRequest{}),
 		scriptrt.MakeStarType("A presigned post for uploading multiple files in object storage.", &PresignedPost{}),
+		scriptrt.MakeStarType("Metadata for an immutable object verified by SHA-256.", &VerifiedObject{}),
 	}
 }
 
@@ -379,6 +395,34 @@ func (m *Module) CreateWritePresignedPost(ctx workflow.Context, path string, dur
 	return result.Post, nil
 }
 
+// CreateImmutableWritePresignedURL authorizes one create-only upload to an exact object path.
+func (m *Module) CreateImmutableWritePresignedURL(ctx workflow.Context, path string, duration time.Duration) (*PresignedRequest, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, fmt.Errorf("path is required")
+	}
+	result, err := m.createImmutableWriteRequestFn(ctx, CreateImmutableWritePresignedRequestArgs{Path: path, Duration: duration}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create immutable write URL: %w", err)
+	}
+	return result.Request, nil
+}
+
+// VerifyObject reads back one generation and verifies its size and SHA-256.
+func (m *Module) VerifyObject(ctx workflow.Context, path, expectedSHA256 string, expectedSize int64) (*VerifiedObject, error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, fmt.Errorf("path is required")
+	}
+	result, err := m.verifyObjectFn(ctx, VerifyObjectArgs{
+		Path:           path,
+		ExpectedSHA256: expectedSHA256,
+		ExpectedSize:   expectedSize,
+	}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to verify object: %w", err)
+	}
+	return result.Object, nil
+}
+
 type PresignedRequest struct {
 	URL          string
 	Method       string
@@ -390,6 +434,16 @@ func (r *PresignedRequest) Attrs() scriptrt.StarDict {
 		"url":           scriptrt.MakeStarValue("The presigned URL.", r.URL),
 		"method":        scriptrt.MakeStarValue("The method of the presigned URL.", r.Method),
 		"signed_header": scriptrt.MakeStarValue("The signed header of the presigned URL.", r.SignedHeader),
+	}
+}
+
+func (o *VerifiedObject) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"uri":         scriptrt.MakeStarValue("The provider-native URI for the exact object.", o.URI),
+		"object_path": scriptrt.MakeStarValue("The physical object path, including any tenant scope.", o.ObjectPath),
+		"generation":  scriptrt.MakeStarValue("The immutable GCS object generation.", o.Generation),
+		"sha256":      scriptrt.MakeStarValue("The verified lowercase SHA-256 digest.", o.SHA256),
+		"size":        scriptrt.MakeStarValue("The verified object size in bytes.", o.Size),
 	}
 }
 

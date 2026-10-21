@@ -267,8 +267,8 @@ func TestListOperatingSystemsActivitySingleHall(t *testing.T) {
 // anything else is refused before NICo is asked.
 func TestListOperatingSystemsActivityType(t *testing.T) {
 	for name, tc := range map[string]struct {
-		osType    string
-		wantQuery string
+		osType    OperatingSystemType
+		wantQuery OperatingSystemType
 		wantErr   string
 	}{
 		"empty sends no type filter":  {osType: ""},
@@ -285,7 +285,7 @@ func TestListOperatingSystemsActivityType(t *testing.T) {
 						t.Errorf("type must be omitted when no filter is asked for, got %q", r.URL.Query().Get("type"))
 					}
 				} else {
-					wantQueryValues(t, r.URL.Query(), map[string]string{"type": tc.wantQuery})
+					wantQueryValues(t, r.URL.Query(), map[string]string{"type": string(tc.wantQuery)})
 				}
 				writeJSON(t, w, []map[string]any{})
 			})

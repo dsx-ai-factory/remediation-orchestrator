@@ -109,3 +109,27 @@ func (p *lazyObjectStoreProvider) CreateWritePresignedPost(ctx context.Context, 
 	}
 	return provider.CreateWritePresignedPost(ctx, bucketName, objectKey, duration, l)
 }
+
+func (p *lazyObjectStoreProvider) CreateImmutableWritePresignedURL(ctx context.Context, bucketName, objectKey string, duration time.Duration, l *slog.Logger) (*PresignedRequest, error) {
+	provider, err := p.get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	immutableProvider, ok := provider.(immutableObjectStoreProvider)
+	if !ok {
+		return nil, fmt.Errorf("object store backend does not support immutable writes")
+	}
+	return immutableProvider.CreateImmutableWritePresignedURL(ctx, bucketName, objectKey, duration, l)
+}
+
+func (p *lazyObjectStoreProvider) VerifyObject(ctx context.Context, bucketName, objectKey, expectedSHA256 string, expectedSize int64) (*VerifiedObject, error) {
+	provider, err := p.get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	immutableProvider, ok := provider.(immutableObjectStoreProvider)
+	if !ok {
+		return nil, fmt.Errorf("object store backend does not support immutable object verification")
+	}
+	return immutableProvider.VerifyObject(ctx, bucketName, objectKey, expectedSHA256, expectedSize)
+}

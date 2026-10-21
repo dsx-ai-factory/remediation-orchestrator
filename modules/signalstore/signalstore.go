@@ -22,13 +22,13 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/pgxutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/pgxutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 const (
@@ -95,8 +95,11 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 			m.register,
 		),
 		"wait": scriptrt.MakeStarFn(
-			"Wait for a registered signal without a payload or timer, then remove its durable row. Cancellation also removes the row.",
-			[]scriptrt.Param{{Name: "signal_name", Doc: "Signal name returned by register."}},
+			"Wait for a registered signal without a payload, then remove its durable row. An optional positive timeout and cancellation also remove the row.",
+			[]scriptrt.Param{
+				{Name: "signal_name", Doc: "Signal name returned by register."},
+				{Name: "timeout", Doc: "Optional positive duration; an empty value waits indefinitely.", Optional: true, Default: ""},
+			},
 			[]scriptrt.Return{},
 			m.wait,
 		),

@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "profile",
+    srcs = ["profile.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/profile",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth/authz",
+        "//sdk/auth/provider",
+        "//sdk/auth/rbac",
+        "//sdk/auth/templates",
+        "//sdk/auth/token",
+        "//sdk/htmlutil",
+        "//sdk/jwtutil",
+    ],
+)
+
+go_test(
+    name = "profile_test",
+    srcs = ["profile_test.go"],
+    embed = [":profile"],
+    deps = [
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)

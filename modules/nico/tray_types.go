@@ -11,7 +11,7 @@
 package nico
 
 import (
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 // --- NICo tray domain types ---

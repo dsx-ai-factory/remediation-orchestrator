@@ -15,7 +15,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 func TestMain(m *testing.M) {

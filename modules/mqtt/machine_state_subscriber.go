@@ -23,9 +23,9 @@ import (
 	enums "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -289,6 +289,7 @@ func buildMachineStateWorkflowRequest(taskQueue string, entrypoint *scriptrt.Ent
 	addDeclaredMachineStateArg(entrypoint, args, "machine_incident_key", incidentKey)
 
 	return core.WorkflowExecutionRequest{
+		BoundHistory: true,
 		TaskQueue:    taskQueue,
 		ScriptName:   entrypoint.ScriptName(),
 		WorkflowName: entrypoint.WorkflowName(),
@@ -310,6 +311,12 @@ func addDeclaredMachineStateArg(entrypoint *scriptrt.Entrypoint, args map[string
 		return
 	}
 	args[name] = value
+}
+
+// MachineStateWorkflowID lets acceptance tooling locate the same deduplicated
+// execution as the subscriber without creating a second dispatch path.
+func MachineStateWorkflowID(scriptName, entrypointName, incidentKey string) string {
+	return machineStateWorkflowID(scriptName, entrypointName, incidentKey)
 }
 
 func machineStateWorkflowID(scriptName, entrypointName, incidentKey string) string {

@@ -11,7 +11,7 @@ Circuit breakers apply to new starts only. They do not cancel runs that are alre
 
 ## Before you begin
 
-You need permission to administer workflows. Configure and manage circuit breakers from **Debug** > **Workflow Management**.
+You need permission to administer workflows. Configure and manage circuit breakers from **Automation** > **Workflow Management**.
 
 The Workflow Management table shows each workflow's **Breaker Threshold** and **Breaker Status**:
 

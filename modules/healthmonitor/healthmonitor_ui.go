@@ -20,14 +20,14 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 //go:embed templates/*
@@ -49,7 +49,7 @@ func (m *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {
 		tenantExecutor:    m.tenantWorkflowExecutor,
 		scheduleTenant:    m.scheduleTenant,
 	}
-	mux.HandleFunc("GET /debug/healthmonitor", rbac.ScopeNodeView, ui.handleDependencyHealthPage)
+	mux.HandleFunc("GET /dashboards/dependency", rbac.ScopeNodeView, ui.handleDependencyHealthPage)
 }
 
 func (ui *healthMonitorUI) handleDependencyHealthPage(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +81,7 @@ func (ui *healthMonitorUI) handleDependencyHealthPage(w http.ResponseWriter, r *
 	pageRenderer := func(tableHTML template.HTML, r *http.Request) ([]byte, error) {
 		return htmlutil.RenderTemplateBytes(r.Context(), templateFS, "templates/dependency_health.html", htmlutil.MapPage{
 			"Table":          tableHTML,
-			"Title":          "Dependency Health Monitor",
+			"Title":          "Dependency Health",
 			"TotalRecords":   len(healthRecords),
 			"HealthyCount":   healthyCount,
 			"UnhealthyCount": unhealthyCount,
@@ -382,7 +382,7 @@ func (ui *healthMonitorUI) createDependencyHealthTable(ctx context.Context) (*ht
 
 	table, err := htmlutil.NewTable(htmlutil.TableOptions{
 		ID:        "dependency-health-table",
-		BasePath:  "/debug/healthmonitor",
+		BasePath:  "/dashboards/dependency",
 		Columns:   columns,
 		PageSizes: []int{25, 50, 100},
 		FieldFormatters: map[string]htmlutil.FieldFormatter{

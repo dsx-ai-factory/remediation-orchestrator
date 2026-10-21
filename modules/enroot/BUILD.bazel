@@ -23,9 +23,9 @@ go_test(
     ],
     embed = [":enroot"],
     deps = [
-        "//internal/scriptrt",
         "//modules/command",
         "//modules/filetransfer",
+        "//sdk/scriptrt",
         "//third_party/starlark-go/starlark",
         "@com_github_neilotoole_slogt//:slogt",
         "@io_temporal_go_sdk//testsuite",
@@ -54,9 +54,9 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/enroot",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/scriptrt",
         "//modules/command",
         "//modules/filetransfer",
+        "//sdk/scriptrt",
         "@com_github_google_uuid//:uuid",
         "@io_temporal_go_sdk//workflow",
     ],

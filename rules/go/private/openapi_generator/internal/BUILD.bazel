@@ -15,7 +15,7 @@ go_library(
     name = "internal",
     srcs = ["parser.go"],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/rules/go/private/openapi_generator/internal",
-    visibility = ["//visibility:public"],
+    visibility = ["//rules/go/private/openapi_generator:__subpackages__"],
 )
 
 go_test(

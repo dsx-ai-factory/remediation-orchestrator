@@ -20,9 +20,9 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -39,6 +39,10 @@ type ModuleConfig struct {
 	Channels map[string]string `toml:"channels"`  // Can be webhook URLs or channel IDs
 }
 
+func isWebhookURL(value string) bool {
+	return strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://")
+}
+
 // Validate ensures that the Slack module configuration is valid.
 func (mc ModuleConfig) Validate() error {
 	if mc.Default == "" && len(mc.Channels) == 0 {
@@ -46,12 +50,12 @@ func (mc ModuleConfig) Validate() error {
 	}
 
 	// Check if any channel uses Slack API (channel IDs instead of webhook URLs)
-	hasChannelIDs := mc.Default != "" && !strings.HasPrefix(mc.Default, "http://") && !strings.HasPrefix(mc.Default, "https://")
+	hasChannelIDs := mc.Default != "" && !isWebhookURL(mc.Default)
 
 	// Check channels
 	if !hasChannelIDs {
 		for _, value := range mc.Channels {
-			if !strings.HasPrefix(value, "http://") && !strings.HasPrefix(value, "https://") {
+			if !isWebhookURL(value) {
 				hasChannelIDs = true
 				break
 			}
@@ -68,13 +72,25 @@ func (mc ModuleConfig) Validate() error {
 
 // NewModule creates a new Slack module instance and registers the send_message activity.
 func NewModule(mc *ModuleConfig, w worker.Worker) (*Module, error) {
+	webhookURLs := make(map[string]struct{})
+	allowWebhook := func(value string) {
+		if isWebhookURL(value) {
+			webhookURLs[value] = struct{}{}
+		}
+	}
+	allowWebhook(mc.Default)
+	for _, value := range mc.Channels {
+		allowWebhook(value)
+	}
 	sa := &slackActivities{
-		botToken: mc.BotToken,
+		botToken:    mc.BotToken,
+		webhookURLs: webhookURLs,
 	}
 	sm := &Module{
 		defaultValue: mc.Default,
 		botToken:     mc.BotToken,
 		channels:     mc.Channels,
+		webhookURLs:  webhookURLs,
 	}
 	sm.sendMessageFn = temporalutil.RegisterActivity(w, "slack", "send_message", sa.sendMessage, temporalutil.DefaultFastTimeout, temporalutil.WithQuickPollingRetryPolicy())
 	sm.lookupUserByEmailFn = temporalutil.RegisterActivity(w, "slack", "lookup_user_by_email", sa.lookupUserByEmail, temporalutil.DefaultFastTimeout, temporalutil.WithQuickPollingRetryPolicy())
@@ -101,6 +117,7 @@ type Module struct {
 	defaultValue string
 	botToken     string
 	channels     map[string]string
+	webhookURLs  map[string]struct{}
 
 	sendMessageFn       temporalutil.ExecuteActivityFunc[sendMessageArgs, sendMessageResult]
 	lookupUserByEmailFn temporalutil.ExecuteActivityFunc[lookupUserByEmailArgs, lookupUserByEmailResult]
@@ -151,7 +168,7 @@ func (sm *Module) SendMessage(ctx workflow.Context, message string, channel stri
 	args := sendMessageArgs{
 		Message:      message,
 		ChannelValue: channelConfig,
-		IsWebhook:    strings.HasPrefix(channelConfig, "http://") || strings.HasPrefix(channelConfig, "https://"),
+		IsWebhook:    isWebhookURL(channelConfig),
 	}
 
 	_, err = sm.sendMessageFn(ctx, args).Get(ctx)
@@ -168,7 +185,7 @@ func (sm *Module) SendMessageToThread(ctx workflow.Context, message string, chan
 	args := sendMessageArgs{
 		Message:      message,
 		ChannelValue: channelConfig,
-		IsWebhook:    strings.HasPrefix(channelConfig, "http://") || strings.HasPrefix(channelConfig, "https://"),
+		IsWebhook:    isWebhookURL(channelConfig),
 	}
 
 	result, err := sm.sendMessageFn(ctx, args).Get(ctx)
@@ -188,7 +205,7 @@ func (sm *Module) SendMessageToThreadCtx(ctx context.Context, message string, ch
 	args := sendMessageArgs{
 		Message:      message,
 		ChannelValue: channelConfig,
-		IsWebhook:    strings.HasPrefix(channelConfig, "http://") || strings.HasPrefix(channelConfig, "https://"),
+		IsWebhook:    isWebhookURL(channelConfig),
 	}
 
 	result, err := sm.sendMessageDirect(ctx, args)
@@ -205,7 +222,7 @@ func (sm *Module) ReplyToThread(ctx workflow.Context, message string, channel st
 		return err
 	}
 
-	isWebhook := strings.HasPrefix(channelConfig, "http://") || strings.HasPrefix(channelConfig, "https://")
+	isWebhook := isWebhookURL(channelConfig)
 	if isWebhook {
 		return sm.SendMessage(ctx, message, channel)
 	}
@@ -229,7 +246,7 @@ func (sm *Module) ReplyToThreadCtx(ctx context.Context, message string, channel 
 		return err
 	}
 
-	isWebhook := strings.HasPrefix(channelConfig, "http://") || strings.HasPrefix(channelConfig, "https://")
+	isWebhook := isWebhookURL(channelConfig)
 	args := sendMessageArgs{
 		Message:      message,
 		ChannelValue: channelConfig,
@@ -258,7 +275,7 @@ func (sm *Module) LookupUserByEmailCtx(ctx context.Context, email string) (strin
 }
 
 func (sm *Module) sendMessageDirect(ctx context.Context, args sendMessageArgs) (*sendMessageResult, error) {
-	return (&slackActivities{botToken: sm.botToken}).send(ctx, slog.Default(), args)
+	return (&slackActivities{botToken: sm.botToken, webhookURLs: sm.webhookURLs}).send(ctx, slog.Default(), args)
 }
 
 func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
@@ -321,7 +338,7 @@ func (sm *Module) sendMessageFunc(t *starlark.Thread, message string, channel st
 	}
 
 	// Detect if this is a webhook URL (legacy) or channel ID (Slack API)
-	isWebhook := strings.HasPrefix(channelConfig, "http://") || strings.HasPrefix(channelConfig, "https://")
+	isWebhook := isWebhookURL(channelConfig)
 
 	// Webhook mode doesn't support threading
 	if threadTS != "" && isWebhook {
@@ -358,7 +375,8 @@ func (sm *Module) sendMessageFunc(t *starlark.Thread, message string, channel st
 
 // slackActivities defines the activities for the Slack module.
 type slackActivities struct {
-	botToken string
+	botToken    string
+	webhookURLs map[string]struct{}
 }
 
 type (
@@ -393,7 +411,7 @@ func (sa *slackActivities) sendMessage(ctx context.Context, args sendMessageArgs
 func (sa *slackActivities) send(ctx context.Context, logger sendLogger, args sendMessageArgs) (*sendMessageResult, error) {
 	// Validate message content
 	if strings.TrimSpace(args.Message) == "" {
-		logger.Error("Empty message content", "channel", args.ChannelValue)
+		logger.Error("Empty message content")
 		return nil, temporal.NewNonRetryableApplicationError(
 			"message cannot be empty. Please provide a non-empty message to send to Slack.",
 			"ValidationError",
@@ -410,6 +428,15 @@ func (sa *slackActivities) send(ctx context.Context, logger sendLogger, args sen
 
 // sendMessageWebhook sends a message using webhook URL (legacy mode)
 func (sa *slackActivities) sendMessageWebhook(ctx context.Context, logger sendLogger, args sendMessageArgs) (*sendMessageResult, error) {
+	// Validate in the activity so existing workflows keep the same command sequence.
+	// Caller-supplied channel values must not introduce new HTTP destinations.
+	if _, allowed := sa.webhookURLs[args.ChannelValue]; !allowed {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"webhook destination must be configured in the Slack module",
+			"ValidationError",
+			nil,
+		)
+	}
 	payload := map[string]string{"text": args.Message}
 	jsonPayload, err := json.Marshal(payload)
 	if err != nil {
@@ -423,23 +450,35 @@ func (sa *slackActivities) sendMessageWebhook(ctx context.Context, logger sendLo
 
 	req, err := http.NewRequestWithContext(ctx, "POST", args.ChannelValue, bytes.NewBuffer(jsonPayload))
 	if err != nil {
-		logger.Error("Failed to create HTTP request", "error", err)
+		// URL parse errors can include the secret-bearing webhook path.
+		logger.Error("Failed to create HTTP request")
 		return nil, temporal.NewNonRetryableApplicationError(
 			"failed to create HTTP request. Please check the webhook URL.",
 			"HTTPRequestCreationError",
-			err,
+			nil,
 		)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	client := &http.Client{
 		Transport: otelhttp.NewTransport(nil),
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logger.Error("Failed to send HTTP request", "error", err)
-		return nil, fmt.Errorf("failed to send HTTP request: %w", err)
+		// Transport errors include the URL; only retain safe error identities.
+		safeErr := errors.New("network or TLS failure")
+		switch {
+		case errors.Is(err, context.Canceled):
+			safeErr = context.Canceled
+		case errors.Is(err, context.DeadlineExceeded):
+			safeErr = context.DeadlineExceeded
+		}
+		logger.Error("Failed to send HTTP request", "host", req.URL.Hostname(), "error", safeErr)
+		return nil, fmt.Errorf("failed to send HTTP request: %w", safeErr)
 	}
 	defer resp.Body.Close()
 

@@ -27,9 +27,9 @@ import (
 	kubernetesFake "k8s.io/client-go/kubernetes/fake"
 	kubernetesTesting "k8s.io/client-go/testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 func TestCheckConnectivity(t *testing.T) {

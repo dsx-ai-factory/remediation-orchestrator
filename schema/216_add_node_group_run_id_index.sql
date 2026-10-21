@@ -17,7 +17,7 @@
 --
 -- Three readers probe the table by (tenant_uuid, run_id) and all three scan
 -- today: screentest_data.go GetNodeGroupRunByRunID, the correlated subquery in
--- results/metric_trend_store.go, and the PRISM Run Analysis list, which makes it the
+-- results/metric_trend_store.go, and the screen test run analysis list, which makes it the
 -- driving leg of a paged query run three times per page load.
 --
 -- Preventive, not a fix: the table measured ~11k rows / 11 MB, where the scan

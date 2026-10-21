@@ -1,0 +1,100 @@
+{
+    "issuetypeID": "3",
+    "issuetypeName": "Story",
+    "transitions": [
+        {
+            "from": null,
+            "targets": [
+                {
+                    "id": "301",
+                    "name": "Create Issue",
+                    "to": {
+                        "id": "10001",
+                        "name": "To Do",
+                        "description": "The issue needs to be started",
+                        "iconUrl": "http://localhost/images/icons/statuses/generic.png",
+                        "statusCategory": {
+                            "id": 2,
+                            "key": "new",
+                            "name": "To Do",
+                            "colorName": "blue-gray"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        },
+        {
+            "from": {
+                "id": "10001",
+                "name": "To Do",
+                "description": "The issue needs to be started",
+                "iconUrl": "http://localhost/images/icons/statuses/generic.png",
+                "statusCategory": {
+                    "id": 2,
+                    "key": "new",
+                    "name": "To Do",
+                    "colorName": "blue-gray"
+                }
+            },
+            "targets": [
+                {
+                    "id": "311",
+                    "name": "Start Progress",
+                    "to": {
+                        "id": "3",
+                        "name": "In Progress",
+                        "description": "Work has been started on this issue",
+                        "iconUrl": "http://localhost/images/icons/statuses/inprogress.png",
+                        "statusCategory": {
+                            "id": 4,
+                            "key": "indeterminate",
+                            "name": "In Progress",
+                            "colorName": "yellow"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        },
+        {
+            "from": {
+                "id": "3",
+                "name": "In Progress",
+                "description": "Work has been started on this issue",
+                "iconUrl": "http://localhost/images/icons/statuses/inprogress.png",
+                "statusCategory": {
+                    "id": 4,
+                    "key": "indeterminate",
+                    "name": "In Progress",
+                    "colorName": "yellow"
+                }
+            },
+            "targets": [
+                {
+                    "id": "321",
+                    "name": "Done",
+                    "to": {
+                        "id": "10002",
+                        "name": "Done",
+                        "description": "Work has been completed on this issue",
+                        "iconUrl": "http://localhost/images/icons/statuses/closed.png",
+                        "statusCategory": {
+                            "id": 3,
+                            "key": "done",
+                            "name": "Done",
+                            "colorName": "green"
+                        }
+                    },
+                    "hasScreen": false,
+                    "isAvailable": true,
+                    "isGlobal": true
+                }
+            ]
+        }
+    ]
+}

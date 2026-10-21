@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+# Keep unit tests runnable without starting the integration test's Temporal server.
+# gazelle:go_test file
+
+go_library(
+    name = "temporalcodec",
+    srcs = [
+        "codec.go",
+        "http.go",
+        "metrics.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalcodec",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "@io_opentelemetry_go_otel//:otel",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_sdk//converter",
+        "@org_golang_google_protobuf//proto",
+    ],
+)
+
+go_test(
+    name = "codec_test",
+    srcs = ["codec_test.go"],
+    embed = [":temporalcodec"],
+    deps = [
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_sdk//converter",
+        "@org_golang_google_protobuf//proto",
+    ],
+)
+
+go_test(
+    name = "http_test",
+    srcs = ["http_test.go"],
+    embed = [":temporalcodec"],
+    deps = [
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "@io_temporal_go_api//common/v1:common",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//proto",
+    ],
+)
+
+go_test(
+    name = "integration_test",
+    srcs = ["integration_test.go"],
+    deps = [
+        ":temporalcodec",
+        "//sdk/temporaltest",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//worker",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_protobuf//proto",
+    ],
+)
+
+go_test(
+    name = "metrics_test",
+    srcs = ["metrics_test.go"],
+    embed = [":temporalcodec"],
+    deps = [
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_sdk_metric//:metric",
+        "@io_opentelemetry_go_otel_sdk_metric//metricdata",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_sdk//converter",
+        "@org_golang_google_protobuf//proto",
+    ],
+)

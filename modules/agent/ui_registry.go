@@ -10,19 +10,28 @@
 
 package agent
 
-import "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+import "github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 
 func (mod *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{
 		ModuleName: ModuleName,
-		NavItems: []tenant.NavItem{{
-			ID:    "debug",
-			Label: "Debug",
-			Order: 900,
-			Children: []tenant.NavItem{
-				{ID: "debug-agents", Label: "Agents", Path: "/debug/agents", Order: 40},
-				{ID: "debug-agent-dashboard", Label: "Agent Dashboard", Path: "/debug/agents/dashboard", Order: 50},
+		NavItems: []tenant.NavItem{
+			{
+				ID:    tenant.NavGroupDashboard,
+				Label: tenant.NavGroupDashboardLabel,
+				Order: tenant.NavGroupDashboardOrder,
+				Children: []tenant.NavItem{
+					{ID: "agent-dashboard", Label: "Agent Dashboard", Path: "/dashboards/agents", Order: 20},
+				},
 			},
-		}},
+			{
+				ID:    tenant.NavGroupSystem,
+				Label: tenant.NavGroupSystemLabel,
+				Order: tenant.NavGroupSystemOrder,
+				Children: []tenant.NavItem{
+					{ID: "system-agents", Label: "Agents", Path: "/system/agents", Order: 20},
+				},
+			},
+		},
 	}
 }

@@ -17,7 +17,7 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 type Module struct{}

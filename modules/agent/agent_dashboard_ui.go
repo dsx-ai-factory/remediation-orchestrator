@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 )
 
 // createDashboardTable creates the table configuration for the dashboard
@@ -79,7 +79,7 @@ func (mod *Module) createDashboardTable(ctx context.Context) (*htmlutil.Table, e
 	opts := htmlutil.TableOptions{
 		ID:        "agent-dashboard-table",
 		Title:     "Agent Tool Call Paths",
-		BasePath:  "/debug/agents/dashboard",
+		BasePath:  "/dashboards/agents",
 		PageSizes: []int{25, 50, 100, 200},
 		DefaultSort: &htmlutil.SortOption{
 			Column:    "total_count",
@@ -188,11 +188,11 @@ func formatToolPath(value any) template.HTML {
 			// Use maestro-agent-tool-tag component with color and optional tooltip
 			color := colorForTool(part)
 			if desc, ok := descriptions[part]; ok && desc != "" {
-				sb.WriteString(fmt.Sprintf(`<maestro-agent-tool-tag name="%s" color="%s" description="%s"></maestro-agent-tool-tag>`,
-					template.HTMLEscapeString(part), color, template.HTMLEscapeString(desc)))
+				fmt.Fprintf(&sb, `<maestro-agent-tool-tag name="%s" color="%s" description="%s"></maestro-agent-tool-tag>`,
+					template.HTMLEscapeString(part), color, template.HTMLEscapeString(desc))
 			} else {
-				sb.WriteString(fmt.Sprintf(`<maestro-agent-tool-tag name="%s" color="%s" readonly></maestro-agent-tool-tag>`,
-					template.HTMLEscapeString(part), color))
+				fmt.Fprintf(&sb, `<maestro-agent-tool-tag name="%s" color="%s" readonly></maestro-agent-tool-tag>`,
+					template.HTMLEscapeString(part), color)
 			}
 		}
 

@@ -27,6 +27,10 @@ var _ client.Client = (*mockTemporalClient)(nil)
 // ListWorkflowFunc, QueryWorkflowFunc, DescribeWorkflowExecutionFunc, and
 // StartBatchOperationFunc are configurable; all other methods are no-ops.
 type mockTemporalClient struct {
+	// Methods a test never sets up are promoted from this nil interface and
+	// panic if called, so a new SDK method does not need a stub here.
+	client.Client
+
 	ListWorkflowFunc              func(ctx context.Context, request *workflowservice.ListWorkflowExecutionsRequest) (*workflowservice.ListWorkflowExecutionsResponse, error)
 	QueryWorkflowFunc             func(ctx context.Context, workflowID string, runID string, queryType string, args ...interface{}) (converter.EncodedValue, error)
 	DescribeWorkflowExecutionFunc func(ctx context.Context, workflowID string, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error)
@@ -66,7 +70,9 @@ func (m *mockTemporalClient) SignalWithStartWorkflow(_ context.Context, _ string
 func (m *mockTemporalClient) NewWithStartWorkflowOperation(_ client.StartWorkflowOptions, _ interface{}, _ ...interface{}) client.WithStartWorkflowOperation {
 	return nil
 }
+
 func (m *mockTemporalClient) CancelWorkflow(_ context.Context, _ string, _ string) error { return nil }
+
 func (m *mockTemporalClient) TerminateWorkflow(_ context.Context, _ string, _ string, _ string, _ ...interface{}) error {
 	return nil
 }

@@ -16,12 +16,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 func TestMaestroAgentSessionsMigrationIsTenantScopedAndReversible(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 244)
+	schematest.MigrateTo(t, pool, 244)
 
 	firstTenant := uuid.New()
 	secondTenant := uuid.New()
@@ -36,7 +37,7 @@ func TestMaestroAgentSessionsMigrationIsTenantScopedAndReversible(t *testing.T) 
 		t.Fatalf("seed tenants: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 245)
+	schematest.MigrateTo(t, pool, 245)
 	for _, tenantUUID := range []uuid.UUID{firstTenant, secondTenant} {
 		if _, err := pool.Exec(t.Context(), `
 			INSERT INTO maestro_agent_sessions (
@@ -64,7 +65,7 @@ func TestMaestroAgentSessionsMigrationIsTenantScopedAndReversible(t *testing.T) 
 		}
 	}
 
-	migrateSchemaTo(t, pool, 244)
+	schematest.MigrateTo(t, pool, 244)
 	var tableName *string
 	if err := pool.QueryRow(t.Context(), `
 		SELECT to_regclass('public.maestro_agent_sessions')::text

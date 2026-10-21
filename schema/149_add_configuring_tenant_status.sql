@@ -13,7 +13,7 @@
 -- General step but does not yet have an active config; the wizard accumulates
 -- per-module config across multiple steps before /finalize flips the tenant
 -- to its post-create live status. Worker and module-loaded paths exclude
--- 'configuring' tenants by default (see internal/tenantstore and
+-- 'configuring' tenants by default (see sdk/tenantstore and
 -- moduleloader/module_schedule_sync.go).
 ALTER TYPE tenant_status ADD VALUE IF NOT EXISTS 'configuring';
 

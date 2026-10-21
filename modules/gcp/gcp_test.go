@@ -13,17 +13,25 @@ package gcp
 import (
 	"context"
 	"errors"
+	"fmt"
 	"iter"
+	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 
 	"cloud.google.com/go/compute/apiv1/computepb"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/cspdiscovereddomainsstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/cspdiscovereddomainsstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 const (
@@ -105,6 +113,7 @@ func TestModuleToStarDictExportsSupportedSurface(t *testing.T) {
 		"perform_maintenance_on_domain",
 		"perform_maintenance_on_instance",
 		"repair_faulty_host",
+		"repair_faulty_host_with_reasons",
 		"reset_instance",
 		"start_instance",
 		"wait_until_instance_running",
@@ -117,8 +126,157 @@ func TestModuleToStarDictExportsSupportedSurface(t *testing.T) {
 			t.Errorf("ToStarDict() is missing supported export %q", name)
 		}
 	}
+	if !strings.Contains(dict["repair_faulty_host_with_reasons"].Doc(), "Example:") {
+		t.Errorf("repair_faulty_host_with_reasons documentation is missing an example: %q", dict["repair_faulty_host_with_reasons"].Doc())
+	}
 	if _, ok := dict["get_subblocks_with_maintenance_events"]; ok {
 		t.Error("ToStarDict() exposes temporary get_subblocks_with_maintenance_events helper")
+	}
+}
+
+func TestParseFaultReasons(t *testing.T) {
+	t.Parallel()
+	reasons, err := parseFaultReasons([]map[string]string{
+		{"behavior": "UNRECOVERABLE_GPU_ERROR", "description": "log_path:gs://bucket/first.log.gz"},
+		{"behavior": "PERFORMANCE", "description": "log_path:gs://bucket/second.log.gz"},
+	})
+	if err != nil {
+		t.Fatalf("parseFaultReasons() error = %v", err)
+	}
+	if len(reasons) != 2 {
+		t.Fatalf("reason count = %d, want 2", len(reasons))
+	}
+	if reasons[0].Behavior != computepb.InstancesReportHostAsFaultyRequestFaultReason_UNRECOVERABLE_GPU_ERROR {
+		t.Errorf("first behavior = %s", reasons[0].Behavior)
+	}
+
+	for _, test := range []struct {
+		name    string
+		reasons []map[string]string
+	}{
+		{name: "empty"},
+		{name: "missing description", reasons: []map[string]string{{"behavior": "PERFORMANCE"}}},
+		{name: "unknown behavior", reasons: []map[string]string{{"behavior": "UNKNOWN", "description": "details"}}},
+		{name: "extra field", reasons: []map[string]string{{"behavior": "PERFORMANCE", "description": "details", "extra": "value"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := parseFaultReasons(test.reasons); err == nil {
+				t.Fatal("parseFaultReasons() succeeded, want error")
+			}
+		})
+	}
+}
+
+func TestParseStarFaultReasons(t *testing.T) {
+	t.Parallel()
+	reasons, err := parseStarFaultReasons([]any{
+		map[string]any{"behavior": "PERFORMANCE", "description": "log_path:gs://test-bucket/report.log.gz"},
+	})
+	if err != nil {
+		t.Fatalf("parseStarFaultReasons() error = %v", err)
+	}
+	if len(reasons) != 1 || reasons[0].Behavior != computepb.InstancesReportHostAsFaultyRequestFaultReason_PERFORMANCE {
+		t.Fatalf("parsed reasons = %#v", reasons)
+	}
+
+	for _, test := range []struct {
+		name    string
+		reasons []any
+	}{
+		{name: "non dictionary", reasons: []any{"not-a-dictionary"}},
+		{name: "non string value", reasons: []any{map[string]any{"behavior": 1, "description": "details"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := parseStarFaultReasons(test.reasons); err == nil {
+				t.Fatal("parseStarFaultReasons() succeeded, want error")
+			}
+		})
+	}
+}
+
+func TestRepairFaultyHostRequestIDRetrySemantics(t *testing.T) {
+	t.Parallel()
+
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	var mu sync.Mutex
+	var reportCalls []reportHostAsFaultyArgs
+
+	env.RegisterActivityWithOptions(
+		func(context.Context, describeInstanceArgs) (*describeInstanceResult, error) {
+			return &describeInstanceResult{Instance: &computepb.Instance{Status: proto.String(computepb.Instance_RUNNING.String())}}, nil
+		},
+		activity.RegisterOptions{Name: "gcp/describe_instance"},
+	)
+	env.RegisterActivityWithOptions(
+		func(_ context.Context, args reportHostAsFaultyArgs) (*reportHostAsFaultyResult, error) {
+			mu.Lock()
+			reportCalls = append(reportCalls, args)
+			call := len(reportCalls)
+			mu.Unlock()
+			if call == 1 {
+				return nil, errors.New("ambiguous transport failure")
+			}
+			return &reportHostAsFaultyResult{OperationName: fmt.Sprintf("operation-%d", call)}, nil
+		},
+		activity.RegisterOptions{Name: "gcp/report_host_as_faulty"},
+	)
+	operationChecks := 0
+	env.RegisterActivityWithOptions(
+		func(context.Context, checkOperationDoneArgs) (*checkOperationDoneResult, error) {
+			operationChecks++
+			if operationChecks == 1 {
+				return nil, temporal.NewNonRetryableApplicationError("rate limited", "OPERATION_RATE_EXCEEDED", nil)
+			}
+			return &checkOperationDoneResult{}, nil
+		},
+		activity.RegisterOptions{Name: "gcp/check_operation_done"},
+	)
+	env.RegisterActivityWithOptions(
+		func(context.Context, checkInstanceHasStatusArgs) (*checkInstanceHasStatusResult, error) {
+			return &checkInstanceHasStatusResult{}, nil
+		},
+		activity.RegisterOptions{Name: "gcp/check_instance_has_status"},
+	)
+	env.RegisterActivityWithOptions(
+		func(context.Context, checkInstanceRunningArgs) (*checkInstanceRunningResult, error) {
+			return &checkInstanceRunningResult{}, nil
+		},
+		activity.RegisterOptions{Name: "gcp/check_instance_running"},
+	)
+
+	module := &Module{
+		describeInstanceFn:       temporalutil.NewExecuteActivityFunc[describeInstanceArgs, describeInstanceResult]("gcp", "describe_instance", nil, temporalutil.DefaultFastTimeout),
+		reportHostAsFaultyFn:     temporalutil.NewExecuteActivityFunc[reportHostAsFaultyArgs, reportHostAsFaultyResult]("gcp", "report_host_as_faulty", nil, temporalutil.DefaultFastTimeout),
+		checkOperationDoneFn:     temporalutil.NewExecuteActivityFunc[checkOperationDoneArgs, checkOperationDoneResult]("gcp", "check_operation_done", nil, temporalutil.DefaultFastTimeout),
+		checkInstanceHasStatusFn: temporalutil.NewExecuteActivityFunc[checkInstanceHasStatusArgs, checkInstanceHasStatusResult]("gcp", "check_instance_has_status", nil, temporalutil.DefaultFastTimeout),
+		checkInstanceRunningFn:   temporalutil.NewExecuteActivityFunc[checkInstanceRunningArgs, checkInstanceRunningResult]("gcp", "check_instance_running", nil, temporalutil.DefaultFastTimeout),
+	}
+	var result *RepairFaultyHostResult
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		var err error
+		result, err = module.repairFaultyHost(ctx, slog.Default(), "test-instance", []reportHostAsFaultyReason{{
+			Behavior:    computepb.InstancesReportHostAsFaultyRequestFaultReason_PERFORMANCE,
+			Description: "log_path:gs://test-bucket/report.log.gz",
+		}}, "test-zone", false, false)
+		return err
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("repairFaultyHost() error = %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reportCalls) != 3 {
+		t.Fatalf("report activity calls = %d, want 3", len(reportCalls))
+	}
+	if reportCalls[0].RequestID == "" || reportCalls[0].RequestID != reportCalls[1].RequestID {
+		t.Errorf("ambiguous retry request IDs = %q and %q, want the same nonempty UUID", reportCalls[0].RequestID, reportCalls[1].RequestID)
+	}
+	if reportCalls[2].RequestID == reportCalls[1].RequestID {
+		t.Errorf("new repair attempt reused request ID %q", reportCalls[2].RequestID)
+	}
+	if result == nil || result.OperationName != "operation-3" || result.RequestID != reportCalls[2].RequestID || !result.Submitted {
+		t.Errorf("repair result = %#v, want final submitted operation and request ID", result)
 	}
 }
 
@@ -448,18 +606,18 @@ func TestUpsertGcpCSPDiscoveredDomainsIgnoresTopologyFailures(t *testing.T) {
 				t.Helper()
 				kg := &failingGCPKnowledgeGraph{err: errTestSentinel}
 				return &gcpCSPDiscoveryActivities{
-						store:                store,
-						kg:                   kg,
-						bcmInventoryProvider: testGCPBCMInventoryProvider{nodesErr: errTestSentinel},
-						listInstancesPage: func(context.Context, listInstancesPageArgs) (*listInstancesPageResult, error) {
-							return &listInstancesPageResult{}, nil
-						},
-					}, func(t *testing.T) {
-						t.Helper()
-						if kg.insertCalled {
-							t.Fatalf("topology insert should not run after topology build fails")
-						}
+					store:                store,
+					kg:                   kg,
+					bcmInventoryProvider: testGCPBCMInventoryProvider{nodesErr: errTestSentinel},
+					listInstancesPage: func(context.Context, listInstancesPageArgs) (*listInstancesPageResult, error) {
+						return &listInstancesPageResult{}, nil
+					},
+				}, func(t *testing.T) {
+					t.Helper()
+					if kg.insertCalled {
+						t.Fatalf("topology insert should not run after topology build fails")
 					}
+				}
 			},
 		},
 		"topology insert failure": {
@@ -467,29 +625,29 @@ func TestUpsertGcpCSPDiscoveredDomainsIgnoresTopologyFailures(t *testing.T) {
 				t.Helper()
 				kg := &failingGCPKnowledgeGraph{err: errTestSentinel}
 				return &gcpCSPDiscoveryActivities{
-						store: store,
-						kg:    kg,
-						bcmInventoryProvider: testGCPBCMInventoryProvider{
-							nodes: []bcm.NodeWithCloudSettings{{
-								Node: bcm.Node{Hostname: exampleHostname, UUID: exampleNodeUUID},
-								CloudSettings: &bcm.CloudSettings{
-									InstanceID: exampleInstanceSelfLink,
-								},
-							}},
-						},
-						listInstancesPage: func(context.Context, listInstancesPageArgs) (*listInstancesPageResult, error) {
-							return &listInstancesPageResult{Instances: []*Instance{{
-								ID:   exampleInstanceID,
-								Name: exampleInstanceName,
-								Zone: exampleZoneURL,
-							}}}, nil
-						},
-					}, func(t *testing.T) {
-						t.Helper()
-						if !kg.insertCalled {
-							t.Fatalf("expected topology insert to run before the injected insert failure")
-						}
+					store: store,
+					kg:    kg,
+					bcmInventoryProvider: testGCPBCMInventoryProvider{
+						nodes: []bcm.NodeWithCloudSettings{{
+							Node: bcm.Node{Hostname: exampleHostname, UUID: exampleNodeUUID},
+							CloudSettings: &bcm.CloudSettings{
+								InstanceID: exampleInstanceSelfLink,
+							},
+						}},
+					},
+					listInstancesPage: func(context.Context, listInstancesPageArgs) (*listInstancesPageResult, error) {
+						return &listInstancesPageResult{Instances: []*Instance{{
+							ID:   exampleInstanceID,
+							Name: exampleInstanceName,
+							Zone: exampleZoneURL,
+						}}}, nil
+					},
+				}, func(t *testing.T) {
+					t.Helper()
+					if !kg.insertCalled {
+						t.Fatalf("expected topology insert to run before the injected insert failure")
 					}
+				}
 			},
 		},
 	} {

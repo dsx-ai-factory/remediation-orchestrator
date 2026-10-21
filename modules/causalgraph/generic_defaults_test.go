@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 // The generic default pruning inputs, pinned by MEMBERSHIP. The function table

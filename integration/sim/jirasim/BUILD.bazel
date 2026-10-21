@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "jirasim",
+    srcs = [
+        "assets.go",
+        "assets_aql.go",
+        "assets_handlers.go",
+        "connections.go",
+        "field_source.go",
+        "handlers.go",
+        "simulator.go",
+        "static_data.go",
+    ],
+    embedsrcs = glob(["static/**/*.json"]),  # keep
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/jirasim",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//integration/sim/jirasim/jql",
+        "//modules/atlassian",
+        "@com_github_ctreminiom_go_atlassian_v2//pkg/infra/models",
+    ],
+)
+
+go_test(
+    name = "simulator_test",
+    srcs = ["simulator_test.go"],
+    embed = [":jirasim"],
+)
+
+go_test(
+    name = "transition_via_edit_test",
+    srcs = ["transition_via_edit_test.go"],
+    embed = [":jirasim"],
+)
+
+go_test(
+    name = "connections_test",
+    srcs = ["connections_test.go"],
+    embed = [":jirasim"],
+)

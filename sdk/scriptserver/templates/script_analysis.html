@@ -1,0 +1,29 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<main
+    id="workflow-analysis-root"
+    class="h-full w-full min-w-0 max-w-full overflow-hidden"
+    nve-layout="column"
+    data-default-view="{{.DefaultView}}"
+    data-grafana-base-path="{{.GrafanaBasePath}}"
+    data-testid="workflow-analysis-root"
+    data-temporal-ui-base-url="{{temporalUIBaseURL}}"
+>
+    <div nve-layout="full align:center">Loading Workflow Analysis...</div>
+</main>
+
+<script
+    type="module"
+    src="{{staticBundle `script_workflow_analysis.jsx`}}"
+></script>
+
+{{end}}

@@ -92,6 +92,52 @@ func newTestActivities(t *testing.T, log *slog.Logger, instances []*gcpsim.GCPSi
 	return ga, sim
 }
 
+func TestReportHostAsFaultySendsStableRequestIDAndMultipleReasons(t *testing.T) {
+	t.Parallel()
+	log := slogt.New(t)
+	ga, sim := newTestActivities(t, log, []*gcpsim.GCPSimulatorInstance{
+		gcpsim.NewGCPSimulatorInstance("test-instance", "n1-standard-1", []computepb.Instance_Status{computepb.Instance_RUNNING}, nil),
+	})
+
+	const requestID = "123e4567-e89b-42d3-a456-426614174000"
+	args := reportHostAsFaultyArgs{
+		InstanceName: "test-instance",
+		Zone:         testZone,
+		RequestID:    requestID,
+		FaultReasons: []reportHostAsFaultyReason{
+			{
+				Behavior:    computepb.InstancesReportHostAsFaultyRequestFaultReason_UNRECOVERABLE_GPU_ERROR,
+				Description: "log_path:gs://repair-logs/first.log.gz\nsignature: first",
+			},
+			{
+				Behavior:    computepb.InstancesReportHostAsFaultyRequestFaultReason_PERFORMANCE,
+				Description: "log_path:gs://repair-logs/second.log.gz\nsignature: second",
+			},
+		},
+	}
+
+	var suite testsuite.WorkflowTestSuite
+	activityEnv := suite.NewTestActivityEnvironment()
+	activityEnv.RegisterActivity(ga.ReportHostAsFaulty)
+	if _, err := activityEnv.ExecuteActivity(ga.ReportHostAsFaulty, args); err != nil {
+		t.Fatalf("ReportHostAsFaulty() error = %v", err)
+	}
+
+	request, gotRequestID := sim.LastReportHostAsFaultyRequest()
+	if gotRequestID != requestID {
+		t.Errorf("request ID = %q, want %q", gotRequestID, requestID)
+	}
+	if request == nil || len(request.GetFaultReasons()) != 2 {
+		t.Fatalf("fault reasons = %#v, want 2", request.GetFaultReasons())
+	}
+	if got := strings.Split(request.GetFaultReasons()[0].GetDescription(), "\n")[0]; got != "log_path:gs://repair-logs/first.log.gz" {
+		t.Errorf("first description line = %q", got)
+	}
+	if got := strings.Split(request.GetFaultReasons()[1].GetDescription(), "\n")[0]; got != "log_path:gs://repair-logs/second.log.gz" {
+		t.Errorf("second description line = %q", got)
+	}
+}
+
 func TestConvertComputePBInstanceToMaintenanceEventIncludesMaintenanceReasons(t *testing.T) {
 	event := convertComputePBInstanceToMaintenanceEvent(&computepb.UpcomingMaintenance{
 		MaintenanceStatus:  proto.String(computepb.UpcomingMaintenance_PENDING.String()),

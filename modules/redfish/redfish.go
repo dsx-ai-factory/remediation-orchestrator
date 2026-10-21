@@ -30,10 +30,10 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 // CredentialProvider resolves the BMC password for a given BMC MAC address.
@@ -51,18 +51,20 @@ func (p *staticCredentialProvider) GetPassword(_ context.Context, _ string) (str
 }
 
 type ModuleConfig struct {
-	Secrets    map[string]string `toml:"secrets,omitempty"`
-	User       string            `toml:"user,omitempty"`
-	TunnelHost string            `toml:"tunnel_host,omitempty"`
+	Secrets map[string]string `toml:"secrets,omitempty"`
+
+	// The username that is used for making Redfish API requests.
+	User string `toml:"user,omitempty"`
+
+	// TunnelHost routes BMC requests through an SSH tunnel via this host. When empty,
+	// requests go directly to the BMC and the ssh module is not used.
+	TunnelHost string `toml:"tunnel_host,omitempty"`
 
 	// ClusterID of the tunnel host in noderegistry for looking up cached Teleport node ID.
 	TunnelHostClusterID string `toml:"tunnel_host_cluster_id,omitempty"`
 }
 
 func (mc ModuleConfig) Validate() error {
-	if mc.TunnelHost == "" {
-		return fmt.Errorf("redfish config: tunnel_host is required")
-	}
 	return nil
 }
 
@@ -155,8 +157,8 @@ func NewModule(mc *ModuleConfig, w worker.Worker, ssh *ssh.Module, credentials C
 		return nil, fmt.Errorf("redfish config: config cannot be nil")
 	}
 
-	if ssh == nil {
-		return nil, fmt.Errorf("ssh module is required")
+	if mc.TunnelHost != "" && ssh == nil {
+		return nil, fmt.Errorf("redfish config: the ssh module is required when tunnel_host is set")
 	}
 
 	if err := mc.Validate(); err != nil {
@@ -172,8 +174,10 @@ func NewModule(mc *ModuleConfig, w worker.Worker, ssh *ssh.Module, credentials C
 
 	m := &Module{
 		config:      *mc,
-		ssh:         ssh,
 		credentials: credentials,
+	}
+	if mc.TunnelHost != "" {
+		m.ssh = ssh
 	}
 
 	// Register the getConsoleText activity

@@ -50,6 +50,9 @@ const (
 	ReservationInactive ReservationState = "INACTIVE"
 )
 
+// ControlNodeName is the node ID the Slurm control host answers to
+const ControlNodeName = "mcs-scontrol"
+
 type ActionKind string
 
 const (
@@ -58,6 +61,7 @@ const (
 	ActionNvidiaSMI         ActionKind = "observation.nvidia_smi"
 	ActionScontrolShow      ActionKind = "observation.scontrol_show"
 	ActionSinfo             ActionKind = "observation.sinfo"
+	ActionScontrolPing      ActionKind = "observation.scontrol_ping"
 	ActionServiceStatus     ActionKind = "observation.service_status"
 	ActionSlurmReservation  ActionKind = "slurm.reservation_update"
 	ActionGPUReset          ActionKind = "repair.gpu_reset"

@@ -8,7 +8,7 @@
 -- without an express license agreement from NVIDIA CORPORATION or
 -- its affiliates is strictly prohibited.
 
--- PRISM (DCA-7977): partial UNIQUE constraint on per-failure metric rows. Backs the ON CONFLICT
+-- Failure classification: partial UNIQUE constraint on per-failure metric rows. Backs the ON CONFLICT
 -- DO NOTHING in WriteAgentClassificationMetrics so that a Temporal activity
 -- retry after a worker crash cannot produce duplicate rows that would inflate
 -- per-summary cost rollups (the same rollups that future budget enforcement

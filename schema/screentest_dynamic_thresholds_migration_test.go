@@ -16,8 +16,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 const dynamicThresholdsActiveLookup = "idx_threshold_active_lookup"
@@ -29,7 +30,7 @@ const dynamicThresholdsActiveLookup = "idx_threshold_active_lookup"
 func TestMigrateTo180_TenantScopesDynamicThresholds(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
-	migrateSchemaTo(t, pool, 179)
+	schematest.MigrateTo(t, pool, 179)
 	assertScreentestIndexColumns(t, pool, dynamicThresholdsActiveLookup, "test_name, metric_name, hardware_config, software_config")
 
 	if _, err := pool.Exec(t.Context(), `
@@ -39,7 +40,7 @@ func TestMigrateTo180_TenantScopesDynamicThresholds(t *testing.T) {
 		t.Fatalf("seed pre-180 threshold: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 180)
+	schematest.MigrateTo(t, pool, 180)
 
 	assertScreentestIndexColumns(t, pool, dynamicThresholdsActiveLookup, "tenant_uuid, test_name, metric_name, hardware_config, software_config")
 
@@ -82,7 +83,7 @@ func TestMigrateTo180_TenantScopesDynamicThresholds(t *testing.T) {
 func TestMigrateTo180_DownRestoresNonTenantSchema(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
-	migrateSchemaTo(t, pool, 180)
+	schematest.MigrateTo(t, pool, 180)
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO screentest_dynamic_thresholds (test_name, metric_name, active, generated_at, created_by)
 		VALUES (@test_name, @metric_name, TRUE, NOW(), 'migration-test')`,
@@ -90,7 +91,7 @@ func TestMigrateTo180_DownRestoresNonTenantSchema(t *testing.T) {
 		t.Fatalf("seed threshold: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 179)
+	schematest.MigrateTo(t, pool, 179)
 
 	assertScreentestIndexColumns(t, pool, dynamicThresholdsActiveLookup, "test_name, metric_name, hardware_config, software_config")
 

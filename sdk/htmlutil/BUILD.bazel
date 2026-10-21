@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "htmlutil",
+    srcs = [
+        "anchor.go",
+        "duration.go",
+        "htmlutil.go",
+        "row_actions.go",
+        "static_grid.go",
+        "table.go",
+        "tabs.go",
+        "temporal_button.go",
+        "temporal_status_tag.go",
+        "user_visible_error.go",
+    ],
+    embedsrcs = [
+        "layout/layout.html",
+        "templates/table.html",
+        "templates/tabs.html",
+        "templates/logo.svg",
+        "templates/nvidia-favicon.ico",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "//sdk/staticurl",
+        "//sdk/tenant",
+        "//sdk/theme",
+        "//sdk/version",
+        "@com_github_masterminds_sprig_v3//:sprig",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@org_golang_x_text//cases",
+        "@org_golang_x_text//language",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    # table.go includes lot of tailwind styles, so we need to copy the file for the tailwind compiler
+    srcs = [
+        "table.go",
+        "tabs.go",
+        ":templates",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "htmlutil_test",
+    srcs = [
+        "anchor_test.go",
+        "htmlutil_test.go",
+        "row_actions_test.go",
+        "static_grid_test.go",
+        "table_test.go",
+        "tabs_test.go",
+    ],
+    embed = [":htmlutil"],
+    deps = [
+        "//sdk/auth/rbac",
+        "//sdk/staticurl",
+        "//sdk/tenant",
+        "//sdk/tenantfetchtest",
+        "//sdk/tenantstore",
+        "@com_github_google_uuid//:uuid",
+    ],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "layout/layout.html",
+        "templates/table.html",
+        "templates/tabs.html",
+    ],
+)
+
+js_library(
+    name = "htmlutil_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)

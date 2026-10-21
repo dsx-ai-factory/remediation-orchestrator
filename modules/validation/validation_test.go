@@ -19,10 +19,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/validator"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/validation/testdata"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
@@ -508,70 +508,6 @@ func TestModule_aggregateResultsToFile(t *testing.T) {
 func TestAggregateResultsToFilePersistsLegacyBodyAtConfiguredKey(t *testing.T) {
 	const sourceJSON = `{"result":"PASS","category":"SCREEN_TEST","message":"Example validation passed","shoreline":{"node_id":"example-node","cluster_name":"example-cluster","notebook_id":"example-notebook","notebook_run_id":"example-run"},"wfrun":{"name":"example-test","image":"example.invalid/screen-test:1","command":"/opt/bin/wrappers/example-test","version":"1","start":"2023-11-14T22:13:20Z","end":"2023-11-14T22:14:20Z","timings":[],"trace":"example-trace"},"raw_result":{"provider_context":"preserved"}}`
 	const wantKey = "validation/results/example-results/00000000-0000-4000-8000-000000000001/1700000000/combined_results.json"
-	const wantBody = `{
-  "id": "00000000-0000-4000-8000-000000000001",
-  "schema_version": "1.0.2",
-  "workflow": "example-workflow",
-  "name": "00000000-0000-4000-8000-000000000001",
-  "members": [
-    "example-node"
-  ],
-  "member_names": [
-    "example-node"
-  ],
-  "failed_members": [],
-  "date_time": 1700000000,
-  "passed": true,
-  "results_file": null,
-  "messages": null,
-  "results": {
-    "artifacts/example/results.json": {
-      "result": "PASS",
-      "category": "SCREEN_TEST",
-      "message": "Example validation passed",
-      "shoreline": {
-        "node_id": "example-node",
-        "cluster_name": "example-cluster",
-        "notebook_id": "example-notebook",
-        "notebook_run_id": "example-run"
-      },
-      "wfrun": {
-        "name": "example-test",
-        "image": "example.invalid/screen-test:1",
-        "command": "/opt/bin/wrappers/example-test",
-        "version": "1",
-        "start": "2023-11-14T22:13:20Z",
-        "end": "2023-11-14T22:14:20Z",
-        "timings": [],
-        "trace": "example-trace"
-      },
-      "raw_result": {
-        "result": "PASS",
-        "category": "SCREEN_TEST",
-        "message": "Example validation passed",
-        "shoreline": {
-          "node_id": "example-node",
-          "cluster_name": "example-cluster",
-          "notebook_id": "example-notebook",
-          "notebook_run_id": "example-run"
-        },
-        "wfrun": {
-          "name": "example-test",
-          "image": "example.invalid/screen-test:1",
-          "command": "/opt/bin/wrappers/example-test",
-          "version": "1",
-          "start": "2023-11-14T22:13:20Z",
-          "end": "2023-11-14T22:14:20Z",
-          "timings": [],
-          "trace": "example-trace"
-        },
-        "raw_result": {
-          "provider_context": "preserved"
-        }
-      }
-    }
-  }
-}`
 
 	const sourceName = "legacy_body_source"
 	scriptrt.RegisterFileSource(sourceName, &MockFileSource{Content: sourceJSON})
@@ -626,12 +562,8 @@ func TestAggregateResultsToFilePersistsLegacyBodyAtConfiguredKey(t *testing.T) {
 		t.Fatalf("CreateFile() keys = %v, want retry-stable scheme-less key %q", gotKeys, wantKey)
 	}
 	for i, body := range gotBodies {
-		if string(body) != wantBody {
-			t.Errorf("persisted body attempt %d changed legacy 1.0.2 bytes:\ngot:\n%s\nwant:\n%s", i+1, body, wantBody)
-		}
-		v := validator.NewValidator(validator.NewEmbeddedSchemaLoader())
-		if err := v.Validate(body, SchemaVersion); err != nil {
-			t.Errorf("persisted body attempt %d does not validate as %s: %v", i+1, SchemaVersion, err)
+		if string(body) != testdata.LegacyCombinedResults {
+			t.Errorf("persisted body attempt %d changed legacy 1.0.2 bytes:\ngot:\n%s\nwant:\n%s", i+1, body, testdata.LegacyCombinedResults)
 		}
 	}
 }
@@ -902,7 +834,7 @@ func TestAggregateResultsWithFailedMembers(t *testing.T) {
 func TestProcessExtendedResultsJSON_NCCLFailureReasons(t *testing.T) {
 	// NCCL multinode extended_results: nested test_suites with tests that have constraint reasons
 	nccStyle := `{
-		"nodes": "nvl72d001-T09,nvl72d001-T10",
+		"nodes": "example-node-1,example-node-2",
 		"name": "Network | E/W | multinccl",
 		"description": "nccl-tests",
 		"command": [],

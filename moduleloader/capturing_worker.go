@@ -11,8 +11,10 @@
 package moduleloader
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -57,6 +59,76 @@ func (cw *capturingWorker) Run(<-chan any) error        { return nil }
 func (cw *capturingWorker) Start() (func(), error)      { return func() {}, nil }
 func (cw *capturingWorker) Stop()                       {}
 func (cw *capturingWorker) TaskQueue() string           { return "" }
+
+// checkPrefixes rejects registrations the dynamic router can never dispatch.
+// The router splits a Temporal type name on its first slash and looks the
+// left part up among the loaded specs, so something captured while building
+// moduleName but registered as "other/fn" resolves to a module that is not
+// loaded, and StrippedActivities would carry the mismatch through unchanged.
+// Two shapes are tolerated: a slash-less workflow name is accepted unchecked,
+// since bare names are how legacy workflow types and module-internal
+// schedules are registered and only the config types that declare
+// LegacyWorkflowNames know which of them route; and a foreign activity prefix
+// whose function is also registered under this module's own prefix is the
+// RegisterRenamedActivity alias (see isLegacyAlias). Workflows have no rename
+// helper and each is registered under one name, so a foreign workflow prefix
+// is always refused. This runs on every dynamic dispatch, so the happy path
+// stays a linear scan and only offenders are sorted, for a stable message.
+func (cw *capturingWorker) checkPrefixes(moduleName string) error {
+	own := moduleName + "/"
+	var bad []string
+	for key := range cw.activities {
+		if strings.HasPrefix(key, own) || isLegacyAlias(cw.activities, key, moduleName) {
+			continue
+		}
+		bad = append(bad, "activity\x00"+key)
+	}
+	for key := range cw.workflows {
+		if !strings.Contains(key, "/") || strings.HasPrefix(key, own) {
+			continue
+		}
+		bad = append(bad, "workflow\x00"+key)
+	}
+	if len(bad) == 0 {
+		return nil
+	}
+	slices.Sort(bad)
+	errs := make([]error, 0, len(bad))
+	for _, entry := range bad {
+		kind, key, _ := strings.Cut(entry, "\x00")
+		errs = append(errs, namespaceError(kind, key, moduleName))
+	}
+	return errors.Join(errs...)
+}
+
+// isLegacyAlias reports whether key has the RegisterRenamedActivity shape: the
+// same function registered under this module's prefix with the same short
+// name. The legacy type name stays registered so histories that recorded it
+// before the rename keep resolving on a static worker; nothing in a spec can
+// make it routable here, so it is tolerated rather than reported. Function
+// identity is by code pointer, which is an approximation: closures from one
+// function literal and method values on different receivers share a pointer,
+// so an unrelated function under a foreign prefix could slip through.
+func isLegacyAlias(registered map[string]any, key, moduleName string) bool {
+	// A bare key has no short name: Cut leaves it empty, the lookup is for
+	// "module/", and nothing canonical matches.
+	_, short, _ := strings.Cut(key, "/")
+	canonical, ok := registered[moduleName+"/"+short]
+	return ok && sameFunc(canonical, registered[key])
+}
+
+func sameFunc(a, b any) bool {
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	return va.Kind() == reflect.Func && vb.Kind() == reflect.Func && va.Pointer() == vb.Pointer()
+}
+
+func namespaceError(kind, key, moduleName string) error {
+	routed, _, hasSlash := strings.Cut(key, "/")
+	if !hasSlash {
+		return fmt.Errorf("spec %q registered %s %q without a module prefix; the dynamic router only dispatches %q", moduleName, kind, key, moduleName+"/<name>")
+	}
+	return fmt.Errorf("spec %q registered %s %q; the dynamic router would look up module %q, not %q", moduleName, kind, key, routed, moduleName)
+}
 
 // StrippedActivities returns a copy of the captured activities map with the
 // "moduleName/" prefix removed from each key. Activities are registered with

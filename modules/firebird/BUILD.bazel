@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "firebird",
+    srcs = [
+        "activities.go",
+        "client.go",
+        "config.go",
+        "firebird.go",
+        "init.go",
+        "knowledge_graph.go",
+        "maintenance.go",
+        "maintenance_activities.go",
+        "maintenance_poller.go",
+        "resource_resolution.go",
+        "star_functions.go",
+        "types.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/firebird",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules",
+        "//modules/signalstore",
+        "//modules/workflows",
+        "//sdk/core",
+        "//sdk/entrypointpoller",
+        "//sdk/knowledge",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
+        "//sdk/tenantcontext",
+        "//sdk/worker",
+        "//third_party/starlark-go/starlark",
+        "@com_github_firebird_dc_firebird_proto_contracts//gen/go",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+go_test(
+    name = "firebird_test",
+    srcs = [
+        "activities_test.go",
+        "client_test.go",
+        "config_test.go",
+        "integration_test.go",
+        "knowledge_graph_test.go",
+        "maintenance_activities_test.go",
+        "maintenance_test.go",
+        "star_functions_test.go",
+        "types_test.go",
+    ],
+    embed = [":firebird"],
+    deps = [
+        "//modules/signalstore",
+        "//modules/workflows",
+        "//sdk/core",
+        "//sdk/knowledge",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
+        "//sdk/tenantcontext",
+        "//third_party/starlark-go/starlark",
+        "@com_github_firebird_dc_firebird_proto_contracts//gen/go",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)

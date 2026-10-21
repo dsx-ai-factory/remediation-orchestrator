@@ -10,10 +10,8 @@
 
 # Remediation Orchestrator single node validation -- copy this block and paste it into the REPL at
 #   /debug/repl on your deployment.
-# Set HOSTNAME. The cluster_id is taken from the REPL session (set via the
-# "Cluster ID" field on Create REPL Session) or the deployment default.
-# For real validation, fill CONFIG from the env's breakfix cluster_config;
-# do not load the whole breakfix script into the REPL.
+# Set HOSTNAME. For real validation, fill CONFIG from the env's breakfix
+# cluster_config; do not load the whole breakfix script into the REPL.
 
 HOSTNAME = "<hostname>"
 ALLOW_ALLOCATED = False
@@ -26,10 +24,10 @@ PERFORM_SNST = True
 # node is reachable.
 CONFIG = runbooks.cluster_config(slurm.get_cluster_id())
 
-def node_id_for_hostname(cluster_id, hostname):
-    node = noderegistry.get_node_by_hostname(cluster_id, hostname)
+def node_id_for_hostname(hostname):
+    node = noderegistry.get_node_by_hostname(hostname)
     if not node:
-        fail("noderegistry has no node for {} in {}".format(hostname, cluster_id))
+        fail("noderegistry has no node for {}".format(hostname))
     if not node.datacenter_node_id:
         fail("noderegistry node {} has no datacenter_node_id".format(hostname))
     return node.datacenter_node_id
@@ -42,12 +40,12 @@ def assert_safe_to_validate(hostname):
     if not ALLOW_ALLOCATED and "ALLOCATED" in node.scontrol_state:
         fail("node is ALLOCATED; set ALLOW_ALLOCATED = True to override")
 
-def run_single_node_validation(cluster_id, hostname):
+def run_single_node_validation(hostname):
     if len(CONFIG.feature_flags) == 0:
         fail("CONFIG.feature_flags is empty; paste the env's real cluster_config before running SNV")
 
     assert_safe_to_validate(hostname)
-    node_id = node_id_for_hostname(cluster_id, hostname)
+    node_id = node_id_for_hostname(hostname)
     res = runbooks.single_node_validation(
         CONFIG,
         node_id,
@@ -65,4 +63,4 @@ def run_single_node_validation(cluster_id, hostname):
     print("test_outputs:", snv.test_outputs)
     return snv.success
 
-run_single_node_validation(slurm.get_cluster_id(), HOSTNAME)
+run_single_node_validation(HOSTNAME)

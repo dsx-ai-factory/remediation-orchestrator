@@ -22,8 +22,8 @@ import (
 	"go.temporal.io/sdk/testsuite"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/gcpsim"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 type recordingGCPWorker struct {

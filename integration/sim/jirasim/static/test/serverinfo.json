@@ -1,0 +1,11 @@
+{
+    "baseUrl": "http://localhost:8080",
+    "version": "10.0.1",
+    "versionNumbers": [10, 0, 1],
+    "deploymentType": "Cloud",
+    "buildNumber": 100010,
+    "buildDate": "2024-01-01T00:00:00.000+0000",
+    "serverTime": "2024-01-01T00:00:00.000+0000",
+    "scmInfo": "test-simulator",
+    "serverTitle": "Jira Test Simulator"
+}

@@ -17,9 +17,9 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/converter"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 

@@ -16,20 +16,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
-
-const testTenantUUID = "00000000-0000-0000-0000-000000000002"
-
-func migrateSchemaTo(t *testing.T, pool *pgxpool.Pool, version int32) {
-	t.Helper()
-	if err := schema.MigrateTo(t.Context(), slogt.New(t), pool.Config().ConnString(), version); err != nil {
-		t.Fatalf("migrate to version %d: %v", version, err)
-	}
-}
 
 func assertScreentestIndexExists(t *testing.T, pool *pgxpool.Pool, indexName string) {
 	t.Helper()
@@ -117,35 +107,9 @@ func assertTenantUUIDColumn(t *testing.T, pool *pgxpool.Pool, tableName string, 
 	}
 }
 
-func queryConstraint(t *testing.T, pool *pgxpool.Pool, tableName, constraintName string) (bool, bool) {
-	t.Helper()
-	var exists bool
-	var validated bool
-	if err := pool.QueryRow(t.Context(), `
-		SELECT EXISTS (
-			SELECT 1
-			FROM pg_constraint
-			WHERE conrelid = @table_name::regclass
-			  AND conname = @constraint_name
-		),
-		COALESCE((
-			SELECT convalidated
-			FROM pg_constraint
-			WHERE conrelid = @table_name::regclass
-			  AND conname = @constraint_name
-		), false)
-	`, pgx.NamedArgs{
-		"table_name":      tableName,
-		"constraint_name": constraintName,
-	}).Scan(&exists, &validated); err != nil {
-		t.Fatalf("query %s: %v", constraintName, err)
-	}
-	return exists, validated
-}
-
 func assertConstraintMissing(t *testing.T, pool *pgxpool.Pool, tableName, constraintName string) {
 	t.Helper()
-	exists, _ := queryConstraint(t, pool, tableName, constraintName)
+	exists, _ := schematest.QueryConstraint(t, pool, tableName, constraintName)
 	if exists {
 		t.Fatalf("%s exists, want missing", constraintName)
 	}

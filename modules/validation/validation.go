@@ -15,10 +15,10 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 
 	"go.temporal.io/sdk/workflow"
 )
@@ -80,7 +80,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		aggregateResultsToFileMethodName: scriptrt.MakeStarFn(
 			"Aggregate results from a list of node validation result files into a single file.",
 			[]scriptrt.Param{
-				{Name: "src_files", Doc: "Array of files to aggregate. Usually the result of a call to artifacts.list_from_run()."},
+				{Name: "src_files", Doc: "Array of validation result files to aggregate."},
 				{Name: "results_dir", Doc: "Directory to store the aggregated results under (e.g. snst or mnst)."},
 				{Name: "workflow_url", Doc: "A reference to the workflow that was run. Usually the result of temporal.url()."},
 				{Name: "target", Doc: "The target we are aggregating results for."},

@@ -13,13 +13,15 @@ load("//rules/go:defs.bzl", "go_binary", "go_test")
 
 # gazelle:resolve go github.com/dsx-ai-factory/remediation-orchestrator/third_party/slurm //third_party/slurm
 
+exports_files(["main.go"])
+
 go_library(
     name = "cmd_lib",
     srcs = ["main.go"],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/third_party/slurm/cmd",
     visibility = ["//visibility:public"],
     deps = [
-        "//third_party/slurm",  # keep
+        "//third_party/slurm",
         "@com_github_moby_moby_client//:client",
     ],
 )
@@ -33,5 +35,5 @@ go_binary(
 go_test(
     name = "cmd_test",
     srcs = ["main_test.go"],
-    embed = [":cmd_lib"],  # keep
+    embed = [":cmd_lib"],
 )

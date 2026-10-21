@@ -200,6 +200,9 @@ func (c *cdcController) dropSlotAndManifest(ctx context.Context) error {
 	if dropped, derr := evictAndDropSlot(ctx, srcPool, c.mc.CDCSlotName); !dropped {
 		return derr
 	}
+	if c.mc.CDCRepairEnabled {
+		c.recordStoppedRun(ctx, srcPool) // best-effort: keeps the run repairable by POST /cdc/repair (cdc_repair_record.go)
+	}
 	if rerr := c.removeManifest(ctx); rerr != nil {
 		// Not fatal (the slot — the WAL-retaining half — is confirmed gone) but
 		// must be visible: a surviving SeedComplete manifest makes the next
@@ -269,7 +272,16 @@ func (c *cdcController) bootstrapSeed(ctx context.Context) error {
 	} else {
 		c.logger.Warn("CDC seed: change-log unavailable — seeding WITHOUT checkpoints (a restart re-seeds from row 0)", slog.Any("err", clErr))
 	}
-	if _, err = sd.runAll(ctx, seedPool, uint64(consistent), plans); err != nil {
+	// Repair seed (cdc_repair_control.go): activity-side only — the manager's
+	// command sequence is unchanged, and this branch needs repair_pending,
+	// which no manifest written before this change carries, so in-flight
+	// managers replay unchanged. Incremental where possible, never truncating.
+	var repairModes map[string]string
+	if c.mc.CDCRepairEnabled && m.RepairPending {
+		if repairModes, err = c.repairSeed(ctx, sd, seedPool, uint64(consistent), plans, m); err != nil {
+			return fmt.Errorf("repair seed: %w", err)
+		}
+	} else if _, err = sd.runAll(ctx, seedPool, uint64(consistent), plans); err != nil {
 		return fmt.Errorf("seed: %w", err)
 	}
 	// Conditional update (review thread 0e722a4e): m was captured before a
@@ -283,10 +295,11 @@ func (c *cdcController) bootstrapSeed(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("re-read manifest before seed-complete: %w", err)
 	}
-	if cur == nil || cur.RunID != m.RunID {
+	if cur == nil || cur.RunID != m.RunID || cur.Epoch != m.Epoch || cur.ConsistentLSN != m.ConsistentLSN {
 		return fmt.Errorf("manifest no longer names run %s (cleanup or re-bootstrap during seed) — discarding seed result", m.RunID)
 	}
 	cur.SeedComplete = true
+	finishRepairSeed(cur, repairModes) // cdc_repair.go: closes a pending repair; no-op for every other run
 	if err = c.saveManifest(ctx, cur); err != nil {
 		return fmt.Errorf("mark seed complete: %w", err)
 	}
@@ -355,7 +368,7 @@ func (c *cdcController) stagerRun(ctx context.Context) error {
 	// OLD manifest and just attached to a slot the bootstrap has since dropped
 	// and recreated at a new C — confirming into a GC'd change-log dir would be
 	// silent loss. Re-check after attach; the retry picks up the new manifest.
-	if m2, rerr := c.manifest(ctx); rerr != nil || m2 == nil || m2.RunID != m.RunID {
+	if m2, rerr := c.manifest(ctx); rerr != nil || m2 == nil || m2.RunID != m.RunID || m2.Epoch != m.Epoch {
 		return fmt.Errorf("manifest changed during attach (bootstrap re-run in progress); retrying")
 	}
 	c.logger.Info("CDC stager attached — streaming",
@@ -391,7 +404,7 @@ func (c *cdcController) applierRun(ctx context.Context) error {
 		// torn/partial write. The activity retry is the wait.
 		return fmt.Errorf("manifest has no C yet — applier waiting")
 	}
-	consistent, err := pglogrepl.ParseLSN(m.ConsistentLSN)
+	consistent, err := pglogrepl.ParseLSN(m.applierFloor()) // cdc_repair.go: the run's first C after a repair, C otherwise
 	if err != nil {
 		return fmt.Errorf("parse manifest consistent_lsn %q: %w", m.ConsistentLSN, err)
 	}

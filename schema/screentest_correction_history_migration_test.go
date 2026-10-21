@@ -19,9 +19,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 // Verifies migration 228: constraints, CHECK vocabulary, NOT NULLs, the
@@ -29,7 +29,7 @@ import (
 func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
-	migrateSchemaTo(t, pool, 228)
+	schematest.MigrateTo(t, pool, 228)
 
 	t.Run("column and constraint shape", func(t *testing.T) {
 		assertTenantUUIDColumn(t, pool, "screentest_classification_correction_history", true, false)
@@ -40,7 +40,7 @@ func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 			"screentest_correction_history_source_check",
 			"screentest_correction_history_failure_id_fkey",
 		} {
-			exists, validated := queryConstraint(t, pool, "screentest_classification_correction_history", name)
+			exists, validated := schematest.QueryConstraint(t, pool, "screentest_classification_correction_history", name)
 			if !exists || !validated {
 				t.Errorf("constraint %s: exists=%t validated=%t, want both true", name, exists, validated)
 			}
@@ -112,7 +112,7 @@ func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 		}
 	})
 
-	failureID := seedHistoryParentFailure(t, pool, "run-hist")
+	failureID := schematest.SeedHistoryParentFailure(t, pool, "run-hist")
 
 	insertEvent := func(t *testing.T, category, source string) error {
 		t.Helper()
@@ -121,7 +121,7 @@ func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 				(tenant_uuid, failure_id, operator_category, source, corrected_by, corrected_at)
 			VALUES (@tenant_uuid, @failure_id, @category, @source, 'op-a', now())`,
 			pgx.NamedArgs{
-				"tenant_uuid": testTenantUUID, "failure_id": failureID,
+				"tenant_uuid": schematest.TestTenantUUID, "failure_id": failureID,
 				"category": category, "source": source,
 			})
 		return err
@@ -161,7 +161,7 @@ func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 				VALUES (@tenant_uuid, @failure_id, 'GPU', 'direct', 'op-a', NULL)`},
 		} {
 			if _, err := pool.Exec(t.Context(), tc.sql,
-				pgx.NamedArgs{"tenant_uuid": testTenantUUID, "failure_id": failureID}); err == nil {
+				pgx.NamedArgs{"tenant_uuid": schematest.TestTenantUUID, "failure_id": failureID}); err == nil {
 				t.Errorf("%s: insert succeeded, want NOT NULL violation", tc.name)
 			}
 		}
@@ -170,7 +170,7 @@ func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 			INSERT INTO screentest_classification_correction_history
 				(tenant_uuid, failure_id, operator_category, source, corrected_by, corrected_at)
 			VALUES (@tenant_uuid, @failure_id, 'GPU', 'direct', NULL, now())`,
-			pgx.NamedArgs{"tenant_uuid": testTenantUUID, "failure_id": failureID}); err != nil {
+			pgx.NamedArgs{"tenant_uuid": schematest.TestTenantUUID, "failure_id": failureID}); err != nil {
 			t.Errorf("NULL corrected_by rejected: %v", err)
 		}
 		var projectionNullable string
@@ -188,8 +188,8 @@ func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 	t.Run("cross-tenant insert rejected", func(t *testing.T) {
 		// Pin the FK violation code so an unrelated error can't pass for it.
 		const wrongTenant = "00000000-0000-0000-0000-00000000000b"
-		if wrongTenant == testTenantUUID {
-			t.Fatal("wrong-tenant probe equals testTenantUUID; pick a different probe value")
+		if wrongTenant == schematest.TestTenantUUID {
+			t.Fatal("wrong-tenant probe equals schematest.TestTenantUUID; pick a different probe value")
 		}
 		_, err := pool.Exec(t.Context(), `
 			INSERT INTO screentest_classification_correction_history
@@ -204,13 +204,13 @@ func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 
 	t.Run("parent delete cascades history", func(t *testing.T) {
 		if _, err := pool.Exec(t.Context(), `DELETE FROM screentest_test_failures WHERE tenant_uuid = @tenant_uuid AND id = @id`,
-			pgx.NamedArgs{"tenant_uuid": testTenantUUID, "id": failureID}); err != nil {
+			pgx.NamedArgs{"tenant_uuid": schematest.TestTenantUUID, "id": failureID}); err != nil {
 			t.Fatalf("delete parent failure: %v", err)
 		}
 		var events int
 		if err := pool.QueryRow(t.Context(), `
 			SELECT count(*) FROM screentest_classification_correction_history
-			WHERE tenant_uuid = @tenant_uuid`, pgx.NamedArgs{"tenant_uuid": testTenantUUID}).Scan(&events); err != nil {
+			WHERE tenant_uuid = @tenant_uuid`, pgx.NamedArgs{"tenant_uuid": schematest.TestTenantUUID}).Scan(&events); err != nil {
 			t.Fatalf("count events: %v", err)
 		}
 		if events != 0 {
@@ -220,22 +220,22 @@ func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 
 	// Downgrading with a NULL-author projection row must backfill, not fail:
 	// SET NOT NULL alone would abort with 23502.
-	downFailureID := seedHistoryParentFailure(t, pool, "run-hist-down")
+	downFailureID := schematest.SeedHistoryParentFailure(t, pool, "run-hist-down")
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO screentest_classification_corrections
 			(tenant_uuid, failure_id, operator_category, corrected_by)
 		VALUES (@tenant_uuid, @failure_id, 'GPU', NULL)`,
-		pgx.NamedArgs{"tenant_uuid": testTenantUUID, "failure_id": downFailureID}); err != nil {
+		pgx.NamedArgs{"tenant_uuid": schematest.TestTenantUUID, "failure_id": downFailureID}); err != nil {
 		t.Fatalf("seed NULL-author correction: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 227)
+	schematest.MigrateTo(t, pool, 227)
 
 	var downCorrectedBy string
 	if err := pool.QueryRow(t.Context(), `
 		SELECT corrected_by FROM screentest_classification_corrections
 		WHERE tenant_uuid = @tenant_uuid AND failure_id = @id`,
-		pgx.NamedArgs{"tenant_uuid": testTenantUUID, "id": downFailureID}).Scan(&downCorrectedBy); err != nil {
+		pgx.NamedArgs{"tenant_uuid": schematest.TestTenantUUID, "id": downFailureID}).Scan(&downCorrectedBy); err != nil {
 		t.Fatalf("read backfilled corrected_by: %v", err)
 	}
 	if downCorrectedBy != "unknown-user" {
@@ -250,37 +250,4 @@ func TestMigrateTo228_AddsClassificationCorrectionHistory(t *testing.T) {
 	if tableExists {
 		t.Fatal("history table still exists after down-migration to 227")
 	}
-}
-
-// seedHistoryParentFailure seeds a run/summary/result/failure chain under
-// testTenantUUID.
-func seedHistoryParentFailure(t *testing.T, pool *pgxpool.Pool, runID string) int64 {
-	t.Helper()
-	ctx := t.Context()
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO screentest_runs (tenant_uuid, workflow_id, run_id, script_name, entrypoint_name, node_selection, max_parallel_tests)
-		VALUES (@tenant_uuid, @workflow_id, @run_id, 'test.star', 'fn', '{}'::jsonb, 1)`,
-		pgx.NamedArgs{"tenant_uuid": testTenantUUID, "workflow_id": "wf-" + runID, "run_id": runID}); err != nil {
-		t.Fatalf("seed run: %v", err)
-	}
-	var summaryID, resultID, failureID int64
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO screentest_run_summaries (tenant_uuid, run_id, test_timestamp, schema_version, test_type, result_path, overall_passed)
-		VALUES (@tenant_uuid, @run_id, now(), '1.0.2', 'SNST', 's3://test/r.json', false) RETURNING id`,
-		pgx.NamedArgs{"tenant_uuid": testTenantUUID, "run_id": runID}).Scan(&summaryID); err != nil {
-		t.Fatalf("seed summary: %v", err)
-	}
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO screentest_run_results (tenant_uuid, summary_id, test_name, artifact_path, status)
-		VALUES (@tenant_uuid, @summary_id, 'nccl', '', 'FAILED') RETURNING id`,
-		pgx.NamedArgs{"tenant_uuid": testTenantUUID, "summary_id": summaryID}).Scan(&resultID); err != nil {
-		t.Fatalf("seed result: %v", err)
-	}
-	if err := pool.QueryRow(ctx, `
-		INSERT INTO screentest_test_failures (tenant_uuid, result_id, test_name, error_message)
-		VALUES (@tenant_uuid, @result_id, 'nccl', 'boom') RETURNING id`,
-		pgx.NamedArgs{"tenant_uuid": testTenantUUID, "result_id": resultID}).Scan(&failureID); err != nil {
-		t.Fatalf("seed failure: %v", err)
-	}
-	return failureID
 }

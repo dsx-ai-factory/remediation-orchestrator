@@ -12,6 +12,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	stdhttp "net/http"
 	"strings"
@@ -27,6 +28,8 @@ type authProfileContextKey struct{}
 // maxRedirects bounds redirect hops. net/http only enforces its own limit when
 // CheckRedirect is nil, so setting checkRedirect means we must re-impose one.
 const maxRedirects = 10
+
+var errAuthURLNotPermitted = errors.New("auth profile URL not permitted")
 
 // authorizeURL rejects a URL not covered by the profile's AllowedURLPrefixes
 // (empty = unrestricted), so its token can't leak to an unexpected host.
@@ -49,7 +52,7 @@ func (a *activities) authorizeURL(profileName, rawURL string) error {
 			}
 		}
 	}
-	return fmt.Errorf("http: auth profile %q is not permitted for URL %q", profileName, rawURL)
+	return fmt.Errorf("http: auth profile %q: %w", profileName, errAuthURLNotPermitted)
 }
 
 // checkRedirect re-authorizes every redirect hop against the profile's allowlist

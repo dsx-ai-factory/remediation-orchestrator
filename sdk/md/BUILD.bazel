@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "md",
+    srcs = ["md.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/md",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_github_yuin_goldmark//:goldmark",
+        "@com_github_yuin_goldmark//ast",
+        "@com_github_yuin_goldmark//extension",
+        "@com_github_yuin_goldmark//parser",
+        "@com_github_yuin_goldmark//renderer",
+        "@com_github_yuin_goldmark//renderer/html",
+        "@com_github_yuin_goldmark//util",
+        "@dev_abhg_go_goldmark_toc//:toc",
+    ],
+)
+
+go_test(
+    name = "md_test",
+    srcs = ["md_test.go"],
+    embed = [":md"],
+    deps = ["@org_golang_x_net//html"],
+)

@@ -187,6 +187,35 @@ header placeholders. Omit `auth` for unauthenticated downloads. `http.get` /
 For streaming and attaching files, see
 [Handling Files](./file-handling.md).
 
+### Migrate Slack webhook destinations
+
+Slack webhook sends require an exact match against a URL configured in the
+tenant's `[modules.slack].default` or `[modules.slack.channels]`. Scripts
+that pass an unconfigured HTTP(S) URL as `channel` now receive a validation
+error before an HTTP request is made. Redirects from configured webhooks are
+also rejected.
+
+Move the destination into trusted tenant configuration and use a channel alias
+from the script:
+
+```toml
+[modules.slack.channels]
+alerts = "{env:SLACK_ALERTS_WEBHOOK_URL}"
+```
+
+```starlark
+slack.send_message("Health check complete", channel="alerts")
+```
+
+Raw URLs that exactly match a configured destination continue to work, as do
+Slack API channel IDs when a bot token is configured. Webhook URLs contain
+credentials; keep them out of script source and application logs.
+
+This restriction applies to the Slack module. The generic HTTP module still
+allows arbitrary destinations for requests without an authentication profile,
+subject to network controls. Auth-profile URL restrictions protect that
+profile's credentials; they do not establish a global outbound-request policy.
+
 ## Rotate a secret
 
 Rotate the value in your secrets manager, update the projected environment

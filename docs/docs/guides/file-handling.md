@@ -156,13 +156,6 @@ for f in files:
     objectstore.upload_file(f, "tickets/" + request.key)
 ```
 
-**AWS Support**
-
-| API | Role |
-| --- | --- |
-| `aws.describe_attachment(attachment_id, upload_path)` | Download a support-case attachment into object storage and return a `File`. |
-| `aws.add_communication_to_case(case_id, body, files=[])` | Reply to a case, optionally attaching `[File]` (large files are split). |
-
 ### 5. Archives (`archive`)
 
 Use `archive` to pack or unpack `File` references without loading archive bytes

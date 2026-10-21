@@ -1,0 +1,2806 @@
+{{define "module_field_label"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<label
+    for="{{.ID}}"
+    nve-layout="row gap:xs align:vertical-center"
+>
+    <span>{{.Label}}</span>
+    {{if .Required}}
+    <nve-badge
+        status="accent"
+        data-field-id="{{.ID}}"
+        data-field-requirement="required"
+        >Required</nve-badge
+    >
+    {{else}}
+    <nve-badge
+        color="gray-denim"
+        container="flat"
+        data-field-id="{{.ID}}"
+        data-field-requirement="optional"
+        >Optional</nve-badge
+    >
+    {{end}}
+</label>
+{{end}} {{define "content"}}
+<main
+    nve-layout="column gap:lg pad:lg align:horizontal-stretch"
+    style="max-width: 980px; margin: auto; width: 100%"
+>
+    <div
+        nve-layout="row gap:md align:vertical-center align:space-between"
+        style="width: 100%"
+    >
+        <div nve-layout="row gap:sm align:vertical-center">
+            <nve-icon
+                name="gear"
+                size="lg"
+                style="--color: var(--nve-ref-color-blue-cobalt-1100)"
+            ></nve-icon>
+            <h1 nve-text="heading lg bold">{{if and .Resume .Resume.Editing}}Edit Tenant Configuration - {{.Resume.ID}}{{else}}Tenant Onboarding{{end}}</h1>
+        </div>
+        <a href="/tenants">
+            <nve-button
+                container="flat"
+                size="sm"
+            >
+                View Tenants
+                <nve-icon
+                    name="chevron"
+                    direction="right"
+                    size="xs"
+                ></nve-icon>
+            </nve-button>
+        </a>
+    </div>
+
+    <div nve-layout="row align:center pad-bottom:lg">
+        <nve-steps id="onboarding-steps">
+            <nve-steps-item
+                id="steps-general"
+                selected
+                >General</nve-steps-item
+            >
+            <nve-steps-item id="steps-select">Select Modules</nve-steps-item>
+            <nve-steps-item id="steps-configure">Configure Modules</nve-steps-item>
+            <nve-steps-item id="steps-settings">Settings</nve-steps-item>
+        </nve-steps>
+    </div>
+
+    <h2
+        nve-text="heading lg"
+        id="stage-heading"
+        >Tenant Information</h2
+    >
+
+    <form
+        id="onboarding-form"
+        nve-layout="column gap:md"
+        style="width: 100%"
+        novalidate
+    >
+        <!-- Stage 1: General -->
+        <div
+            data-stage="general"
+            nve-layout="column gap:md"
+        >
+            <nve-card style="width: 100%">
+                <nve-card-content
+                    nve-layout="column gap:md"
+                    style="padding: var(--nve-ref-space-md) var(--nve-ref-space-lg)"
+                >
+                    <p nve-text="body sm muted">Tenant ID, display name, and activation hints.</p>
+                    <nve-divider></nve-divider>
+                    <div nve-layout="column gap:md">
+                        <div
+                            role="group"
+                            aria-labelledby="tenant-id-label"
+                            nve-layout="column gap:sm"
+                        >
+                            <nve-input>
+                                <label id="tenant-id-label">Tenant ID</label>
+                                <input
+                                    type="text"
+                                    id="field-id"
+                                    placeholder="e.g. example-tenant or test-example-tenant"
+                                />
+                                <nve-control-message nve-text="body sm">
+                                    <span>
+                                        Enter the tenant ID assigned to your deployment. For a test tenant, start the tenant ID with test-, for example
+                                        test-example-tenant.
+                                    </span>
+                                </nve-control-message>
+                            </nve-input>
+                        </div>
+                        <nve-input>
+                            <label>Display Name</label>
+                            <input
+                                type="text"
+                                id="field-display-name"
+                                placeholder="e.g. PDX Production"
+                            />
+                            <nve-control-message nve-text="body sm">Shown as the tenant display name in lists and detail pages</nve-control-message>
+                        </nve-input>
+                        <nve-combobox>
+                            <label>Cloud Service Provider (optional)</label>
+                            <input
+                                type="search"
+                                id="field-csp"
+                                placeholder="Select or enter a provider"
+                            />
+                            <datalist id="field-csp-options">
+                                {{range .CSPSuggestions}}
+                                <option
+                                    value="{{.Value}}"
+                                    label="{{.Label}}"
+                                ></option>
+                                {{end}}
+                            </datalist>
+                        </nve-combobox>
+                        <p nve-text="body sm muted">Select a known provider or enter a custom value.</p>
+                        <nve-select>
+                            <label>Cluster Type (optional)</label>
+                            <select id="field-cluster-type">
+                                <option value="">Select a type</option>
+                                <option value="ssh">SSH</option>
+                                <option value="slurm">Slurm</option>
+                                <option value="kubernetes">Kubernetes</option>
+                            </select>
+                            <nve-control-message nve-text="body sm">Hint for recommended modules to activate</nve-control-message>
+                        </nve-select>
+                        <nve-input>
+                            <label>Created By</label>
+                            <input
+                                type="email"
+                                id="field-created-by"
+                                placeholder="user@nvidia.com"
+                                value="{{.CreatedBy}}"
+                                autocomplete="email"
+                                disabled
+                            />
+                            <nve-control-message>Authenticated user recorded for this tenant</nve-control-message>
+                        </nve-input>
+                        <nve-input
+                            id="change-reason-wrapper"
+                            hidden
+                        >
+                            <label>Change Reason (optional)</label>
+                            <input
+                                type="text"
+                                id="field-change-reason"
+                                placeholder="Describe what changed and why"
+                            />
+                            <nve-control-message>Recorded in Configuration History for this edit</nve-control-message>
+                        </nve-input>
+                    </div>
+                </nve-card-content>
+            </nve-card>
+        </div>
+
+        <!-- Stage 2: Select Modules -->
+        <div
+            data-stage="select"
+            nve-layout="column gap:md"
+            hidden
+        >
+            <nve-card style="width: 100%">
+                <nve-card-content
+                    nve-layout="column gap:md"
+                    style="padding: var(--nve-ref-space-md) var(--nve-ref-space-lg)"
+                >
+                    <p nve-text="body sm muted">Choose which modules to configure for this tenant. You can only configure the modules you pick here.</p>
+                    <nve-divider></nve-divider>
+                    <div
+                        id="module-select-list"
+                        nve-layout="column gap:md"
+                    >
+                        {{range .Modules}}
+                        <nve-switch data-module-switch="{{.ModuleName}}">
+                            <label>{{.DisplayName}}</label>
+                            <input
+                                type="checkbox"
+                                id="module-option-{{.ModuleName}}"
+                                data-module-option="{{.ModuleName}}"
+                                data-module-display-name="{{.DisplayName}}"
+                                data-module-deps="{{toJson .Dependencies}}"
+                                data-module-valid-empty="{{if index $.ModuleValidWhenEmpty .ModuleName}}true{{end}}"
+                            />
+                            {{if .Description}}
+                            <nve-control-message nve-text="body sm">{{.Description}}</nve-control-message>
+                            {{end}}
+                            <nve-control-message
+                                nve-text="body sm"
+                                data-dep-message
+                                style="display: none"
+                            ></nve-control-message>
+                        </nve-switch>
+                        {{end}}
+                    </div>
+                </nve-card-content>
+            </nve-card>
+        </div>
+
+        <!-- Stage 3: Configure -->
+        <div
+            data-stage="configure"
+            nve-layout="column gap:md"
+            hidden
+        >
+            {{range .Modules}}
+            <nve-card
+                style="width: 100%"
+                class="onboarding-step"
+                data-step="{{.ModuleName}}"
+                hidden
+            >
+                <nve-card-content style="padding: 0">
+                    <div
+                        class="step-header"
+                        nve-layout="row gap:md align:vertical-center"
+                        style="padding: var(--nve-ref-space-md) var(--nve-ref-space-lg); cursor: pointer"
+                    >
+                        <div
+                            style="
+                                width: 36px;
+                                height: 36px;
+                                border-radius: 50%;
+                                background: color-mix(
+                                    in oklab,
+                                    var(--nve-ref-color-blue-cobalt-1100) var(--nve-sys-contrast-mute-ratio),
+                                    var(--nve-sys-contrast-mute-color)
+                                );
+                                display: flex;
+                                align-items: center;
+                                justify-content: center;
+                                flex-shrink: 0;
+                            "
+                        >
+                            <nve-icon
+                                name="gear"
+                                size="sm"
+                                style="--color: var(--nve-ref-color-blue-cobalt-1100)"
+                            ></nve-icon>
+                        </div>
+                        <div
+                            nve-layout="column"
+                            class="flex-1"
+                            style="min-width: 0"
+                        >
+                            <h3 nve-text="body medium">{{.DisplayName}}</h3>
+                            <span nve-text="body sm muted">{{.Description}}</span>
+                        </div>
+                        <div
+                            class="step-status"
+                            nve-layout="row gap:xs align:vertical-center"
+                        >
+                            <nve-button
+                                type="button"
+                                container="flat"
+                                size="sm"
+                                role="button"
+                                class="step-action"
+                                nve-text="body sm bold"
+                                >Edit
+                                <nve-icon
+                                    name="chevron"
+                                    direction="right"
+                                    size="xs"
+                                ></nve-icon>
+                            </nve-button>
+                        </div>
+                    </div>
+                    <div
+                        class="step-body"
+                        style="display: none; padding: 0 var(--nve-ref-space-lg) var(--nve-ref-space-lg)"
+                    >
+                        <nve-divider></nve-divider>
+                        <div
+                            nve-layout="column gap:md"
+                            style="padding-top: var(--nve-ref-space-md)"
+                        >
+                            {{range $gi, $group := .FieldGroups}} {{if $group.Label}} {{if $gi}}<nve-divider></nve-divider>{{end}}
+                            <div nve-layout="row gap:xs align:vertical-center">
+                                <span nve-text="label sm muted">{{$group.Label}}</span>
+                            </div>
+                            {{end}} {{range $row := $group.Rows}} {{range $field := $row.Fields}} {{if eq $field.Type "checkbox"}}
+                            <nve-switch>
+                                {{template "module_field_label" $field}}
+                                <input
+                                    type="checkbox"
+                                    id="{{$field.ID}}"
+                                    data-json-path="{{$field.JSONPath}}"
+                                />
+                                {{if $field.HelpText}}
+                                <nve-control-message nve-text="body sm">{{$field.HelpText}}</nve-control-message>
+                                {{end}}
+                            </nve-switch>
+                            {{else if eq $field.Type "tristate"}}
+                            <nve-select>
+                                {{template "module_field_label" $field}}
+                                <select
+                                    id="{{$field.ID}}"
+                                    data-json-path="{{$field.JSONPath}}"
+                                    data-field-type="tristate"
+                                >
+                                    <option value="">Unset</option>
+                                    <option value="true">Enabled</option>
+                                    <option value="false">Disabled</option>
+                                </select>
+                                {{if $field.HelpText}}
+                                <nve-control-message nve-text="body sm">{{$field.HelpText}}</nve-control-message>
+                                {{end}}
+                            </nve-select>
+                            {{else if eq $field.Type "number"}}
+                            <nve-input>
+                                {{template "module_field_label" $field}}
+                                <input
+                                    type="number"
+                                    step="any"
+                                    id="{{$field.ID}}"
+                                    data-json-path="{{$field.JSONPath}}"
+                                    data-field-type="number"
+                                    placeholder="{{$field.Placeholder}}"
+                                />
+                                {{if $field.HelpText}}
+                                <nve-control-message nve-text="body sm">{{$field.HelpText}}</nve-control-message>
+                                {{end}}
+                            </nve-input>
+                            {{else if eq $field.Type "key_value_map"}}
+                            <nve-textarea>
+                                {{template "module_field_label" $field}}
+                                <textarea
+                                    id="{{$field.ID}}"
+                                    rows="4"
+                                    data-json-path="{{$field.JSONPath}}"
+                                    data-field-type="key_value_map"
+                                    placeholder="{{$field.Placeholder}}"
+                                    style="font-family: monospace"
+                                ></textarea>
+                                {{if $field.HelpText}}
+                                <nve-control-message nve-text="body sm">{{$field.HelpText}}</nve-control-message>
+                                {{end}}
+                            </nve-textarea>
+                            {{else}}
+                            <nve-input>
+                                {{template "module_field_label" $field}}
+                                <input
+                                    type="text"
+                                    id="{{$field.ID}}"
+                                    data-json-path="{{$field.JSONPath}}"
+                                    data-field-type="{{$field.Type}}"
+                                    placeholder="{{$field.Placeholder}}"
+                                />
+                                {{if $field.HelpText}}
+                                <nve-control-message nve-text="body sm">{{$field.HelpText}}</nve-control-message>
+                                {{end}}
+                            </nve-input>
+                            {{end}} {{end}} {{end}} {{end}}
+                            <!-- Per-module smoke-test results land here. Refreshed on
+                                 every "Run Checks" click; populated inline for in-process
+                                 tests and progressively updated as workflow tests are polled. -->
+                            <div
+                                class="step-smoke-results"
+                                data-step="{{.ModuleName}}"
+                                nve-layout="column gap:sm"
+                                style="display: none"
+                            ></div>
+                            <div
+                                nve-layout="row gap:sm align:right"
+                                style="width: 100%"
+                            >
+                                {{if and (hasPermission `site:admin`) (index $.ModuleHasSmokeTests .ModuleName)}}
+                                <nve-button
+                                    type="button"
+                                    role="button"
+                                    class="step-skip-checks-btn"
+                                    data-step="{{.ModuleName}}"
+                                    container="flat"
+                                    size="sm"
+                                    >Skip Checks</nve-button
+                                >
+                                {{end}}
+                                <nve-button
+                                    type="button"
+                                    role="button"
+                                    class="step-done-btn"
+                                    data-step="{{.ModuleName}}"
+                                    {{if
+                                    not
+                                    (index
+                                    $.ModuleHasSmokeTests
+                                    .ModuleName)}}data-save-only="true"
+                                    {{end}}
+                                    interaction="emphasis"
+                                    size="sm"
+                                    >{{if index $.ModuleHasSmokeTests .ModuleName}}Run Checks{{else}}Save{{end}}</nve-button
+                                >
+                            </div>
+                        </div>
+                    </div>
+                </nve-card-content>
+            </nve-card>
+            {{end}}
+        </div>
+
+        <!-- Stage 4: Tenant Settings -->
+        <div
+            data-stage="settings"
+            nve-layout="column gap:md"
+            hidden
+        >
+            <!-- RBAC configuration -->
+            <nve-card
+                id="rbac-config-card"
+                class="onboarding-step"
+                style="width: 100%"
+            >
+                <nve-card-content style="padding: 0">
+                    <div
+                        class="step-header"
+                        nve-layout="row gap:md align:vertical-center"
+                        style="padding: var(--nve-ref-space-md) var(--nve-ref-space-lg); cursor: pointer"
+                        aria-controls="rbac-config-body"
+                        aria-expanded="false"
+                    >
+                        <div
+                            style="
+                                width: 36px;
+                                height: 36px;
+                                border-radius: 50%;
+                                background: color-mix(
+                                    in oklab,
+                                    var(--nve-ref-color-blue-cobalt-1100) var(--nve-sys-contrast-mute-ratio),
+                                    var(--nve-sys-contrast-mute-color)
+                                );
+                                display: flex;
+                                align-items: center;
+                                justify-content: center;
+                                flex-shrink: 0;
+                            "
+                        >
+                            <nve-icon
+                                name="gear"
+                                size="sm"
+                                style="--color: var(--nve-ref-color-blue-cobalt-1100)"
+                            ></nve-icon>
+                        </div>
+                        <div
+                            nve-layout="column"
+                            class="flex-1"
+                            style="min-width: 0"
+                        >
+                            <h3 nve-text="body medium">Access Controls</h3>
+                            <span nve-text="body sm muted"
+                                >Map identity-provider groups and roles to Remediation Orchestrator roles. The first matching mapping wins, so order mappings
+                                from most specific to least specific.</span
+                            >
+                        </div>
+                        <div
+                            class="step-status"
+                            nve-layout="row gap:xs align:vertical-center"
+                        >
+                            <nve-button
+                                type="button"
+                                container="flat"
+                                size="sm"
+                                role="button"
+                                aria-label="Edit Access Controls configuration"
+                                class="step-action"
+                                nve-text="body sm bold"
+                                >Edit
+                                <nve-icon
+                                    name="chevron"
+                                    direction="right"
+                                    size="xs"
+                                ></nve-icon>
+                            </nve-button>
+                        </div>
+                    </div>
+                    <div
+                        id="rbac-config-body"
+                        class="step-body"
+                        style="display: none; padding: 0 var(--nve-ref-space-lg) var(--nve-ref-space-lg)"
+                    >
+                        <nve-divider></nve-divider>
+                        <div
+                            nve-layout="column gap:md"
+                            style="padding-top: var(--nve-ref-space-md)"
+                        >
+                            <nve-select>
+                                <label for="field-rbac-default-role">Default role</label>
+                                <select id="field-rbac-default-role">
+                                    <option value="no-access">No access</option>
+                                    <option
+                                        value="viewer"
+                                        selected
+                                        >Viewer</option
+                                    >
+                                    <option value="operator">Operator</option>
+                                    <option value="maintainer">Maintainer</option>
+                                    <option value="admin">Admin</option>
+                                    <option value="script-uploader">Script uploader</option>
+                                </select>
+                                <nve-control-message nve-text="body sm">Applied when no group, claim role, or client mapping matches.</nve-control-message>
+                            </nve-select>
+                            <nve-divider></nve-divider>
+                            <section
+                                aria-labelledby="rbac-group-mappings-heading"
+                                nve-layout="column gap:sm"
+                            >
+                                <div
+                                    nve-layout="row align:space-between align:vertical-center gap:sm"
+                                    style="width: 100%"
+                                >
+                                    <div>
+                                        <h4
+                                            id="rbac-group-mappings-heading"
+                                            nve-text="body medium"
+                                            >Group mappings</h4
+                                        >
+                                        <p nve-text="body sm muted">Map an OIDC group value to an orchestrator role.</p>
+                                    </div>
+                                    <nve-button
+                                        id="add-rbac-group-mapping"
+                                        type="button"
+                                        container="flat"
+                                        size="sm"
+                                        style="margin-left: auto; flex-shrink: 0"
+                                        ><nve-icon
+                                            name="add"
+                                            size="xs"
+                                        ></nve-icon
+                                        >Add group mapping</nve-button
+                                    >
+                                </div>
+                                <div
+                                    id="rbac-group-mappings"
+                                    nve-layout="column gap:sm"
+                                    aria-live="polite"
+                                    style="width: 100%"
+                                ></div>
+                            </section>
+                            <nve-divider></nve-divider>
+                            <section
+                                aria-labelledby="rbac-role-mappings-heading"
+                                nve-layout="column gap:sm"
+                            >
+                                <div
+                                    nve-layout="row align:space-between align:vertical-center gap:sm"
+                                    style="width: 100%"
+                                >
+                                    <div>
+                                        <h4
+                                            id="rbac-role-mappings-heading"
+                                            nve-text="body medium"
+                                            >Role mappings</h4
+                                        >
+                                        <p nve-text="body sm muted">Map an identity-provider role claim to an orchestrator role.</p>
+                                    </div>
+                                    <nve-button
+                                        id="add-rbac-role-mapping"
+                                        type="button"
+                                        container="flat"
+                                        size="sm"
+                                        style="margin-left: auto; flex-shrink: 0"
+                                        ><nve-icon
+                                            name="add"
+                                            size="xs"
+                                        ></nve-icon
+                                        >Add role mapping</nve-button
+                                    >
+                                </div>
+                                <div
+                                    id="rbac-role-mappings"
+                                    nve-layout="column gap:sm"
+                                    aria-live="polite"
+                                    style="width: 100%"
+                                ></div>
+                            </section>
+                            <nve-divider></nve-divider>
+                            <section
+                                aria-labelledby="rbac-client-mappings-heading"
+                                nve-layout="column gap:sm"
+                            >
+                                <div
+                                    nve-layout="row align:space-between align:vertical-center gap:sm"
+                                    style="width: 100%"
+                                >
+                                    <div>
+                                        <h4
+                                            id="rbac-client-mappings-heading"
+                                            nve-text="body medium"
+                                            >Client mappings</h4
+                                        >
+                                        <p nve-text="body sm muted">Map an authenticated application client ID to an orchestrator role.</p>
+                                    </div>
+                                    <nve-button
+                                        id="add-rbac-client-mapping"
+                                        type="button"
+                                        container="flat"
+                                        size="sm"
+                                        style="margin-left: auto; flex-shrink: 0"
+                                        ><nve-icon
+                                            name="add"
+                                            size="xs"
+                                        ></nve-icon
+                                        >Add client mapping</nve-button
+                                    >
+                                </div>
+                                <div
+                                    id="rbac-client-mappings"
+                                    nve-layout="column gap:sm"
+                                    aria-live="polite"
+                                    style="width: 100%"
+                                ></div>
+                            </section>
+                        </div>
+                    </div>
+                </nve-card-content>
+            </nve-card>
+
+            <nve-card
+                id="secrets-config-card"
+                class="onboarding-step"
+                style="width: 100%"
+            >
+                <nve-card-content style="padding: 0">
+                    <div
+                        class="step-header"
+                        nve-layout="row gap:md align:vertical-center"
+                        style="padding: var(--nve-ref-space-md) var(--nve-ref-space-lg); cursor: pointer"
+                        aria-controls="secrets-config-body"
+                        aria-expanded="false"
+                    >
+                        <div
+                            style="
+                                width: 36px;
+                                height: 36px;
+                                border-radius: 50%;
+                                background: color-mix(
+                                    in oklab,
+                                    var(--nve-ref-color-blue-cobalt-1100) var(--nve-sys-contrast-mute-ratio),
+                                    var(--nve-sys-contrast-mute-color)
+                                );
+                                display: flex;
+                                align-items: center;
+                                justify-content: center;
+                                flex-shrink: 0;
+                            "
+                        >
+                            <nve-icon
+                                name="gear"
+                                size="sm"
+                                style="--color: var(--nve-ref-color-blue-cobalt-1100)"
+                            ></nve-icon>
+                        </div>
+                        <div
+                            nve-layout="column"
+                            class="flex-1"
+                            style="min-width: 0"
+                        >
+                            <h3 nve-text="body medium">Secrets</h3>
+                            <span nve-text="body sm muted">Map an orchestrator secret name to an environment variable or file.</span>
+                        </div>
+                        <div
+                            class="step-status"
+                            nve-layout="row gap:xs align:vertical-center"
+                        >
+                            <nve-button
+                                type="button"
+                                container="flat"
+                                size="sm"
+                                role="button"
+                                aria-label="Edit Secrets configuration"
+                                class="step-action"
+                                nve-text="body sm bold"
+                                >Edit
+                                <nve-icon
+                                    name="chevron"
+                                    direction="right"
+                                    size="xs"
+                                ></nve-icon>
+                            </nve-button>
+                        </div>
+                    </div>
+                    <div
+                        id="secrets-config-body"
+                        class="step-body"
+                        style="display: none; padding: 0 var(--nve-ref-space-lg) var(--nve-ref-space-lg)"
+                    >
+                        <nve-divider></nve-divider>
+                        <nve-alert-group status="warning">
+                            <nve-alert>
+                                <strong>Do not enter secret values.</strong> Configure the environment variable or mount the referenced file on every
+                                orchestrator worker before using this mapping.
+                            </nve-alert>
+                        </nve-alert-group>
+                        <section
+                            aria-labelledby="secret-mappings-heading"
+                            nve-layout="column gap:sm"
+                            style="padding-top: var(--nve-ref-space-md)"
+                        >
+                            <div
+                                nve-layout="row align:space-between align:vertical-center gap:sm"
+                                style="width: 100%"
+                            >
+                                <div>
+                                    <h4
+                                        id="secret-mappings-heading"
+                                        nve-text="body medium"
+                                        >Secret mappings</h4
+                                    >
+                                    <p nve-text="body sm muted">Map a secret name to an environment variable. </p>
+                                </div>
+                                <nve-button
+                                    id="add-secret-mapping"
+                                    type="button"
+                                    container="flat"
+                                    size="sm"
+                                    style="margin-left: auto; flex-shrink: 0"
+                                    ><nve-icon
+                                        name="add"
+                                        size="xs"
+                                    ></nve-icon
+                                    >Add secret mapping</nve-button
+                                >
+                            </div>
+                            <div
+                                id="secret-mappings"
+                                nve-layout="column gap:sm"
+                                aria-live="polite"
+                                style="width: 100%"
+                            ></div>
+                            <nve-control-message nve-text="body sm"
+                                >Choose how the orchestrator reads the secret, then enter the environment variable name, file path, or JSON file path and
+                                field.</nve-control-message
+                            >
+                        </section>
+                    </div>
+                </nve-card-content>
+            </nve-card>
+        </div>
+
+        <!-- Advanced module configuration remains on the Configure Modules step. -->
+        <div
+            id="configure-advanced-section"
+            nve-layout="column gap:md"
+            hidden
+        >
+            <!-- Raw module config TOML (hidden by default) -->
+            <nve-card
+                id="raw-config-card"
+                style="display: none; width: 100%"
+            >
+                <nve-card-content
+                    nve-layout="column gap:sm"
+                    style="padding: var(--nve-ref-space-md) var(--nve-ref-space-lg)"
+                >
+                    <p nve-text="body sm muted">
+                        Provide additional module configs as TOML. Each top-level table becomes a module entry (e.g. <code nve-text="code">[ssh]</code> is the
+                        config for the <code nve-text="code">ssh</code> module). These tables are appended to the wizard-generated config before onboarding is
+                        finalized.
+                    </p>
+                    <nve-textarea id="module-configs-wrapper">
+                        <label for="field-module-configs">module_configs (TOML)</label>
+                        <textarea
+                            id="field-module-configs"
+                            rows="10"
+                            placeholder='[ssh]
+user = "svc-maestro"
+allow_insecure_host_key = true
+
+[kubernetes]
+kube_config_path = "/etc/maestro/kubeconfig"
+sync_nodes_interval = "5m"
+
+[history]
+provider_issue_base_url = "https://provider.example.com/issues/"'
+                            style="font-family: monospace"
+                        ></textarea>
+                    </nve-textarea>
+                    <div
+                        id="module-configs-status"
+                        nve-layout="row gap:xs align:vertical-center"
+                        style="display: none; min-height: 1.25rem"
+                    ></div>
+                </nve-card-content>
+            </nve-card>
+
+            <div
+                nve-layout="row align:right"
+                style="width: 100%"
+            >
+                <nve-button
+                    id="toggle-advanced"
+                    type="button"
+                    role="button"
+                    aria-controls="raw-config-card"
+                    aria-expanded="false"
+                    container="flat"
+                    size="sm"
+                >
+                    <span id="toggle-advanced-label">Show Advanced Config</span>
+                </nve-button>
+            </div>
+        </div>
+    </form>
+</main>
+
+<nve-page-panel slot="footer">
+    <nve-page-panel-content>
+        <div
+            nve-layout="row align:space-between gap:md"
+            style="max-width: 860px; margin: auto"
+        >
+            <div nve-layout="row gap:sm align:vertical-center">
+                <nve-button
+                    id="btn-back"
+                    type="button"
+                    container="flat"
+                    size="sm"
+                    disabled
+                >
+                    <nve-icon
+                        name="chevron"
+                        direction="left"
+                        size="xs"
+                    ></nve-icon>
+                    Back
+                </nve-button>
+                <nve-button
+                    id="btn-discard"
+                    type="button"
+                    container="flat"
+                    size="sm"
+                    color="danger"
+                    hidden
+                >
+                    Discard Wizard
+                </nve-button>
+            </div>
+            <div nve-layout="row gap:sm align:vertical-center">
+                <span
+                    id="step-indicator"
+                    nve-text="body sm muted"
+                    >Step 1 of 4</span
+                >
+                <nve-button
+                    id="btn-next"
+                    type="button"
+                    role="button"
+                    interaction="emphasis"
+                    size="sm"
+                >
+                    <span id="btn-next-label">Next</span>
+                    <nve-icon
+                        id="btn-next-icon"
+                        name="chevron"
+                        direction="right"
+                        size="xs"
+                    ></nve-icon>
+                </nve-button>
+            </div>
+        </div>
+    </nve-page-panel-content>
+</nve-page-panel>
+
+<script type="module">
+    window.maestro.useSharedTooltip({ id: 'onboarding-module-dep-tooltip', contentMaxWidth: '320px' })
+</script>
+
+<script>
+    ;(function () {
+        var STAGES = ['general', 'select', 'configure', 'settings']
+        var resumeData = {{marshalJS .Resume}}
+        var STAGE_HEADINGS = {
+            general: 'Tenant Information',
+            select: 'Select Modules',
+            configure: 'Configure Modules',
+            settings: 'Tenant Settings',
+        }
+        var TOTAL_STEPS = STAGES.length
+        var currentStage = 'general'
+
+        var stageHeadingEl = document.getElementById('stage-heading')
+        var stepIndicatorEl = document.getElementById('step-indicator')
+        var btnBack = document.getElementById('btn-back')
+        var btnNext = document.getElementById('btn-next')
+        var btnNextLabel = document.getElementById('btn-next-label')
+        var btnNextIcon = document.getElementById('btn-next-icon')
+        var configureAdvancedSection = document.getElementById('configure-advanced-section')
+
+        function stageIndex(name) {
+            return STAGES.indexOf(name)
+        }
+
+        function showStage(name) {
+            currentStage = name
+            var idx = stageIndex(name)
+            document.querySelectorAll('[data-stage]').forEach(function (el) {
+                el.hidden = el.getAttribute('data-stage') !== name
+            })
+            configureAdvancedSection.hidden = name !== 'configure'
+            STAGES.forEach(function (s, i) {
+                var item = document.getElementById('steps-' + s)
+                if (!item) return
+                if (i === idx) {
+                    item.setAttribute('selected', '')
+                    item.removeAttribute('status')
+                } else {
+                    item.removeAttribute('selected')
+                    if (i < idx) {
+                        item.setAttribute('status', 'success')
+                    } else {
+                        item.removeAttribute('status')
+                    }
+                }
+            })
+            stageHeadingEl.textContent = STAGE_HEADINGS[name] || ''
+            stepIndicatorEl.textContent = 'Step ' + (idx + 1) + ' of ' + TOTAL_STEPS
+            if (idx === 0) {
+                btnBack.setAttribute('disabled', '')
+            } else {
+                btnBack.removeAttribute('disabled')
+            }
+            var isLast = idx === TOTAL_STEPS - 1
+            btnNextLabel.textContent = isLast ? (wizardState.editing ? 'Save Changes' : 'Complete Onboarding') : 'Next'
+            btnNextIcon.hidden = isLast
+        }
+
+        function setStepExpanded(card, expanded) {
+            var body = card.querySelector('.step-body')
+            if (!body) return
+            body.style.display = expanded ? '' : 'none'
+            var header = card.querySelector('.step-header')
+            if (header) header.setAttribute('aria-expanded', String(expanded))
+        }
+
+        function toggleStepCard(card) {
+            var body = card.querySelector('.step-body')
+            if (!body) return
+            var isOpen = body.style.display !== 'none'
+            document.querySelectorAll('.onboarding-step').forEach(function (other) {
+                setStepExpanded(other, false)
+            })
+            if (!isOpen) setStepExpanded(card, true)
+        }
+
+        function toggleStep(stepName) {
+            var card = document.querySelector('.onboarding-step[data-step="' + stepName + '"]')
+            if (!card) return
+            toggleStepCard(card)
+        }
+
+        document.querySelectorAll('.step-header').forEach(function (header) {
+            header.addEventListener('click', function () {
+                var card = header.closest('.onboarding-step')
+                if (!card) return
+                toggleStepCard(card)
+            })
+        })
+
+        // wizardState tracks the active wizard run. Populated after the
+        // General-step Next call creates a 'configuring' tenant; cleared
+        // when the user clicks Discard (or after a successful /finalize
+        // navigation away from the page).
+        var wizardState = {
+            tenantUUID: null,
+            editing: false,
+            baseConfigID: 0,
+            originalGeneral: null,
+            persistedModules: {},
+            configValidationStatus: '',
+            // moduleStatus[moduleName] = { configId, passed: bool, results: [smokeTestResultDTO] }
+            // A module is considered "complete" only when passed is true,
+            // which the runner reports by setting config_validation_status
+            // to 'validated' after Run Checks succeeds.
+            moduleStatus: {},
+        }
+
+        // Create and edit wizards use parallel API prefixes so mux auth can
+        // apply site:admin vs tenant:write separately.
+        function wizardTenantAPIPrefix() {
+            var base = '/api/v1/tenant/' + encodeURIComponent(wizardState.tenantUUID)
+            return wizardState.editing ? base + '/edit' : base
+        }
+
+        var SMOKE_POLL_INTERVAL_MS = 2000
+        // Cap polling so a runaway workflow can't pin the wizard
+        // indefinitely. 5 minutes is generous for a smoke test; the SSH
+        // probe budget is 45s and datainsight probes are sub-second.
+        var SMOKE_POLL_MAX_MS = 5 * 60 * 1000
+
+        // Discard button surfaces once we know we have a configuring tenant.
+        // Keeping it hidden until then prevents accidental clicks before
+        // any wizard state exists.
+        var btnDiscard = document.getElementById('btn-discard')
+
+        function statusBadge(status) {
+            switch (status) {
+                case 'passed':
+                    return '<nve-badge status="success">Passed</nve-badge>'
+                case 'failed':
+                    return '<nve-badge status="danger">Failed</nve-badge>'
+                case 'pending':
+                    return '<nve-badge status="warning">Pending</nve-badge>'
+                case 'skipped':
+                    return '<nve-badge status="warning">Skipped</nve-badge>'
+                case 'never_run':
+                    return '<nve-badge status="unknown">Never Run</nve-badge>'
+                default:
+                    return '<nve-badge status="unknown">' + escapeHTML(status || 'unknown') + '</nve-badge>'
+            }
+        }
+
+        // renderSmokeResults paints the per-test status surface into the
+        // module step's smoke-results div. The markup is duplicated with
+        // templates/_smoke_test_status.html, which the tenant detail page
+        // uses to render the same wire shape — keep both sides in sync
+        // when changing fields or status semantics.
+        function renderSmokeResults(moduleName, results, aggregateStatus) {
+            var container = document.querySelector('.step-smoke-results[data-step="' + cssEscape(moduleName) + '"]')
+            if (!container) return
+            if (!results || results.length === 0) {
+                container.style.display = 'none'
+                container.innerHTML = ''
+                return
+            }
+            container.style.display = ''
+            var aggregateLine = aggregateStatus
+                ? '<div nve-layout="row gap:xs align:vertical-center pad-bottom:xs">' +
+                  '<span nve-text="body sm muted">Aggregate:</span>' +
+                  statusBadge(aggregateStatus) +
+                  '</div>'
+                : ''
+            var rows = results
+                .map(function (r) {
+                    var details = ''
+                    if (r.details && Object.keys(r.details).length > 0) {
+                        // Matches the layout PR 7's _smoke_test_status
+                        // partial uses on the tenant detail page so the
+                        // wizard and detail-page render key/value pairs
+                        // identically. word-break stays inline because
+                        // nve-layout doesn't expose it.
+                        details =
+                            '<div nve-layout="grid gap:xs span-items:2">' +
+                            Object.keys(r.details)
+                                .map(function (k) {
+                                    return (
+                                        '<span nve-text="body sm semibold">' +
+                                        escapeHTML(k) +
+                                        '</span><span nve-text="body sm" style="word-break: break-all">' +
+                                        escapeHTML(r.details[k]) +
+                                        '</span>'
+                                    )
+                                })
+                                .join('') +
+                            '</div>'
+                    }
+                    var evidenceLink =
+                        r.evidence_url && /^https?:\/\//i.test(r.evidence_url)
+                            ? '<a href="' + escapeHTML(r.evidence_url) + '" target="_blank" rel="noopener noreferrer" nve-text="link">Open full run</a>'
+                            : ''
+                    return (
+                        '<div nve-layout="column gap:xxs pad-y:xs">' +
+                        '<div nve-layout="row gap:sm align:vertical-center">' +
+                        statusBadge(r.status) +
+                        '<span nve-text="body semibold">' +
+                        escapeHTML(r.display_name || r.smoke_test_id) +
+                        '</span>' +
+                        (r.message ? '<span nve-text="body sm muted">' + escapeHTML(r.message) + '</span>' : '') +
+                        '</div>' +
+                        (details ? '<div nve-layout="pad-left:lg">' + details + '</div>' : '') +
+                        (evidenceLink ? '<div nve-layout="pad-left:lg">' + evidenceLink + '</div>' : '') +
+                        '</div>'
+                    )
+                })
+                .join('')
+            container.innerHTML = aggregateLine + rows
+        }
+
+        // cssEscape is a minimal shim for selectors that need to handle
+        // module names with dots etc. (e.g. "datainsight").
+        function cssEscape(name) {
+            return String(name).replace(/[^a-zA-Z0-9_-]/g, '\\$&')
+        }
+
+        // tomlEscapeString implements the TOML basic-string escape rules:
+        // backslash + double quote take the named-escape forms; the named
+        // C0 controls (backspace, tab, LF, form feed, CR) get their letter
+        // escapes; any remaining U+0000-U+001F + U+007F take \uXXXX. Pasting
+        // a value with an embedded tab (common from spreadsheets) would
+        // otherwise produce TOML the server rejects with an opaque parse
+        // error instead of a field-level message.
+        function tomlEscapeString(s) {
+            return s.replace(/[\x00-\x1f\x7f\\"]/g, function escape(c) {
+                switch (c) {
+                    case '\\':
+                        return '\\\\'
+                    case '"':
+                        return '\\"'
+                    case '\b':
+                        return '\\b'
+                    case '\t':
+                        return '\\t'
+                    case '\n':
+                        return '\\n'
+                    case '\f':
+                        return '\\f'
+                    case '\r':
+                        return '\\r'
+                    default:
+                        return '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')
+                }
+            })
+        }
+
+        function tomlScalarLiteral(value) {
+            if (typeof value === 'string') return '"' + tomlEscapeString(value) + '"'
+            if (typeof value === 'boolean') return value ? 'true' : 'false'
+            if (typeof value === 'number') return String(value)
+            if (Array.isArray(value)) {
+                return '[' + value.map(tomlScalarLiteral).join(', ') + ']'
+            }
+            // null / undefined: emit empty string so server validation surfaces a clearer error.
+            return '""'
+        }
+
+        // configToTOMLSection emits a TOML fragment for one module entry.
+        // The wizard sends "[<module>]\n..." top-level tables; the server's
+        // /config/step re-encodes them into "[modules.<module>]" form so
+        // the loader can read them by name. Object-typed fields become nested
+        // tables and recurse to arbitrary depth, so deeply-nested maps (e.g.
+        // ssh.client_options.default.identity_file) emit a proper
+        // [ssh.client_options.default] header instead of a stringified object.
+        // tomlKeyLiteral renders a table key. Bare keys (letters, digits, _, -)
+        // stay unquoted; anything else (e.g. a hostname_tag_patterns tag like
+        // "nvidia.com/gpu" or "gpu.node") is quoted so the '.' does not create a
+        // nested table and '/' does not produce invalid TOML.
+        function tomlKeyLiteral(key) {
+            if (/^[A-Za-z0-9_-]+$/.test(key)) return key
+            return '"' + tomlEscapeString(key) + '"'
+        }
+
+        function emitTOMLTable(lines, header, obj) {
+            lines.push('[' + header + ']')
+            var nested = []
+            Object.keys(obj).forEach(function (key) {
+                var v = obj[key]
+                if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+                    nested.push({ key: key, value: v })
+                    return
+                }
+                lines.push(tomlKeyLiteral(key) + ' = ' + tomlScalarLiteral(v))
+            })
+            nested.forEach(function (n) {
+                lines.push('')
+                emitTOMLTable(lines, header + '.' + tomlKeyLiteral(n.key), n.value)
+            })
+        }
+
+        function configToTOMLSection(moduleName, config) {
+            var lines = []
+            emitTOMLTable(lines, moduleName, config)
+            return lines.join('\n')
+        }
+
+        var MAESTRO_RBAC_ROLES = ['no-access', 'viewer', 'operator', 'maintainer', 'admin', 'script-uploader']
+        var MAESTRO_RBAC_ROLE_LABELS = { 'no-access': 'No access', 'script-uploader': 'Script uploader' }
+
+        var RBAC_MAPPING_FIELDS = {
+            client: { label: 'Client ID', placeholder: 'Application client ID', property: 'client_id' },
+            group: { label: 'Group', placeholder: 'Identity-provider group', property: 'group' },
+            role: { label: 'Claim role', placeholder: 'Identity-provider role claim', property: 'claim_role' },
+        }
+
+        function createRBACRoleSelect(value) {
+            var select = document.createElement('select')
+            select.setAttribute('data-rbac-role', '')
+            MAESTRO_RBAC_ROLES.forEach(function addRoleOption(role) {
+                var option = document.createElement('option')
+                option.value = role
+                option.textContent = MAESTRO_RBAC_ROLE_LABELS[role] || role.charAt(0).toUpperCase() + role.slice(1)
+                select.appendChild(option)
+            })
+            select.value = MAESTRO_RBAC_ROLES.indexOf(value) === -1 ? 'viewer' : value
+            return select
+        }
+
+        function moveRBACMapping(row, direction) {
+            var sibling = direction === 'up' ? row.previousElementSibling : row.nextElementSibling
+            if (!sibling) return
+            var container = row.parentElement
+            if (direction === 'up') {
+                container.insertBefore(row, sibling)
+            } else {
+                container.insertBefore(sibling, row)
+            }
+            row.querySelector('[data-rbac-value]').focus()
+        }
+
+        function rbacIconButton(label, iconAttrs, onClick, color) {
+            var button = document.createElement('nve-icon-button')
+            button.setAttribute('type', 'button')
+            button.setAttribute('container', 'flat')
+            button.setAttribute('aria-label', label)
+            button.setAttribute('title', label)
+            if (color) button.setAttribute('color', color)
+            var icon = document.createElement('nve-icon')
+            Object.keys(iconAttrs).forEach(function setIconAttr(name) {
+                icon.setAttribute(name, iconAttrs[name])
+            })
+            button.appendChild(icon)
+            button.addEventListener('click', onClick)
+            return button
+        }
+
+        function addRBACMapping(kind, mapping) {
+            var field = RBAC_MAPPING_FIELDS[kind]
+            var row = document.createElement('div')
+            row.setAttribute('data-rbac-mapping', kind)
+            row.setAttribute('nve-layout', 'row gap:sm align:vertical-center')
+            row.style.cssText =
+                'width: 100%; padding: var(--nve-ref-space-xs); border: 1px solid var(--nve-sys-color-border); border-radius: var(--nve-ref-border-radius-md)'
+
+            var valueField = document.createElement('nve-input')
+            valueField.style.cssText = 'flex: 1 1 auto; min-width: 0; width: 100%'
+            valueField.innerHTML = '<label></label><input type="text" data-rbac-value>'
+            valueField.querySelector('label').textContent = field.label
+            var valueInput = valueField.querySelector('input')
+            valueInput.placeholder = field.placeholder
+            valueInput.value = (mapping && mapping[field.property]) || ''
+            row.appendChild(valueField)
+
+            var roleField = document.createElement('nve-select')
+            roleField.style.flex = '0 0 11rem'
+            roleField.innerHTML = '<label>Orchestrator role</label>'
+            roleField.appendChild(createRBACRoleSelect(mapping && mapping.role))
+            row.appendChild(roleField)
+
+            ;['up', 'down'].forEach(function addMoveButton(direction) {
+                row.appendChild(
+                    rbacIconButton('Move mapping ' + direction, { name: 'chevron', direction: direction, size: 'xs' }, function moveRow() {
+                        moveRBACMapping(row, direction)
+                    })
+                )
+            })
+            row.appendChild(
+                rbacIconButton(
+                    'Remove mapping',
+                    { name: 'cancel', size: 'xs' },
+                    function removeRow() {
+                        row.remove()
+                    },
+                    'danger'
+                )
+            )
+
+            document.getElementById('rbac-' + kind + '-mappings').appendChild(row)
+            return row
+        }
+
+        function restoreRBACConfig(config) {
+            var normalized = config || { default_role: 'viewer', group_mappings: [], role_mappings: [], client_mappings: [] }
+            setFieldValue('field-rbac-default-role', normalized.default_role || 'viewer')
+            ;['group', 'role', 'client'].forEach(function clearMappings(kind) {
+                document.getElementById('rbac-' + kind + '-mappings').replaceChildren()
+            })
+            ;(normalized.group_mappings || []).forEach(function addGroupMapping(mapping) {
+                addRBACMapping('group', mapping)
+            })
+            ;(normalized.role_mappings || []).forEach(function addRoleMapping(mapping) {
+                addRBACMapping('role', mapping)
+            })
+            ;(normalized.client_mappings || []).forEach(function addClientMapping(mapping) {
+                addRBACMapping('client', mapping)
+            })
+        }
+
+        function buildRBACConfig() {
+            function collectMappings(kind) {
+                var field = RBAC_MAPPING_FIELDS[kind]
+                return Array.from(document.querySelectorAll('#rbac-' + kind + '-mappings [data-rbac-mapping]')).map(function readMapping(row, index) {
+                    var value = (row.querySelector('[data-rbac-value]').value || '').trim()
+                    if (!value) throw new Error(field.label + ' is required for ' + kind + ' mapping ' + (index + 1))
+                    var mapping = { role: row.querySelector('[data-rbac-role]').value }
+                    mapping[field.property] = value
+                    return mapping
+                })
+            }
+            return {
+                default_role: document.getElementById('field-rbac-default-role').value,
+                group_mappings: collectMappings('group'),
+                role_mappings: collectMappings('role'),
+                client_mappings: collectMappings('client'),
+            }
+        }
+
+        var SECRET_PLACEHOLDER_TYPES = [
+            { value: 'env', label: 'Environment variable', placeholder: 'ISSUE_TRACKER_TOKEN' },
+            { value: 'file', label: 'File', placeholder: '/workspace/secret.txt' },
+            { value: 'jsonfile', label: 'JSON file', placeholder: '/workspace/secrets.json:issue_tracker_token' },
+            { value: 'jsonfile_as_file', label: 'JSON file as file', placeholder: '/workspace/secrets.json:private_key' },
+        ]
+
+        function secretPlaceholderType(type) {
+            return SECRET_PLACEHOLDER_TYPES.find(function findType(option) {
+                return option.value === type
+            })
+        }
+
+        function updateSecretPlaceholderInput(row) {
+            var type = secretPlaceholderType(row.querySelector('[data-secret-placeholder]').value)
+            row.querySelector('[data-secret-placeholder-value]').placeholder = type.placeholder
+        }
+
+        function validateSecretPlaceholderValue(type, value, index) {
+            if (type === 'env' && !/^[A-Z_][A-Z0-9_]*$/.test(value)) {
+                throw new Error('Environment variable must use uppercase letters, digits, and underscores for secret mapping ' + (index + 1))
+            }
+            if (type === 'file' && (!value || /[{}]/.test(value))) {
+                throw new Error('File path is required for secret mapping ' + (index + 1))
+            }
+            if ((type === 'jsonfile' || type === 'jsonfile_as_file') && (value.lastIndexOf(':') <= 0 || value.lastIndexOf(':') === value.length - 1 || /[{}]/.test(value))) {
+                throw new Error('JSON file value must use path:field for secret mapping ' + (index + 1))
+            }
+        }
+
+        function buildSecretsConfig() {
+            var secrets = {}
+            document.querySelectorAll('#secret-mappings [data-secret-mapping]').forEach(function readSecretMapping(row, index) {
+                var name = (row.querySelector('[data-secret-name]').value || '').trim()
+                var type = row.querySelector('[data-secret-placeholder]').value
+                var value = (row.querySelector('[data-secret-placeholder-value]').value || '').trim()
+                if (!name) throw new Error('Secret name is required for secret mapping ' + (index + 1))
+                validateSecretPlaceholderValue(type, value, index)
+                if (Object.prototype.hasOwnProperty.call(secrets, name)) {
+                    throw new Error('Secret name ' + name + ' is mapped more than once')
+                }
+                secrets[name] = '{' + type + ':' + value + '}'
+            })
+            return secrets
+        }
+
+        function addSecretMapping(mapping) {
+            var row = document.createElement('div')
+            row.setAttribute('data-secret-mapping', '')
+            row.setAttribute('nve-layout', 'row gap:sm align:vertical-center')
+            row.style.cssText =
+                'width: 100%; padding: var(--nve-ref-space-xs); border: 1px solid var(--nve-sys-color-border); border-radius: var(--nve-ref-border-radius-md)'
+
+            var nameField = document.createElement('nve-input')
+            nameField.style.cssText = 'flex: 1 1 auto; min-width: 0; width: 100%'
+            nameField.innerHTML = '<label>Secret name</label><input type="text" data-secret-name>'
+            var nameInput = nameField.querySelector('input')
+            nameInput.placeholder = 'issue_tracker_token'
+            nameInput.value = (mapping && mapping.name) || ''
+            row.appendChild(nameField)
+
+            var typeField = document.createElement('nve-select')
+            typeField.style.flex = '0 0 13rem'
+            typeField.innerHTML = '<label>Source type</label><select data-secret-placeholder></select>'
+            var typeSelect = typeField.querySelector('select')
+            SECRET_PLACEHOLDER_TYPES.forEach(function addPlaceholderOption(type) {
+                var option = document.createElement('option')
+                option.value = type.value
+                option.textContent = type.label
+                typeSelect.appendChild(option)
+            })
+            typeSelect.value = secretPlaceholderType(mapping && mapping.type) ? mapping.type : 'env'
+            row.appendChild(typeField)
+
+            var valueField = document.createElement('nve-input')
+            valueField.style.cssText = 'flex: 1 1 auto; min-width: 0; width: 100%'
+            valueField.innerHTML = '<label>Source value</label><input type="text" data-secret-placeholder-value>'
+            var valueInput = valueField.querySelector('input')
+            valueInput.value = (mapping && mapping.value) || ''
+            row.appendChild(valueField)
+            typeSelect.addEventListener('change', function updatePlaceholder() {
+                updateSecretPlaceholderInput(row)
+            })
+            updateSecretPlaceholderInput(row)
+
+            row.appendChild(
+                rbacIconButton(
+                    'Remove secret mapping',
+                    { name: 'cancel', size: 'xs' },
+                    function removeRow() {
+                        row.remove()
+                    },
+                    'danger'
+                )
+            )
+            document.getElementById('secret-mappings').appendChild(row)
+            return row
+        }
+
+        function restoreSecretsConfig(secrets) {
+            var mappings = document.getElementById('secret-mappings')
+            mappings.replaceChildren()
+            Object.keys(secrets || {})
+                .sort()
+                .forEach(function addPersistedSecret(name) {
+                    var match = /^\{(env|file|jsonfile|jsonfile_as_file):([^{}]+)\}$/.exec(secrets[name])
+                    addSecretMapping({ name: name, type: match ? match[1] : 'env', value: match ? match[2] : '' })
+                })
+        }
+
+        document.getElementById('add-rbac-client-mapping').addEventListener('click', function () {
+            addRBACMapping('client').querySelector('[data-rbac-value]').focus()
+        })
+        document.getElementById('add-rbac-group-mapping').addEventListener('click', function () {
+            addRBACMapping('group').querySelector('[data-rbac-value]').focus()
+        })
+        document.getElementById('add-rbac-role-mapping').addEventListener('click', function () {
+            addRBACMapping('role').querySelector('[data-rbac-value]').focus()
+        })
+        document.getElementById('add-secret-mapping').addEventListener('click', function () {
+            addSecretMapping().querySelector('[data-secret-name]').focus()
+        })
+        // buildCumulativeTOML emits TOML for the module steps the user has
+        // actually configured so far, in registered order. A step the user
+        // has not gotten to yet emits an empty [modules.<name>] block whose
+        // required fields (e.g. slurm.sync_interval, syncnoderegistry.populator)
+        // are blank, and the smoke-test runtime build validates every module
+        // in the config -- so including those empty blocks fails the whole
+        // dispatch before the module under test is ever reached. We therefore
+        // include a module only when it has at least one value set, or it is a
+        // zero-field module (a valid empty table), plus the dependency closure
+        // so a required peer left at defaults (e.g. noderegistry for ssh) is
+        // never dropped.
+        //
+        // /config/step still receives the FULL set of configured modules on
+        // every call: the runner re-parses it to resolve dependencies and pick
+        // eligible smoke tests, and the persisted row becomes the active config
+        // after /finalize. Only not-yet-configured modules are withheld, so a
+        // re-run on one module never drops a previously-configured peer.
+        function buildCumulativeTOML() {
+            var perModule = {}
+            var order = []
+            document.querySelectorAll('.onboarding-step[data-step]').forEach(function collectStep(card) {
+                if (card.hidden) return
+                var name = card.getAttribute('data-step')
+                perModule[name] = { config: buildModuleConfigFromStep(card) }
+                order.push(name)
+            })
+
+            // Base inclusion: modules the user configured (non-empty), plus
+            // modules whose default/empty config is valid (zero-field modules
+            // and ones like featureflags whose only field is an optional
+            // checkbox). Modules with unmet required fields are left out until
+            // configured so they cannot fail the runtime build of an unrelated
+            // module's smoke test.
+            var include = {}
+            order.forEach(function includeConfigured(name) {
+                var configured = Object.keys(perModule[name].config).length > 0
+                var validWhenEmpty = moduleMeta[name] && moduleMeta[name].validWhenEmpty
+                if (configured || validWhenEmpty) {
+                    include[name] = true
+                }
+            })
+
+            // Pull in the transitive dependency closure so an included module's
+            // required peers are present even when left at defaults.
+            var changed = true
+            while (changed) {
+                changed = false
+                Object.keys(include).forEach(function pullDeps(name) {
+                    var meta = moduleMeta[name]
+                    if (!meta) return
+                    meta.deps.forEach(function addDep(dep) {
+                        if (perModule[dep] && !include[dep]) {
+                            include[dep] = true
+                            changed = true
+                        }
+                    })
+                })
+            }
+
+            var sections = []
+            var includedModules = []
+            order.forEach(function emitStep(name) {
+                if (!include[name]) return
+                sections.push(configToTOMLSection(name, perModule[name].config))
+                includedModules.push(name)
+            })
+            // Keep the raw fragment last so the resulting TOML reflects the
+            // order shown in the UI: wizard-generated module tables followed
+            // by the user's additional advanced tables. /config/step parses
+            // and validates the combined document before it can be finalized.
+            var advancedTOML = getAdvancedTOML()
+            if (advancedTOML) sections.push(advancedTOML)
+
+            return { toml: sections.join('\n\n'), modules: includedModules, configs: perModule }
+        }
+
+        function rememberPersistedModules(tomlBundle) {
+            tomlBundle.modules.forEach(function rememberModule(moduleName) {
+                wizardState.persistedModules[moduleName] = cloneModuleConfig(tomlBundle.configs[moduleName].config)
+            })
+        }
+
+        function configStepPayload(toml) {
+            var payload = {
+                module_configs_toml: toml,
+                rbac: buildRBACConfig(),
+                secrets: buildSecretsConfig(),
+            }
+            if (wizardState.editing) {
+                payload.base_config_id = wizardState.baseConfigID
+                payload.cluster_name = getClusterNameValue()
+                payload.csp = getCSPValue()
+                payload.change_reason = getFieldValue('field-change-reason')
+            }
+            return payload
+        }
+
+        async function maestroSmokeTestError(resp, action) {
+            var responseText = (await resp.text()).trim()
+            return 'Remediation Orchestrator ' + action + ' failed with HTTP ' + resp.status + (responseText ? ': ' + responseText : '')
+        }
+
+        async function pollWorkflowSmokeTest(moduleName, smokeTestID, configID, startedAt) {
+            if (Date.now() - startedAt > SMOKE_POLL_MAX_MS) {
+                var timedOut = { status: 'failed', message: 'Smoke test did not terminate within the wizard budget', smoke_test_id: smokeTestID }
+                updateModuleResult(moduleName, configID, timedOut)
+                return timedOut
+            }
+            var path =
+                wizardTenantAPIPrefix() +
+                '/config/' +
+                encodeURIComponent(configID) +
+                '/smoketest/' +
+                encodeURIComponent(smokeTestID) +
+                '/poll'
+            var resp = await maestro.fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' } })
+            if (!resp.ok) {
+                var moduleStatus = wizardState.moduleStatus[moduleName]
+                var moduleResults = moduleStatus && moduleStatus.configId === configID && moduleStatus.results
+                var pendingResult =
+                    moduleResults &&
+                    moduleResults.find(function findResult(result) {
+                        return result.smoke_test_id === smokeTestID
+                    })
+                var failedResult = {
+                    status: 'failed',
+                    message: await maestroSmokeTestError(resp, 'smoke-test poll'),
+                    smoke_test_id: smokeTestID,
+                    display_name: pendingResult && pendingResult.display_name,
+                }
+                updateModuleResult(moduleName, configID, failedResult)
+                return failedResult
+            }
+            var body = await resp.json()
+            var currentStatus = wizardState.moduleStatus[moduleName]
+            if (!currentStatus || currentStatus.configId !== configID) return body.result || {}
+            wizardState.configValidationStatus = body.config_validation_status || wizardState.configValidationStatus
+            var r = body.result || {}
+            if (r.status === 'pending') {
+                await new Promise(function (resolve) {
+                    return setTimeout(resolve, SMOKE_POLL_INTERVAL_MS)
+                })
+                currentStatus = wizardState.moduleStatus[moduleName]
+                if (!currentStatus || currentStatus.configId !== configID) return r
+                return pollWorkflowSmokeTest(moduleName, smokeTestID, configID, startedAt)
+            }
+            // Update the cached result in-place so renderSmokeResults sees
+            // the latest state on the next paint.
+            updateModuleResult(moduleName, configID, r)
+            return r
+        }
+
+        function updateModuleResult(moduleName, configID, newResult) {
+            var status = wizardState.moduleStatus[moduleName]
+            if (!status || status.configId !== configID || !status.results) return
+            for (var i = 0; i < status.results.length; i++) {
+                if (status.results[i].smoke_test_id === newResult.smoke_test_id) {
+                    status.results[i] = newResult
+                    break
+                }
+            }
+            renderSmokeResults(moduleName, status.results, recomputeAggregate(status.results))
+        }
+
+        function recomputeAggregate(results) {
+            // Mirrors the server's recomputeConfigStatus rules so the UI
+            // status banner agrees with /smoketest/run's response without
+            // a second round-trip.
+            if (!results || results.length === 0) return 'passed'
+            var anyFailed = false
+            var anyIncomplete = false
+            results.forEach(function (r) {
+                if (r.status === 'failed') anyFailed = true
+                if (r.status !== 'passed' && r.status !== 'failed' && r.status !== 'skipped') anyIncomplete = true
+            })
+            if (anyFailed) return 'failed'
+            if (anyIncomplete) return 'pending'
+            return 'passed'
+        }
+
+        async function saveModuleConfigForStep(moduleName) {
+            if (!wizardState.tenantUUID) {
+                maestro.displayNotification({ title: 'No active wizard tenant', description: 'Restart the wizard from the General step.', type: 'error' })
+                return false
+            }
+            // Refuse to save/check a module whose required fields are unfilled.
+            // If its config is empty and its empty config is invalid (not
+            // valid-when-empty), the membership rule omits it from the config,
+            // yet the no-test path would still report it "passed"/"Saved" — so
+            // onboarding could finalize without it. Blank valid-empty modules
+            // (e.g. featureflags) are allowed; partial-but-invalid configs are
+            // caught server-side at /config/step. This also catches a blank
+            // dependency module (e.g. command) the finalize gate makes the user
+            // save.
+            var clickedCard = document.querySelector('.onboarding-step[data-step="' + cssEscape(moduleName) + '"]')
+            var clickedConfig = clickedCard ? buildModuleConfigFromStep(clickedCard) : {}
+            var validWhenEmpty = moduleMeta[moduleName] && moduleMeta[moduleName].validWhenEmpty
+            if (Object.keys(clickedConfig).length === 0 && !validWhenEmpty) {
+                var displayName = (moduleMeta[moduleName] && moduleMeta[moduleName].displayName) || moduleName
+                maestro.displayNotification({
+                    title: displayName + ' needs configuration',
+                    description: 'Fill in its required fields before saving, or deselect it.',
+                    type: 'error',
+                })
+                return false
+            }
+
+            var tomlBundle = buildCumulativeTOML()
+            if (!tomlBundle.modules.length) {
+                maestro.displayNotification({ title: 'No module configs to send', type: 'warning' })
+                return false
+            }
+
+            var stepResp = await maestro.fetch(wizardTenantAPIPrefix() + '/config/step', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(configStepPayload(tomlBundle.toml)),
+            })
+            if (!stepResp.ok) {
+                var stepErr = await stepResp.text()
+                throw new Error(stepErr || 'config/step failed with status ' + stepResp.status)
+            }
+            var stepBody = await stepResp.json()
+            var configID = stepBody.config_id
+            wizardState.configValidationStatus = stepBody.validation_status || ''
+            rememberPersistedModules(tomlBundle)
+
+            return configID
+        }
+
+        async function runSmokeTestsForModule(moduleName) {
+            var configID = await saveModuleConfigForStep(moduleName)
+            if (!configID) return false
+
+            var modulesToRun = [moduleName]
+            Object.keys(wizardState.moduleStatus).forEach(function appendStaleModules(name) {
+                if (name === moduleName) return
+                var cached = wizardState.moduleStatus[name]
+                if (cached && cached.configId !== configID) modulesToRun.push(name)
+            })
+
+            var clickedPassed = false
+            for (var i = 0; i < modulesToRun.length; i++) {
+                var name = modulesToRun[i]
+                var completed = wizardState.moduleStatus[name]
+                var passed =
+                    name !== moduleName && completed && completed.skipped
+                        ? await skipSmokeTestsAgainstConfig(name, configID)
+                        : await runSmokeTestsAgainstConfig(name, configID)
+                if (name === moduleName) clickedPassed = passed
+            }
+            return clickedPassed
+        }
+
+        async function skipSmokeTestsForModule(moduleName) {
+            var configID = await saveModuleConfigForStep(moduleName)
+            if (!configID) return false
+
+            var modulesToRefresh = [moduleName]
+            Object.keys(wizardState.moduleStatus).forEach(function appendStaleModules(name) {
+                if (name === moduleName) return
+                var cached = wizardState.moduleStatus[name]
+                if (cached && cached.configId !== configID) modulesToRefresh.push(name)
+            })
+
+            // Walk every stale sibling the way Run Checks does so one
+            // failed refresh cannot leave the rest bound to the previous
+            // config row. Skip of the clicked module already succeeded
+            // by the time a sibling Run Checks returns false, so surface
+            // those failures instead of returning quietly.
+            var failedRefresh = []
+            for (var i = 0; i < modulesToRefresh.length; i++) {
+                var name = modulesToRefresh[i]
+                var cached = wizardState.moduleStatus[name]
+                var skipped = name === moduleName || (cached && cached.skipped)
+                var completed = skipped ? await skipSmokeTestsAgainstConfig(name, configID) : await runSmokeTestsAgainstConfig(name, configID)
+                if (!completed) failedRefresh.push(name)
+            }
+            if (failedRefresh.length) {
+                maestro.displayNotification({
+                    title: 'Some module checks did not complete',
+                    description:
+                        'Refreshing ' + failedRefresh.join(', ') + ' against the latest configuration did not complete; fix the module and try again',
+                    type: 'error',
+                })
+                return false
+            }
+            return true
+        }
+
+        // refreshLatestConfigBeforeFinalize ensures the latest
+        // tenant_configs row corresponds to the CURRENT visible-module
+        // set and has smoke-test rows for every previously-passed
+        // module. Called from the Submit handler so an unchecked module
+        // (or any other path that mutated the cumulative TOML without
+        // a follow-up Run Checks) can't leave /finalize activating a
+        // stale config row that still contained the removed module.
+        async function refreshLatestConfigBeforeFinalize() {
+            var tomlBundle = buildCumulativeTOML()
+
+            var stepResp = await maestro.fetch(wizardTenantAPIPrefix() + '/config/step', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(configStepPayload(tomlBundle.toml)),
+            })
+            if (!stepResp.ok) {
+                var stepErr = await stepResp.text()
+                throw new Error(stepErr || 'config/step failed with status ' + stepResp.status)
+            }
+            var stepBody = await stepResp.json()
+            var configID = stepBody.config_id
+            wizardState.configValidationStatus = stepBody.validation_status || ''
+            rememberPersistedModules(tomlBundle)
+
+            // For each visible module whose cached pass is on an older
+            // row, re-run its smoke tests against the new row so the
+            // server's per-config aggregate has rows for every eligible
+            // test. If the TOML didn't change, config_id matches every
+            // cached pass and this loop is a no-op.
+            var staleModules = []
+            document.querySelectorAll('.onboarding-step[data-step]').forEach(function (card) {
+                if (card.hidden) return
+                var name = card.getAttribute('data-step')
+                var cached = wizardState.moduleStatus[name]
+                if (cached && (cached.passed || cached.skipped) && cached.configId !== configID) {
+                    staleModules.push(name)
+                }
+            })
+            for (var i = 0; i < staleModules.length; i++) {
+                var moduleName = staleModules[i]
+                var cached = wizardState.moduleStatus[moduleName]
+                var completed = cached.skipped ? await skipSmokeTestsAgainstConfig(moduleName, configID) : await runSmokeTestsAgainstConfig(moduleName, configID)
+                if (!completed) {
+                    throw new Error('Refreshing ' + moduleName + ' against the latest configuration did not complete; fix the module and try again')
+                }
+            }
+            return configID
+        }
+
+        function incompleteModuleNames() {
+            var pendingModules = []
+            document.querySelectorAll('.onboarding-step[data-step]').forEach(function (card) {
+                if (card.hidden) return
+                var name = card.getAttribute('data-step')
+                var status = wizardState.moduleStatus[name]
+                if (!status || (!status.passed && !status.skipped)) pendingModules.push(name)
+            })
+            return pendingModules
+        }
+
+        function requireCompletedModuleSteps() {
+            var pendingModules = incompleteModuleNames()
+            if (pendingModules.length === 0) return true
+            maestro.displayNotification({
+                title: 'Some module steps are not complete',
+                description: 'Finish each step (Run Checks, or Save for modules without checks) for: ' + pendingModules.join(', '),
+                type: 'warning',
+            })
+            return false
+        }
+
+        // runSmokeTestsAgainstConfig runs one module's tests against the
+        // supplied config_id, paints results + the header badge, and
+        // returns whether the aggregate passed. Used both for the
+        // user-clicked module and for any auto-refreshed prior passes.
+        async function runSmokeTestsAgainstConfig(moduleName, configID) {
+            var runResp = await maestro.fetch(
+                wizardTenantAPIPrefix() + '/config/' + encodeURIComponent(configID) + '/smoketest/run',
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ module_name: moduleName }),
+                }
+            )
+            if (!runResp.ok) {
+                var failedResult = {
+                    status: 'failed',
+                    message: await maestroSmokeTestError(runResp, 'smoke-test run'),
+                    smoke_test_id: moduleName + '.maestro-request',
+                    display_name: 'Remediation Orchestrator request',
+                }
+                wizardState.moduleStatus[moduleName] = { configId: configID, passed: false, results: [failedResult] }
+                renderSmokeResults(moduleName, [failedResult], 'failed')
+                markStepRunChecks(moduleName, false)
+                return false
+            }
+            var runBody = await runResp.json()
+            var results = runBody.results || []
+            wizardState.configValidationStatus = runBody.config_validation_status || wizardState.configValidationStatus
+            wizardState.moduleStatus[moduleName] = { configId: configID, passed: false, results: results.slice() }
+            renderSmokeResults(moduleName, results, recomputeAggregate(results))
+
+            var pendings = results.filter(function isPending(r) {
+                return r.status === 'pending'
+            })
+            var startedAt = Date.now()
+            for (var i = 0; i < pendings.length; i++) {
+                await pollWorkflowSmokeTest(moduleName, pendings[i].smoke_test_id, configID, startedAt)
+                var currentStatus = wizardState.moduleStatus[moduleName]
+                if (!currentStatus || currentStatus.configId !== configID) return false
+            }
+
+            var completedStatus = wizardState.moduleStatus[moduleName]
+            if (!completedStatus || completedStatus.configId !== configID) return false
+            var finalResults = completedStatus.results
+            var aggregate = recomputeAggregate(finalResults)
+            wizardState.moduleStatus[moduleName].passed = aggregate === 'passed'
+            renderSmokeResults(moduleName, finalResults, aggregate)
+            markStepRunChecks(moduleName, wizardState.moduleStatus[moduleName].passed)
+            return wizardState.moduleStatus[moduleName].passed
+        }
+
+        async function skipSmokeTestsAgainstConfig(moduleName, configID) {
+            var response = await maestro.fetch(
+                wizardTenantAPIPrefix() + '/config/' + encodeURIComponent(configID) + '/smoketest/skip',
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ module_name: moduleName }),
+                }
+            )
+            if (!response.ok) {
+                throw new Error(await maestroSmokeTestError(response, 'skip checks'))
+            }
+            var body = await response.json()
+            var results = body.results || []
+            wizardState.configValidationStatus = body.config_validation_status || wizardState.configValidationStatus
+            wizardState.moduleStatus[moduleName] = { configId: configID, passed: false, skipped: true, results: results }
+            renderSmokeResults(moduleName, results, 'skipped')
+            markStepSkipped(moduleName)
+            return true
+        }
+
+        function markStepRunChecks(stepName, passed) {
+            var card = document.querySelector('.onboarding-step[data-step="' + cssEscape(stepName) + '"]')
+            if (!card) return
+            var statusEl = card.querySelector('.step-status')
+            if (!statusEl) return
+            // Modules with no smoke test are persisted, not checked, so the
+            // badge reads "Saved" rather than implying a check ran.
+            var saveOnly = card.querySelector('.step-done-btn[data-save-only]') !== null
+            if (passed) {
+                statusEl.innerHTML =
+                    (saveOnly ? '<nve-badge status="success">Saved</nve-badge>' : '<nve-badge status="success">Checks Passed</nve-badge>') +
+                    (pristineStepStatusHTML[stepName] || '')
+            } else {
+                statusEl.innerHTML = '<nve-badge status="danger">Checks Failed</nve-badge>' + (pristineStepStatusHTML[stepName] || '')
+            }
+        }
+
+        function markStepSkipped(stepName) {
+            var card = document.querySelector('.onboarding-step[data-step="' + cssEscape(stepName) + '"]')
+            if (!card) return
+            var statusEl = card.querySelector('.step-status')
+            if (statusEl) statusEl.innerHTML = '<nve-badge status="warning">Checks Skipped</nve-badge>' + (pristineStepStatusHTML[stepName] || '')
+        }
+
+        // pristineStepStatusHTML caches each step header's initial status-area
+        // markup so invalidateModuleChecks can restore it verbatim. Without
+        // this we'd hard-code the "Edit" affordance in JS, which would drift
+        // from the template the day someone tweaks the icon or button shape.
+        var pristineStepStatusHTML = {}
+        document.querySelectorAll('.onboarding-step[data-step]').forEach(function (card) {
+            var name = card.getAttribute('data-step')
+            var statusEl = card.querySelector('.step-status')
+            if (statusEl) pristineStepStatusHTML[name] = statusEl.innerHTML
+        })
+
+        // invalidateModuleChecks drops a module's recorded Run Checks pass
+        // any time its config fields change. Without this, an edit after a
+        // green badge would leave the badge (and wizardState) stale —
+        // Complete Onboarding would finalize the pre-edit /config/step row
+        // and the user's changes would silently never reach the server.
+        function invalidateModuleChecks(moduleName) {
+            if (!wizardState.moduleStatus[moduleName]) return
+            delete wizardState.moduleStatus[moduleName]
+
+            var card = document.querySelector('.onboarding-step[data-step="' + cssEscape(moduleName) + '"]')
+            if (!card) return
+
+            var statusEl = card.querySelector('.step-status')
+            if (statusEl && pristineStepStatusHTML[moduleName] !== undefined) {
+                statusEl.innerHTML = pristineStepStatusHTML[moduleName]
+            }
+
+            var resultsContainer = card.querySelector('.step-smoke-results')
+            if (resultsContainer) {
+                resultsContainer.style.display = 'none'
+                resultsContainer.innerHTML = ''
+            }
+        }
+
+        function invalidateAllModuleChecks() {
+            Object.keys(wizardState.moduleStatus).forEach(function invalidateModule(moduleName) {
+                invalidateModuleChecks(moduleName)
+            })
+            wizardState.configValidationStatus = 'pending'
+        }
+
+        // Delegated listener per step card: any edit to a descendant
+        // input/select/textarea invalidates that module's recorded checks
+        // so the gate logic naturally refuses Submit until the user
+        // re-runs Run Checks against the updated config.
+        document.querySelectorAll('.onboarding-step[data-step]').forEach(function (card) {
+            var moduleName = card.getAttribute('data-step')
+            function handleEdit(event) {
+                if (event.target && event.target.matches('input, select, textarea')) {
+                    invalidateModuleChecks(moduleName)
+                }
+            }
+            card.addEventListener('input', handleEdit)
+            card.addEventListener('change', handleEdit)
+        })
+
+        document.querySelectorAll('.step-done-btn').forEach(function (btn) {
+            btn.addEventListener('click', async function () {
+                var stepName = btn.getAttribute('data-step')
+                btn.setAttribute('loading', '')
+                btn.setAttribute('disabled', '')
+                try {
+                    // runSmokeTestsForModule paints the badge for every
+                    // module it runs (current + auto-refreshed stale
+                    // peers), so the click handler doesn't need a second
+                    // markStepRunChecks call.
+                    await runSmokeTestsForModule(stepName)
+                } catch (err) {
+                    maestro.displayNotification({ title: 'Smoke tests failed to run', description: err.message, type: 'error' })
+                } finally {
+                    btn.removeAttribute('loading')
+                    btn.removeAttribute('disabled')
+                }
+            })
+        })
+
+        document.querySelectorAll('.step-skip-checks-btn').forEach(function (btn) {
+            btn.addEventListener('click', async function () {
+                var stepName = btn.getAttribute('data-step')
+                var result = await maestro.displayModal({
+                    title: 'Skip checks?',
+                    content:
+                        '<p nve-text="body">Skipping checks can activate an incorrect configuration in this environment. Continue only when you understand the operational risk.</p>',
+                    buttons: [{ label: 'Skip Checks', value: 'skip', color: 'danger' }],
+                    cancelLabel: 'Cancel',
+                })
+                if (!result.confirmed) return
+                btn.setAttribute('loading', '')
+                btn.setAttribute('disabled', '')
+                try {
+                    await skipSmokeTestsForModule(stepName)
+                } catch (err) {
+                    maestro.displayNotification({ title: 'Failed to skip checks', description: err.message, type: 'error' })
+                } finally {
+                    btn.removeAttribute('loading')
+                    btn.removeAttribute('disabled')
+                }
+            })
+        })
+
+        async function autoSaveFieldlessModules() {
+            var modulesToSave = []
+            document.querySelectorAll('.onboarding-step[data-step]').forEach(function collectFieldlessModule(card) {
+                if (card.hidden || card.querySelector('[data-json-path]')) return
+                if (!card.querySelector('.step-done-btn[data-save-only]')) return
+                var moduleName = card.getAttribute('data-step')
+                var state = wizardState.moduleStatus[moduleName]
+                if (!state || !state.passed) modulesToSave.push(moduleName)
+            })
+
+            for (var i = 0; i < modulesToSave.length; i++) {
+                var passed = await runSmokeTestsForModule(modulesToSave[i])
+                if (!passed) throw new Error('Failed to save ' + modulesToSave[i])
+            }
+        }
+
+        async function enterConfigureStage() {
+            showStage('configure')
+            btnNext.setAttribute('loading', '')
+            btnNext.setAttribute('disabled', '')
+            try {
+                await autoSaveFieldlessModules()
+            } catch (err) {
+                maestro.displayNotification({ title: 'Failed to save modules with no configuration', description: err.message, type: 'error' })
+            } finally {
+                btnNext.removeAttribute('loading')
+                btnNext.removeAttribute('disabled')
+            }
+        }
+
+        // Prevent Enter key inside text inputs from submitting the form.
+        // Only the explicit footer Next/Complete button should advance / submit.
+        document.querySelectorAll('#onboarding-form input[type="text"]').forEach(function (input) {
+            input.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault()
+                }
+            })
+        })
+
+        // moduleMeta is a lookup of moduleName -> { deps: string[], displayName: string, validWhenEmpty: bool }
+        // sourced from the rendered switch inputs. It powers the dependency-closure logic
+        // so selecting a module also pulls in (and locks) the modules it depends on, and
+        // the membership rule so a selected module with a valid empty config is persisted.
+        var moduleMeta = (function () {
+            var meta = {}
+            document.querySelectorAll('[data-module-option]').forEach(function (el) {
+                var name = el.getAttribute('data-module-option')
+                var depsRaw = el.getAttribute('data-module-deps') || 'null'
+                var deps = []
+                try {
+                    var parsed = JSON.parse(depsRaw)
+                    if (Array.isArray(parsed)) deps = parsed
+                } catch (_) {}
+                meta[name] = {
+                    deps: deps,
+                    displayName: el.getAttribute('data-module-display-name') || name,
+                    validWhenEmpty: el.getAttribute('data-module-valid-empty') === 'true',
+                }
+            })
+            return meta
+        })()
+
+        // userSelected tracks which switches the user has explicitly toggled on,
+        // separate from auto-locked dependency state.
+        var userSelected = new Set()
+        var selectionSaveQueue = Promise.resolve()
+
+        // computeRequiredBy returns a Map<moduleName, Set<displayName>> describing,
+        // for every module pulled in transitively, the user-selected modules that
+        // require it. Modules in userSelected are not present in the result.
+        function computeRequiredBy() {
+            var requiredBy = new Map()
+            userSelected.forEach(function (root) {
+                var stack = [root]
+                var seen = new Set([root])
+                while (stack.length > 0) {
+                    var current = stack.pop()
+                    var deps = (moduleMeta[current] && moduleMeta[current].deps) || []
+                    for (var i = 0; i < deps.length; i++) {
+                        var depName = deps[i]
+                        if (!moduleMeta[depName]) continue
+                        if (!userSelected.has(depName)) {
+                            if (!requiredBy.has(depName)) requiredBy.set(depName, new Set())
+                            requiredBy.get(depName).add(moduleMeta[root].displayName)
+                        }
+                        if (!seen.has(depName)) {
+                            seen.add(depName)
+                            stack.push(depName)
+                        }
+                    }
+                }
+            })
+            return requiredBy
+        }
+
+        function applyModuleSelection() {
+            var requiredBy = computeRequiredBy()
+            var closure = new Set(userSelected)
+            requiredBy.forEach(function (_, name) {
+                closure.add(name)
+            })
+
+            document.querySelectorAll('[data-module-option]').forEach(function (el) {
+                var name = el.getAttribute('data-module-option')
+                var sw = el.closest('[data-module-switch]')
+                var depMessage = sw ? sw.querySelector('[data-dep-message]') : null
+                if (requiredBy.has(name)) {
+                    el.checked = true
+                    el.disabled = true
+                    if (sw) sw.setAttribute('disabled', '')
+                    var sources = Array.from(requiredBy.get(name)).sort().join(', ')
+                    if (depMessage) {
+                        // Show a short marker after the module's existing description.
+                        // Hovering the marker reveals which user-selected modules required
+                        // this one (driven by the shared onboarding-module-dep-tooltip).
+                        depMessage.innerHTML =
+                            '<span nve-text="body sm italic" status="info" interestfor="onboarding-module-dep-tooltip" data-tooltip-content="' +
+                            escapeHTML('Required by ' + sources) +
+                            '" style="cursor: help">(automatically enabled)</span>'
+                        depMessage.style.display = ''
+                    }
+                } else {
+                    el.checked = userSelected.has(name)
+                    el.disabled = false
+                    if (sw) sw.removeAttribute('disabled')
+                    if (depMessage) {
+                        depMessage.innerHTML = ''
+                        depMessage.style.display = 'none'
+                    }
+                }
+            })
+
+            document.querySelectorAll('.onboarding-step[data-step]').forEach(function (card) {
+                card.hidden = !closure.has(card.getAttribute('data-step'))
+            })
+
+            // Drop cached Run Checks passes for any module no longer in
+            // the active selection. Without this an unchecked module's
+            // moduleStatus would survive — the Submit gate ignores
+            // hidden cards but /finalize still activates the latest
+            // tenant_configs row, whose persisted TOML included the
+            // now-removed module's section. Clearing the entries makes
+            // the next Run Checks (or the Submit pre-finalize refresh)
+            // rebuild the cumulative TOML from the new visible set.
+            if (typeof wizardState !== 'undefined' && wizardState && wizardState.moduleStatus) {
+                Object.keys(wizardState.moduleStatus).forEach(function clearDropped(name) {
+                    if (!closure.has(name)) invalidateModuleChecks(name)
+                })
+            }
+            return closure
+        }
+
+        function selectedModuleNames() {
+            return Array.from(userSelected).sort()
+        }
+
+        function queueSelectedModulesSave() {
+            var selectedModules = selectedModuleNames()
+            if (wizardState.editing) {
+                return Promise.resolve({ config_invalidated: false, selected_modules: selectedModules })
+            }
+            var save = selectionSaveQueue.then(function saveSelectedModules() {
+                return patchWizardState({ selected_modules: selectedModules }).then(function markConfigPending(result) {
+                    if (result.config_invalidated) wizardState.configValidationStatus = 'pending'
+                    return result
+                })
+            })
+            selectionSaveQueue = save.catch(function keepSelectionQueueUsable() {
+                return undefined
+            })
+            return save
+        }
+
+        document.querySelectorAll('[data-module-option]').forEach(function (el) {
+            el.addEventListener('change', function handleModuleSelectionChange() {
+                var name = el.getAttribute('data-module-option')
+                if (el.disabled) return
+                if (el.checked) {
+                    userSelected.add(name)
+                } else {
+                    userSelected.delete(name)
+                }
+                applyModuleSelection()
+                queueSelectedModulesSave().catch(function displaySelectionSaveError(err) {
+                    maestro.displayNotification({ title: 'Failed to save module selection', description: err.message, type: 'error' })
+                })
+            })
+        })
+
+        btnBack.addEventListener('click', function () {
+            var i = stageIndex(currentStage)
+            if (i > 0) showStage(STAGES[i - 1])
+        })
+
+        btnNext.addEventListener('click', async function () {
+            if (currentStage === 'general') {
+                var errors = validateForm()
+                if (errors.length > 0) {
+                    maestro.displayNotification({
+                        title: 'Missing required fields',
+                        description: errors
+                            .map(function (e) {
+                                return e.replace(' is required', '')
+                            })
+                            .join(', '),
+                        type: 'warning',
+                    })
+                    return
+                }
+                // General Next is the wizard's two-phase create entrypoint:
+                // POST /api/v1/tenant with General-only fields creates a
+                // 'configuring' tenant. Module configs land later via
+                // /config/step, gated by the per-module smoke tests on
+                // the Configure stage's Run Checks click.
+                if (!wizardState.tenantUUID) {
+                    btnNext.setAttribute('loading', '')
+                    btnNext.setAttribute('disabled', '')
+                    try {
+                        await createWizardTenant()
+                    } catch (err) {
+                        maestro.displayNotification({ title: 'Failed to start onboarding', description: err.message, type: 'error' })
+                        btnNext.removeAttribute('loading')
+                        btnNext.removeAttribute('disabled')
+                        return
+                    }
+                    btnNext.removeAttribute('loading')
+                    btnNext.removeAttribute('disabled')
+                } else {
+                    // Coming back into General with an existing wizard
+                    // tenant: PATCH the editable General fields so the
+                    // user can correct typos without restarting.
+                    try {
+                        await patchWizardTenant()
+                    } catch (err) {
+                        maestro.displayNotification({ title: 'Failed to update tenant info', description: err.message, type: 'error' })
+                        return
+                    }
+                }
+                showStage('select')
+            } else if (currentStage === 'select') {
+                applyModuleSelection()
+                try {
+                    await queueSelectedModulesSave()
+                } catch (err) {
+                    maestro.displayNotification({ title: 'Failed to save module selection', description: err.message, type: 'error' })
+                    return
+                }
+                await enterConfigureStage()
+            } else if (currentStage === 'configure') {
+                if (!requireCompletedModuleSteps()) return
+                showStage('settings')
+            } else if (currentStage === 'settings') {
+                document.getElementById('onboarding-form').requestSubmit()
+            }
+        })
+
+        async function createWizardTenant() {
+            var resp = await maestro.fetch('/api/v1/tenant', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    id: getFieldValue('field-id'),
+                    display_name: getFieldValue('field-display-name'),
+                    cluster_name: getFieldValue('field-id'),
+                    csp: getCSPValue(),
+                    cluster_type: getFieldValue('field-cluster-type'),
+                }),
+            })
+            if (!resp.ok) {
+                var errText = await resp.text()
+                throw new Error(errText || 'tenant create failed with status ' + resp.status)
+            }
+            var body = await resp.json()
+            if (!body.uuid) {
+                throw new Error('tenant create returned no uuid')
+            }
+            wizardState.tenantUUID = body.uuid
+            btnDiscard.removeAttribute('hidden')
+        }
+
+        async function patchWizardState(payload) {
+            var resp = await maestro.fetch('/api/v1/tenant/' + encodeURIComponent(wizardState.tenantUUID), {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            })
+            if (!resp.ok) {
+                var errText = await resp.text()
+                throw new Error(errText || 'tenant patch failed with status ' + resp.status)
+            }
+            return resp.json()
+        }
+
+        async function patchWizardTenant() {
+            if (wizardState.editing) {
+                var original = wizardState.originalGeneral || {}
+                if (getCSPValue() !== original.csp) {
+                    invalidateAllModuleChecks()
+                }
+                return
+            }
+            var result = await patchWizardState({
+                id: getFieldValue('field-id'),
+                display_name: getFieldValue('field-display-name'),
+                cluster_name: getFieldValue('field-id'),
+                csp: getCSPValue(),
+                cluster_type: getFieldValue('field-cluster-type'),
+            })
+            if (result.config_invalidated) invalidateAllModuleChecks()
+        }
+
+        btnDiscard.addEventListener('click', async function () {
+            if (!wizardState.tenantUUID) return
+            if (wizardState.editing) {
+                var editResult = await maestro.displayModal({
+                    title: 'Cancel configuration changes',
+                    content: '<p nve-text="body">The current active configuration will remain unchanged.</p>',
+                    buttons: [{ label: 'Discard Changes', value: 'discard', color: 'danger' }],
+                    cancelLabel: 'Keep editing',
+                })
+                if (editResult.confirmed) {
+                    window.location.assign('/tenants/' + encodeURIComponent(wizardState.tenantUUID))
+                }
+                return
+            }
+            var { confirmed } = await maestro.displayModal({
+                title: 'Discard onboarding wizard',
+                content:
+                    '<p nve-text="body">This will soft-delete the in-progress tenant and any module configs added so far. The tenant record stays in the audit history but becomes invisible to the rest of the orchestrator.</p>',
+                buttons: [{ label: 'Discard', value: 'discard', color: 'danger' }],
+                cancelLabel: 'Keep editing',
+            })
+            if (!confirmed) return
+            var resp = await maestro.fetch('/api/v1/tenant/' + encodeURIComponent(wizardState.tenantUUID), { method: 'DELETE' })
+            if (!resp.ok) {
+                var errText = await resp.text()
+                maestro.displayNotification({ title: 'Discard failed', description: errText || 'status ' + resp.status, type: 'error' })
+                return
+            }
+            // Reload so every cached wizard state (selected modules,
+            // module statuses, advanced TOML) returns to its initial
+            // value. Cheap and bulletproof vs. trying to surgically
+            // reset every closure variable.
+            window.location.reload()
+        })
+
+        var advancedVisible = false
+        var rawConfigCard = document.getElementById('raw-config-card')
+        var toggleAdvancedButton = document.getElementById('toggle-advanced')
+        toggleAdvancedButton.addEventListener('click', function (e) {
+            e.preventDefault()
+            advancedVisible = !advancedVisible
+            rawConfigCard.style.display = advancedVisible ? '' : 'none'
+            toggleAdvancedButton.setAttribute('aria-expanded', String(advancedVisible))
+            document.getElementById('toggle-advanced-label').textContent = advancedVisible ? 'Hide Advanced Config' : 'Show Advanced Config'
+            if (!advancedVisible) {
+                clearTOMLValidation()
+            } else {
+                scheduleTOMLValidation(0)
+            }
+        })
+
+        var tomlValidation = { valid: true, error: '', modules: [], pending: false }
+        var tomlValidationTimer = null
+        var tomlValidationSeq = 0
+        var tomlStatusEl = document.getElementById('module-configs-status')
+        var tomlTextarea = document.getElementById('field-module-configs')
+
+        function renderTOMLValidation() {
+            var value = (tomlTextarea.value || '').trim()
+            if (!advancedVisible || !value) {
+                tomlStatusEl.style.display = 'none'
+                tomlStatusEl.innerHTML = ''
+                return
+            }
+            tomlStatusEl.style.display = ''
+            if (tomlValidation.pending) {
+                tomlStatusEl.innerHTML =
+                    '<nve-icon name="refresh" size="xs" style="--color: var(--nve-sys-contrast-mute-color)"></nve-icon>' +
+                    '<span nve-text="body sm muted">Validating TOML...</span>'
+                return
+            }
+            if (tomlValidation.valid) {
+                var modulesLabel = tomlValidation.modules.length ? 'Valid TOML · modules: ' + tomlValidation.modules.join(', ') : 'Valid TOML'
+                tomlStatusEl.innerHTML =
+                    '<nve-icon name="checkmark-circle" appearance="solid" size="xs" status="success"></nve-icon>' +
+                    '<span nve-text="body sm" status="success">' +
+                    escapeHTML(modulesLabel) +
+                    '</span>'
+            } else {
+                tomlStatusEl.innerHTML =
+                    '<nve-icon name="exclamation-circle" appearance="solid" size="xs" status="error"></nve-icon>' +
+                    '<span nve-text="body sm" status="error">' +
+                    escapeHTML(tomlValidation.error || 'Invalid TOML') +
+                    '</span>'
+            }
+        }
+
+        function escapeHTML(s) {
+            return String(s).replace(/[&<>"']/g, function (c) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+            })
+        }
+
+        function clearTOMLValidation() {
+            tomlValidation = { valid: true, error: '', modules: [], pending: false }
+            renderTOMLValidation()
+        }
+
+        async function runTOMLValidation() {
+            var value = (tomlTextarea.value || '').trim()
+            if (!value) {
+                clearTOMLValidation()
+                return
+            }
+            var seq = ++tomlValidationSeq
+            tomlValidation.pending = true
+            renderTOMLValidation()
+            try {
+                var resp = await maestro.fetch('/api/v1/tenant', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        validate_only: true,
+                        module_configs_toml: value,
+                        preserve_advanced_modules: wizardState.editing,
+                    }),
+                })
+                if (seq !== tomlValidationSeq) return
+                var data = resp.ok ? await resp.json() : { valid: false, error: 'validation request failed' }
+                tomlValidation = {
+                    valid: !!data.valid,
+                    error: data.error || '',
+                    modules: data.modules || [],
+                    pending: false,
+                }
+            } catch (err) {
+                if (seq !== tomlValidationSeq) return
+                tomlValidation = { valid: false, error: err.message || 'validation failed', modules: [], pending: false }
+            }
+            renderTOMLValidation()
+        }
+
+        function scheduleTOMLValidation(delayMs) {
+            if (tomlValidationTimer) clearTimeout(tomlValidationTimer)
+            tomlValidationTimer = setTimeout(runTOMLValidation, typeof delayMs === 'number' ? delayMs : 400)
+        }
+
+        tomlTextarea.addEventListener('input', function () {
+            scheduleTOMLValidation(400)
+        })
+
+        function getFieldValue(id) {
+            var el = document.getElementById(id)
+            if (!el) return ''
+            return (el.value || '').trim()
+        }
+
+        function getCSPValue() {
+            var value = getFieldValue('field-csp')
+            var options = document.querySelectorAll('#field-csp-options option')
+            for (var i = 0; i < options.length; i++) {
+                if (options[i].value === value || options[i].label === value) {
+                    return options[i].value
+                }
+            }
+            return value
+        }
+
+        function getClusterNameValue() {
+            if (wizardState.editing && wizardState.originalGeneral) {
+                return wizardState.originalGeneral.clusterName
+            }
+            return getFieldValue('field-id')
+        }
+
+        function setFieldValue(id, value) {
+            var el = document.getElementById(id)
+            if (!el) throw new Error('missing onboarding field: ' + id)
+            var normalized = value || ''
+            if (
+                el.tagName === 'SELECT' &&
+                normalized &&
+                !Array.from(el.options).some(function optionMatches(option) {
+                    return option.value === normalized
+                })
+            ) {
+                var option = document.createElement('option')
+                option.value = normalized
+                option.textContent = normalized + ' (current value)'
+                option.setAttribute('data-restored-option', '')
+                el.appendChild(option)
+            }
+            el.value = normalized
+        }
+
+        function getNestedValue(obj, path) {
+            var current = obj
+            var parts = path.split('.')
+            for (var i = 0; i < parts.length; i++) {
+                if (current === null || current === undefined || typeof current !== 'object') return undefined
+                current = current[parts[i]]
+            }
+            return current
+        }
+
+        function cloneModuleConfig(config) {
+            return JSON.parse(JSON.stringify(config || {}))
+        }
+
+        function restoreModuleControl(el, value) {
+            if (value === undefined || value === null) return
+            if (el.type === 'checkbox') {
+                el.checked = value === true
+                return
+            }
+            var fieldType = el.getAttribute('data-field-type')
+            if (fieldType === 'text_list' && Array.isArray(value)) {
+                el.value = value.join(', ')
+                return
+            }
+            if (fieldType === 'key_value_map' && typeof value === 'object') {
+                el.value = Object.keys(value)
+                    .sort()
+                    .map(function formatMapEntry(key) {
+                        return key + ' = ' + value[key]
+                    })
+                    .join('\n')
+                return
+            }
+            el.value = String(value)
+        }
+
+        function restoreSelectedModules(moduleNames) {
+            userSelected.clear()
+            moduleNames.forEach(function restoreExplicitSelection(name) {
+                if (moduleMeta[name]) userSelected.add(name)
+            })
+            applyModuleSelection()
+        }
+
+        function restoreWizard(data) {
+            wizardState.tenantUUID = data.tenant_uuid
+            wizardState.editing = !!data.editing
+            wizardState.baseConfigID = data.base_config_id || 0
+            setFieldValue('field-id', data.id)
+            setFieldValue('field-display-name', data.display_name)
+            setFieldValue('field-csp', data.csp)
+            setFieldValue('field-cluster-type', data.cluster_type)
+            setFieldValue('field-created-by', data.created_by)
+            setFieldValue('field-module-configs', data.advanced_toml)
+            restoreRBACConfig(data.rbac)
+            restoreSecretsConfig(data.secrets)
+            btnDiscard.removeAttribute('hidden')
+            if (wizardState.editing) {
+                btnDiscard.textContent = 'Cancel Editing'
+                document.getElementById('change-reason-wrapper').removeAttribute('hidden')
+                wizardState.originalGeneral = {
+                    clusterName: data.cluster_name || '',
+                    csp: data.csp || '',
+                }
+            }
+            wizardState.persistedModules = cloneModuleConfig(data.modules)
+            wizardState.configValidationStatus = data.config_validation_status || ''
+            var moduleNames = Object.keys(wizardState.persistedModules)
+            restoreSelectedModules(data.selected_modules || [])
+            moduleNames.forEach(function restoreModule(moduleName) {
+                var card = document.querySelector('.onboarding-step[data-step="' + cssEscape(moduleName) + '"]')
+                if (!card) return
+                var config = data.modules[moduleName]
+                card.querySelectorAll('[data-json-path]').forEach(function restoreField(el) {
+                    restoreModuleControl(el, getNestedValue(config, el.getAttribute('data-json-path')))
+                })
+            })
+
+            Object.keys(data.module_state || {}).forEach(function restoreModuleState(moduleName) {
+                var state = data.module_state[moduleName]
+                var results = state.results || []
+                wizardState.moduleStatus[moduleName] = {
+                    configId: state.config_id,
+                    passed: !!state.passed,
+                    skipped: !!state.skipped,
+                    results: results,
+                }
+                if (results.length > 0) {
+                    renderSmokeResults(moduleName, results, state.skipped ? 'skipped' : recomputeAggregate(results))
+                }
+                if (state.passed) {
+                    markStepRunChecks(moduleName, true)
+                } else if (state.skipped) {
+                    markStepSkipped(moduleName)
+                } else if (results.some(function isFailed(result) { return result.status === 'failed' })) {
+                    markStepRunChecks(moduleName, false)
+                }
+            })
+            if (data.stage === 'configure') {
+                enterConfigureStage()
+            } else {
+                showStage(data.stage)
+            }
+        }
+
+        function setNestedValue(obj, path, value) {
+            var parts = path.split('.')
+            var current = obj
+            for (var i = 0; i < parts.length - 1; i++) {
+                if (!current[parts[i]]) current[parts[i]] = {}
+                current = current[parts[i]]
+            }
+            current[parts[parts.length - 1]] = value
+        }
+
+        function deleteNestedValue(obj, path) {
+            var parts = path.split('.')
+            var current = obj
+            var parents = []
+            for (var i = 0; i < parts.length - 1; i++) {
+                if (!current[parts[i]] || typeof current[parts[i]] !== 'object') return
+                parents.push({ object: current, key: parts[i] })
+                current = current[parts[i]]
+            }
+            delete current[parts[parts.length - 1]]
+            for (var j = parents.length - 1; j >= 0; j--) {
+                var child = parents[j].object[parents[j].key]
+                if (Array.isArray(child) || Object.keys(child).length > 0) break
+                delete parents[j].object[parents[j].key]
+            }
+        }
+
+        function buildModuleConfigFromStep(card) {
+            var moduleName = card.getAttribute('data-step')
+            var config = cloneModuleConfig(wizardState.persistedModules[moduleName])
+            card.querySelectorAll('[data-json-path]').forEach(function (el) {
+                var path = el.getAttribute('data-json-path')
+                deleteNestedValue(config, path)
+                var value
+                if (el.type === 'checkbox') {
+                    if (!el.checked) return
+                    value = true
+                } else if (el.getAttribute('data-field-type') === 'tristate') {
+                    if (el.value !== 'true' && el.value !== 'false') return
+                    value = el.value === 'true'
+                } else if (el.getAttribute('data-field-type') === 'number') {
+                    var rawNum = (el.value || '').trim()
+                    if (!rawNum) return
+                    var n = Number(rawNum)
+                    if (!Number.isFinite(n)) return
+                    value = n
+                } else if (el.getAttribute('data-field-type') === 'text_list') {
+                    // Submit as a JSON array so the field unmarshals into a Go
+                    // []string. Trim whitespace around each comma-separated entry
+                    // and drop empty entries so `a, ,b,` yields ["a","b"].
+                    var raw = (el.value || '').trim()
+                    if (!raw) return
+                    var items = raw
+                        .split(',')
+                        .map(function (s) {
+                            return s.trim()
+                        })
+                        .filter(function (s) {
+                            return s.length > 0
+                        })
+                    if (items.length === 0) return
+                    value = items
+                } else if (el.getAttribute('data-field-type') === 'key_value_map') {
+                    // Submit as a JSON object so the field unmarshals into a Go
+                    // map[string]string. One `key = value` pair per line, split
+                    // on the first `=` only so regex values that contain `=`
+                    // survive. Blank lines and empty keys are dropped.
+                    var mapRaw = (el.value || '').trim()
+                    if (!mapRaw) return
+                    var pairs = {}
+                    var pairCount = 0
+                    mapRaw.split('\n').forEach(function (line) {
+                        var eq = line.indexOf('=')
+                        if (eq === -1) return
+                        var k = line.slice(0, eq).trim()
+                        var v = line.slice(eq + 1).trim()
+                        if (!k) return
+                        pairs[k] = v
+                        pairCount++
+                    })
+                    if (pairCount === 0) return
+                    value = pairs
+                } else {
+                    value = (el.value || '').trim()
+                    if (!value) return
+                }
+                setNestedValue(config, path, value)
+            })
+            return config
+        }
+
+        function getAdvancedTOML() {
+            return getFieldValue('field-module-configs')
+        }
+
+        function buildModuleConfigs() {
+            var configs = []
+            document.querySelectorAll('.onboarding-step[data-step]').forEach(function (card) {
+                if (card.hidden) return
+                var stepName = card.getAttribute('data-step')
+                var config = buildModuleConfigFromStep(card)
+                configs.push({ module: stepName, config: config })
+            })
+            return configs
+        }
+
+        function validateForm() {
+            var requiredFields = [
+                { id: 'field-id', label: 'Tenant ID' },
+                { id: 'field-display-name', label: 'Display Name' },
+            ]
+
+            var errors = []
+            for (var i = 0; i < requiredFields.length; i++) {
+                if (!getFieldValue(requiredFields[i].id)) {
+                    errors.push(requiredFields[i].label + ' is required')
+                }
+            }
+            return errors
+        }
+
+        var form = document.getElementById('onboarding-form')
+
+        form.addEventListener('submit', async function (e) {
+            e.preventDefault()
+
+            if (!wizardState.tenantUUID) {
+                maestro.displayNotification({ title: 'No active wizard tenant', description: 'Restart the wizard from General.', type: 'error' })
+                return
+            }
+
+            btnNext.setAttribute('loading', '')
+            btnNext.setAttribute('disabled', '')
+
+            try {
+                // Before /finalize, make sure the latest tenant_configs
+                // row reflects the CURRENT visible-module selection. If
+                // the user changed selections (e.g. unchecked a module)
+                // after the last Run Checks, the cumulative TOML has
+                // changed and /config/step will create a new row; the
+                // existing per-module passes must be re-run against
+                // that row or /finalize will activate a stale config
+                // that still contains the removed module. The
+                // /config/step SHA dedup makes this a no-op when the
+                // TOML is unchanged.
+                var configID = await refreshLatestConfigBeforeFinalize()
+
+                var finalizePayload = {}
+                if (wizardState.editing) {
+                    finalizePayload = {
+                        base_config_id: wizardState.baseConfigID,
+                        config_id: configID,
+                        id: getFieldValue('field-id'),
+                        display_name: getFieldValue('field-display-name'),
+                        cluster_name: getClusterNameValue(),
+                        csp: getCSPValue(),
+                        cluster_type: getFieldValue('field-cluster-type'),
+                        change_reason: getFieldValue('field-change-reason'),
+                        selected_modules: selectedModuleNames(),
+                    }
+                }
+
+                var resp = await maestro.fetch(wizardTenantAPIPrefix() + '/finalize', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(finalizePayload),
+                })
+                if (!resp.ok) {
+                    var errorText = await resp.text()
+                    throw new Error(errorText || 'finalize failed with status ' + resp.status)
+                }
+                // Carry the new tenant so the tenant detail page (and everything
+                // navigated from it) renders under it, not the default tenant.
+                // Prefer the readable id for shareable URLs; the UUID identifies
+                // the /tenants/ path.
+                var newTenantId = getFieldValue('field-id') || wizardState.tenantUUID
+                window.location.assign(
+                    '/tenants/' +
+                        encodeURIComponent(wizardState.tenantUUID) +
+                        '?tenant=' +
+                        encodeURIComponent(newTenantId)
+                )
+            } catch (err) {
+                maestro.displayNotification({ title: 'Failed to finalize tenant', description: err.message, type: 'error' })
+                btnNext.removeAttribute('loading')
+                btnNext.removeAttribute('disabled')
+            }
+        })
+
+        if (resumeData) {
+            restoreWizard(resumeData)
+        } else {
+            showStage('general')
+        }
+    })()
+</script>
+{{end}}

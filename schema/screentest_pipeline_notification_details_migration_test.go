@@ -16,13 +16,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func TestMigrateTo211BackfillsNotificationsAndRepairsConcurrentIndexes(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 210)
+	schematest.MigrateTo(t, pool, 210)
 
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO screentest_pipeline_notification_state (
@@ -56,7 +57,7 @@ func TestMigrateTo211BackfillsNotificationsAndRepairsConcurrentIndexes(t *testin
 	}
 	createInvalidNotificationIndex(t, pool, "idx_screentest_pipeline_notification_state_domain_new")
 
-	migrateSchemaTo(t, pool, 211)
+	schematest.MigrateTo(t, pool, 211)
 
 	assertMigrationVersion(t, pool, 211)
 	assertScreentestIndexColumns(

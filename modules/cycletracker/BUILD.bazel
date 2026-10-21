@@ -13,11 +13,14 @@ load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "cycletracker",
-    srcs = ["cycletracker.go"],
+    srcs = [
+        "config.go",
+        "cycletracker.go",
+    ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/cycletracker",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/scriptrt",
+        "//sdk/scriptrt",
         "//third_party/starlark-go/starlark",
     ],
 )
@@ -27,7 +30,7 @@ go_test(
     srcs = ["cycletracker_test.go"],
     embed = [":cycletracker"],
     deps = [
-        "//internal/scriptrt",
+        "//sdk/scriptrt",
         "//third_party/starlark-go/starlark",
         "@com_github_neilotoole_slogt//:slogt",
     ],

@@ -50,10 +50,10 @@ def go_binary(
     _go_binary(
         name = name,
         x_defs = {
-            "github.com/dsx-ai-factory/remediation-orchestrator/internal/version.Date": "{STABLE_DATE}",
-            "github.com/dsx-ai-factory/remediation-orchestrator/internal/version.Revision": "{STABLE_GIT_COMMIT}",
-            "github.com/dsx-ai-factory/remediation-orchestrator/internal/version.Version": "{STABLE_GIT_TAG}",
-            "github.com/dsx-ai-factory/remediation-orchestrator/internal/version.CommitTimestamp": "{STABLE_GIT_COMMIT_TIMESTAMP}",
+            "github.com/dsx-ai-factory/remediation-orchestrator/sdk/version.Date": "{STABLE_DATE}",
+            "github.com/dsx-ai-factory/remediation-orchestrator/sdk/version.Revision": "{STABLE_GIT_COMMIT}",
+            "github.com/dsx-ai-factory/remediation-orchestrator/sdk/version.Version": "{STABLE_GIT_TAG}",
+            "github.com/dsx-ai-factory/remediation-orchestrator/sdk/version.CommitTimestamp": "{STABLE_GIT_COMMIT_TIMESTAMP}",
         },
         **kwargs
     )

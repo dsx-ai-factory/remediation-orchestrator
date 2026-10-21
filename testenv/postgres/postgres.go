@@ -24,7 +24,7 @@ import (
 
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/freeport"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/freeport"
 )
 
 // Config supplies native assets rather than relying on Bazel runfiles.

@@ -17,8 +17,8 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 // TestModuleConfigJSONRoundTrip guards the onboarding /config/step path, which
@@ -187,5 +187,81 @@ func TestPollingIntervalOverride(t *testing.T) {
 	pollingRetryPolicy("")(&options)
 	if options.RetryPolicy.InitialInterval != 5*time.Second {
 		t.Errorf("pollingRetryPolicy(\"\") initial interval = %v, want the quick polling 5s", options.RetryPolicy.InitialInterval)
+	}
+}
+
+func TestTopologySourceValidate(t *testing.T) {
+	t.Parallel()
+
+	base := ModuleConfig{SyncInterval: "1s", ClusterID: "cluster", BreakfixBatchSize: 1, ScontrolNodeTag: "scontrol-host"}
+	rackNaming := RackNamingConfig{NodeIDPattern: `^(pool\d+-(\d+))$`, RackNameMatchGroup: 1, NodeIndexMatchGroup: 2, NodesPerRack: 1}
+
+	tests := []struct {
+		name    string
+		source  string
+		pattern RackNamingConfig
+		wantErr bool
+	}{
+		{name: "empty defaults to slurm", source: ""},
+		{name: "slurm", source: TopologySourceSlurm},
+		{name: "rack_naming with pattern", source: TopologySourceRackNaming, pattern: rackNaming},
+		{name: "rack_naming without pattern", source: TopologySourceRackNaming, wantErr: true},
+		{name: "unknown value", source: "nautobot", wantErr: true},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := base
+			cfg.TopologySource = tt.source
+			cfg.RackNamingPattern = tt.pattern
+			if err := cfg.Validate(); (err != nil) != tt.wantErr {
+				t.Fatalf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestConfigDescriptorTopologySource(t *testing.T) {
+	t.Parallel()
+
+	desc, ok := modules.GetModuleConfigDescriptor("slurm")
+	if !ok {
+		t.Fatal("slurm module not registered with a ConfigDescriptor")
+	}
+	var field *modules.FormField
+	for _, group := range desc.FieldGroups {
+		for _, row := range group.Rows {
+			for i := range row.Fields {
+				if row.Fields[i].JSONPath == "topology_source" {
+					field = &row.Fields[i]
+				}
+			}
+		}
+	}
+	if field == nil {
+		t.Fatal("ConfigDescriptor missing topology_source field")
+	}
+	if field.Placeholder != TopologySourceSlurm {
+		t.Errorf("topology_source placeholder = %q, want the runtime default %q", field.Placeholder, TopologySourceSlurm)
+	}
+	if field.Required {
+		t.Error("topology_source must be optional; an empty value keeps the default")
+	}
+
+	// the form submits JSON keyed by JSONPath, so the payload must land on the config field
+	var cfg ModuleConfig
+	if err := json.Unmarshal([]byte(`{"`+field.JSONPath+`":"rack_naming"}`), &cfg); err != nil {
+		t.Fatalf("unmarshal form payload: %v", err)
+	}
+	if cfg.TopologySource != TopologySourceRackNaming {
+		t.Errorf("TopologySource = %q, want %q", cfg.TopologySource, TopologySourceRackNaming)
+	}
+	var empty ModuleConfig
+	if err := json.Unmarshal([]byte(`{}`), &empty); err != nil {
+		t.Fatalf("unmarshal empty payload: %v", err)
+	}
+	if empty.TopologySource != "" {
+		t.Errorf("empty payload TopologySource = %q, want empty (resolved as %q)", empty.TopologySource, TopologySourceSlurm)
 	}
 }

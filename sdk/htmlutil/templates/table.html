@@ -1,0 +1,1300 @@
+{{define "table"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<!-- eslint-disable @nvidia-elements/lint/no-unexpected-slot-value -->
+<div
+    class="table-component min-w-full"
+    id="table-{{.ID}}"
+    hx-swap="morph:innerHTML"
+    {{if .ResizableColumns}}data-resizable-columns{{end}}
+    {{if
+    hasMultiSelect
+    .TableState}}
+    data-multiselect-enabled="true"
+    data-multiselect-id-field="{{getMultiSelectIDField .TableState}}"
+    data-multiselect-secondary-field="{{getMultiSelectSecondaryField .TableState}}"
+    {{end}}
+>
+    <!-- Table content with loading indicator overlay -->
+    <div
+        class="relative"
+        id="table-container-{{.ID}}"
+    >
+        <style id="table-col-style-{{.ID}}"></style>
+        {{if hasSubRowAccordion .TableState}}<input type="hidden" class="filter-input" name="toggle_all" value="true" disabled>{{end}}
+        {{if hasSubRowAccordion .TableState}}{{if not (isSubRowAccordionToggleAll .TableState)}}{{if subRowAccordionExpandedIDs .TableState}}
+        <input type="hidden" class="filter-input" name="expand_subrow" value="{{subRowAccordionExpandSubrowJSON .TableState}}" />
+        {{end}}{{end}}{{end}}
+        {{range $name, $value := .TableState.ExtraQueryParamValues}}<input type="hidden" class="filter-input extra-query-param" name="{{$name}}" value="{{$value}}">{{end}}
+        <div id="table-content-{{.ID}}"> {{template "table_content" .}} </div>
+        {{template "table_filter_dropdowns" .}}
+    </div>
+    {{template "table_bulk_actions_bar" .}}
+</div>
+
+<script type="module">
+    new window.maestro.Table('{{.ID}}')
+    window.maestro.useSharedTooltip({ id: 'table-header-tooltip-{{.ID}}', showOnlyWhenTruncated: true })
+    {{range .Columns}}{{if .ShowCopyButtonWithFullContentTooltip}}
+    window.maestro.useSharedTooltip({ id: 'table-copy-tooltip-{{$.ID}}-{{.ID}}', contentMaxWidth: '{{if .Width}}{{.Width}}{{else}}400px{{end}}', showOnlyWhenTruncated: true })
+    {{end}}{{if and .ShowInlineFilterButton .Filterable}}
+    window.maestro.useSharedTooltip({ id: 'table-filter-tooltip-{{$.ID}}-{{.ID}}' })
+    {{end}}{{end}}
+    {{if hasSubRowAccordion .TableState}}
+    window.maestro.useSharedTooltip({ id: 'subrow-expand-collapse-all-tooltip-{{.ID}}' })
+    {{end}}
+    {{if hasAnyRowActions}}
+    window.maestro.useSharedTooltip({ id: 'row-action-tooltip-{{.ID}}' })
+    window.maestro.useSharedTooltip({ id: 'row-action-disabled-tooltip-{{.ID}}', position: 'top' })
+    {{if hasRowContextMenuActions}}
+    window.maestro.useSharedDropdown({ id: 'shared-row-actions-{{.ID}}' })
+    {{end}}
+    {{end}}
+</script>
+{{end}} {{define "table_filter_dropdowns"}}
+<!-- Filter dropdowns for each filterable column -->
+{{range .Columns}} {{if or .Filterable (and .QuickFilter .QuickFilterOptions)}} {{$colID := .ID}} {{$currentFilter := index $.Filters .ID}} {{$textKey := print
+.ID "_text"}} {{$currentTextFilter := index $.Filters $textKey}}
+<nve-dropdown
+    id="filter-dropdown-{{$.ID}}-{{.ID}}"
+    anchor="filter-button-{{$.ID}}-{{.ID}}"
+    aria-label="{{.Header}} filter options"
+    style="position-try-fallbacks: flip-block"
+    hidden
+>
+    <div nve-layout="row gap:md align:stretch">
+        {{if or .EnumOptions .QuickFilterOptions}}
+        <nve-select container="flat" style="--height: auto;">
+            <select
+                name="filter_{{.ID}}"
+                id="filter_dropdown_{{$.ID}}_{{.ID}}"
+                class="filter-input"
+                {{if .MultiSelectFilter}}multiple{{end}}
+                size="{{if .EnumOptions}}{{if .MultiSelectFilter}}{{len .EnumOptions}}{{else}}{{add (len .EnumOptions) 1}}{{end}}{{else}}{{add (len .QuickFilterOptions) 1}}{{end}}"
+                autofocus
+                hx-get="{{$.BasePath}}?page=1&page_size={{$.PageSize}}{{if $.SortColumn}}&sort={{$.SortColumn}}&dir={{$.SortDir}}{{end}}{{if isSubRowAccordionToggleAll $.TableState}}&toggle_all=true{{end}}"
+                hx-target="#table-content-{{$.ID}}"
+                hx-trigger="change"
+                hx-indicator="#loading-indicator-{{$.ID}}"
+                hx-indicator-delay="750"
+                hx-include=".filter-input"
+            >
+                {{if .EnumOptions}}
+                {{if not .MultiSelectFilter}}
+                <option
+                    value=""
+                    {{if
+                    not
+                    $currentFilter}}selected{{end}}
+                    >All</option
+                >
+                {{end}}
+                {{$isMultiSelect := .MultiSelectFilter}}
+                {{range $value, $display := .EnumOptions}}
+                <option
+                    value="{{$value}}"
+                    {{if $isMultiSelect}}{{if containsValue $currentFilter $value}}selected{{end}}{{else}}{{if eq $value $currentFilter}}selected{{end}}{{end}}
+                    >{{$display}}</option
+                >
+                {{end}} {{else}} {{range .QuickFilterOptions}}
+                <option
+                    value="{{.FilterValue}}"
+                    {{if
+                    or
+                    (and
+                    (not
+                    $currentFilter)
+                    (not
+                    .FilterValue))
+                    (eq
+                    $currentFilter
+                    .FilterValue)}}selected{{end}}
+                    >{{.Label}}</option
+                >
+                {{end}} {{end}}
+            </select>
+        </nve-select>
+        {{end}} {{if or .QuickFilterOptions (not .EnumOptions)}}
+        <nve-input style="--min-width: 200px">
+            <nve-icon-button
+                icon-name="search"
+                container="flat"
+                readonly
+            ></nve-icon-button>
+            <input
+                type="text"
+                name="filter_{{.ID}}{{if .QuickFilterOptions}}_text{{end}}"
+                id="filter_dropdown_text_{{$.ID}}_{{.ID}}"
+                value="{{if .QuickFilterOptions}}{{$currentTextFilter}}{{else}}{{$currentFilter}}{{end}}"
+                placeholder="Filter {{.Header}}..."
+                class="filter-input"
+                {{if
+                not
+                .QuickFilterOptions}}autofocus{{end}}
+                hx-get="{{$.BasePath}}?page=1&page_size={{$.PageSize}}{{if $.SortColumn}}&sort={{$.SortColumn}}&dir={{$.SortDir}}{{end}}{{if isSubRowAccordionToggleAll $.TableState}}&toggle_all=true{{end}}"
+                hx-target="#table-content-{{$.ID}}"
+                hx-trigger="keyup[key=='Enter'], keyup delay:1000ms changed, change changed, filter-apply"
+                hx-indicator="#loading-indicator-{{$.ID}}"
+                hx-indicator-delay="750"
+                hx-include=".filter-input"
+            />
+            <nve-icon-button
+                icon-name="cancel"
+                container="flat"
+                aria-label="Clear filter"
+                onclick="var inp=this.previousElementSibling; if(inp){inp.value=''; htmx.trigger(inp, 'filter-apply');}"
+            ></nve-icon-button>
+            {{if .FilterDescription}}
+            <nve-control-message style="white-space: normal; overflow-wrap: anywhere"
+                >{{.FilterDescription}}</nve-control-message
+            >
+            {{end}}
+        </nve-input>
+        {{end}}
+    </div>
+</nve-dropdown>
+{{end}} {{end}} {{end}} {{define "table_content"}}
+
+<nve-card>
+    <!-- Card header - shown if title, subtitle, filters, column tools, or exports are available -->
+    {{if or .Title .Subtitle .HasFilterableColumns .HasToggleableColumns .HasGroupableColumns .ExportFormats .ResizableColumns}}
+    <nve-card-header>
+        <div
+            nve-layout="column gap:sm"
+            style="width: 100%"
+        >
+            {{if .Title}}
+            <h2 nve-text="heading medium">{{.Title}}</h2>
+            {{end}}
+            {{if .Subtitle}}
+            <span nve-text="body sm muted">{{.Subtitle}}</span>
+            {{end}}
+            {{if or .HasFilterableColumns .HasToggleableColumns .HasGroupableColumns .ExportFormats .ResizableColumns}}
+            {{$toggleAll := isSubRowAccordionToggleAll $.TableState}}
+            <div
+                nve-layout="row align:vertical-center align:space-between"
+                style="width: 100%"
+            >
+                <div
+                    aria-label="Active filters"
+                    nve-layout="row gap:xs align:vertical-center"
+                    style="flex-wrap: wrap; min-height: 24px"
+                >
+                    {{if .HasActiveFilters}}
+                    <span nve-text="label">Active filters:</span>
+                    {{range .Columns}} {{$colID := .ID}} {{$currentFilter := index $.Filters .ID}} {{$textKey := print .ID "_text"}} {{$currentTextFilter :=
+                    index $.Filters $textKey}} {{if and .MultiSelectFilter $currentFilter}}
+                    {{$header := .Header}}
+                    {{range $singleVal := splitByComma $currentFilter}}
+                    {{$remaining := removeValue $currentFilter $singleVal}}
+                    <nve-tag
+                        closable
+                        data-table-id="{{$.ID}}"
+                        data-column-id="{{$colID}}"
+                        data-filter-type="select"
+                        data-filter-value="{{$singleVal}}"
+                        style="--max-width: 500px"
+                        hx-get="{{$.BasePath}}?page=1&page_size={{$.PageSize}}{{if $.SortColumn}}&sort={{$.SortColumn}}&dir={{$.SortDir}}{{end}}{{range $key, $val := $.Filters}}{{if ne $key $colID}}&filter_{{$key}}={{$val}}{{end}}{{end}}{{if $remaining}}&filter_{{$colID}}={{$remaining}}{{end}}{{if $toggleAll}}&toggle_all=true{{end}}{{if $.GroupBy}}&group_by={{$.GroupBy}}{{end}}"
+                        hx-target="#table-content-{{$.ID}}"
+                        hx-trigger="close"
+                        hx-include=".filter-input"
+                        hx-indicator="#loading-indicator-{{$.ID}}"
+                        hx-indicator-delay="750"
+                        ><span
+                            nve-text="truncate"
+                            style="min-width: 0; user-select: text; -webkit-user-select: text"
+                            >{{$header}}: {{$singleVal}}</span
+                        ></nve-tag
+                    >
+                    {{end}}
+                    {{else if $currentFilter}}
+                    <nve-tag
+                        closable
+                        data-table-id="{{$.ID}}"
+                        data-column-id="{{$colID}}"
+                        data-filter-type="select"
+                        style="--max-width: 500px"
+                        hx-get="{{$.BasePath}}?page=1&page_size={{$.PageSize}}{{if $.SortColumn}}&sort={{$.SortColumn}}&dir={{$.SortDir}}{{end}}{{range $key, $val := $.Filters}}{{if ne $key $colID}}&filter_{{$key}}={{$val}}{{end}}{{end}}{{if $toggleAll}}&toggle_all=true{{end}}{{if $.GroupBy}}&group_by={{$.GroupBy}}{{end}}"
+                        hx-target="#table-content-{{$.ID}}"
+                        hx-trigger="close"
+                        hx-include=".filter-input"
+                        hx-indicator="#loading-indicator-{{$.ID}}"
+                        hx-indicator-delay="750"
+                        ><span
+                            nve-text="truncate"
+                            style="min-width: 0; user-select: text; -webkit-user-select: text"
+                            >{{.Header}}: {{$currentFilter}}</span
+                        ></nve-tag
+                    >
+                    {{end}} {{if $currentTextFilter}}
+                    <nve-tag
+                        closable
+                        data-table-id="{{$.ID}}"
+                        data-column-id="{{$colID}}"
+                        data-filter-type="text"
+                        style="--max-width: 500px"
+                        hx-get="{{$.BasePath}}?page=1&page_size={{$.PageSize}}{{if $.SortColumn}}&sort={{$.SortColumn}}&dir={{$.SortDir}}{{end}}{{range $key, $val := $.Filters}}{{if ne $key $textKey}}&filter_{{$key}}={{$val}}{{end}}{{end}}{{if $toggleAll}}&toggle_all=true{{end}}{{if $.GroupBy}}&group_by={{$.GroupBy}}{{end}}"
+                        hx-target="#table-content-{{$.ID}}"
+                        hx-trigger="close"
+                        hx-include=".filter-input"
+                        hx-indicator="#loading-indicator-{{$.ID}}"
+                        hx-indicator-delay="750"
+                        ><span
+                            nve-text="truncate"
+                            style="min-width: 0; user-select: text; -webkit-user-select: text"
+                            >{{.Header}}: "{{$currentTextFilter}}"</span
+                        ></nve-tag
+                    >
+                    {{end}} {{end}} {{else}} {{if .HasFilterableColumns}}
+                    <span nve-text="label muted">No filters applied</span>
+                    {{end}} {{end}}
+                </div>
+                <div nve-layout="row gap:sm align:vertical-center">
+                    <!-- Loading indicator -->
+                    <style>
+                        #loading-indicator-{{.ID}}.htmx-request {
+                            opacity: 1 !important;
+                        }
+                    </style>
+                    <div
+                        id="loading-indicator-{{.ID}}"
+                        class="htmx-indicator"
+                        nve-layout="row gap:xs align:vertical-center"
+                        style="opacity: 0; transition: opacity 100ms ease-in-out"
+                    >
+                        <nve-progress-ring size="xs"></nve-progress-ring>
+                        <span nve-text="label sm muted">Loading...</span>
+                    </div>
+                    {{if .HasToggleableColumns}}
+                    <nve-button id="columns-button-{{.ID}}" aria-label="Hide columns" container="flat" popovertarget="columns-dropdown-{{.ID}}"><nve-icon name="eye-hidden"></nve-icon><span id="columns-label-{{.ID}}">Hide columns</span></nve-button>
+                    <nve-dropdown id="columns-dropdown-{{.ID}}" anchor="columns-button-{{.ID}}" aria-label="Column visibility">
+                        <nve-menu style="--max-height: 75vh;">
+                            {{range .Columns}}{{if not .Pinned}}
+                            <nve-menu-item data-col-toggle="{{.ID}}"{{if .HiddenByDefault}} data-col-default-hidden{{end}}>
+                                <nve-icon name="check" size="sm" data-col-check="{{.ID}}"></nve-icon>
+                                {{.DisplayHeader}}
+                            </nve-menu-item>
+                            {{end}}{{end}}
+                        </nve-menu>
+                    </nve-dropdown>
+                    {{end}}
+                    {{if .ResizableColumns}}
+                    <nve-button
+                        id="reset-col-widths-button-{{.ID}}"
+                        container="flat"
+                        data-role="reset-column-widths"
+                        aria-label="Reset column widths to defaults"
+                    >
+                        <nve-icon name="refresh"></nve-icon>
+                        Reset widths
+                    </nve-button>
+                    {{end}}
+                    {{if .HasGroupableColumns}}
+                    <input type="hidden"
+                        name="group_by"
+                        class="filter-input"
+                        id="groupby-input-{{.ID}}"
+                        value="{{.GroupBy}}"
+                        hx-get="{{.BasePath}}?page=1&page_size={{.PageSize}}{{if .SortColumn}}&sort={{.SortColumn}}&dir={{.SortDir}}{{end}}{{range $key, $val := .Filters}}&filter_{{$key}}={{$val}}{{end}}"
+                        hx-target="#table-content-{{.ID}}"
+                        hx-trigger="change"
+                        hx-indicator="#loading-indicator-{{.ID}}"
+                        hx-indicator-delay="750"
+                        hx-include=".filter-input"
+                    />
+                    <nve-button id="groupby-button-{{.ID}}" container="flat" popovertarget="groupby-dropdown-{{.ID}}" {{if .GroupBy}}style="--background: color-mix(in oklab, var(--nve-ref-color-blue-cobalt-1100) var(--nve-sys-contrast-mute-ratio), var(--nve-sys-contrast-mute-color)); --color: color-mix(in oklab, var(--nve-ref-color-blue-cobalt-1100), var(--nve-sys-text-emphasis-color) 16%)"{{end}}>
+                        <nve-icon name="bar-pill-stack"></nve-icon>
+                        <span>{{if .GroupBy}}Grouped by {{range .GroupableColumns}}{{if eq $.GroupBy .ID}}{{if .GroupByLabel}}{{.GroupByLabel}}{{else}}{{.Header}}{{end}}{{end}}{{end}}{{else}}Group by{{end}}</span>
+                    </nve-button>
+                    <nve-dropdown id="groupby-dropdown-{{.ID}}" anchor="groupby-button-{{.ID}}">
+                        <nve-menu>
+                            <nve-menu-item data-groupby-option="" {{if not .GroupBy}}selected{{end}}>None</nve-menu-item>
+                            {{range .GroupableColumns}}
+                            <nve-menu-item data-groupby-option="{{.ID}}" {{if eq $.GroupBy .ID}}selected{{end}}>{{if .GroupByLabel}}{{.GroupByLabel}}{{else}}{{.Header}}{{end}}</nve-menu-item>
+                            {{end}}
+                        </nve-menu>
+                    </nve-dropdown>
+                    {{end}}
+                    {{range $formatIndex, $format := .ExportFormats}}
+                    <nve-button
+                        id="export-button-{{$.ID}}-{{$formatIndex}}"
+                        popovertarget="export-dropdown-{{$.ID}}-{{$formatIndex}}"
+                        ><nve-icon name="{{if $format.Icon}}{{$format.Icon}}{{else}}download{{end}}"></nve-icon>Export {{$format.Format}}</nve-button
+                    >
+                    <nve-dropdown
+                        id="export-dropdown-{{$.ID}}-{{$formatIndex}}"
+                        anchor="export-button-{{$.ID}}-{{$formatIndex}}"
+                    
+                    >
+                        <nve-menu>
+                            {{range $format.Options}} {{if eq .URL "#"}}
+                            <nve-menu-item onclick="maestro.Table.exportFiltered(event, '{{$.BasePath}}')">{{.Label}}</nve-menu-item>
+                            {{else}}
+                            <nve-menu-item><a href="{{.URL}}">{{.Label}}</a></nve-menu-item>
+                            {{end}} {{end}}
+                        </nve-menu>
+                    </nve-dropdown>
+                    {{end}}
+                </div>
+            </div>
+            {{end}}
+        </div>
+    </nve-card-header>
+    {{end}}
+    <nve-card-content
+        nve-layout="column"
+        style="padding: 0; overflow-x: auto"
+    >
+        <style>
+            #table-{{.ID}},
+            #table-container-{{.ID}},
+            #table-content-{{.ID}},
+            #table-content-{{.ID}} nve-card {
+                width: 100%;
+            }
+            #table-container-{{.ID}} {
+                overflow: hidden;
+            }
+            #table-{{.ID}} nve-grid-column:not([width]):not([data-col-pinned]),
+            #table-{{.ID}} nve-grid-cell:not([style*="grid-column"]):not([data-col-id="_multiselect"]):not([data-col-id="_row_actions"]):not([data-col-id="_subrow_accordion"]) {
+                min-width: 100px;
+            }
+            /* Keep header and row tracks the same width so any 1fr column (authored
+               minmax(..., 1fr)) resolves identically and stays aligned. */
+            #table-{{.ID}} nve-grid-header,
+            #table-{{.ID}} nve-grid-row {
+                width: 100%;
+                min-width: max(100%, max-content);
+            }
+            {{if hasMultiSelect .TableState}}
+            #table-{{.ID}} {
+                --maestro-multiselect-column-width: 44px;
+            }
+            #table-{{.ID}} nve-grid-column[data-col-id="_multiselect"],
+            #table-{{.ID}} nve-grid-cell[data-col-id="_multiselect"] {
+                width: var(--maestro-multiselect-column-width);
+                min-width: var(--maestro-multiselect-column-width);
+                max-width: var(--maestro-multiselect-column-width);
+                --padding: 0;
+            }
+            #table-{{.ID}} nve-grid-column[data-col-id="_multiselect"] nve-checkbox,
+            #table-{{.ID}} nve-grid-cell[data-col-id="_multiselect"] nve-checkbox {
+                display: block;
+                width: max-content;
+                margin: 0 auto;
+            }
+            {{end}}
+            /* Opaque backgrounds so scrolling content does not show through NVE
+               position="fixed" sticky columns (NVE only sets position/z-index/right). */
+            {{if hasAnyRowActions}}
+            #table-{{.ID}} nve-grid-column[data-col-id="_row_actions"],
+            #table-{{.ID}} nve-grid-cell[data-col-id="_row_actions"] {
+                --border-left: none;
+                background: var(--background, var(--nve-sys-layer-container-background));
+            }
+            {{end}}
+            {{if hasSubRowAccordion .TableState}}
+            #table-{{.ID}} nve-grid-column[data-col-id="_subrow_accordion"],
+            #table-{{.ID}} nve-grid-cell[data-col-id="_subrow_accordion"] {
+                --border-left: none;
+                background: var(--background, var(--nve-sys-layer-container-background));
+            }
+            /* The sub-row wrapper is a flex item, so without this it shrink-to-fits and
+               strands sub-row content at its intrinsic width. */
+            #table-{{.ID}} nve-grid-cell.subrow-content > div {
+                width: 100%;
+            }
+            {{end}}
+            /* Stripe backgrounds for sticky pinned columns */
+            #table-{{.ID}} nve-grid[stripe] > nve-grid-row:nth-of-type(even) nve-grid-cell[data-col-id="_row_actions"],
+            #table-{{.ID}} nve-grid[stripe] > nve-grid-row:nth-of-type(even) nve-grid-cell[data-col-id="_subrow_accordion"] {
+                --background: var(--nve-sys-layer-container-accent-background);
+            }
+            /* Ensure sub-row cells that span multiple columns maintain stripe background.
+               The grid stripe rule uses nth-child(odd) in shadow DOM, but because
+               nve-grid-header is child 0, odd nth-child maps to even nth-of-type for rows. */
+            #table-{{.ID}} nve-grid[stripe] > nve-grid-row:nth-of-type(even) nve-grid-cell[style*="grid-column"] {
+                --background: var(--nve-sys-layer-container-accent-background);
+            }
+            /* Scroll vignettes */
+            #table-container-{{.ID}}::before,
+            #table-container-{{.ID}}::after {
+                content: '';
+                position: absolute;
+                top: var(--gradient-top, 0px);
+                bottom: var(--gradient-bottom, 0px);
+                width: 40px;
+                pointer-events: none;
+                z-index: 10;
+                opacity: 0;
+                transition: opacity 0.2s ease;
+            }
+            #table-container-{{.ID}}::before {
+                left: var(--left-sticky-width, 0px);
+                background: linear-gradient(to right, light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1)), transparent);
+            }
+            #table-container-{{.ID}}::after {
+                right: var(--sticky-column-width, 0px);
+                background: linear-gradient(to left, light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1)), transparent);
+            }
+            #table-container-{{.ID}}[data-scroll-left]::before {
+                opacity: 1;
+            }
+            #table-container-{{.ID}}[data-scroll-right]::after {
+                opacity: 1;
+            }
+            {{if .ResizableColumns}}
+            #table-{{.ID}} [data-col-resize-handle] {
+                position: absolute;
+                right: 0;
+                top: 0;
+                width: 4px;
+                height: 100%;
+                cursor: col-resize;
+                user-select: none;
+                background: transparent;
+                z-index: 1;
+            }
+            #table-{{.ID}} [data-col-resize-handle]:hover,
+            #table-{{.ID}} [data-col-resize-handle].dragging {
+                background: var(--nve-ref-border-color-muted);
+            }
+            {{end}}
+        </style>
+        {{/* A stable ID lets Idiomorph reuse the existing grid instead of replacing it during table updates. */}}
+        <nve-grid
+            id="table-grid-{{.ID}}"
+            data-testid="table-grid"
+            stripe
+            container="flat"
+            {{if not .Compact}}style="min-height: 300px"{{end}}
+        >
+            <nve-grid-header data-testid="table-header">
+                {{if hasMultiSelect .TableState}}
+                <nve-grid-column
+                    data-testid="table-column"
+                    data-col-id="_multiselect"
+                    data-col-pinned
+                    width="44px"
+                    position="fixed"
+                >
+                    <nve-checkbox>
+                        <input
+                            type="checkbox"
+                            id="select-all-{{.ID}}"
+                            aria-label="Select all rows on this page"
+                        />
+                    </nve-checkbox>
+                </nve-grid-column>
+                {{end}} {{range .Columns}} {{$colID := .ID}} {{$currentFilter := index $.Filters .ID}} {{$textKey := print .ID "_text"}} {{$currentTextFilter :=
+                index $.Filters $textKey}} {{$hasActiveFilter := or $currentFilter $currentTextFilter}}
+                <nve-grid-column
+                    data-testid="table-column"
+                    data-col-id="{{.ID}}"
+                    {{if .Pinned}}data-col-pinned{{end}}
+                    {{if
+                    .Class}}class="{{.Class}}"
+                    {{end}}
+                    {{if .Width}}width="{{.Width}}" data-col-base-width="{{.Width}}"{{end}}
+                    {{if or .MinWidth .MaxWidth}}style="{{if .MinWidth}}min-width: {{.MinWidth}};{{end}}{{if .MaxWidth}}max-width: {{.MaxWidth}};{{end}}"{{end}}
+                >
+                    <span nve-text="truncate" class="min-w-0"{{if .Header}} data-shared-tooltip-id="table-header-tooltip-{{$.ID}}" data-tooltip-content="{{.Header}}"{{end}}>{{.DisplayHeader}}</span> {{if .Sortable}}
+                    <nve-sort-button
+                        data-testid="column-sort"
+                        sort="{{if eq $.SortColumn .ID}}{{if eq $.SortDir `asc`}}ascending{{else if eq $.SortDir `desc`}}descending{{else}}none{{end}}{{else}}none{{end}}"
+                        hx-get="{{$.BasePath}}?page=1&page_size={{$.PageSize}}&sort={{.ID}}&dir={{if and (eq $.SortColumn .ID) (eq $.SortDir `asc`)}}desc{{else}}asc{{end}}{{range $key, $val := $.Filters}}&filter_{{$key}}={{$val}}{{end}}{{if $.GroupBy}}&group_by={{$.GroupBy}}{{end}}"
+                        hx-target="#table-content-{{$.ID}}"
+                        hx-indicator="#loading-indicator-{{$.ID}}"
+                        hx-indicator-delay="750"
+                        hx-trigger="click"
+                        hx-include=".filter-input"
+                    ></nve-sort-button>
+                    {{end}} {{if or .Filterable (and .QuickFilter .QuickFilterOptions)}}
+                    <nve-icon-button
+                        id="filter-button-{{$.ID}}-{{.ID}}"
+                        slot="actions"
+                        container="flat"
+                        icon-name="filter"
+                        aria-label="Filter {{.Header}}"
+                        popovertarget="filter-dropdown-{{$.ID}}-{{.ID}}"
+                        {{if
+                        $hasActiveFilter}}style="
+                        --background: color-mix(
+                            in oklab,
+                            var(--nve-ref-color-blue-cobalt-1100) var(--nve-sys-contrast-mute-ratio),
+                            var(--nve-sys-contrast-mute-color)
+                        );
+                        --color: color-mix(in oklab, var(--nve-ref-color-blue-cobalt-1100), var(--nve-sys-text-emphasis-color) 16%);
+                    "
+                        {{end}}
+                    ></nve-icon-button>
+                    {{end}}
+                    {{if $.ResizableColumns}}<div slot="actions" data-col-resize-handle data-testid="column-resize-handle" aria-hidden="true"></div>{{end}}
+                </nve-grid-column>
+                {{end}}
+                {{if hasSubRowAccordion .TableState}}
+                {{- $toggleAll := isSubRowAccordionToggleAll .TableState -}}
+                <nve-grid-column
+                    data-testid="table-column"
+                    data-col-id="_subrow_accordion"
+                    data-col-pinned
+                    position="fixed"
+                    width="max-content"
+                    style="flex-shrink: 0; --border-left: none; --border-bottom: none; --padding: 0"
+                >
+                    <nve-icon-button
+                        data-role="subrow-expand-collapse-all"
+                        container="flat"
+                        icon-name="caret"
+                        direction="{{if $toggleAll}}up{{else}}down{{end}}"
+                        aria-label="Expand or collapse all row details"
+                        data-shared-tooltip-id="subrow-expand-collapse-all-tooltip-{{$.ID}}"
+                        data-tooltip-content="{{if $toggleAll}}Collapse rows{{else}}Expand rows{{end}}"
+                        data-table-id="{{.ID}}"
+                        data-expanded="{{$toggleAll}}"></nve-icon-button>
+                </nve-grid-column>
+                {{end}}
+                {{if hasAnyRowActions}}
+                <nve-grid-column
+                    data-testid="table-column"
+                    data-col-id="_row_actions"
+                    data-col-pinned
+                    position="fixed"
+                    width="max-content"
+                    aria-label="row actions"
+                    style="flex-shrink: 0; --padding: 0 var(--nve-ref-size-100)"
+                >
+                    <!-- Hidden placeholder to match the width of action buttons in row cells -->
+                    <nve-button-group container="flat" style="visibility: hidden">
+                        {{range getRowActions}}<nve-icon-button container="flat"><span style="width: 1em; height: 1em"></span></nve-icon-button>{{end}}
+                        {{if hasRowContextMenuActions}}<nve-icon-button container="flat" icon-name="more-actions"></nve-icon-button>{{end}}
+                    </nve-button-group>
+                </nve-grid-column>
+                {{end}}
+            </nve-grid-header>
+
+            {{if eq (len .Rows) 0}}
+            <nve-grid-placeholder>
+                <div nve-layout="column gap:md align:center">
+                    {{if .EmptyPlaceholder}}
+                    <p nve-text="body muted">{{.EmptyPlaceholder}}</p>
+                    {{else}}
+                    <h2 nve-text="heading">No results found</h2>
+                    <p nve-text="body">Try adjusting your filters or try again later.</p>
+                    <nve-button onclick="window.location.reload()">Retry</nve-button>
+                    {{end}}
+                </div>
+            </nve-grid-placeholder>
+            {{else if .GroupBy}}
+            {{range $group := .Groups}}
+            <nve-grid-row>
+                <nve-grid-cell style="grid-column: 1 / -1; --padding: var(--nve-ref-size-200) var(--nve-ref-size-400); --border-bottom: 1px solid var(--nve-ref-border-color); --interaction-state-ratio: 0">
+                    <div nve-layout="column gap:xs">
+                        <span nve-text="body lg medium emphasis" style="text-transform: uppercase">{{getGroupByHeader $.TableState}}</span>
+                        <div nve-layout="row gap:sm align:vertical-center">
+                            <strong nve-text="body">{{$group.DisplayValue}}</strong>
+                            <span nve-text="body sm">{{$group.TotalRows}} in group, {{len $group.Rows}} on current page</span>
+                        </div>
+                    </div>
+                </nve-grid-cell>
+            </nve-grid-row>
+            {{range $rowIndex, $rowValue := $group.Rows}}
+            <nve-grid-row data-testid="table-row" data-row-index="{{$rowIndex}}"{{if hasRowClassFormatter}}{{$rowClass := getRowClass $rowValue $.Rows}}{{if $rowClass}} class="{{$rowClass}}"{{end}}{{end}}>
+                {{$row := .}} {{if hasMultiSelect $.TableState}} {{$idField := getMultiSelectIDField $.TableState}} {{$secondaryField :=
+                getMultiSelectSecondaryField $.TableState}} {{$rowStatus := getMultiSelectRowStatus $.TableState $row}}
+                <nve-grid-cell data-testid="table-cell" data-col-id="_multiselect">
+                    <nve-checkbox>
+                        <input
+                            type="checkbox"
+                            data-role="multiselect-checkbox"
+                            data-row-id="{{getFieldValue $row $idField}}"
+                            {{if
+                            $secondaryField}}data-secondary-id="{{getFieldValue $row $secondaryField}}"
+                            {{end}}
+                            {{if
+                            $rowStatus}}data-row-status="{{$rowStatus}}"
+                            {{end}}
+                            aria-label="{{multiSelectAriaLabel $row $idField $secondaryField}}"
+                        />
+                    </nve-checkbox>
+                </nve-grid-cell>
+                {{end}} {{range $index, $column := $.Columns}}{{$copyValue := getCopyValue $row $column}}
+                <nve-grid-cell
+                    data-testid="table-cell"
+                    data-col-id="{{$column.ID}}"
+                    data-column="{{$column.Field}}"
+                    {{if
+                    $column.CellHorizontalPadding}}style="--padding: 0 {{$column.CellHorizontalPadding}}"
+                    {{end}}
+                    {{if
+                    $column.Class}}class="{{$column.Class}}"
+                    {{end}}
+                    {{if
+                    not
+                    $column.WrapContent}}nve-text="truncate"
+                    {{end}}
+                >
+                    <div
+                        nve-layout="row gap:xxs align:vertical-center{{if $column.WrapContent}} align:wrap{{end}}"
+                        class="min-w-0 w-full"
+                    >
+                        {{if hasRowValue $row $column}}{{$value := getRowValue $row $column}} {{$href := getColumnHref $column $row}} {{if
+                        $column.ShowCopyButtonWithFullContentTooltip}}
+                        <div
+                            class="min-w-0 flex-1 self-stretch"
+                            nve-layout="row align:vertical-center"
+                            data-testid="table-cell-text"
+                            {{if $copyValue}}data-shared-tooltip-id="table-copy-tooltip-{{$.ID}}-{{$column.ID}}"
+                            data-tooltip-content="{{$copyValue}}"{{end}}
+                        >
+                            {{if $href}}<a
+                            href="{{$href}}"
+                            nve-text="link truncate"
+                            style="min-width: 0"
+                            {{if
+                            $column.HrefTarget}}target="{{$column.HrefTarget}}"
+                            {{end}}
+                            data-tooltip-overflow
+                            >{{formatField $ $column $value}}</a
+                        >{{else}}<span
+                            nve-text="truncate"
+                            style="min-width: 0"
+                            data-tooltip-overflow
+                            >{{formatField $ $column $value}}</span
+                        >{{end}}
+                        </div>
+                        {{if and (formatField $ $column $value) $copyValue}}<nve-copy-button
+                            container="flat"
+                            onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                            value="{{$copyValue}}"
+                            aria-label="Copy {{$column.Header}}"
+                        ></nve-copy-button
+                        >{{end}} {{else}}{{if $href}}<a
+                            href="{{$href}}"
+                            nve-text="link truncate"
+                            style="min-width: 0"
+                            {{if
+                            $column.HrefTarget}}target="{{$column.HrefTarget}}"
+                            {{end}}
+                            >{{formatField $ $column $value}}</a
+                        >{{else}}{{formatField $ $column $value}}{{end}}{{end}} {{if and $column.ShowInlineFilterButton
+                        $column.Filterable (formatField $ $column $value)}}{{$isInlineFilterActive := eq (index $.Filters $column.ID) $value}}<nve-icon-button
+                            container="flat"
+                            icon-name="filter-stroke"
+                            data-shared-tooltip-id="table-filter-tooltip-{{$.ID}}-{{$column.ID}}"
+                            data-tooltip-content='{{if $isInlineFilterActive}}Unfilter by{{else}}Filter by{{end}} "{{$value}}"'
+                            onclick="var inp=document.querySelector('input[name=&quot;filter_{{$column.ID}}&quot;]'); if(inp){inp.value='{{if $isInlineFilterActive}}{{else}}{{$value}}{{end}}'; htmx.trigger(inp, 'filter-apply');}"
+                            {{if
+                            $isInlineFilterActive}}style="--background: color-mix(in oklab, var(--nve-ref-color-blue-cobalt-1100) var(--nve-sys-contrast-mute-ratio), var(--nve-sys-contrast-mute-color)); --color: color-mix(in oklab, var(--nve-ref-color-blue-cobalt-1100), var(--nve-sys-text-emphasis-color) 16%);"
+                            {{end}}
+                        ></nve-icon-button
+                        >{{end}} {{end}}
+                    </div>
+                </nve-grid-cell>
+                {{end}}
+                {{if hasSubRowAccordion $.TableState}}
+                {{- $rowExpanded := isSubRowExpanded $.TableState $row -}}
+                <nve-grid-cell data-testid="table-cell" data-col-id="_subrow_accordion" style="flex-shrink: 0; --border-left: none; --border-bottom: none; --padding: 0">
+                    {{$idField := getSubRowIDField $.TableState}}{{$subRowContent := formatSubRow $row}}{{if $subRowContent}}
+                    <nve-icon-button
+                        data-role="subrow-toggle"
+                        data-row-id="{{getFieldValue $row $idField}}"
+                        container="flat"
+                        icon-name="caret"
+                        direction="{{if $rowExpanded}}up{{else}}down{{end}}"
+                        aria-label="Expand row details"
+                    ></nve-icon-button>
+                    {{end}}
+                </nve-grid-cell>
+                {{if hasAnyRowActions}}
+                <nve-grid-cell
+                    data-testid="table-cell"
+                    data-col-id="_row_actions"
+                    style="flex-shrink: 0; --padding: 0 var(--nve-ref-size-100)"
+                >
+                    <nve-button-group container="flat">
+                        {{if hasRowActions}}{{if hasVisibleRowActionForRow $row}}
+                        {{range getRowActions}}{{if not (isRowActionHidden . $row)}}
+                        {{$href := getRowActionHref . $row}}
+                        {{$onclick := getRowActionOnClick . $row}}
+                        {{$attrs := getRowActionAttrs . $row}}
+                        {{$disableReason := getRowActionDisableReason . $row}}
+                        {{if and $href (not $disableReason)}}<nve-icon-button container="flat" aria-label="{{.Label}}" data-shared-tooltip-id="row-action-tooltip-{{$.ID}}" data-tooltip-content="{{.Label}}"><nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}} style="width: 1em; height: 1em"></nve-icon><a href="{{$href}}" slot="anchor"{{formatRowActionAttrs $attrs}}></a></nve-icon-button>{{else if and $onclick (not $disableReason)}}<nve-icon-button container="flat" aria-label="{{.Label}}" data-shared-tooltip-id="row-action-tooltip-{{$.ID}}" data-tooltip-content="{{.Label}}" onclick="{{$onclick}}"><nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}} style="width: 1em; height: 1em"></nve-icon></nve-icon-button>{{else}}<nve-icon-button container="flat" aria-label="{{.Label}}" data-shared-tooltip-id="row-action-tooltip-{{$.ID}}" data-tooltip-content="{{if $disableReason}}{{$disableReason}}{{else}}{{.Label}}{{end}}" {{if $disableReason}}disabled{{end}}><nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}} style="width: 1em; height: 1em"></nve-icon></nve-icon-button>{{end}}
+                        {{end}}{{end}}
+                        {{end}}{{end}}
+                        {{if hasRowContextMenuActions}}{{if hasVisibleRowContextMenuActionForRow $row}}{{$ctxActions := getRowContextMenuActions}}
+                        <nve-icon-button
+                            id="row-actions-btn-{{$.ID}}-g{{$group.Value}}-{{$rowIndex}}"
+                            container="flat"
+                            icon-name="more-actions"
+                            aria-label="More actions"
+                            data-shared-dropdown-id="shared-row-actions-{{$.ID}}"
+                            data-dropdown-content-id="row-actions-tpl-{{$.ID}}-g{{$group.Value}}-{{$rowIndex}}"
+                        ></nve-icon-button>
+                        <template id="row-actions-tpl-{{$.ID}}-g{{$group.Value}}-{{$rowIndex}}">
+                            {{range $ctxActions}}{{if not (isRowActionHidden . $row)}}
+                            {{$href := getRowActionHref . $row}}
+                            {{$onclick := getRowActionOnClick . $row}}
+                            {{$attrs := getRowActionAttrs . $row}}
+                            {{$disableReason := getRowActionDisableReason . $row}}
+                            <!-- eslint-disable-next-line @nvidia-elements/lint/no-unknown-tags, @nvidia-elements/lint/no-invalid-invoker-triggers -- Go template conditional in tag name is a linter false positive -->
+                            <nve-menu-item{{if and $onclick (not $disableReason)}} onclick="{{$onclick}}"{{end}}{{if .Status}} status="{{.Status}}"{{end}}{{if $disableReason}} disabled data-shared-tooltip-id="row-action-disabled-tooltip-{{$.ID}}" data-tooltip-content="{{$disableReason}}"{{end}}{{formatRowActionAttrs $attrs}}>
+                                {{if and $href (not $disableReason)}}<a href="{{$href}}" style="display: flex; align-items: center; gap: 8px; text-decoration: none;" {{formatRowActionAttrs $attrs}}>
+                                    {{if .IconName}}<nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}}></nve-icon>{{end}}
+                                    <span>{{.Label}}</span>
+                                </a>{{else}}
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        {{if .IconName}}<nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}}></nve-icon>{{end}}
+                                        <span>{{.Label}}</span>
+                                    </div>
+                                {{end}}
+                            </nve-menu-item>
+                            {{end}}{{end}}
+                        </template>
+                        {{end}}{{end}}
+                    </nve-button-group>
+                </nve-grid-cell>
+                {{end}}
+                {{if hasSubRowFormatter}}
+                {{if $subRowContent}}
+                <nve-grid-cell class="subrow-content" {{if $rowExpanded}}data-expanded{{end}} style="grid-column: 1 / -1; --padding: var(--nve-ref-size-100) var(--nve-ref-size-400); contain: inline-size;">
+                    <div nve-layout="row gap:xs align:wrap" style="min-width: 0">{{$subRowContent}}</div>
+                </nve-grid-cell>
+                {{end}}{{end}}{{end}}
+                {{if and (hasAnyRowActions) (not (hasSubRowAccordion $.TableState))}}
+                <nve-grid-cell
+                    data-testid="table-cell"
+                    data-col-id="_row_actions"
+                    style="flex-shrink: 0; --padding: 0 var(--nve-ref-size-100)"
+                >
+                    <nve-button-group container="flat">
+                        {{if hasRowActions}}{{if hasVisibleRowActionForRow $row}}
+                        {{range getRowActions}}{{if not (isRowActionHidden . $row)}}
+                        {{$href := getRowActionHref . $row}}
+                        {{$onclick := getRowActionOnClick . $row}}
+                        {{$attrs := getRowActionAttrs . $row}}
+                        {{$disableReason := getRowActionDisableReason . $row}}
+                        {{if and $href (not $disableReason)}}<nve-icon-button container="flat" aria-label="{{.Label}}" data-shared-tooltip-id="row-action-tooltip-{{$.ID}}" data-tooltip-content="{{.Label}}"><nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}} style="width: 1em; height: 1em"></nve-icon><a href="{{$href}}" slot="anchor"{{formatRowActionAttrs $attrs}}></a></nve-icon-button>{{else if and $onclick (not $disableReason)}}<nve-icon-button container="flat" aria-label="{{.Label}}" data-shared-tooltip-id="row-action-tooltip-{{$.ID}}" data-tooltip-content="{{.Label}}" onclick="{{$onclick}}"><nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}} style="width: 1em; height: 1em"></nve-icon></nve-icon-button>{{else}}<nve-icon-button container="flat" aria-label="{{.Label}}" data-shared-tooltip-id="row-action-tooltip-{{$.ID}}" data-tooltip-content="{{if $disableReason}}{{$disableReason}}{{else}}{{.Label}}{{end}}" {{if $disableReason}}disabled{{end}}><nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}} style="width: 1em; height: 1em"></nve-icon></nve-icon-button>{{end}}
+                        {{end}}{{end}}
+                        {{end}}{{end}}
+                        {{if hasRowContextMenuActions}}{{if hasVisibleRowContextMenuActionForRow $row}}{{$ctxActions := getRowContextMenuActions}}
+                    <nve-icon-button
+                        id="row-actions-btn-{{$.ID}}-g{{$group.Value}}-{{$rowIndex}}"
+                        container="flat"
+                        icon-name="more-actions"
+                        aria-label="More actions"
+                        data-shared-dropdown-id="shared-row-actions-{{$.ID}}"
+                        data-dropdown-content-id="row-actions-tpl-{{$.ID}}-g{{$group.Value}}-{{$rowIndex}}"
+                    ></nve-icon-button>
+                    <template id="row-actions-tpl-{{$.ID}}-g{{$group.Value}}-{{$rowIndex}}">
+                        {{range $ctxActions}}{{if not (isRowActionHidden . $row)}}
+                        {{$href := getRowActionHref . $row}}
+                        {{$onclick := getRowActionOnClick . $row}}
+                        {{$attrs := getRowActionAttrs . $row}}
+                        {{$disableReason := getRowActionDisableReason . $row}}
+                        <!-- eslint-disable-next-line @nvidia-elements/lint/no-unknown-tags, @nvidia-elements/lint/no-invalid-invoker-triggers -- Go template conditional in tag name is a linter false positive -->
+                        <nve-menu-item{{if and $onclick (not $disableReason)}} onclick="{{$onclick}}"{{end}}{{if .Status}} status="{{.Status}}"{{end}}{{if $disableReason}} disabled data-shared-tooltip-id="row-action-disabled-tooltip-{{$.ID}}" data-tooltip-content="{{$disableReason}}"{{end}}{{formatRowActionAttrs $attrs}}>
+                            {{if and $href (not $disableReason)}}<a href="{{$href}}" style="display: flex; align-items: center; gap: 8px; text-decoration: none;" {{formatRowActionAttrs $attrs}}>
+                                {{if .IconName}}<nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}}></nve-icon>{{end}}
+                                <span>{{.Label}}</span>
+                            </a>{{else}}
+                                <div style="display: flex; align-items: center; gap: 8px;">
+                                    {{if .IconName}}<nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}}></nve-icon>{{end}}
+                                    <span>{{.Label}}</span>
+                                </div>
+                            {{end}}
+                        </nve-menu-item>
+                        {{end}}{{end}}
+                    </template>
+                    {{end}}{{end}}
+                    </nve-button-group>
+                </nve-grid-cell>
+                {{end}}
+            </nve-grid-row>
+            {{end}}
+            {{end}}
+            {{else}} {{range $rowIndex, $rowValue := .Rows}}
+            {{template "table_flat_data_row" (newFlatRowData $.TableState $rowValue $rowIndex)}}
+            {{end}} {{end}} {{if hasMultiSelect .TableState}}
+            <!-- Spacer row to prevent bulk actions toolbar from covering pagination when scrolled to bottom -->
+            <nve-grid-row style="pointer-events: none; --border-bottom: none; --background: var(--nve-sys-layer-container-background, transparent)">
+                <nve-grid-cell style="--border-right: none; --background: inherit">
+                    <nve-checkbox style="visibility: hidden"><input
+                            type="checkbox"
+                            aria-label="Selection spacer"
+                            disabled
+                    /></nve-checkbox>
+                </nve-grid-cell>
+                <nve-grid-cell style="grid-column: 2 / -1; --background: inherit">&nbsp;</nve-grid-cell>
+            </nve-grid-row>
+            {{end}}
+        </nve-grid>
+        {{if and .CursorPagination .InfiniteScroll}}
+        <div id="infinite-scroll-sentinel-{{.ID}}" data-infinite-scroll-sentinel aria-label="Load more" {{if .NextPageInfiniteScrollURL}}data-next-url="{{.NextPageInfiniteScrollURL}}"{{end}}></div>
+        {{end}}
+    </nve-card-content>
+
+    <!-- Card footer with item count and optional pagination controls -->
+    <nve-card-footer
+        {{if
+        .ShowPagination}}style="--padding: var(--nve-ref-size-100) var(--nve-ref-size-400)"
+        {{end}}
+    >
+        <div
+            nve-layout="row align:vertical-center"
+            style="width: 100%"
+        >
+            <!-- Total item count (left); empty for cursor/infinite-scroll (row # column used instead) -->
+            <div
+                class="page-info"
+                nve-text="body"
+                style="{{if .ShowPagination}}width: 33.333333%{{else}}flex: 1{{end}}"
+            >
+                {{if not (and .CursorPagination .InfiniteScroll)}}{{if .ShowPagination}}{{if eq .FirstItemIndex .LastItemIndex}}Showing {{.FirstItemIndex}} of {{.TotalItems}} entries{{else}}Showing {{.FirstItemIndex}}&ndash;{{.LastItemIndex}} of {{.TotalItems}} entries{{end}}{{else}}Showing {{.TotalItems}} entries{{end}}{{end}}
+            </div>
+
+            {{if .ShowPagination}}
+            <!-- Pagination Controls (center) - exactly 1/3 width -->
+            <nve-toolbar
+                container="inset"
+                nve-layout="row align:vertical-center align:horizontal-center"
+                style="--width: inherit; width: 33.333333%"
+            >
+                {{if .CursorPagination}}
+                {{if not .InfiniteScroll}}
+                <!-- Cursor-based next/prev: Reset + Next (hidden when infinite scroll) -->
+                <!-- Reset / First page button -->
+                <nve-button
+                    container="flat"
+                    {{if
+                    .PaginationWindow.HasPrevious}}disabled{{end}}
+                    hx-get="{{.BasePath}}{{if .SortColumn}}?sort={{.SortColumn}}&dir={{.SortDir}}{{end}}{{if .GroupBy}}{{if .SortColumn}}&{{else}}?{{end}}group_by={{.GroupBy}}{{end}}"
+                    hx-target="#table-content-{{.ID}}"
+                    hx-indicator="#loading-indicator-{{.ID}}"
+                    hx-indicator-delay="750"
+                    hx-include=".filter-input"
+                >
+                    <nve-icon
+                        name="arrow-stop"
+                        direction="left"
+                        size="sm"
+                    ></nve-icon>
+                    Reset
+                </nve-button>
+
+                <!-- Next page button with token -->
+                <nve-button
+                    container="flat"
+                    {{if
+                    not
+                    .NextPageToken}}disabled{{end}}
+                    {{if
+                    .NextPageToken}}hx-get="{{.BasePath}}?{{.NextTokenParam}}={{.NextPageToken}}{{if .GroupBy}}&group_by={{.GroupBy}}{{end}}"
+                    hx-target="#table-content-{{.ID}}"
+                    hx-indicator="#loading-indicator-{{.ID}}"
+                    hx-indicator-delay="750"
+                    hx-include=".filter-input"
+                    {{end}}
+                >
+                    Next
+                    <nve-icon
+                        name="chevron"
+                        direction="right"
+                        size="sm"
+                    ></nve-icon>
+                </nve-button>
+                {{end}}
+                {{else}}
+                <!-- Standard page-based pagination controls -->
+                <!-- First page button -->
+                <nve-icon-button
+                    container="flat"
+                    icon-name="arrow-stop"
+                    direction="left"
+                    aria-label="first page"
+                    {{if
+                    not
+                    .PaginationWindow.HasPrevious}}disabled{{end}}
+                    {{if
+                    .PaginationWindow.HasPrevious}}hx-get="{{.BasePath}}?page=1&page_size={{.PageSize}}{{if .SortColumn}}&sort={{.SortColumn}}&dir={{.SortDir}}{{end}}{{range $key, $val := .Filters}}&filter_{{$key}}={{$val}}{{end}}{{if .GroupBy}}&group_by={{.GroupBy}}{{end}}"
+                    hx-target="#table-content-{{.ID}}"
+                    hx-indicator="#loading-indicator-{{.ID}}"
+                    hx-indicator-delay="750"
+                    hx-include=".filter-input"
+                    {{end}}
+                ></nve-icon-button>
+
+                <!-- Previous page button -->
+                <nve-icon-button
+                    container="flat"
+                    icon-name="chevron"
+                    direction="left"
+                    aria-label="previous page"
+                    {{if
+                    not
+                    .PaginationWindow.HasPrevious}}disabled{{end}}
+                    {{if
+                    .PaginationWindow.HasPrevious}}hx-get="{{.BasePath}}?page={{sub .CurrentPage 1}}&page_size={{.PageSize}}{{if .SortColumn}}&sort={{.SortColumn}}&dir={{.SortDir}}{{end}}{{range $key, $val := .Filters}}&filter_{{$key}}={{$val}}{{end}}{{if .GroupBy}}&group_by={{.GroupBy}}{{end}}"
+                    hx-target="#table-content-{{.ID}}"
+                    hx-indicator="#loading-indicator-{{.ID}}"
+                    hx-indicator-delay="750"
+                    hx-include=".filter-input"
+                    {{end}}
+                ></nve-icon-button>
+
+                <!-- Page numbers with ellipsis -->
+                {{if .PaginationWindow.ShowLeftGap}}
+                <span nve-text="label">...</span>
+                {{else}}
+                <span
+                    nve-text="label"
+                    style="visibility: hidden"
+                    >...</span
+                >
+                {{end}} {{range .PaginationWindow.Pages}}
+                <nve-button
+                    container="flat"
+                    {{if
+                    eq
+                    .
+                    $.CurrentPage}}selected{{end}}
+                    hx-get="{{$.BasePath}}?page={{.}}&page_size={{$.PageSize}}{{if $.SortColumn}}&sort={{$.SortColumn}}&dir={{$.SortDir}}{{end}}{{range $key, $val := $.Filters}}&filter_{{$key}}={{$val}}{{end}}{{if $.GroupBy}}&group_by={{$.GroupBy}}{{end}}"
+                    hx-target="#table-content-{{$.ID}}"
+                    hx-indicator="#loading-indicator-{{$.ID}}"
+                    hx-indicator-delay="750"
+                    hx-include=".filter-input"
+                >
+                    {{.}}
+                </nve-button>
+                {{end}} {{if .PaginationWindow.ShowRightGap}}
+                <span nve-text="label">...</span>
+                {{else}}
+                <span
+                    nve-text="label"
+                    style="visibility: hidden"
+                    >...</span
+                >
+                {{end}}
+
+                <!-- Next page button -->
+                <nve-icon-button
+                    container="flat"
+                    icon-name="chevron"
+                    direction="right"
+                    aria-label="next page"
+                    {{if
+                    not
+                    .PaginationWindow.HasNext}}disabled{{end}}
+                    {{if
+                    .PaginationWindow.HasNext}}hx-get="{{.BasePath}}?page={{add .CurrentPage 1}}&page_size={{.PageSize}}{{if .SortColumn}}&sort={{.SortColumn}}&dir={{.SortDir}}{{end}}{{range $key, $val := .Filters}}&filter_{{$key}}={{$val}}{{end}}{{if .GroupBy}}&group_by={{.GroupBy}}{{end}}"
+                    hx-target="#table-content-{{.ID}}"
+                    hx-indicator="#loading-indicator-{{.ID}}"
+                    hx-indicator-delay="750"
+                    hx-include=".filter-input"
+                    {{end}}
+                ></nve-icon-button>
+
+                <!-- Last page button -->
+                <nve-icon-button
+                    container="flat"
+                    icon-name="arrow-stop"
+                    direction="right"
+                    aria-label="last page"
+                    {{if
+                    not
+                    .PaginationWindow.HasNext}}disabled{{end}}
+                    {{if
+                    .PaginationWindow.HasNext}}hx-get="{{.BasePath}}?page={{.TotalPages}}&page_size={{.PageSize}}{{if .SortColumn}}&sort={{.SortColumn}}&dir={{.SortDir}}{{end}}{{range $key, $val := .Filters}}&filter_{{$key}}={{$val}}{{end}}{{if .GroupBy}}&group_by={{.GroupBy}}{{end}}"
+                    hx-target="#table-content-{{.ID}}"
+                    hx-indicator="#loading-indicator-{{$.ID}}"
+                    hx-indicator-delay="750"
+                    hx-include=".filter-input"
+                    {{end}}
+                ></nve-icon-button>
+                {{end}}
+            </nve-toolbar>
+
+            {{if not .InfiniteScroll}}
+            <!-- Page Size Selector (right) - exactly 1/3 width; hidden for infinite-scroll tables -->
+            <div
+                nve-text="body"
+                nve-layout="row align:vertical-center align:right"
+                style="width: 33.333333%"
+            >
+                <span>Show</span>
+
+                <!-- Keep NVE's control marker in the response so morphing cannot remove its layout styles. -->
+                <nve-select
+                    nve-control
+                    container="flat"
+                    fit-content
+                >
+                    <select
+                        name="page_size"
+                        aria-label="Rows per page"
+                        hx-get="{{$.BasePath}}?page=1{{if $.SortColumn}}&sort={{$.SortColumn}}&dir={{$.SortDir}}{{end}}{{range $key, $val := $.Filters}}&filter_{{$key}}={{$val}}{{end}}{{if $.GroupBy}}&group_by={{$.GroupBy}}{{end}}"
+                        hx-target="#table-content-{{$.ID}}"
+                        hx-indicator="#loading-indicator-{{$.ID}}"
+                        hx-indicator-delay="750"
+                        hx-include=".filter-input"
+                    >
+                        {{range .PageSizes}}
+                        <option
+                            value="{{.}}"
+                            {{if
+                            eq
+                            .
+                            $.PageSize}}selected{{end}}
+                            >{{.}}</option
+                        >
+                        {{end}}
+                    </select>
+                </nve-select>
+                <span>entries</span>
+            </div>
+            {{end}}
+            {{end}}
+        </div>
+    </nve-card-footer>
+</nve-card>
+{{end}}
+
+{{define "table_bulk_actions_bar"}}
+{{if hasMultiSelect .TableState}}
+<!-- Bulk Actions Toolbar (sticky at viewport bottom when items selected; rendered outside
+     #table-container-<id> so position:sticky resolves against the outer scroll ancestor). -->
+<div
+    id="bulk-actions-wrapper-{{.ID}}"
+    class="fade-transition fade-hidden"
+    style="
+        position: sticky;
+        bottom: var(--nve-ref-size-400);
+        z-index: 10;
+        margin-top: calc(-1 * (var(--nve-ref-size-1000) + var(--nve-ref-size-400) + var(--nve-ref-size-900)));
+        margin-bottom: calc(var(--nve-ref-size-400) + var(--nve-ref-size-900));
+        padding: 0 10px;
+    "
+>
+    <nve-toolbar
+        id="bulk-actions-{{.ID}}"
+        status="accent"
+        style="border-radius: var(--nve-ref-border-radius-lg); box-shadow: var(--nve-ref-shadow-300)"
+    >
+        <nve-icon-button
+            container="flat"
+            icon-name="cancel"
+            slot="prefix"
+            aria-label="Clear selection"
+            onclick="maestro.Table.get('{{.ID}}').clearSelections()"
+        ></nve-icon-button>
+        <p nve-text="body">
+            <strong id="selected-count-{{.ID}}">0</strong> selected
+            <span
+                id="hidden-count-{{.ID}}"
+                style="display: none"
+            ></span>
+        </p>
+        {{range .MultiSelect.BulkActions}}
+        <nve-button
+            id="bulk-action-{{$.ID}}-{{.ID}}"
+            slot="suffix"
+            data-label="{{.Label}}"
+            {{if
+            .Hidden}}style="display: none"
+            {{end}}
+            onclick="(function(){ var selectedRows = maestro.Table.get('{{$.ID}}').getSelectedRows(); {{.OnClick}} })()"
+            >{{.Label}}</nve-button
+        >
+        {{end}}
+    </nve-toolbar>
+</div>
+{{end}}
+{{end}}
+
+{{/* table_flat_data_row: one ungrouped data row; EffectiveRowIndex is data-row-index and row-action id suffix (RowOffset + local index for append). */}}
+{{define "table_flat_data_row"}}
+            {{$row := .Row}}
+            <nve-grid-row data-testid="table-row" data-row-index="{{.EffectiveRowIndex}}"{{if hasRowClassFormatter}}{{$rowClass := getRowClass .Row $.Rows}}{{if $rowClass}} class="{{$rowClass}}"{{end}}{{end}}>
+                {{if hasMultiSelect $.TableState}} {{$idField := getMultiSelectIDField $.TableState}} {{$secondaryField :=
+                getMultiSelectSecondaryField $.TableState}} {{$rowStatus := getMultiSelectRowStatus $.TableState $row}}
+                <nve-grid-cell data-testid="table-cell" data-col-id="_multiselect">
+                    <nve-checkbox>
+                        <input
+                            type="checkbox"
+                            data-role="multiselect-checkbox"
+                            data-row-id="{{getFieldValue $row $idField}}"
+                            {{if
+                            $secondaryField}}data-secondary-id="{{getFieldValue $row $secondaryField}}"
+                            {{end}}
+                            {{if
+                            $rowStatus}}data-row-status="{{$rowStatus}}"
+                            {{end}}
+                            aria-label="{{multiSelectAriaLabel $row $idField $secondaryField}}"
+                        />
+                    </nve-checkbox>
+                </nve-grid-cell>
+                {{end}} {{range $index, $column := $.Columns}}{{$copyValue := getCopyValue $row $column}}
+                <nve-grid-cell
+                    data-testid="table-cell"
+                    data-col-id="{{$column.ID}}"
+                    data-column="{{$column.Field}}"
+                    {{if
+                    $column.CellHorizontalPadding}}style="--padding: 0 {{$column.CellHorizontalPadding}}"
+                    {{end}}
+                    {{if
+                    $column.Class}}class="{{$column.Class}}"
+                    {{end}}
+                    {{if
+                    not
+                    $column.WrapContent}}nve-text="truncate"
+                    {{end}}
+                >
+                    <div
+                        nve-layout="row gap:xxs align:vertical-center{{if $column.WrapContent}} align:wrap{{end}}"
+                        class="min-w-0 w-full"
+                    >
+                        {{if hasRowValue $row $column}}{{$value := getRowValue $row $column}} {{$href := getColumnHref $column $row}} {{if
+                        $column.ShowCopyButtonWithFullContentTooltip}}
+                        <div
+                            class="min-w-0 flex-1 self-stretch"
+                            nve-layout="row align:vertical-center"
+                            data-testid="table-cell-text"
+                            {{if $copyValue}}data-shared-tooltip-id="table-copy-tooltip-{{$.ID}}-{{$column.ID}}"
+                            data-tooltip-content="{{$copyValue}}"{{end}}
+                        >
+                            {{if $href}}<a
+                            href="{{$href}}"
+                            nve-text="link truncate"
+                            style="min-width: 0"
+                            {{if
+                            $column.HrefTarget}}target="{{$column.HrefTarget}}"
+                            {{end}}
+                            data-tooltip-overflow
+                            >{{formatField $ $column $value}}</a
+                        >{{else}}<span
+                            nve-text="truncate"
+                            style="min-width: 0"
+                            data-tooltip-overflow
+                            >{{formatField $ $column $value}}</span
+                        >{{end}}
+                        </div>
+                        {{if and (formatField $ $column $value) $copyValue}}<nve-copy-button
+                            container="flat"
+                            onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                            value="{{$copyValue}}"
+                            aria-label="Copy {{$column.Header}}"
+                        ></nve-copy-button
+                        >{{end}} {{else}}{{if $href}}<a
+                            href="{{$href}}"
+                            nve-text="link truncate"
+                            style="min-width: 0"
+                            {{if
+                            $column.HrefTarget}}target="{{$column.HrefTarget}}"
+                            {{end}}
+                            >{{formatField $ $column $value}}</a
+                        >{{else}}{{formatField $ $column $value}}{{end}}{{end}} {{if and $column.ShowInlineFilterButton
+                        $column.Filterable (formatField $ $column $value)}}{{$isInlineFilterActive := eq (index $.Filters $column.ID) $value}}<nve-icon-button
+                            container="flat"
+                            icon-name="filter-stroke"
+                            data-shared-tooltip-id="table-filter-tooltip-{{$.ID}}-{{$column.ID}}"
+                            data-tooltip-content='{{if $isInlineFilterActive}}Unfilter by{{else}}Filter by{{end}} "{{$value}}"'
+                            onclick="var inp=document.querySelector('input[name=&quot;filter_{{$column.ID}}&quot;]'); if(inp){inp.value='{{if $isInlineFilterActive}}{{else}}{{$value}}{{end}}'; htmx.trigger(inp, 'filter-apply');}"
+                            {{if
+                            $isInlineFilterActive}}style="--background: color-mix(in oklab, var(--nve-ref-color-blue-cobalt-1100) var(--nve-sys-contrast-mute-ratio), var(--nve-sys-contrast-mute-color)); --color: color-mix(in oklab, var(--nve-ref-color-blue-cobalt-1100), var(--nve-sys-text-emphasis-color) 16%);"
+                            {{end}}
+                        ></nve-icon-button
+                        >{{end}} {{end}}
+                    </div>
+                </nve-grid-cell>
+                {{end}}
+                {{if hasSubRowAccordion $.TableState}}
+                {{- $rowExpanded := isSubRowExpanded $.TableState $row -}}
+                <nve-grid-cell data-testid="table-cell" data-col-id="_subrow_accordion" style="flex-shrink: 0; --border-left: none; --border-bottom: none; --padding: 0">
+                    {{$idField := getSubRowIDField $.TableState}}{{$subRowContent := formatSubRow $row}}{{if $subRowContent}}
+                    <nve-icon-button
+                        data-role="subrow-toggle"
+                        data-row-id="{{getFieldValue $row $idField}}"
+                        container="flat"
+                        icon-name="caret"
+                        direction="{{if $rowExpanded}}up{{else}}down{{end}}"
+                        aria-label="Expand row details"
+                    ></nve-icon-button>
+                    {{end}}
+                </nve-grid-cell>
+                {{end}}
+                {{if hasAnyRowActions}}
+                <nve-grid-cell
+                    data-testid="table-cell"
+                    data-col-id="_row_actions"
+                    style="flex-shrink: 0; --padding: 0 var(--nve-ref-size-100)"
+                >
+                    <nve-button-group container="flat">
+                        {{if hasRowActions}}{{if hasVisibleRowActionForRow $row}}
+                        {{range getRowActions}}{{if not (isRowActionHidden . $row)}}
+                        {{$href := getRowActionHref . $row}}
+                        {{$onclick := getRowActionOnClick . $row}}
+                        {{$attrs := getRowActionAttrs . $row}}
+                        {{$disableReason := getRowActionDisableReason . $row}}
+                        {{if and $href (not $disableReason)}}<nve-icon-button container="flat" aria-label="{{.Label}}" data-shared-tooltip-id="row-action-tooltip-{{$.ID}}" data-tooltip-content="{{.Label}}"><nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}} style="width: 1em; height: 1em"></nve-icon><a href="{{$href}}" slot="anchor"{{formatRowActionAttrs $attrs}}></a></nve-icon-button>{{else if and $onclick (not $disableReason)}}<nve-icon-button container="flat" aria-label="{{.Label}}" data-shared-tooltip-id="row-action-tooltip-{{$.ID}}" data-tooltip-content="{{.Label}}" onclick="{{$onclick}}"><nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}} style="width: 1em; height: 1em"></nve-icon></nve-icon-button>{{else}}<nve-icon-button container="flat" aria-label="{{.Label}}" data-shared-tooltip-id="row-action-tooltip-{{$.ID}}" data-tooltip-content="{{if $disableReason}}{{$disableReason}}{{else}}{{.Label}}{{end}}" {{if $disableReason}}disabled{{end}}><nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}} style="width: 1em; height: 1em"></nve-icon></nve-icon-button>{{end}}
+                        {{end}}{{end}}
+                        {{end}}{{end}}
+                        {{if hasRowContextMenuActions}}{{if hasVisibleRowContextMenuActionForRow $row}}{{$ctxActions := getRowContextMenuActions}}
+                        <nve-icon-button
+                            id="row-actions-btn-{{$.ID}}-{{$.EffectiveRowIndex}}"
+                            container="flat"
+                            icon-name="more-actions"
+                            aria-label="More actions"
+                            data-shared-dropdown-id="shared-row-actions-{{$.ID}}"
+                            data-dropdown-content-id="row-actions-tpl-{{$.ID}}-{{$.EffectiveRowIndex}}"
+                        ></nve-icon-button>
+                        <template id="row-actions-tpl-{{$.ID}}-{{$.EffectiveRowIndex}}">
+                            {{range $ctxActions}}{{if not (isRowActionHidden . $row)}}
+                            {{$href := getRowActionHref . $row}}
+                            {{$onclick := getRowActionOnClick . $row}}
+                            {{$attrs := getRowActionAttrs . $row}}
+                            {{$disableReason := getRowActionDisableReason . $row}}
+                            <!-- eslint-disable-next-line @nvidia-elements/lint/no-unknown-tags, @nvidia-elements/lint/no-invalid-invoker-triggers -- Go template conditional in tag name is a linter false positive -->
+                            <nve-menu-item{{if and $onclick (not $disableReason)}} onclick="{{$onclick}}"{{end}}{{if .Status}} status="{{.Status}}"{{end}}{{if $disableReason}} disabled data-shared-tooltip-id="row-action-disabled-tooltip-{{$.ID}}" data-tooltip-content="{{$disableReason}}"{{end}}{{formatRowActionAttrs $attrs}}>
+                                {{if and $href (not $disableReason)}}<a href="{{$href}}" style="display: flex; align-items: center; gap: 8px; text-decoration: none;" {{formatRowActionAttrs $attrs}}>
+                                    {{if .IconName}}<nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}}></nve-icon>{{end}}
+                                    <span>{{.Label}}</span>
+                                </a>{{else}}
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        {{if .IconName}}<nve-icon name="{{.IconName}}"{{if .Status}} status="{{.Status}}"{{end}}></nve-icon>{{end}}
+                                        <span>{{.Label}}</span>
+                                    </div>
+                                {{end}}
+                            </nve-menu-item>
+                            {{end}}{{end}}
+                        </template>
+                        {{end}}{{end}}
+                    </nve-button-group>
+                </nve-grid-cell>
+                {{end}}
+                {{if hasSubRowAccordion $.TableState}}
+                {{if hasSubRowFormatter}}
+                {{- $rowExpanded := isSubRowExpanded $.TableState $row -}}
+                {{$subRowContent := formatSubRow $row}}
+                {{if $subRowContent}}
+                <nve-grid-cell class="subrow-content" {{if $rowExpanded}}data-expanded{{end}} style="grid-column: 1 / -1; --padding: var(--nve-ref-size-100) var(--nve-ref-size-400); contain: inline-size;">
+                    <div nve-layout="row gap:xs align:wrap" style="min-width: 0">{{$subRowContent}}</div>
+                </nve-grid-cell>
+                {{end}}{{end}}{{end}}
+            </nve-grid-row>
+{{end}}
+
+{{/* table_append_fragment: new rows + OOB sentinel for infinite scroll. Uses .RowOffset so appended rows have unique IDs. */}}
+{{define "table_append_fragment"}}
+  {{range $rowIndex, $rowValue := .Rows}}
+    {{template "table_flat_data_row" (newFlatRowData $.TableState $rowValue (add $.RowOffset $rowIndex))}}
+  {{end}}
+  <div id="infinite-scroll-sentinel-{{.ID}}" data-infinite-scroll-sentinel hx-swap-oob="true" aria-label="Load more" {{if .NextPageInfiniteScrollURL}}data-next-url="{{.NextPageInfiniteScrollURL}}"{{end}}></div>
+{{end}}

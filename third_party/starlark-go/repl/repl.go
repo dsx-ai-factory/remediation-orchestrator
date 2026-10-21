@@ -29,9 +29,9 @@ import (
 	"os"
 	"os/signal"
 
+	"github.com/chzyer/readline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/syntax"
-	"github.com/chzyer/readline"
 )
 
 var interrupted = make(chan os.Signal, 1)

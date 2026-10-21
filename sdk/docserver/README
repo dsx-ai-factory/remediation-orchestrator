@@ -1,0 +1,7 @@
+## SWAGGER GENERATION
+
+Build automatically generates a new swagger.json. If you want to inspect document you can run:
+
+`bazel build //sdk/docserver:swagger_docs_view`
+
+This will generate a pretty json and spit out the path on cmd.

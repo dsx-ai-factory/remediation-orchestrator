@@ -1,0 +1,79 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<main
+    nve-layout="column gap:sm pad:md align:horizontal-stretch"
+    style="height: 100%; min-height: 0"
+>
+    <iframe
+        id="api-explorer"
+        data-testid="api-explorer"
+        aria-label="Remediation Orchestrator API explorer"
+        class="w-full flex-1 min-h-0"
+        style="border: 0"
+    ></iframe>
+</main>
+<script>
+    ;(function initAPIExplorer() {
+        const EXPLORER_URL = '/swagger/explorer/index.html'
+
+        // Swagger UI ships a light-only stylesheet, so following the
+        // application theme means inverting the whole document and
+        // preserving imagery and method badges rather than overriding a palette. The invert
+        // has to sit on the root: Swagger UI paints its surfaces on elements
+        // above .swagger-ui, so a narrower selector flips text but not
+        // background and leaves the page unreadable.
+        const DARK_STYLES = `
+            html { background: #fff; filter: invert(1) hue-rotate(180deg) }
+            img, .swagger-ui .opblock-summary-method { filter: invert(1) hue-rotate(180deg) }
+        `
+
+        const explorer = document.getElementById('api-explorer')
+
+        function applyExplorerTheme() {
+            const doc = explorer.contentDocument
+            // Nothing to style until the explorer document exists; the load
+            // handler reapplies the theme once it does.
+            if (!doc) return
+
+            let style = doc.getElementById('maestro-explorer-theme')
+            if (!style) {
+                style = doc.createElement('style')
+                style.id = 'maestro-explorer-theme'
+                doc.head.appendChild(style)
+            }
+            style.textContent = document.body.classList.contains('nv-dark') ? DARK_STYLES : ''
+        }
+
+        function syncPageHashFromExplorer() {
+            // Keep endpoint links shareable at the application page URL.
+            window.history.replaceState(null, '', window.location.pathname + window.location.search + explorer.contentWindow.location.hash)
+        }
+
+        function handleExplorerLoad() {
+            applyExplorerTheme()
+            explorer.contentWindow.addEventListener('hashchange', syncPageHashFromExplorer)
+        }
+
+        function syncExplorerFromPageHash() {
+            if (explorer.contentWindow.location.hash === window.location.hash) return
+            // Swagger UI resolves deep links only while booting, so history
+            // navigation has to reload the explorer, not just move its hash.
+            explorer.contentWindow.location.replace(EXPLORER_URL + window.location.hash)
+        }
+
+        explorer.addEventListener('load', handleExplorerLoad)
+        window.addEventListener('hashchange', syncExplorerFromPageHash)
+        window.addEventListener('theme-changed', applyExplorerTheme)
+        explorer.src = EXPLORER_URL + window.location.hash
+    })()
+</script>
+{{end}}

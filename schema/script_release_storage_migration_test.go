@@ -21,13 +21,14 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 func TestMigrateTo215AddsScriptReleaseStorage(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 214)
+	schematest.MigrateTo(t, pool, 214)
 
 	tenantA := insertReleaseStorageTenant(t, pool, "storage-a")
 	tenantB := insertReleaseStorageTenant(t, pool, "storage-b")
@@ -41,7 +42,7 @@ func TestMigrateTo215AddsScriptReleaseStorage(t *testing.T) {
 		t.Fatalf("insert legacy script: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 215)
+	schematest.MigrateTo(t, pool, 215)
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO scripts (tenant_uuid, name, contents)
 		VALUES
@@ -141,8 +142,8 @@ func TestMigrateTo215AddsScriptReleaseStorage(t *testing.T) {
 
 func TestMigrateFrom215RevertsBeforeReleaseStorageIsUsed(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 215)
-	migrateSchemaTo(t, pool, 214)
+	schematest.MigrateTo(t, pool, 215)
+	schematest.MigrateTo(t, pool, 214)
 
 	assertScriptReleaseRelationMissing(t, pool, "script_releases")
 	assertScriptReleaseColumnMissing(t, pool, "tenants", "active_script_release_id")
@@ -152,7 +153,7 @@ func TestMigrateFrom215RevertsBeforeReleaseStorageIsUsed(t *testing.T) {
 
 func TestMigrateFrom215RefusesToDiscardReleaseData(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 215)
+	schematest.MigrateTo(t, pool, 215)
 	tenantUUID := insertReleaseStorageTenant(t, pool, "storage-down-guard")
 	insertScriptRelease(t, pool, tenantUUID, 1)
 

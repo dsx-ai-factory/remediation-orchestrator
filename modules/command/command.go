@@ -14,13 +14,14 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
-	"strings"
 	"time"
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/execartifacts"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/shellquote"
 )
 
 type CommandExecutor interface {
@@ -34,7 +35,7 @@ type waitForSuccessExecutor interface {
 
 // ShellQuote is for values interpolated into shell command strings when the caller cannot use Args.
 func ShellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+	return shellquote.Quote(value)
 }
 
 type Module struct {
@@ -256,12 +257,9 @@ type (
 	}
 	// ExecuteCommandArtifacts identifies executor-owned node-local files that
 	// callers can inspect without copying their contents into workflow history.
-	ExecuteCommandArtifacts struct {
-		ExecutionDirectory string
-		StdoutPath         string
-		StderrPath         string
-		ExitCodePath       string
-	}
+	// An alias so every executor and this module share one shape without the
+	// executors importing this module.
+	ExecuteCommandArtifacts = execartifacts.Artifacts
 )
 
 func (m *Module) ExecuteCommand(ctx workflow.Context, args ExecuteCommandArgs) (*ExecuteCommandResult, error) {

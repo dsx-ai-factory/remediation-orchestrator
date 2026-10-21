@@ -1,0 +1,558 @@
+{{ define "base" }}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<!doctype html>
+<html
+    lang="en"
+    nve-theme="{{nveThemeAttr}}"
+    nve-transition="auto"
+    style="height: 100%"
+>
+    <head>
+        <meta charset="UTF-8" />
+        <meta
+            name="viewport"
+            content="width=device-width, initial-scale=1.0"
+        />
+        <title>{{.Title}}</title>
+        {{if amplitudeAPIKey}}<meta
+            name="amplitude-api-key"
+            content="{{amplitudeAPIKey}}"
+        />{{end}} {{if currentUserEmailHash}}<meta
+            name="maestro-user-id"
+            content="{{currentUserEmailHash}}"
+        />{{end}} {{if devMode}}
+        <script
+            type="module"
+            src="{{frontendDevServerURL}}/@vite/client"
+            onerror="(function(){var b=document.createElement('div');b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;padding:16px 24px;background:#b91c1c;color:#fff;font:bold 16px/1.5 system-ui,sans-serif;text-align:center';b.innerHTML='Vite dev server is not running on <code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>{{frontendDevServerURL}}</code>.<br>This serves statics in local dev. To fix, in a separate terminal, run:<br><code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>bazel run //sdk/staticfiles:dev</code><br><br><span style=font-size:13px>Advanced: If you are running Remediation Orchestrator on a different host or port, please set <code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>MAESTRO_FRONTEND_DEV_SERVER_HOST</code> and/or <code style=background:rgba(0,0,0,.3);padding:2px_6px;border-radius:4px>MAESTRO_FRONTEND_DEV_SERVER_PORT</code> env vars for both backend and frontend servers.</span>';document.addEventListener('DOMContentLoaded',function(){document.body.prepend(b)})})()"
+        ></script>
+        <script type="module">
+            import { injectIntoGlobalHook } from '{{frontendDevServerURL}}/@react-refresh'
+            injectIntoGlobalHook(window)
+            window.$RefreshReg$ = () => {}
+            window.$RefreshSig$ = () => (type) => type
+            window.__vite_plugin_react_preamble_installed__ = true
+        </script>
+        {{end}}
+        <script
+            type="module"
+            src="{{staticBundle `polyfills.js`}}"
+        ></script>
+        <script
+            type="module"
+            src="{{staticBundle `bundle.js`}}"
+        ></script>
+        <script
+            type="module"
+            src="{{staticBundle `global_web_components.ts`}}"
+            defer
+        ></script>
+        <link
+            href="{{staticBundle `tailwind.css`}}"
+            rel="stylesheet"
+        />
+        <script
+            type="module"
+            src="{{staticBundle `webcomponents.ts`}}"
+        ></script>
+        <link
+            rel="icon"
+            href="{{logoDataURL}}"
+            type="image/vnd.microsoft.icon"
+        />
+        <style>
+            :root {
+                --env-primary-color: {{envColor}};
+            }
+
+            ::selection {
+                background-color: var(--env-selection-bg, var(--env-primary-color));
+                color: var(--env-selection-text, white);
+            }
+
+            a:hover::selection {
+                color: color-mix(in oklab, var(--env-selection-text, white) 60%, var(--nve-ref-color-blue-cobalt-500));
+            }
+
+            a:visited::selection {
+                color: color-mix(in oklab, var(--env-selection-text, white) 60%, var(--nve-ref-color-purple-lavender-500));
+            }
+
+            @keyframes notification-fade-in {
+                from {
+                    opacity: 0;
+                    transform: translateX(1rem);
+                }
+                to {
+                    opacity: 1;
+                    transform: translateX(0);
+                }
+            }
+            @keyframes notification-fade-out {
+                from {
+                    opacity: 1;
+                    transform: translateX(0);
+                }
+                to {
+                    opacity: 0;
+                    transform: translateX(1rem);
+                }
+            }
+            nve-notification.fade-in {
+                animation: notification-fade-in 150ms ease-out forwards;
+            }
+            nve-notification.fade-out {
+                animation: notification-fade-out 150ms ease-in forwards;
+            }
+
+            /* Global fade transition utilities */
+            .fade-transition {
+                transition: opacity 100ms ease-in-out;
+            }
+            .fade-hidden {
+                opacity: 0;
+                pointer-events: none;
+            }
+            .fade-visible {
+                opacity: 1;
+                pointer-events: auto;
+            }
+        </style>
+    </head>
+
+    <!-- "opacity-0" class to prevent flash of unstyled content; will be removed when webcomponents bootstrap -->
+    <body
+        hx-ext="morph"
+        nve-layout="column full"
+        hx-ext="class-tools"
+        class="{{if darkMode}} nv-dark {{end}} opacity-0 transition-opacity duration-100 ease-in-out"
+    >
+        <div
+            title="{{datacenter}}"
+            style="background-color: var(--env-primary-color); min-height: 0.5rem; max-height: 0.5rem; width: 100%"
+        ></div>
+        <nve-page>
+            <nve-page-header
+                slot="header"
+                style="--padding: var(--nve-ref-space-xs) var(--nve-ref-space-md)"
+            >
+                <div
+                    slot="prefix"
+                    nve-layout="row gap:md align:vertical-center"
+                >
+                    <div class="kui-logo-root kui-logo--kind-standard"
+                        ><!-- eslint-disable-next-line html/no-restricted-tags -- NVIDIA logo -->
+                        <svg viewBox="0 0 164 30">
+                            <defs>
+                                <path d="M157.725 29.99H.01V.048h157.715z"></path>
+                            </defs>
+                            <g
+                                fill="none"
+                                fill-rule="evenodd"
+                            >
+                                <path
+                                    d="M160.352 24.069v-.449h.288c.157 0 .371.012.371.204 0 .208-.11.245-.296.245h-.363m0 .315h.192l.447.784h.49l-.494-.816c.255-.019.465-.14.465-.484 0-.427-.295-.565-.793-.565h-.721v1.865h.414v-.784m2.098-.146c0-1.095-.851-1.73-1.8-1.73-.955 0-1.805.635-1.805 1.73s.85 1.733 1.805 1.733c.948 0 1.8-.638 1.8-1.733m-.52 0c0 .798-.587 1.334-1.28 1.334v-.006c-.713.006-1.289-.53-1.289-1.328 0-.797.577-1.331 1.289-1.331.694 0 1.28.534 1.28 1.331"
+                                    class="kui-logo-path"
+                                ></path>
+                                <path
+                                    d="M96.374 5.707l.002 19.66h5.552V5.707h-5.554zm-43.677-.026v19.686H58.3V10.086l4.37.014c1.437 0 2.43.345 3.123 1.084.879.936 1.237 2.444 1.237 5.205v8.978h5.427V14.49c0-7.763-4.948-8.81-9.789-8.81h-9.97zm52.617.027v19.659h9.006c4.798 0 6.364-.798 8.057-2.587 1.198-1.256 1.971-4.014 1.971-7.027 0-2.763-.655-5.228-1.797-6.763-2.057-2.745-5.02-3.282-9.445-3.282h-7.792zm5.508 4.28h2.387c3.463 0 5.703 1.556 5.703 5.591 0 4.037-2.24 5.592-5.703 5.592h-2.387V9.989zm-22.453-4.28l-4.634 15.58-4.44-15.579-5.993-.001 6.34 19.659h8.003l6.391-19.659H88.37zm38.563 19.659h5.553V5.709l-5.555-.001.002 19.659zm15.564-19.652l-7.753 19.645h5.475l1.227-3.472h9.175l1.161 3.472h5.944l-7.812-19.646-7.417.001zM146.1 9.3l3.364 9.204h-6.833l3.47-9.204z"
+                                    class="kui-logo-path"
+                                ></path>
+                                <path
+                                    d="M16.889 8.985V6.28c.262-.02.528-.033.798-.042 7.4-.232 12.255 6.359 12.255 6.359s-5.244 7.282-10.866 7.282a6.82 6.82 0 01-2.187-.35v-8.204c2.88.348 3.46 1.62 5.192 4.508l3.852-3.248s-2.812-3.688-7.552-3.688c-.515 0-1.008.036-1.492.088zm0-8.938V4.09c.265-.021.531-.038.798-.048 10.29-.346 16.995 8.44 16.995 8.44s-7.7 9.364-15.723 9.364c-.735 0-1.424-.068-2.07-.183v2.498c.553.07 1.126.112 1.724.112 7.465 0 12.864-3.812 18.092-8.325.867.694 4.416 2.383 5.145 3.123-4.971 4.16-16.555 7.515-23.123 7.515a18.89 18.89 0 01-1.838-.096V30h28.375V.047H16.89zm0 19.482v2.133c-6.905-1.23-8.822-8.408-8.822-8.408s3.316-3.674 8.822-4.269v2.34l-.011-.001c-2.89-.347-5.147 2.353-5.147 2.353s1.265 4.544 5.158 5.852zM4.625 12.943s4.092-6.04 12.264-6.663V4.088C7.838 4.815 0 12.48 0 12.48s4.439 12.833 16.889 14.008V24.16C7.753 23.011 4.625 12.943 4.625 12.943z"
+                                    fill="#76B900"
+                                ></path>
+                            </g>
+                        </svg>
+                    </div>
+                    <nve-divider orientation="vertical"></nve-divider>
+                    <a
+                        href="/"
+                        nve-layout="row gap:xs align:vertical-center"
+                    >
+                        <span
+                            nve-text="body sm emphasis semibold"
+                            style="display: block; max-width: 7rem; white-space: normal"
+                            >Remediation Orchestrator</span
+                        ></a
+                    >
+                    {{if not (hideNav .)}} {{if hasEnvironments}}
+                    <nve-divider orientation="vertical"></nve-divider>
+                    <environment-switcher environments="{{environmentsJSON}}"></environment-switcher>
+                    {{end}} {{if enableOnboardingUI}}
+                    <nve-divider orientation="vertical"></nve-divider>
+                    <tenant-switcher
+                        tenants="{{tenantOptionsJSON}}"
+                        current-tenant-uuid="{{tenantUUID}}"
+                        current-label="{{tenantDisplayName}}"
+                    ></tenant-switcher>
+                    {{end}} {{end}}
+                </div>
+
+                {{if not (hideNav .)}} {{range navigation}} {{$item := navigationItem .}} {{ if .Formatter }} {{call .Formatter $item}} {{else if .Children}}
+                <nve-button
+                    popovertarget="nav-dropdown-{{.ID}}"
+                    slot="suffix"
+                    container="flat"
+                    >{{if .Icon}}<nve-icon
+                        name="{{.Icon}}"
+                        size="sm"
+                    ></nve-icon>
+                    {{end}}{{.Label}}
+                    <nve-icon
+                        name="caret"
+                        direction="down"
+                        size="sm"
+                    ></nve-icon
+                ></nve-button>
+                <nve-dropdown id="nav-dropdown-{{.ID}}">
+                    <nve-menu>
+                        {{range .Children}} {{$item := navigationItem .}} {{ if .Formatter }} {{ call .Formatter $item }} {{ else }}
+                        <nve-menu-item><a href="{{$item.Path}}">{{.Label}}</a></nve-menu-item>
+                        {{ end }} {{end}}
+                    </nve-menu>
+                </nve-dropdown>
+                {{else if .Path}}
+                <nve-button
+                    slot="suffix"
+                    container="flat"
+                    ><a href="{{$item.Path}}"
+                        >{{if .Icon}}<nve-icon
+                            name="{{.Icon}}"
+                            size="sm"
+                        ></nve-icon>
+                        {{end}}{{.Label}}</a
+                    ></nve-button
+                >
+                {{end}} {{end}} {{end}} {{if not (hideNav .)}}
+                <nve-button
+                    slot="suffix"
+                    container="flat"
+                    popovertarget="user-menu"
+                    role="button"
+                    aria-label="Profile"
+                >
+                    <timezone-indicator></timezone-indicator>
+                    <nve-avatar size="sm"
+                        >{{if currentUserInitials}}{{currentUserInitials}}{{else}}<nve-icon
+                            name="person"
+                            size="sm"
+                        ></nve-icon
+                        >{{end}}</nve-avatar
+                    >
+                </nve-button>
+                <nve-dropdown
+                    id="user-menu"
+                    style="--nve-ref-space-sm: var(--nve-ref-space-xxs)"
+                >
+                    {{if currentUserEmail}}
+                    <div nve-layout="column gap:xxs pad:xs">
+                        {{if currentUserName}}<div nve-text="label sm emphasis">{{currentUserName}}</div>{{end}}
+                        <div
+                            nve-text="label sm muted"
+                            style="text-transform: none"
+                        >
+                            {{currentUserEmail}}
+                        </div>
+                    </div>
+                    <nve-divider></nve-divider>
+                    {{end}}
+                    <div nve-layout="column gap:xs pad:xs align:horizontal-stretch">
+                        <div nve-layout="column gap:xxs align:horizontal-stretch">
+                            <span nve-text="label sm">Timezone</span>
+                            <timezone-selector></timezone-selector>
+                        </div>
+                        <div nve-layout="column gap:xxs align:horizontal-stretch">
+                            <span nve-text="label sm">Theme</span>
+                            <nve-select
+                                data-testid="theme-selector-control"
+                                style="--min-width: 180px"
+                            >
+                                <select
+                                    id="theme-selector"
+                                    aria-label="Theme"
+                                    onchange="setTheme(this.value)"
+                                >
+                                    <option value="auto">Auto (System)</option>
+                                    <option value="light">Light</option>
+                                    <option value="dark">Dark</option>
+                                    <option value="high-contrast"> High Contrast (beta) </option>
+                                </select>
+                            </nve-select>
+                        </div>
+                    </div>
+                    <nve-divider></nve-divider>
+                    <nve-menu>
+                        <nve-menu-item><a href="/auth/profile">Profile</a></nve-menu-item>
+                        {{if logoutEnabled}}
+                        <nve-divider></nve-divider>
+                        <nve-menu-item><a href="/auth/logout">Log Out</a></nve-menu-item>
+                        {{end}}
+                    </nve-menu>
+                </nve-dropdown>
+                {{end}}
+            </nve-page-header>
+            <div
+                id="maintenance-banner"
+                data-testid="maintenance-banner"
+            ></div>
+            {{if eq (contentLayoutType .) "None"}} {{template "content" .}} {{else}}
+            <main
+                nve-layout="column gap:sm pad:md align:horizontal-stretch"
+                style="overflow-y: auto; scrollbar-gutter: stable"
+            >
+                <h1
+                    nve-text="heading xl semibold"
+                    nve-layout="row gap:sm align:vertical-center align:wrap"
+                    >{{.Title}} {{block "titleWidgets" .}}{{end}}</h1
+                >
+                {{template "content" .}}
+                <!-- Empty div to push content to bottom of page -->
+                <div class="w-full text-xs">&nbsp;</div>
+            </main>
+            {{end}}
+        </nve-page>
+
+        <!-- Global dialogs container -->
+        <div id="global-dialogs"></div>
+
+        <!-- Global notification group -->
+        <nve-notification-group
+            position="bottom"
+            alignment="end"
+            id="global-notifications"
+            hidden
+            style="margin: 0 12px 12px 0"
+        ></nve-notification-group>
+
+        <script>
+            // Cookie helper functions
+            function getCookie(name) {
+                const value = `; ${document.cookie}`
+                const parts = value.split(`; ${name}=`)
+                if (parts.length === 2) return parts.pop().split(';').shift()
+                return null
+            }
+
+            function setCookie(name, value, days = 365) {
+                const expires = new Date()
+                expires.setTime(expires.getTime() + days * 24 * 60 * 60 * 1000)
+                const secure = window.location.protocol === 'https:' ? ';Secure' : ''
+                document.cookie = `${name}=${value};expires=${expires.toUTCString()};path=/;SameSite=Lax${secure}`
+            }
+
+            function deleteCookie(name) {
+                document.cookie = name + '=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/'
+            }
+
+            // Resolve 'auto' to the actual theme based on OS preference
+            function resolveTheme(scheme) {
+                if (scheme === 'auto') {
+                    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+                }
+                return scheme
+            }
+
+            // Map resolved theme to nve-theme attribute value
+            function nveThemeValue(resolved) {
+                if (resolved === 'high-contrast') return 'high-contrast nvidia-sans'
+                if (resolved === 'dark') return 'dark nvidia-sans'
+                return 'light nvidia-sans'
+            }
+
+            // Apply a resolved theme to the DOM
+            function applyTheme(resolved) {
+                var isDark = resolved === 'dark'
+                document.body.classList.toggle('nv-dark', isDark)
+                document.body.classList.toggle('light', !isDark)
+                document.documentElement.setAttribute('nve-theme', nveThemeValue(resolved))
+                window.dispatchEvent(new CustomEvent('theme-changed', { detail: { dark: isDark, scheme: resolved } }))
+            }
+
+            // Keep the theme selector in sync with the saved preference
+            function updateThemeSelector() {
+                var selector = document.getElementById('theme-selector')
+                if (selector) selector.value = window.maestroTheme
+            }
+
+            // Set theme from user action
+            function setTheme(scheme) {
+                window.maestroTheme = scheme
+                setCookie('maestroTheme', scheme)
+                applyTheme(resolveTheme(scheme))
+                updateThemeSelector()
+            }
+
+            // --- Initialization ---
+            var storedTheme = getCookie('maestroTheme')
+            var oldDarkMode = getCookie('darkMode')
+
+            if (storedTheme) {
+                window.maestroTheme = storedTheme
+            } else if (oldDarkMode !== null) {
+                // Migrate old boolean cookie
+                window.maestroTheme = oldDarkMode === 'true' ? 'dark' : 'light'
+                setCookie('maestroTheme', window.maestroTheme)
+                deleteCookie('darkMode')
+            } else {
+                window.maestroTheme = 'auto'
+                setCookie('maestroTheme', 'auto')
+            }
+
+            // Apply before page paint to prevent flash
+            applyTheme(resolveTheme(window.maestroTheme))
+            updateThemeSelector()
+
+            // OS preference changes only matter in auto mode
+            window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {
+                if (window.maestroTheme === 'auto') {
+                    applyTheme(resolveTheme('auto'))
+                }
+            })
+        </script>
+
+        <script type="module">
+            async function checkMaintenanceStatus() {
+                const banner = document.getElementById('maintenance-banner')
+                if (!banner) return
+                let data
+                try {
+                    if (!window.maestro) return
+                    const resp = await window.maestro.fetch('/api/v1/workflows/maintenance_status')
+                    if (!resp.ok) return
+                    data = await resp.json()
+                } catch {
+                    return
+                }
+                if (data.status === 'running') return
+                const workflowsDisabled =
+                    data.workflows.length > 0 &&
+                    data.workflows.every(function (wf) {
+                        return wf.status === 'disabled' || wf.status === 'manually_disabled'
+                    })
+                let title, msg
+                if (data.maintenance_mode && workflowsDisabled) {
+                    title = 'Maintenance Active'
+                    msg = 'SSH is blocked and all pause-on-maintenance workflows are paused.'
+                } else if (data.maintenance_mode) {
+                    title = 'Maintenance Active'
+                    msg = 'SSH commands on breakfix nodes are blocked.'
+                } else if (data.status === 'paused') {
+                    title = 'Workflows Paused'
+                    msg = 'All pause-on-maintenance workflows are paused and will not launch.'
+                } else {
+                    title = 'Workflows Partially Paused'
+                    msg = 'Some pause-on-maintenance workflows are paused and will not launch.'
+                }
+                banner.style.cssText =
+                    'background: var(--nve-ref-color-red-cardinal-900); padding: var(--nve-ref-space-sm) var(--nve-ref-space-md); width: 100%;'
+                banner.innerHTML = `<nve-alert status="danger" title="${title}" style="--background: transparent; --color: white; --icon-color: white">${msg}</nve-alert>`
+            }
+            checkMaintenanceStatus()
+        </script>
+
+        <script>
+            // Listen for htmx response errors (4xx, 5xx status codes)
+            document.body.addEventListener('htmx:responseError', function (event) {
+                const xhr = event.detail.xhr
+                const status = xhr?.status
+                let message = xhr?.responseText || 'The server returned an error.'
+
+                // Truncate very long error messages
+                if (message.length > 200) {
+                    message = message.substring(0, 200) + '...'
+                }
+
+                maestro.displayError({
+                    title: status ? `Request Failed (${status})` : 'Request Failed',
+                    description: message,
+                })
+            })
+
+            // Listen for htmx send errors (network failures)
+            document.body.addEventListener('htmx:sendError', function (event) {
+                maestro.displayError({
+                    title: 'Network Error',
+                    description: 'Unable to reach the server. Please check your connection.',
+                })
+            })
+        </script>
+
+        <script>
+            // Tenant isolation for multi-tab support using sessionStorage.
+            // Two keys: UUID (stable, for htmx headers) and human-readable ID (for URL params).
+            ;(function () {
+                const TENANT_UUID_KEY = 'selectedTenantUUID'
+                const TENANT_ID_KEY = 'selectedTenantID'
+                const TENANT_PARAM = 'tenant'
+
+                const tenantUUID = '{{tenantUUID}}'
+                const tenantID = '{{tenantID}}'
+                if (tenantUUID) {
+                    sessionStorage.setItem(TENANT_UUID_KEY, tenantUUID)
+                }
+                if (tenantID) {
+                    sessionStorage.setItem(TENANT_ID_KEY, tenantID)
+                }
+
+                // Update current URL to include tenant param (handles page refresh).
+                const currentTenantID = sessionStorage.getItem(TENANT_ID_KEY)
+                if (currentTenantID) {
+                    const url = new URL(window.location.href)
+                    if (!url.searchParams.has(TENANT_PARAM)) {
+                        url.searchParams.set(TENANT_PARAM, currentTenantID)
+                        history.replaceState(null, '', url.pathname + url.search + url.hash)
+                    }
+                }
+
+                // Configure htmx to send tenant UUID header on every request
+                document.body.addEventListener('htmx:configRequest', function (event) {
+                    const tenantUUID = sessionStorage.getItem(TENANT_UUID_KEY)
+                    if (tenantUUID) {
+                        event.detail.headers['X-Tenant-UUID'] = tenantUUID
+                    }
+                })
+
+                // Append ?tenant=<id> to internal links before navigation.
+                // Uses human-readable ID for readable, shareable URLs.
+                function injectTenantParam(event) {
+                    const link = event.target.closest('a[href]')
+                    if (!link) return
+
+                    // URL-first (then sessionStorage) so a shared ?tenant= deep
+                    // link rewrites links under the page's tenant, matching the
+                    // tenant-aware fetch wrapper rather than a stale selection.
+                    const tenantID = new URLSearchParams(window.location.search).get(TENANT_PARAM) || sessionStorage.getItem(TENANT_ID_KEY)
+                    if (!tenantID) return
+
+                    const href = link.getAttribute('href')
+                    if (!href || href.startsWith('http') || href.startsWith('//') || href.startsWith('#') || href.startsWith('/swagger/')) return
+
+                    try {
+                        const url = new URL(href, window.location.href)
+                        if (url.origin !== window.location.origin) return
+                        // Don't overwrite links that explicitly specify a tenant (e.g. tenant switcher)
+                        if (url.searchParams.has(TENANT_PARAM)) return
+                        url.searchParams.set(TENANT_PARAM, tenantID)
+                        link.setAttribute('href', url.pathname + url.search + url.hash)
+                    } catch {
+                        // malformed URL, skip
+                    }
+                }
+
+                document.addEventListener('click', injectTenantParam)
+                document.addEventListener('auxclick', injectTenantParam) // middle-click
+            })()
+        </script>
+    </body>
+</html>
+{{ end }}

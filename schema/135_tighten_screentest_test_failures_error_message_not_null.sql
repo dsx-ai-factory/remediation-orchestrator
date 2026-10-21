@@ -16,7 +16,7 @@
 -- then panicked scanning NULL into the non-pointer string field
 -- ParsedFailure.ErrorMessage. DCA-8102.
 --
--- Locking shape on a populated table: PRISM Step 1/2/3 (DCA-7974/7976/7980/7981)
+-- Locking shape on a populated table: the failure classification steps
 -- read screentest_test_failures continuously via Temporal activities. A naive
 -- UPDATE-then-SET-NOT-NULL would take ACCESS EXCLUSIVE during the SET NOT NULL
 -- scan and block those reads. Using ADD CONSTRAINT … NOT VALID + VALIDATE
@@ -38,7 +38,7 @@ ALTER TABLE screentest_test_failures
 UPDATE screentest_test_failures SET error_message = '' WHERE error_message IS NULL;
 
 -- Step 3: Validate the CHECK. SHARE UPDATE EXCLUSIVE — concurrent reads and
--- non-conflicting writes proceed during this scan, so PRISM Temporal
+-- non-conflicting writes proceed during this scan, so classification Temporal
 -- activities keep running.
 ALTER TABLE screentest_test_failures
     VALIDATE CONSTRAINT screentest_test_failures_error_message_not_null;

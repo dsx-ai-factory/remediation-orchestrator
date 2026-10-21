@@ -13,14 +13,15 @@ package schema_test
 import (
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 // Before 249, ingest kept a record that named no framework with NULL framework columns.
 // The migration must carry such a row through the NOT NULL change instead of failing.
 func TestMigrateTo249_KeepsARecordKeptWithoutAFramework(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 248)
+	schematest.MigrateTo(t, pool, 248)
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO test_decision_records
 			(tenant_uuid, record_id, content_hash, schema_version, correlation_id, document, violations)
@@ -29,7 +30,7 @@ func TestMigrateTo249_KeepsARecordKeptWithoutAFramework(t *testing.T) {
 		t.Fatalf("insert a record without a framework: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 249)
+	schematest.MigrateTo(t, pool, 249)
 
 	var name, version, document string
 	if err := pool.QueryRow(t.Context(),
@@ -46,7 +47,7 @@ func TestMigrateTo249_KeepsARecordKeptWithoutAFramework(t *testing.T) {
 // change, taking the value from its document when the document has it.
 func TestMigrateTo249_KeepsARecordKeptWithoutACorrelationID(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 248)
+	schematest.MigrateTo(t, pool, 248)
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO test_decision_records
 			(tenant_uuid, record_id, content_hash, schema_version, framework_name, framework_version, document, violations)
@@ -56,7 +57,7 @@ func TestMigrateTo249_KeepsARecordKeptWithoutACorrelationID(t *testing.T) {
 		t.Fatalf("insert records without a correlation_id: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 249)
+	schematest.MigrateTo(t, pool, 249)
 
 	got := map[string]string{}
 	rows, err := pool.Query(t.Context(), `SELECT record_id, correlation_id FROM test_decision_records`)

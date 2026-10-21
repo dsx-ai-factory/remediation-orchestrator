@@ -1,0 +1,273 @@
+<a id="maestro-configuration-system"></a>
+
+# Remediation Orchestrator Configuration System
+
+This package implements Remediation Orchestrator's configuration system, which supports both command-line flags and environment variables with a clear priority order.
+
+## Configuration Priority
+
+The configuration system follows this priority order (highest to lowest):
+1. Command-line flags
+2. Environment variables
+3. Default values
+
+Boolean environment variables require an explicit value:
+
+- **True:** `1`, `t`, `T`, `true`, `TRUE`, `True`.
+- **False:** `0`, `f`, `F`, `false`, `FALSE`, `False`.
+
+For example, `export MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION=true` enables compression
+when Maestro starts.
+
+Any other value, including an empty string, causes startup to fail unless an
+explicit CLI flag overrides that environment variable. Unset variables leave the
+defaults in place.
+
+Boolean CLI flags can omit the value: `--temporal-payload-compression` is equivalent
+to `--temporal-payload-compression=true`. To disable it explicitly, use
+`--temporal-payload-compression=false`.
+
+## Database readiness command
+
+The NRO image includes `/bin/database-ready`, a standalone executable built from
+`cmd/database-ready` with the application’s pgx dependency.
+`database-ready --timeout-seconds 10` performs one authenticated
+PostgreSQL `SELECT 1` using the same pgx connection-string parser as
+`maestro migrate`. It reads the connection string only from
+`MAESTRO_DB_CONNECTION_STRING`, which must be nonempty, and exits with status 0
+on success or 1 on failure. It does not serve requests or apply migrations.
+
+Use `database-ready --help` for usage without connecting to a database. The
+`--timeout-seconds` flag accepts a positive integer (default `10`); application
+configuration options below do not apply. Connection strings
+and driver errors are excluded from its diagnostics.
+
+For bounded retries, use `database-ready --wait-seconds 300 --interval-seconds 3
+--timeout-seconds 10`. The total deadline clips each attempt and pause; SIGINT or
+SIGTERM cancels both. Retry mode prints progress and a final readiness result.
+The optional `READINESS_SECRET_NAMESPACE`, `READINESS_SECRET_NAME` and
+`READINESS_SECRET_KEY` environment variables identify the Secret in deadline
+diagnostics. They never contain credentials. The Helm bootstrap init container
+invokes this mode directly, without a shell.
+
+## Available Configuration Options
+
+### Core Configuration
+- `config` (env: `MAESTRO_CONFIG_FILE`)
+  - Default: `config_files/local_config.toml`
+  - Description: Path to the TOML config file
+
+- `temporal-uri` (env: `MAESTRO_TEMPORAL_URI`)
+  - Default: "" (empty string for reasonable local dev defaults)
+  - Description: URI for temporal server
+
+- `temporal-namespace` (env: `MAESTRO_TEMPORAL_NAMESPACE`)
+  - Default: "" (empty falls back to the SDK default `default`)
+  - Description: Temporal namespace the client and worker use. Set to a dedicated namespace (e.g. `maestro`) on shared Temporal clusters so workflows don't collide with other tenants.
+
+- `temporal-payload-compression` (env: `MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION`)
+  - Default: false
+  - Description: Compress Temporal payloads when the encoded payload is smaller. Applies to all tenants in the process and requires a restart. Decoding compressed payloads is always enabled.
+
+- `temporal-api-key` (env: `MAESTRO_TEMPORAL_API_KEY`)
+  - Default: ""
+  - Description: Temporal API key. When set, Remediation Orchestrator uses API key credentials and TLS for the Temporal client.
+
+- `temporal-tls-enabled` (env: `MAESTRO_TEMPORAL_TLS_ENABLED`)
+  - Default: false
+  - Description: Enable mTLS for the Temporal client connection. Requires `temporal-tls-cert-file` and `temporal-tls-key-file`.
+
+- `temporal-tls-cert-file` (env: `MAESTRO_TEMPORAL_TLS_CERT_FILE`)
+  - Default: ""
+  - Description: Path to the client certificate file presented to Temporal.
+
+- `temporal-tls-key-file` (env: `MAESTRO_TEMPORAL_TLS_KEY_FILE`)
+  - Default: ""
+  - Description: Path to the private key file for the client certificate.
+
+- `temporal-tls-ca-file` (env: `MAESTRO_TEMPORAL_TLS_CA_FILE`)
+  - Default: ""
+  - Description: Path to the CA bundle used to verify Temporal's server certificate. When omitted, the system cert pool is used.
+
+- `temporal-tls-server-name` (env: `MAESTRO_TEMPORAL_TLS_SERVER_NAME`)
+  - Default: ""
+  - Description: Expected server name on Temporal's TLS certificate. Overrides the SNI derived from the host when set.
+
+- `db-connection-string` (env: `MAESTRO_DB_CONNECTION_STRING`)
+  - Default: `user=maestro password=maestro host=127.0.0.1 port=5432 dbname=maestro`
+  - Description: Connection string for the Remediation Orchestrator Postgres database
+
+- `disable-startup-schema-migrations` (env: `MAESTRO_DISABLE_STARTUP_SCHEMA_MIGRATIONS`)
+  - Default: false
+  - Description: Skip schema migrations during serving startup when schema execution is owned by a migration runner. The explicit `maestro migrate` command always runs migrations.
+
+- `open-telemetry-metrics-destination` (env: `MAESTRO_OPEN_TELEMETRY_METRICS_DESTINATION`)
+  - Default: `127.0.0.1:4318`
+  - Description: Endpoint to send opentelemetry metrics
+
+- `open-telemetry-traces-destination` (env: `MAESTRO_OPEN_TELEMETRY_TRACES_DESTINATION`)
+  - Default: `127.0.0.1:4318`
+  - Description: Endpoint to send opentelemetry traces
+
+### Script Loading Configuration
+- `load-scripts-from-folder` (env: `MAESTRO_LOAD_SCRIPTS_FROM_FOLDER`)
+  - Default: ""
+  - Description: Folder to load scripts from upon program startup (not recommended for production)
+
+- `load-latest-scripts-at-startup` (env: `MAESTRO_LOAD_LATEST_SCRIPTS_AT_STARTUP`)
+  - Default: ""
+  - Description: Load the latest scripts at startup
+
+### Test Data Configuration
+- `require-ui-auth` (env: `MAESTRO_REQUIRE_UI_AUTH`)
+  - Default: true
+  - Description: Whether to require authentication for UI access
+
+### Teleport Authentication
+
+- `enable-teleport-auth` (env: `MAESTRO_ENABLE_TELEPORT_AUTH`)
+  - Default: false
+  - Description: Enable validation of the `Teleport-Jwt-Assertion` header.
+
+- `teleport-issuer` (env: `MAESTRO_TELEPORT_ISSUER`)
+  - Default: ""
+  - Description: Expected Teleport JWT issuer. Required when Teleport authentication is enabled.
+
+- `teleport-audience` (env: `MAESTRO_TELEPORT_AUDIENCE`)
+  - Default: ""
+  - Description: Expected Teleport application upstream audience. Required when Teleport authentication is enabled.
+
+- `teleport-jwks-url` (env: `MAESTRO_TELEPORT_JWKS_URL`)
+  - Default: `https://<issuer>/.well-known/jwks.json`
+  - Description: Teleport public signing-key endpoint. Set this only when the derived endpoint is not correct.
+
+See [`sdk/auth/README.md`](../sdk/auth/README.md#teleport-authentication) for validation details.
+
+### OIDC Authentication
+
+- `enable-oidc-auth` (env: `MAESTRO_ENABLE_OIDC_AUTH`)
+  - Default: false
+  - Description: Trust an OIDC bearer token already validated by the ingress proxy. Enable only when that proxy is Remediation Orchestrator's sole ingress.
+
+See [`sdk/auth/README.md`](../sdk/auth/README.md#oidc-authentication) for trust-boundary details.
+
+- `populate-slurm-db` (env: `MAESTRO_POPULATE_SLURM_DB`)
+  - Default: false
+  - Description: Populate the Slurm database with test data for UI development
+
+- `populate-history-db` (env: `MAESTRO_POPULATE_HISTORY_DB`)
+  - Default: false
+  - Description: Populate the node history database with test data for UI development
+
+- `populate-seed-type` (env: `MAESTRO_POPULATE_SEED_TYPE`)
+  - Default: "" (treated as H100-style)
+  - Description: When populating Slurm and/or History: `h100` (gpu-x100 / mixed CPU-GPU nodes) or `nvl72` (nvl72001-T01 rack-style for Slurm racks page). Use with `-populate-slurm-db` and/or `-populate-history-db`.
+
+- `populate-node-count` (env: `MAESTRO_POPULATE_NODE_COUNT`)
+  - Default: 0 (use per-DB counts below when 0)
+  - Description: When > 0, use this node count for both Slurm and History when populating (convenience when populating both).
+
+- `slurm-test-node-count` (env: `MAESTRO_SLURM_TEST_NODE_COUNT`)
+  - Default: 250
+  - Description: Number of test nodes to create when populating Slurm DB (used unless `populate-node-count` > 0)
+
+- `history-test-node-count` (env: `MAESTRO_HISTORY_TEST_NODE_COUNT`)
+  - Default: 250
+  - Description: Number of nodes to create history for (used unless `populate-node-count` > 0)
+
+### Onboarding Configuration
+- `tenant-reaper-stale-after-days` (env: `MAESTRO_TENANT_REAPER_STALE_AFTER_DAYS`)
+  - Default: 14
+  - Description: Days a tenant may sit in the configuring state with no updates before the onboarding reaper soft-deletes it
+
+- `tenant-reaper-interval-hours` (env: `MAESTRO_TENANT_REAPER_INTERVAL_HOURS`)
+  - Default: 24
+  - Description: How often, in hours, the onboarding reaper runs to soft-delete stale configuring tenants
+
+## Usage Examples
+
+### Using Command-line Flags
+```bash
+maestro --config=/path/to/config.toml --temporal-uri=temporal:7233
+```
+
+### Using Environment Variables
+```bash
+export MAESTRO_CONFIG_FILE=/path/to/config.toml
+export MAESTRO_TEMPORAL_URI=temporal:7233
+maestro
+```
+
+### Temporal Cloud
+```bash
+export MAESTRO_TEMPORAL_URI=<namespace>.<account>.tmprl.cloud:7233
+export MAESTRO_TEMPORAL_NAMESPACE=<namespace>.<account>
+export MAESTRO_TEMPORAL_API_KEY=<secret>
+maestro
+```
+
+When `MAESTRO_TEMPORAL_API_KEY` is present, Remediation Orchestrator infers Temporal Cloud mode for the client connection by enabling API key credentials and TLS.
+
+### Temporal with mTLS (self-hosted)
+```bash
+export MAESTRO_TEMPORAL_URI=temporal.example.com:7233
+export MAESTRO_TEMPORAL_NAMESPACE=maestro
+export MAESTRO_TEMPORAL_TLS_ENABLED=true
+export MAESTRO_TEMPORAL_TLS_CERT_FILE=/var/secrets/temporal/certs/tls.crt
+export MAESTRO_TEMPORAL_TLS_KEY_FILE=/var/secrets/temporal/certs/tls.key
+export MAESTRO_TEMPORAL_TLS_CA_FILE=/var/secrets/temporal/certs/ca.crt
+export MAESTRO_TEMPORAL_TLS_SERVER_NAME=temporal.example.com
+maestro
+```
+
+### Local Development Setup
+For local development with Docker Compose, the default values are configured to work out of the box:
+```bash
+# Start dependencies
+docker compose -f ./docker-compose.yml up
+
+# Start Remediation Orchestrator with default configuration
+bazel run //cmd/maestro
+
+# Start the Vite dev server for frontend work
+bazel run //sdk/staticfiles:dev
+```
+
+For frontend development details (HMR, prod builds, UI tests), see [`sdk/staticfiles/README.md`](../sdk/staticfiles/README.md).
+
+To seed Slurm and History with test data, use `-populate-slurm-db` and/or `-populate-history-db`. Add `-populate-seed-type h100` (default) or `-populate-seed-type nvl72` for topology, and optionally `-populate-node-count 500` to set node count for both. See [LOCAL_DEVELOPMENT.md](../LOCAL_DEVELOPMENT.md#populate-your-local-databases) for full examples.
+
+## TOML Configuration File
+
+The TOML configuration file is used to configure module-specific settings. Here's an example:
+
+```toml
+csp = "local"
+datacenter = "local"
+env_color = "#76b900"
+
+[modules.jira.connections.example]
+url = "https://jira.example.com"
+authentication.basic.username = "jira-user@example.com"
+authentication.basic.password = "{env:JIRA_TOKEN}"
+```
+
+### Environment Variable Substitution
+The configuration system supports environment variable substitution in the TOML file using the format `{env:VARIABLE_NAME}`. This is useful for handling sensitive information like tokens and passwords.
+
+## Development Guidelines
+
+When adding new configuration options:
+1. Add the option to the `Config` struct
+2. Add a corresponding `configOption` in `newConfigOptions()`
+3. Update this README with the new option's details
+4. Consider adding validation if needed
+5. Update integration tests if the option affects testing
+
+## Temporal payload compression
+
+Set `MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION=true` or pass
+`--temporal-payload-compression=true` to enable smaller zlib payloads for the shared
+Temporal client. The setting defaults to false, applies to all tenants in the
+process, and requires a restart. Explicit CLI flags override environment variables.
+See [configuration and UI setup](../sdk/temporalcodec/README.md).

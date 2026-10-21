@@ -16,19 +16,20 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 func TestMigrateTo218_DropsAndRestoresRTMThresholdTriggerTable(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
-	migrateSchemaTo(t, pool, 217)
+	schematest.MigrateTo(t, pool, 217)
 	assertRTMThresholdTriggerRelationsExist(t, pool, true)
 
-	migrateSchemaTo(t, pool, 218)
+	schematest.MigrateTo(t, pool, 218)
 	assertRTMThresholdTriggerRelationsExist(t, pool, false)
 
-	migrateSchemaTo(t, pool, 217)
+	schematest.MigrateTo(t, pool, 217)
 	assertRTMThresholdTriggerRelationsExist(t, pool, true)
 }
 

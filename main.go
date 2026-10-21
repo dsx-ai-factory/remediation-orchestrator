@@ -10,7 +10,7 @@
 
 package maestro
 
-// @title 			Maestro Script Server API.
+// @title 			NVIDIA Remediation Orchestration Server API
 // @version 		1.0
 // @description 	This is an API for managing and executing Starlark scripts with Temporal workflows.
 // @contact.name 	DCA Orchestration

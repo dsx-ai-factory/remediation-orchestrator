@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -25,12 +26,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // testNode represents a test slurm node for our tests
@@ -2451,4 +2452,19 @@ func TestSlurmRacksTableProvider_LargeNodeCount(t *testing.T) {
 	}
 
 	t.Logf("Successfully fetched all %d racks from %d nodes", result.TotalItems, nodeCount)
+}
+
+func TestSlurmNodeReasonEscapesMarkup(t *testing.T) {
+	for _, reason := range []string{`<img src=x onerror=alert(1)>`, `Maintenance & "repair"`, ""} {
+		got := string(formatSlurmNodeReason(reason))
+		if strings.ContainsAny(got, "<>\"") {
+			t.Errorf("reason rendered as active markup: %q", got)
+		}
+		if html.UnescapeString(got) != reason {
+			t.Errorf("reason did not round trip: %q", got)
+		}
+	}
+	if got := formatSlurmNodeReason(nil); got != "" {
+		t.Errorf("nil reason = %q", got)
+	}
 }

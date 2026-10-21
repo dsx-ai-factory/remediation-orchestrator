@@ -27,8 +27,8 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/secrets"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -364,6 +364,11 @@ func matchesPollJSONTerminalValue(selected any, terminalValues []pollJSONTermina
 func sanitizePollJSONRequestError(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return context.Canceled
+	}
+
+	var requestErr *requestError
+	if errors.As(err, &requestErr) && requestErr.permanent {
+		return temporal.NewNonRetryableApplicationError(pollJSONRequestError, "HTTPPollRequestError", nil)
 	}
 
 	var applicationError *temporal.ApplicationError

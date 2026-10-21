@@ -25,10 +25,10 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/md"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/md"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 //go:embed templates/*
@@ -64,7 +64,7 @@ func (mod *Module) createAgentListTable(ctx context.Context) (*htmlutil.Table, e
 	temporalUIBaseURL := htmlutil.AuthorizedTemporalUIBaseURL(ctx)
 	opts := htmlutil.TableOptions{
 		ID:        "agent-list-table",
-		BasePath:  "/debug/agents",
+		BasePath:  "/system/agents",
 		PageSizes: []int{25, 50, 100, 200},
 		DefaultSort: &htmlutil.SortOption{
 			Column:    "started_at",
@@ -96,7 +96,7 @@ func (mod *Module) createAgentListTable(ctx context.Context) (*htmlutil.Table, e
 						workflowID, _ := m["workflow_id"].(string)
 						runID, _ := m["run_id"].(string)
 						if workflowID != "" {
-							return fmt.Sprintf("/debug/agents/%s?run_id=%s", workflowID, runID)
+							return fmt.Sprintf("/system/agents/%s?run_id=%s", workflowID, runID)
 						}
 					}
 					return ""
@@ -539,12 +539,12 @@ func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request)
 	// Convert messages to UI format
 	var messagesForUI []MessageForUI
 	firstUserSeen := false
-	mdOpts := md.RenderOptions{DisableHeadingAnchors: true}
 	for _, msg := range messages {
-		htmlContent, err := md.ConvertToHTMLWithOptions(msg.Content, mdOpts)
+		htmlContent, err := renderAgentMessage(msg.Content)
 		if err != nil {
 			mod.logger.Warn("Failed to render markdown", "error", err)
-			htmlContent = msg.Content
+			http.Error(w, "Failed to render agent message", http.StatusInternalServerError)
+			return
 		}
 
 		label := msg.Role
@@ -566,7 +566,7 @@ func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request)
 			Role:        msg.Role,
 			Label:       label,
 			Content:     msg.Content,
-			ContentHTML: template.HTML(htmlContent),
+			ContentHTML: htmlContent,
 			Time:        msg.CreatedAt.Format("2006-01-02 15:04:05"),
 		})
 	}
@@ -686,4 +686,12 @@ func (mod *Module) sendApprovalHandler(w http.ResponseWriter, r *http.Request) {
 		"status":  "success",
 		"message": fmt.Sprintf("Sent %s signal to workflow", decision),
 	})
+}
+
+func renderAgentMessage(content string) (template.HTML, error) {
+	rendered, err := md.ConvertToHTMLWithOptions(content, md.RenderOptions{DisableHeadingAnchors: true, Untrusted: true})
+	if err != nil {
+		return "", err
+	}
+	return template.HTML(rendered), nil
 }

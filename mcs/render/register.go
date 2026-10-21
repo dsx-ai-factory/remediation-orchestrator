@@ -17,6 +17,7 @@ func RegisterDefaults(cluster *mcs.ClusterState) {
 	cluster.RegisterRenderer(mcs.ActionScontrolShow, scontrolShow)
 	cluster.RegisterRenderer(mcs.ActionNvidiaSMI, nvidiaSMI)
 	cluster.RegisterRenderer(mcs.ActionSinfo, sinfo)
+	cluster.RegisterRenderer(mcs.ActionScontrolPing, scontrolPing)
 	cluster.RegisterRenderer(mcs.ActionServiceRestart, serviceCommand)
 	cluster.RegisterRenderer(mcs.ActionServiceStatus, serviceCommand)
 	cluster.RegisterRenderer(mcs.ActionSlurmReservation, slurmUpdate)

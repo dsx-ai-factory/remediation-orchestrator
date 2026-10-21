@@ -23,15 +23,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router/routertest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router/routertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 func TestModule_RegisterRoutes(t *testing.T) {
@@ -60,7 +60,7 @@ func TestModule_RegisterRoutes(t *testing.T) {
 		{
 			name:             "overview",
 			method:           http.MethodGet,
-			path:             "/debug/noderegistry",
+			path:             "/system/noderegistry",
 			wantStatus:       http.StatusOK,
 			wantBodyContains: "Node Registry Overview",
 		},
@@ -558,7 +558,7 @@ func TestNodeRegistryUI_CSVExport(t *testing.T) {
 	h := routertest.WithContext("test-dc", "#000", staticurl.NoopProvider(), mux)
 
 	// Test CSV export endpoint
-	req := httptest.NewRequest(http.MethodGet, "/debug/noderegistry?format=csv", nil)
+	req := httptest.NewRequest(http.MethodGet, "/system/noderegistry?format=csv", nil)
 	rec := httptest.NewRecorder()
 
 	h.ServeHTTP(rec, req)

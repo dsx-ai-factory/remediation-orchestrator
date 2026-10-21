@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "scriptindexer",
+    srcs = [
+        "doc.go",
+        "script_indexer.go",
+        "script_store.go",
+        "server.go",
+        "table_formatters.go",
+    ],
+    embedsrcs = ["templates/workflow-runs.html"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptindexer",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/slurm/slurmutil",
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/core",
+        "//sdk/htmlutil",
+        "//sdk/indexer",
+        "//sdk/scriptrt",
+        "//sdk/scriptworkflow",
+        "//sdk/store",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/wfutil",
+        "//sdk/worker",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+    ],
+)
+
+go_test(
+    name = "scriptindexer_test",
+    srcs = [
+        "analysis_filtering_test.go",
+        "analysis_log_test.go",
+        "edge_cases_test.go",
+        "retention_test.go",
+        "script_indexer_test.go",
+        "script_store_test.go",
+        "server_test.go",
+        "test_helpers_test.go",
+        "testmain_test.go",
+    ],
+    data = glob(["testdata/*.json"]),
+    embed = [":scriptindexer"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//modules/workflows",
+        "//sdk/auth/authz",
+        "//sdk/core",
+        "//sdk/dbtest",
+        "//sdk/indexer",
+        "//sdk/scriptrt",
+        "//sdk/scriptworkflow",
+        "//sdk/store",
+        "//sdk/store/mockstore",
+        "//sdk/store/pgxstore",
+        "//sdk/temporalindexer",
+        "//sdk/temporaltest",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/worker",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+    ],
+)
+
+filegroup(
+    name = "templates",
+    srcs = ["templates/workflow-runs.html"],
+)
+
+js_library(
+    name = "scriptindexer_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)

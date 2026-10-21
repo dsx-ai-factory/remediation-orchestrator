@@ -1,0 +1,430 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */
+
+@import 'tailwindcss';
+
+@import '@nvidia-elements/themes/fonts/inter.css';
+@import '@nvidia-elements/themes/index.css';
+@import '@nvidia-elements/themes/dark.css';
+@import '@nvidia-elements/themes/high-contrast.css';
+
+@import '@nvidia-elements/styles/typography.css';
+@import '@nvidia-elements/styles/layout.css';
+
+@import '@nvidia-elements/styles/labs/layout-container.css';
+@import '@nvidia-elements/styles/labs/layout-viewport.css';
+
+nve-tag {
+    user-select: text;
+}
+
+nve-tag[readonly] {
+    --cursor: text;
+}
+
+nve-range {
+    --track-background: var(--nve-sys-interaction-background);
+}
+
+nve-dropdown {
+    --padding: var(--nve-ref-size-100);
+}
+
+nve-card-content {
+    padding: var(--nve-ref-size-300) var(--nve-ref-size-400);
+}
+
+/* we don't like how elements capitalizes elements by default */
+nve-badge,
+nve-button,
+nve-menu-item {
+    --text-transform: none;
+}
+
+/* reduce dialog content min-height to account for header (~65px) and padding (~55px) */
+/* restore full-width slotted content (new version sets align-items: flex-start on inner slot) */
+nve-dialog {
+    --min-height: 130px;
+
+    & > * {
+        width: 100%;
+    }
+}
+
+/* remove default header padding from accordions */
+nve-accordion {
+    --header-padding: 0;
+}
+
+/* we don't like the spacing this produces */
+[nve-text~='body'],
+[nve-text~='code'],
+[nve-text~='display'],
+[nve-text~='heading'],
+[nve-text~='label'],
+[nve-text~='link'] {
+    text-box: normal;
+}
+
+ul[nve-text~='list'] {
+    list-style-type: disc;
+}
+ol[nve-text~='list'] {
+    list-style-type: decimal;
+}
+
+@import './maestro-markdown.css';
+
+/* override nve-text color inside colored chat messages to inherit from chat message */
+nve-chat-message[color] [nve-text] {
+    color: inherit !important;
+}
+
+/* apply muted treatment to tooltips globally for theme consistency
+   @see the upstream tooltip component */
+nve-tooltip,
+nve-notification,
+nve-copy-button::part(tooltip) {
+    --background: var(--nve-sys-layer-overlay-background);
+    --color: var(--nve-sys-layer-overlay-color);
+}
+
+nve-grid-column,
+nve-grid-cell {
+    --padding: 0 var(--nve-ref-size-400);
+}
+
+/* container-type: inline-size on grid cells (new in v1.62) prevents max-content
+   columns from sizing to their content. Disable it on icon-only columns. */
+nve-grid-cell[data-col-id="_row_actions"],
+nve-grid-cell[data-col-id="_subrow_accordion"],
+nve-grid-cell[data-col-id="_multiselect"] {
+    container-type: normal;
+}
+
+/* match accordion caret animation for subrow expand/collapse toggles */
+nve-icon-button[data-role="subrow-toggle"]::part(icon),
+nve-icon-button[data-role="subrow-expand-collapse-all"]::part(icon) {
+    transition: transform var(--nve-ref-animation-duration-200) cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* animate subrow expand/collapse to match nve-accordion content behavior */
+nve-grid-cell.subrow-content {
+    height: 0;
+    overflow: hidden;
+    transition: height var(--nve-ref-animation-duration-200) ease-in-out;
+}
+
+nve-grid-cell.subrow-content[data-expanded] {
+    height: auto;
+    height: calc-size(max-content, size);
+}
+
+/* workaround for the upstream component behavior */
+nve-chat-message[color='blue-cobalt'] {
+    --background: var(--nve-ref-color-blue-cobalt-500);
+}
+nve-chat-message[color='purple-violet'] {
+    --background: var(--nve-ref-color-purple-violet-500);
+}
+nve-chat-message[color='green-grass'] {
+    --background: var(--nve-ref-color-green-grass-500);
+}
+nve-chat-message[color='red-cardinal'] {
+    --background: var(--nve-ref-color-red-cardinal-500);
+}
+nve-chat-message[color='yellow-amber'] {
+    --background: var(--nve-ref-color-yellow-amber-500);
+}
+nve-chat-message[color='gray-slate'] {
+    --background: var(--nve-ref-color-gray-slate-500);
+}
+nve-chat-message[color='gray-denim'] {
+    --background: var(--nve-ref-color-gray-denim-500);
+}
+
+@plugin "@nvidia/foundations-tailwind-plugin" {
+    log-level: 'silent';
+}
+
+@import './themes/solarized.css';
+@import './themes/vscode.css';
+@import './themes/material.css';
+@import './themes/github.css';
+@import './themes/xcode.css';
+@import './themes/basic.css';
+@import './themes/tokyo.css';
+
+@source "../../../../node_modules/@kui-contrib/*/dist/**/*.{js,mjs,jsx}";
+
+@source "../../**/*.html";
+@source "../../**/*.go";
+@source "../../**/*.js";
+@source "../../**/*.ts";
+
+/* --- Base CodeMirror Styles --- */
+
+/* Container for the editor itself */
+.cm-editor {
+    height: 100%;
+    width: 100%;
+}
+
+/* Scroller within the editor */
+.cm-editor .cm-scroller {
+    overflow-y: auto;
+}
+
+/* Gutters (line numbers, folding) */
+.cm-editor .cm-gutters {
+    @apply bg-gray-100 dark:bg-gray-800; /* Slightly different bg */
+    @apply border-r border-gray-200 dark:border-gray-600; /* Gutter border */
+    @apply text-gray-500 dark:text-gray-400; /* Gutter text color */
+    user-select: none; /* Prevent selecting line numbers */
+}
+
+/* Active line in gutter (often styled separately) */
+.cm-editor .cm-activeLineGutter {
+    @apply bg-gray-100 dark:bg-gray-700; /* Highlight for active line number */
+}
+
+.cm-activeLine {
+    background: transparent !important;
+}
+
+/* Content area within the editor */
+.cm-editor .cm-content {
+    @apply p-density-sm; /* Consistent padding inside the editor */
+    caret-color: currentColor; /* Use text color for caret */
+}
+
+/* Individual lines */
+.cm-editor .cm-line {
+    @apply px-density-xs; /* Small horizontal padding for lines themselves */
+}
+
+/* Selection styling (Target both CM's layer and browser default) */
+.cm-editor .cm-selectionBackground, ::selection {
+    @apply bg-blue-200 dark:bg-blue-900 opacity-70; /* Adjust selection color/opacity */
+}
+
+/* Read-only editor specific adjustments (already specific) */
+.cm-editor .cm-content[contenteditable="false"] {
+   caret-color: transparent;
+}
+.cm-editor .cm-cursorLayer[contenteditable="false"] {
+    display: none; /* Hide cursor layer in read-only */
+}
+
+.codemirror-output-container.border-red-400 .cm-editor, /* Failed state */
+.codemirror-output-container.nv-dark\:border-red-600 .cm-editor {
+    @apply text-red-600 dark:text-red-400; /* Make text red for errors */
+}
+
+.codemirror-output-container.border-yellow-400 .cm-editor, /* Pending state */
+.codemirror-output-container.nv-dark\:border-yellow-500 .cm-editor {
+     @apply text-yellow-600 dark:text-yellow-400; /* Make text yellow for pending */
+     /* Maybe add opacity or other indicators */
+}
+
+/* kui logo is nvidia logo */
+.kui-logo-root {
+    height: 20px;
+}
+
+.kui-logo--kind-standard svg, .kui-logo--kind-solid svg {
+    height: 1.25rem;
+    min-height: 15px;
+}
+
+.kui-logo-path {
+    fill: #050505;
+}
+
+.kui-logo-path:is(.nv-dark *) {
+    fill: #fff;
+}
+
+
+/* custom element rendering */
+time-renderer,
+timezone-selector,
+timezone-indicator,
+timezone-renderer {
+  display: inline-block !important;
+  position: relative !important;
+}
+
+tiny-timeline {
+  display: inline-block !important;
+  position: relative !important;
+}
+
+expanded-timeline {
+  display: block !important;
+  position: relative !important;
+  width: 100% !important;
+  overflow: hidden !important;
+}
+
+/* Timeline events without a renderer are data holders. */
+timeline-event:not([renderer]) {
+  display: none !important;
+}
+
+timeline-event[renderer] {
+  display: block !important;
+}
+
+timeline-event[renderer="dot"] > * {
+  display: none !important;
+}
+
+/* Custom nv-badge colors */
+.nv-badge.nv-badge--color-peach {
+    --badge-border-color: var(--color-accent-peach-border, #ff9a8a);
+    --badge-text-color: var(--color-accent-peach-foreground, #ff9a8a);
+    background-color: transparent;
+    color: #ff9a8a;
+    border-color: #ff9a8a;
+}
+
+/* CSS variables for peach */
+:root {
+    --color-accent-peach-foreground: #ff9a8a;
+    --color-accent-peach-border: #ff9a8a;
+    --blue-deployment: var(--nve-ref-color-blue-cobalt-900);
+    --green-deployment: var(--nve-ref-color-green-grass-900);
+}
+
+/* Temporal brand color styles */
+.temporal-button {
+    --temporal-brand-color: #444CE7;
+    --temporal-brand-color-hover: #3730A3;
+    --temporal-brand-color-light: #EEF2FF;
+    --temporal-brand-color-dark: #312E81;
+}
+
+.temporal-button-primary {
+    background-color: var(--temporal-brand-color);
+    border-color: var(--temporal-brand-color);
+    color: white;
+}
+
+.temporal-button-primary:hover {
+    background-color: var(--temporal-brand-color-hover);
+    border-color: var(--temporal-brand-color-hover);
+}
+
+.temporal-button-outline {
+    background-color: white;
+    border-color: var(--temporal-brand-color);
+    color: var(--temporal-brand-color);
+}
+
+.temporal-button-outline:hover {
+    background-color: var(--temporal-brand-color-light);
+}
+
+.nv-dark .temporal-button-outline {
+    @apply bg-gray-800 text-indigo-300 border-indigo-500;
+}
+
+.nv-dark .temporal-button-outline:hover {
+    background-color: var(--temporal-brand-color-dark);
+}
+
+/* Chroma syntax highlighting - GitHub theme */
+.chroma- {
+    @apply font-mono text-sm;
+}
+
+.chroma-line {
+    @apply block;
+}
+
+.chroma-ln {
+    @apply inline-block select-none;
+    color: #6e7681;
+    min-width: 2rem;
+    padding-right: 0.5rem;
+    text-align: right;
+}
+
+/* Light mode token colors (GitHub theme) */
+.chroma-k { color: #cf222e; } /* Keyword */
+.chroma-kc { color: #0550ae; } /* KeywordConstant */
+.chroma-kp { color: #0550ae; } /* KeywordPseudo */
+.chroma-nc { color: #0550ae; font-weight: bold; } /* NameConstant */
+.chroma-nf { color: #6639ba; } /* NameFunction */
+.chroma-nb { color: #6639ba; } /* NameBuiltin */
+.chroma-nn { color: #24292e; } /* NameNamespace */
+.chroma-nt { color: #0550ae; } /* NameTag */
+.chroma-nv { color: #953800; } /* NameVariable */
+.chroma-s { color: #0a3069; } /* LiteralString */
+.chroma-s1 { color: #0a3069; } /* LiteralStringSingle */
+.chroma-s2 { color: #0a3069; } /* LiteralStringDouble */
+.chroma-se { color: #0a3069; } /* LiteralStringEscape */
+.chroma-sr { color: #0a3069; } /* LiteralStringRegex */
+.chroma-ss { color: #032f62; } /* LiteralStringSymbol */
+.chroma-m { color: #0550ae; } /* LiteralNumber */
+.chroma-mi { color: #0550ae; } /* LiteralNumberInteger */
+.chroma-mf { color: #0550ae; } /* LiteralNumberFloat */
+.chroma-o { color: #0550ae; } /* Operator */
+.chroma-ow { color: #cf222e; } /* OperatorWord */
+.chroma-p { color: #1f2328; } /* Punctuation */
+.chroma-c { color: #57606a; } /* Comment */
+.chroma-c1 { color: #57606a; } /* CommentSingle */
+.chroma-cm { color: #57606a; } /* CommentMultiline */
+.chroma-ch { color: #57606a; } /* CommentHashbang */
+.chroma-cs { color: #57606a; } /* CommentSpecial */
+.chroma-cp { color: #57606a; } /* CommentPreproc */
+.chroma-gd { color: #82071e; background-color: #ffebe9; } /* GenericDeleted */
+.chroma-gi { color: #116329; background-color: #dafbe1; } /* GenericInserted */
+.chroma-ge { font-style: italic; } /* GenericEmph */
+.chroma-gu { text-decoration: underline; } /* GenericUnderline */
+.chroma-n { color: #1f2328; } /* Name */
+
+/* Dark mode token colors (GitHub Dark theme) */
+.nv-dark .chroma-ln { color: #6e7681; }
+.nv-dark .chroma-k { color: #ff7b72; } /* Keyword */
+.nv-dark .chroma-kc { color: #79c0ff; } /* KeywordConstant */
+.nv-dark .chroma-kp { color: #79c0ff; } /* KeywordPseudo */
+.nv-dark .chroma-nc { color: #79c0ff; font-weight: bold; } /* NameConstant */
+.nv-dark .chroma-nf { color: #d2a8ff; font-weight: bold; } /* NameFunction */
+.nv-dark .chroma-nb { color: #79c0ff; } /* NameBuiltin */
+.nv-dark .chroma-nn { color: #ff7b72; } /* NameNamespace */
+.nv-dark .chroma-nt { color: #7ee787; } /* NameTag */
+.nv-dark .chroma-nv { color: #79c0ff; } /* NameVariable */
+.nv-dark .chroma-s { color: #a5d6ff; } /* LiteralString */
+.nv-dark .chroma-s1 { color: #a5d6ff; } /* LiteralStringSingle */
+.nv-dark .chroma-s2 { color: #a5d6ff; } /* LiteralStringDouble */
+.nv-dark .chroma-se { color: #79c0ff; } /* LiteralStringEscape */
+.nv-dark .chroma-sr { color: #79c0ff; } /* LiteralStringRegex */
+.nv-dark .chroma-ss { color: #79c0ff; } /* LiteralStringSymbol */
+.nv-dark .chroma-m { color: #a5d6ff; } /* LiteralNumber */
+.nv-dark .chroma-mi { color: #a5d6ff; } /* LiteralNumberInteger */
+.nv-dark .chroma-mf { color: #a5d6ff; } /* LiteralNumberFloat */
+.nv-dark .chroma-o { color: #ff7b72; font-weight: bold; } /* Operator */
+.nv-dark .chroma-ow { color: #ff7b72; font-weight: bold; } /* OperatorWord */
+.nv-dark .chroma-p { color: #e6edf3; } /* Punctuation */
+.nv-dark .chroma-c { color: #8b949e; font-style: italic; } /* Comment */
+.nv-dark .chroma-c1 { color: #8b949e; font-style: italic; } /* CommentSingle */
+.nv-dark .chroma-cm { color: #8b949e; font-style: italic; } /* CommentMultiline */
+.nv-dark .chroma-ch { color: #8b949e; font-style: italic; } /* CommentHashbang */
+.nv-dark .chroma-cs { color: #8b949e; font-weight: bold; font-style: italic; } /* CommentSpecial */
+.nv-dark .chroma-cp { color: #8b949e; font-weight: bold; } /* CommentPreproc */
+.nv-dark .chroma-gd { color: #ffa198; background-color: #490202; } /* GenericDeleted */
+.nv-dark .chroma-gi { color: #56d364; background-color: #0f5323; } /* GenericInserted */
+.nv-dark .chroma-ge { font-style: italic; } /* GenericEmph */
+.nv-dark .chroma-gu { text-decoration: underline; } /* GenericUnderline */
+.nv-dark .chroma-n { color: #e6edf3; } /* Name */

@@ -22,7 +22,7 @@ import (
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 const (
@@ -255,6 +255,66 @@ func (sa *objectStoreActivities) createWritePresignedPost(ctx context.Context, a
 	}
 
 	return &CreateWritePresignedPostResult{Post: post}, nil
+}
+
+type (
+	CreateImmutableWritePresignedRequestArgs struct {
+		Path     string
+		Duration time.Duration
+	}
+	CreateImmutableWritePresignedRequestResult struct {
+		Request *PresignedRequest
+	}
+)
+
+func (sa *objectStoreActivities) createImmutableWritePresignedRequest(ctx context.Context, args CreateImmutableWritePresignedRequestArgs) (*CreateImmutableWritePresignedRequestResult, error) {
+	bucketName, objectKey, err := parsePath(args.Path, sa.bucketName)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError("failed to parse object path", "InvalidObjectPath", err)
+	}
+	if strings.TrimSpace(objectKey) == "" {
+		return nil, temporal.NewNonRetryableApplicationError("object path is required", "InvalidObjectPath", nil)
+	}
+	if args.Duration <= 0 || args.Duration > MaxPresignedDuration {
+		return nil, temporal.NewNonRetryableApplicationError("invalid presigned request duration", "InvalidDuration", nil)
+	}
+
+	provider, ok := sa.objectStoreProvider.(immutableObjectStoreProvider)
+	if !ok {
+		return nil, temporal.NewNonRetryableApplicationError("object store backend does not support immutable writes", "UnsupportedBackend", nil)
+	}
+	request, err := provider.CreateImmutableWritePresignedURL(ctx, bucketName, objectKey, args.Duration, slog.New(scriptrt.NewWorkflowSlogHandler(activity.GetLogger(ctx))))
+	if err != nil {
+		return nil, fmt.Errorf("creating immutable write request: %w", err)
+	}
+	return &CreateImmutableWritePresignedRequestResult{Request: request}, nil
+}
+
+type (
+	VerifyObjectArgs struct {
+		Path           string
+		ExpectedSHA256 string
+		ExpectedSize   int64
+	}
+	VerifyObjectResult struct {
+		Object *VerifiedObject
+	}
+)
+
+func (sa *objectStoreActivities) verifyObject(ctx context.Context, args VerifyObjectArgs) (*VerifyObjectResult, error) {
+	bucketName, objectKey, err := parsePath(args.Path, sa.bucketName)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError("failed to parse object path", "InvalidObjectPath", err)
+	}
+	provider, ok := sa.objectStoreProvider.(immutableObjectStoreProvider)
+	if !ok {
+		return nil, temporal.NewNonRetryableApplicationError("object store backend does not support immutable object verification", "UnsupportedBackend", nil)
+	}
+	object, err := provider.VerifyObject(ctx, bucketName, objectKey, args.ExpectedSHA256, args.ExpectedSize)
+	if err != nil {
+		return nil, fmt.Errorf("verifying immutable object: %w", err)
+	}
+	return &VerifyObjectResult{Object: object}, nil
 }
 
 func parsePath(path, defaultBucketName string) (string, string, error) {

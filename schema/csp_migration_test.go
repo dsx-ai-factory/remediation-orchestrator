@@ -17,16 +17,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func TestMigrateTo169_AddsCSPTenantColumnsAndChecks(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 	seedCSPDiscoveredDomainRows(t, pool)
 
-	migrateSchemaTo(t, pool, 169)
+	schematest.MigrateTo(t, pool, 169)
 
 	assertCSPTenantRows(t, pool, 2, 2)
 	assertTenantUUIDColumn(t, pool, "csp_discovered_domain_snapshots", false, true)
@@ -55,10 +56,10 @@ func TestMigrateTo169_AddsCSPTenantColumnsAndChecks(t *testing.T) {
 
 func TestMigrateTo170_AddsCSPTenantIndexesAndUniqueConstraint(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 	seedCSPDiscoveredDomainRows(t, pool)
 
-	migrateSchemaTo(t, pool, 170)
+	schematest.MigrateTo(t, pool, 170)
 
 	assertCSPTenantRows(t, pool, 2, 2)
 	assertCSPTenantIndexValid(t, pool, "idx_csp_discovered_domain_snapshots_tenant_time")
@@ -71,10 +72,10 @@ func TestMigrateTo170_AddsCSPTenantIndexesAndUniqueConstraint(t *testing.T) {
 
 func TestMigrateTo171_FinalizesCSPTenantColumns(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 	seedCSPDiscoveredDomainRows(t, pool)
 
-	migrateSchemaTo(t, pool, 171)
+	schematest.MigrateTo(t, pool, 171)
 
 	assertCSPTenantRows(t, pool, 2, 2)
 	assertTenantUUIDColumn(t, pool, "csp_discovered_domain_snapshots", true, true)
@@ -87,11 +88,11 @@ func TestMigrateTo171_FinalizesCSPTenantColumns(t *testing.T) {
 
 func TestMigrateTo172_DownRestoresCSPTenantlessSchema(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 	seedCSPDiscoveredDomainRows(t, pool)
-	migrateSchemaTo(t, pool, 172)
+	schematest.MigrateTo(t, pool, 172)
 
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 
 	assertCSPTenantColumnsMissing(t, pool)
 	assertIndexMissing(t, pool, "idx_csp_discovered_domain_snapshots_tenant_time")
@@ -104,10 +105,10 @@ func TestMigrateTo172_DownRestoresCSPTenantlessSchema(t *testing.T) {
 
 func TestMigrateTo176_DropsLegacyTenantBlindUniqueness(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 	seedCSPDiscoveredDomainRows(t, pool)
 
-	migrateSchemaTo(t, pool, 176)
+	schematest.MigrateTo(t, pool, 176)
 
 	assertUniqueConstraintColumns(t, pool, "csp_discovered_domains", "csp_discovered_domains_tenant_provider_resource_id_key", "tenant_uuid,provider,resource_id")
 	assertConstraintMissing(t, pool, "csp_discovered_domains", "csp_discovered_domains_provider_resource_id_key")
@@ -115,11 +116,11 @@ func TestMigrateTo176_DropsLegacyTenantBlindUniqueness(t *testing.T) {
 
 func TestMigrateTo176_DownRestoresLegacyUniquenessWhenNoDuplicatesExist(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 	seedCSPDiscoveredDomainRows(t, pool)
-	migrateSchemaTo(t, pool, 176)
+	schematest.MigrateTo(t, pool, 176)
 
-	migrateSchemaTo(t, pool, 175)
+	schematest.MigrateTo(t, pool, 175)
 
 	assertUniqueConstraintColumns(t, pool, "csp_discovered_domains", "csp_discovered_domains_tenant_provider_resource_id_key", "tenant_uuid,provider,resource_id")
 	assertUniqueConstraintColumns(t, pool, "csp_discovered_domains", "csp_discovered_domains_provider_resource_id_key", "provider,resource_id")
@@ -127,9 +128,9 @@ func TestMigrateTo176_DownRestoresLegacyUniquenessWhenNoDuplicatesExist(t *testi
 
 func TestMigrateTo176_DownNoopsWithCrossTenantDuplicates(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 	seedCSPDiscoveredDomainRows(t, pool)
-	migrateSchemaTo(t, pool, 176)
+	schematest.MigrateTo(t, pool, 176)
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO csp_discovered_domains (
 			tenant_uuid, provider, resource_id, host_count, in_use_count, health_status
@@ -141,7 +142,7 @@ func TestMigrateTo176_DownNoopsWithCrossTenantDuplicates(t *testing.T) {
 		t.Fatalf("insert cross-tenant CSP discovered domain duplicate: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 175)
+	schematest.MigrateTo(t, pool, 175)
 
 	assertUniqueConstraintColumns(t, pool, "csp_discovered_domains", "csp_discovered_domains_tenant_provider_resource_id_key", "tenant_uuid,provider,resource_id")
 	assertConstraintMissing(t, pool, "csp_discovered_domains", "csp_discovered_domains_provider_resource_id_key")
@@ -229,7 +230,7 @@ func assertCSPTenantRows(t *testing.T, pool *pgxpool.Pool, wantSnapshots, wantDo
 
 func assertCSPTenantCheckNotValid(t *testing.T, pool *pgxpool.Pool, tableName, constraintName string) {
 	t.Helper()
-	exists, validated := queryConstraint(t, pool, tableName, constraintName)
+	exists, validated := schematest.QueryConstraint(t, pool, tableName, constraintName)
 	if !exists {
 		t.Fatalf("%s missing", constraintName)
 	}

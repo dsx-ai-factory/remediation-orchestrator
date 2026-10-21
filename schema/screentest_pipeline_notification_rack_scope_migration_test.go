@@ -15,13 +15,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func TestMigrateTo231DefaultsExistingPipelineNotificationsToDomainScope(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 223)
+	schematest.MigrateTo(t, pool, 223)
 
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO screentest_pipeline_notification_state (
@@ -36,7 +37,7 @@ func TestMigrateTo231DefaultsExistingPipelineNotificationsToDomainScope(t *testi
 		t.Fatalf("seed legacy pipeline notification: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 231)
+	schematest.MigrateTo(t, pool, 231)
 	assertMigrationVersion(t, pool, 231)
 	assertScreentestIndexColumns(
 		t,
@@ -123,7 +124,7 @@ func TestMigrateTo231DefaultsExistingPipelineNotificationsToDomainScope(t *testi
 		t.Fatalf("pipeline notification primary key = %q, want %q", primaryKeyColumns, wantPrimaryKeyColumns)
 	}
 
-	migrateSchemaTo(t, pool, 223)
+	schematest.MigrateTo(t, pool, 223)
 	assertIndexMissing(t, pool, "idx_screentest_pipeline_notification_state_topology_scope")
 	assertIndexMissing(t, pool, "idx_screentest_pipeline_notification_state_topology_scope_new")
 	assertIndexMissing(t, pool, "idx_screentest_pipeline_notification_state_domain_new")

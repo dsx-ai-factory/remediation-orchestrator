@@ -15,7 +15,9 @@ go_library(
     name = "modules",
     srcs = [
         "config_encode.go",
+        "construct.go",
         "form.go",
+        "infra.go",
         "modules.go",
         "registry.go",
         "smoketest.go",
@@ -23,9 +25,16 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/identity",
-        "//internal/scriptrt",
+        "//sdk/core",
+        "//sdk/identity",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/worker",
+        "//sdk/workflowexec",
         "@com_github_burntsushi_toml//:toml",
+        "@com_github_jackc_pgx_v5//pgxpool",
     ],
 )
 
@@ -33,14 +42,18 @@ go_test(
     name = "modules_test",
     srcs = [
         "config_encode_test.go",
+        "construct_test.go",
+        "infra_test.go",
         "modules_test.go",
         "registry_test.go",
         "smoketest_test.go",
     ],
     embed = [":modules"],
     deps = [
-        "//internal/identity",
-        "//internal/scriptrt",
+        "//sdk/core",
+        "//sdk/identity",
+        "//sdk/scriptrt",
+        "//sdk/worker",
         "@com_github_burntsushi_toml//:toml",
     ],
 )

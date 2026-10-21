@@ -93,7 +93,7 @@ func summarize(counts map[string]int) string {
 	var sb strings.Builder
 	for msg, cnt := range counts {
 		if cnt > 1 {
-			sb.WriteString(fmt.Sprintf("%s (%d times)\n", msg, cnt))
+			fmt.Fprintf(&sb, "%s (%d times)\n", msg, cnt)
 		} else {
 			sb.WriteString(msg + "\n")
 		}

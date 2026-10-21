@@ -16,8 +16,10 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 type dynamicHTTPMuxCacheKey struct {
@@ -53,17 +55,23 @@ func NewCachedDynamicHTTPMuxBuilder(logger *slog.Logger, getter DynamicConfigGet
 	var mu sync.Mutex
 	cache := map[dynamicHTTPMuxCacheKey]*dynamicMuxCacheEntry{}
 	currentByTenant := map[string]dynamicHTTPMuxCacheKey{}
+	parsedOpts := parseDynamicDefinitionOptions(opts...)
+	skips := parsedOpts.skipReporterOrDefault(logger)
 
 	build := func(ctx context.Context, tenantID string) (*dynamicMuxCacheEntry, error) {
 		snapshot, err := getter.GetDynamicConfigSnapshot(ctx, tenantID)
 		if err != nil {
 			return nil, err
 		}
+		tenantInfra := infra
+		tenantInfra.tenantID = tenantID
+		metricTenant := tenantcontext.ResolveMetricTenant(identity.TenantIdentity{TenantID: tenantID})
 		if snapshot.IsZero() {
-			built, buildErr := BuildHTTPMuxFromTOML(logger, snapshot.ConfigTOML, infra, opts...)
+			built, buildErr := BuildHTTPMuxFromTOML(logger, snapshot.ConfigTOML, tenantInfra, opts...)
 			if buildErr != nil {
 				return nil, buildErr
 			}
+			skips.report(ctx, metricTenant, skipSourceHTTPMux, built.skipped)
 			return &dynamicMuxCacheEntry{mux: built.Mux, setter: built.MaintenanceModeSetter}, nil
 		}
 
@@ -75,7 +83,7 @@ func NewCachedDynamicHTTPMuxBuilder(logger *slog.Logger, getter DynamicConfigGet
 		}
 		mu.Unlock()
 
-		result, err := BuildHTTPMuxFromTOML(logger, snapshot.ConfigTOML, infra, opts...)
+		result, err := BuildHTTPMuxFromTOML(logger, snapshot.ConfigTOML, tenantInfra, opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -92,6 +100,9 @@ func NewCachedDynamicHTTPMuxBuilder(logger *slog.Logger, getter DynamicConfigGet
 		cache[key] = entry
 		currentByTenant[tenantID] = key
 		mu.Unlock()
+		// Only the build that lands in the cache reports, so a config version
+		// counts once however many first requests race to build it.
+		skips.report(ctx, metricTenant, skipSourceHTTPMux, result.skipped)
 		return entry, nil
 	}
 
