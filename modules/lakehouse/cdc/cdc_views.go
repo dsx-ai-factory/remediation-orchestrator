@@ -51,87 +51,91 @@ func (c *cdcController) bootstrapViews(ctx context.Context) error {
 	return nil
 }
 
-// ensureView (re)creates a table's current-state dedup view: latest row per key
-// by (commit_lsn, change_index), seed losing ties, delete tombstones removed. A
-// singleton table (no key) ranks globally so only the latest row survives.
-//
-// Tables with toastable STRING columns additionally resolve the unchanged-TOAST
-// sentinel (cdcUnavailableValue): per column, an ignore-nulls last_value window
-// over the key's history (ascending) finds the newest REAL value at or before
-// each row — bottoming out at the seed row, which always carries full values.
-// A struct wrapper distinguishes "genuinely NULL" (participates, v=NULL) from
-// "sentinel" (skipped), so NULL writes are never resurrected.
 func (c *cdcController) ensureView(ctx context.Context, sm *schemaManager, p *tablePlan) error {
 	viewName := "v_bg_" + p.deltaTable
 	full := func(t string) string {
 		return fmt.Sprintf("`%s`.`%s`.`%s`", c.mc.DatabricksCatalog, c.deltaSchema(), t)
 	}
-	descOrder := fmt.Sprintf("%s DESC, %s DESC, %s ASC", cdcColCommitLSN, cdcColChangeIndex, cdcColIsSeed)
-	ascOrder := fmt.Sprintf("%s ASC, %s ASC, %s DESC", cdcColCommitLSN, cdcColChangeIndex, cdcColIsSeed)
-
-	partition := ""
-	if len(p.keyCols) > 0 {
-		parts := make([]string, len(p.keyCols))
-		for i, col := range p.keyCols {
-			parts[i] = "`" + col + "`"
-		}
-		partition = "PARTITION BY " + strings.Join(parts, ", ") + " "
-	}
-	overDesc := partition + "ORDER BY " + descOrder
-
-	var sql string
-	if len(p.toastableCols) == 0 {
-		sql = fmt.Sprintf(`CREATE OR REPLACE VIEW %s AS
-WITH ranked AS (
-  SELECT *, ROW_NUMBER() OVER (%s) AS _cdc_rn
-  FROM %s
-)
-SELECT * EXCEPT (%s, %s, %s, %s, _cdc_rn)
-FROM ranked
-WHERE _cdc_rn = 1 AND %s <> 'delete'`,
-			full(viewName),
-			overDesc,
-			full(p.deltaTable),
-			cdcColOp, cdcColCommitLSN, cdcColChangeIndex, cdcColIsSeed,
-			cdcColOp)
-	} else {
-		resolvers := make([]string, 0, len(p.toastableCols))
-		for _, tc := range p.toastableCols {
-			resolvers = append(resolvers, fmt.Sprintf(
-				"last_value(CASE WHEN `%[1]s` IS NULL THEN named_struct('v', CAST(NULL AS STRING)) WHEN `%[1]s` <> '%[2]s' THEN named_struct('v', `%[1]s`) END, true) OVER (%[3]sORDER BY %[4]s ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS `_cdc_res_%[1]s`",
-				tc, cdcUnavailableValue, partition, ascOrder))
-		}
-		proj := make([]string, 0, len(p.srcCols))
-		for _, col := range p.srcCols {
-			if slices.Contains(p.toastableCols, col) {
-				proj = append(proj, fmt.Sprintf(
-					"CASE WHEN `%[1]s` = '%[2]s' THEN `_cdc_res_%[1]s`.v ELSE `%[1]s` END AS `%[1]s`",
-					col, cdcUnavailableValue))
-			} else {
-				proj = append(proj, "`"+col+"`")
-			}
-		}
-		sql = fmt.Sprintf(`CREATE OR REPLACE VIEW %s AS
-WITH resolved AS (
-  SELECT *, ROW_NUMBER() OVER (%s) AS _cdc_rn,
-    %s
-  FROM %s
-)
-SELECT %s
-FROM resolved
-WHERE _cdc_rn = 1 AND %s <> 'delete'`,
-			full(viewName),
-			overDesc,
-			strings.Join(resolvers, ",\n    "),
-			full(p.deltaTable),
-			strings.Join(proj, ",\n  "),
-			cdcColOp)
-	}
-
+	sql := "CREATE OR REPLACE VIEW " + full(viewName) + " AS\n" + currentStateQuery(p, full(p.deltaTable))
 	if _, err := sm.executeSQL(ctx, sql); err != nil {
 		return err
 	}
 	c.logger.Info("ensured dedup view", slog.String("view", viewName),
 		slog.String("key_kind", string(p.keyKind)), slog.Int("toastable_cols", len(p.toastableCols)))
 	return nil
+}
+
+// currentStateQuery aggregates TOAST histories before the shuffle instead of
+// sorting every version twice to reconstruct states that will be discarded.
+// Unfiltered aggregates still read all history; key predicates can push below
+// GROUP BY, while predicates on mutable values must apply to the resolved state.
+func currentStateQuery(p *tablePlan, table string) string {
+	quote := func(col string) string { return "`" + strings.ReplaceAll(col, "`", "``") + "`" }
+	keys := make([]string, len(p.keyCols))
+	for i, col := range p.keyCols {
+		keys[i] = quote(col)
+	}
+	if len(p.toastableCols) == 0 {
+		// Without TOAST reconstruction the existing top-one window can prune
+		// histories early; do not replace that path with a wider aggregation.
+		partition := ""
+		if len(keys) > 0 {
+			partition = "PARTITION BY " + strings.Join(keys, ", ") + " "
+		}
+		return fmt.Sprintf(`WITH ranked AS (
+  SELECT *, ROW_NUMBER() OVER (%sORDER BY %s DESC, %s DESC, %s ASC) AS _cdc_rn
+  FROM %s
+)
+SELECT * EXCEPT (%s, %s, %s, %s, _cdc_rn)
+FROM ranked
+WHERE _cdc_rn = 1 AND %s <> 'delete'`,
+			partition, cdcColCommitLSN, cdcColChangeIndex, cdcColIsSeed, table,
+			cdcColOp, cdcColCommitLSN, cdcColChangeIndex, cdcColIsSeed, cdcColOp)
+	}
+
+	// CDC records always supply these ordering fields. Streamed records win
+	// seed ties; replayed copies of the same position carry identical values.
+	order := fmt.Sprintf("named_struct('lsn', %s, 'idx', %s, 'stream', NOT %s)",
+		cdcColCommitLSN, cdcColChangeIndex, cdcColIsSeed)
+	aggregates := slices.Clone(keys)
+	aggregates = append(aggregates, fmt.Sprintf("max_by(%s, %s) AS %s", cdcColOp, order, cdcColOp))
+	projection := make([]string, 0, len(p.srcCols))
+	for _, col := range p.srcCols {
+		name := quote(col)
+		toastable := slices.Contains(p.toastableCols, col)
+		if slices.Contains(p.keyCols, col) {
+			// A key is constant within its group. Preserve the old view's NULL
+			// result for an all-sentinel key without aggregating the grouping key.
+			if toastable {
+				projection = append(projection, fmt.Sprintf("CASE WHEN %s = '%s' THEN CAST(NULL AS STRING) ELSE %s END AS %s", name, cdcUnavailableValue, name, name))
+			} else {
+				projection = append(projection, name)
+			}
+			continue
+		}
+		filter := ""
+		if toastable {
+			filter = fmt.Sprintf(" FILTER (WHERE %s IS NULL OR %s <> '%s')", name, name, cdcUnavailableValue)
+		}
+		// The wrapper makes an explicit NULL a supplied value. Only the TOAST
+		// sentinel is skipped; independently resolving fields supports updates
+		// that supply different columns at different log positions.
+		alias := quote("_cdc_res_" + col)
+		aggregates = append(aggregates, fmt.Sprintf("max_by(named_struct('v', %s), %s)%s AS %s", name, order, filter, alias))
+		projection = append(projection, fmt.Sprintf("%s.v AS %s", alias, name))
+	}
+	group := ""
+	if len(keys) > 0 {
+		group = "\n  GROUP BY " + strings.Join(keys, ", ")
+	}
+	// On an empty singleton table the global aggregates return NULL, so the
+	// operation predicate also suppresses the otherwise artificial empty row.
+	return fmt.Sprintf(`WITH resolved AS (
+  SELECT %s
+  FROM %s%s
+)
+SELECT %s
+FROM resolved
+WHERE %s <> 'delete'`, strings.Join(aggregates, ",\n    "), table, group,
+		strings.Join(projection, ",\n  "), cdcColOp)
 }

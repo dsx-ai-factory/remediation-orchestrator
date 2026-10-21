@@ -7,7 +7,7 @@ description: Configure Remediation Orchestrator's built-in role-based access con
 
 Remediation Orchestrator's built-in role-based access control (RBAC) maps OIDC groups, role claims, and authenticated client IDs to a role for each tenant. A role grants a set of scopes, which control the UI actions and API endpoints an identity can use.
 
-Enable built-in RBAC by setting `MAESTRO_AUTHORIZATION_PROVIDER=rbac`. When authorization is disabled, Remediation Orchestrator does not enforce role or scope checks. See the deployment checklist for authentication prerequisites.
+Enable built-in RBAC by setting `MAESTRO_AUTHORIZATION_PROVIDER=rbac`. When authorization is disabled, Remediation Orchestrator does not enforce role or scope checks. See the [deployment checklist](./deployment-checklist.md#appendix-b-authentication-and-authorization) for authentication prerequisites.
 
 ## How role mapping works
 
@@ -41,10 +41,10 @@ Use the least-privileged role that supports the identity's work. The human roles
 | Role | Intended use | Adds these scopes |
 | --- | --- | --- |
 | `no-access` | Deny tenant access unless an explicit mapping grants a role. Per-tenant opt-in; the platform default stays `viewer`. | No scopes |
-| `script-uploader` | Let automated delivery plan and deploy script bundles. | `script:read`, `script:write` |
-| `viewer` | Observe workflow, node, and configuration state. | `slurm:view`, `workflow:list`, `workflow:view`, `script:read`, `indexer:read`, `repl:read`, `featureflag:read`, `signals:read`, `artifact:read`, `mcp:read`, `node:view` |
+| `script-uploader` | Let automated delivery plan and deploy script bundles. | `script:read`, `script:write`, `script:delete` |
+| `viewer` | Observe workflow, node, and configuration state. | `slurm:view`, `workflow:list`, `workflow:view`, `script:read`, `indexer:read`, `repl:read`, `featureflag:read`, `signals:read`, `mcp:read`, `node:view` |
 | `operator` | Start and manage routine workflow activity. | `workflow:operate`, `repl:write`, `tenant:read`, `featureflag:update` |
-| `maintainer` | Maintain scripts and workflow settings. | `workflow:admin`, `script:write`, `script:admin`, `indexer:write`, `featureflag:admin`, `signals:write`, `slurm:rack_admin` |
+| `maintainer` | Maintain scripts and workflow settings. | `workflow:admin`, `script:write`, `script:admin`, `script:delete`, `indexer:write`, `featureflag:admin`, `signals:write`, `slurm:rack_admin` |
 | `admin` | Perform tenant-level configuration changes and terminate workflows. | `workflow:terminate`, `tenant:write` |
 
 For example, a `maintainer` has every `viewer` and `operator` scope in addition to the scopes listed for `maintainer`.
@@ -67,6 +67,7 @@ Scopes identify the permission required by an action. The following table lists 
 | Scripts | `script:read` | Viewer or Script uploader | View scripts and their versions. |
 | Scripts | `script:write` | Maintainer or Script uploader | Create and update scripts. |
 | Scripts | `script:admin` | Maintainer | Delete scripts and manage administrative script settings. |
+| Scripts | `script:delete` | Maintainer or Script uploader | Remove scripts through bundle uploads for tenants that set `uploads_remove_omitted_scripts`. |
 | Indexer | `indexer:read` | Viewer | View indexed data. |
 | Indexer | `indexer:write` | Maintainer | Change indexed data. |
 | REPL | `repl:read` | Viewer | View REPL content. |
@@ -78,7 +79,6 @@ Scopes identify the permission required by an action. The following table lists 
 | Feature flags | `featureflag:admin` | Maintainer | Create or delete feature flags. |
 | Signals | `signals:read` | Viewer | View signals. |
 | Signals | `signals:write` | Maintainer | Reset or delete signals. |
-| Artifacts | `artifact:read` | Viewer | View artifact registry content. |
 | Slurm | `slurm:view` | Viewer | View Slurm node information. |
 | Slurm | `slurm:rack_admin` | Maintainer | Update Slurm rack metadata. |
 | MCP | `mcp:read` | Viewer | Use read-only MCP tools. |

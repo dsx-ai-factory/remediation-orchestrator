@@ -96,7 +96,7 @@ js_library(
     visibility = ["//visibility:public"],
     deps = [
         "//:node_modules/@amplitude/analytics-browser",
-        "//internal/staticfiles:tailwind_srcs_js_library",
+        "//sdk/staticfiles:tailwind_srcs_js_library",
     ],
 )
 
@@ -117,6 +117,8 @@ filegroup(
         "maestro_global.test.ts",
         "maestro_system_node_id_tag.test.ts",
         "maestro_ticket_status_tag.test.ts",
+        "shared-dropdown.test.ts",
+        "shared-tooltips.test.ts",
         "slurm_bulk_actions.test.ts",
         "table.test.ts",
         "temporal_button.test.ts",

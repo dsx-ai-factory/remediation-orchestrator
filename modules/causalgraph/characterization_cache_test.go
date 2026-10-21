@@ -18,10 +18,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // roleCacheEvents is a two-frame run whose only classifiable target is function,

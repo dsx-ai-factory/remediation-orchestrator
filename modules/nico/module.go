@@ -18,14 +18,17 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dpurecovery"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	nicogrpc "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dpurecovery"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 type Module struct {
+	tenantWorkflowExecutor *workflowexec.TenantExecutor
+
 	readDpuRecoveryActFn temporalutil.ExecuteActivityFunc[DpuRecoveryArgs, DpuRecoverySample]
 	config               *ModuleConfig
 	activities           *activities
@@ -62,7 +65,6 @@ type Module struct {
 	// listScreeningOSActFn is the list_operating_systems activity on the
 	// reconciler's own timeouts; see screeningStepTimeout.
 	listScreeningOSActFn              temporalutil.ExecuteActivityFunc[ListOperatingSystemsArgs, ListOperatingSystemsResult]
-	readScreeningCAActFn              temporalutil.ExecuteActivityFunc[readScreeningCAPublicKeyArgs, readScreeningCAPublicKeyResult]
 	fetchScreeningManifestActFn       temporalutil.ExecuteActivityFunc[fetchScreeningImageManifestArgs, ScreeningImageManifest]
 	resolveMachineNetworkContextActFn temporalutil.ExecuteActivityFunc[ResolveMachineNetworkContextArgs, ResolveMachineNetworkContextResult]
 	resolveBreakfixNetworkCtx         temporalutil.ExecuteActivityFunc[ResolveBreakfixNetworkContextArgs, ResolveBreakfixNetworkContextResult]
@@ -110,10 +112,11 @@ type Module struct {
 	// health report functions
 	machineHealthReportsActFn temporalutil.ExecuteActivityFunc[MachineHealthReportsArgs, MachineHealthReportsResult]
 
-	// ssh functions. Not dispatched yet: the screening operating system
-	// reconciler will call it to fetch TrustedUserCAKeys material, which is
-	// why it has no Starlark binding.
+	// ssh functions; registerSSHActivities says why the CA-key activity has no
+	// Starlark binding.
 	fetchSSHUserCAPublicKeyActFn temporalutil.ExecuteActivityFunc[FetchSSHUserCAPublicKeyArgs, FetchSSHUserCAPublicKeyResult]
+	sshBashActFn                 temporalutil.ExecuteActivityFunc[SSHBashArgs, SSHBashResult]
+	cancelSSHBashActFn           temporalutil.ExecuteActivityFunc[CancelSSHBashArgs, CancelSSHBashResult]
 
 	// admin functions
 	dpuPowerActFn             temporalutil.ExecuteActivityFunc[DpuPowerArgs, DpuPowerResult]
@@ -126,12 +129,20 @@ type Module struct {
 }
 
 type moduleOptions struct {
+	tenantWorkflowExecutor *workflowexec.TenantExecutor
+
 	callHomeDispatcher CallHomeDispatcher
 }
 
 // ModuleOption supplies process infrastructure that is intentionally absent
 // from tenant TOML configuration.
 type ModuleOption func(*moduleOptions)
+
+// WithTenantWorkflowExecutor supplies startup tenant policy for recovery children;
+// tenant TOML cannot replace their parent's execution identity.
+func WithTenantWorkflowExecutor(executor *workflowexec.TenantExecutor) ModuleOption {
+	return func(options *moduleOptions) { options.tenantWorkflowExecutor = executor }
+}
 
 // WithCallHomeDispatcher routes Agent call-home data halls through dispatcher.
 func WithCallHomeDispatcher(dispatcher CallHomeDispatcher) ModuleOption {
@@ -168,9 +179,10 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 		return nil, fmt.Errorf("nico module: %w", err)
 	}
 	m := &Module{
-		config:             cfg,
-		activities:         acts,
-		screeningReconcile: cfg.screeningReconcileArgs(),
+		config:                 cfg,
+		tenantWorkflowExecutor: options.tenantWorkflowExecutor,
+		activities:             acts,
+		screeningReconcile:     cfg.screeningReconcileArgs(),
 	}
 
 	if w == nil {
@@ -296,6 +308,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 	types = append(types, healthReportStarTypes()...)
 	types = append(types, claimedNodeStarTypes()...)
 	types = append(types, operatingSystemStarTypes()...)
+	types = append(types, sshStarTypes()...)
 	if m.grpc != nil {
 		types = append(types, scriptrt.MakeStarType(m.grpc.Doc(), m.grpc))
 		types = append(types, m.grpc.StarTypes()...)
@@ -637,6 +650,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	m.addClaimedNodeBindings(dict)
 	m.addOperatingSystemBindings(dict)
 	m.addDpuFirmwareBindings(dict)
+	m.addSSHBindings(dict)
 	if m.grpc != nil {
 		dict["grpc"] = scriptrt.MakeStarValue(m.grpc.Doc(), m.grpc)
 	}

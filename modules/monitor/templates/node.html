@@ -194,7 +194,7 @@ node_workflow_id = "${WorkflowID}"
 node_breakfix_id = "${BreakfixID}"
 
 # Look up node from node registry
-datacenter_node = noderegistry.get_node_by_hostname(cluster_id(), node_hostname)
+datacenter_node = noderegistry.get_node_by_hostname(node_hostname)
 datacenter_node_id = datacenter_node.datacenter_node_id if datacenter_node else None
 print("datacenter_node: " + ("found" if datacenter_node else "not found in node registry"))
 

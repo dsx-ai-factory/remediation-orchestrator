@@ -8,7 +8,7 @@
 -- without an express license agreement from NVIDIA CORPORATION or
 -- its affiliates is strictly prohibited.
 
--- PRISM (DCA-8571 + DCA-8652): per-invocation agent metadata.
+-- Failure classification: per-invocation agent metadata.
 -- model_name may differ from the config default if the capability ladder
 -- swapped mid-classification. agent_label mirrors the label= kwarg on
 -- agent.execute() so per-summary rollups can distinguish agent profiles.

@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_binary", "go_test")
+
+go_library(
+    name = "database-ready_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/cmd/database-ready",
+    visibility = ["//visibility:private"],
+    deps = ["//internal/postgresready"],
+)
+
+go_binary(
+    name = "database-ready",
+    embed = [":database-ready_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "database-ready_test",
+    srcs = ["main_test.go"],
+    embed = [":database-ready_lib"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//internal/postgresready",
+        "//sdk/dbtest",
+    ],
+)

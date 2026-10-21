@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "sshdockersim",
+    srcs = [
+        "container.go",
+        "image_loader.go",
+        "keys.go",
+        "simulator.go",
+    ],
+    # Pre-built SSH server image with openssh-server, sudo, and login pre-installed.
+    # Image is auto-loaded on first use if not already in Docker.
+    data = ["//integration/sim/sshdockersim/ssh_server:noble.load"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/sshdockersim",
+    visibility = ["//visibility:public"],
+    x_defs = {
+        "imageLoaderScript": "$(rlocationpath //integration/sim/sshdockersim/ssh_server:noble.load)",
+    },
+    deps = [
+        "@com_github_moby_moby_api//types/network",
+        "@com_github_testcontainers_testcontainers_go//:testcontainers-go",
+        "@com_github_testcontainers_testcontainers_go//wait",
+        "@org_golang_x_crypto//ssh",
+        "@rules_go//go/runfiles",
+    ],
+)

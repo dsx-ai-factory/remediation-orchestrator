@@ -115,10 +115,10 @@ func GetWorkItem(ctx context.Context, client service.Connector, issueKeyOrID str
 	params := options.QueryParams()
 
 	var endpoint strings.Builder
-	endpoint.WriteString(fmt.Sprintf("rest/api/%v/issue/%v", version, issueKeyOrID))
+	fmt.Fprintf(&endpoint, "rest/api/%v/issue/%v", version, issueKeyOrID)
 
 	if params.Encode() != "" {
-		endpoint.WriteString(fmt.Sprintf("?%v", params.Encode()))
+		fmt.Fprintf(&endpoint, "?%v", params.Encode())
 	}
 
 	req, err := client.NewRequest(ctx, http.MethodGet, endpoint.String(), "application/json", nil)

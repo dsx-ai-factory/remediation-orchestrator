@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "nodeprobe",
+    srcs = ["nodeprobe.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/nodeprobe",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/command",
+        "//modules/noderegistry",
+        "//sdk/temporalutil",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "nodeprobe_test",
+    srcs = ["nodeprobe_test.go"],
+    embed = [":nodeprobe"],
+    deps = [
+        "//modules/command",
+        "//modules/noderegistry",
+        "//sdk/commandtest",
+        "//sdk/temporalutil",
+        "@com_github_stretchr_testify//require",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

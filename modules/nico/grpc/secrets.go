@@ -18,7 +18,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/secrets"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 )
 
 var secretPlaceholderPattern = regexp.MustCompile(`\{secret:([A-Za-z0-9_-]+)\}`)

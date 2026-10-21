@@ -19,10 +19,10 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/testenv/mcsenv",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/temporaltest",
         "//mcs",
         "//mcs/simcore",
         "//modules/slurm",
+        "//sdk/temporaltest",
         "//testenv",
         "@com_github_jackc_pgx_v5//:pgx",
         "@io_temporal_go_api//enums/v1:enums",

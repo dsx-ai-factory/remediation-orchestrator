@@ -15,7 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func TestAgentHydrationVisibilityQuery(t *testing.T) {

@@ -19,9 +19,9 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/converter"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 func TestGetAmbientState_TenantScopedWorkflowRun(t *testing.T) {

@@ -8,7 +8,7 @@
 -- without an express license agreement from NVIDIA CORPORATION or
 -- its affiliates is strictly prohibited.
 
--- PRISM agent classification orphan recovery.
+-- Agent failure classification orphan recovery.
 --
 -- A Temporal worker crash between activity ACK and workflow durable commit
 -- can leave a row stranded in agent_running while the same execution

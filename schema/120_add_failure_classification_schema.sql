@@ -8,7 +8,7 @@
 -- without an express license agreement from NVIDIA CORPORATION or
 -- its affiliates is strictly prohibited.
 
--- PRISM failure classification (DCA-7973): lifecycle columns on screentest_test_failures,
+-- Screen test failure classification: lifecycle columns on screentest_test_failures,
 -- plus corrections, cost metrics, and run-analyses tables.
 
 -- Per-failure lifecycle columns on the existing failures table.
@@ -119,7 +119,7 @@ CREATE TABLE IF NOT EXISTS screentest_run_analyses (
 );
 
 COMMENT ON TABLE screentest_run_analyses IS
-    'Run-level PRISM recommendation output written by ScreenTestRunAnalysisWorkflow. One row per screen-test summary. status=failed surfaces as "Analysis failed, retry available" in the UI.';
+    'Run-level recommendation output written by ScreenTestRunAnalysisWorkflow. One row per screen-test summary. status=failed surfaces as "Analysis failed, retry available" in the UI.';
 
 -- Auto-maintain updated_at on row update (follows the screentest module convention;
 -- screentest_set_updated_at() is defined in schema/092_add_screentest_orchestration_schema.sql).

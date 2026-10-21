@@ -50,6 +50,7 @@ type RenderContext struct {
 	Mode                 CommandMode
 	Action               ActionResult
 	Now                  time.Time
+	ControllersDown      bool
 }
 
 // RecordVeracityUpload stores a veracity submit's outcome via a closure
@@ -182,6 +183,7 @@ func (c *ClusterState) renderContextLocked(event Event, result ActionResult, now
 		Mode:                 mode,
 		Action:               result,
 		Now:                  now,
+		ControllersDown:      c.controllersDown,
 	}, c.renderers, nil
 }
 

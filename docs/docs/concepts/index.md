@@ -84,7 +84,7 @@ Modules are Go-backed capabilities exposed to Starlark. They are meant to wrap h
 Good module boundaries usually hide things like authentication, retries, polling, API details, data conversion, and Temporal activity wiring. In a workflow script, the code can call high-level operations such as:
 
 ```starlark
-runbooks.gpu_reset(get_cluster_config(), serial, fail_on_error = False)
+command.execute(node_id, "uptime", timeout = "30s")
 history.record_v2(cluster_id(), hostname, state, tags = base_tags)
 slurm.remove_all_and_add_new_reservation(hostname, new_reservation, v2 = True)
 ```
@@ -110,7 +110,7 @@ Start with the workflow registration, then work outward:
 3. Read the main workflow body as orchestration logic.
 4. Treat module calls as effect boundaries into reusable Go-backed capabilities.
 
-For a workflow shaped like this, the script defines the repair policy and state transitions, shared scripts hold reusable Starlark helpers, and modules such as `slurm`, `bcm_primary`, `noderegistry`, `history`, `runbooks`, `temporal`, and ticketing modules perform reusable system actions.
+For a workflow shaped like this, the script defines the repair policy and state transitions, shared scripts hold reusable Starlark helpers, and modules such as `slurm`, `bcm`, `noderegistry`, `history`, `temporal`, and ticketing modules perform reusable system actions.
 
 ## Agentic AI Workflows
 

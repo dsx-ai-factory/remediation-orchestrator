@@ -13,7 +13,8 @@ package schema_test
 import (
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 // screentestTenantDefaultTables is every screentest tenant-scoped table whose
@@ -71,8 +72,8 @@ func TestScreentestTenantUUIDColumnsHaveNoDefault(t *testing.T) {
 func TestMigrateTo213_DownRestoresScreentestTenantDefaults(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
-	migrateSchemaTo(t, pool, 213)
-	migrateSchemaTo(t, pool, 212)
+	schematest.MigrateTo(t, pool, 213)
+	schematest.MigrateTo(t, pool, 212)
 
 	for _, table := range screentestTenantDefaultTables {
 		assertTenantUUIDColumn(t, pool, table, true, true)

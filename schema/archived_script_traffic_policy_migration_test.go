@@ -18,12 +18,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 func TestArchivedScriptTrafficPolicyCleanupMigration(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 239)
+	schematest.MigrateTo(t, pool, 239)
 	tenantA := insertReleaseStorageTenant(t, pool, "archive-policy-a")
 	tenantB := insertReleaseStorageTenant(t, pool, "archive-policy-b")
 	policies := []struct {
@@ -69,7 +70,7 @@ func TestArchivedScriptTrafficPolicyCleanupMigration(t *testing.T) {
 
 	// Down must not restore stale policies, and reapplying cleanup must be harmless.
 	for _, version := range []int32{240, 239, 240} {
-		migrateSchemaTo(t, pool, version)
+		schematest.MigrateTo(t, pool, version)
 		rows, err := pool.Query(t.Context(), `
 			SELECT script_id::text || ':' || designation::text || ':' || traffic_percentage::text
 			FROM script_versions_config

@@ -16,7 +16,10 @@ go_library(
     srcs = ["main.go"],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/docs/cmd/genstarlarkreference",
     visibility = ["//visibility:public"],
-    deps = ["//docs/internal/starlarkreference"],
+    deps = [
+        "//docs/cmd/genstarlarkreference/app",
+        "//modules/all",
+    ],
 )
 
 go_binary(

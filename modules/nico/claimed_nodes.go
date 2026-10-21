@@ -19,9 +19,9 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 // ClaimedNode is the selection-facing projection of one instance claimed into

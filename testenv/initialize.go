@@ -23,33 +23,32 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/interceptor"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleapi"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundleplan"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptbundlerelease"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptserver"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/secrets"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/smokescripts"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/mockstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store/pgxstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporaltest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantmanager"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundleapi"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundleplan"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundlerelease"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptserver"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/smokescripts"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/pgxstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantmanager"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/testenv/postgres"
 )
 
@@ -272,7 +271,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		dynamicInfra.TenantWorkflowExecutor = env.TenantWorkflowExecutor
 	}
 
-	// Create TenantManager with all options (mirrors main.go).
+	// Create TenantManager with all options (mirrors cmd/maestro/app).
 	tmOpts := []tenantmanager.TenantManagerOption{
 		tenantmanager.WithStaticModules(staticModuleLoadResult.UIRegistry),
 		tenantmanager.WithDynamicUIBuilder(dynamicDefinitionOptions...),
@@ -387,10 +386,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 			dynamicDefinitionOptions...,
 		))
 		env.TemporalWorker.RegisterActivity(moduleloader.DynamicConfigActivityName, moduleloader.DynamicConfigActivity(env.TenantManager))
-		workflowDispatchOptions := append([]moduleloader.DynamicDefinitionOption{}, dynamicDefinitionOptions...)
-
-		workflowDispatchOptions = append(workflowDispatchOptions)
-		env.TemporalWorker.RegisterDynamicWorkflow(moduleloader.DynamicWorkflowDefinition(dynamicInfra, workflowDispatchOptions...))
+		env.TemporalWorker.RegisterDynamicWorkflow(moduleloader.DynamicWorkflowDefinition(dynamicInfra, dynamicDefinitionOptions...))
 	}
 
 	if env.Config.SetupEnvBeforeWorkerStartHook != nil {

@@ -1,0 +1,28 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<main nve-layout="column gap:lg pad:lg align:horizontal-stretch">
+    <nve-breadcrumb>
+        <span>{{.Title}}</span>
+    </nve-breadcrumb>
+
+    <section nve-layout="column gap:md pad:lg align:center">
+        <h1 nve-text="heading">{{.Title}} isn't enabled for this tenant</h1>
+        <p
+            nve-text="body"
+            class="text-center"
+        >
+            The {{.DisplayName}} hasn't been set up for this tenant. If you think it should be, reach out to your administrator.
+        </p>
+        <nve-button container="flat"><a href="/">Back to home</a></nve-button>
+    </section>
+</main>
+{{end}}

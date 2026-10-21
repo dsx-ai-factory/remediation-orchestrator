@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 
 	"github.com/neilotoole/slogt"
 )

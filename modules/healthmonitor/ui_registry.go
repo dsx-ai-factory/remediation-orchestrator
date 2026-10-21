@@ -10,17 +10,17 @@
 
 package healthmonitor
 
-import "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+import "github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 
 func (m *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{
 		ModuleName: "healthmonitor",
 		NavItems: []tenant.NavItem{{
-			ID:    "debug",
-			Label: "Debug",
-			Order: 900,
+			ID:    tenant.NavGroupDashboard,
+			Label: tenant.NavGroupDashboardLabel,
+			Order: tenant.NavGroupDashboardOrder,
 			Children: []tenant.NavItem{
-				{ID: "debug-healthmonitor", Label: "Health Monitor", Path: "/debug/healthmonitor", Order: 130},
+				{ID: "dependency-health", Label: "Dependency Health", Path: "/dashboards/dependency", Order: 30},
 			},
 		}},
 	}

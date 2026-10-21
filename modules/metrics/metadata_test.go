@@ -17,8 +17,8 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.opentelemetry.io/otel/metric/noop"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func TestMetricDocumentationWithoutSession(t *testing.T) {

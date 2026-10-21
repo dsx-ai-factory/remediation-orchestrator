@@ -16,7 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 // migration182BareIDIndexes are the companion indexes migration 175 added to
@@ -38,12 +39,12 @@ func TestMigrateTo182_DropsBareIDIndexes(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
 	// Before 182 (at 181) every companion index exists.
-	migrateSchemaTo(t, pool, 181)
+	schematest.MigrateTo(t, pool, 181)
 	for _, idx := range migration182BareIDIndexes {
 		assertScreentestIndexExists(t, pool, idx)
 	}
 
-	migrateSchemaTo(t, pool, 182)
+	schematest.MigrateTo(t, pool, 182)
 
 	for _, idx := range migration182BareIDIndexes {
 		if screentestIndexExists(t, pool, idx) {
@@ -58,14 +59,14 @@ func TestMigrateTo182_DropsBareIDIndexes(t *testing.T) {
 func TestMigrateTo182_DownRestoresBareIDIndexes(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
-	migrateSchemaTo(t, pool, 182)
+	schematest.MigrateTo(t, pool, 182)
 	for _, idx := range migration182BareIDIndexes {
 		if screentestIndexExists(t, pool, idx) {
 			t.Errorf("index %s exists after migration 182, want dropped", idx)
 		}
 	}
 
-	migrateSchemaTo(t, pool, 181)
+	schematest.MigrateTo(t, pool, 181)
 	for _, idx := range migration182BareIDIndexes {
 		assertScreentestIndexExists(t, pool, idx)
 	}

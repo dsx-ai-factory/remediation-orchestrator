@@ -14,13 +14,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	internalsignalstore "github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	internalsignalstore "github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
 )
 
 const maxStarlarkWaiters = 50
@@ -66,10 +67,17 @@ func (m *Module) register(ctx workflow.Context, kind string, metadata map[string
 	return result.SignalName, nil
 }
 
-func (m *Module) wait(ctx workflow.Context, signalName string) (err error) {
+func (m *Module) wait(ctx workflow.Context, signalName, timeout string) (err error) {
 	signalName = strings.TrimSpace(signalName)
 	if signalName == "" {
 		return fmt.Errorf("signalstore: signal_name is required")
+	}
+	var duration time.Duration
+	if timeout != "" {
+		duration, err = time.ParseDuration(timeout)
+		if err != nil || duration <= 0 {
+			return fmt.Errorf("signalstore: timeout must be a positive duration")
+		}
 	}
 	defer func() {
 		cleanupCtx, _ := workflow.NewDisconnectedContext(ctx)
@@ -80,8 +88,18 @@ func (m *Module) wait(ctx workflow.Context, signalName string) (err error) {
 	}()
 
 	channel := workflow.GetSignalChannel(ctx, signalName)
-	if err := workflow.Await(ctx, func() bool { return channel.Len() > 0 }); err != nil {
-		return err
+	if duration == 0 {
+		if err := workflow.Await(ctx, func() bool { return channel.Len() > 0 }); err != nil {
+			return err
+		}
+	} else {
+		ready, waitErr := workflow.AwaitWithTimeout(ctx, duration, func() bool { return channel.Len() > 0 })
+		if waitErr != nil {
+			return waitErr
+		}
+		if !ready {
+			return fmt.Errorf("signalstore: wait timed out")
+		}
 	}
 	if !channel.ReceiveAsync(nil) {
 		return fmt.Errorf("signalstore: waiter became unavailable")

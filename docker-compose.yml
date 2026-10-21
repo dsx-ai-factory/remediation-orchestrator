@@ -166,8 +166,8 @@ services:
     # ----- Vite (frontend dev server) -----
     # Optional: not started by default. To include: docker compose --profile frontend up
     # Serves Remediation Orchestrator static assets from the current workspace so you don't need to run
-    # `bazel run //internal/staticfiles:dev` when Remediation Orchestrator runs on the host.
-    # Run compose from repo root so the workspace mount (../..) resolves correctly.
+    # `bazel run //sdk/staticfiles:dev` when Remediation Orchestrator runs on the host.
+    # Run compose from repo root so the workspace mount (..) resolves correctly.
     # Dependencies come from the workspace install. This container has no npm registry
     # access, and its pnpm would want a different store than the workspace one, so it
     # verifies node_modules rather than trying to install into it.
@@ -185,15 +185,16 @@ services:
                     echo "maestro-vite: node_modules is missing @nvidia-elements/core. Install dependencies at the repository root inside the devcontainer (see LOCAL_DEVELOPMENT.md), then restart this service." >&2
                     exit 1
                 }
-                exec node node_modules/vite/bin/vite.js --config internal/staticfiles/vite.config.ts --host 0.0.0.0
+                exec node node_modules/vite/bin/vite.js --config "$$MAESTRO_FRONTEND_DEV_SERVER_CONFIG" --host 0.0.0.0
         ports:
             - 5173:5173
         environment:
             # Pass through host env; defaults used when unset
             - MAESTRO_FRONTEND_DEV_SERVER_HOST=${MAESTRO_FRONTEND_DEV_SERVER_HOST:-localhost}
             - MAESTRO_FRONTEND_DEV_SERVER_PORT=${MAESTRO_FRONTEND_DEV_SERVER_PORT:-5173}
+            - MAESTRO_FRONTEND_DEV_SERVER_CONFIG=${MAESTRO_FRONTEND_DEV_SERVER_CONFIG:-remediation-orchestrator/sdk/staticfiles/vite.config.ts}
         volumes:
-            - ../..:/workspace
+            - ..:/workspace
         healthcheck:
             test:
                 [

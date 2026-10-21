@@ -25,11 +25,11 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 const (

@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/llmclient"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/llmclient"
 )
 
 // ModuleConfig holds everything needed to talk to a configured

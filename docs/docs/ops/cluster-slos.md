@@ -47,7 +47,7 @@ Alert on a rising recidivism count often indicates hardware that needs replaceme
 
 ## Dependency Health
 
-Operators can register cluster-facing dependency probes in their scripts using `healthmonitor.register_dependency()`. Probe state is visible at `/debug/healthmonitor` and emitted as:
+Operators can register cluster-facing dependency probes in their scripts using `healthmonitor.register_dependency()`. Probe state is visible at `/dashboards/dependency` and emitted as:
 
 | Metric | Description |
 |--------|-------------|

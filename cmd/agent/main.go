@@ -37,10 +37,10 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome"
-	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ssaauth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay/callhome"
+	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay/callhome/v1"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ssaauth"
 )
 
 type config struct {

@@ -13,13 +13,18 @@ load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "workflows",
-    srcs = ["workflows.go"],
+    srcs = [
+        "init.go",
+        "workflows.go",
+    ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/core",
-        "//internal/scriptrt",
-        "//internal/store",
+        "//modules",
+        "//sdk/core",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/worker",
         "//third_party/starlark-go/starlark",
     ],
 )
@@ -29,7 +34,7 @@ go_test(
     srcs = ["workflows_test.go"],
     embed = [":workflows"],
     deps = [
-        "//internal/scriptrt",
+        "//sdk/scriptrt",
         "@com_github_neilotoole_slogt//:slogt",
     ],
 )

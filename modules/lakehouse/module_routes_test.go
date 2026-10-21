@@ -16,9 +16,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse/cdc"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 )
 
 // The moduleloader discovers routes ONLY through this interface

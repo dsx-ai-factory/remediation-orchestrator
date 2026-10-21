@@ -164,8 +164,11 @@ func ensureImage(ctx context.Context, dockerClient *client.Client, requestedImag
 	if err := ValidateImage(requestedImage); err != nil {
 		return "", err
 	}
-	// Serialize image loading to prevent concurrent load conflicts in parallel tests
+	// Serialize image loading to prevent concurrent load conflicts in parallel tests.
+	lockStarted := time.Now()
+	log.Printf("MiniSlurm image %q: waiting for image load lock", requestedImage)
 	imageLoadMutex.Lock()
+	log.Printf("MiniSlurm image %q: acquired image load lock after %s", requestedImage, time.Since(lockStarted))
 	defer imageLoadMutex.Unlock()
 
 	// If a specific image is requested, try to use it
@@ -329,6 +332,18 @@ func NewMiniSlurm(name string, workers int, image string, hostSSHPort int) *Mini
 	return ms
 }
 
+func (ms *MiniSlurm) logStartupStep(step string) func(error) {
+	started := time.Now()
+	log.Printf("MiniSlurm %s: %s started", ms.Name, step)
+	return func(err error) {
+		if err != nil {
+			log.Printf("MiniSlurm %s: %s failed after %s: %v", ms.Name, step, time.Since(started), err)
+			return
+		}
+		log.Printf("MiniSlurm %s: %s completed in %s", ms.Name, step, time.Since(started))
+	}
+}
+
 // Start starts the MiniSlurm cluster
 func (ms *MiniSlurm) Start(ctx context.Context) error {
 	ms.mu.Lock()
@@ -341,34 +356,46 @@ func (ms *MiniSlurm) Start(ctx context.Context) error {
 	ms.ctx, ms.cancel = context.WithCancel(ctx)
 
 	var err error
+	finish := ms.logStartupStep("create Docker client")
 	ms.dockerClient, err = client.New(client.FromEnv)
+	finish(err)
 	if err != nil {
 		return fmt.Errorf("failed to create Docker client: %v", err)
 	}
 
-	// Ensure the image is available
+	finish = ms.logStartupStep("ensure image")
 	imageRef, err := ensureImage(ctx, ms.dockerClient, ms.Image)
+	finish(err)
 	if err != nil {
 		return fmt.Errorf("failed to ensure image: %v", err)
 	}
 	ms.Image = imageRef
 
-	if err = ms.createNetwork(); err != nil {
+	finish = ms.logStartupStep("create network")
+	err = ms.createNetwork()
+	finish(err)
+	if err != nil {
 		return fmt.Errorf("failed to create network: %v", err)
 	}
 	ms.recordEventLocked("network created")
 
+	finish = ms.logStartupStep("start controller")
 	controllerID, err := ms.startController()
+	finish(err)
 	if err != nil {
+		ms.logStartupFailure(ms.controllerName())
 		ms.cleanup()
 		return fmt.Errorf("failed to start controller: %v", err)
 	}
 	ms.containerIDs = append(ms.containerIDs, controllerID)
 	ms.recordEventLocked("controller started")
 
-	// Wait for controller to be ready before starting workers
-	// TODO(mlandis): remove this once we have a better way to wait for the controller to be ready
-	if err = ms.waitForControllerReady(300 * time.Second); err != nil {
+	// Wait for controller to be ready before starting workers.
+	finish = ms.logStartupStep("wait for controller readiness")
+	err = ms.waitForControllerReady(300 * time.Second)
+	finish(err)
+	if err != nil {
+		ms.logStartupFailure(ms.controllerName())
 		ms.cleanup()
 		return fmt.Errorf("controller failed to become ready: %v", err)
 	}
@@ -384,17 +411,21 @@ func (ms *MiniSlurm) Start(ctx context.Context) error {
 
 	for i := 1; i <= ms.Workers; i++ {
 		go func(num int) {
+			finishWorker := ms.logStartupStep(fmt.Sprintf("start worker %d", num))
 			workerID, err := ms.startWorker(num)
+			finishWorker(err)
 			workerChan <- workerResult{id: workerID, num: num, err: err}
 		}(i)
 	}
 
 	// Collect results
 	var workerErr error
+	var failedWorker int
 	for i := 0; i < ms.Workers; i++ {
 		result := <-workerChan
 		if result.err != nil {
 			if workerErr == nil {
+				failedWorker = result.num
 				workerErr = fmt.Errorf("failed to start worker %d: %v", result.num, result.err)
 			}
 			continue
@@ -404,6 +435,7 @@ func (ms *MiniSlurm) Start(ctx context.Context) error {
 	}
 	if workerErr != nil {
 		// Drain all results before cleanup closes the shared Docker client.
+		ms.logStartupFailure(ms.workerName(failedWorker))
 		ms.cleanup()
 		return workerErr
 	}
@@ -539,18 +571,39 @@ func (ms *MiniSlurm) WaitForReady(timeout time.Duration) error {
 
 // waitForControllerReady waits for just the controller to be ready
 func (ms *MiniSlurm) waitForControllerReady(timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
+	started := time.Now()
+	deadline := started.Add(timeout)
+	nextReport := started.Add(30 * time.Second)
+	lastObservation := "controller has not been inspected"
+	report := func() {
+		if time.Now().Before(nextReport) {
+			return
+		}
+		log.Printf("MiniSlurm %s: controller not ready after %s: %s", ms.Name, time.Since(started), lastObservation)
+		nextReport = time.Now().Add(30 * time.Second)
+	}
 
-	// First, wait for the container to be running
+	// First, wait for the container to be running.
+	running := false
 	for time.Now().Before(deadline) {
 		if err := ms.ctx.Err(); err != nil {
 			return err
 		}
 		inspect, err := ms.dockerClient.ContainerInspect(ms.ctx, ms.controllerName(), client.ContainerInspectOptions{})
-		if err == nil && inspect.Container.State.Running {
+		if err != nil {
+			lastObservation = fmt.Sprintf("inspect controller: %v", err)
+		} else if inspect.Container.State.Running {
+			running = true
 			break
+		} else {
+			state := inspect.Container.State
+			lastObservation = fmt.Sprintf("controller status=%s exit=%d error=%q", state.Status, state.ExitCode, state.Error)
 		}
+		report()
 		time.Sleep(100 * time.Millisecond)
+	}
+	if !running {
+		return fmt.Errorf("controller failed to become ready within %v (last observation: %s)", timeout, lastObservation)
 	}
 
 	// Wait for munge and slurmctld to be ready.
@@ -568,15 +621,23 @@ func (ms *MiniSlurm) waitForControllerReady(timeout time.Duration) error {
 				AttachStdout: true,
 			})
 			if err != nil {
+				lastObservation = fmt.Sprintf("create process check for %s: %v", proc, err)
 				allReady = false
 				break
 			}
 			if _, err = ms.dockerClient.ExecStart(ms.ctx, execResp.ID, client.ExecStartOptions{}); err != nil {
+				lastObservation = fmt.Sprintf("start process check for %s: %v", proc, err)
 				allReady = false
 				break
 			}
-			inspect, _ := ms.dockerClient.ExecInspect(ms.ctx, execResp.ID, client.ExecInspectOptions{})
+			inspect, err := ms.dockerClient.ExecInspect(ms.ctx, execResp.ID, client.ExecInspectOptions{})
+			if err != nil {
+				lastObservation = fmt.Sprintf("inspect process check for %s: %v", proc, err)
+				allReady = false
+				break
+			}
 			if inspect.ExitCode != 0 {
+				lastObservation = fmt.Sprintf("%s not running (pgrep exit %d)", proc, inspect.ExitCode)
 				allReady = false
 				break
 			}
@@ -584,10 +645,61 @@ func (ms *MiniSlurm) waitForControllerReady(timeout time.Duration) error {
 		if allReady {
 			return nil
 		}
+		report()
 		time.Sleep(500 * time.Millisecond)
 	}
 
-	return fmt.Errorf("controller failed to become ready within %v", timeout)
+	return fmt.Errorf("controller failed to become ready within %v (last observation: %s)", timeout, lastObservation)
+}
+
+// logStartupFailure captures container evidence before cleanup removes it.
+func (ms *MiniSlurm) logStartupFailure(containerName string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	inspect, err := ms.dockerClient.ContainerInspect(ctx, containerName, client.ContainerInspectOptions{})
+	if err != nil {
+		log.Printf("MiniSlurm %s: inspect %s after startup failure: %v", ms.Name, containerName, err)
+		return
+	}
+	state := inspect.Container.State
+	log.Printf("MiniSlurm %s: %s state: status=%s running=%t restarting=%t oomKilled=%t pid=%d exit=%d error=%q started=%s finished=%s",
+		ms.Name, containerName, state.Status, state.Running, state.Restarting, state.OOMKilled,
+		state.Pid, state.ExitCode, state.Error, state.StartedAt, state.FinishedAt)
+
+	if state.Running {
+		var top client.ContainerTopResult
+		top, err = ms.dockerClient.ContainerTop(ctx, containerName, client.ContainerTopOptions{
+			Arguments: []string{"-eo", "pid,ppid,stat,wchan:24,args"},
+		})
+		if err != nil {
+			log.Printf("MiniSlurm %s: process snapshot for %s failed: %v", ms.Name, containerName, err)
+		} else {
+			log.Printf("MiniSlurm %s: %s processes: %s", ms.Name, containerName, strings.Join(top.Titles, " | "))
+			for i, process := range top.Processes {
+				if i >= 30 {
+					log.Printf("MiniSlurm %s: %s process snapshot truncated after 30 rows", ms.Name, containerName)
+					break
+				}
+				log.Printf("MiniSlurm %s: %s process: %s", ms.Name, containerName, strings.Join(process, " | "))
+			}
+		}
+	}
+
+	logs, err := ms.dockerClient.ContainerLogs(ctx, containerName, client.ContainerLogsOptions{
+		ShowStdout: true, ShowStderr: true, Tail: "100",
+	})
+	if err != nil {
+		log.Printf("MiniSlurm %s: retrieve %s logs after startup failure: %v", ms.Name, containerName, err)
+		return
+	}
+	defer logs.Close()
+	var stdout, stderr bytes.Buffer
+	if _, err := stdcopy.StdCopy(&stdout, &stderr, logs); err != nil {
+		log.Printf("MiniSlurm %s: read %s logs after startup failure: %v", ms.Name, containerName, err)
+	}
+	log.Printf("MiniSlurm %s: %s last 100 stdout lines:\n%s", ms.Name, containerName, stdout.String())
+	log.Printf("MiniSlurm %s: %s last 100 stderr lines:\n%s", ms.Name, containerName, stderr.String())
 }
 
 // Exec executes a command in the specified container
@@ -769,7 +881,10 @@ func (ms *MiniSlurm) startNode(opts startNodeOpts) (string, error) {
 	mounts := append([]mount.Mount{}, opts.baseMounts...)
 	if opts.tmpVolSuffix != "" && ms.Privileged {
 		tmpVolName := fmt.Sprintf("%s-%s-tmp", ms.Name, opts.tmpVolSuffix)
-		if _, err := ms.dockerClient.VolumeCreate(ms.ctx, client.VolumeCreateOptions{Name: tmpVolName}); err != nil {
+		finish := ms.logStartupStep(fmt.Sprintf("create volume %s", tmpVolName))
+		_, err := ms.dockerClient.VolumeCreate(ms.ctx, client.VolumeCreateOptions{Name: tmpVolName})
+		finish(err)
+		if err != nil {
 			return "", fmt.Errorf("failed to create tmp volume: %v", err)
 		}
 		mounts = append(mounts, mount.Mount{Type: mount.TypeVolume, Source: tmpVolName, Target: "/tmp"})
@@ -793,6 +908,7 @@ func (ms *MiniSlurm) startNode(opts startNodeOpts) (string, error) {
 		ExposedPorts: opts.exposePorts,
 	}
 
+	finish := ms.logStartupStep(fmt.Sprintf("create container %s", opts.containerName))
 	resp, err := ms.dockerClient.ContainerCreate(ms.ctx, client.ContainerCreateOptions{
 		Config:     containerConfig,
 		HostConfig: hostConfig,
@@ -803,10 +919,14 @@ func (ms *MiniSlurm) startNode(opts startNodeOpts) (string, error) {
 		},
 		Name: opts.containerName,
 	})
+	finish(err)
 	if err != nil {
 		return "", err
 	}
-	if _, err := ms.dockerClient.ContainerStart(ms.ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
+	finish = ms.logStartupStep(fmt.Sprintf("start container %s", opts.containerName))
+	_, err = ms.dockerClient.ContainerStart(ms.ctx, resp.ID, client.ContainerStartOptions{})
+	finish(err)
+	if err != nil {
 		return "", err
 	}
 	return resp.ID, nil
@@ -814,7 +934,10 @@ func (ms *MiniSlurm) startNode(opts startNodeOpts) (string, error) {
 
 func (ms *MiniSlurm) startController() (string, error) {
 	for _, name := range []string{ms.volumeName("munge"), ms.volumeName("slurm")} {
-		if _, err := ms.dockerClient.VolumeCreate(ms.ctx, client.VolumeCreateOptions{Name: name}); err != nil {
+		finish := ms.logStartupStep(fmt.Sprintf("create volume %s", name))
+		_, err := ms.dockerClient.VolumeCreate(ms.ctx, client.VolumeCreateOptions{Name: name})
+		finish(err)
+		if err != nil {
 			return "", fmt.Errorf("failed to create volume %s: %v", name, err)
 		}
 	}

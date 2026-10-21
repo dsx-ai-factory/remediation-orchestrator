@@ -16,9 +16,7 @@ collects executable binaries from `data` attributes for inclusion in OCI images.
 Only executable targets are collected (those with DefaultInfo.files_to_run.executable).
 Non-executable data deps like config files, databases, and test fixtures are ignored.
 
-Binary routing:
-  - Regular executables (no HostBinaryInfo) -> /bin/{basename}
-  - Host binaries (with HostBinaryInfo)     -> /host_binaries/{package}/{basename}
+Executable data dependencies are packaged into /bin/{basename}.
 
 Usage:
   1. Add executable binaries to a go_library's data attribute:
@@ -26,7 +24,6 @@ Usage:
            name = "mylib",
            data = [
                "@multitool//tools/ty",        # Executable -> /bin/ty
-               "//path/to:my_host_bin",       # Host binary -> /host_binaries/path/to/...
                "config.toml",                 # Non-executable -> ignored
                "@embedded_postgres",          # Non-executable -> ignored
            ],
@@ -42,41 +39,27 @@ Usage:
        )
 """
 
-load("//internal/artifacts:defs.bzl", "HostBinaryInfo")
-
 GoDataBinariesInfo = provider(
     doc = "Collects data binaries from go_library targets for OCI image bundling",
     fields = {
         "binaries": "depset of regular binary files for /bin/",
-        "host_binaries": "list of (container_dir, files_list) tuples for /host_binaries/",
     },
 )
 
 def _collect_data_binaries_aspect_impl(target, ctx):
     """Aspect that collects data binaries from go targets."""
     direct_binaries = []
-    direct_host_binaries = []
     transitive_binaries = []
-    transitive_host_binaries = []
 
     # Skip data collection for targets tagged with "no-data-deps"
     if hasattr(ctx.rule.attr, "tags") and "no-data-deps" in ctx.rule.attr.tags:
         pass
     elif hasattr(ctx.rule.attr, "data"):
         for data_target in ctx.rule.attr.data:
-            if HostBinaryInfo in data_target:
-                # Host binary - collect with container path info
-                hb = data_target[HostBinaryInfo]
-                direct_host_binaries.append((
-                    hb.container_dir,
-                    hb.binaries.to_list(),
-                ))
-            else:
-                # Only collect executable targets (skip config files, databases, etc.)
-                # Executables have DefaultInfo.files_to_run.executable set.
-                info = data_target[DefaultInfo]
-                if info.files_to_run and info.files_to_run.executable:
-                    direct_binaries.append(info.files_to_run.executable)
+            # Non-executable data such as configuration files stays out of the image layer.
+            info = data_target[DefaultInfo]
+            if info.files_to_run and info.files_to_run.executable:
+                direct_binaries.append(info.files_to_run.executable)
 
     # Collect from dependencies (deps) and embedded libraries (embed).
     # We need embed because go_binary embeds go_library, and data deps often live on the go_library.
@@ -85,11 +68,9 @@ def _collect_data_binaries_aspect_impl(target, ctx):
             for dep in getattr(ctx.rule.attr, attr_name):
                 if GoDataBinariesInfo in dep:
                     transitive_binaries.append(dep[GoDataBinariesInfo].binaries)
-                    transitive_host_binaries.extend(dep[GoDataBinariesInfo].host_binaries)
 
     return [GoDataBinariesInfo(
         binaries = depset(direct_binaries, transitive = transitive_binaries),
-        host_binaries = direct_host_binaries + transitive_host_binaries,
     )]
 
 collect_data_binaries_aspect = aspect(
@@ -104,9 +85,8 @@ def _data_binaries_tar_impl(ctx):
 
     info = ctx.attr.target[GoDataBinariesInfo]
     binaries = info.binaries.to_list()
-    host_binaries = info.host_binaries
 
-    if not binaries and not host_binaries:
+    if not binaries:
         # Create empty tar if no binaries
         ctx.actions.run_shell(
             outputs = [ctx.outputs.out],
@@ -133,7 +113,6 @@ Source: {label}
 Aspect: //rules/go/private:data_binaries.bzl
 
 Binaries in /bin/ come from executable data deps of go_library targets.
-Binaries in /host_binaries/ come from maestro_host_binary targets.
 
 See the aspect file for details on how collection works.
 """.format(label = ctx.attr.target.label),
@@ -149,18 +128,6 @@ See the aspect file for details on how collection works.
         link = ctx.actions.declare_file("_staging/" + out_path)
         ctx.actions.symlink(output = link, target_file = b)
         symlinks.append(link)
-
-    # Host binaries -> their container_dir paths (/host_binaries/...)
-    for container_dir, files in host_binaries:
-        dir_path = container_dir.lstrip("/")
-        for b in files:
-            out_path = "{}/{}".format(dir_path, b.basename)
-            if out_path in seen_outputs:
-                continue
-            seen_outputs[out_path] = True
-            link = ctx.actions.declare_file("_staging/" + out_path)
-            ctx.actions.symlink(output = link, target_file = b)
-            symlinks.append(link)
 
     # Get the staging directory path from the first symlink
     # Path is like: bazel-out/.../bin/pkg/_staging/bin/file -> we want up to _staging

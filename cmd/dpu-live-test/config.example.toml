@@ -1,0 +1,579 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Fill every value from the owner-reviewed deployment and acceptance plan.
+approval_reference = ""
+approved_until = 1970-01-01T00:00:00Z
+deployment_revision = ""
+temporal_address = ""
+temporal_namespace = ""
+workflow_mode = "single"
+database_env = "DPU_ACCEPTANCE_DATABASE_URL"
+mqtt_broker = ""
+mqtt_username_env = "DPU_ACCEPTANCE_MQTT_USER"
+mqtt_password_env = "DPU_ACCEPTANCE_MQTT_PASSWORD"
+adapter = ["/absolute/path/to/dpu-live-test", "-config", "/absolute/path/approved-acceptance.toml", "-site-adapter", "-allow-disruption"]
+timeout = "30m"
+poll_interval = "1s"
+
+[[cases]]
+action = "restart"
+scenario = "recovery"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "duplicates"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "stale"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "assigned"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "disabled"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "nico_failure"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "ambiguous"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "unsuccessful_recovery"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "worker_failover"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "mqtt_reconnect"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "restart"
+scenario = "deployment_restart"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+
+[[cases]]
+action = "firmware"
+scenario = "recovery"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "duplicates"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "stale"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "assigned"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "disabled"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "nico_failure"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "ambiguous"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "unsuccessful_recovery"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "worker_failover"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "mqtt_reconnect"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "deployment_restart"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+[[cases]]
+action = "firmware"
+scenario = "wrong_version"
+data_hall = ""
+site_id = ""
+host_id = ""
+dpu_ids = []
+tenant_id = "default"
+tenant_uuid = "00000000-0000-0000-0000-000000000001"
+script = ""
+entrypoint = ""
+nico_module = "nico"
+contract_reference = ""
+host_ready_states = []
+ready_states = []
+down_states = []
+health_source = ""
+required_probes = []
+stable_for = "30s"
+max_health_age = "30s"
+expected_versions = {}
+
+# The built-in adapter needs a separate, dedicated fixture service. Keep all
+# real addresses, credentials and owner-approved resource IDs outside Git.
+[fixture]
+data_hall = ""
+org = ""
+rest_upstream = ""
+rest_token_env = "DPU_FIXTURE_REST_TOKEN"
+grpc_upstream = ""
+rest_listen = "127.0.0.1:9444"
+grpc_listen = "127.0.0.1:9443"
+mqtt_listen = "127.0.0.1:8883"
+control_listen = "127.0.0.1:9445"
+rest_public_url = ""
+grpc_public_address = ""
+mqtt_public_url = ""
+control_url = ""
+control_token_env = "DPU_FIXTURE_CONTROL_TOKEN"
+client_ca = ""
+client_certificate_sha256 = []
+kube_context = ""
+namespace = ""
+deployment = ""
+deployment_uid = ""
+config_map = ""
+config_map_uid = ""
+config_key = "config.toml"
+container = ""
+mqtt_module = "mqtt"
+state_file = ""
+failure_state = ""
+
+[fixture.failure_causes]
+restart = ""
+firmware = ""
+
+# Map each approved host ID to a private JSON retained-topic baseline file.
+[fixture.retained_baselines]
+
+[fixture.grpc_tls]
+ca = ""
+certificate = ""
+key = ""
+server_name = ""
+
+[fixture.rest_tls]
+ca = ""
+certificate = ""
+key = ""
+server_name = ""
+
+[fixture.server_tls]
+certificate = ""
+key = ""
+
+[fixture.control_tls]
+ca = ""
+certificate = ""
+key = ""
+server_name = ""

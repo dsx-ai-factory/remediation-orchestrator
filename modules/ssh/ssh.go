@@ -24,7 +24,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,14 +36,15 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/secrets"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sshexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/log"
@@ -231,17 +231,13 @@ type bashActivityResult struct {
 	Artifacts *command.ExecuteCommandArtifacts `json:"artifacts,omitempty"`
 }
 
-func newBashActivityResult(result *execResult, managementDirectory string) *bashActivityResult {
+func newBashActivityResult(result *sshexec.Result, managementDirectory string) *bashActivityResult {
+	paths := sshexec.Paths(managementDirectory)
 	return &bashActivityResult{
-		ExitCode: result.ExitCode,
-		Stdout:   result.Stdout,
-		Stderr:   result.Stderr,
-		Artifacts: &command.ExecuteCommandArtifacts{
-			ExecutionDirectory: managementDirectory,
-			StdoutPath:         filepath.Join(managementDirectory, "cmd.out"),
-			StderrPath:         filepath.Join(managementDirectory, "cmd.err"),
-			ExitCodePath:       filepath.Join(managementDirectory, "cmd.exit"),
-		},
+		ExitCode:  result.ExitCode,
+		Stdout:    result.Stdout,
+		Stderr:    result.Stderr,
+		Artifacts: &paths,
 	}
 }
 
@@ -1490,6 +1486,18 @@ func (sa *sshActivities) executeActivity(ctx context.Context, args executeActivi
 	return sa.executeCommandOnHost(ctx, args.Host, args.ClientOptionsName, args.Command, args.Env, args.Stdin, args.UseTeleport, args.TeleportNodeID)
 }
 
+func waitForContext(ctx context.Context, duration time.Duration) error {
+	timer := time.NewTimer(duration)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (sa *sshActivities) bashActivity(ctx context.Context, args bashActivityArgs) (*bashActivityResult, error) {
 	if sa.metrics != nil {
 		sa.metrics.RecordActivityStart(ctx)
@@ -1498,7 +1506,7 @@ func (sa *sshActivities) bashActivity(ctx context.Context, args bashActivityArgs
 
 	hostname := args.Host
 	command := args.Script
-	env, err := resolveBashEnvironment(ctx, args.Env, secrets.Get)
+	env, err := secrets.ResolveEnvironment(ctx, args.Env, secrets.Get)
 	if err != nil {
 		return nil, temporal.NewNonRetryableApplicationError("secret not authorized or loaded", nonretryableErrorTypeSSHSecretNotFound, err)
 	}
@@ -1582,8 +1590,8 @@ func (sa *sshActivities) bashActivity(ctx context.Context, args bashActivityArgs
 	}
 	defer closeClient()
 
-	executor := &sshBashExecutor{client: client, logger: logger, retryWait: sa.config.CommandRetryWait}
-	managementDirectory, err := bashManagementDirectory(
+	executor := &sshexec.Executor{Client: client, Logger: logger, RetryWait: sa.config.CommandRetryWait}
+	managementDirectory, err := sshexec.ManagementDirectory(
 		sa.config.ExecutionManagementDirectory,
 		activityInfo.WorkflowExecution.RunID,
 		activityInfo.ActivityID,
@@ -1607,17 +1615,7 @@ func (sa *sshActivities) bashActivity(ctx context.Context, args bashActivityArgs
 		elapsed := time.Since(activityInfo.ScheduledTime).Truncate(time.Second)
 		logger.Warn("User timeout expired, terminating command", "hostname", hostname, "command_preview", command[:min(len(command), 50)], "timeout", args.Timeout, "elapsed", elapsed)
 
-		// Best-effort attempt to kill the remote process tree using the PGID stored in cmd.pid.
-		// The launch script writes the process group ID (not $$) to cmd.pid so kill -- -PGID works.
-		var killScript string
-		if args.KeepDescendantsAlive {
-			// Only kill the wrapper process (sg); user-spawned descendants keep running.
-			killScript = fmt.Sprintf(`pid_file="%s/cmd.pid"; if [ -f "$pid_file" ]; then kill "$(cat "$pid_file")" 2>/dev/null; fi`, managementDirectory)
-		} else {
-			// Kill the entire process group (sg, bash, user command, and all descendants).
-			killScript = fmt.Sprintf(`pid_file="%s/cmd.pid"; if [ -f "$pid_file" ]; then kill -- -"$(cat "$pid_file")" 2>/dev/null; fi`, managementDirectory)
-		}
-		if _, killErr := executor.executeCommandDirectly(ctx, killScript); killErr != nil {
+		if _, killErr := executor.ExecuteDirectly(ctx, sshexec.KillCommand(managementDirectory, args.KeepDescendantsAlive)); killErr != nil {
 			logger.Warn("Best-effort kill of remote command failed after user timeout", "hostname", hostname, "error", killErr)
 		}
 
@@ -1639,7 +1637,7 @@ func (sa *sshActivities) bashActivity(ctx context.Context, args bashActivityArgs
 	defer execCancel()
 
 	commandExecutionStartTime := time.Now()
-	result, err := executor.ExecuteCommandIdempotently(execCtx, execConfig{
+	result, err := executor.ExecuteIdempotently(execCtx, sshexec.Config{
 		ManagementDirectory: managementDirectory,
 		GroupName:           sa.config.GroupName,
 		Command:             command,
@@ -1668,17 +1666,17 @@ func (sa *sshActivities) bashActivity(ctx context.Context, args bashActivityArgs
 				retryableErrorTypeSSHCommandStillRunning,
 				err,
 			)
-		case errors.Is(err, errCommandStillRunning):
+		case errors.Is(err, sshexec.ErrCommandStillRunning):
 			return nil, temporal.NewApplicationError("command is still running", retryableErrorTypeSSHCommandStillRunning, err)
-		case errors.Is(err, errUserNotInGroup):
+		case errors.Is(err, sshexec.ErrUserNotInGroup):
 			return nil, temporal.NewNonRetryableApplicationError("user not in group", nonretryableErrorTypeSSHInvalidConfig, err)
-		case errors.Is(err, errManagementDirectoryAlreadyExists):
+		case errors.Is(err, sshexec.ErrManagementDirectoryAlreadyExists):
 			return nil, temporal.NewNonRetryableApplicationError("management directory already exists", nonretryableErrorTypeSSHInvalidConfig, err)
-		case errors.Is(err, errManagementDirectoryCreationFailed):
+		case errors.Is(err, sshexec.ErrManagementDirectoryCreationFailed):
 			return nil, temporal.NewNonRetryableApplicationError("management directory creation failed", nonretryableErrorTypeSSHInvalidConfig, err)
-		case errors.Is(err, errParentDirectoryNotWritable):
+		case errors.Is(err, sshexec.ErrParentDirectoryNotWritable):
 			return nil, temporal.NewNonRetryableApplicationError("parent directory not writable by current user (likely owned by a previous service account)", nonretryableErrorTypeSSHInvalidConfig, err)
-		case errors.Is(err, errCommandProcessAborted):
+		case errors.Is(err, sshexec.ErrCommandProcessAborted):
 			return nil, temporal.NewNonRetryableApplicationError("command process aborted", nonretryableErrorTypeSSHCommandFailed, err)
 		default:
 			// Fallback check: if the execution deadline fired but the error doesn't
@@ -1971,7 +1969,7 @@ func (m *Module) ExecuteCommand(ctx workflow.Context, args command.ExecuteComman
 	}
 
 	// Provide secrets
-	secretNames := secretNamesFromEnvironment(args.Environment)
+	secretNames := secrets.NamesFromEnvironment(args.Environment)
 	if len(secretNames) > 0 {
 		ctx = secrets.Provide(ctx, secretNames)
 	}
@@ -2630,7 +2628,7 @@ Set this explicitly when a workflow needs to override that default.`, Optional: 
 					}
 				}
 
-				secretNames := secretNamesFromEnvironment(env)
+				secretNames := secrets.NamesFromEnvironment(env)
 				if len(secretNames) > 0 {
 					ctx = secrets.Provide(ctx, secretNames)
 				}
@@ -2804,43 +2802,4 @@ Set this explicitly when a workflow needs to override that default.`, Optional: 
 			},
 		),
 	}
-}
-
-// Secrets handling
-
-var secretPlaceholderRegex = regexp.MustCompile(`^\{secret:(\w+)\}$`)
-
-func resolveBashEnvironment(ctx context.Context, input map[string]string, getSecret func(context.Context, string) (string, error)) (map[string]string, error) {
-	environment := make(map[string]string, len(input))
-	for _, envVarName := range workflow.DeterministicKeys(input) {
-		value := input[envVarName]
-		if secretName, ok := secretNameIfValueIsSecret(value); ok {
-			resolved, err := getSecret(ctx, secretName)
-			if err != nil {
-				return nil, err
-			}
-			value = resolved
-		}
-		environment[envVarName] = value
-	}
-	return environment, nil
-}
-
-func secretNameIfValueIsSecret(value string) (string, bool) {
-	matches := secretPlaceholderRegex.FindStringSubmatch(value)
-	if len(matches) == 0 {
-		return "", false
-	}
-	return matches[1], true
-}
-
-func secretNamesFromEnvironment(env map[string]string) []string {
-	secretNames := []string{}
-	for _, envVarName := range workflow.DeterministicKeys(env) {
-		secretName, ok := secretNameIfValueIsSecret(env[envVarName])
-		if ok {
-			secretNames = append(secretNames, secretName)
-		}
-	}
-	return secretNames
 }

@@ -13,6 +13,21 @@ load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("//validation/images/debian_curl/apt:packages.bzl", apt_packages = "packages")
 
 pkg_tar(
+    name = "apt_jammy_packages",
+    tags = ["no-cache"],
+    deps = select({
+        "@platforms//cpu:x86_64": [
+            "@debian_curl_index_jammy_amd64//{}/amd64".format(pkg)
+            for pkg in apt_packages
+        ],
+        "@platforms//cpu:arm64": [
+            "@debian_curl_index_jammy_arm64//{}/arm64".format(pkg)
+            for pkg in apt_packages
+        ],
+    }),
+)
+
+pkg_tar(
     name = "noble_apt_packages",
     tags = ["no-cache"],
     deps = select({
@@ -39,6 +54,20 @@ pkg_tar(
         "/bin/sh": "/usr/bin/sh",
     },
     tags = ["no-cache"],
+)
+
+oci_image(
+    name = "jammy",
+    base = select({
+        "@platforms//cpu:x86_64": "@ubuntu_22_04_amd64",
+        "@platforms//cpu:arm64": "@ubuntu_22_04_arm64",
+    }),
+    tags = ["no-cache"],
+    tars = [
+        ":apt_jammy_packages",
+        ":bin_symlinks",
+    ],
+    visibility = ["//visibility:public"],
 )
 
 oci_image(

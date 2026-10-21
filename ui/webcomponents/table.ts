@@ -827,6 +827,39 @@ export class Table {
     private onClickCapture(e: MouseEvent): void {
         const target = e.target as HTMLElement
 
+        const dropdownTrigger = e
+            .composedPath()
+            .find((element): element is HTMLElement => {
+                if (!(element instanceof HTMLElement)) return false
+                const target = element.getAttribute('popovertarget') ?? ''
+                return (
+                    target === `columns-dropdown-${this.tableId}` ||
+                    target === `groupby-dropdown-${this.tableId}` ||
+                    target.startsWith(`filter-dropdown-${this.tableId}-`)
+                )
+            })
+        if (dropdownTrigger) {
+            const dropdownId = dropdownTrigger.getAttribute('popovertarget')
+            const dropdown = dropdownId
+                ? document.getElementById(dropdownId)
+                : null
+            if (
+                !(dropdown instanceof HTMLElement) ||
+                dropdown.localName !== 'nve-dropdown'
+            ) {
+                throw new Error(`Table dropdown not found: ${dropdownId}`)
+            }
+            // Elements observes hidden and can open the popover itself; prevent
+            // the browser's trigger action from immediately toggling it closed.
+            e.preventDefault()
+            if (dropdown.matches(':popover-open')) {
+                dropdown.hidePopover()
+            } else {
+                dropdown.hidden = false
+                dropdown.showPopover()
+            }
+        }
+
         if (target.getAttribute('data-role') === 'multiselect-checkbox') {
             this.lastClickEvent = e
             return
@@ -1018,6 +1051,15 @@ export class Table {
 
     private onFilterClose(event: Event): void {
         const target = event.target as HTMLElement
+        if (
+            target.matches(
+                `nve-dropdown[id^="filter-dropdown-${this.tableId}-"]`
+            )
+        ) {
+            target.hidden = true
+            return
+        }
+
         const tag = target.closest('nve-tag')
         if (!tag) {
             return

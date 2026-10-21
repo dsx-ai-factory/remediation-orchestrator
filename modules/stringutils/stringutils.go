@@ -18,7 +18,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"

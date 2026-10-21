@@ -23,12 +23,12 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/knowledge",
-        "//internal/scriptrt",
-        "//internal/temporalutil",
-        "//internal/worker",
         "//modules",
         "//modules/metrics",
+        "//sdk/knowledge",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
+        "//sdk/worker",
         "@com_github_gravitational_teleport_api//client",
         "@com_github_gravitational_teleport_api//client/proto",
         "@com_github_gravitational_teleport_api//types",
@@ -51,7 +51,7 @@ go_test(
         "no-remote",
     ],
     deps = [
-        "//internal/dbtest",
-        "//internal/knowledge",
+        "//sdk/dbtest",
+        "//sdk/knowledge",
     ],
 )

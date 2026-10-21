@@ -25,9 +25,9 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	internalsignalstore "github.com/dsx-ai-factory/remediation-orchestrator/internal/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	internalsignalstore "github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 func testStarlarkModule() *Module {
@@ -137,13 +137,136 @@ func TestWaitUsesNoTimerAndCleansUp(t *testing.T) {
 	env.RegisterDelayedCallback(func() { env.SignalWorkflow("signal-1", nil) }, time.Second)
 
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		return m.wait(ctx, "signal-1")
+		return m.wait(ctx, "signal-1", "")
 	})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatalf("workflow error = %v", err)
 	}
 	if timers != 0 {
 		t.Fatalf("workflow timers = %d, want 0", timers)
+	}
+	if removed != 1 {
+		t.Fatalf("cleanup removals = %d, want 1", removed)
+	}
+}
+
+func TestWaitTimeoutRemovesDurableRow(t *testing.T) {
+	m := testStarlarkModule()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	removed := 0
+	env.RegisterActivityWithOptions(
+		func(context.Context, RemoveSignalArgs) (*RemoveSignalResult, error) {
+			removed++
+			return &RemoveSignalResult{}, nil
+		},
+		activity.RegisterOptions{Name: ModuleName + "/" + ActivityNameRemoveSignal},
+	)
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		return m.wait(ctx, "signal-1", "1m")
+	})
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "wait timed out") {
+		t.Fatalf("workflow error = %v, want timeout", err)
+	}
+	if removed != 1 {
+		t.Fatalf("cleanup removals = %d, want 1", removed)
+	}
+}
+
+func TestWaitReturnsWhenSignaledBeforeTimeout(t *testing.T) {
+	m := testStarlarkModule()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	removed := 0
+	env.RegisterActivityWithOptions(
+		func(context.Context, RemoveSignalArgs) (*RemoveSignalResult, error) {
+			removed++
+			return &RemoveSignalResult{}, nil
+		},
+		activity.RegisterOptions{Name: ModuleName + "/" + ActivityNameRemoveSignal},
+	)
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow("signal-1", nil) }, time.Second)
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		return m.wait(ctx, "signal-1", "1m")
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("workflow error = %v, want signal delivery", err)
+	}
+	if removed != 1 {
+		t.Fatalf("cleanup removals = %d, want 1", removed)
+	}
+}
+
+func TestWaitCancellationRemovesDurableRow(t *testing.T) {
+	m := testStarlarkModule()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	removed := 0
+	env.RegisterActivityWithOptions(
+		func(context.Context, RemoveSignalArgs) (*RemoveSignalResult, error) {
+			removed++
+			return &RemoveSignalResult{}, nil
+		},
+		activity.RegisterOptions{Name: ModuleName + "/" + ActivityNameRemoveSignal},
+	)
+	env.RegisterDelayedCallback(env.CancelWorkflow, time.Second)
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		return m.wait(ctx, "signal-1", "1m")
+	})
+	if err := env.GetWorkflowError(); err == nil {
+		t.Fatal("workflow error = nil, want cancellation")
+	}
+	if removed != 1 {
+		t.Fatalf("cleanup removals = %d, want 1", removed)
+	}
+}
+
+func TestWaitRejectsInvalidTimeoutBeforeCleanup(t *testing.T) {
+	m := testStarlarkModule()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		return m.wait(ctx, "signal-1", "0s")
+	})
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "positive duration") {
+		t.Fatalf("workflow error = %v, want invalid timeout", err)
+	}
+}
+
+func TestStarlarkWaitAcceptsTimeout(t *testing.T) {
+	m := testStarlarkModule()
+	runtime := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
+		scriptrt.WithModule(ModuleName, m),
+	))
+	session, err := runtime.LoadScript(&scriptrt.Script{
+		Name: "timed_wait.star",
+		Contents: `
+def main():
+    signalstore.wait("signal-1", timeout = "1m")
+`,
+	})
+	if err != nil {
+		t.Fatalf("LoadScript() error = %v", err)
+	}
+	mainFn, err := session.GetGlobal("main")
+	if err != nil {
+		t.Fatalf("GetGlobal() error = %v", err)
+	}
+
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	removed := 0
+	env.RegisterActivityWithOptions(
+		func(context.Context, RemoveSignalArgs) (*RemoveSignalResult, error) {
+			removed++
+			return &RemoveSignalResult{}, nil
+		},
+		activity.RegisterOptions{Name: ModuleName + "/" + ActivityNameRemoveSignal},
+	)
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		_, err := session.Execute(mainFn, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx))
+		return err
+	})
+	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "wait timed out") {
+		t.Fatalf("workflow error = %v, want timeout", err)
 	}
 	if removed != 1 {
 		t.Fatalf("cleanup removals = %d, want 1", removed)

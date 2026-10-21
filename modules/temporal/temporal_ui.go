@@ -13,8 +13,8 @@ package temporal
 import (
 	"embed"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 )
 
 //go:embed templates
@@ -34,5 +34,5 @@ func newTemporalUI(temporalUIBaseURL string) *temporalUI {
 
 // registerRoutes registers HTTP endpoints for the temporal UI
 func (tui *temporalUI) registerRoutes(mux *authz.AuthorizedMux) {
-	mux.HandleFunc("GET /debug/schedules", rbac.ScopeWorkflowView, tui.schedulesListHandler)
+	mux.HandleFunc("GET /workflows/schedules", rbac.ScopeWorkflowView, tui.schedulesListHandler)
 }

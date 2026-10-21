@@ -19,7 +19,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sshexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 type metrics struct {
@@ -126,8 +127,7 @@ func (m *metrics) defineMetrics() error {
 	}
 	m.cancellationCleanupCounter = cancellationCleanup
 
-	// Buckets for network latency: 10ms to 5min
-	networkLatencyBuckets := []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 180, 240, 300}
+	networkLatencyBuckets := sshexec.NetworkLatencyBucketBoundaries
 
 	labelResolutionDuration, err := m.meter.Float64Histogram(
 		"maestro_ssh_teleport_label_resolution_duration_seconds",

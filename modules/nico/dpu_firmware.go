@@ -15,15 +15,16 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 const (
@@ -33,7 +34,8 @@ const (
 
 // DpuReprovisionArgs carries one explicit DPU reprovision request.
 type DpuReprovisionArgs struct {
-	DataHall string `json:"data_hall"`
+	DataHall    string `json:"data_hall"`
+	IncidentKey string `json:"incident_key,omitempty"`
 	DpuTargetRequest
 	Mode string `json:"mode"`
 }
@@ -87,10 +89,16 @@ func (c *client) RequestDpuReprovision(ctx context.Context, hostMachineID, mode 
 
 // DpuReprovisionActivity verifies the host-DPU relationship before submitting
 // a potentially disruptive request; NICo acceptance is not completion.
-func (a *activities) DpuReprovisionActivity(ctx context.Context, args DpuReprovisionArgs) (*DpuReprovisionResult, error) {
+func (a *activities) DpuReprovisionActivity(ctx context.Context, args DpuReprovisionArgs) (result *DpuReprovisionResult, returnErr error) {
+	outcome, stage := "rejected", "preflight"
+	defer func() {
+		a.recordDpuReprovision(ctx, args.Mode, outcome, stage)
+		auditDpuAction(ctx, args.DataHall, args.IncidentKey, "reprovision_"+strings.ToLower(dpuReprovisionModeLabel(args.Mode)), outcome, stage, args.DpuTargetRequest, returnErr)
+	}()
 	if args.Mode != dpuReprovisionSet && args.Mode != dpuReprovisionClear {
 		return nil, nonRetryableNICoError(fmt.Errorf("Set or Clear reprovision mode is required"))
 	}
+	outcome, stage = "configuration_failure", "configuration"
 	entry, err := a.routeEntry(args.DataHall)
 	if err != nil {
 		return nil, err
@@ -99,16 +107,22 @@ func (a *activities) DpuReprovisionActivity(ctx context.Context, args DpuReprovi
 	if err != nil {
 		return nil, err
 	}
+	outcome, stage = "preflight_failure", "preflight"
 	target, err := a.validateDpuTarget(ctx, client, args.DpuTargetRequest)
 	if err != nil {
+		outcome = dpuPreflightOutcome(err)
 		return nil, err
 	}
+	stage = "submission"
+	args.SiteID = target.Host.SiteID
 	submittedAt := time.Now().UTC()
 	if err := client.RequestDpuReprovision(ctx, args.HostMachineID, args.Mode, args.AcknowledgeAttachedInstance); err != nil {
+		outcome = dpuReprovisionFailureOutcome(err)
 		activity.GetLogger(ctx).Info("nico.dpu_reprovision: error",
 			"cluster", entry.cluster, "host_machine_id", args.HostMachineID, "dpu_machine_id", args.DpuMachineID, "mode", args.Mode, "error", err.Error())
 		return nil, classifySubmissionError(err)
 	}
+	outcome = "accepted"
 	acceptedAt := time.Now().UTC()
 	activity.GetLogger(ctx).Info("nico.dpu_reprovision: accepted",
 		"cluster", entry.cluster, "host_machine_id", args.HostMachineID, "dpu_machine_id", args.DpuMachineID, "mode", args.Mode)
@@ -183,9 +197,10 @@ func (m *Module) requestDpuReprovision(ctx workflow.Context, dataHall string, ta
 		return nil, err
 	}
 	result, err := m.dpuReprovisionActFn(ctx, DpuReprovisionArgs{
-		DataHall: dataHall, DpuTargetRequest: target, Mode: mode,
+		DataHall: dataHall, IncidentKey: incidentKey, DpuTargetRequest: target, Mode: mode,
 	}).Get(ctx)
 	if err != nil {
+		temporalutil.EscalateIncident(ctx, err)
 		return nil, fmt.Errorf("dpu reprovision %s activity failed: %w", mode, err)
 	}
 	info := workflow.GetInfo(ctx)

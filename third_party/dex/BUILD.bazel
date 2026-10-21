@@ -15,5 +15,7 @@ go_image(
     srcs = "@com_github_dexidp_dex//cmd/dex",
     base_image = "@ubuntu_noble",
     cgo = True,
+    # Deployments pull dex from the repository it was first published under.
+    push_repository = "src_maestro_third_party_dex",
     repo_tags = ["dex:latest"],
 )

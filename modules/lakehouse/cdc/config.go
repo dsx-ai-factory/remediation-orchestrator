@@ -110,6 +110,9 @@ type ModuleConfig struct {
 	// 0 = default (2 GiB); negative disables the size ladder.
 	CDCSlotBudgetBytes    int64 `toml:"cdc_slot_budget_bytes"`
 	CDCSlotMaxIdleSeconds int   `toml:"cdc_slot_max_idle_seconds"`
+
+	// Manual slot-loss repair (cdc_repair.go): enables POST /lakehouse/cdc/repair and its hooks; off = the pipeline behaves exactly as before.
+	CDCRepairEnabled bool `toml:"cdc_repair_enabled"`
 }
 
 // coalesceEnabled reports the effective cdc_changelog_coalesce value: on

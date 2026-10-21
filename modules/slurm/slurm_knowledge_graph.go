@@ -11,7 +11,7 @@
 package slurm
 
 import (
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 )
 
 const slurmKnowledgeGraphSystem = "slurm"

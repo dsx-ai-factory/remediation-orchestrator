@@ -59,9 +59,7 @@ your shared SSH `known_hosts`. This avoids trusting an unauthenticated
 Maestro's [example configuration](../../config_files/examples/workflows.toml)
 uses this dedicated file for SSH verification. Follow the
 [breakfix example](../../examples/starlark/breakfix/README.md) for the rest
-of its local dependencies and LLM configuration. The full example also
-needs the BCM simulator; projecting that separate fixture is not part of
-MiniSlurm's standalone build/start workflow.
+of its local dependencies and LLM configuration.
 
 ## Smoke test and cleanup
 

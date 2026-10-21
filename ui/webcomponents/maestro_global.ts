@@ -112,6 +112,22 @@ const STATUS_MAP: Record<NotificationType, string> = {
     info: 'accent',
 }
 
+/**
+ * quickChecksum is a lightweight, non-security-sensitive hashing
+ * function that creates a 32-bit string hash from an input. Collisions
+ * are very possible but that is not critical as we just use it to
+ * prevent duplicate displays of notifications.
+ * @param text The string to hash
+ * @returns 32-bit string hash
+ */
+function quickChecksum(text: string): string {
+    let hash = 0
+    for (let i = 0; i < text.length; i++) {
+        hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0
+    }
+    return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
 function displayNotification({
     title,
     description,
@@ -124,11 +140,22 @@ function displayNotification({
     }
     group.hidden = false
 
+    // before creating a new entry, check if this entry is already there
+    // using a hash over the title and description.
+    const hash = quickChecksum(title + description)
+    for (let i = 0; i < group.children.length; i++) {
+        const child = group.children.item(i)
+        if (child?.getAttribute('data-hash') === hash) {
+            return
+        }
+    }
+
     const notification = document.createElement('nve-notification')
     notification.setAttribute('status', STATUS_MAP[type] || 'accent')
     notification.setAttribute('position', 'bottom')
     notification.setAttribute('alignment', 'end')
     notification.setAttribute('close-timeout', '3500')
+    notification.setAttribute('data-hash', hash)
     notification.classList.add('fade-in')
 
     const titleEl = document.createElement('h3')
@@ -219,7 +246,9 @@ function showCopyTooltipConfirmation(trigger: HTMLElement): void {
     if (!tooltipElement) {
         throw new Error(`Copy tooltip ${tooltipID} was not initialized`)
     }
-    const tooltip: HTMLElement = tooltipElement
+    const tooltip = tooltipElement as HTMLElement & {
+        anchor: string | HTMLElement
+    }
 
     const current = copyConfirmations.get(tooltip)
     const originalContent =
@@ -254,13 +283,30 @@ function showCopyTooltipConfirmation(trigger: HTMLElement): void {
             if (usesTemporaryTooltipTarget) {
                 trigger.removeAttribute('interestfor')
             }
-            ;(tooltip.showPopover as (options?: any) => void)({
-                source: trigger,
-            })
+            tooltip.anchor = trigger
+            tooltip.hidden = false
+            tooltip.showPopover()
             // The shared tooltip's open handler fills content from the trigger.
             // Set the confirmation again after that so the previous message
             // cannot remain in the same popover.
             tooltip.replaceChildren(COPY_TOOLTIP_CONFIRMATION)
+            // Count the duration from the end of the fade-in, so a busy page
+            // still shows the confirmation for the full duration.
+            void Promise.allSettled(
+                tooltip
+                    .getAnimations()
+                    .map(function waitForAnimation(animation) {
+                        return animation.finished
+                    })
+            ).then(function startRestoreTimer() {
+                if (restored) {
+                    return
+                }
+                timeoutID = window.setTimeout(
+                    restoreCopyTooltip,
+                    COPY_TOOLTIP_FEEDBACK_DURATION_MS
+                )
+            })
         }
     )
 
@@ -295,10 +341,6 @@ function showCopyTooltipConfirmation(trigger: HTMLElement): void {
     }
 
     trigger.addEventListener('pointerleave', restoreCopyTooltip, { once: true })
-    timeoutID = window.setTimeout(
-        restoreCopyTooltip,
-        COPY_TOOLTIP_FEEDBACK_DURATION_MS
-    )
     copyConfirmations.set(tooltip, {
         trigger,
         originalContent,

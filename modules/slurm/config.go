@@ -17,8 +17,14 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+)
+
+// Sources of the hostnames that domain and rack membership is resolved from.
+const (
+	TopologySourceSlurm      = "slurm"
+	TopologySourceRackNaming = "rack_naming"
 )
 
 type ModuleConfig struct {
@@ -26,6 +32,7 @@ type ModuleConfig struct {
 	SyncEnabled       bool     `toml:"sync_enabled" json:"sync_enabled,omitempty"`
 	TopologyEnabled   bool     `toml:"topology_enabled" json:"topology_enabled,omitempty"`       // If true, the module will sync the topology of the cluster.
 	TopologyName      string   `toml:"topology_name" json:"topology_name,omitempty"`             // A bare `scontrol show topology` prints nothing when the cluster defines several topologies.
+	TopologySource    string   `toml:"topology_source" json:"topology_source,omitempty"`         // Where hostnames for domain membership come from; empty means TopologySourceSlurm.
 	BreakfixBatchSize int      `toml:"breakfix_batch_size" json:"breakfix_batch_size,omitempty"` // TODO: remove this
 	ManagedClusterIDs []string `toml:"managed_cluster_ids" json:"managed_cluster_ids,omitempty"` // deprecated: use cluster_id instead. Only one value is now allowed
 	ClusterID         string   `toml:"cluster_id" json:"cluster_id,omitempty"`                   // replaces ManagedClusterIDs
@@ -263,6 +270,17 @@ func (sc ModuleConfig) Validate() error {
 	hasAnyRackNamingField := rn.NodeIDPattern != "" || rn.DomainNameMatchGroup > 0 || rn.RackNameMatchGroup > 0 || rn.NodeIndexMatchGroup > 0 || rn.NodesPerRack > 0
 	if hasAnyRackNamingField && !rn.Validate() {
 		return errors.New("rack_naming_pattern must specify valid node_id_pattern, rack_name_match_group, node_index_match_group, and nodes_per_rack values; domain_name_match_group is optional")
+	}
+
+	switch sc.TopologySource {
+	case "", TopologySourceSlurm:
+	case TopologySourceRackNaming:
+		// membership is derived from the pattern alone, so it cannot be empty
+		if rn.NodeIDPattern == "" {
+			return errors.New("topology_source \"rack_naming\" requires rack_naming_pattern.node_id_pattern")
+		}
+	default:
+		return fmt.Errorf("topology_source %q must be one of %q or %q", sc.TopologySource, TopologySourceSlurm, TopologySourceRackNaming)
 	}
 
 	if sc.ClusterID == "" && len(sc.ManagedClusterIDs) == 0 {

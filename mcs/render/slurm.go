@@ -82,6 +82,13 @@ func sinfo(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 	return mcs.CommandResponse{Stdout: strings.Join(lines, "\n") + "\n"}, true, nil
 }
 
+func scontrolPing(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
+	if ctx.ControllersDown {
+		return mcs.CommandResponse{Stdout: "Slurmctld(primary) at " + mcs.ControlNodeName + " is DOWN\n", ExitCode: 1}, true, nil
+	}
+	return mcs.CommandResponse{Stdout: "Slurmctld(primary) at " + mcs.ControlNodeName + " is UP\n"}, true, nil
+}
+
 func slurmUpdate(mcs.RenderContext) (mcs.CommandResponse, bool, error) {
 	return mcs.CommandResponse{}, true, nil
 }

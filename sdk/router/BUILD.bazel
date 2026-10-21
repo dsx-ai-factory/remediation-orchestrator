@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "router",
+    srcs = [
+        "logging.go",
+        "middleware.go",
+        "router.go",
+        "user.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/router",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth",
+        "//sdk/htmlutil",
+        "//sdk/identity",
+        "//sdk/staticurl",
+        "//sdk/store",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/theme",
+        "@com_github_google_uuid//:uuid",
+        "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel//baggage",
+    ],
+)
+
+go_test(
+    name = "router_test",
+    size = "small",
+    srcs = [
+        "middleware_test.go",
+        "request_context_test.go",
+        "tenant_redirect_test.go",
+    ],
+    embed = [":router"],
+    deps = [
+        "//sdk/htmlutil",
+        "//sdk/staticurl",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/tenantmanager",
+        "//sdk/tenantstore",
+        "@com_github_google_uuid//:uuid",
+        "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
+    ],
+)

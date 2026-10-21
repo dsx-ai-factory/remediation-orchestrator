@@ -19,6 +19,65 @@ import (
 	"time"
 )
 
+// Compression must stay opt-in, reject invalid deployment values, and allow explicit flag overrides.
+func TestTemporalPayloadCompressionConfig(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		envValue string
+		envSet   bool
+		args     []string
+		want     bool
+		wantErr  string
+	}{
+		// Deployments must keep plain writes until explicitly enabled.
+		{name: "default"},
+		// Helm deployments enable compression through the container environment.
+		{name: "environment", envValue: "true", envSet: true, want: true},
+		// Explicitly disabling compression must remain a valid deployment setting.
+		{name: "environment disables", envValue: "false", envSet: true},
+		// Direct invocations must also be able to opt in.
+		{name: "flag", args: []string{"--temporal-payload-compression=true"}, want: true},
+		// An explicit startup override must take precedence over deployment defaults.
+		{name: "flag overrides environment", envValue: "true", envSet: true, args: []string{"--temporal-payload-compression=false"}},
+		// A deployment typo must fail startup rather than silently disable compression.
+		{name: "invalid environment", envValue: "tru", envSet: true, wantErr: "parse MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION"},
+		// An empty rendered value is a configuration error, not an omitted setting.
+		{name: "empty environment", envSet: true, wantErr: "parse MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION"},
+		// An explicit flag must bypass even a malformed lower-priority environment value.
+		{name: "flag overrides invalid environment", envValue: "tru", envSet: true, args: []string{"--temporal-payload-compression=true"}, want: true},
+		// A malformed CLI value must fail startup rather than silently disable compression.
+		{name: "invalid flag", args: []string{"--temporal-payload-compression=invalid"}, wantErr: "invalid boolean value"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION", tt.envValue)
+			if !tt.envSet {
+				if err := os.Unsetenv("MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fs := flag.NewFlagSet(t.Name(), flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			cfg := NewConfigFromFlagSet(fs)
+			err := fs.Parse(tt.args)
+			if err == nil {
+				err = FinalizeConfigFromFlagsAndEnv(cfg, fs)
+			}
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("config error = %v, want containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.TemporalPayloadCompression != tt.want {
+				t.Fatalf("TemporalPayloadCompression = %v, want %v", cfg.TemporalPayloadCompression, tt.want)
+			}
+		})
+	}
+}
+
 func TestProcessEnvVarsTemporalAPIKey(t *testing.T) {
 	t.Setenv("MAESTRO_TEMPORAL_API_KEY", "test-api-key")
 
@@ -626,48 +685,6 @@ func TestGoMemoryLimitConfigRejectsMalformedEnvironment(t *testing.T) {
 			err := FinalizeConfigFromFlagsAndEnv(cfg, fs)
 			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
 				t.Fatalf("FinalizeConfigFromFlagsAndEnv() error = %v, want containing %q", err, tt.wantError)
-			}
-		})
-	}
-}
-
-func TestPopulateScreentestDBEnablesRequiredSeedData(t *testing.T) {
-	tests := []struct {
-		name  string
-		setup func(t *testing.T)
-		args  []string
-	}{
-		{
-			name: "flag",
-			args: []string{"-populate-screentest-db"},
-		},
-		{
-			name: "env",
-			setup: func(t *testing.T) {
-				t.Setenv("MAESTRO_POPULATE_SCREENTEST_DB", "true")
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if tt.setup != nil {
-				tt.setup(t)
-			}
-
-			cfg := configFromArgs(t, tt.args...)
-
-			if !cfg.PopulateScreentestDB {
-				t.Fatal("PopulateScreentestDB = false, want true")
-			}
-			if !cfg.PopulateSlurmDB {
-				t.Fatal("PopulateSlurmDB = false, want true")
-			}
-			if !cfg.SyncSlurmDBToNodeRegistry {
-				t.Fatal("SyncSlurmDBToNodeRegistry = false, want true")
-			}
-			if cfg.PopulateSeedType != "nvl72" {
-				t.Fatalf("PopulateSeedType = %q, want nvl72", cfg.PopulateSeedType)
 			}
 		})
 	}

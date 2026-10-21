@@ -23,9 +23,10 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/ssaauth"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/vaultssh"
 	nicogrpc "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ssaauth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sshexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/vaultssh"
 )
 
 // dataHallEntry holds the REST and gRPC clients available for one data hall.
@@ -35,6 +36,11 @@ type dataHallEntry struct {
 	maestroVPCID string
 	client       *client
 	admin        *adminClient
+	// agentCallHome distinguishes a hall that can never have an Agent session
+	// (direct — a permanent route failure) from one whose Agent is merely
+	// reconnecting (retryable). The dispatcher reports both as a missing
+	// session, so the route must be classified before dialing.
+	agentCallHome bool
 }
 
 // Client returns the NICo REST client or raises an error if not defined
@@ -48,6 +54,22 @@ func (dh *dataHallEntry) Client() (*client, error) {
 	return dh.client, nil
 }
 
+// nicoActivityMetrics groups the module's observability instruments apart
+// from the functional members of activities.
+type nicoActivityMetrics struct {
+	dpuPowerRequests       metric.Int64Counter
+	dpuReprovisionRequests metric.Int64Counter
+	// sshDialDuration is the latency signal for the tunnel dial plus SSH
+	// handshake; a slow Agent hop is invisible in command output because the
+	// detached command's runtime dwarfs it.
+	sshDialDuration metric.Float64Histogram
+	// sshDials counts dial outcomes; repeated "exhausted" means the fan-out is
+	// wider than the Agent's tunnel cap. sshCancellationCleanups mirrors the
+	// ssh module's cleanup metric.
+	sshDials                metric.Int64Counter
+	sshCancellationCleanups metric.Int64Counter
+}
+
 // activities holds the configured per-data-hall connections.
 type activities struct {
 	halls                 []dataHallEntry
@@ -57,12 +79,17 @@ type activities struct {
 	// store, which is not NICo and takes no NICo credential.
 	manifestClient        *http.Client
 	dpuRemediationEnabled bool
-	dpuPowerRequests      metric.Int64Counter
-	// sshSigner reads Vault SSH certificate-authority material; nil when
-	// [modules.nico.ssh] is not configured. sshUserCAMount names the mount
-	// holding the user CA — user and host CAs will live on separate mounts.
+	metrics               nicoActivityMetrics
+	// sshSigner reads Vault SSH certificate-authority material and signs
+	// per-connection certificates; nil when [modules.nico.ssh] is not
+	// configured, as is sshConfig. sshUserCAMount names the mount holding the
+	// user CA — user and host CAs will live on separate mounts.
 	sshSigner      sshCertAuthoritySource
 	sshUserCAMount string
+	sshConfig      *SSHConfig
+	// callHomeDispatcher opens tunnels for SSH; the per-hall clients hold their own
+	// reference for REST and gRPC relay. Nil in direct-only deployments.
+	callHomeDispatcher CallHomeDispatcher
 }
 
 func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activities, error) {
@@ -96,12 +123,46 @@ func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activ
 	if err != nil {
 		return nil, fmt.Errorf("create DPU power request counter: %w", err)
 	}
+	dpuReprovisionRequests, err := otel.GetMeterProvider().Meter("maestro-nico").Int64Counter(
+		"maestro_nico_dpu_reprovision_requests_total", metric.WithDescription("Guarded host-scoped DPU reprovision attempts by mode and outcome"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create DPU reprovision request counter: %w", err)
+	}
+	sshDialDuration, err := otel.GetMeterProvider().Meter("maestro-nico").Float64Histogram(
+		"maestro_nico_ssh_dial_duration_seconds",
+		metric.WithDescription("Time to open the Agent tunnel and complete the SSH handshake, by outcome"),
+		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(sshexec.NetworkLatencyBucketBoundaries...),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create SSH dial duration histogram: %w", err)
+	}
+	sshDials, err := otel.GetMeterProvider().Meter("maestro-nico").Int64Counter(
+		"maestro_nico_ssh_dials_total", metric.WithDescription("SSH dials through the Agent tunnel by outcome"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create SSH dial counter: %w", err)
+	}
+	sshCancellationCleanups, err := otel.GetMeterProvider().Meter("maestro-nico").Int64Counter(
+		"maestro_nico_ssh_cancellation_cleanups_total", metric.WithDescription("SSH cancellation cleanups by outcome"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create SSH cancellation cleanup counter: %w", err)
+	}
 	a := &activities{
 		waitForVPCPeeringPoll: waitForVPCPeeringPoll,
 		screeningImage:        cfg.ScreeningImage,
 		manifestClient:        newScreeningManifestClient(),
 		dpuRemediationEnabled: cfg.EnableDPURemediation,
-		dpuPowerRequests:      dpuPowerRequests,
+		metrics: nicoActivityMetrics{
+			dpuPowerRequests:        dpuPowerRequests,
+			dpuReprovisionRequests:  dpuReprovisionRequests,
+			sshDialDuration:         sshDialDuration,
+			sshDials:                sshDials,
+			sshCancellationCleanups: sshCancellationCleanups,
+		},
+		callHomeDispatcher: callHomeDispatcher,
 	}
 	for _, dh := range cfg.DataHalls {
 		// create the NICo REST client if requested
@@ -127,11 +188,12 @@ func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activ
 		}
 
 		a.halls = append(a.halls, dataHallEntry{
-			cluster:      dh.Cluster,
-			siteID:       dh.SiteID,
-			maestroVPCID: dh.MaestroVPCID,
-			client:       restClient,
-			admin:        admin,
+			cluster:       dh.Cluster,
+			siteID:        dh.SiteID,
+			maestroVPCID:  dh.MaestroVPCID,
+			client:        restClient,
+			admin:         admin,
+			agentCallHome: dh.AgentCallHome,
 		})
 	}
 
@@ -145,6 +207,7 @@ func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activ
 		}
 		a.sshSigner = signer
 		a.sshUserCAMount = vaultCfg.Mount
+		a.sshConfig = cfg.SSH
 	}
 	return a, nil
 }

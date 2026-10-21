@@ -19,7 +19,8 @@ load("//rules/oci:transition.bzl", "multi_arch")
 # Default registry to push images to.
 DEFAULT_REGISTRY = "localhost:5000"
 
-DEFAULT_BASE_IMAGE = "@ubuntu_noble"
+# A Label, so images defined in other modules resolve it to this module's pull.
+DEFAULT_BASE_IMAGE = Label("@ubuntu_noble")
 
 def go_image(
         name,
@@ -31,6 +32,7 @@ def go_image(
         tags = [],
         repo_tags = None,
         push_to_registry = True,
+        push_repository = None,
         cgo = False):
     """Packages a go_binary into an OCI image.
 
@@ -48,6 +50,7 @@ def go_image(
         tags (list of str, optional): Additional tags to apply to the image. Defaults to [].
         repo_tags (list of str, optional): Custom docker tags for local load. Defaults to ["name:latest"].
         push_to_registry (bool, optional): Whether to add oci-push tag to push target. Defaults to True.
+        push_repository (str, optional): The repository to push to under the registry. Defaults to the package path with "/" replaced by "_".
         cgo (bool, optional): Whether to enable CGO for cross-compilation. Defaults to False.
     """
 
@@ -70,9 +73,9 @@ def go_image(
     tars = tars + [app_layer, data_layer]
 
     # Build the OCI image using the app layer and base image.
-    _image(name, tars, base_image, visibility, registry, tags, repo_tags, push_to_registry, cgo = cgo)
+    _image(name, tars, base_image, visibility, registry, tags, repo_tags, push_to_registry, push_repository, cgo = cgo)
 
-def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags = [], repo_tags = None, push_to_registry = True, cgo = False):
+def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags = [], repo_tags = None, push_to_registry = True, push_repository = None, cgo = False):
     """Helper function to build, tag, and push the OCI image.
 
     This function constructs the OCI image with the specified base and application layers,
@@ -88,6 +91,7 @@ def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags
         tags (list of str, optional): Additional tags to apply to the image. Defaults to [].
         repo_tags (list of str, optional): Custom docker tags for local load. Defaults to ["name:latest"].
         push_to_registry (bool, optional): Whether to add oci-push tag to push target. Defaults to True.
+        push_repository (str, optional): The repository to push to under the registry. Defaults to the package path with "/" replaced by "_".
         cgo (bool, optional): Whether to enable CGO for cross-compilation. Defaults to False.
     """
     _common_tags = ["manual", "no-remote-cache"] + tags
@@ -95,7 +99,7 @@ def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags
     oci_image(
         name = image,
         base = base_image,
-        tars = tars + ["//rules/oci:cacerts"],
+        tars = tars + [Label("//rules/oci:cacerts")],
         entrypoint = ["/bin/{}".format(name)],
         tags = ["manual", "no-remote-cache"] + tags,
         visibility = visibility,
@@ -171,8 +175,8 @@ def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags
         ]
     else:
         multi_arch_platforms = [
-            "//platforms:linux_arm64",
-            "//platforms:linux_x86_64",
+            Label("//platforms:linux_arm64"),
+            Label("//platforms:linux_x86_64"),
         ]
     multi_arch(
         name = multi_arch_image,
@@ -193,7 +197,8 @@ def _image(name, tars, base_image, visibility, registry = DEFAULT_REGISTRY, tags
         tags = _common_tags,
     )
 
-    push_repository = native.package_name().replace("/", "_")
+    if not push_repository:
+        push_repository = native.package_name().replace("/", "_")
     _push_tags = _common_tags
     if push_to_registry:
         _push_tags = _push_tags + ["oci-push"]

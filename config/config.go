@@ -23,6 +23,7 @@ type Config struct {
 	TemporalURI                     string
 	TemporalNamespace               string // Temporal namespace; empty means SDK default ("default")
 	TemporalAPIKey                  string // Temporal API key; empty uses unauthenticated local/self-hosted Temporal
+	TemporalPayloadCompression      bool
 	TemporalTLSEnabled              bool   // Enable mTLS for the Temporal client connection
 	TemporalTLSCertFile             string // Path to the client certificate presented to Temporal
 	TemporalTLSKeyFile              string // Path to the private key for the client certificate
@@ -47,7 +48,6 @@ type Config struct {
 	PopulateNodeCount               int    // When > 0, use for both Slurm and History node count when populating (optional)
 	PopulateNodeRegistryDB          bool   // Flag to populate NodeRegistry DB with test data
 	NodeRegistryTestNodeCount       int    // Number of test nodes to create in NodeRegistry DB
-	PopulateScreentestDB            bool   // Flag to populate Screentest DB with test results (4 runs per node)
 	RequireUIAuth                   bool   // Flag to require authentication for UI access
 	DexIssuerURL                    string // Dex OIDC issuer URL; empty disables Dex auth
 	DexClientID                     string // Dex client ID for token audience validation
@@ -170,18 +170,7 @@ func NewConfigFromFlagSet(fs *flag.FlagSet) *Config {
 
 // FinalizeConfigFromFlagsAndEnv applies environment variables after command-line flags are parsed.
 func FinalizeConfigFromFlagsAndEnv(c *Config, fs *flag.FlagSet) error {
-	if err := newConfigOptions(c).processEnvVars(fs); err != nil {
-		return err
-	}
-
-	// Populating the screentest db depends on data in the slurm and noderegistry databases,
-	// so ensure they are populated as well
-	if c.PopulateScreentestDB {
-		c.PopulateSlurmDB = true
-		c.SyncSlurmDBToNodeRegistry = true
-		c.PopulateSeedType = "nvl72" // required for topology to populate
-	}
-	return nil
+	return newConfigOptions(c).processEnvVars(fs)
 }
 
 func newConfigOptions(c *Config) configOptions {
@@ -477,6 +466,13 @@ func newConfigOptions(c *Config) configOptions {
 
 	boolOptions := []configOption[bool]{
 		{
+			destination:  &c.TemporalPayloadCompression,
+			defaultValue: false,
+			description:  "compress Temporal payloads when smaller; applies to all tenants and requires a restart",
+			flagName:     "temporal-payload-compression",
+			envName:      "MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION",
+		},
+		{
 			destination:  &c.EnableAgentCallHome,
 			defaultValue: false,
 			description:  "accept outbound Agent call-home sessions over authenticated gRPC",
@@ -517,13 +513,6 @@ func newConfigOptions(c *Config) configOptions {
 			description:  "populate the node history database with test data for UI development",
 			flagName:     "populate-history-db",
 			envName:      "MAESTRO_POPULATE_HISTORY_DB",
-		},
-		{
-			destination:  &c.PopulateScreentestDB,
-			defaultValue: false,
-			description:  "populate the screentest results database with test data for UI development",
-			flagName:     "populate-screentest-db",
-			envName:      "MAESTRO_POPULATE_SCREENTEST_DB",
 		},
 		{
 			destination:  &c.UseStructuredLogging,
@@ -773,7 +762,11 @@ func processEnvVars[T any](options []configOption[T], explicitFlags map[string]b
 			case *string:
 				*dest = envValue
 			case *bool:
-				*dest = envValue == "true"
+				val, err := strconv.ParseBool(envValue)
+				if err != nil {
+					return fmt.Errorf("parse %s: %w", opt.envName, err)
+				}
+				*dest = val
 			case *int:
 				var val int
 				fmt.Sscanf(envValue, "%d", &val)

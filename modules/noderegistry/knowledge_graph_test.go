@@ -13,8 +13,8 @@ package noderegistry
 import (
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 )
 
 func TestNodesToFacts_BasicProperties(t *testing.T) {

@@ -23,10 +23,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
-	topo "github.com/dsx-ai-factory/remediation-orchestrator/internal/topology"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	topo "github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 )
 
 type (
@@ -346,11 +346,40 @@ func (sm *Module) GetTopologyCtx(ctx context.Context) (*Topology, error) {
 // provider placeholder hosts are represented without being assigned to a
 // topology group.
 func (sm *Module) GetTopologyHierarchyCtx(ctx context.Context) (*topo.Hierarchy, error) {
-	top, err := sm.GetTopologyCtx(ctx)
+	top, err := sm.topologyForPlacement(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get topology: %w", err)
+		return nil, err
 	}
 	return sm.buildTopologyHierarchy(top)
+}
+
+// topologyForPlacement returns the hostnames of the cluster's declared topology source
+func (sm *Module) topologyForPlacement(ctx context.Context) (*Topology, error) {
+	switch sm.topologySource {
+	case "", TopologySourceSlurm:
+		top, err := sm.GetTopologyCtx(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get topology: %w", err)
+		}
+		return top, nil
+	case TopologySourceRackNaming:
+		// the synced node names are the only hostname source and the pattern alone
+		// places them, so they ride in a single block
+		tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+		rows, err := sm.sa.pool.Query(ctx, `SELECT node_id FROM slurm_nodes WHERE tenant_uuid = @tenant_uuid`,
+			pgx.NamedArgs{"tenant_uuid": tenantUUID})
+		if err != nil {
+			return nil, fmt.Errorf("failed to query slurm nodes: %w", err)
+		}
+		hostnames, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return nil, fmt.Errorf("failed to read slurm nodes: %w", err)
+		}
+		return &Topology{Blocks: []*Block{NewBlock(0, "slurm-nodes", "", hostnames)}}, nil
+	default:
+		// a source this reader does not know must not read as slurm
+		return nil, fmt.Errorf("topology_source %q has no reader", sm.topologySource)
+	}
 }
 
 // GetNodeLocation satisfies screentest.TopologyProvider. Placement comes from
@@ -401,12 +430,13 @@ func (sm *Module) buildTopologyHierarchy(top *Topology) (*topo.Hierarchy, error)
 // GetHostnamesInDomain returns all hostnames that belong to the same domain as
 // the given hostname. This implements the recidivism.TopologyProvider interface.
 func (sm *Module) GetHostnamesInDomain(ctx context.Context, hostname string) ([]string, error) {
-	top, err := sm.GetTopologyCtx(ctx)
+	top, err := sm.topologyForPlacement(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get topology: %w", err)
+		return nil, err
 	}
 
-	if sm.rackNamingConfig.DomainNameMatchGroup > 0 {
+	// with rack naming as the source the hostname is the only membership source, whatever the domain group
+	if sm.topologySource == TopologySourceRackNaming || sm.rackNamingConfig.DomainNameMatchGroup > 0 {
 		return sm.getHostnamesInHierarchicalDomain(top, hostname)
 	}
 

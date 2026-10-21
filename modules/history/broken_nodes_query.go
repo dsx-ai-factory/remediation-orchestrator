@@ -20,9 +20,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/pgxutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/pgxutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // BrokenNodesQuery holds parameters for querying the broken nodes view.
@@ -78,9 +78,8 @@ var brokenNodesColumnMap = map[string]string{
 	"occurred_at": "occurred_at",
 }
 
-// brokenNodesCTE is the base CTE that produces one row per currently-broken node
-// with its current status event, entered_breakfix_reason, and most recent serial.
-// It replicates the business logic of getCurrentNodeStatus in SQL.
+// brokenNodesCTE keeps overview filters and groups aligned with Monitor and
+// Insights so intervening activity cannot hide an unresolved assignment.
 const brokenNodesCTE = `
 WITH RECURSIVE
 latest_breakfix(cluster_id, hostname, breakfix_id) AS (
@@ -133,20 +132,22 @@ open_ticket_candidates AS (
     FROM node_history nh
     JOIN newest_event ne ON nh.breakfix_id = ne.breakfix_id
     WHERE nh.tenant_uuid = @tenant_uuid
-      AND (ne.tags->>'resolved' = 'true' OR ne.tags->>'status' = 'CLOSED')
+      AND ne.event_type != 'QUARANTINE'
       AND nh.event_type IN ('ASSIGNED_TO_ENGINEER', 'ASSIGNED_TO_OPERATOR', 'ASSIGNED_TO_PROVIDER')
-      AND nh.tags->>'ticket' IS NOT NULL AND nh.tags->>'ticket' != ''
-      AND (
-          nh.tags->>'resolved' = 'false'
-          OR (COALESCE(nh.tags->>'resolved', '') = '' AND nh.tags->>'status' = 'OPEN')
+      AND NOT (
+          LOWER(COALESCE(nh.tags->>'resolved', '')) = 'true'
+          OR (COALESCE(nh.tags->>'resolved', '') = '' AND LOWER(COALESCE(nh.tags->>'status', '')) = 'closed')
       )
       AND NOT EXISTS (
           SELECT 1 FROM node_history closed
           WHERE closed.breakfix_id = nh.breakfix_id
             AND closed.tenant_uuid = @tenant_uuid
-            AND closed.tags->>'ticket' = nh.tags->>'ticket'
-            AND closed.tags->>'status' = 'CLOSED'
-            AND closed.occurred_at > nh.occurred_at
+            AND COALESCE(closed.tags->>'ticket', '') = COALESCE(nh.tags->>'ticket', '')
+            AND (
+                LOWER(COALESCE(closed.tags->>'resolved', '')) = 'true'
+                OR (COALESCE(closed.tags->>'resolved', '') = '' AND LOWER(COALESCE(closed.tags->>'status', '')) = 'closed')
+            )
+            AND (closed.occurred_at, closed.id) > (nh.occurred_at, nh.id)
             AND closed.event_type IN ('ASSIGNED_TO_ENGINEER', 'ASSIGNED_TO_OPERATOR', 'ASSIGNED_TO_PROVIDER')
       )
 ),

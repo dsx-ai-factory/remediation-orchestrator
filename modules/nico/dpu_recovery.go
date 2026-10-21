@@ -25,9 +25,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dpurecovery"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dpurecovery"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 // DpuRecoveryArgs scopes read-only recovery to one protected host and incident.
@@ -251,6 +252,10 @@ func (a *activities) ReadDpuRecoveryActivity(ctx context.Context, args DpuRecove
 			return nil, dpuSafetyError("DPU has pending firmware work during restart recovery")
 		}
 	}
+	encoded, encodingErr := json.Marshal(sample)
+	if encodingErr != nil || len(encoded) > dpuRecoverySampleByteLimit {
+		return nil, nonRetryableNICoError(fmt.Errorf("recovery sample exceeds the bounded history payload contract"))
+	}
 	return sample, nil
 }
 
@@ -264,11 +269,20 @@ func classifyDpuRecoveryReadError(err error) error {
 }
 
 func (m *Module) registerDpuRecoveryActivity(w worker.Worker, moduleName string) {
+	w.RegisterWorkflow(dpuRecoveryObserverName, m.dpuRecoveryObserver)
 	m.readDpuRecoveryActFn = temporalutil.RegisterActivity(w, moduleName, "read_dpu_recovery", m.activities.ReadDpuRecoveryActivity,
 		temporalutil.DefaultFastTimeout, temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: 1}))
 }
 
-func (m *Module) waitForDpuRecovery(ctx workflow.Context, args DpuRecoveryArgs) (*dpurecovery.Result, error) {
+func (m *Module) waitForDpuRecovery(ctx workflow.Context, args DpuRecoveryArgs) (result *dpurecovery.Result, returnErr error) {
+	monitorStarted := workflow.Now(ctx)
+	outcome := dpuRecoveryRejected
+	defer func() {
+		if temporal.IsCanceledError(returnErr) || ctx.Err() != nil {
+			outcome = dpuRecoveryCancelled
+		}
+		recordDpuRecovery(ctx, args, monitorStarted, outcome, result, returnErr)
+	}()
 	if err := args.validate(); err != nil {
 		return nil, err
 	}
@@ -281,21 +295,99 @@ func (m *Module) waitForDpuRecovery(ctx workflow.Context, args DpuRecoveryArgs) 
 	if args.Action == "firmware" && (args.FirmwareRequest.WorkflowID != info.WorkflowExecution.ID || args.FirmwareRequest.RunID != info.WorkflowExecution.RunID) {
 		return nil, fmt.Errorf("firmware request belongs to a different workflow run")
 	}
-	started := workflow.Now(ctx)
-	deadline := started.Add(args.Policy.Timeout)
-	result := &dpurecovery.Result{
-		Action: args.Action, DataHall: args.DataHall, SiteID: args.SiteID,
-		HostMachineID: args.HostMachineID, DpuMachineIDs: slices.Clone(args.DpuMachineIDs), IncidentKey: args.IncidentKey,
-		WorkflowID: info.WorkflowExecution.ID, RunID: info.WorkflowExecution.RunID, StartedAt: started,
+	if workflow.GetVersion(ctx, "dpu-recovery-checkpoint-child", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+		if encoded, err := json.Marshal(args); err != nil || len(encoded) > dpuRecoveryArgsByteLimit {
+			return nil, fmt.Errorf("recovery arguments exceed the bounded checkpoint payload contract")
+		}
+		state := newDpuRecoveryCheckpoint(ctx, args)
+		remaining := state.Deadline.Sub(workflow.Now(ctx))
+		if remaining <= 0 {
+			outcome = dpuRecoveryTimeout
+			state.Result.Reason = "timeout: incident_deadline_expired"
+			temporalutil.EscalateIncident(ctx, fmt.Errorf("%s", state.Result.Reason))
+			return state.Result, nil
+		}
+		if m.tenantWorkflowExecutor == nil {
+			return nil, fmt.Errorf("checkpointed recovery requires the process tenant workflow executor")
+		}
+		// Once observation starts, child failures require operator recovery and
+		// must remain visible to timeout/escalation alerts.
+		outcome = dpuRecoveryEscalated
+		future, startErr := m.tenantWorkflowExecutor.ExecuteChild(ctx, workflowexec.TenantChildRequest{
+			ID: workflowexec.AutoID(),
+			Options: workflow.ChildWorkflowOptions{
+				WaitForCancellation: true,
+				// The observer enforces the original deadline. The server watchdog
+				// also closes it when no worker is available to run that check.
+				WorkflowExecutionTimeout: remaining + 30*time.Second,
+			},
+		}, dpuRecoveryObserverName, state)
+		if startErr != nil {
+			temporalutil.EscalateIncident(ctx, startErr)
+			return nil, startErr
+		}
+		var observation dpuRecoveryObservation
+		if err := future.Get(ctx, &observation); err != nil {
+			if temporal.IsTimeoutError(err) {
+				outcome = dpuRecoveryTimeout
+			}
+			temporalutil.EscalateIncident(ctx, err)
+			workflow.GetLogger(ctx).Error("DPU recovery child failed; retain claim and allocation protection", "incident_key", args.IncidentKey, "error", err)
+			return nil, err
+		}
+		if observation.Result == nil {
+			err := fmt.Errorf("recovery child returned no observation; retain claim and protection")
+			temporalutil.EscalateIncident(ctx, err)
+			return nil, err
+		}
+		outcome = observation.Outcome
+		if !observation.Result.Recovered {
+			temporalutil.EscalateIncident(ctx, fmt.Errorf("recovery observer requires escalation: %s", observation.Result.Reason))
+		}
+		return observation.Result, nil
 	}
-	tracker := &dpuRecoveryTracker{}
-	failures := 0
-	lastReason := "no_observation"
+	state := newDpuRecoveryCheckpoint(ctx, args)
+	// Existing histories retain their original recovery-relative deadline.
+	state.Deadline = state.Started.Add(args.Policy.Timeout)
+	return m.observeDpuRecovery(ctx, state, false, &outcome)
+}
+
+func (m *Module) observeDpuRecovery(ctx workflow.Context, state dpuRecoveryCheckpoint, rollover bool, outcome *dpuRecoveryOutcome) (*dpurecovery.Result, error) {
+	args := state.Args
+	started, deadline := state.Started, state.Deadline
+	result := state.Result
+	*outcome = dpuRecoveryEscalated
+	tracker := state.Progress.restore()
+	failures, lastReason := state.Failures, state.LastReason
+	reads := 0
 	for workflow.Now(ctx).Before(deadline) {
+		if rollover && temporalutil.HistoryBudgetReached(ctx) {
+			if reads == 0 {
+				result.Reason = "history_budget_without_progress"
+				return result, nil
+			}
+			state.Progress = checkpointProgress(tracker)
+			state.Failures, state.LastReason = failures, lastReason
+			// The last sample is useful to operators but is not needed to resume
+			// observation. Keep checkpoints independent of inventory payload size.
+			checkpointResult := *result
+			checkpointResult.Details = ""
+			state.Result = &checkpointResult
+			if err := state.validateCheckpoint(ctx); err != nil {
+				result.Reason = "unsafe_continuation: " + err.Error()
+				return result, nil
+			}
+			workflow.GetLogger(ctx).Info("DPU recovery checkpoint", "incident_key", args.IncidentKey,
+				"host_machine_id", args.HostMachineID, "owner_run_id", state.Owner.RunID,
+				"deadline", deadline, "history_events", workflow.GetInfo(ctx).GetCurrentHistoryLength(),
+				"history_bytes", workflow.GetInfo(ctx).GetCurrentHistorySize())
+			return nil, workflow.NewContinueAsNewError(ctx, dpuRecoveryObserverName, state)
+		}
 		remaining := deadline.Sub(workflow.Now(ctx))
 		sample, readErr := m.readDpuRecoveryActFn(ctx, args,
 			temporalutil.WithActivityStartToCloseTimeout(min(30*time.Second, remaining)),
 			temporalutil.WithActivityScheduleToCloseTimeout(remaining)).Get(ctx)
+		reads++
 		now := workflow.Now(ctx)
 		if temporal.IsCanceledError(readErr) || ctx.Err() != nil {
 			workflow.GetLogger(ctx).Error("DPU recovery cancelled; host claim remains held", "host_machine_id", args.HostMachineID, "incident_key", args.IncidentKey)
@@ -335,6 +427,7 @@ func (m *Module) waitForDpuRecovery(ctx workflow.Context, args DpuRecoveryArgs) 
 				break
 			}
 			if recovered {
+				*outcome = dpuRecoveryRecovered
 				result.Recovered = true
 				result.Reason = reason
 				result.VerifiedAt = now
@@ -357,6 +450,7 @@ func (m *Module) waitForDpuRecovery(ctx workflow.Context, args DpuRecoveryArgs) 
 	}
 	result.Reason = lastReason
 	if !workflow.Now(ctx).Before(deadline) {
+		*outcome = dpuRecoveryTimeout
 		result.Reason = "timeout: " + lastReason
 	}
 	workflow.GetLogger(ctx).Error("DPU recovery requires operator escalation; host claim remains held",

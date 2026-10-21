@@ -64,6 +64,7 @@ def default_copyright(year: int) -> str:
 BLOCK_COMMENT_EXTENSIONS = {
     ".c",
     ".cc",
+    ".cjs",
     ".cpp",
     ".cxx",
     ".go",
@@ -78,9 +79,11 @@ BLOCK_COMMENT_EXTENSIONS = {
     ".s",  # Go assembler (including upstream starlark runtime sentinel).
     ".ts",
     ".tsx",
+    ".y",  # goyacc grammar; comments before %{ are skipped.
 }
 HASH_COMMENT_EXTENSIONS = {
     ".bazel",
+    ".bazelrc",
     ".bash",
     ".bzl",
     ".conf",
@@ -97,6 +100,7 @@ HASH_COMMENT_EXTENSIONS = {
 DASH_COMMENT_EXTENSIONS = {".sql"}
 CSS_COMMENT_EXTENSIONS = {".css"}
 HTML_COMMENT_EXTENSIONS = {".html", ".svg", ".xml"}
+GO_TEMPLATE_COMMENT_EXTENSIONS = {".tpl", ".gotmpl"}
 XML_DECLARATION_EXTENSIONS = {".svg", ".xml"}
 GIT_FORMAT_PATCH_ENVELOPE_RE = re.compile(r"From [0-9a-fA-F]{40,64} Mon Sep 17 00:00:00 2001")
 
@@ -131,12 +135,16 @@ EXCLUDED_FILE_SUFFIXES = {
 HASH_COMMENT_FILE_NAMES = {
     ".bazelrc",
     ".bazelignore",
+    ".gitattributes",
     ".gitignore",
     ".dockerignore",
+    ".helmignore",
     ".npmrc",
+    ".prettierignore",
     "BUILD",
     "BUILD.in",
     "BUILD.out",
+    "BUILD.consumer",
     "WORKSPACE",
     "Dockerfile",
     "Containerfile",
@@ -168,12 +176,10 @@ NON_SOURCE_NAMES = {
     "MANIFEST.sha256": "Projection content hashes",
 }
 
-# Preserve the official binary artwork in both the source and projected trees.
+# Preserve the official binary artwork.
 NON_SOURCE_PATHS = {
     "docs/static/img/nvidia-favicon.ico",
-    "internal/htmlutil/templates/nvidia-favicon.ico",
-    "docs/static/img/nvidia-favicon.ico",
-    "internal/htmlutil/templates/nvidia-favicon.ico",
+    "sdk/htmlutil/templates/nvidia-favicon.ico",
 }
 
 
@@ -207,7 +213,6 @@ def unclassified_file_types(repo: Path, paths: list[Path], *, include_mdx: bool)
 COPYRIGHT_STATEMENT_RE = re.compile(r"(?i)SPDX-FileCopyrightText:|copyright\s*(?:\(c\)|©|[0-9]{4})")
 LICENSE_ID_RE = re.compile(r"SPDX-License-Identifier:\s*(.+)")
 SIMPLE_SPDX_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+-]*")
-COMMENT_PREFIXES = ("//", "#", "--", "/*", "*", "<!--")
 CANONICAL_ENTITY = "NVIDIA CORPORATION & AFFILIATES. All rights reserved."
 PROPRIETARY_NOTICE_LINES = (
     "NVIDIA CORPORATION, its affiliates and licensors retain all intellectual",
@@ -231,6 +236,8 @@ NVIDIA_ONLY_COPYRIGHT_RE = re.compile(
 )
 NVIDIA_YEAR_RE = re.compile(r"(?i)copyright\s*(?:\(c\))?[, ]*([0-9]{4}(?:-[0-9]{4})?)")
 GO_TEMPLATE_DEFINE_RE = re.compile(r"\A{{-?\s*define(?:\s+[^{}\n]+)}}[ \t]*\n?")
+GO_TEMPLATE_COMMENT_OPEN_RE = re.compile(r"{{(?:-\s+)?/\*")
+GO_TEMPLATE_COMMENT_CLOSE_RE = re.compile(r"\*/(?:\s+-)?}}")
 
 
 def repository_files(repo: Path) -> list[Path]:
@@ -286,19 +293,14 @@ def has_foreign_copyright(header: str) -> bool:
     and replacing (or normalizing) someone else's copyright would
     misattribute the work. Per OSRB guidance the NVIDIA header is added
     below the original instead; see fix_text_foreign."""
-    for raw_line in header.splitlines():
-        line = raw_line.lstrip()
-        # Copyright-like strings in executable code are not attribution
-        # statements. Requiring comment syntax also keeps the checker from
-        # mistaking its own regular-expression literals for foreign headers.
-        if not line.startswith(COMMENT_PREFIXES):
-            continue
-        if COPYRIGHT_STATEMENT_RE.search(line) and "nvidia" not in line.lower():
+    for payload in header_payloads(header):
+        # Only comment payloads count; executable copyright-like strings do not.
+        if payload is not None and COPYRIGHT_STATEMENT_RE.search(payload) and "nvidia" not in payload.lower():
             return True
     return False
 
 
-FOREIGN_ALLOWLIST_NAME = "foreign_source_files.json"
+FOREIGN_ALLOWLIST = Path(__file__).resolve().parent / "foreign_source_files.json"
 
 
 def load_provenance() -> tuple[dict[str, str], dict[str, dict[str, object]], dict[str, str]]:
@@ -307,19 +309,15 @@ def load_provenance() -> tuple[dict[str, str], dict[str, dict[str, object]], dic
     A missing file means empty metadata, so foreign and third-party paths fail
     closed instead of being silently stamped or skipped.
     """
-    path = Path(__file__).resolve().parent / FOREIGN_ALLOWLIST_NAME
-    if not path.is_file():
+    if not FOREIGN_ALLOWLIST.is_file():
         return {}, {}, {}
-    data = json.loads(path.read_text(encoding="utf-8"))
+    data = json.loads(FOREIGN_ALLOWLIST.read_text(encoding="utf-8"))
     return data.get("files", {}), data.get("third_party", {}), data.get("header_exclusions", {})
 
 
 def foreign_allowlist_key(path: Path) -> str:
-    """Allowlist entries use projected-tree paths (no . prefix) so
-    one key matches both the internal tree and the private-preview projection."""
-    rel = path.as_posix()
-    prefix = ""
-    return rel[len(prefix) :] if rel.startswith(prefix) else rel
+    """Allowlist entries use repository-relative paths."""
+    return path.as_posix()
 
 
 def comment_payload(raw_line: str) -> str | None:
@@ -335,10 +333,30 @@ def comment_payload(raw_line: str) -> str | None:
     return None
 
 
+def header_payloads(header: str) -> list[str | None]:
+    """Read native Go-template comments, including unprefixed block bodies."""
+    payloads: list[str | None] = []
+    in_template_comment = False
+    for raw_line in header.splitlines():
+        value = raw_line.strip()
+        opener = GO_TEMPLATE_COMMENT_OPEN_RE.match(value)
+        if opener is not None:
+            in_template_comment = True
+            value = value[opener.end() :].strip()
+        if in_template_comment:
+            closer = GO_TEMPLATE_COMMENT_CLOSE_RE.search(value)
+            if closer is not None:
+                value = value[: closer.start()].strip()
+                in_template_comment = False
+            payloads.append(value.removeprefix("*").strip())
+        else:
+            payloads.append(comment_payload(raw_line))
+    return payloads
+
+
 def canonical_nvidia_license(header: str) -> str | None:
     """Return the license from an exact complete NVIDIA proprietary header."""
-    lines = header.splitlines()
-    payloads = [comment_payload(line) for line in lines]
+    payloads = header_payloads(header)
     for index, copyright_line in enumerate(payloads):
         if index + 8 >= len(payloads):
             break
@@ -444,9 +462,6 @@ def provenance_unit_path(repo: Path, unit: str) -> Path | None:
     direct = repo / Path(unit)
     if direct.exists():
         return direct
-    internal = repo / "src" / "maestro" / Path(unit)
-    if internal.exists():
-        return internal
     return None
 
 
@@ -553,6 +568,7 @@ def is_candidate(repo: Path, path: Path, *, include_mdx: bool = False, strict_fi
         or path.suffix in DASH_COMMENT_EXTENSIONS
         or path.suffix in CSS_COMMENT_EXTENSIONS
         or path.suffix in HTML_COMMENT_EXTENSIONS
+        or path.suffix in GO_TEMPLATE_COMMENT_EXTENSIONS
         or (include_mdx and path.suffix == ".mdx")
         or has_shebang(full_path)
     )
@@ -571,6 +587,8 @@ def comment_style(path: Path) -> str:
         return named
     if path.suffix == ".mdx":
         return "mdx"
+    if path.suffix in GO_TEMPLATE_COMMENT_EXTENSIONS:
+        return "go_template"
     if path.suffix in BLOCK_COMMENT_EXTENSIONS:
         return "block"
     if path.suffix in DASH_COMMENT_EXTENSIONS:
@@ -584,11 +602,10 @@ def comment_style(path: Path) -> str:
 
 def copyright_text(path: Path, text: str, default: str) -> str:
     header = leading_comment_text(path, text)
-    for raw_line in header.splitlines():
-        line = raw_line.lstrip()
-        if not line.startswith(COMMENT_PREFIXES):
+    for payload in header_payloads(header):
+        if payload is None:
             continue
-        match = CANONICAL_COPYRIGHT_RE.search(line)
+        match = CANONICAL_COPYRIGHT_RE.fullmatch(payload)
         if match:
             return match.group(1)
     for raw_line in header.splitlines():
@@ -647,6 +664,10 @@ def mdx_header(copyright: str) -> str:
     return "{" + css_header(copyright).rstrip("\n") + "}\n\n"
 
 
+def go_template_header(copyright: str) -> str:
+    return "{{" + css_header(copyright).rstrip("\n") + "}}\n\n"
+
+
 def header_for(style: str, copyright: str) -> str:
     headers = {
         "block": block_header,
@@ -655,6 +676,7 @@ def header_for(style: str, copyright: str) -> str:
         "css": css_header,
         "html": html_header,
         "mdx": mdx_header,
+        "go_template": go_template_header,
     }
     return headers[style](copyright)
 
@@ -674,6 +696,20 @@ def _next_comment_block(text: str, pos: int, style: str) -> tuple[str, int] | No
     n = len(text)
     if pos >= n:
         return None
+
+    if style == "go_template":
+        opener = GO_TEMPLATE_COMMENT_OPEN_RE.match(text, pos)
+        if opener is None:
+            return None
+        closer = GO_TEMPLATE_COMMENT_CLOSE_RE.search(text, opener.end())
+        if closer is None:
+            return None
+        end = closer.end()
+        while end < n and text[end] in " \t":
+            end += 1
+        if end < n and text[end] == "\n":
+            end += 1
+        return text[pos:end], end
 
     delimiters = _BLOCK_DELIMITERS.get(style)
     if delimiters is not None and text.startswith(delimiters[0], pos):
@@ -751,7 +787,7 @@ def strip_existing_nvidia_header(text: str, style: str) -> str:
     Other lines in the same comment block can be package documentation or
     third-party attribution and must survive normalization verbatim.
     """
-    if style in {"css", "mdx"}:
+    if style in {"css", "mdx", "go_template"}:
         pos = 0
         kept: list[str] = []
         removed_any = False
@@ -766,7 +802,7 @@ def strip_existing_nvidia_header(text: str, style: str) -> str:
                 kept.append(blanks)
                 break
             block_text, end_pos = block
-            block_payloads = [comment_payload(line) for line in block_text.splitlines()]
+            block_payloads = header_payloads(block_text)
             has_nvidia = any(
                 payload is not None and NVIDIA_ONLY_COPYRIGHT_RE.fullmatch(payload) for payload in block_payloads
             )
@@ -776,6 +812,32 @@ def strip_existing_nvidia_header(text: str, style: str) -> str:
             if has_nvidia or (remove_following_license and has_license_id):
                 removed_any = True
                 remove_following_license = has_nvidia and not has_license_id
+                if style == "go_template":
+                    # Documentation can share a line with either delimiter.
+                    # Retain only the comment interior so wrapping it below
+                    # never duplicates an opener or leaves a rendered closer.
+                    opener = GO_TEMPLATE_COMMENT_OPEN_RE.match(block_text)
+                    closer = GO_TEMPLATE_COMMENT_CLOSE_RE.search(block_text)
+                    if opener is not None and closer is not None:
+                        interior = block_text[opener.end() : closer.start()]
+                        retained = []
+                        for line in interior.splitlines(keepends=True):
+                            payload = line.strip().removeprefix("*").strip()
+                            if (
+                                payload
+                                and NVIDIA_ONLY_COPYRIGHT_RE.fullmatch(payload) is None
+                                and LICENSE_ID_RE.fullmatch(payload) is None
+                                and payload not in PROPRIETARY_NOTICE_LINES
+                            ):
+                                retained.append(line)
+                        if retained:
+                            kept.append(
+                                blanks
+                                + block_text[: opener.end()]
+                                + "\n"
+                                + "".join(retained)
+                                + block_text[closer.start() :]
+                            )
             else:
                 kept.append(blanks + block_text)
                 remove_following_license = False
@@ -785,7 +847,7 @@ def strip_existing_nvidia_header(text: str, style: str) -> str:
 
     region_end = leading_header_end(text, style)
     lines = text[:region_end].splitlines(keepends=True)
-    payloads = [comment_payload(line) for line in lines]
+    payloads = header_payloads(text[:region_end])
     remove: set[int] = set()
 
     for index, payload in enumerate(payloads):
@@ -1056,21 +1118,22 @@ def scan(
         for path in unrecognized:
             print(f"  {path}")
         problems = True
+    census = os.path.relpath(FOREIGN_ALLOWLIST, repo)
     if unlisted:
-        print(f"Files with a third-party copyright not listed in ci/{FOREIGN_ALLOWLIST_NAME}: {len(unlisted)}")
+        print(f"Files with a third-party copyright not listed in {census}: {len(unlisted)}")
         print("As-received third-party code belongs in third_party/; NVIDIA-modified files must be added to the list.")
         for path in unlisted:
             print(f"  {path}")
         problems = True
     if unsupported_git_patches:
         print(f"Git format-patch files without reviewed source-header exclusions: {len(unsupported_git_patches)}")
-        print(f"Add an exact path and review reason to header_exclusions in ci/{FOREIGN_ALLOWLIST_NAME}.")
+        print(f"Add an exact path and review reason to header_exclusions in {census}.")
         for path in unsupported_git_patches:
             print(f"  {path}")
         problems = True
     if unclassified_third_party:
         print(f"Third-party paths with no reviewed provenance classification: {len(unclassified_third_party)}")
-        print(f"Classify each unit in ci/{FOREIGN_ALLOWLIST_NAME} before stamping or excluding it.")
+        print(f"Classify each unit in {census} before stamping or excluding it.")
         for path in unclassified_third_party:
             print(f"  {path}: no matching third_party provenance rule")
         problems = True
@@ -1087,7 +1150,7 @@ def scan(
     if check_stale_allowlist:
         stale = sorted(set(foreign_allowlist) - used_allowlist)
         if stale:
-            print(f"Stale entries in ci/{FOREIGN_ALLOWLIST_NAME} (no matching foreign-copyright file): {len(stale)}")
+            print(f"Stale entries in {census} (no matching foreign-copyright file): {len(stale)}")
             for key in stale:
                 print(f"  {key}")
             problems = True

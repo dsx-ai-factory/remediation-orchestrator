@@ -20,21 +20,22 @@ import (
 	"time"
 
 	computepb "cloud.google.com/go/compute/apiv1/computepb"
+	"github.com/google/uuid"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/cspdiscovereddomainsstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/entrypointpoller"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/knowledge"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/cspdiscovereddomainsstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/entrypointpoller"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 type ModuleConfig struct {
@@ -294,6 +295,7 @@ func (sm *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("This struct represents a GCP maintenance event.", &MaintenanceEvent{}),
 		scriptrt.MakeStarType("This struct represents a GCP reservation sub-block with capacity information.", &ReservationSubBlockInfo{}),
 		scriptrt.MakeStarType("This struct pairs a reservation sub-block with its pending grouped maintenance event and a sample instance from the sub-block.", &SubblockMaintenanceEvent{}),
+		scriptrt.MakeStarType("The result of reporting a GCE host as faulty.", &RepairFaultyHostResult{}),
 	}
 }
 
@@ -303,6 +305,248 @@ func (s *SubblockMaintenanceEvent) Attrs() scriptrt.StarDict {
 		"maintenance_event": scriptrt.MakeStarValue("The upcoming grouped maintenance event.", s.MaintenanceEvent),
 		"instance":          scriptrt.MakeStarValue("A sample instance running in the sub-block.", s.Instance),
 	}
+}
+
+// RepairFaultyHostResult identifies the provider operation created for a
+// repair attempt. Submitted is false when the instance was already repairing.
+type RepairFaultyHostResult struct {
+	OperationName string
+	RequestID     string
+	Submitted     bool
+}
+
+func (r *RepairFaultyHostResult) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"operation_name": scriptrt.MakeStarValue("The GCE operation name, or an empty string when no report was submitted.", r.OperationName),
+		"request_id":     scriptrt.MakeStarValue("The stable UUID used for this submission attempt.", r.RequestID),
+		"submitted":      scriptrt.MakeStarValue("Whether this call submitted a new report-host-as-faulty request.", r.Submitted),
+	}
+}
+
+func parseFaultBehavior(behavior string) (computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior, error) {
+	behaviorInt, ok := computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior_value[behavior]
+	if ok && behaviorInt == int32(computepb.InstancesReportHostAsFaultyRequestFaultReason_UNDEFINED_BEHAVIOR) {
+		ok = false
+	}
+	if !ok {
+		return computepb.InstancesReportHostAsFaultyRequestFaultReason_UNDEFINED_BEHAVIOR, fmt.Errorf("unexpected behavior passed, got %s", behavior)
+	}
+	return computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior(behaviorInt), nil
+}
+
+func parseFaultReason(behavior, description string) (reportHostAsFaultyReason, error) {
+	parsedBehavior, err := parseFaultBehavior(behavior)
+	if err != nil {
+		return reportHostAsFaultyReason{}, err
+	}
+	if strings.TrimSpace(description) == "" {
+		return reportHostAsFaultyReason{}, fmt.Errorf("fault reason description is required")
+	}
+
+	return reportHostAsFaultyReason{
+		Behavior:    parsedBehavior,
+		Description: description,
+	}, nil
+}
+
+func parseFaultReasons(reasons []map[string]string) ([]reportHostAsFaultyReason, error) {
+	if len(reasons) == 0 {
+		return nil, fmt.Errorf("at least one fault reason is required")
+	}
+
+	parsed := make([]reportHostAsFaultyReason, 0, len(reasons))
+	for index, reason := range reasons {
+		if len(reason) != 2 {
+			return nil, fmt.Errorf("fault reason %d must contain exactly behavior and description", index)
+		}
+		behavior, hasBehavior := reason["behavior"]
+		description, hasDescription := reason["description"]
+		if !hasBehavior || !hasDescription {
+			return nil, fmt.Errorf("fault reason %d must contain behavior and description", index)
+		}
+		parsedReason, err := parseFaultReason(behavior, description)
+		if err != nil {
+			return nil, fmt.Errorf("invalid fault reason %d: %w", index, err)
+		}
+		parsed = append(parsed, parsedReason)
+	}
+	return parsed, nil
+}
+
+func parseStarFaultReasons(reasons []any) ([]reportHostAsFaultyReason, error) {
+	typedReasons := make([]map[string]string, len(reasons))
+	for index, rawReason := range reasons {
+		reason, ok := rawReason.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("fault reason %d must be a dictionary", index)
+		}
+		if len(reason) != 2 {
+			return nil, fmt.Errorf("fault reason %d must contain exactly behavior and description", index)
+		}
+		rawBehavior, hasBehavior := reason["behavior"]
+		rawDescription, hasDescription := reason["description"]
+		if !hasBehavior || !hasDescription {
+			return nil, fmt.Errorf("fault reason %d must contain behavior and description", index)
+		}
+		behavior, behaviorOK := rawBehavior.(string)
+		description, descriptionOK := rawDescription.(string)
+		if !behaviorOK || !descriptionOK {
+			return nil, fmt.Errorf("fault reason %d behavior and description must be strings", index)
+		}
+		typedReasons[index] = map[string]string{"behavior": behavior, "description": description}
+	}
+	return parseFaultReasons(typedReasons)
+}
+
+func newRepairRequestID(ctx workflow.Context) (string, error) {
+	encoded := workflow.SideEffect(ctx, func(workflow.Context) any {
+		return uuid.NewString()
+	})
+	var requestID string
+	if err := encoded.Get(&requestID); err != nil {
+		return "", fmt.Errorf("failed to create repair request ID: %w", err)
+	}
+	return requestID, nil
+}
+
+func (sm *Module) repairFaultyHost(
+	ctx workflow.Context,
+	l *slog.Logger,
+	instanceName string,
+	faultReasons []reportHostAsFaultyReason,
+	zone string,
+	useRepairEvent bool,
+	singleReasonFields bool,
+) (*RepairFaultyHostResult, error) {
+	if len(faultReasons) == 0 {
+		return nil, fmt.Errorf("at least one fault reason is required")
+	}
+
+	describeResult, err := sm.describeInstanceFn(ctx, describeInstanceArgs{
+		InstanceName: instanceName,
+		Zone:         zone,
+	}).Get(ctx)
+	if err != nil {
+		l.Error("activity failed", slog.String("error", err.Error()))
+		return nil, fmt.Errorf("failed to wait for activity to finish: %w", err)
+	}
+
+	instance := describeResult.Instance
+	if instance.GetStatus() != computepb.Instance_REPAIRING.String() && instance.GetStatus() != computepb.Instance_RUNNING.String() {
+		return nil, fmt.Errorf("instance must be in the repairing or running state, got %s", instance.GetStatus())
+	}
+
+	result := &RepairFaultyHostResult{}
+	var reportedAt time.Time
+	reported := false
+	if instance.GetStatus() == computepb.Instance_RUNNING.String() {
+		l.Info("instance is running, reporting host as faulty")
+		reported = true
+
+		rateLimitRetryVersion := workflow.GetVersion(ctx, "gcp_repair_faulty_host_rate_limit_retry", workflow.DefaultVersion, 1)
+		requestIDVersion := workflow.GetVersion(ctx, "gcp_repair_faulty_host_request_id", workflow.DefaultVersion, 1)
+		maxAttempts := 1
+		if rateLimitRetryVersion != workflow.DefaultVersion {
+			maxAttempts = 8
+		}
+		for attempt := 0; attempt < maxAttempts; attempt++ {
+			requestID := ""
+			if requestIDVersion != workflow.DefaultVersion {
+				requestID, err = newRepairRequestID(ctx)
+				if err != nil {
+					return nil, err
+				}
+			}
+
+			reportArgs := reportHostAsFaultyArgs{
+				InstanceName: instanceName,
+				Zone:         zone,
+				RequestID:    requestID,
+			}
+			// Scalar reason fields keep activity arguments deterministic when
+			// replaying histories created by repair_faulty_host.
+			if singleReasonFields {
+				reportArgs.Behavior = faultReasons[0].Behavior
+				reportArgs.Description = faultReasons[0].Description
+			} else {
+				reportArgs.FaultReasons = faultReasons
+			}
+
+			reportedAt = workflow.Now(ctx)
+			reportResult, reportErr := sm.reportHostAsFaultyFn(ctx, reportArgs).Get(ctx)
+			if reportErr != nil {
+				l.Error("activity failed", slog.String("error", reportErr.Error()))
+				return nil, fmt.Errorf("failed to wait for activity to finish: %w", reportErr)
+			}
+			result.OperationName = reportResult.OperationName
+			result.RequestID = requestID
+			result.Submitted = true
+
+			_, checkErr := sm.checkOperationDoneFn(ctx, checkOperationDoneArgs{
+				OperationName: reportResult.OperationName,
+				Zone:          zone,
+			}).Get(ctx)
+			if checkErr == nil {
+				break
+			}
+
+			var appErr *temporal.ApplicationError
+			if rateLimitRetryVersion != workflow.DefaultVersion && errors.As(checkErr, &appErr) && appErr.Type() == "OPERATION_RATE_EXCEEDED" {
+				if attempt == maxAttempts-1 {
+					return nil, fmt.Errorf("repair operation rate exceeded after %d attempts: %w", maxAttempts, checkErr)
+				}
+				cooldown := time.Duration(1<<min(attempt, 3)) * 15 * time.Minute
+				l.Warn("repair operation rate exceeded, cooling down before retry",
+					slog.Duration("cooldown", cooldown),
+					slog.Int("attempt", attempt+1),
+					slog.Int("max_attempts", maxAttempts))
+				if sleepErr := workflow.Sleep(ctx, cooldown); sleepErr != nil {
+					return nil, sleepErr
+				}
+				continue
+			}
+			l.Error("activity failed", slog.String("error", checkErr.Error()))
+			return nil, fmt.Errorf("failed to wait for activity to finish: %w", checkErr)
+		}
+	} else {
+		l.Info("instance is not running, skipping report host as faulty")
+	}
+
+	repairEventVersion := workflow.GetVersion(ctx, "gcp_repair_faulty_host_use_repair_event", workflow.DefaultVersion, 1)
+	if repairEventVersion != workflow.DefaultVersion && useRepairEvent && reported {
+		l.Info("waiting for a repair event", slog.Time("since", reportedAt))
+		_, err = sm.checkRepairEventFn(ctx, checkRepairEventArgs{
+			InstanceName: instanceName,
+			Zone:         zone,
+			Since:        reportedAt,
+		}).Get(ctx)
+		if err != nil {
+			l.Error("activity failed", slog.String("error", err.Error()))
+			return nil, fmt.Errorf("failed to wait for activity to finish: %w", err)
+		}
+	} else {
+		l.Info("waiting for instance to be in the repairing state")
+		_, err = sm.checkInstanceHasStatusFn(ctx, checkInstanceHasStatusArgs{
+			InstanceName: instanceName,
+			Zone:         zone,
+			Status:       computepb.Instance_REPAIRING,
+		}).Get(ctx)
+		if err != nil {
+			l.Error("activity failed", slog.String("error", err.Error()))
+			return nil, fmt.Errorf("failed to wait for activity to finish: %w", err)
+		}
+	}
+
+	_, err = sm.checkInstanceRunningFn(ctx, checkInstanceRunningArgs{
+		InstanceName: instanceName,
+		Zone:         zone,
+	}).Get(ctx)
+	if err != nil {
+		l.Error("activity failed", slog.String("error", err.Error()))
+		return nil, fmt.Errorf("failed to wait for activity to finish: %w", err)
+	}
+
+	return result, nil
 }
 
 func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
@@ -551,154 +795,40 @@ func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarD
 					slog.String("description", description),
 					slog.String("zone", zone))
 
-				behaviorInt, ok := computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior_value[behavior]
-				// UNDEFINED_BEHAVIOR is also an invalid value
-				if ok && behaviorInt == int32(computepb.InstancesReportHostAsFaultyRequestFaultReason_UNDEFINED_BEHAVIOR) {
-					ok = false
-				}
-				if !ok {
-					return fmt.Errorf("unexpected behavior passed, got %s", string(behavior))
-				}
-
-				describeInstanceResult, describeInstanceErr := sm.describeInstanceFn(ctx, describeInstanceArgs{
-					InstanceName: instanceName,
-					Zone:         zone,
-				}).Get(ctx)
-				if describeInstanceErr != nil {
-					l.Error("activity failed", slog.String("error", describeInstanceErr.Error()))
-					return fmt.Errorf("failed to wait for activity to finish: %w", describeInstanceErr)
-				}
-
-				instance := describeInstanceResult.Instance
-
-				if instance.GetStatus() != computepb.Instance_REPAIRING.String() && instance.GetStatus() != computepb.Instance_RUNNING.String() {
-					return fmt.Errorf("instance must be in the repairing or running state, got %s", instance.GetStatus())
-				}
-
-				var result *reportHostAsFaultyResult
-				var err error
-				// reportedAt marks when we issued the report so the repair-event
-				// check only matches events from this request, not a stale repair.
-				var reportedAt time.Time
-				reported := false
-				if instance.GetStatus() == computepb.Instance_RUNNING.String() {
-					l.Info("instance is running, reporting host as faulty")
-					reported = true
-
-					rateLimitRetryVersion := workflow.GetVersion(ctx, "gcp_repair_faulty_host_rate_limit_retry", workflow.DefaultVersion, 1)
-					if rateLimitRetryVersion != workflow.DefaultVersion {
-						const maxRateLimitRetries = 8
-						for attempt := 0; attempt < maxRateLimitRetries; attempt++ {
-							reportedAt = workflow.Now(ctx)
-							result, err = sm.reportHostAsFaultyFn(ctx, reportHostAsFaultyArgs{
-								InstanceName: instanceName,
-								Zone:         zone,
-								Behavior:     computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior(behaviorInt),
-								Description:  description,
-							}).Get(ctx)
-							if err != nil {
-								l.Error("activity failed", slog.String("error", err.Error()))
-								return fmt.Errorf("failed to wait for activity to finish: %w", err)
-							}
-
-							_, checkOpErr := sm.checkOperationDoneFn(ctx, checkOperationDoneArgs{
-								OperationName: result.OperationName,
-								Zone:          zone,
-							}).Get(ctx)
-							if checkOpErr != nil {
-								var appErr *temporal.ApplicationError
-								if errors.As(checkOpErr, &appErr) && appErr.Type() == "OPERATION_RATE_EXCEEDED" {
-									if attempt == maxRateLimitRetries-1 {
-										return fmt.Errorf("repair operation rate exceeded after %d attempts: %w", maxRateLimitRetries, checkOpErr)
-									}
-									cooldown := time.Duration(1<<min(attempt, 3)) * 15 * time.Minute
-									l.Warn("repair operation rate exceeded, cooling down before retry",
-										slog.Duration("cooldown", cooldown),
-										slog.Int("attempt", attempt+1),
-										slog.Int("max_attempts", maxRateLimitRetries))
-									if sleepErr := workflow.Sleep(ctx, cooldown); sleepErr != nil {
-										return sleepErr
-									}
-									continue
-								}
-								l.Error("activity failed", slog.String("error", checkOpErr.Error()))
-								return fmt.Errorf("failed to wait for activity to finish: %w", checkOpErr)
-							}
-							break
-						}
-					} else {
-						reportedAt = workflow.Now(ctx)
-						result, err = sm.reportHostAsFaultyFn(ctx, reportHostAsFaultyArgs{
-							InstanceName: instanceName,
-							Zone:         zone,
-							Behavior:     computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior(behaviorInt),
-							Description:  description,
-						}).Get(ctx)
-						if err != nil {
-							l.Error("activity failed", slog.String("error", err.Error()))
-							return fmt.Errorf("failed to wait for activity to finish: %w", err)
-						}
-						l.Info("activity completed successfully")
-
-						_, err = sm.checkOperationDoneFn(ctx, checkOperationDoneArgs{
-							OperationName: result.OperationName,
-							Zone:          zone,
-						}).Get(ctx)
-						if err != nil {
-							l.Error("activity failed", slog.String("error", err.Error()))
-							return fmt.Errorf("failed to wait for activity to finish: %w", err)
-						}
-					}
-				} else {
-					l.Info("instance is not running, skipping report host as faulty")
-				}
-
-				// Confirm the instance entered repair before waiting for it to come
-				// back. When use_repair_event is set and we just reported, look for a
-				// durable repair event since reportedAt; the REPAIRING status poll can
-				// otherwise miss the transient state. If we skipped the report (already
-				// repairing), the status check below already passes immediately.
-				//
-				// Gate the new path behind a version marker so workflows started
-				// before this change replay the original REPAIRING status poll.
-				version := workflow.GetVersion(ctx, "gcp_repair_faulty_host_use_repair_event", workflow.DefaultVersion, 1)
-				if version != workflow.DefaultVersion && useRepairEvent && reported {
-					l.Info("waiting for a repair event", slog.Time("since", reportedAt))
-					_, err = sm.checkRepairEventFn(ctx, checkRepairEventArgs{
-						InstanceName: instanceName,
-						Zone:         zone,
-						Since:        reportedAt,
-					}).Get(ctx)
-					if err != nil {
-						l.Error("activity failed", slog.String("error", err.Error()))
-						return fmt.Errorf("failed to wait for activity to finish: %w", err)
-					}
-				} else {
-					l.Info("waiting for instance to be in the repairing state")
-					// Wait for the instance to be in the repairing state.
-					// GCP says that the instance is in the repairing state after the reset operation is complete,
-					// but it's not always the case. We're awaiting a bug fix for this.
-					_, err = sm.checkInstanceHasStatusFn(ctx, checkInstanceHasStatusArgs{
-						InstanceName: instanceName,
-						Zone:         zone,
-						Status:       computepb.Instance_REPAIRING,
-					}).Get(ctx)
-					if err != nil {
-						l.Error("activity failed", slog.String("error", err.Error()))
-						return fmt.Errorf("failed to wait for activity to finish: %w", err)
-					}
-				}
-
-				_, err = sm.checkInstanceRunningFn(ctx, checkInstanceRunningArgs{
-					InstanceName: instanceName,
-					Zone:         zone,
-				}).Get(ctx)
+				parsedBehavior, err := parseFaultBehavior(behavior)
 				if err != nil {
-					l.Error("activity failed", slog.String("error", err.Error()))
-					return fmt.Errorf("failed to wait for activity to finish: %w", err)
+					return err
 				}
+				_, err = sm.repairFaultyHost(ctx, l, instanceName, []reportHostAsFaultyReason{{
+					Behavior:    parsedBehavior,
+					Description: description,
+				}}, zone, useRepairEvent, true)
+				return err
+			},
+		),
+		"repair_faulty_host_with_reasons": scriptrt.MakeStarFn(
+			"Report a host as faulty with one or more fault reasons, wait for repair to finish, and return the stable request ID and provider operation name. Each reason must be a dict containing behavior and description. "+
+				"Example: gcp.repair_faulty_host_with_reasons('instance-1', [{'behavior': gcp.FAULTY_BEHAVIOR_UNRECOVERABLE_GPU_ERROR, 'description': 'log_path:gs://bucket/object'}], zone = 'us-central1-a').",
+			[]scriptrt.Param{
+				{Name: "instance_name", Doc: "The name of the instance to report as faulty."},
+				{Name: "fault_reasons", Doc: "A nonempty list of dicts with behavior and description keys."},
+				{Name: "zone", Doc: "The zone of the instance.", Optional: true, Default: ""},
+				{Name: "use_repair_event", Doc: "When true, confirm repair through a Cloud Logging repair event instead of polling for the transient REPAIRING status.", Optional: true, Default: false},
+			},
+			[]scriptrt.Return{
+				{Name: "result", Doc: "The submitted operation name and stable request ID."},
+			},
+			func(ctx workflow.Context, instanceName string, reasons []any, zone string, useRepairEvent bool) (*RepairFaultyHostResult, error) {
+				faultReasons, err := parseStarFaultReasons(reasons)
+				if err != nil {
+					return nil, err
+				}
+				l.Info("reporting host as faulty with multiple reasons",
+					slog.String("instance_name", instanceName),
+					slog.Int("fault_reason_count", len(faultReasons)),
+					slog.String("zone", zone))
 
-				return nil
+				return sm.repairFaultyHost(ctx, l, instanceName, faultReasons, zone, useRepairEvent, false)
 			},
 		),
 		"wait_until_instance_running": scriptrt.MakeStarFn(

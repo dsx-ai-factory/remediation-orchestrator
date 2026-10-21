@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "authz",
+    srcs = [
+        "audit.go",
+        "authorized_mux.go",
+        "authorizer.go",
+        "middleware.go",
+        "temporal_web.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "//sdk/tenant",
+    ],
+)
+
+go_test(
+    name = "authz_test",
+    srcs = [
+        "audit_test.go",
+        "authorized_mux_test.go",
+        "authorizer_test.go",
+        "middleware_test.go",
+    ],
+    embed = [":authz"],
+    deps = [
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "//sdk/tenant",
+        "@com_github_google_uuid//:uuid",
+    ],
+)

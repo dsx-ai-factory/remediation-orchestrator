@@ -23,9 +23,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 )
 
 //go:embed templates/*
@@ -51,8 +51,8 @@ func (m *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {
 }
 
 func (ui *modelrecUI) registerRoutes(mux *authz.AuthorizedMux) {
-	mux.HandleFunc("GET /debug/modelrec", rbac.ScopeNodeView, ui.modelrecOverviewEndpoint)
-	mux.HandleFunc("GET /debug/modelrec/{id}", rbac.ScopeNodeView, ui.modelrecDetailEndpoint)
+	mux.HandleFunc("GET /system/modelrec", rbac.ScopeNodeView, ui.modelrecOverviewEndpoint)
+	mux.HandleFunc("GET /system/modelrec/{id}", rbac.ScopeNodeView, ui.modelrecDetailEndpoint)
 }
 
 type ModelRecommendation struct {
@@ -113,7 +113,7 @@ func (ui *modelrecUI) createModelrecTable() (*htmlutil.Table, error) {
 	table, err := htmlutil.NewTable(
 		htmlutil.TableOptions{
 			ID:        "modelrec-recommendations",
-			BasePath:  "/debug/modelrec",
+			BasePath:  "/system/modelrec",
 			PageSizes: []int{25, 50, 100, 250},
 			Columns: []htmlutil.Column{
 				{
@@ -126,7 +126,7 @@ func (ui *modelrecUI) createModelrecTable() (*htmlutil.Table, error) {
 					Href: func(row any) string {
 						if m, ok := row.(map[string]any); ok {
 							if id, ok := m["id"].(int); ok {
-								return fmt.Sprintf("/debug/modelrec/%d", id)
+								return fmt.Sprintf("/system/modelrec/%d", id)
 							}
 						}
 						return ""

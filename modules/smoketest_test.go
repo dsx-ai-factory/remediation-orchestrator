@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 )
 
 type fakeSmokeTest struct {

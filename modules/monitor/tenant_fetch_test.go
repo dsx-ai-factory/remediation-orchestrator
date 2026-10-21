@@ -13,7 +13,7 @@ package monitor
 import (
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantfetchtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantfetchtest"
 )
 
 func TestTemplatesUseTenantAwareFetch(t *testing.T) {

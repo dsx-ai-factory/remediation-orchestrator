@@ -1,0 +1,12 @@
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "declaration": false,
+        "emitDeclarationOnly": false,
+        "sourceMap": false,
+        "allowJs": false,
+        "module": "ES2020",
+        "moduleResolution": "node"
+    },
+    "include": ["**/*.test.ts", "pct_gauge_helpers.ts", "fragment_target.ts"]
+}

@@ -1,4 +1,5 @@
 ---
+title: Architecture
 sidebar_position: 2
 description: How Remediation Orchestrator runs durable datacenter automation
 ---
@@ -37,7 +38,7 @@ flowchart LR
     runtime -. required .-> postgres["Postgres"]
 ```
 
-Read the diagram from left to right. Callers start work through the API or UI. The Remediation Orchestrator service validates the request, loads the right Starlark workflow, and runs it on Temporal. Temporal and Postgres are always present. Modules are enabled as needed to call systems such as ticketing, schedulers, SSH, Kubernetes, cloud APIs, runbooks, health data, LLMs, and human handoff tools.
+Read the diagram from left to right. Callers start work through the API or UI. The Remediation Orchestrator service validates the request, loads the right Starlark workflow, and runs it on Temporal. Temporal and Postgres are always present. Modules are enabled as needed to call systems such as ticketing, schedulers, SSH, Kubernetes, health data, LLMs, and human handoff tools.
 
 ## Required Runtime
 
@@ -63,7 +64,7 @@ The store is backed by Postgres and is part of the required platform. It holds s
 
 Remediation Orchestrator modules are the boundary between workflow intent and external effects. They are implemented in Go and exposed to Starlark as workflow-safe functions when the deployment config enables them. Modules hide service credentials, retry behavior, telemetry, polling, database access, and API details from workflow authors.
 
-The module edge is intentionally optional. A local deployment might enable only a few modules. A production deployment can add modules for Jira, SSH, Slurm, Kubernetes, cloud providers, runbooks, LLM-backed decisions, agent workflows, and other local systems.
+The module edge is intentionally optional. A local deployment might enable only a few modules. A production deployment can add modules for Jira, SSH, Slurm, Kubernetes, LLM-backed decisions, agent workflows, and other local systems.
 
 Agentic automation fits here too. The agent module is not a second control plane; it is a module layered on the same architecture. A Starlark workflow can call the agent module with a prompt, choices, tools, and tool parameters. The agent may use an LLM to choose among approved Starlark tools, but the surrounding workflow still uses Temporal durability, module boundaries, logging, metrics, and indexing.
 

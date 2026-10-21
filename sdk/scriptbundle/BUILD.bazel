@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "scriptbundle",
+    srcs = [
+        "digest.go",
+        "filesystem.go",
+        "manifest.go",
+        "preserve.go",
+        "snapshot.go",
+        "types.go",
+        "validate.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundle",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/scriptrt",
+        "//sdk/toposort",
+        "@in_gopkg_yaml_v3//:yaml_v3",
+    ],
+)
+
+go_test(
+    name = "scriptbundle_test",
+    srcs = [
+        "filesystem_test.go",
+        "golden_test.go",
+        "manifest_test.go",
+        "preserve_test.go",
+        "types_test.go",
+        "validate_test.go",
+    ],
+    data = glob(["testdata/**"]),
+    embed = [":scriptbundle"],
+    embedsrcs = [
+        "testdata/golden_bundle/maestro.yaml",
+        "testdata/golden_digest.txt",
+        "testdata/golden_payload.json",
+        "testdata/golden_bundle/scripts/message.star",
+        "testdata/golden_bundle/scripts/workflow.star",
+    ],
+)

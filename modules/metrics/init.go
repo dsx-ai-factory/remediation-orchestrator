@@ -13,10 +13,17 @@ package metrics
 import (
 	"encoding/json"
 
+	"go.opentelemetry.io/otel"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func init() {
+	modules.RegisterConstruct("metrics", func(_ *ModuleConfig, _ *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
+		return NewModule(w, otel.GetMeterProvider(), infra.Config.Datacenter, infra.Logger), nil
+	})
 	modules.RegisterModuleDescriptor("metrics", modules.ModuleRegistration{
 		ParseConfig: func(raw json.RawMessage) (modules.ModuleConfig, error) {
 			var c ModuleConfig

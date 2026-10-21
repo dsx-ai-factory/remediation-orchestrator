@@ -15,6 +15,7 @@ go_library(
     name = "messaging",
     srcs = [
         "author.go",
+        "config.go",
         "messaging.go",
         "option.go",
         "revision.go",
@@ -22,8 +23,8 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/scriptrt",
-        "//internal/wfutil",
+        "//sdk/scriptrt",
+        "//sdk/wfutil",
         "//third_party/starlark-go/starlark",
     ],
 )
@@ -33,7 +34,7 @@ go_test(
     srcs = ["revision_test.go"],
     embed = [":messaging"],
     deps = [
-        "//internal/scriptrt",
+        "//sdk/scriptrt",
         "//third_party/starlark-go/starlark",
         "@com_github_neilotoole_slogt//:slogt",
     ],

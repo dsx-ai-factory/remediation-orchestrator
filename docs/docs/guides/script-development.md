@@ -100,7 +100,7 @@ Decide how workflows start. The three mechanisms compose:
 - **Scheduled:** declare a schedule with `temporal.schedule()` in your script;
   Remediation Orchestrator reconciles it on startup. See [Cron schedules](#cron-schedules).
 - **External events:** drive workflows from outside signals (alerts, webhooks).
-  See Receiving External Events.
+  See [Receiving External Events](./receiving-external-events.md).
 
 ## Cron schedules
 
@@ -250,7 +250,7 @@ def populate_noderegistry():
     #     "datacenter_node_id": "SN1234567890",
     #     "cluster_id": CLUSTER_ID,
     #     "hostname": "node-001.example.com",
-    #     "ip": "10.0.0.1",
+    #     "ip": "192.0.2.10",
     #     "identifiers": {},
     # })
 
@@ -274,14 +274,14 @@ scriptnoderegistrypopulator.set_noderegistry_populator(
 
 When a deployed workflow breaks, the owning team works through the steps below in order.
 
-This section covers breaks caused by the workflow script itself. If the root cause is a Remediation Orchestrator module or service bug, fix and redeploy the service through Contributing instead. If it is platform health - Postgres, Temporal, the API, or the script indexer - see [Platform SLOs](../ops/platform-slos.md).
+This section covers breaks caused by the workflow script itself. If the root cause is a Remediation Orchestrator module or service bug, fix and redeploy the service through [Contributing](../contributing/index.md) instead. If it is platform health - Postgres, Temporal, the API, or the script indexer - see [Platform SLOs](../ops/platform-slos.md).
 
-- **Diagnose**: find the failing run in the Remediation Orchestrator UI (Debug > Workflow Runs, or the node's monitor page) to see its status, history events, and logs, then open the Temporal UI (proxied at `/temporal/`) to walk the activity timeline - inputs, outputs, retries, and the error - and pinpoint where it broke.
+- **Diagnose**: find the failing run in the Remediation Orchestrator UI (Automation > Workflow Runs, or the node's monitor page) to see its status, history events, and logs, then open the Temporal UI (proxied at `/temporal/`) to walk the activity timeline - inputs, outputs, retries, and the error - and pinpoint where it broke.
 - **Owner**: resolve the owning team from the script's path in `CODEOWNERS`, or from the "created by" uploader on the script in the Remediation Orchestrator UI. That team owns the fix.
 - **Stop the bleeding**: disable the workflow or trip its circuit breaker from the Workflows page in the Remediation Orchestrator UI so no new runs start on the broken version, and cancel any running instance that is actively causing harm.
 - **Roll back if a proper fix will take time**: to restore service now instead of fixing forward, revert to the last-known-good version - re-upload the previous script through the same batch flow (this adds a new version, it does not delete the bad one) or shift traffic back with blue/green. Like a fix, this only affects new runs, so in-flight runs still need the restart below.
 - **Fix tracking**: track the break and its fix so the repair is traceable from report to deploy - typically a Jira issue linked to the `fix(...)` merge request.
-- **Deploy the fix**: open a merge request in `maestro-scripts`, review the plan, and merge to let its pipeline deploy the updated tenant bundle. See the deployment instructions in `maestro-scripts/README.md`.
+- **Deploy the fix**: review the change in your script repository, then deploy the updated tenant bundle through your delivery pipeline. See [Deploying Scripts from CI](./deploying-scripts.md) for an example pipeline.
 - **Repair in-flight workflows**: a running workflow keeps the script version it started with, so a deployed fix does not reach it automatically. To move an existing run onto the fix, restart it - this spawns a fresh instance on the latest script. A restart replays the script from the top against the current node, ticket, and reservation state and does not reconcile whatever changed while the original run was live, so first check it will actually make progress rather than re-enter a stale wait or bail out. If a clean restart is not safe, either repair that external state (tickets, tags, reservations) by hand first, or let the stuck run drain and rely on new runs already using the fixed script.
 
 <a id="appendix-can-maestro-run-without-modules"></a>

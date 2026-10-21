@@ -10,17 +10,17 @@
 
 package signalstore
 
-import "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+import "github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 
 func (m *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{
 		ModuleName: ModuleName,
 		NavItems: []tenant.NavItem{{
-			ID:    "debug",
-			Label: "Debug",
-			Order: 900,
+			ID:    tenant.NavGroupSystem,
+			Label: tenant.NavGroupSystemLabel,
+			Order: tenant.NavGroupSystemOrder,
 			Children: []tenant.NavItem{
-				{ID: "debug-signalstore", Label: "Signal Store", Path: "/debug/signals", Order: 110},
+				{ID: "system-signalstore", Label: "Signal Store", Path: "/system/signals", Order: 110},
 			},
 		}},
 	}

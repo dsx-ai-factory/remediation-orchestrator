@@ -1,0 +1,79 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+load(":defs.bzl", "premigrated_postgres")
+
+premigrated_postgres(
+    name = "cached_db",
+    postgres_binaries = "//third_party/embedded_postgres",
+    tags = ["no-remote"],
+)
+
+go_library(
+    name = "dbtest",
+    srcs = [
+        "cleanup.go",
+        "db.go",
+        "embedded_pg.go",
+    ],
+    data = [
+        ":cached_db",
+        "//third_party/embedded_postgres",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest",
+    visibility = ["//visibility:public"],
+    x_defs = {
+        "postgresPath": "$(rlocationpath //third_party/embedded_postgres)",
+        "cachedDBPath": "$(rlocationpath :cached_db)",
+    },
+    deps = [
+        "//schema",
+        "//testenv/postgres",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@rules_go//go/runfiles",
+    ],
+)
+
+test_suite(
+    name = "dbtest_test",
+    tests = [":embedded_pg_test"],
+)
+
+# NOTE(G3): Manual as this test just outputs some information
+# to help calibrate cpu:N tagging.
+go_test(
+    name = "embedded_pg_process_test",
+    srcs = ["embedded_pg_process_test.go"],
+    embed = [":dbtest"],
+    tags = [
+        "cpu:2",
+        "manual",
+        "no-remote",
+    ],
+    deps = ["@com_github_jackc_pgx_v5//:pgx"],
+)
+
+go_test(
+    name = "embedded_pg_test",
+    srcs = ["embedded_pg_test.go"],
+    embed = [":dbtest"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//schema",
+        "@com_github_jackc_pgx_v5//:pgx",
+    ],
+)

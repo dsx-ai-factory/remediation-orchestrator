@@ -10,17 +10,17 @@
 
 package modelrec
 
-import "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+import "github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 
 func (m *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{
 		ModuleName: "modelrec",
 		NavItems: []tenant.NavItem{{
-			ID:    "debug",
-			Label: "Debug",
-			Order: 900,
+			ID:    tenant.NavGroupSystem,
+			Label: tenant.NavGroupSystemLabel,
+			Order: tenant.NavGroupSystemOrder,
 			Children: []tenant.NavItem{
-				{ID: "debug-modelrec", Label: "Modelrec Analysis", Path: "/debug/modelrec", Order: 90},
+				{ID: "system-modelrec", Label: "Modelrec Analysis", Path: "/system/modelrec", Order: 90},
 			},
 		}},
 	}

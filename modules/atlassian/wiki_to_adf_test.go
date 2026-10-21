@@ -253,6 +253,21 @@ func TestWikiMarkupToADF_ItalicAttributionWithNestedLink(t *testing.T) {
 	}
 }
 
+func TestWikiMarkupToADF_PreservesMultiByteText(t *testing.T) {
+	const text = "We’ll close it — café"
+	result, err := WikiMarkupToADF(text)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	nodes := adfTextNodes(t, result, 0)
+	if len(nodes) != 1 {
+		t.Fatalf("expected 1 text node, got %d", len(nodes))
+	}
+	if got := adfNodeText(t, nodes[0]); got != text {
+		t.Errorf("expected %q, got %q", text, got)
+	}
+}
+
 func TestWikiMarkupToADF_NestedInlineMarks(t *testing.T) {
 	result, err := WikiMarkupToADF("*_Bold Italic_*")
 	if err != nil {

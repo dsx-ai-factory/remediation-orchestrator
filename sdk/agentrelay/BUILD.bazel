@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "agentrelay",
+    srcs = [
+        "grpc.go",
+        "grpc_executor.go",
+        "metrics.go",
+        "rest.go",
+        "rest_executor.go",
+        "tunnel.go",
+        "tunnel_callhome.go",
+        "tunnel_conn.go",
+        "tunnel_policy.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/agentrelay/callhome/v1:callhome",
+        "//sdk/agentrelay/tunnelconn",
+        "@com_github_nvidia_infra_controller_rest_api//proto/core/gen/v1:gen",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//peer",
+        "@org_golang_google_grpc//status",
+    ],
+)
+
+go_test(
+    name = "agentrelay_test",
+    srcs = [
+        "grpc_test.go",
+        "metrics_test.go",
+        "rest_test.go",
+        "tunnel_callhome_test.go",
+        "tunnel_conn_test.go",
+        "tunnel_policy_test.go",
+        "tunnel_ssh_test.go",
+        "tunnel_test.go",
+    ],
+    embed = [":agentrelay"],
+    deps = [
+        "//sdk/agentrelay/callhome/v1:callhome",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@com_github_nvidia_infra_controller_rest_api//proto/core/gen/v1:gen",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//noop",
+        "@io_opentelemetry_go_otel_sdk_metric//:metric",
+        "@io_opentelemetry_go_otel_sdk_metric//metricdata",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials/insecure",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//status",
+        "@org_golang_google_grpc//test/bufconn",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//types/known/emptypb",
+        "@org_golang_x_crypto//ssh",
+    ],
+)

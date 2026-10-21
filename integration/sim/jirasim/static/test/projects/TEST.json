@@ -1,0 +1,88 @@
+{
+    "id": "10000",
+    "key": "TEST",
+    "name": "Test Project",
+    "description": "A test project for development and testing",
+    "projectTypeKey": "service_desk",
+    "simplified": false,
+    "style": "classic",
+    "lead": {
+        "accountId": "testuser-12345",
+        "displayName": "Test User",
+        "active": true,
+        "emailAddress": "testuser@example.com"
+    },
+    "avatarUrls": {
+        "16x16": "http://localhost/avatar/10000/16x16",
+        "24x24": "http://localhost/avatar/10000/24x24",
+        "32x32": "http://localhost/avatar/10000/32x32",
+        "48x48": "http://localhost/avatar/10000/48x48"
+    },
+    "issueTypes": [
+        {
+            "id": "1",
+            "name": "Bug",
+            "description": "A problem which impairs or prevents the functions of the product",
+            "iconUrl": "http://localhost/images/icons/issuetypes/bug.png",
+            "subtask": false,
+            "avatarId": 10303,
+            "hierarchyLevel": 0
+        },
+        {
+            "id": "2",
+            "name": "Task",
+            "description": "A task that needs to be done",
+            "iconUrl": "http://localhost/images/icons/issuetypes/task.png",
+            "subtask": false,
+            "avatarId": 10318,
+            "hierarchyLevel": 0
+        },
+        {
+            "id": "3",
+            "name": "Story",
+            "description": "A user story",
+            "iconUrl": "http://localhost/images/icons/issuetypes/story.png",
+            "subtask": false,
+            "avatarId": 10315,
+            "hierarchyLevel": 0
+        },
+        {
+            "id": "4",
+            "name": "Epic",
+            "description": "A big user story that needs to be broken down",
+            "iconUrl": "http://localhost/images/icons/issuetypes/epic.png",
+            "subtask": false,
+            "avatarId": 10307,
+            "hierarchyLevel": 1
+        },
+        {
+            "id": "5",
+            "name": "Sub-task",
+            "description": "A sub-task of another issue",
+            "iconUrl": "http://localhost/images/icons/issuetypes/subtask.png",
+            "subtask": true,
+            "avatarId": 10316,
+            "hierarchyLevel": -1
+        }
+    ],
+    "components": [
+        {
+            "id": "10732",
+            "self": "http://localhost/rest/api/3/component/10732",
+            "name": "Disk",
+            "description": "HDD/SSD related issues"
+        },
+        {
+            "id": "10729",
+            "self": "http://localhost/rest/api/3/component/10729",
+            "name": "GPU",
+            "description": "GPU problems"
+        },
+        {
+            "id": "10730",
+            "self": "http://localhost/rest/api/3/component/10730",
+            "name": "Network",
+            "description": "Network connectivity issues"
+        }
+    ]
+}

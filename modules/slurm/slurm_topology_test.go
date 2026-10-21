@@ -27,14 +27,15 @@ import (
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/commandtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
-	topo "github.com/dsx-ai-factory/remediation-orchestrator/internal/topology"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/commandtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	topo "github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 // expandPattern expands a slurm node pattern into a sorted hostname slice for test use.
@@ -688,6 +689,119 @@ func TestModule_GetHostnamesInHierarchicalDomain(t *testing.T) {
 			}
 		})
 	}
+}
+
+func insertSlurmNodes(t *testing.T, pool *pgxpool.Pool, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		_, err := pool.Exec(t.Context(), `
+			INSERT INTO slurm_nodes (tenant_uuid, cluster_id, node_id, scontrol_state, reason, stale, reason_changed_at, last_busy_at)
+			VALUES ($1, '', $2, ARRAY['IDLE'], '', false, now(), now())`, tenant.DefaultTenantUUID, name)
+		if err != nil {
+			t.Fatalf("insert slurm node %s: %v", name, err)
+		}
+	}
+}
+
+func TestModule_NoSlurmTopologyUsesRackNaming(t *testing.T) {
+	t.Parallel()
+
+	poolPattern := RackNamingConfig{
+		NodeIDPattern:        `^(pool\d+-(\d+))$`,
+		RackNameMatchGroup:   1,
+		DomainNameMatchGroup: 1,
+		NodeIndexMatchGroup:  2,
+		NodesPerRack:         1,
+	}
+
+	t.Run("one node per domain", func(t *testing.T) {
+		t.Parallel()
+		pool := dbtest.NewMaestroTestDB(t)
+		insertSlurmNodes(t, pool, "pool0-0001", "pool0-0002", "cpu-0001")
+		module := &Module{sa: &slurmActivities{pool: pool}, topologySource: TopologySourceRackNaming, rackNamingConfig: poolPattern}
+
+		got, err := module.GetHostnamesInDomain(t.Context(), "pool0-0001")
+		if err != nil {
+			t.Fatalf("GetHostnamesInDomain() error = %v", err)
+		}
+		if want := []string{"pool0-0001"}; !slices.Equal(got, want) {
+			t.Fatalf("GetHostnamesInDomain() = %v, want %v", got, want)
+		}
+
+		hierarchy, err := module.GetTopologyHierarchyCtx(t.Context())
+		if err != nil {
+			t.Fatalf("GetTopologyHierarchyCtx() error = %v", err)
+		}
+		domains := hierarchy.Root().ChildrenOfType(topo.ScopeTypeDomain)
+		names := topologyScopeNames(domains)
+		slices.Sort(names)
+		if want := []string{"pool0-0001", "pool0-0002"}; !slices.Equal(names, want) {
+			t.Fatalf("domains = %v, want %v", names, want)
+		}
+		for _, domain := range domains {
+			if slices.Contains(domain.DescendantNodeNames(), "cpu-0001") {
+				t.Fatalf("cpu-0001 placed in domain %s", domain.Name)
+			}
+		}
+	})
+
+	t.Run("several nodes per domain", func(t *testing.T) {
+		t.Parallel()
+		pool := dbtest.NewMaestroTestDB(t)
+		insertSlurmNodes(t, pool, "nvl72d01-T02", "nvl72d01-T01", "nvl72d02-T01", "cpu-0001")
+		module := &Module{
+			sa:             &slurmActivities{pool: pool},
+			topologySource: TopologySourceRackNaming,
+			rackNamingConfig: RackNamingConfig{
+				NodeIDPattern:       `(nvl72d\d+)-[tT](\d+)`,
+				RackNameMatchGroup:  1,
+				NodeIndexMatchGroup: 2,
+				NodesPerRack:        18,
+			},
+		}
+
+		got, err := module.GetHostnamesInDomain(t.Context(), "nvl72d01-T01")
+		if err != nil {
+			t.Fatalf("GetHostnamesInDomain() error = %v", err)
+		}
+		if want := []string{"nvl72d01-T01", "nvl72d01-T02"}; !slices.Equal(got, want) {
+			t.Fatalf("GetHostnamesInDomain() = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("no synced node in the domain", func(t *testing.T) {
+		t.Parallel()
+		pool := dbtest.NewMaestroTestDB(t)
+		insertSlurmNodes(t, pool, "pool0-0001")
+		module := &Module{sa: &slurmActivities{pool: pool}, topologySource: TopologySourceRackNaming, rackNamingConfig: poolPattern}
+
+		if got, err := module.GetHostnamesInDomain(t.Context(), "pool0-0009"); err == nil {
+			t.Fatalf("GetHostnamesInDomain() = %v, want error", got)
+		}
+	})
+
+	t.Run("slurm source without blocks fails loudly", func(t *testing.T) {
+		t.Parallel()
+		pool := dbtest.NewMaestroTestDB(t)
+		insertSlurmNodes(t, pool, "pool0-0001")
+		module := &Module{sa: &slurmActivities{pool: pool}, rackNamingConfig: poolPattern}
+
+		if got, err := module.GetHostnamesInDomain(t.Context(), "pool0-0001"); err == nil {
+			t.Fatalf("GetHostnamesInDomain() = %v, want error", got)
+		}
+	})
+
+	t.Run("unknown source does not read as slurm", func(t *testing.T) {
+		t.Parallel()
+		module := &Module{topologySource: "nautobot", rackNamingConfig: poolPattern}
+
+		if got, err := module.GetHostnamesInDomain(t.Context(), "pool0-0001"); err == nil {
+			t.Fatalf("GetHostnamesInDomain() = %v, want error", got)
+		}
+		if _, err := module.GetTopologyHierarchyCtx(t.Context()); err == nil {
+			t.Fatal("GetTopologyHierarchyCtx() error = nil, want error")
+		}
+	})
 }
 
 func TestModuleGetTopologyHierarchyCtx(t *testing.T) {

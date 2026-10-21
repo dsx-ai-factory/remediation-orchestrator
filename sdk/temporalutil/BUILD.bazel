@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "temporalutil",
+    srcs = [
+        "activities.go",
+        "client.go",
+        "error.go",
+        "history.go",
+        "insert_run.go",
+        "persistent_workflow.go",
+        "rng.go",
+        "schedule.go",
+        "transform.go",
+        "visibility.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/store",
+        "//sdk/worker",
+        "//sdk/workflowexec",
+        "@com_github_masterminds_sprig_v3//:sprig",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "temporalutil_test",
+    srcs = [
+        "activities_test.go",
+        "error_test.go",
+        "history_test.go",
+        "insert_run_test.go",
+        "persistent_workflow_test.go",
+        "rng_test.go",
+        "schedule_test.go",
+        "transform_test.go",
+        "visibility_test.go",
+    ],
+    embed = [":temporalutil"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//sdk/dbtest",
+        "//sdk/store/pgxstore",
+        "//sdk/temporaltest",
+        "//sdk/worker",
+        "//sdk/worker/workertest",
+        "//sdk/workflowexec",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)

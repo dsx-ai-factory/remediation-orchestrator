@@ -13,11 +13,13 @@ package nico
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/vaultssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/vaultssh"
 )
 
 // ModuleConfig configures the nico module and its per-data-hall connections.
@@ -72,8 +74,10 @@ type ModuleConfig struct {
 	// operating system management for this deployment.
 	ScreeningImage ScreeningImageConfig `toml:"screening_image"`
 
-	// SSH configures Maestro's Vault-signed SSH access to screening instances.
-	// Leaving it unset disables the SSH activities for this deployment.
+	// SSH configures Remediation Orchestrator's Vault-signed SSH access to
+	// screening instances. Leaving it unset disables the SSH activities for
+	// this deployment, except that a configured screening_image requires it:
+	// the reconciler reads the CA public key from its Vault mount.
 	SSH *SSHConfig `toml:"ssh"`
 
 	// DataHalls is the list of per-data-hall endpoints.
@@ -91,7 +95,14 @@ const (
 	defaultSSHTokenPath = "/var/run/secrets/vault/token"
 	defaultSSHMount     = "ssh/maestro-screening"
 	defaultSSHRole      = "maestro"
+
+	defaultSSHUsername                     = "maestro"
+	defaultSSHExecutionManagementDirectory = "/tmp/maestro-nico-ssh"
+	defaultSSHConnectTimeout               = 30 * time.Second
+	defaultSSHCommandRetryWait             = 30 * time.Second
 )
+
+var sshManagementDirectoryPattern = regexp.MustCompile(`^/[A-Za-z0-9/._-]*$`)
 
 // SSHConfig configures Vault-signed SSH for the nico module.
 type SSHConfig struct {
@@ -99,6 +110,52 @@ type SSHConfig struct {
 	// user CA whose public key screening instances install as
 	// TrustedUserCAKeys. Read it through vaultConfig(), which fills defaults.
 	VaultConfig vaultssh.Config `toml:"vault_config"`
+
+	// Username is the login and certificate principal. The Vault role issues
+	// certificates only for this principal, and the screening image bakes the
+	// matching account.
+	Username string `toml:"username"`
+
+	// ExecutionManagementDirectory holds one directory per detached command.
+	ExecutionManagementDirectory string `toml:"execution_management_directory"`
+
+	// ConnectTimeout bounds the SSH handshake over an opened tunnel.
+	ConnectTimeout time.Duration `toml:"connect_timeout"`
+
+	// CommandRetryWait paces the executor's launch and output-extraction
+	// retries. Tests shorten it so they do not sleep.
+	CommandRetryWait time.Duration `toml:"command_retry_wait"`
+}
+
+// The accessors fill defaults; validation and construction both go through
+// them so they agree on the effective values.
+
+func (c SSHConfig) username() string {
+	if c.Username == "" {
+		return defaultSSHUsername
+	}
+	return c.Username
+}
+
+func (c SSHConfig) executionManagementDirectory() string {
+	if c.ExecutionManagementDirectory == "" {
+		return defaultSSHExecutionManagementDirectory
+	}
+	return c.ExecutionManagementDirectory
+}
+
+func (c SSHConfig) connectTimeout() time.Duration {
+	if c.ConnectTimeout == 0 {
+		return defaultSSHConnectTimeout
+	}
+	return c.ConnectTimeout
+}
+
+func (c SSHConfig) commandRetryWait() time.Duration {
+	if c.CommandRetryWait == 0 {
+		return defaultSSHCommandRetryWait
+	}
+	return c.CommandRetryWait
 }
 
 // vaultConfig is VaultConfig with defaults filled in. Validation and the
@@ -123,6 +180,23 @@ func (c SSHConfig) vaultConfig() vaultssh.Config {
 func (c SSHConfig) validate() error {
 	if err := c.vaultConfig().Validate(); err != nil {
 		return fmt.Errorf("ssh.vault_config: %w", err)
+	}
+	// vaultssh.Sign rechecks this at the sink; checking the post-default value
+	// here turns a certificate-for-two-principals surprise into a boot error.
+	if username := c.username(); strings.ContainsAny(username, ", \t\n\r\f\v") {
+		return fmt.Errorf("ssh.username %q must not contain commas or whitespace", username)
+	}
+	// The directory is interpolated into the remote launch script, so confine
+	// it to characters that cannot terminate a quoted string or expand, and
+	// require an absolute path so it cannot resolve against the login's home.
+	if directory := c.executionManagementDirectory(); !sshManagementDirectoryPattern.MatchString(directory) {
+		return fmt.Errorf("ssh.execution_management_directory %q must be an absolute path using only letters, digits, '/', '.', '_', and '-'", directory)
+	}
+	if c.connectTimeout() <= 0 {
+		return fmt.Errorf("ssh.connect_timeout must be positive, got %s", c.connectTimeout())
+	}
+	if c.commandRetryWait() <= 0 {
+		return fmt.Errorf("ssh.command_retry_wait must be positive, got %s", c.commandRetryWait())
 	}
 	return nil
 }
@@ -268,12 +342,16 @@ func (c ModuleConfig) Validate() error {
 }
 
 // validateScreeningHalls refuses a screening image the reconciler could not
-// register everywhere: the definition is created over REST, and the site is
-// what lets screeningHalls tell two entries for one hall apart, so a hall
-// without either would fail or double up on every run.
+// register everywhere: the definition carries the CA public key read from the
+// Vault SSH table, it is created over REST, and the site is what lets
+// screeningHallClusterNames tell two entries for one hall apart, so a deployment missing
+// any of the three would fail on every run instead of at load.
 func (c ModuleConfig) validateScreeningHalls() error {
 	if !c.ScreeningImage.configured() {
 		return nil
+	}
+	if c.SSH == nil {
+		return errors.New("screening_image requires [modules.nico.ssh]; the reconciler reads the SSH CA public key from its Vault mount")
 	}
 	if c.DisableNICoREST {
 		return errors.New("screening_image requires NICo REST, but disable_nico_rest is set")
@@ -286,12 +364,12 @@ func (c ModuleConfig) validateScreeningHalls() error {
 	return nil
 }
 
-// screeningHalls picks one connection per site. Several data hall entries may
+// screeningHallClusterNames picks one cluster name per site. Several data hall entries may
 // reach the same site over different routes, and that site's NICo holds the
 // definition, so a second entry would only race the first to a conflict.
 // Config order decides which entry does the work, and Validate has already
 // required a site on every entry.
-func (c ModuleConfig) screeningHalls() []string {
+func (c ModuleConfig) screeningHallClusterNames() []string {
 	halls := make([]string, 0, len(c.DataHalls))
 	seenSites := make(map[string]bool, len(c.DataHalls))
 	for _, dh := range c.DataHalls {

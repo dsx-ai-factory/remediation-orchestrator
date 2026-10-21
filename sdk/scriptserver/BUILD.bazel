@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "scriptserver",
+    srcs = [
+        "blue_green_handlers.go",
+        "blue_green_template_helpers.go",
+        "bulk_cancel_workflow.go",
+        "bulk_restart_workflow.go",
+        "bulk_terminate_workflow.go",
+        "script_explorer.go",
+        "script_explorer_api.go",
+        "script_server.go",
+        "test_data.go",
+    ],
+    embedsrcs = [
+        "templates/script_detail.html",
+        "templates/script_explorer.html",
+        "templates/script_analysis.html",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptserver",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/core",
+        "//sdk/highlight",
+        "//sdk/htmlutil",
+        "//sdk/router",
+        "//sdk/scriptrt",
+        "//sdk/scriptworkflow",
+        "//sdk/store",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/toposort",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = ["//sdk/scriptserver:templates"],
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "scriptserver_test",
+    srcs = [
+        "script_server_test.go",
+        "tenant_fetch_test.go",
+        "workflow_tenant_test.go",
+    ],
+    embed = [":scriptserver"],
+    deps = [
+        "//modules/workflows",
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "//sdk/core",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/store/mockstore",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantfetchtest",
+        "//sdk/tenantmanager",
+        "//sdk/tenantstore",
+        "//sdk/worker",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+    ],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/script_analysis.html",
+        "templates/script_detail.html",
+        "templates/script_explorer.html",
+    ],
+)
+
+js_library(
+    name = "scriptserver_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)

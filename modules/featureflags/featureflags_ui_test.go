@@ -12,9 +12,13 @@ package featureflags
 
 import (
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"golang.org/x/net/html"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 )
 
 type recordingMux struct {
@@ -36,7 +40,7 @@ func TestModule_RegisterAuthorizedRoutes(t *testing.T) {
 	module.RegisterAuthorizedRoutes(authMux)
 
 	want := []string{
-		"GET /debug/feature-flags",
+		"GET /system/feature-flags",
 		"POST /api/v1/feature-flags",
 		"PUT /api/v1/feature-flags/{flag_name}",
 		"DELETE /api/v1/feature-flags/{flag_name}",
@@ -49,5 +53,53 @@ func TestModule_RegisterAuthorizedRoutes(t *testing.T) {
 		if rec.patterns[i] != want[i] {
 			t.Errorf("route %d = %q, want %q", i, rec.patterns[i], want[i])
 		}
+	}
+}
+
+func TestFeatureFlagToggleTreatsNamesAsData(t *testing.T) {
+	name := `"><img src=x onerror=alert(1)>/?&'`
+	markup := formatFeatureFlagToggle(toggleData{FlagName: name, Enabled: true}, true)
+	doc, err := html.Parse(strings.NewReader(string(markup)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var switches, inputs int
+	var visit func(*html.Node)
+	visit = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			switch n.Data {
+			case "html", "head", "body":
+			case "nve-switch":
+				switches++
+				attrs := make(map[string]string)
+				for _, attr := range n.Attr {
+					attrs[attr.Key] = attr.Val
+				}
+				if attrs["data-flag-name"] != name {
+					t.Errorf("name did not round trip: %q", attrs["data-flag-name"])
+				}
+				endpoint, err := url.Parse(attrs["data-endpoint"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Path != "/api/v1/feature-flags/"+name {
+					t.Errorf("name changed endpoint semantics: %q", endpoint)
+				}
+			case "input":
+				inputs++
+				if len(n.Attr) != 2 || n.Attr[0].Key != "type" || n.Attr[0].Val != "checkbox" || n.Attr[1].Key != "checked" {
+					t.Errorf("unexpected checkbox attributes: %v", n.Attr)
+				}
+			default:
+				t.Errorf("flag name injected element %q", n.Data)
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			visit(child)
+		}
+	}
+	visit(doc)
+	if switches != 1 || inputs != 1 {
+		t.Errorf("got %d switches and %d inputs", switches, inputs)
 	}
 }

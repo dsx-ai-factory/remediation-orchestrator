@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "mcpserver",
+    srcs = [
+        "node_history_adapter.go",
+        "node_history_batch_tool.go",
+        "node_history_tool.go",
+        "recidivism_adapter.go",
+        "recidivist_check_batch_tool.go",
+        "recidivist_check_tool.go",
+        "server.go",
+        "session_guard.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/mcpserver",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/history",
+        "//modules/recidivism",
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "//sdk/scriptrt",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+    ],
+)
+
+go_test(
+    name = "mcpserver_test",
+    srcs = [
+        "node_history_adapter_test.go",
+        "node_history_batch_tool_test.go",
+        "node_history_tool_test.go",
+        "recidivism_adapter_test.go",
+        "recidivist_check_batch_tool_test.go",
+        "recidivist_check_tool_test.go",
+        "registry_map_test.go",
+        "server_test.go",
+        "session_guard_test.go",
+    ],
+    embed = [":mcpserver"],
+    deps = [
+        "//modules/history",
+        "//modules/recidivism",
+        "//sdk/auth/authz",
+        "//sdk/auth/token",
+        "//sdk/router",
+        "//sdk/scriptrt",
+        "@com_github_modelcontextprotocol_go_sdk//mcp",
+    ],
+)

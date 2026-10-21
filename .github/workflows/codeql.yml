@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Projected from NVIDIA's primary repository. Changes made here are temporary
+# and will be replaced by the next projection.
+name: CodeQL
+
+on:
+  merge_group: {}
+  push:
+    branches:
+      - "**"
+      - "!gh-readonly-queue/**"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# Keep each default-branch commit; replace obsolete scans of other branches.
+concurrency:
+  group: codeql-${{ github.ref }}-${{ github.ref_name == github.event.repository.default_branch && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref_name != github.event.repository.default_branch }}
+
+jobs:
+  analyze:
+    name: CodeQL (${{ matrix.language }})
+    if: github.repository == 'dsx-ai-factory/remediation-orchestrator'
+    runs-on: linux-amd64-cpu16
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build-mode: manual
+          - language: javascript-typescript
+            build-mode: none
+    steps:
+      - name: Check out source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        if: matrix.language == 'go'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node
+        if: matrix.language == 'javascript-typescript'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install Bazelisk
+        if: matrix.language == 'go'
+        env:
+          BAZELISK_VERSION: 1.29.0
+          BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
+        run: |
+          curl --fail --location --retry 3 \
+            --output "${RUNNER_TEMP}/bazelisk" \
+            "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
+          echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
+          chmod +x "${RUNNER_TEMP}/bazelisk"
+
+      # Bazel generation can use RBE and cached outputs. It must finish before
+      # CodeQL initialization: Bazel's Go compilation is not supported tracing.
+      - name: Prepare generated Go sources
+        if: matrix.language == 'go'
+        env:
+          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
+        run: |
+          python3 .github/scripts/prepare_codeql_go.py "${RUNNER_TEMP}/bazelisk" \
+            --config=ci \
+            --remote_download_outputs=toplevel
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          config-file: ./.github/codeql/config.yml
+
+      - name: Extract Go
+        if: matrix.language == 'go'
+        env:
+          # Do not reuse compiled packages from setup-go's build cache when
+          # tracing compilation. The module download cache is still reusable.
+          GOCACHE: ${{ runner.temp }}/codeql-go-build
+          GOWORK: ${{ github.workspace }}/go.work
+          # Bound transient Go extraction memory for the dependency graph.
+          # These do not change the CodeQL evaluator's separate RAM budget.
+          GOMEMLIMIT: 4GiB
+          GOGC: "50"
+          GOMAXPROCS: "2"
+        run: |
+          go build -p=4 -mod=readonly ./...
+          # A failed tracing hook can leave the compiler running successfully.
+          # Refuse partial results when the pinned CLI reports that failure.
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          import sys
+
+          log = pathlib.Path(os.environ["CODEQL_TRACER_LOG"]).read_text()
+          if not log.strip():
+              sys.exit("CodeQL's build-tracing log is empty.")
+          if re.search(r"warning: extractor .*go-extractor (terminated|exited)", log, re.IGNORECASE):
+              sys.exit("CodeQL Go extraction was interrupted; refusing to upload partial results.")
+          PY
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        with:
+          category: /language:${{ matrix.language }}
+          wait-for-processing: true
+
+  pr-report:
+    name: CodeQL PR report
+    needs: analyze
+    if: ${{ always() && !cancelled() && github.repository == 'dsx-ai-factory/remediation-orchestrator' && startsWith(github.ref, 'refs/heads/pull-request/') }}
+    runs-on: linux-amd64-cpu4
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: read
+    steps:
+      - name: Check out report script
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Update PR report
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CODEQL_RESULT: ${{ needs.analyze.result }}
+        with:
+          script: |
+            const report = require('./.github/scripts/codeql_report.js');
+            await report({github, context, core, result: process.env.CODEQL_RESULT});

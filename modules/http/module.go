@@ -24,10 +24,10 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/secrets"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	startime "github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/lib/time"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
@@ -147,7 +147,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 
 // Doc implements scriptrt.Module.
 func (m *Module) Doc() string {
-	return "http performs HTTP requests from the Remediation Orchestrator worker. Header values may use `{secret:NAME}` placeholders. Set `auth` to a configured OAuth2 client-credentials profile to attach a bearer token minted inside the activity."
+	return "http performs HTTP requests from the Remediation Orchestrator worker. Header `{secret:NAME}` placeholders resolve inside the activity. GET and POST accept explicit secret names for a URL base, GET query fields, and POST JSON body fields. Ordinary URL, query, and body text stays literal; poll_json supports header placeholders. Set `auth` to a configured OAuth2 client-credentials profile to attach a bearer token minted inside the activity."
 }
 
 // FileSourceSpecs implements scriptrt.fileSourceProvider so http-sourced Files can
@@ -215,24 +215,30 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 			pathEscape,
 		),
 		"get": scriptrt.MakeStarFn(
-			"HTTP GET from the worker. Header values may use `{secret:NAME}` placeholders. Set `auth` to a configured OAuth2 profile name to attach a bearer token. Returns Response with body and status_code.",
+			"HTTP GET from the worker. Header placeholders and explicit secret fields resolve inside the activity; URL and query values stay literal. Set `auth` to a configured OAuth2 profile name to attach a bearer token. Returns Response with body and status_code.",
 			[]scriptrt.Param{
 				{Name: "url", Doc: "Full URL to GET."},
 				{Name: "headers", Doc: "Request headers (string to string).", Optional: true, Default: map[string]string{}},
 				{Name: "auth", Doc: "OAuth2 client-credentials profile name.", Optional: true, Default: ""},
+				{Name: "query", Doc: "Optional query parameters with string, integer, float, or boolean literal values.", Optional: true, Default: map[string]any{}},
+				{Name: "url_base_secret", Doc: "Secret name holding the HTTP URL base; url must be a path starting with /.", Optional: true, Default: ""},
+				{Name: "query_secrets", Doc: "Query parameter names mapped to secret names.", Optional: true, Default: map[string]string{}},
 				retryParam(),
 			},
 			[]scriptrt.Return{{Name: "response", Doc: "Response with body and status_code."}},
-			func(ctx workflow.Context, url string, headers map[string]string, auth string, retry starlark.Value) (*Response, error) {
+			func(ctx workflow.Context, url string, headers map[string]string, auth string, query map[string]any, urlBaseSecret string, querySecrets map[string]string, retry starlark.Value) (*Response, error) {
 				policy, err := retryPolicyFromStar(retry)
 				if err != nil {
 					return nil, err
 				}
 				return m.request(ctx, m.getFn, requestActivityArgs{
-					URL:         url,
-					Headers:     headers,
-					AuthProfile: auth,
-					retryPolicy: policy,
+					URL:           url,
+					URLBaseSecret: urlBaseSecret,
+					Query:         query,
+					QuerySecrets:  querySecrets,
+					Headers:       headers,
+					AuthProfile:   auth,
+					retryPolicy:   policy,
 				})
 			},
 		),
@@ -275,22 +281,24 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"post": scriptrt.MakeStarFn(
-			"HTTP POST from the worker. Header values may use `{secret:NAME}` placeholders. Set `auth` to a configured OAuth2 profile name. Returns Response with body and status_code.",
+			"HTTP POST from the worker. Header placeholders and explicit secret fields resolve inside the activity; URL and body text stay literal. Set `auth` to a configured OAuth2 profile name. Returns Response with body and status_code.",
 			[]scriptrt.Param{
 				{Name: "url", Doc: "Full URL to POST."},
 				{Name: "body", Doc: "Request body.", Optional: true, Default: ""},
 				{Name: "headers", Doc: "Request headers (string to string).", Optional: true, Default: map[string]string{}},
 				{Name: "auth", Doc: "OAuth2 client-credentials profile name.", Optional: true, Default: ""},
 				{Name: "content_type", Doc: "Content-Type header for the body.", Optional: true, Default: "application/json"},
+				{Name: "url_base_secret", Doc: "Secret name holding the HTTP URL base; url must be a path starting with /.", Optional: true, Default: ""},
+				{Name: "body_secrets", Doc: "Top-level JSON body field names mapped to secret names; fields must not already exist.", Optional: true, Default: map[string]string{}},
 				retryParam(),
 			},
 			[]scriptrt.Return{{Name: "response", Doc: "Response with body and status_code."}},
-			func(ctx workflow.Context, url, body string, headers map[string]string, auth, contentType string, retry starlark.Value) (*Response, error) {
+			func(ctx workflow.Context, url, body string, headers map[string]string, auth, contentType string, urlBaseSecret string, bodySecrets map[string]string, retry starlark.Value) (*Response, error) {
 				policy, err := retryPolicyFromStar(retry)
 				if err != nil {
 					return nil, err
 				}
-				return m.postRequest(ctx, url, body, headers, auth, contentType, policy)
+				return m.postRequestWithSecrets(ctx, url, body, headers, auth, contentType, policy, urlBaseSecret, bodySecrets)
 			},
 		),
 		"post_result": scriptrt.MakeStarFn(
@@ -301,18 +309,20 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 				{Name: "headers", Doc: "Request headers (string to string).", Optional: true, Default: map[string]string{}},
 				{Name: "auth", Doc: "OAuth2 client-credentials profile name.", Optional: true, Default: ""},
 				{Name: "content_type", Doc: "Content-Type header for the body.", Optional: true, Default: "application/json"},
+				{Name: "url_base_secret", Doc: "Secret name holding the HTTP URL base; url must be a path starting with /.", Optional: true, Default: ""},
+				{Name: "body_secrets", Doc: "Top-level JSON body field names mapped to secret names; fields must not already exist.", Optional: true, Default: map[string]string{}},
 				retryParam(),
 			},
 			[]scriptrt.Return{
 				{Name: "response", Doc: "Response of any HTTP status, or None when the activity failed before recording one."},
 				{Name: "error", Doc: "Empty when response is set; otherwise a safe ambiguous-request error."},
 			},
-			func(ctx workflow.Context, url, body string, headers map[string]string, auth, contentType string, retry starlark.Value) (*Response, string, error) {
+			func(ctx workflow.Context, url, body string, headers map[string]string, auth, contentType string, urlBaseSecret string, bodySecrets map[string]string, retry starlark.Value) (*Response, string, error) {
 				policy, err := retryPolicyFromStar(retry)
 				if err != nil {
 					return nil, "", err
 				}
-				return m.postResult(ctx, url, body, headers, auth, contentType, policy)
+				return m.postResultWithSecrets(ctx, url, body, headers, auth, contentType, policy, urlBaseSecret, bodySecrets)
 			},
 		),
 		"put": scriptrt.MakeStarFn(
@@ -424,18 +434,28 @@ func (m *Module) Post(ctx workflow.Context, url, body string, headers map[string
 }
 
 func (m *Module) postRequest(ctx workflow.Context, url, body string, headers map[string]string, auth, contentType string, retryPolicy *RetryPolicy) (*Response, error) {
+	return m.postRequestWithSecrets(ctx, url, body, headers, auth, contentType, retryPolicy, "", nil)
+}
+
+func (m *Module) postRequestWithSecrets(ctx workflow.Context, url, body string, headers map[string]string, auth, contentType string, retryPolicy *RetryPolicy, urlBaseSecret string, bodySecrets map[string]string) (*Response, error) {
 	return m.request(ctx, m.postFn, requestActivityArgs{
-		URL:         url,
-		Body:        body,
-		Headers:     headers,
-		AuthProfile: auth,
-		ContentType: contentType,
-		retryPolicy: retryPolicy,
+		URL:           url,
+		URLBaseSecret: urlBaseSecret,
+		Body:          body,
+		BodySecrets:   bodySecrets,
+		Headers:       headers,
+		AuthProfile:   auth,
+		ContentType:   contentType,
+		retryPolicy:   retryPolicy,
 	})
 }
 
 func (m *Module) postResult(ctx workflow.Context, url, body string, headers map[string]string, auth, contentType string, retryPolicy *RetryPolicy) (*Response, string, error) {
-	response, err := m.postRequest(ctx, url, body, headers, auth, contentType, retryPolicy)
+	return m.postResultWithSecrets(ctx, url, body, headers, auth, contentType, retryPolicy, "", nil)
+}
+
+func (m *Module) postResultWithSecrets(ctx workflow.Context, url, body string, headers map[string]string, auth, contentType string, retryPolicy *RetryPolicy, urlBaseSecret string, bodySecrets map[string]string) (*Response, string, error) {
+	response, err := m.postRequestWithSecrets(ctx, url, body, headers, auth, contentType, retryPolicy, urlBaseSecret, bodySecrets)
 	if err == nil {
 		return response, "", nil
 	}
@@ -471,11 +491,10 @@ func (m *Module) File(url, name, auth string) (*scriptrt.File, error) {
 	return newHTTPFile(url, name, auth)
 }
 
-// request provides any `{secret:NAME}` header secrets to the activity, then runs
-// it via the given per-verb activity function. The HTTP method is set inside the
-// activity, so it is intentionally absent from args here.
+// request authorizes placeholders for expansion inside the activity. The HTTP
+// method is set inside the activity, so it is absent from recorded args.
 func (m *Module) request(ctx workflow.Context, activityFn temporalutil.ExecuteActivityFunc[requestActivityArgs, Response], args requestActivityArgs) (*Response, error) {
-	names, err := secretNamesFromHeaderValues(args.Headers)
+	names, err := secretNamesFromRequest(args)
 	if err != nil {
 		return nil, err
 	}

@@ -17,7 +17,7 @@
     eq
     .Status
     `running`}}
-    hx-get="/debug/agents/{{.WorkflowID}}?run_id={{.RunID}}"
+    hx-get="/system/agents/{{.WorkflowID}}?run_id={{.RunID}}"
     hx-trigger="every 5s"
     hx-swap="morph:outerHTML"
     hx-select="#agent-detail-container"
@@ -521,7 +521,7 @@
     // Send approval/denial signal
     async function sendApproval(decision) {
         try {
-            const response = await window.maestro.fetch(`/debug/agents/${workflowID}/approve`, {
+            const response = await window.maestro.fetch(`/system/agents/${workflowID}/approve`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/x-www-form-urlencoded',

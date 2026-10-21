@@ -19,9 +19,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 )
 
 //go:embed templates/*
@@ -434,13 +434,11 @@ func (ui *kubernetesUI) createKubernetesDomainsTable() (*htmlutil.Table, error) 
 				}
 				tooltip += `</div>`
 				tooltipID := "domain-node-tt-" + template.HTMLEscapeString(node.Name)
-				buf.WriteString(fmt.Sprintf(
-					`<rack-node id="%s" node-id="%s" state="%s" style="display:none">%s</rack-node>`,
+				fmt.Fprintf(&buf, `<rack-node id="%s" node-id="%s" state="%s" style="display:none">%s</rack-node>`,
 					tooltipID,
 					template.HTMLEscapeString(node.Name),
 					state,
-					tooltip,
-				))
+					tooltip)
 			}
 			buf.WriteString(`</rack-heatmap>`)
 			return template.HTML(buf.String())

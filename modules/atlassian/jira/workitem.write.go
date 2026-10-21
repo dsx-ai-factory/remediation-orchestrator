@@ -17,13 +17,17 @@ import (
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 )
 
+// Write applies revisions to the work item. Only the fields the revisions
+// touch are fetched from Jira; WithFieldParticipation filters which revisions
+// are applied and defaults to all of them.
 func (wi *WorkItem) Write(ctx workflow.Context, revisions []*messaging.Revision, options ...ConfigOption) error {
-	cfg, err := newConfigFromWorkItem(ctx, wi, options...)
+	cfg, err := newConfigFromWorkItem(ctx, wi, append(options, forWrite(revisions))...)
 	if err != nil {
 		return err
 	}
@@ -118,15 +122,27 @@ func processRevisions(ctx workflow.Context, cfg *config, revisions []*messaging.
 						continue
 					}
 					// if we're writing comments, get the existing comments, in case we
-					// are editing or removing them.
-					if _, ok := cfg.FieldValues["comment"]; !ok {
+					// are editing or removing them. Edits and removals identify their
+					// target by item hint, so a plain add needs no existing comments.
+					var itemHint string
+					targetsExisting := rev.Header(MetadataKeyItemHint, &itemHint) && itemHint != ""
+					if _, ok := cfg.FieldValues["comment"]; !ok && (!cfg.narrowFetch || targetsExisting) {
 						// if key isn't set, then we're creating a new ticket, so nothign to get.
 						if cfg.WorkItem.Key != "" {
 							comments, err := getAllComments(ctx, cfg.WorkItem)
 							if err != nil {
 								return nil, err
 							}
-							cfg.FieldValues["comment"] = comments
+							if cfg.narrowFetch {
+								// AddRevision reads the current value as a comment page, the
+								// same shape the issue fetch returns.
+								cfg.FieldValues["comment"] = &atlassian.WorkItemCommentPageScheme{Comments: comments}
+							} else {
+								// Recorded histories stored the bare slice, which AddRevision
+								// can't search by item hint, so their edits were added as new
+								// comments. Keep that for replay.
+								cfg.FieldValues["comment"] = comments
+							}
 						}
 					}
 				}

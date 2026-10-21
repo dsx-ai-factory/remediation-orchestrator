@@ -11,7 +11,7 @@
 load("@aspect_bazel_lib//lib:jq.bzl", "jq")
 load("@rules_go//go:def.bzl", "GoInfo", "GoPath", "go_context", "go_path")
 
-def go_swag(name, deps, out, **kwargs):
+def go_swag(name, main, out, deps = [], **kwargs):
     """
     A macro that generates a Swagger file from Go libraries.
 
@@ -19,7 +19,8 @@ def go_swag(name, deps, out, **kwargs):
 
     Args:
         name: The name of the target.
-        deps: A list of Go libraries (`GoInfo`) that contain the sources for Swagger generation.
+        main: The Go library whose main.go holds the general API info.
+        deps: Other Go libraries (`GoInfo`) whose sources swag scans.
         out: The path to the output Swagger file to be generated.
         **kwargs: Additional attributes forwarded to the `_go_swag` rule.
 
@@ -29,12 +30,13 @@ def go_swag(name, deps, out, **kwargs):
     path = "%s.go_path" % name
     go_path(
         name = path,
-        deps = deps,
+        deps = [main] + deps,
         visibility = ["//visibility:private"],
     )
 
     _go_swag(
         name = name,
+        main = main,
         deps = deps,
         out = out,
         gopath_dep = path,
@@ -65,13 +67,12 @@ def _go_swag_impl(ctx):
         ctx.attr.gopath_dep.files.to_list()
     )
 
-    gopath = "$(pwd)/" + ctx.var["BINDIR"] + "/" + ctx.attr.gopath_dep[GoPath].gopath
+    gopath = "$(pwd)/" + ctx.attr.gopath_dep[GoPath].gopath_file.path
 
+    # Swag reads the general API info from the first directory.
     swaggo_dirs = []
-    for dep in ctx.attr.deps:
+    for dep in [ctx.attr.main] + ctx.attr.deps:
         swaggo_dirs.append("{gopath}/src/{importpath}".format(gopath = gopath, importpath = dep[GoInfo].importpath))
-
-    out_file = ctx.actions.declare_file(ctx.outputs.out.basename)
 
     # Create a wrapper script that will be executed by quiet_runner
     wrapper_script = ctx.actions.declare_file("{}_wrapper.sh".format(ctx.label.name))
@@ -89,12 +90,11 @@ export GOCACHE=$GOPATH/pkg
   --outputTypes json \
   -o . \
   --parseDependency
-cp {out_name} {out}
+cp swagger.json {out}
 """.format(
             godir = go_ctx.go.path[:-1 - len(go_ctx.go.basename)],
             gopath = gopath,
-            out = out_file.path,
-            out_name = out_file.basename,
+            out = ctx.outputs.out.path,
             swaggo_dirs = ",".join(swaggo_dirs),
             tool = ctx.file.swag_tool.path,
         ),
@@ -124,10 +124,14 @@ cp {out_name} {out}
 _go_swag = rule(
     implementation = _go_swag_impl,
     attrs = {
-        "deps": attr.label_list(
-            doc = "The Go libraries to generate srcs from",
+        "main": attr.label(
+            doc = "The Go library whose main.go holds the general API info",
             providers = [GoInfo],
             mandatory = True,
+        ),
+        "deps": attr.label_list(
+            doc = "The other Go libraries to generate srcs from",
+            providers = [GoInfo],
         ),
         "out": attr.output(
             doc = "The swagger file generated.",

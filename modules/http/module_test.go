@@ -27,7 +27,7 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/testsuite"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -97,6 +97,54 @@ func TestModuleConfigRequestTimeout(t *testing.T) {
 				t.Fatalf("requestTimeout() = %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestTransportErrorOmitsRequestURL(t *testing.T) {
+	server := httptest.NewServer(stdhttp.HandlerFunc(func(stdhttp.ResponseWriter, *stdhttp.Request) {}))
+	requestURL := server.URL + "/resource?token=synthetic-secret"
+	client := server.Client()
+	server.Close()
+
+	_, err := (&activities{client: client, timeout: time.Second}).do(t.Context(), requestActivityArgs{
+		Method: stdhttp.MethodGet,
+		URL:    requestURL,
+	})
+	if err == nil || !strings.Contains(err.Error(), "request failed") {
+		t.Fatalf("Do() error = %v, want safe request failure", err)
+	}
+	if strings.Contains(err.Error(), "synthetic-secret") {
+		t.Fatalf("Do() error exposed the request URL: %v", err)
+	}
+}
+
+func TestSecretNamesFromRequest(t *testing.T) {
+	args := requestActivityArgs{
+		URL:           "/resource?untrusted={secret:URL}",
+		URLBaseSecret: "BASE_URL",
+		Query:         map[string]any{"untrusted": "{secret:QUERY}", "limit": 500},
+		QuerySecrets:  map[string]string{"project": "PROJECT", "repeat": "BASE_URL"},
+		Body:          `{"untrusted":"{secret:BODY}"}`,
+		BodySecrets:   map[string]string{"organization": "ORGANIZATION"},
+		Headers:       map[string]string{"Authorization": "Bearer {secret:TOKEN}"},
+	}
+	got, err := secretNamesFromRequest(args)
+	if err != nil {
+		t.Fatalf("secretNamesFromRequest() error = %v", err)
+	}
+	want := []string{"TOKEN", "BASE_URL", "PROJECT", "ORGANIZATION"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("secretNamesFromRequest() = %v, want %v", got, want)
+	}
+}
+
+func TestSecretNamesFromRequestRejectsInvalidExplicitName(t *testing.T) {
+	_, err := secretNamesFromRequest(requestActivityArgs{
+		Body:        "{secret:}",
+		BodySecrets: map[string]string{"organization": "BAD NAME"},
+	})
+	if err == nil || !strings.Contains(err.Error(), "invalid secret name") {
+		t.Fatalf("secretNamesFromRequest() error = %v, want invalid name", err)
 	}
 }
 

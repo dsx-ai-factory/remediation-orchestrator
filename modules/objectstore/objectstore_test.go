@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func TestModuleFileSourceSpecs(t *testing.T) {
@@ -153,6 +153,17 @@ func TestModuleConfigValidate(t *testing.T) {
 			wantErr: "signer service account email is only supported for gcs backend",
 		},
 		{
+			name: "s3 rejects gcs credentials file",
+			config: ModuleConfig{
+				BucketName:      "bucket",
+				AccessKeyID:     "key",
+				SecretAccessKey: "secret",
+				BaseEndpoint:    "http://localhost:0",
+				CredentialsFile: "/etc/secrets/gcp/credentials.json",
+			},
+			wantErr: "credentials file is only supported for gcs backend",
+		},
+		{
 			name:   "gcs",
 			config: ModuleConfig{Backend: "gcs", BucketName: "bucket"},
 		},
@@ -163,6 +174,23 @@ func TestModuleConfigValidate(t *testing.T) {
 				BucketName:                "bucket",
 				SignerServiceAccountEmail: "maestro-gcs-signer@example.iam.gserviceaccount.com",
 			},
+		},
+		{
+			name: "gcs with credentials file",
+			config: ModuleConfig{
+				Backend:         "gcs",
+				BucketName:      "bucket",
+				CredentialsFile: "/etc/secrets/gcp/credentials.json",
+			},
+		},
+		{
+			name: "gcs rejects relative credentials file",
+			config: ModuleConfig{
+				Backend:         "gcs",
+				BucketName:      "bucket",
+				CredentialsFile: "credentials.json",
+			},
+			wantErr: "credentials file must be an absolute non-root path",
 		},
 	}
 

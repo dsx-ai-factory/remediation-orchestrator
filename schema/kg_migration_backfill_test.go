@@ -20,17 +20,18 @@ import (
 	"github.com/jackc/tern/v2/migrate"
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func TestMigrateTo160_RepairsDefaultKnowledgeGraphTenantUUID(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
 
-	migrateSchemaTo(t, pool, 160)
+	schematest.MigrateTo(t, pool, 160)
 
 	assertKnowledgeGraphCounts(t, pool, 2, 2)
 	assertKnowledgeGraphTenantUUIDs(t, pool, tenant.DefaultTenantUUID.String())
@@ -39,7 +40,7 @@ func TestMigrateTo160_RepairsDefaultKnowledgeGraphTenantUUID(t *testing.T) {
 
 func TestMigrateTo160_RepairsExplicitNullKnowledgeGraphTenantUUID(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
 	_, err := pool.Exec(t.Context(), `
 		ALTER TABLE knowledgegraph_facts ADD COLUMN tenant_uuid uuid DEFAULT '00000000-0000-0000-0000-000000000001';
@@ -63,7 +64,7 @@ func TestMigrateTo160_RepairsExplicitNullKnowledgeGraphTenantUUID(t *testing.T) 
 		t.Fatalf("explicit null knowledge graph tenant UUID count = %d, want 1", nullTenantUUIDs)
 	}
 
-	migrateSchemaTo(t, pool, 160)
+	schematest.MigrateTo(t, pool, 160)
 
 	assertKnowledgeGraphCounts(t, pool, 2, 2)
 	assertKnowledgeGraphTenantUUIDs(t, pool, tenant.DefaultTenantUUID.String())
@@ -72,13 +73,13 @@ func TestMigrateTo160_RepairsExplicitNullKnowledgeGraphTenantUUID(t *testing.T) 
 
 func TestMigrateTo160_DoesNotInferTenantFromNodeHistory(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO node_history (tenant_uuid, hostname, workflow_id, event_type)
 		VALUES (@tenant_uuid::uuid, @hostname, @workflow_id, 'SEEN')
 	`, pgx.NamedArgs{
-		"tenant_uuid": testTenantUUID,
+		"tenant_uuid": schematest.TestTenantUUID,
 		"hostname":    "slurm-host",
 		"workflow_id": "producer-evidence-workflow",
 	})
@@ -86,7 +87,7 @@ func TestMigrateTo160_DoesNotInferTenantFromNodeHistory(t *testing.T) {
 		t.Fatalf("seed node_history tenant evidence: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 160)
+	schematest.MigrateTo(t, pool, 160)
 
 	assertKnowledgeGraphCounts(t, pool, 2, 2)
 	assertKnowledgeGraphTenantUUIDs(t, pool, tenant.DefaultTenantUUID.String())
@@ -95,13 +96,13 @@ func TestMigrateTo160_DoesNotInferTenantFromNodeHistory(t *testing.T) {
 
 func TestMigrateTo166_AddsNotValidTenantUUIDCheckForLightweight160(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
 	seedLightweightKnowledgeGraphTenantMigrationState(t, pool)
-	migrateSchemaTo(t, pool, 164)
+	schematest.MigrateTo(t, pool, 164)
 	seedNullableKnowledgeGraphTenantUUID(t, pool)
 
-	migrateSchemaTo(t, pool, 166)
+	schematest.MigrateTo(t, pool, 166)
 
 	assertKnowledgeGraphCounts(t, pool, 2, 2)
 	assertTenantUUIDColumn(t, pool, "knowledgegraph_facts", false, true)
@@ -123,13 +124,13 @@ func TestMigrateTo166_AddsNotValidTenantUUIDCheckForLightweight160(t *testing.T)
 
 func TestMigrateTo167_RepairsExistingNullTenantUUIDsFromLightweight160(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
 	seedLightweightKnowledgeGraphTenantMigrationState(t, pool)
-	migrateSchemaTo(t, pool, 164)
+	schematest.MigrateTo(t, pool, 164)
 	seedNullableKnowledgeGraphTenantUUID(t, pool)
 
-	migrateSchemaTo(t, pool, 167)
+	schematest.MigrateTo(t, pool, 167)
 
 	assertKnowledgeGraphCounts(t, pool, 2, 2)
 	assertKnowledgeGraphTenantUUIDs(t, pool, tenant.DefaultTenantUUID.String())
@@ -141,13 +142,13 @@ func TestMigrateTo167_RepairsExistingNullTenantUUIDsFromLightweight160(t *testin
 
 func TestMigrateTo168_RepairsNullableTenantUUIDFromLightweight160(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
 	seedLightweightKnowledgeGraphTenantMigrationState(t, pool)
-	migrateSchemaTo(t, pool, 164)
+	schematest.MigrateTo(t, pool, 164)
 	seedNullableKnowledgeGraphTenantUUID(t, pool)
 
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 
 	assertKnowledgeGraphCounts(t, pool, 2, 2)
 	assertKnowledgeGraphTenantUUIDs(t, pool, tenant.DefaultTenantUUID.String())
@@ -158,10 +159,10 @@ func TestMigrateTo168_RepairsNullableTenantUUIDFromLightweight160(t *testing.T) 
 
 func TestMigrateTo160_AllowsTenantScopedKnowledgeGraphRanges(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 160)
+	schematest.MigrateTo(t, pool, 160)
 
 	seedTenantKnowledgeGraphFact(t, pool, tenant.DefaultTenantUUID.String(), "slurm", "shared-node", "default-hostname")
-	seedTenantKnowledgeGraphFact(t, pool, testTenantUUID, "slurm", "shared-node", "tenant-hostname")
+	seedTenantKnowledgeGraphFact(t, pool, schematest.TestTenantUUID, "slurm", "shared-node", "tenant-hostname")
 
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO knowledgegraph_facts (tenant_uuid, system, system_key)
@@ -183,11 +184,11 @@ func TestMigrateTo160_AllowsTenantScopedKnowledgeGraphRanges(t *testing.T) {
 
 func TestMigrateTo160_DownRestoresTenantBlindKnowledgeGraphSchema(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
-	migrateSchemaTo(t, pool, 160)
+	schematest.MigrateTo(t, pool, 160)
 
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 
 	assertKnowledgeGraphCounts(t, pool, 2, 2)
 	var tenantColumnExists bool
@@ -212,9 +213,9 @@ func TestMigrateTo160_DownRestoresTenantBlindKnowledgeGraphSchema(t *testing.T) 
 
 func TestMigrateTo160_DownFailsSafelyForTenantScopedKnowledgeGraphRanges(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 160)
+	schematest.MigrateTo(t, pool, 160)
 	seedTenantKnowledgeGraphFact(t, pool, tenant.DefaultTenantUUID.String(), "slurm", "shared-node", "default-hostname")
-	seedTenantKnowledgeGraphFact(t, pool, testTenantUUID, "slurm", "shared-node", "tenant-hostname")
+	seedTenantKnowledgeGraphFact(t, pool, schematest.TestTenantUUID, "slurm", "shared-node", "tenant-hostname")
 
 	err := schema.MigrateTo(t.Context(), slogt.New(t), pool.Config().ConnString(), 159)
 	if err == nil {
@@ -231,12 +232,12 @@ func TestMigrateTo160_DownFailsSafelyForTenantScopedKnowledgeGraphRanges(t *test
 
 func TestMigrate_PreservesDefaultKnowledgeGraphFromFull160(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
-	migrateSchemaTo(t, pool, 160)
+	schematest.MigrateTo(t, pool, 160)
 	seedTenantKnowledgeGraphFact(t, pool, tenant.DefaultTenantUUID.String(), "slurm", "default-node", "default-hostname")
 
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 
 	assertKnowledgeGraphCounts(t, pool, 3, 3)
 	assertKnowledgeGraphTenantUUIDs(t, pool, tenant.DefaultTenantUUID.String())
@@ -246,14 +247,14 @@ func TestMigrate_PreservesDefaultKnowledgeGraphFromFull160(t *testing.T) {
 
 func TestMigrateTo166_DownDropsTransientTenantUUIDCheck(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
 	seedLightweightKnowledgeGraphTenantMigrationState(t, pool)
-	migrateSchemaTo(t, pool, 164)
+	schematest.MigrateTo(t, pool, 164)
 	seedNullableKnowledgeGraphTenantUUID(t, pool)
-	migrateSchemaTo(t, pool, 166)
+	schematest.MigrateTo(t, pool, 166)
 
-	migrateSchemaTo(t, pool, 165)
+	schematest.MigrateTo(t, pool, 165)
 
 	assertMigrationVersion(t, pool, 165)
 	assertKnowledgeGraphCounts(t, pool, 2, 2)
@@ -265,12 +266,12 @@ func TestMigrateTo166_DownDropsTransientTenantUUIDCheck(t *testing.T) {
 
 func TestMigrateTo168_DownIsIrreversible(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 159)
+	schematest.MigrateTo(t, pool, 159)
 	seedLegacyKnowledgeGraphFacts(t, pool)
 	seedLightweightKnowledgeGraphTenantMigrationState(t, pool)
-	migrateSchemaTo(t, pool, 164)
+	schematest.MigrateTo(t, pool, 164)
 	seedNullableKnowledgeGraphTenantUUID(t, pool)
-	migrateSchemaTo(t, pool, 168)
+	schematest.MigrateTo(t, pool, 168)
 
 	err := schema.MigrateTo(t.Context(), slogt.New(t), pool.Config().ConnString(), 167)
 	var irreversibleErr migrate.IrreversibleMigrationError
@@ -364,7 +365,7 @@ func assertKnowledgeGraphTenantIndex(t *testing.T, pool *pgxpool.Pool) {
 
 func assertKnowledgeGraphTenantNotNullCheckNotValid(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	exists, validated := queryConstraint(t, pool, "knowledgegraph_facts", "knowledgegraph_facts_tenant_uuid_not_null")
+	exists, validated := schematest.QueryConstraint(t, pool, "knowledgegraph_facts", "knowledgegraph_facts_tenant_uuid_not_null")
 	if !exists {
 		t.Fatal("knowledgegraph_facts_tenant_uuid_not_null missing")
 	}

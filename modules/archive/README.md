@@ -43,7 +43,11 @@ extracted_file = ar.extract_file("file1.txt")
 # Extract multiple files matching a pattern
 matching_files = ar.extract_files("*.txt")  # Returns a list of files
 
-# Read content from an extracted file (using testing module)
+# Read content from an extracted file. testing.read_file_content is an
+# activity-backed binding that exists only where the static loader runs
+# (single-tenant deployments); under per-tenant loading the attribute does not
+# exist and the call fails when it runs. Extracted files still work as inputs
+# to other modules.
 content = testing.read_file_content(extracted_file)
 ```
 
@@ -85,7 +89,7 @@ dir_files = reader.extract_files("dir1/*.txt")
 
 # Process each extracted file
 for file in dir_files:
-    content = testing.read_file_content(file)
+    content = testing.read_file_content(file)  # single-tenant only, see above
     # Process content...
 ```
 

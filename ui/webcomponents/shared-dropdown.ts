@@ -13,9 +13,11 @@
  * Creates a single nve-dropdown element that is reused across many triggers,
  * avoiding the performance cost of hundreds of popover elements in the DOM.
  *
- * Triggers use the standard `popovertarget="<id>"` to associate with the
- * shared dropdown, and `data-dropdown-content-id="<template-id>"` to reference
- * a <template> element containing the menu items to clone.
+ * Triggers use `data-shared-dropdown-id="<id>"` to associate with the shared
+ * dropdown, and `data-dropdown-content-id="<template-id>"` to reference a
+ * <template> element containing the menu items to clone. A delegated click
+ * handler avoids installing an NVIDIA Elements ID-reference controller on
+ * every trigger.
  *
  * @example
  * ```html
@@ -26,7 +28,7 @@
  * <template id="actions-row-1">
  *   <nve-menu-item onclick="doThing('row1')">Action</nve-menu-item>
  * </template>
- * <nve-icon-button id="btn-1" popovertarget="my-actions" data-dropdown-content-id="actions-row-1"></nve-icon-button>
+ * <nve-icon-button data-shared-dropdown-id="my-actions" data-dropdown-content-id="actions-row-1"></nve-icon-button>
  * ```
  */
 
@@ -34,61 +36,121 @@ export type UseSharedDropdownOptions = {
     id: string
 }
 
-const sharedDropdowns = new Map<string, HTMLElement>()
+type SharedDropdownElement = HTMLElement & {
+    anchor: string | HTMLElement
+    showPopover(): void
+}
+
+type SharedDropdown = {
+    dropdown: SharedDropdownElement
+    menu: HTMLElement
+}
+
+const sharedDropdowns = new Map<string, SharedDropdown>()
+let delegatedClickHandlerInstalled = false
+
+function getSharedDropdownTrigger(event: MouseEvent): HTMLElement | undefined {
+    return event.composedPath().find((target): target is HTMLElement => {
+        return (
+            target instanceof HTMLElement &&
+            target.hasAttribute('data-shared-dropdown-id')
+        )
+    })
+}
+
+function toggleSharedDropdown(trigger: HTMLElement): void {
+    const dropdownId = trigger.getAttribute('data-shared-dropdown-id')
+    if (!dropdownId) {
+        throw new Error('Shared dropdown trigger is missing its dropdown ID')
+    }
+
+    const sharedDropdown = sharedDropdowns.get(dropdownId)
+    if (!sharedDropdown) {
+        throw new Error(`Shared dropdown not found: ${dropdownId}`)
+    }
+
+    const { dropdown, menu } = sharedDropdown
+    if (dropdown.anchor === trigger && dropdown.matches(':popover-open')) {
+        dropdown.hidePopover()
+        return
+    }
+
+    const contentId = trigger.getAttribute('data-dropdown-content-id')
+    if (!contentId) {
+        throw new Error('Shared dropdown trigger is missing its content ID')
+    }
+
+    const template = document.getElementById(contentId)
+    if (!(template instanceof HTMLTemplateElement)) {
+        throw new Error(`Shared dropdown template not found: ${contentId}`)
+    }
+
+    menu.replaceChildren(template.content.cloneNode(true))
+    // Process cloned nodes for HTMX so hx-* attributes (e.g. hx-post,
+    // hx-confirm on signal store actions) are initialized.
+    ;(window as any).htmx.process(menu)
+
+    // Passing the element itself avoids Elements resolving an ID reference by
+    // recursively walking the page's composed DOM for every row trigger.
+    dropdown.anchor = trigger
+    dropdown.hidden = false
+    // NVIDIA Elements wraps showPopover() to pass the anchor as the native
+    // popover source. Calling togglePopover() directly loses that association
+    // and positions the dropdown at the viewport origin.
+    dropdown.showPopover()
+}
+
+function installDelegatedClickHandler(): void {
+    if (delegatedClickHandlerInstalled) return
+
+    document.addEventListener(
+        'click',
+        function handleSharedDropdownClick(event) {
+            if (!(event instanceof MouseEvent)) return
+            const trigger = getSharedDropdownTrigger(event)
+            if (trigger) toggleSharedDropdown(trigger)
+        }
+    )
+    delegatedClickHandlerInstalled = true
+}
 
 export function useSharedDropdown({ id }: UseSharedDropdownOptions): void {
     if (sharedDropdowns.has(id)) return
 
-    const dropdown = document.createElement('nve-dropdown')
+    installDelegatedClickHandler()
+
+    const dropdown = document.createElement(
+        'nve-dropdown'
+    ) as SharedDropdownElement
     dropdown.id = id
+    dropdown.dataset.testid = `shared-dropdown-${id}`
     // Start hidden so the NVE popover controller doesn't auto-show at (0,0)
     // during connectedCallback. We remove hidden on first open attempt.
     dropdown.hidden = true
     const menu = document.createElement('nve-menu')
     dropdown.appendChild(menu)
-    document.body.appendChild(dropdown)
-    sharedDropdowns.set(id, dropdown)
-
-    // Populate menu content from the trigger's template before the dropdown opens.
-    // The nve-icon-button TypeNativePopoverTriggerController handles the click ->
-    // togglePopover() call via popovertarget. We intercept beforetoggle to swap content.
-    dropdown.addEventListener('beforetoggle', ((e: ToggleEvent) => {
-        if (e.newState !== 'open') return
-        // Un-hide on first real open so the popover can show
-        dropdown.hidden = false
-
-        const source = (e as ToggleEvent & { source?: HTMLElement }).source
-        if (!source) return
-
-        const contentId = source.getAttribute('data-dropdown-content-id')
-        if (!contentId) return
-
-        const template = document.getElementById(
-            contentId
-        ) as HTMLTemplateElement | null
-        if (!template) return
-
-        menu.replaceChildren(template.content.cloneNode(true))
-        // Process cloned nodes for HTMX so hx-* attributes (e.g. hx-post,
-        // hx-confirm on signal store actions) are initialized.
-        ;(window as any).htmx.process(menu)
-        dropdown.setAttribute('anchor', source.id)
-    }) as EventListener)
-
-    // Clear anchor on close so the next trigger's source isn't overridden
-    // by the previous anchor (the trigger controller reads anchor to resolve source)
-    dropdown.addEventListener('toggle', ((e: ToggleEvent) => {
-        if (e.newState === 'closed') {
-            dropdown.removeAttribute('anchor')
+    // Native dismissal must release the old row just like trigger toggling.
+    // beforetoggle runs synchronously, so a queued close cannot clear a new anchor.
+    dropdown.addEventListener(
+        'beforetoggle',
+        function releaseClosedAnchor(event) {
+            if (
+                event.target === dropdown &&
+                (event as ToggleEvent).newState === 'closed'
+            ) {
+                dropdown.anchor = ''
+            }
         }
-    }) as EventListener)
+    )
+    document.body.appendChild(dropdown)
+    sharedDropdowns.set(id, { dropdown, menu })
 }
 
 /**
  * Refresh shared dropdowns after HTMX swaps by ensuring they're still in the DOM.
  */
 export function refreshSharedDropdowns(): void {
-    for (const [, dropdown] of sharedDropdowns) {
+    for (const [, { dropdown }] of sharedDropdowns) {
         if (!dropdown.isConnected) {
             document.body.appendChild(dropdown)
         }

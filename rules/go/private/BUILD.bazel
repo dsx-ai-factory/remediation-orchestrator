@@ -7,3 +7,101 @@
 # disclosure or distribution of this material and related documentation
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
+
+load("@rules_python//python:defs.bzl", "py_test")
+load(":data_binaries_test.bzl", "fixture_data", "fixture_executable", "fixture_library")
+
+package(default_visibility = ["//visibility:public"])
+
+fixture_data(
+    name = "configuration",
+    testonly = True,
+)
+
+fixture_executable(
+    name = "direct",
+    testonly = True,
+    content = "direct\n",
+)
+
+fixture_executable(
+    name = "dependency",
+    testonly = True,
+    content = "dependency\n",
+)
+
+fixture_executable(
+    name = "embedded",
+    testonly = True,
+    content = "embedded\n",
+)
+
+fixture_executable(
+    name = "excluded",
+    testonly = True,
+    content = "excluded\n",
+)
+
+fixture_library(
+    name = "dependency_library",
+    testonly = True,
+    data = [
+        ":dependency",
+        ":direct",
+    ],
+)
+
+fixture_library(
+    name = "embedded_library",
+    testonly = True,
+    data = [":embedded"],
+)
+
+fixture_library(
+    name = "excluded_library",
+    testonly = True,
+    data = [":excluded"],
+    tags = ["no-data-deps"],
+)
+
+fixture_library(
+    name = "fixture_root",
+    testonly = True,
+    data = [
+        ":configuration",
+        ":direct",
+    ],
+    embed = [":embedded_library"],
+    deps = [
+        ":dependency_library",
+        ":excluded_library",
+    ],
+)
+
+fixture_library(
+    name = "direct_library",
+    testonly = True,
+    data = [":direct"],
+)
+
+fixture_library(
+    name = "empty_library",
+    testonly = True,
+    data = [":configuration"],
+)
+
+py_test(
+    name = "data_binaries_test",
+    size = "small",
+    srcs = ["data_binaries_test.py"],
+    args = [
+        "$(rootpath //rules/go/private/testdata/regular:layer)",
+        "$(rootpath //rules/go/private/testdata/custom:layer)",
+        "$(rootpath //rules/go/private/testdata/empty:layer)",
+    ],
+    data = [
+        "//rules/go/private/testdata/custom:layer",
+        "//rules/go/private/testdata/empty:layer",
+        "//rules/go/private/testdata/regular:layer",
+    ],
+)

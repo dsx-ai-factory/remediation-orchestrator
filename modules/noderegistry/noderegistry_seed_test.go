@@ -14,7 +14,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 func TestSeedDB(t *testing.T) {

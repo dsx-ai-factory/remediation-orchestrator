@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -25,9 +26,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome"
-	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay/callhome"
+	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay/callhome/v1"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // CallHomeDispatcher is the workflow-facing subset of the process call-home
@@ -35,6 +36,9 @@ import (
 type CallHomeDispatcher interface {
 	REST(context.Context, callhome.SessionKey, *callhomev1.RestRequest) (*callhomev1.RestResponse, error)
 	GRPC(context.Context, callhome.SessionKey, *callhomev1.GrpcRequest) (*callhomev1.GrpcResponse, error)
+	// OpenTunnel requires a context with a deadline; it bounds the tunnel's
+	// whole lifetime, not just setup.
+	OpenTunnel(context.Context, callhome.SessionKey, string) (net.Conn, error)
 }
 
 type unavailableCallHomeDispatcher struct{}
@@ -44,6 +48,10 @@ func (unavailableCallHomeDispatcher) REST(context.Context, callhome.SessionKey, 
 }
 
 func (unavailableCallHomeDispatcher) GRPC(context.Context, callhome.SessionKey, *callhomev1.GrpcRequest) (*callhomev1.GrpcResponse, error) {
+	return nil, errors.New("Agent call-home dispatcher is unavailable in metadata-only module construction")
+}
+
+func (unavailableCallHomeDispatcher) OpenTunnel(context.Context, callhome.SessionKey, string) (net.Conn, error) {
 	return nil, errors.New("Agent call-home dispatcher is unavailable in metadata-only module construction")
 }
 

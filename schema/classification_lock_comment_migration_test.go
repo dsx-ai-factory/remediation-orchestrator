@@ -16,25 +16,26 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 const classificationLockComment = "Temporal workflow RunID that holds the agent_running lock. NULL when state is not agent_running, or when the row predates claimer_run_id tracking. Same-RunID reclaim of agent_running is permitted (worker-crash orphan recovery within the same execution); cross-RunID hijack is refused."
 
 func TestMigrateTo156_UsesPublicSafeLockComment(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 156)
+	schematest.MigrateTo(t, pool, 156)
 	assertClassificationLockComment(t, pool)
 }
 
 func TestMigrateTo250_UpdatesAppliedLockCommentWithoutChangingRows(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 249)
-	failureID := seedHistoryParentFailure(t, pool, "comment-cleanup")
+	schematest.MigrateTo(t, pool, 249)
+	failureID := schematest.SeedHistoryParentFailure(t, pool, "comment-cleanup")
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO screentest_failure_classifications (tenant_uuid, failure_id, state, claimer_run_id, recovered_at)
 		VALUES (@tenant_uuid, @failure_id, 'agent_running', 'run-a', '2026-01-01T00:00:00Z');
-	`, pgx.NamedArgs{"tenant_uuid": testTenantUUID, "failure_id": failureID}); err != nil {
+	`, pgx.NamedArgs{"tenant_uuid": schematest.TestTenantUUID, "failure_id": failureID}); err != nil {
 		t.Fatalf("seed classification row: %v", err)
 	}
 	// A generic old comment models an already-applied history without publishing its wording.
@@ -47,7 +48,7 @@ func TestMigrateTo250_UpdatesAppliedLockCommentWithoutChangingRows(t *testing.T)
 	before := classificationCommentSnapshot(t, pool)
 
 	for _, version := range []int32{250, 249, 250, 250} {
-		migrateSchemaTo(t, pool, version)
+		schematest.MigrateTo(t, pool, version)
 		assertMigrationVersion(t, pool, version)
 		assertClassificationLockComment(t, pool)
 		if after := classificationCommentSnapshot(t, pool); after != before {

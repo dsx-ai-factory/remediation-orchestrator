@@ -6,7 +6,7 @@ description: Write and run your first Remediation Orchestrator script
 # Your First Script
 
 This guide picks up where the
-deployment checklist ends: a running, protected
+[deployment checklist](./deployment-checklist.md) ends: a running, protected
 Remediation Orchestrator deployment with an empty workflow list. It covers what a script is, how to write
 one, and how to get it running.
 
@@ -63,7 +63,7 @@ appears on the **Scripts** page in the UI.
 
 ## 3. Run it
 
-In the UI, go to **Debug > Workflow Management**, find the `greet` row, and
+In the UI, go to **Automation > Workflow Management**, find the `greet` row, and
 click **Run Workflow**. Enter `{"name": "world"}` as the request body.
 
 Alternatively, via curl:
@@ -76,7 +76,7 @@ curl -X POST "$MAESTRO_URL/api/v1/script/greet.star/greet" \
 ```
 
 Remediation Orchestrator responds immediately with a workflow ID and runs asynchronously. You
-can observe the run under **Debug > Workflow Runs** in the UI, in the Temporal
+can observe the run under **Automation > Workflow Runs** in the UI, in the Temporal
 UI, or by polling the API — see
 [Getting results back](./script-development.md#getting-results-back).
 

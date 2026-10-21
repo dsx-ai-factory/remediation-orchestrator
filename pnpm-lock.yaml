@@ -57,19 +57,19 @@ importers:
         version: 1.2.3
       '@nvidia-elements/code':
         specifier: ^2.0.2
-        version: 2.0.2(@nvidia-elements/core@2.3.1)(@nvidia-elements/themes@2.0.0)
+        version: 2.0.2(@nvidia-elements/core@2.11.1)(@nvidia-elements/themes@2.0.1)
       '@nvidia-elements/core':
-        specifier: ^2.3.1
-        version: 2.3.1(@nvidia-elements/themes@2.0.0)
+        specifier: 2.11.1
+        version: 2.11.1(@nvidia-elements/themes@2.0.1)
       '@nvidia-elements/monaco':
         specifier: ^2.0.2
-        version: 2.0.2(@nvidia-elements/core@2.3.1)(@nvidia-elements/themes@2.0.0)
+        version: 2.0.2(@nvidia-elements/core@2.11.1)(@nvidia-elements/themes@2.0.1)
       '@nvidia-elements/styles':
         specifier: ^2.1.2
-        version: 2.1.2(@nvidia-elements/themes@2.0.0)
+        version: 2.1.2(@nvidia-elements/themes@2.0.1)
       '@nvidia-elements/themes':
-        specifier: ^2.0.0
-        version: 2.0.0
+        specifier: 2.0.1
+        version: 2.0.1
       '@nvidia/foundations-tailwind-plugin':
         specifier: ^1.7.0
         version: 1.7.0
@@ -145,7 +145,7 @@ importers:
         version: 0.65.0(eslint@10.8.1)
       '@nvidia-elements/lint':
         specifier: ^2.3.0
-        version: 2.3.0(@nvidia-elements/themes@2.0.0)(eslint@10.8.1)
+        version: 2.3.0(@nvidia-elements/themes@2.0.1)(eslint@10.8.1)
       '@tailwindcss/vite':
         specifier: 4.1.18
         version: 4.1.18(vite@7.3.1)
@@ -198,14 +198,14 @@ importers:
         specifier: ^0.1.9
         version: 0.1.9(mermaid@11.16.0)
       '@nvidia-elements/core':
-        specifier: ^2.3.1
-        version: 2.3.1(@nvidia-elements/themes@2.0.0)
+        specifier: 2.11.1
+        version: 2.11.1(@nvidia-elements/themes@2.0.1)
       '@nvidia-elements/styles':
         specifier: ^2.1.2
-        version: 2.1.2(@nvidia-elements/themes@2.0.0)
+        version: 2.1.2(@nvidia-elements/themes@2.0.1)
       '@nvidia-elements/themes':
-        specifier: ^2.0.0
-        version: 2.0.0
+        specifier: 2.0.1
+        version: 2.0.1
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -5204,26 +5204,26 @@ packages:
       fastq: 1.20.1
     dev: false
 
-  /@nvidia-elements/code@2.0.2(@nvidia-elements/core@2.3.1)(@nvidia-elements/themes@2.0.0):
+  /@nvidia-elements/code@2.0.2(@nvidia-elements/core@2.11.1)(@nvidia-elements/themes@2.0.1):
     resolution: {integrity: sha512-DmCWlLAHC112iXxglNtttvbjfiN/F5HyqzE4DhNnu66puuKjYqOtSYAegS/eR8jkg5i56/whYGTNZOmNIKAu5Q==}
     peerDependencies:
       '@nvidia-elements/core': ^2.1.1
       '@nvidia-elements/themes': ^2.0.0
     dependencies:
-      '@nvidia-elements/core': 2.3.1(@nvidia-elements/themes@2.0.0)
-      '@nvidia-elements/themes': 2.0.0
+      '@nvidia-elements/core': 2.11.1(@nvidia-elements/themes@2.0.1)
+      '@nvidia-elements/themes': 2.0.1
       highlight.js: 11.12.0
       lit: 3.3.3
       lit-html: 3.3.3
     dev: false
 
-  /@nvidia-elements/core@2.3.1(@nvidia-elements/themes@2.0.0):
-    resolution: {integrity: sha512-QhL1XzaPbDaru09E6cJrf91VmEDmg1OJs5cXz99US2H7RQWB92C2vw1sjLMOCuHaSMt7q9uhmnQ19IRTV4pgxQ==}
+  /@nvidia-elements/core@2.11.1(@nvidia-elements/themes@2.0.1):
+    resolution: {integrity: sha512-Gy6I0QdNv/3Sh+TZiH2hUcsmxWoCIRfjVwfeyf4VBnvJA76E+STXbRSMIT2BJ76fwVMJXUTUK7MiqvvAlXpyFQ==}
     peerDependencies:
-      '@nvidia-elements/themes': ^2.0.0
+      '@nvidia-elements/themes': ^2.0.1
     dependencies:
       '@nvidia-elements/forms': 2.0.6
-      '@nvidia-elements/themes': 2.0.0
+      '@nvidia-elements/themes': 2.0.1
       lit: 3.3.3
       lit-html: 3.3.3
     optionalDependencies:
@@ -5238,7 +5238,7 @@ packages:
     resolution: {integrity: sha512-+pJStsxszCahu9z5LX8JSTzGqitxVdVF0pD7SrLgmiI0pkubpxgppUgzjydFjXpQmkHGbVkfxnq2VQkxb3tFDA==}
     dev: false
 
-  /@nvidia-elements/lint@2.3.0(@nvidia-elements/themes@2.0.0)(eslint@10.8.1):
+  /@nvidia-elements/lint@2.3.0(@nvidia-elements/themes@2.0.1)(eslint@10.8.1):
     resolution: {integrity: sha512-2ADSsAYvkhxMGO2BUjrOyP6Ffo2upoLFoGYjpyG2bsF5lFUz50LqThc8rYAqVxeDwFO5bHeys/YNdCA0EOeu7g==}
     peerDependencies:
       '@nvidia-elements/themes': ^2.0.0
@@ -5249,34 +5249,34 @@ packages:
       '@eslint/json': 1.2.0
       '@html-eslint/eslint-plugin': 0.61.0(eslint@10.8.1)
       '@html-eslint/parser': 0.61.0
-      '@nvidia-elements/themes': 2.0.0
+      '@nvidia-elements/themes': 2.0.1
       eslint: 10.8.1
       minisearch: 7.2.0
     dev: true
 
-  /@nvidia-elements/monaco@2.0.2(@nvidia-elements/core@2.3.1)(@nvidia-elements/themes@2.0.0):
+  /@nvidia-elements/monaco@2.0.2(@nvidia-elements/core@2.11.1)(@nvidia-elements/themes@2.0.1):
     resolution: {integrity: sha512-XuGoxXISTopCIea8r+Xw1cVhcdoSxQUY6RqjXXUwYgQu/pluRmH57AFXjTCJZyKqH2Eklsnl+FZ5VICWyQH27g==}
     peerDependencies:
       '@nvidia-elements/core': ^2.1.1
       '@nvidia-elements/themes': ^2.0.0
     dependencies:
-      '@nvidia-elements/core': 2.3.1(@nvidia-elements/themes@2.0.0)
+      '@nvidia-elements/core': 2.11.1(@nvidia-elements/themes@2.0.1)
       '@nvidia-elements/forms': 2.0.6
-      '@nvidia-elements/themes': 2.0.0
+      '@nvidia-elements/themes': 2.0.1
       lit: 3.3.3
       lit-html: 3.3.3
     dev: false
 
-  /@nvidia-elements/styles@2.1.2(@nvidia-elements/themes@2.0.0):
+  /@nvidia-elements/styles@2.1.2(@nvidia-elements/themes@2.0.1):
     resolution: {integrity: sha512-bAOmgXsl2OHEiUz/36YmE4qgoTLAqfkACHmSGY5W2yWilnokRg9QMhefcyEqZzvGNb9LTK6UGEk0kt2Us0FDMA==}
     peerDependencies:
       '@nvidia-elements/themes': ^2.0.0
     dependencies:
-      '@nvidia-elements/themes': 2.0.0
+      '@nvidia-elements/themes': 2.0.1
     dev: false
 
-  /@nvidia-elements/themes@2.0.0:
-    resolution: {integrity: sha512-uGD7O5qvYVhn9c5i/c7QYGdkVxWvXFU8oFDJKNvOnYgT1H7EBImtMt4naDBTN4TBdtzkeq06Ai4CCWN3MAC1MA==}
+  /@nvidia-elements/themes@2.0.1:
+    resolution: {integrity: sha512-lDYOquitL7N09MaRGIjtbLRbRibH5NSMPvWaL763ENSJEgLDpJprnkCnInz7s+n7lJ5vtfvh/9IbyzcgVCQrLQ==}
 
   /@nvidia/foundations-tailwind-plugin@1.7.0:
     resolution: {integrity: sha512-fqkyueTU4c6ecz5jbz9VWo5VyogIdMjzaWzsjMhhmBMoZwGhz7XFyhI+d30Z1Ou2LdoUaJYv9A+MvATyJBZH0A==}

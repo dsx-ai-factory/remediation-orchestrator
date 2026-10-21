@@ -36,10 +36,10 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 const (
@@ -60,6 +60,7 @@ func (mod *Service) registerCDCRoutes(mux *authz.AuthorizedMux) {
 	mux.HandleFunc("GET /lakehouse/cdc/status", rbac.ScopeWorkflowList, mod.handleCDCStatus)
 	mux.HandleFunc("POST /lakehouse/cdc/prepare-source", rbac.ScopeWorkflowOperate, mod.handleCDCPrepareSource)
 	mux.HandleFunc("POST /lakehouse/cdc/clean-source", rbac.ScopeWorkflowOperate, mod.handleCDCCleanSource)
+	mux.HandleFunc("POST /lakehouse/cdc/repair", rbac.ScopeWorkflowOperate, mod.handleCDCRepair) // cdc_repair_workflow.go
 }
 
 // cdcWorkflowRunning reports whether the given fixed-ID workflow is currently

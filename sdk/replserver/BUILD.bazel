@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_file.bzl", "copy_file")
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+# See //tools/maestro_env_check/README.md.
+SNIPPET_SCRIPTS = [
+    "maestro_node_health_check.star",
+    "maestro_single_node_validation.star",
+    "maestro_slurm_env_validation.star",
+    "maestro_ssh_validation.star",
+]
+
+[copy_file(
+    name = "copy_" + s.replace(".", "_"),
+    src = "//tools/maestro_env_check:" + s,
+    out = "scripts/" + s,
+) for s in SNIPPET_SCRIPTS]
+
+go_library(
+    name = "replserver",
+    srcs = [
+        "repl_activities.go",
+        "repl_cell_analysis.go",
+        "repl_chat.go",
+        "repl_list_ui.go",
+        "repl_runner.go",
+        "repl_server.go",
+        "repl_template_funcs.go",
+        "repl_workflow.go",
+    ],
+    embedsrcs = [
+        "templates/repl_detail.html",
+        "templates/repl_list.html",
+    ] + ["scripts/" + s for s in SNIPPET_SCRIPTS],  # keep
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/replserver",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/core",
+        "//sdk/htmlutil",
+        "//sdk/identity",
+        "//sdk/md",
+        "//sdk/router",
+        "//sdk/scriptrt",
+        "//sdk/scriptworkflow",
+        "//sdk/store",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/worker",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "replserver_test",
+    srcs = [
+        "repl_activities_test.go",
+        "repl_cell_analysis_test.go",
+        "repl_chat_test.go",
+        "repl_server_test.go",
+        "repl_tenant_test.go",
+        "repl_workflow_replay_test.go",
+        "repl_workflow_test.go",
+    ],
+    data = glob(["testdata/**"]),
+    embed = [":replserver"],
+    embedsrcs = ["testdata/replay/default_tenant_pre_runtimebuilder.json"],
+    deps = [
+        "//modules/builtins",
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/core",
+        "//sdk/identity",
+        "//sdk/scriptrt",
+        "//sdk/scriptworkflow",
+        "//sdk/store/mockstore",
+        "//sdk/temporaltest",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/worker",
+        "//sdk/workflowexec",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_api//workflow/v1:workflow",
+        "@io_temporal_go_api//workflowservice/v1:workflowservice",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//worker",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = ["//sdk/replserver:templates"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/repl_detail.html",
+        "templates/repl_list.html",
+    ],
+)
+
+js_library(
+    name = "replserver_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)

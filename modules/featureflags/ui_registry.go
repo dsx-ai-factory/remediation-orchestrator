@@ -10,17 +10,17 @@
 
 package featureflags
 
-import "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+import "github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 
 func (fm *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{
 		ModuleName: "featureflags",
 		NavItems: []tenant.NavItem{{
-			ID:    "debug",
-			Label: "Debug",
-			Order: 900,
+			ID:    tenant.NavGroupSystem,
+			Label: tenant.NavGroupSystemLabel,
+			Order: tenant.NavGroupSystemOrder,
 			Children: []tenant.NavItem{
-				{ID: "debug-feature-flags", Label: "Feature Flags", Path: "/debug/feature-flags", Order: 80},
+				{ID: "system-feature-flags", Label: "Feature Flags", Path: "/system/feature-flags", Order: 80},
 			},
 		}},
 	}

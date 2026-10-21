@@ -1,10 +1,11 @@
 ---
+sidebar_label: Using Agents
 sidebar_position: 5
 ---
 
-<a id="using-the-maestro-agent"></a>
-
 # Using the Remediation Orchestrator Agent
+
+<a id="using-the-maestro-agent"></a>
 
 ## What Are Agents?
 
@@ -93,17 +94,17 @@ read existing integrations.
 
 Keep the first version boring: one or two non-disruptive diagnostic tools, clear choices, and a
 prompt that tells the agent when to stop. Add remediation tools only after the diagnostic loop is
-easy to inspect in `/debug/agents`.
+easy to inspect in `/system/agents`.
 
 ## Where To Watch Runs
 
-Agent runs are visible in the Remediation Orchestrator debug UI:
+Agent runs are visible in the Remediation Orchestrator UI under **System > Agents**:
 
 | Route | Use |
 | --- | --- |
-| `/debug/agents` | List and inspect individual agent runs. |
-| `/debug/agents/dashboard` | Dashboard view for agent run trends and outcomes. |
-| `/debug/agents/{workflowID}?run_id=...` | Detail page for a specific run. |
+| `/system/agents` | List and inspect individual agent runs. |
+| `/dashboards/agents` | Dashboard view for agent run trends and outcomes. |
+| `/system/agents/{workflowID}?run_id=...` | Detail page for a specific run. |
 
 Use these while developing prompts and tools. They make it much easier to see what the agent tried,
 what each tool returned, and why it chose the route it chose.
@@ -130,7 +131,7 @@ result = agent.execute(
 | `choices` | yes | A dict of final choice ID to human-readable meaning. The agent must eventually call `choose("CHOICE", "DESCRIPTION")` with one of these IDs. |
 | `tools` | yes | A list of tool functions, tool names, or tool dicts. Details below. |
 | `tool_params` | yes | A nested dict consumed by `param(module, key)` inside tools. All statically referenced params are validated before the child workflow starts. |
-| `label` | no | Stored in `agent_runs.agent_label` and shown in `/debug/agents`. Defaults to `default`. Use a stable label like `diagnosis`, `CW`, or `failure_handler`. |
+| `label` | no | Stored in `agent_runs.agent_label` and shown in `/system/agents`. Defaults to `default`. Use a stable label like `diagnosis`, `node-triage`, or `failure_handler`. |
 | `debug_metadata` | no | JSON-like metadata stored with the run for later analysis. This is not added to the prompt. |
 | `maestro = {"use_result": True}` | no | Generic Remediation Orchestrator call behavior. It wraps Starlark call errors in `Result`, but an agent decision of `choice == "ERROR"` is still a successful return value. |
 
@@ -422,22 +423,24 @@ Metrics emitted by the package:
 | `agent_max_iterations_reached_total` | Count of runs that hit the iteration cap. |
 | `agent_external_failures_total` | Parent-observed child workflow failures. |
 
-## Patterns In Current Star Scripts
+## Reusable Agent Tool Patterns
 
-`workflow_scripts/_shared/shared_ociagent.star` defines reusable tools, a profile builder, and
-`ociagent.run_agent_triage`. Callers such as `workflow_scripts/oci-aga/breakfix.star` override the
-choice taxonomy to match FSM states, then route by `agent_result.choice`.
+Separate shared agent tools from the workflow that consumes their decisions.
+The following script names are placeholders; use the corresponding scripts in
+your own repository.
 
-`workflow_scripts/example-dc/break_fix.star` uses a large tool bundle. It pre-filters GPU-specific
-tools based on hostname, passes separate `runbooks`, `redfish`, `command`, `local`, and `teleport`
-param namespaces, and labels one diagnostic run as `CW`.
-
-`workflow_scripts/nb-hel-001/agent_tools.star` keeps diagnostic tools in a loaded helper script.
-`workflow_scripts/nb-hel-001/break_fix.star` imports `run_agent_diagnosis`, proving that loaded
-tool functions are supported as long as they are explicitly bound into the script closure.
-
-`workflow_scripts/example-dc/load_test.star` is the minimal loaded-tool smoke test: it loads
-`classify_value` from `tools.star`, passes `[classify_value]`, and calls `agent.execute(...)`.
+- A shared helper such as `shared_agent_tools.star` can define diagnostic tools,
+  build a parameter profile, and expose a `run_agent_triage` function. Each
+  calling workflow chooses the final-choice taxonomy to match its state machine.
+- A workflow can select the tools it needs before invoking the agent and pass
+  separate `command` and `http` parameter namespaces. Give each agent invocation
+  a descriptive label such as `node-triage`.
+- Keep diagnostic tools in a helper such as `agent_tools.star`, then explicitly
+  load `run_agent_diagnosis` into the entrypoint script. Loaded tools must be
+  bound into the calling script's closure to be available to the agent.
+- For a small loaded-tool smoke test, define `classify_value` in `tools.star`,
+  load it into the calling script, pass `[classify_value]`, and invoke
+  `agent.execute` with a small parameter map.
 
 ## Recommended Shape For Production Agents
 
@@ -485,7 +488,7 @@ Be explicit:
 - Put the choice taxonomy near the workflow code that consumes it.
 - Keep tool docstrings operational, not vague. Include disruption level and return schema.
 - Return structured, small outputs. Do not dump unbounded logs unless the tool is intentionally a log tool.
-- Use stable `label` values so `/debug/agents` and dashboards stay useful.
+- Use stable `label` values so `/system/agents` and dashboards stay useful.
 - Use `debug_metadata` for comparison data that humans need later but the model should not consider.
 - Keep params in named namespaces and build the param map next to the tool list.
 - Convert expected module failures into tool outputs with `maestro = {"use_result": True}`.

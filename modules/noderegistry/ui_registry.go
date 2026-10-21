@@ -10,17 +10,17 @@
 
 package noderegistry
 
-import "github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+import "github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 
 func (n *Module) RegisterUI() *tenant.ModuleUI {
 	return &tenant.ModuleUI{
 		ModuleName: "noderegistry",
 		NavItems: []tenant.NavItem{{
-			ID:    "debug",
-			Label: "Debug",
-			Order: 900,
+			ID:    tenant.NavGroupSystem,
+			Label: tenant.NavGroupSystemLabel,
+			Order: tenant.NavGroupSystemOrder,
 			Children: []tenant.NavItem{
-				{ID: "debug-noderegistry", Label: "Node Registry", Path: "/debug/noderegistry", Order: 70},
+				{ID: "system-noderegistry", Label: "Node Registry", Path: "/system/noderegistry", Order: 30},
 			},
 		}},
 	}

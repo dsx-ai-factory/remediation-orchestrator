@@ -23,9 +23,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 func TestAgentIndexStoreDefaultsMissingTenantAndUpserts(t *testing.T) {
@@ -731,7 +731,7 @@ func TestAgentIndexStoreGetRunsByFailureIDAndSummaryID(t *testing.T) {
 			debugMetadata = json.RawMessage(meta)
 		}
 		return AgentRunRow{
-			WorkflowID:       "prism-failure-workflow",
+			WorkflowID:       "classification-failure-workflow",
 			RunID:            runID,
 			AgentLabel:       "classification-agent",
 			InitialPrompt:    "prompt",
@@ -947,7 +947,7 @@ func TestAgentIndexStoreGetRunsByFailureIDIsTenantScoped(t *testing.T) {
 		{tenantB, "tenant-b-failure-42"},
 	} {
 		insertAgentRun(t, store.Pool(), tc.tenantUUID, AgentRunRow{
-			WorkflowID:       "prism-failure-workflow",
+			WorkflowID:       "classification-failure-workflow",
 			RunID:            tc.runID,
 			AgentLabel:       "classification-agent",
 			InitialPrompt:    "prompt",
@@ -997,7 +997,7 @@ func TestAgentIndexStoreGetRunsBySummaryIDIsTenantScoped(t *testing.T) {
 		{tenantB, "tenant-b-summary-42"},
 	} {
 		insertAgentRun(t, store.Pool(), tc.tenantUUID, AgentRunRow{
-			WorkflowID:       "prism-summary-workflow",
+			WorkflowID:       "classification-summary-workflow",
 			RunID:            tc.runID,
 			AgentLabel:       "recommendation-agent",
 			InitialPrompt:    "prompt",
@@ -1050,7 +1050,7 @@ func TestAgentIndexStoreDebugMetadataIDMatching(t *testing.T) {
 		`{"summary_id": "also-not-a-number"}`,
 	} {
 		insertAgentRun(t, store.Pool(), tenant.DefaultTenantUUID, AgentRunRow{
-			WorkflowID:       "prism-failure-workflow",
+			WorkflowID:       "classification-failure-workflow",
 			RunID:            fmt.Sprintf("value-%d", i),
 			AgentLabel:       "classification-agent",
 			InitialPrompt:    "prompt",

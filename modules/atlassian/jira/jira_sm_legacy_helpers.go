@@ -20,10 +20,10 @@ import (
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -476,10 +476,11 @@ func transitionState(ctx workflow.Context, wi *WorkItem, state string, comment s
 
 // transformWorkItem applies a template to a work item
 func transformWorkItem(ctx workflow.Context, wi *WorkItem, template string) (string, error) {
-	// Get work item data for templating
-	_, err := wi.executeWorkItemGet(ctx, []string{"*all"}, []string{})
-	if err != nil {
-		return "", fmt.Errorf("failed to get work item data: %w", err)
+	// Version gate: recorded histories fetched the work item before failing.
+	if workflow.GetVersion(ctx, "jira-transform-skip-fetch", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		if _, err := wi.executeWorkItemGet(ctx, []string{"*all"}, []string{}); err != nil {
+			return "", fmt.Errorf("failed to get work item data: %w", err)
+		}
 	}
 
 	// Use the existing template mechanism

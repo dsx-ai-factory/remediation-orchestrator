@@ -19,17 +19,18 @@ import (
 	"sync"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/token"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/replserver"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/staticurl"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowserver"
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/replserver"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowserver"
 )
 
 // testClaimsMiddleware injects a hardcoded test user into every request.
@@ -145,17 +146,19 @@ func (env *Environment) startHTTPServer() error {
 	if env.Config.UseDynamicModuleLoading {
 		var dynamicMuxBuilder moduleloader.DynamicHTTPMuxBuilder
 		dynamicMuxBuilder, dynamicSetterLookup = moduleloader.NewCachedDynamicHTTPMuxBuilder(env.logger, env.TenantManager, moduleloader.ModuleInfra{
-			Store:                  env.Store,
-			Pool:                   env.Pool,
-			Logger:                 env.logger,
-			Authorizer:             authorizer,
-			TenantWorkflowExecutor: env.TenantWorkflowExecutor,
+			Infra: modules.Infra{
+				Store:                  env.Store,
+				Pool:                   env.Pool,
+				Logger:                 env.logger,
+				TenantWorkflowExecutor: env.TenantWorkflowExecutor,
+			},
+			Authorizer: authorizer,
 		}, env.Config.DynamicDefinitionOptions...)
 		tenantMuxResolver = moduleloader.NewTenantMuxResolver(dynamicMuxBuilder)
 	}
 	tenantRoutedMux := router.WithTenantRouting(env.MaestroMux, tenantMuxResolver)
 	handler := authz.WithAuthorizer(authorizer, tenantRoutedMux)
-	handler = router.WithRequestContext(env.TenantManager, nil, handler, env.processDatacenter, env.processCSP, staticProvider)
+	handler = router.WithRequestContext(env.TenantManager, nil, handler, staticProvider)
 	handler = temporalutil.WithTemporalRuntimeMiddleware(env.TemporalService.GetClient(), env.TemporalWorker.TaskQueue(), env.TemporalService.GetNamespace(), handler)
 	handler = withTestActorIdentity(handler)
 	if env.Config.Authorizer != nil {

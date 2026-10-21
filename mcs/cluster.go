@@ -33,6 +33,7 @@ type ClusterState struct {
 	renderers           *RendererRegistry
 	coverage            *commandCoverage
 	queuedJobPressure   bool
+	controllersDown     bool
 	veracityUploads     map[string]VeracityUploadRecord
 	objectStoreUploader ObjectStoreUploader
 }
@@ -126,6 +127,14 @@ func (c *ClusterState) SetQueuedJobPressure(enabled bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.queuedJobPressure = enabled
+}
+
+// SetControllersDown simulates every Slurm controller being down: scontrol ping
+// answers DOWN and exits non-zero
+func (c *ClusterState) SetControllersDown(down bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.controllersDown = down
 }
 
 func NewClusterState(nodeIDs ...string) *ClusterState {

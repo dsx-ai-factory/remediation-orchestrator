@@ -28,14 +28,14 @@ import (
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/workflowservice/v1"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 )
 
 //go:embed templates/*
@@ -65,7 +65,7 @@ func (n *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {
 }
 
 func (ui *noderegistryUI) registerRoutes(mux *authz.AuthorizedMux) {
-	mux.HandleFunc("GET /debug/noderegistry", rbac.ScopeNodeView, ui.noderegistryOverviewEndpoint)
+	mux.HandleFunc("GET /system/noderegistry", rbac.ScopeNodeView, ui.noderegistryOverviewEndpoint)
 	// API endpoint for getting a node by datacenter node ID
 	// @Summary Get Node by Datacenter Node ID
 	// @Description Returns detailed information about the specified datacenter node
@@ -243,15 +243,15 @@ func (ui *noderegistryUI) buildSyncTooltipHTML(sync SyncInfo, dataSourceName str
 	var b strings.Builder
 	b.WriteString(`<div style="font-size: 0.8rem;">`)
 	if statusText != "" {
-		b.WriteString(fmt.Sprintf(`<div><strong>Status:</strong> %s</div>`, statusText))
+		fmt.Fprintf(&b, `<div><strong>Status:</strong> %s</div>`, statusText)
 	}
 	if statusExplanation != "" {
-		b.WriteString(fmt.Sprintf(`<div style="margin-top: 8px;"><em>%s</em></div>`, statusExplanation))
+		fmt.Fprintf(&b, `<div style="margin-top: 8px;"><em>%s</em></div>`, statusExplanation)
 	}
 	if syncedBy != "" {
-		b.WriteString(fmt.Sprintf(`<div style="margin-top: 8px;"><strong>Synced by:</strong> %s</div>`, syncedBy))
+		fmt.Fprintf(&b, `<div style="margin-top: 8px;"><strong>Synced by:</strong> %s</div>`, syncedBy)
 	}
-	b.WriteString(fmt.Sprintf(`<div><strong>Time:</strong> %s</div>`, html.EscapeString(syncTime)))
+	fmt.Fprintf(&b, `<div><strong>Time:</strong> %s</div>`, html.EscapeString(syncTime))
 	b.WriteString("</div>")
 	return b.String()
 }
@@ -410,7 +410,7 @@ func (ui *noderegistryUI) createNoderegistryNodeTable() (*htmlutil.Table, error)
 	table, err := htmlutil.NewTable(
 		htmlutil.TableOptions{
 			ID:        "noderegistry-nodes",
-			BasePath:  "/debug/noderegistry",
+			BasePath:  "/system/noderegistry",
 			PageSizes: []int{25, 50, 100, 250},
 			FieldFormatters: map[string]htmlutil.FieldFormatter{
 				"ip": func(value any) template.HTML {
@@ -531,7 +531,7 @@ func (ui *noderegistryUI) createNoderegistryNodeTable() (*htmlutil.Table, error)
 					Format: "CSV",
 					Options: []htmlutil.ExportOption{
 						{Label: "Filtered", URL: "#"},
-						{Label: "Full", URL: "/debug/noderegistry?format=csv"},
+						{Label: "Full", URL: "/system/noderegistry?format=csv"},
 					},
 				},
 			},

@@ -17,7 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 const (
@@ -209,17 +209,32 @@ const (
 	OperatingSystemSiteStatusDeleting = "Deleting"
 )
 
-// Operating system definition types the NICo REST API lists. An Image
+// OperatingSystemType is a definition type the NICo REST API lists. An Image
 // definition is a disk image the site copies onto the node; an iPXE
 // definition is a boot script the node runs on its first boot. A TemplatedIpxe
 // definition references an iPXE template defined on the NICo side by id,
 // with parameters and artifacts; the API marks raw iPXE scripts deprecated
-// in its favour, and the reconciler does not create one yet.
+// in its favour, and the reconciler does not create one yet. Empty stands for
+// no type where the API treats the parameter as optional, such as the
+// listing filter.
+type OperatingSystemType string
+
 const (
-	OperatingSystemTypeImage         = "Image"
-	OperatingSystemTypeIPXE          = "iPXE"
-	OperatingSystemTypeTemplatedIPXE = "TemplatedIpxe"
+	OperatingSystemTypeImage         OperatingSystemType = "Image"
+	OperatingSystemTypeIPXE          OperatingSystemType = "iPXE"
+	OperatingSystemTypeTemplatedIPXE OperatingSystemType = "TemplatedIpxe"
 )
+
+// validate accepts the three types the REST API knows, or empty for no
+// filter. NICo answers an unknown type with a 400 whose body names nothing,
+// so the mistake is named here instead.
+func (t OperatingSystemType) validate() error {
+	switch t {
+	case "", OperatingSystemTypeImage, OperatingSystemTypeIPXE, OperatingSystemTypeTemplatedIPXE:
+		return nil
+	}
+	return fmt.Errorf("operating system type %q must be empty, %s, %s or %s", string(t), OperatingSystemTypeImage, OperatingSystemTypeIPXE, OperatingSystemTypeTemplatedIPXE)
+}
 
 // MatchesVPCPair returns true when the peering connects the two VPC IDs in either order.
 func (p *VPCPeering) MatchesVPCPair(vpcAID, vpcBID string) bool {

@@ -28,9 +28,9 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/workflowtest",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/dbtest",
-        "//internal/freeport",
-        "//internal/temporaltest",
+        "//sdk/dbtest",
+        "//sdk/freeport",
+        "//sdk/temporaltest",
         "//testenv/postgres",
         "@com_github_google_uuid//:uuid",
         "@com_github_neilotoole_slogt//:slogt",
@@ -38,5 +38,20 @@ go_library(
         "@io_temporal_go_sdk//client",
         "@org_golang_google_protobuf//types/known/durationpb",
         "@rules_go//go/runfiles",
+    ],
+)
+
+maestro_workflow_test(
+    name = "bcm_close_node_workflow_test",
+    srcs = [
+        "bcm_close_node_test.go",
+        "client_test.go",
+        "lifecycle_test.go",
+    ],
+    config = "testdata/maestro.toml",
+    script = "testdata/test_close_node.star",
+    deps = [
+        "//integration/sim/bcmsim",
+        "//modules/bcm",
     ],
 )

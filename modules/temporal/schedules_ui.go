@@ -23,12 +23,12 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 type scheduleRunInfo struct {
@@ -245,10 +245,10 @@ func (p *schedulesTableProvider) createSchedulesTable() (*htmlutil.Table, error)
 				switch run.Status {
 				case "COMPLETED":
 					colorVar = "var(--nve-ref-color-green-grass-1100)"
-					icon = "checkmark-circle"
+					icon = "checkmark-circle-solid"
 				case "FAILED":
 					colorVar = "var(--nve-ref-color-red-tomato-1100)"
-					icon = "x-circle"
+					icon = "x-circle-solid"
 				case "RUNNING":
 					colorVar = "var(--nve-ref-color-blue-cobalt-1100)"
 					icon = "running"
@@ -336,7 +336,7 @@ func (p *schedulesTableProvider) createSchedulesTable() (*htmlutil.Table, error)
 
 	return htmlutil.NewTable(htmlutil.TableOptions{
 		ID:              "schedules",
-		BasePath:        "/debug/schedules",
+		BasePath:        "/workflows/schedules",
 		Columns:         columns,
 		PageSizes:       []int{25, 50, 100, 250},
 		DefaultSort:     &htmlutil.SortOption{Column: "schedule_id", Direction: htmlutil.SortAsc},

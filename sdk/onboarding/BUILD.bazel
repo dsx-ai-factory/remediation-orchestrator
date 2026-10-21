@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "onboarding",
+    srcs = [
+        "onboarding_resume.go",
+        "server.go",
+        "smoketest_runner.go",
+        "tenants_ui.go",
+        "toml_generator.go",
+    ],
+    embedsrcs = glob(["templates/**"]),  # keep
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/onboarding",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//moduleloader",
+        "//modules",
+        "//sdk/auth",
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "//sdk/core",
+        "//sdk/htmlutil",
+        "//sdk/identity",
+        "//sdk/scriptrt",
+        "//sdk/smokescripts",
+        "//sdk/smoketeststore",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantstore",
+        "//sdk/workflowexec",
+        "@com_github_burntsushi_toml//:toml",
+        "@com_github_google_uuid//:uuid",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//serviceerror",
+        "@io_temporal_go_sdk//temporal",
+        "@org_golang_x_text//cases",
+        "@org_golang_x_text//language",
+    ],
+)
+
+go_test(
+    name = "onboarding_test",
+    srcs = [
+        "onboarding_resume_test.go",
+        "server_test.go",
+        "smoketest_runner_test.go",
+        "tenants_ui_test.go",
+        "testmain_test.go",
+        "toml_generator_test.go",
+    ],
+    data = glob(["testdata/**"]),
+    embed = [":onboarding"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//moduleloader",
+        "//modules",
+        "//modules/all",
+        "//modules/command",
+        "//modules/featureflags",
+        "//modules/history",
+        "//modules/kubernetes",
+        "//modules/metrics",
+        "//modules/noderegistry",
+        "//modules/noderegistry/scriptnoderegistrypopulator",
+        "//modules/noderegistry/syncnoderegistry",
+        "//modules/slurm",
+        "//modules/ssh",
+        "//modules/teleport",
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "//sdk/core",
+        "//sdk/dbtest",
+        "//sdk/identity",
+        "//sdk/router",
+        "//sdk/smokescripts",
+        "//sdk/smoketeststore",
+        "//sdk/temporalutil",
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "//sdk/tenantstore",
+        "//sdk/workflowexec",
+        "@com_github_burntsushi_toml//:toml",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@com_github_sebdah_goldie_v2//:goldie",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//temporal",
+    ],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/onboarding.html",
+        "templates/tenant_detail.html",
+        "templates/tenants.html",
+    ],
+)
+
+js_library(
+    name = "onboarding_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)

@@ -1,0 +1,56 @@
+# Temporal payload compression
+
+Set this environment variable on the Maestro process:
+
+```bash
+export MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION=true
+```
+
+Alternatively, pass `--temporal-payload-compression=true` when starting Maestro.
+Explicit CLI flags override environment variables. This setting belongs to
+deployment configuration, not the module TOML.
+
+The default is `false`. This is a process-wide Temporal client setting: it applies
+to all tenants sharing that process, requires a restart, and cannot be changed by
+updating a tenant's runtime module configuration. No SDK upgrade, object storage,
+external config file, or separate codec service is required.
+
+The client uses the Temporal Go SDK's zlib codec. It keeps a compressed payload
+only when the complete encoded payload is smaller than the original. SDK payload
+conversion covers activity inputs/results, workflow inputs/results, signals,
+queries, heartbeats, memos, and encoded failure details. Search attributes and
+manually encoded context headers retain their existing encoding. Existing histories
+are not rewritten. Compression reduces transport/storage size, not the size of the
+objects held in worker memory. Incompressible data can still exceed Temporal limits.
+
+Maestro always decodes both plain and `binary/zlib` payloads, even with the setting
+disabled. Replay, workflow analysis/timelines, agent history hydration, screentest
+memos, and tenant memo readers decode locally. No frontend changes or HTTP codec
+configuration are needed for Maestro's own views.
+
+## Metrics
+
+- `maestro_temporal_payload_size_bytes`
+- `maestro_temporal_payload_compression_total`
+- `maestro_temporal_codec_duration_seconds`
+- `maestro_temporal_codec_errors_total`
+- `maestro_temporal_payload_compression_enabled`
+
+Possible `source` values: `sdk`, `history`, `http`.
+
+## Temporal Web UI
+
+For Temporal's separate UI, configure its codec endpoint as
+`https://<maestro-host>/api/v1/temporal-codec`. Maestro serves the SDK protocol at
+`POST .../encode` and `POST .../decode`. These routes require authenticated
+deployment-wide `site:admin` access and enforced authorization, like Temporal Web;
+tenant-admin access alone does not grant access.
+
+Use Temporal Web hosted under the same origin as Maestro (`/temporal`). Configure
+the UI's `TEMPORAL_CODEC_ENDPOINT` and `TEMPORAL_CODEC_INCLUDE_CREDENTIALS=true`,
+or its browser codec settings. Cross-origin access from Temporal Cloud's hosted UI
+is not enabled by these routes. The endpoint is only for tools/UI: SDK clients and
+workers never call it to run workflows.
+
+References: [Temporal data converters](https://docs.temporal.io/develop/go/converters-and-encryption),
+[Temporal UI environment variables](https://docs.temporal.io/references/web-ui-environment-variables).

@@ -12,11 +12,13 @@ package objectstore
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	"cloud.google.com/go/storage"
 
 	"google.golang.org/api/iterator"
+	"google.golang.org/api/option"
 )
 
 type GCSClient interface {
@@ -40,6 +43,7 @@ type GCSBucketHandle interface {
 
 type GCSObjectHandle interface {
 	Attrs(ctx context.Context) (*storage.ObjectAttrs, error)
+	Generation(generation int64) GCSObjectHandle
 	NewRangeReader(ctx context.Context, offset, length int64) (io.ReadCloser, error)
 	NewWriter(ctx context.Context) io.WriteCloser
 }
@@ -84,6 +88,10 @@ func (w *gcsObjectWrapper) Attrs(ctx context.Context) (*storage.ObjectAttrs, err
 	return w.obj.Attrs(ctx)
 }
 
+func (w *gcsObjectWrapper) Generation(generation int64) GCSObjectHandle {
+	return &gcsObjectWrapper{obj: w.obj.Generation(generation)}
+}
+
 func (w *gcsObjectWrapper) NewRangeReader(ctx context.Context, offset, length int64) (io.ReadCloser, error) {
 	return w.obj.NewRangeReader(ctx, offset, length)
 }
@@ -103,14 +111,18 @@ func newGCSObjectStoreProvider(client GCSClient) ObjectStoreProvider {
 }
 
 func newGCSObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (ObjectStoreProvider, error) {
-	client, err := storage.NewClient(ctx)
+	clientOptions := []option.ClientOption{}
+	if mc.CredentialsFile != "" {
+		clientOptions = append(clientOptions, option.WithCredentialsFile(mc.CredentialsFile))
+	}
+	client, err := storage.NewClient(ctx, clientOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create GCS client: %w", err)
 	}
 
 	provider := &gcsObjectStoreProvider{client: &gcsClientWrapper{client: client}}
 	if mc.SignerServiceAccountEmail != "" {
-		signer := newLazyGCSIAMSigner(mc.SignerServiceAccountEmail)
+		signer := newLazyGCSIAMSignerWithCredentials(mc.SignerServiceAccountEmail, mc.CredentialsFile)
 		provider.signerServiceAccountEmail = mc.SignerServiceAccountEmail
 		provider.signBytes = signer.SignBytes
 	}
@@ -130,15 +142,25 @@ type lazyGCSIAMSigner struct {
 }
 
 func newLazyGCSIAMSigner(serviceAccountEmail string) *lazyGCSIAMSigner {
+	return newLazyGCSIAMSignerWithCredentials(serviceAccountEmail, "")
+}
+
+func newLazyGCSIAMSignerWithCredentials(serviceAccountEmail, credentialsFile string) *lazyGCSIAMSigner {
 	return &lazyGCSIAMSigner{
 		serviceAccountEmail: serviceAccountEmail,
 		name:                fmt.Sprintf("projects/-/serviceAccounts/%s", serviceAccountEmail),
-		newSignBlobFunc:     newGCSIAMSignBlobFunc,
+		newSignBlobFunc: func(ctx context.Context) (gcsSignBlobFunc, error) {
+			return newGCSIAMSignBlobFunc(ctx, credentialsFile)
+		},
 	}
 }
 
-func newGCSIAMSignBlobFunc(ctx context.Context) (gcsSignBlobFunc, error) {
-	client, err := credentials.NewIamCredentialsClient(ctx)
+func newGCSIAMSignBlobFunc(ctx context.Context, credentialsFile string) (gcsSignBlobFunc, error) {
+	clientOptions := []option.ClientOption{}
+	if credentialsFile != "" {
+		clientOptions = append(clientOptions, option.WithCredentialsFile(credentialsFile))
+	}
+	client, err := credentials.NewIamCredentialsClient(ctx, clientOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create IAM Credentials client: %w", err)
 	}
@@ -342,6 +364,96 @@ func (p *gcsObjectStoreProvider) CreateReadOnlyPresignedURL(ctx context.Context,
 		URL:          url,
 		Method:       http.MethodGet,
 		SignedHeader: map[string][]string{},
+	}, nil
+}
+
+func (p *gcsObjectStoreProvider) CreateImmutableWritePresignedURL(ctx context.Context, bucketName, objectKey string, duration time.Duration, l *slog.Logger) (*PresignedRequest, error) {
+	if bucketName == "" {
+		return nil, errors.New("bucket name is required")
+	}
+	if objectKey == "" {
+		return nil, errors.New("object key is required")
+	}
+
+	const generationHeader = "x-goog-if-generation-match"
+	l.Info("creating GCS immutable write URL", "bucket", bucketName, "key", objectKey)
+	opts := &storage.SignedURLOptions{
+		Method:  http.MethodPut,
+		Expires: time.Now().Add(duration),
+		Headers: []string{generationHeader + ":0"},
+	}
+	if p.signerServiceAccountEmail != "" {
+		signBytes, err := p.signBytesFunc(ctx)
+		if err != nil {
+			return nil, err
+		}
+		opts.GoogleAccessID = p.signerServiceAccountEmail
+		opts.SignBytes = signBytes
+		opts.Scheme = storage.SigningSchemeV4
+	}
+
+	url, err := p.client.Bucket(bucketName).SignedURL(objectKey, opts)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create immutable write URL: %w", err)
+	}
+	return &PresignedRequest{
+		URL:          url,
+		Method:       http.MethodPut,
+		SignedHeader: map[string][]string{generationHeader: {"0"}},
+	}, nil
+}
+
+func (p *gcsObjectStoreProvider) VerifyObject(ctx context.Context, bucketName, objectKey, expectedSHA256 string, expectedSize int64) (*VerifiedObject, error) {
+	if bucketName == "" {
+		return nil, errors.New("bucket name is required")
+	}
+	if objectKey == "" {
+		return nil, errors.New("object key is required")
+	}
+	if len(expectedSHA256) != sha256.Size*2 {
+		return nil, errors.New("expected SHA-256 must contain 64 hexadecimal characters")
+	}
+	if expectedSize <= 0 {
+		return nil, errors.New("expected size must be greater than zero")
+	}
+
+	object := p.client.Bucket(bucketName).Object(objectKey)
+	attrs, err := object.Attrs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reading object metadata: %w", err)
+	}
+	if attrs.Size != expectedSize {
+		return nil, fmt.Errorf("object size %d does not match expected size %d", attrs.Size, expectedSize)
+	}
+
+	reader, err := object.Generation(attrs.Generation).NewRangeReader(ctx, 0, -1)
+	if err != nil {
+		return nil, fmt.Errorf("opening object generation %d: %w", attrs.Generation, err)
+	}
+	hash := sha256.New()
+	readSize, readErr := io.Copy(hash, reader)
+	closeErr := reader.Close()
+	if readErr != nil {
+		return nil, fmt.Errorf("hashing object generation %d: %w", attrs.Generation, readErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("closing object generation %d: %w", attrs.Generation, closeErr)
+	}
+	if readSize != expectedSize {
+		return nil, fmt.Errorf("read size %d does not match expected size %d", readSize, expectedSize)
+	}
+
+	actualSHA256 := fmt.Sprintf("%x", hash.Sum(nil))
+	if !strings.EqualFold(actualSHA256, expectedSHA256) {
+		return nil, fmt.Errorf("object SHA-256 does not match expected digest")
+	}
+
+	return &VerifiedObject{
+		URI:        fmt.Sprintf("gs://%s/%s", bucketName, objectKey),
+		ObjectPath: objectKey,
+		Generation: attrs.Generation,
+		SHA256:     actualSHA256,
+		Size:       readSize,
 	}, nil
 }
 

@@ -18,8 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 var agentDashboardMaterializedViewNames = [...]string{
@@ -31,39 +32,39 @@ var agentDashboardMaterializedViewNames = [...]string{
 
 func TestMigrateTo205Through207_TenantScopesAgentDashboardMaterializedViews(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 204)
+	schematest.MigrateTo(t, pool, 204)
 
 	startedAt := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 	seedAgentDashboardAnalytics(t, pool, tenant.DefaultTenantUUID.String(), "default", "default description", startedAt, 10*time.Minute)
-	seedAgentDashboardAnalytics(t, pool, testTenantUUID, "tenant", "tenant description", startedAt, 20*time.Minute)
+	seedAgentDashboardAnalytics(t, pool, schematest.TestTenantUUID, "tenant", "tenant description", startedAt, 20*time.Minute)
 	refreshAgentDashboardMaterializedViews(t, pool)
 
-	migrateSchemaTo(t, pool, 205)
+	schematest.MigrateTo(t, pool, 205)
 
 	assertAgentDashboardMigration205State(t, pool, 2, 15)
 	refreshAgentDashboardMaterializedViews(t, pool)
 
-	migrateSchemaTo(t, pool, 206)
+	schematest.MigrateTo(t, pool, 206)
 
 	assertAgentDashboardMigration206State(t, pool)
 	refreshAgentDashboardMaterializedViews(t, pool)
 
-	migrateSchemaTo(t, pool, 207)
+	schematest.MigrateTo(t, pool, 207)
 
 	assertAgentDashboardMigration207State(t, pool)
 	refreshAgentDashboardMaterializedViews(t, pool)
 
-	migrateSchemaTo(t, pool, 206)
+	schematest.MigrateTo(t, pool, 206)
 
 	assertAgentDashboardMigration206State(t, pool)
 	refreshAgentDashboardMaterializedViews(t, pool)
 
-	migrateSchemaTo(t, pool, 205)
+	schematest.MigrateTo(t, pool, 205)
 
 	assertAgentDashboardMigration205State(t, pool, 2, 15)
 	refreshAgentDashboardMaterializedViews(t, pool)
 
-	migrateSchemaTo(t, pool, 204)
+	schematest.MigrateTo(t, pool, 204)
 
 	assertMigrationVersion(t, pool, 204)
 	assertGlobalAgentDashboardMaterializedViews(t, pool, "")
@@ -72,7 +73,7 @@ func TestMigrateTo205Through207_TenantScopesAgentDashboardMaterializedViews(t *t
 	assertGlobalAgentDashboardStats(t, pool, 2, 15)
 	refreshAgentDashboardMaterializedViews(t, pool)
 
-	migrateSchemaTo(t, pool, 207)
+	schematest.MigrateTo(t, pool, 207)
 
 	assertAgentDashboardMigration207State(t, pool)
 	refreshAgentDashboardMaterializedViews(t, pool)
@@ -80,24 +81,24 @@ func TestMigrateTo205Through207_TenantScopesAgentDashboardMaterializedViews(t *t
 
 func TestMigrateTo206_PopulatesAgentDashboardMaterializedViewsBeforeSwap(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 204)
+	schematest.MigrateTo(t, pool, 204)
 
 	startedAt := time.Date(2026, time.July, 1, 12, 0, 0, 0, time.UTC)
 	seedAgentDashboardAnalytics(t, pool, tenant.DefaultTenantUUID.String(), "default", "default description", startedAt, 10*time.Minute)
-	migrateSchemaTo(t, pool, 205)
+	schematest.MigrateTo(t, pool, 205)
 	assertAgentDashboardMaterializedViewsUnpopulated(t, pool, "_new")
 
-	seedAgentDashboardAnalytics(t, pool, testTenantUUID, "tenant", "tenant description", startedAt, 20*time.Minute)
-	migrateSchemaTo(t, pool, 206)
+	seedAgentDashboardAnalytics(t, pool, schematest.TestTenantUUID, "tenant", "tenant description", startedAt, 20*time.Minute)
+	schematest.MigrateTo(t, pool, 206)
 
 	assertAgentDashboardMigration206State(t, pool)
 
-	migrateSchemaTo(t, pool, 207)
-	migrateSchemaTo(t, pool, 206)
+	schematest.MigrateTo(t, pool, 207)
+	schematest.MigrateTo(t, pool, 206)
 	assertAgentDashboardMaterializedViewsUnpopulated(t, pool, "_old")
 
 	seedAgentDashboardAnalytics(t, pool, tenant.DefaultTenantUUID.String(), "late", "late description", startedAt, 30*time.Minute)
-	migrateSchemaTo(t, pool, 205)
+	schematest.MigrateTo(t, pool, 205)
 
 	assertAgentDashboardMigration205State(t, pool, 3, 20)
 }
@@ -131,7 +132,7 @@ func assertCanonicalTenantAgentDashboardState(t *testing.T, pool *pgxpool.Pool) 
 	t.Helper()
 	assertTenantAgentDashboardMaterializedViews(t, pool, "")
 	assertTenantAgentDashboardStats(t, pool, tenant.DefaultTenantUUID.String(), "default description", 10)
-	assertTenantAgentDashboardStats(t, pool, testTenantUUID, "tenant description", 20)
+	assertTenantAgentDashboardStats(t, pool, schematest.TestTenantUUID, "tenant description", 20)
 }
 
 func seedAgentDashboardAnalytics(t *testing.T, pool *pgxpool.Pool, tenantUUID, suffix, description string, startedAt time.Time, duration time.Duration) {

@@ -24,19 +24,19 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptworkflow"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflownames"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflownames"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
@@ -420,13 +420,13 @@ func (mod *Module) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {
 }
 
 func (mod *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {
-	mux.HandleFunc("GET /debug/agents", rbac.ScopeWorkflowView, mod.getAgentsHandler)
-	mux.HandleFunc("GET /debug/agents/dashboard", rbac.ScopeWorkflowView, mod.getDashboardHandler)
-	mux.HandleFunc("GET /debug/agents/dashboard/duration_stats", rbac.ScopeWorkflowView, mod.getDurationStatsHandler)
-	mux.HandleFunc("GET /debug/agents/dashboard/choice_stats", rbac.ScopeWorkflowView, mod.getChoiceStatsHandler)
-	mux.HandleFunc("GET /debug/agents/dashboard/choice_over_time_stats", rbac.ScopeWorkflowView, mod.getChoiceOverTimeStatsHandler)
-	mux.HandleFunc("GET /debug/agents/{workflowID}", rbac.ScopeWorkflowView, mod.getAgentDetailHandler)
-	mux.HandleFunc("POST /debug/agents/{workflowID}/approve", rbac.ScopeWorkflowAdmin, mod.sendApprovalHandler)
+	mux.HandleFunc("GET /system/agents", rbac.ScopeWorkflowView, mod.getAgentsHandler)
+	mux.HandleFunc("GET /dashboards/agents", rbac.ScopeWorkflowView, mod.getDashboardHandler)
+	mux.HandleFunc("GET /dashboards/agents/duration_stats", rbac.ScopeWorkflowView, mod.getDurationStatsHandler)
+	mux.HandleFunc("GET /dashboards/agents/choice_stats", rbac.ScopeWorkflowView, mod.getChoiceStatsHandler)
+	mux.HandleFunc("GET /dashboards/agents/choice_over_time_stats", rbac.ScopeWorkflowView, mod.getChoiceOverTimeStatsHandler)
+	mux.HandleFunc("GET /system/agents/{workflowID}", rbac.ScopeWorkflowView, mod.getAgentDetailHandler)
+	mux.HandleFunc("POST /system/agents/{workflowID}/approve", rbac.ScopeWorkflowAdmin, mod.sendApprovalHandler)
 }
 
 // MaterializedViewManagerConfigs returns the materialized view configurations for this module.

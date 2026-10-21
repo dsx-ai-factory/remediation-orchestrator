@@ -162,7 +162,7 @@ func ADFToWikiMarkup(doc map[string]any) (string, error) {
 				if s == "" {
 					continue
 				}
-				sb.WriteString(fmt.Sprintf("# %s\n", strings.ReplaceAll(s, "\n", "\\\n")))
+				fmt.Fprintf(&sb, "# %s\n", strings.ReplaceAll(s, "\n", "\\\n"))
 				counter++
 			}
 			if sb.Len() > 0 {

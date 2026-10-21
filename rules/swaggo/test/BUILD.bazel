@@ -30,10 +30,8 @@ go_binary(
 go_swag(
     name = "swagger_docs",
     out = "swagger.json",
+    main = ":test_lib",
     tags = ["no-remote"],
-    deps = [
-        ":test_lib",
-    ],
 )
 
 diff_test(

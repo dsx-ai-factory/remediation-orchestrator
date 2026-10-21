@@ -25,8 +25,8 @@ import (
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/iterator"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/sliceutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sliceutil"
 )
 
 const (
@@ -190,11 +190,19 @@ func (ga *gcpActivities) StartInstance(ctx context.Context, args startInstanceAr
 }
 
 type (
+	reportHostAsFaultyReason struct {
+		Behavior    computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior
+		Description string
+	}
 	reportHostAsFaultyArgs struct {
 		InstanceName string
 		Zone         string
+		// Behavior and Description are retained for replay compatibility with
+		// workflow histories created before multiple fault reasons were supported.
 		Behavior     computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior
 		Description  string
+		FaultReasons []reportHostAsFaultyReason
+		RequestID    string
 	}
 	reportHostAsFaultyResult struct {
 		// this operation takes 10-12 minutes, and during the operation, the instance remains as RUNNING
@@ -205,28 +213,41 @@ type (
 func (ga *gcpActivities) ReportHostAsFaulty(ctx context.Context, args reportHostAsFaultyArgs) (*reportHostAsFaultyResult, error) {
 	l := activity.GetLogger(ctx)
 	zone := ga.getZone(args.Zone)
-	behaviorString := computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior_name[int32(args.Behavior)]
+	faultReasons := args.FaultReasons
+	if len(faultReasons) == 0 {
+		faultReasons = []reportHostAsFaultyReason{{
+			Behavior:    args.Behavior,
+			Description: args.Description,
+		}}
+	}
+
+	requestFaultReasons := make([]*computepb.InstancesReportHostAsFaultyRequestFaultReason, 0, len(faultReasons))
+	for _, reason := range faultReasons {
+		behaviorString := computepb.InstancesReportHostAsFaultyRequestFaultReason_Behavior_name[int32(reason.Behavior)]
+		requestFaultReasons = append(requestFaultReasons, &computepb.InstancesReportHostAsFaultyRequestFaultReason{
+			Behavior:    &behaviorString,
+			Description: &reason.Description,
+		})
+	}
 
 	l.Info("starting ReportHostAsFaulty activity",
 		slog.String("project", ga.config.Project),
 		slog.String("zone", zone),
-		slog.String("behavior", behaviorString),
-		slog.String("description", args.Description),
+		slog.Int("fault_reason_count", len(requestFaultReasons)),
+		slog.String("request_id", args.RequestID),
 		slog.String("instance", args.InstanceName))
 
 	req := &computepb.ReportHostAsFaultyInstanceRequest{
 		Instance: args.InstanceName,
 		InstancesReportHostAsFaultyRequestResource: &computepb.InstancesReportHostAsFaultyRequest{
 			DisruptionSchedule: ptr("IMMEDIATE"),
-			FaultReasons: []*computepb.InstancesReportHostAsFaultyRequestFaultReason{
-				{
-					Behavior:    &behaviorString,
-					Description: &args.Description,
-				},
-			},
+			FaultReasons:       requestFaultReasons,
 		},
 		Project: ga.config.Project,
 		Zone:    zone,
+	}
+	if args.RequestID != "" {
+		req.RequestId = &args.RequestID
 	}
 
 	clients, err := ga.clients(ctx)
@@ -1166,10 +1187,10 @@ type (
 //
 // The returned self-link set scales at ~80 bytes per node. At current scale this is well under
 // Temporal's 256KB warning / 2MB error thresholds, but if the node count grows past ~25k this
-// will need to change. The approach would be to cache the BCM response on the gcpActivities
-// struct with a TTL (see the artifacts module's cache pattern in artifacts.go) and move the
-// comparison into a per-GCP-page activity that reads from that cache, so no large payload
-// crosses the Temporal boundary at all.
+// will need to change. The approach would be to cache the BCM response on the
+// gcpActivities struct with a TTL and move the comparison into a per-GCP-page
+// activity that reads from that cache, so no large payload crosses the Temporal
+// boundary at all.
 func (ga *gcpActivities) FetchBCMCloudSelfLinks(ctx context.Context, _ fetchBCMCloudSelfLinksArgs) (*fetchBCMCloudSelfLinksResult, error) {
 	l := activity.GetLogger(ctx)
 

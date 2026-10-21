@@ -20,17 +20,18 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func TestMigrateTo190_AddsNonNullAgentTenantOwnership(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 188)
+	schematest.MigrateTo(t, pool, 188)
 	insertLegacyAgentRun(t, pool, "legacy-workflow", "legacy-run")
 
-	migrateSchemaTo(t, pool, 190)
+	schematest.MigrateTo(t, pool, 190)
 
 	var hasMissingValue bool
 	var missingValue string
@@ -58,7 +59,7 @@ func TestMigrateTo190_AddsNonNullAgentTenantOwnership(t *testing.T) {
 	assertAgentRunTenantUUID(t, pool, "old-writer-workflow", "old-writer-run", tenant.DefaultTenantUUID.String())
 
 	insertNonDefaultTenantAgentRun(t, pool, "tenant-workflow", "tenant-run")
-	assertAgentRunTenantUUID(t, pool, "tenant-workflow", "tenant-run", testTenantUUID)
+	assertAgentRunTenantUUID(t, pool, "tenant-workflow", "tenant-run", schematest.TestTenantUUID)
 
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO agent_runs (
@@ -75,11 +76,11 @@ func TestMigrateTo190_AddsNonNullAgentTenantOwnership(t *testing.T) {
 
 func TestMigrateTo190_DownRestoresAgentTenantlessSchema(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 188)
+	schematest.MigrateTo(t, pool, 188)
 	insertLegacyAgentRun(t, pool, "legacy-workflow", "legacy-run")
-	migrateSchemaTo(t, pool, 190)
+	schematest.MigrateTo(t, pool, 190)
 
-	migrateSchemaTo(t, pool, 188)
+	schematest.MigrateTo(t, pool, 188)
 
 	assertMigrationVersion(t, pool, 188)
 	var tenantColumnExists bool
@@ -109,7 +110,7 @@ func TestMigrateTo190_DownRestoresAgentTenantlessSchema(t *testing.T) {
 		t.Fatalf("legacy agent run count after migration 190 down = %d, want 1", runCount)
 	}
 
-	migrateSchemaTo(t, pool, 190)
+	schematest.MigrateTo(t, pool, 190)
 
 	assertMigrationVersion(t, pool, 190)
 	assertAgentTenantSchema(t, pool)
@@ -118,26 +119,26 @@ func TestMigrateTo190_DownRestoresAgentTenantlessSchema(t *testing.T) {
 
 func TestMigrateTo191_AddsAgentTenantRunIndex(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 190)
+	schematest.MigrateTo(t, pool, 190)
 	insertLegacyAgentRun(t, pool, "legacy-workflow", "legacy-run")
 
 	insertNonDefaultTenantAgentRun(t, pool, "tenant-workflow", "tenant-run")
 
-	migrateSchemaTo(t, pool, 191)
+	schematest.MigrateTo(t, pool, 191)
 
 	assertMigrationVersion(t, pool, 191)
 	assertAgentTenantRunIndex(t, pool)
 	assertUniqueConstraintColumns(t, pool, "agent_runs", "agent_runs_workflow_id_run_id_key", "workflow_id,run_id")
 
-	migrateSchemaTo(t, pool, 190)
+	schematest.MigrateTo(t, pool, 190)
 
 	assertMigrationVersion(t, pool, 190)
 	assertIndexMissing(t, pool, "agent_runs_tenant_workflow_run_key")
 	assertAgentTenantSchema(t, pool)
 	assertAgentRunTenantUUID(t, pool, "legacy-workflow", "legacy-run", tenant.DefaultTenantUUID.String())
-	assertAgentRunTenantUUID(t, pool, "tenant-workflow", "tenant-run", testTenantUUID)
+	assertAgentRunTenantUUID(t, pool, "tenant-workflow", "tenant-run", schematest.TestTenantUUID)
 
-	migrateSchemaTo(t, pool, 191)
+	schematest.MigrateTo(t, pool, 191)
 
 	assertMigrationVersion(t, pool, 191)
 	assertAgentTenantRunIndex(t, pool)
@@ -194,11 +195,11 @@ func TestMigrateTo191_RebuildsExistingAgentTenantRunIndex(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			pool := dbtest.NewMaestroTestDBNoMigrate(t)
-			migrateSchemaTo(t, pool, 190)
+			schematest.MigrateTo(t, pool, 190)
 			insertLegacyAgentRun(t, pool, "legacy-workflow", "legacy-run")
 			tt.prepare(t, pool)
 
-			migrateSchemaTo(t, pool, 191)
+			schematest.MigrateTo(t, pool, 191)
 
 			assertMigrationVersion(t, pool, 191)
 			assertAgentTenantRunIndex(t, pool)
@@ -208,24 +209,24 @@ func TestMigrateTo191_RebuildsExistingAgentTenantRunIndex(t *testing.T) {
 
 func TestMigrateTo210_DropsGlobalAgentRunUniqueness(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 209)
+	schematest.MigrateTo(t, pool, 209)
 
 	assertUniqueConstraintColumns(t, pool, "agent_runs", "agent_runs_workflow_id_run_id_key", "workflow_id,run_id")
 	assertAgentTenantRunIndex(t, pool)
 
-	migrateSchemaTo(t, pool, 210)
+	schematest.MigrateTo(t, pool, 210)
 
 	assertMigrationVersion(t, pool, 210)
 	assertConstraintMissing(t, pool, "agent_runs", "agent_runs_workflow_id_run_id_key")
 	assertAgentTenantRunIndex(t, pool)
 
-	migrateSchemaTo(t, pool, 209)
+	schematest.MigrateTo(t, pool, 209)
 
 	assertMigrationVersion(t, pool, 209)
 	assertUniqueConstraintColumns(t, pool, "agent_runs", "agent_runs_workflow_id_run_id_key", "workflow_id,run_id")
 	assertAgentTenantRunIndex(t, pool)
 
-	migrateSchemaTo(t, pool, 210)
+	schematest.MigrateTo(t, pool, 210)
 
 	assertMigrationVersion(t, pool, 210)
 	assertConstraintMissing(t, pool, "agent_runs", "agent_runs_workflow_id_run_id_key")
@@ -234,7 +235,7 @@ func TestMigrateTo210_DropsGlobalAgentRunUniqueness(t *testing.T) {
 
 func TestMigrateTo210_DownFailsSafelyAfterTenantIdentitiesDiverge(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 210)
+	schematest.MigrateTo(t, pool, 210)
 	insertLegacyAgentRun(t, pool, "shared-workflow", "shared-run")
 	insertNonDefaultTenantAgentRun(t, pool, "shared-workflow", "shared-run")
 
@@ -284,14 +285,14 @@ func TestMigrateTo212_AddsDebugMetadataIndexes(t *testing.T) {
 	}
 
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 211)
+	schematest.MigrateTo(t, pool, 211)
 	assertIndexMissing(t, pool, "idx_agent_runs_debug_metadata_failure_id")
 	assertIndexMissing(t, pool, "idx_agent_runs_debug_metadata_summary_id")
 	for i, meta := range hostileDebugMetadata {
 		insertAgentRunWithDebugMetadata(t, pool, fmt.Sprintf("pre-migrate-%d", i), meta)
 	}
 
-	migrateSchemaTo(t, pool, 212)
+	schematest.MigrateTo(t, pool, 212)
 
 	for i, meta := range hostileDebugMetadata {
 		insertAgentRunWithDebugMetadata(t, pool, fmt.Sprintf("post-migrate-%d", i), meta)
@@ -304,15 +305,15 @@ func TestMigrateTo212_AddsDebugMetadataIndexes(t *testing.T) {
 
 func TestMigrateTo212_DownDropsDebugMetadataIndexes(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 212)
+	schematest.MigrateTo(t, pool, 212)
 
-	migrateSchemaTo(t, pool, 211)
+	schematest.MigrateTo(t, pool, 211)
 
 	assertMigrationVersion(t, pool, 211)
 	assertIndexMissing(t, pool, "idx_agent_runs_debug_metadata_failure_id")
 	assertIndexMissing(t, pool, "idx_agent_runs_debug_metadata_summary_id")
 
-	migrateSchemaTo(t, pool, 212)
+	schematest.MigrateTo(t, pool, 212)
 
 	assertMigrationVersion(t, pool, 212)
 	assertAgentDebugMetadataIndex(t, pool, "idx_agent_runs_debug_metadata_failure_id", wantFailureIndexDef)
@@ -325,7 +326,7 @@ func insertAgentRunWithDebugMetadata(t *testing.T, pool *pgxpool.Pool, runID, de
 		INSERT INTO agent_runs (
 			workflow_id, run_id, initial_prompt, debug_metadata, status, started_at, indexed_by_version
 		) VALUES (
-			'prism-workflow', @run_id, 'prompt', @debug_metadata::jsonb, 'RUNNING', NOW(), 1
+			'classification-workflow', @run_id, 'prompt', @debug_metadata::jsonb, 'RUNNING', NOW(), 1
 		)
 	`, pgx.NamedArgs{
 		"run_id":         runID,
@@ -382,7 +383,7 @@ func insertNonDefaultTenantAgentRun(t *testing.T, pool *pgxpool.Pool, workflowID
 			@tenant_uuid, @workflow_id, @run_id, 'tenant prompt', 'RUNNING', NOW(), 1
 		)
 	`, pgx.NamedArgs{
-		"tenant_uuid": testTenantUUID,
+		"tenant_uuid": schematest.TestTenantUUID,
 		"workflow_id": workflowID,
 		"run_id":      runID,
 	})

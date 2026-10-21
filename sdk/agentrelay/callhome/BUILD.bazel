@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "callhome",
+    srcs = [
+        "client.go",
+        "dispatcher.go",
+        "registry.go",
+        "replica.go",
+        "runtime.go",
+        "security.go",
+        "server.go",
+        "store.go",
+        "tunnel_conn.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay/callhome",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/agentrelay",
+        "//sdk/agentrelay/callhome/v1:callhome",
+        "//sdk/agentrelay/tunnelconn",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//peer",
+        "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//types/known/durationpb",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+go_test(
+    name = "callhome_test",
+    srcs = [
+        "client_test.go",
+        "dispatcher_test.go",
+        "replica_test.go",
+        "resilience_test.go",
+        "runtime_test.go",
+        "security_test.go",
+        "server_test.go",
+        "store_test.go",
+        "tunnel_conn_test.go",
+    ],
+    embed = [":callhome"],
+    tags = ["cpu:2"],
+    deps = [
+        "//sdk/agentrelay",
+        "//sdk/agentrelay/callhome/v1:callhome",
+        "//sdk/agentrelay/tunnelconn",
+        "//sdk/dbtest",
+        "//sdk/tenant",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//credentials/insecure",
+        "@org_golang_google_grpc//metadata",
+        "@org_golang_google_grpc//peer",
+        "@org_golang_google_grpc//status",
+        "@org_golang_google_grpc//test/bufconn",
+        "@org_golang_google_protobuf//types/known/durationpb",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)

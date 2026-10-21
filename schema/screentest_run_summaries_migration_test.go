@@ -13,7 +13,8 @@ package schema_test
 import (
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 // Migration 175 rebuilds the partial unique indexes on
@@ -41,11 +42,11 @@ func TestMigrateTo175_RebuildsClassificationMetricsRunLevelUniqueIndex(t *testin
 	// Pre-state: migration 162 created the run-level index with no
 	// tenant scoping. Verify it exists before 175 runs so we know we
 	// are exercising the rebuild path, not creating from scratch.
-	migrateSchemaTo(t, pool, 172)
+	schematest.MigrateTo(t, pool, 172)
 	assertScreentestIndexExists(t, pool, storedName)
 	assertScreentestIndexColumns(t, pool, storedName, "summary_id, step")
 
-	migrateSchemaTo(t, pool, 175)
+	schematest.MigrateTo(t, pool, 175)
 
 	// After 175 the same name still resolves to a single index — no
 	// drifted-name sibling left behind by a DROP/CREATE mismatch — and

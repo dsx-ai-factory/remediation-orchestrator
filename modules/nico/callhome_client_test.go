@@ -12,6 +12,8 @@ package nico
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"testing"
@@ -23,9 +25,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome"
-	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay/callhome/v1"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay/callhome"
+	callhomev1 "github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay/callhome/v1"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 type recordingCallHomeDispatcher struct {
@@ -37,6 +39,10 @@ type recordingCallHomeDispatcher struct {
 	grpcKey      callhome.SessionKey
 	grpcRequest  *callhomev1.GrpcRequest
 	grpcResult   *callhomev1.GrpcResponse
+	tunnelKey    callhome.SessionKey
+	tunnelTarget string
+	tunnelConn   net.Conn
+	tunnelErr    error
 }
 
 func (d *recordingCallHomeDispatcher) REST(ctx context.Context, key callhome.SessionKey, request *callhomev1.RestRequest) (*callhomev1.RestResponse, error) {
@@ -51,6 +57,22 @@ func (d *recordingCallHomeDispatcher) GRPC(_ context.Context, key callhome.Sessi
 	d.grpcKey = key
 	d.grpcRequest = request
 	return d.grpcResult, nil
+}
+
+// OpenTunnel mirrors callhome.Dispatcher.OpenTunnel, which refuses a context
+// without a deadline because that deadline bounds the tunnel's whole
+// lifetime. Without the same check here, a caller that forgets the deadline
+// passes its tests and fails only against the real dispatcher.
+func (d *recordingCallHomeDispatcher) OpenTunnel(ctx context.Context, key callhome.SessionKey, target string) (net.Conn, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		return nil, errors.New("Agent tunnel requires a finite session deadline")
+	}
+	d.tunnelKey = key
+	d.tunnelTarget = target
+	if d.tunnelErr != nil {
+		return nil, d.tunnelErr
+	}
+	return d.tunnelConn, nil
 }
 
 func TestCallHomeRESTClientRoutesByTenantAndSite(t *testing.T) {

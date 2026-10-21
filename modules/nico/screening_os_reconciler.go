@@ -17,7 +17,7 @@ import (
 	temporalclient "go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 const (
@@ -35,8 +35,8 @@ const (
 // screeningStepTimeout keeps a single reconciler step short. The schedule
 // reruns hourly, so a step that kept retrying on its own for the default half
 // hour would hold a run long past the point where the next run should take
-// over. The listing runs the module's list_operating_systems activity on
-// these timeouts instead of the shared stub's, and the create and manifest
+// over. The listing and the CA read run the module's shared activities on
+// these timeouts instead of the stubs' own, and the create and manifest
 // activities register with them.
 var screeningStepTimeout = temporalutil.Timeout{
 	StartToClose:    time.Minute,
@@ -70,20 +70,17 @@ func (a *screeningOSReconcileArgs) validate() error {
 	return nil
 }
 
-type readScreeningCAPublicKeyArgs struct{}
-
-// readScreeningCAPublicKeyResult carries the SSH CA public key the screening
-// hosts must trust. The Vault-backed activity behind it is wired separately.
-type readScreeningCAPublicKeyResult struct {
-	PublicKey string `json:"public_key"`
-}
-
 // ScheduleSpecs hands the loader the reconciler schedule once the module has
-// both a screening image to register and the activities to do it with. The
-// first run fires on creation, then every reconcile_interval, so a hall that
-// appears while Remediation Orchestrator is running is picked up without a restart.
+// a screening image to register, the Vault SSH table whose CA the definition
+// carries, and the activities to do it with. The first run fires on creation,
+// then every reconcile_interval, so a hall that appears while Remediation
+// Orchestrator is running is picked up without a restart. Validate already
+// refuses an image without the ssh table; the check here keeps a run from ever
+// starting that could only fail on the CA read.
 func (m *Module) ScheduleSpecs(taskQueue string) []temporalclient.ScheduleOptions {
-	if m.screeningReconcile == nil || m.listScreeningOSActFn == nil || m.readScreeningCAActFn == nil || m.fetchScreeningManifestActFn == nil {
+	if m.screeningReconcile == nil || m.config.SSH == nil ||
+		m.listScreeningOSActFn == nil || m.createScreeningOSActFn == nil ||
+		m.fetchSSHUserCAPublicKeyActFn == nil || m.fetchScreeningManifestActFn == nil {
 		return nil
 	}
 	return []temporalclient.ScheduleOptions{{
@@ -112,7 +109,7 @@ func (c ModuleConfig) screeningReconcileArgs() *screeningOSReconcileArgs {
 	return &screeningOSReconcileArgs{
 		OSNamePrefix: image.osNamePrefix(),
 		ManifestURL:  image.ManifestURL,
-		DataHalls:    c.screeningHalls(),
+		DataHalls:    c.screeningHallClusterNames(),
 	}
 }
 
@@ -136,14 +133,19 @@ func (m *Module) reconcileScreeningOperatingSystems(ctx workflow.Context, args s
 	if err := args.validate(); err != nil {
 		return nil, fmt.Errorf("screening operating system reconciler: %w", err)
 	}
-	if m.readScreeningCAActFn == nil {
-		// ScheduleSpecs withholds the schedule until the seam is wired, so only
-		// a manual start reaches this. Refusing it beats calling a nil stub,
-		// which would panic and have Temporal retry the workflow task forever.
+	if m.fetchSSHUserCAPublicKeyActFn == nil {
+		// NewModule always builds the stub and ScheduleSpecs withholds the
+		// schedule without it, so only a manual start on a hand-built module
+		// reaches this. Refusing it beats calling a nil stub, which would
+		// panic and have Temporal retry the workflow task forever.
 		return nil, errors.New("screening ca public key activity is not wired")
 	}
 	log := workflow.GetLogger(ctx)
-	ca, err := m.readScreeningCAActFn(ctx, readScreeningCAPublicKeyArgs{}).Get(ctx)
+	// Capped like every other step; see screeningStepTimeout.
+	ca, err := m.fetchSSHUserCAPublicKeyActFn(ctx, FetchSSHUserCAPublicKeyArgs{},
+		temporalutil.WithActivityStartToCloseTimeout(screeningStepTimeout.StartToClose),
+		temporalutil.WithActivityScheduleToCloseTimeout(screeningStepTimeout.ScheduleToClose),
+	).Get(ctx)
 	if err != nil {
 		log.Error("nico.screening_os_reconciler: could not read the CA public key, no hall reconciled", "manifest_url", args.ManifestURL, "error", err.Error())
 		return nil, fmt.Errorf("read screening ca public key: %w", err)

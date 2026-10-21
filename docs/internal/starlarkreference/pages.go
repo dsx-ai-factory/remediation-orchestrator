@@ -16,14 +16,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 const (
 	githubEditBaseURL            = "https://github.com/dsx-ai-factory/remediation-orchestrator/edit/main/"
 	pageGeneratorSourcePath      = "docs/internal/starlarkreference/pages.go"
 	referenceGeneratorSourcePath = "docs/internal/starlarkreference/reference.go"
-	coreBuiltinDocsSourcePath    = "internal/scriptrt/core_builtin_docs.go"
+	coreBuiltinDocsSourcePath    = "sdk/scriptrt/core_builtin_docs.go"
 )
 
 type generatedPage struct {

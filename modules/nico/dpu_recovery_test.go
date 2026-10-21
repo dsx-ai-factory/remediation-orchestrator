@@ -19,15 +19,17 @@ import (
 
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/contrib/opentelemetry"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dpurecovery"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dpurecovery"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 func recoveryTestArgs(action string) DpuRecoveryArgs {
@@ -146,11 +148,12 @@ func TestDpuRecoveryRequiresMatchingFirmwareRequest(t *testing.T) {
 func TestDpuRecoveryRejectsForeignFirmwareReceipt(t *testing.T) {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	cfg := validConfig()
-	m, err := NewModule(&cfg, workertest.NewRecordingWorker())
+	m, err := NewModule(&cfg, workertest.NewRecordingWorker(), WithTenantWorkflowExecutor(workflowexec.NewTenantExecutor(workflowexec.ModeSingle)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
+	env.RegisterWorkflowWithOptions(m.dpuRecoveryObserver, workflow.RegisterOptions{Name: dpuRecoveryObserverName})
 	env.ExecuteWorkflow(func(ctx workflow.Context) (*dpurecovery.Result, error) {
 		args := recoveryTestArgs("firmware")
 		args.FirmwareRequest.WorkflowID = workflow.GetInfo(ctx).WorkflowExecution.ID
@@ -284,22 +287,25 @@ func TestDpuRecoveryWorkflowBoundsReadsAndEscalates(t *testing.T) {
 		name                            string
 		failReads                       int
 		permanent, neverDown, cancelled bool
+		invalidPolicy                   bool
 		wantRecovered                   bool
 		wantReason                      string
 		wantCalls                       int
+		wantOutcome                     dpuRecoveryOutcome
 	}{
-		{name: "stable restart", wantRecovered: true, wantReason: "stable_health", wantCalls: 4},
-		{name: "transient read retry", failReads: 1, wantRecovered: true, wantReason: "stable_health", wantCalls: 5},
-		{name: "read budget exhausted", failReads: 100, wantReason: "read_failure", wantCalls: 3},
-		{name: "permission failure", failReads: 1, permanent: true, wantReason: "terminal_read_failure", wantCalls: 1},
-		{name: "accepted without restart", neverDown: true, wantReason: "timeout: down_transition_not_observed", wantCalls: 10},
-		{name: "cancelled", cancelled: true, neverDown: true, wantCalls: 2},
+		{name: "invalid policy", invalidPolicy: true, wantOutcome: dpuRecoveryRejected},
+		{name: "stable restart", wantRecovered: true, wantReason: "stable_health", wantCalls: 4, wantOutcome: dpuRecoveryRecovered},
+		{name: "transient read retry", failReads: 1, wantRecovered: true, wantReason: "stable_health", wantCalls: 5, wantOutcome: dpuRecoveryRecovered},
+		{name: "read budget exhausted", failReads: 100, wantReason: "read_failure", wantCalls: 3, wantOutcome: dpuRecoveryEscalated},
+		{name: "permission failure", failReads: 1, permanent: true, wantReason: "terminal_read_failure", wantCalls: 1, wantOutcome: dpuRecoveryEscalated},
+		{name: "accepted without restart", neverDown: true, wantReason: "timeout: down_transition_not_observed", wantCalls: 10, wantOutcome: dpuRecoveryTimeout},
+		{name: "cancelled", cancelled: true, neverDown: true, wantCalls: 2, wantOutcome: dpuRecoveryCancelled},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := validConfig()
 			w := workertest.NewRecordingWorker()
-			m, err := NewModule(&cfg, w)
+			m, err := NewModule(&cfg, w, WithTenantWorkflowExecutor(workflowexec.NewTenantExecutor(workflowexec.ModeSingle)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -307,7 +313,10 @@ func TestDpuRecoveryWorkflowBoundsReadsAndEscalates(t *testing.T) {
 			if _, ok := w.Activities["nico/read_dpu_recovery"]; !ok {
 				t.Fatal("observer not registered")
 			}
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			reader, meter := dpuMetricReader(t)
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetMetricsHandler(opentelemetry.NewMetricsHandler(opentelemetry.MetricsHandlerOptions{Meter: meter}))
+			env := suite.NewTestWorkflowEnvironment()
 			calls := 0
 			env.RegisterActivityWithOptions(func(_ context.Context, args DpuRecoveryArgs) (*DpuRecoverySample, error) {
 				calls++
@@ -326,12 +335,22 @@ func TestDpuRecoveryWorkflowBoundsReadsAndEscalates(t *testing.T) {
 			if tt.cancelled {
 				env.RegisterDelayedCallback(env.CancelWorkflow, 1500*time.Millisecond)
 			}
+			env.RegisterWorkflowWithOptions(m.dpuRecoveryObserver, workflow.RegisterOptions{Name: dpuRecoveryObserverName})
 			env.ExecuteWorkflow(func(ctx workflow.Context) (*dpurecovery.Result, error) {
-				return m.waitForDpuRecovery(ctx, recoveryTestArgs("restart"))
+				args := recoveryTestArgs("restart")
+				if tt.invalidPolicy {
+					args.Policy = nil
+				}
+				return m.waitForDpuRecovery(ctx, args)
 			})
-			if tt.cancelled {
+			assertDpuCounter(t, reader, "maestro_nico_dpu_recovery_results_total", map[string]string{"action": "restart", "outcome": string(tt.wantOutcome)})
+			assertDpuRecoveryTimer(t, reader, string(tt.wantOutcome))
+			if tt.cancelled || tt.invalidPolicy {
 				if env.GetWorkflowError() == nil {
-					t.Fatal("cancellation disappeared")
+					t.Fatal("expected workflow error disappeared")
+				}
+				if calls != tt.wantCalls {
+					t.Fatalf("read calls=%d; want %d", calls, tt.wantCalls)
 				}
 				return
 			}
@@ -352,12 +371,38 @@ func TestDpuRecoveryWorkflowBoundsReadsAndEscalates(t *testing.T) {
 	}
 }
 
+func TestDpuRecoveryMetricsUseOutcomeInsteadOfReason(t *testing.T) {
+	for _, tt := range []struct {
+		outcome dpuRecoveryOutcome
+		reason  string
+	}{
+		{outcome: dpuRecoveryTimeout, reason: "recovery deadline elapsed"},
+		{outcome: dpuRecoveryEscalated, reason: "timeout: provider read failed"},
+	} {
+		t.Run(string(tt.outcome), func(t *testing.T) {
+			reader, meter := dpuMetricReader(t)
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetMetricsHandler(opentelemetry.NewMetricsHandler(opentelemetry.MetricsHandlerOptions{Meter: meter}))
+			env := suite.NewTestWorkflowEnvironment()
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				recordDpuRecovery(ctx, recoveryTestArgs("restart"), workflow.Now(ctx), tt.outcome, &dpurecovery.Result{Reason: tt.reason}, nil)
+				return nil
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+			assertDpuCounter(t, reader, "maestro_nico_dpu_recovery_results_total", map[string]string{"action": "restart", "outcome": string(tt.outcome)})
+			assertDpuRecoveryTimer(t, reader, string(tt.outcome))
+		})
+	}
+}
+
 func TestDpuRecoveryReadFailureRequiresNewStableWindow(t *testing.T) {
 	for _, action := range []string{"restart", "firmware"} {
 		t.Run(action, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			cfg := validConfig()
-			m, err := NewModule(&cfg, workertest.NewRecordingWorker())
+			m, err := NewModule(&cfg, workertest.NewRecordingWorker(), WithTenantWorkflowExecutor(workflowexec.NewTenantExecutor(workflowexec.ModeSingle)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -388,6 +433,7 @@ func TestDpuRecoveryReadFailureRequiresNewStableWindow(t *testing.T) {
 				}
 				return sample, nil
 			}, activity.RegisterOptions{Name: "nico/read_dpu_recovery"})
+			env.RegisterWorkflowWithOptions(m.dpuRecoveryObserver, workflow.RegisterOptions{Name: dpuRecoveryObserverName})
 			env.ExecuteWorkflow(func(ctx workflow.Context) (*dpurecovery.Result, error) {
 				if action == "firmware" {
 					info := workflow.GetInfo(ctx)
@@ -417,7 +463,7 @@ func TestDpuRecoveryReadFailureRequiresNewStableWindow(t *testing.T) {
 func TestDpuRecoveryTimeoutDoesNotProduceEvidence(t *testing.T) {
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	cfg := validConfig()
-	m, err := NewModule(&cfg, workertest.NewRecordingWorker())
+	m, err := NewModule(&cfg, workertest.NewRecordingWorker(), WithTenantWorkflowExecutor(workflowexec.NewTenantExecutor(workflowexec.ModeSingle)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -427,6 +473,7 @@ func TestDpuRecoveryTimeoutDoesNotProduceEvidence(t *testing.T) {
 		calls++
 		return recoveryTestSample(env.Now()), nil
 	}, activity.RegisterOptions{Name: "nico/read_dpu_recovery"})
+	env.RegisterWorkflowWithOptions(m.dpuRecoveryObserver, workflow.RegisterOptions{Name: dpuRecoveryObserverName})
 	env.ExecuteWorkflow(func(ctx workflow.Context) (*dpurecovery.Result, error) {
 		args := recoveryTestArgs("restart")
 		args.Policy.Timeout = 3 * time.Second
@@ -457,7 +504,7 @@ func TestDpuRecoveryStarlarkEvidenceCompletesOnlyOnSuccess(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			success := tt.success
 			cfg := validConfig()
-			m, err := NewModule(&cfg, workertest.NewRecordingWorker())
+			m, err := NewModule(&cfg, workertest.NewRecordingWorker(), WithTenantWorkflowExecutor(workflowexec.NewTenantExecutor(workflowexec.ModeSingle)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -466,7 +513,10 @@ func TestDpuRecoveryStarlarkEvidenceCompletesOnlyOnSuccess(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			reader, meter := dpuMetricReader(t)
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetMetricsHandler(opentelemetry.NewMetricsHandler(opentelemetry.MetricsHandlerOptions{Meter: meter}))
+			env := suite.NewTestWorkflowEnvironment()
 			calls, completions := 0, 0
 			env.RegisterActivityWithOptions(func(_ context.Context, args DpuReprovisionArgs) (*DpuReprovisionResult, error) {
 				return &DpuReprovisionResult{
@@ -497,6 +547,7 @@ func TestDpuRecoveryStarlarkEvidenceCompletesOnlyOnSuccess(t *testing.T) {
 				}
 				return &struct{ Completed bool }{Completed: true}, nil
 			}, activity.RegisterOptions{Name: "claim/complete_dpu_recovery"})
+			env.RegisterWorkflowWithOptions(m.dpuRecoveryObserver, workflow.RegisterOptions{Name: dpuRecoveryObserverName})
 			rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", m), scriptrt.WithModule("claim", claims)))
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				repl := scriptrt.NewREPLSession(rt, nil, scriptrt.WithTemporalThreadModifier(ctx))
@@ -521,6 +572,7 @@ main()
 				if err := env.GetWorkflowError(); err != nil {
 					t.Fatal(err)
 				}
+				assertDpuCounter(t, reader, "maestro_dpu_claim_completions_total", map[string]string{"outcome": "completed"})
 				if completions != 1 {
 					t.Fatalf("completion calls=%d", completions)
 				}

@@ -21,10 +21,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/workflowexec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 // Service holds the CDC Temporal handles (registered when cdc_enabled) and
@@ -57,6 +57,8 @@ type Service struct {
 	cdcDropSlotFn          temporalutil.ExecuteActivityFunc[cdcNoArgs, cdcNoResult]
 	cdcPrepareSourceFn     temporalutil.ExecuteActivityFunc[cdcNoArgs, cdcNoResult]
 	cdcCleanSourceFn       temporalutil.ExecuteActivityFunc[cdcNoArgs, cdcNoResult]
+	cdcRepairBeginFn       temporalutil.ExecuteActivityFunc[cdcNoArgs, cdcRepairBeginResult]
+	cdcRepairCleanupFn     temporalutil.ExecuteActivityFunc[cdcNoArgs, cdcNoResult]
 }
 
 // NewService builds the CDC service and registers its activities + workflows on
@@ -148,6 +150,7 @@ func NewService(cfg *ModuleConfig, w worker.Worker, pool *pgxpool.Pool, logger *
 	w.RegisterWorkflow(CDCManagerWorkflowName, mod.cdcManagerWorkflow)
 	w.RegisterWorkflow(CDCStagerWorkflowName, mod.cdcStagerWorkflow)
 	w.RegisterWorkflow(CDCApplierWorkflowName, mod.cdcApplierWorkflow)
+	mod.registerCDCRepair(w) // cdc_repair_workflow.go: the repair workflow + its two activities
 
 	return mod
 }

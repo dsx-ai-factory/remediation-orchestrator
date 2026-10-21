@@ -23,12 +23,12 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/client"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 type recordingAuthorizer struct {
@@ -73,13 +73,13 @@ func TestModuleRegisterAuthorizedRoutes(t *testing.T) {
 		path      string
 		wantScope string
 	}{
-		{name: "agent list", method: http.MethodGet, path: "/debug/agents", wantScope: rbac.ScopeWorkflowView},
-		{name: "dashboard", method: http.MethodGet, path: "/debug/agents/dashboard", wantScope: rbac.ScopeWorkflowView},
-		{name: "duration stats", method: http.MethodGet, path: "/debug/agents/dashboard/duration_stats", wantScope: rbac.ScopeWorkflowView},
-		{name: "choice stats", method: http.MethodGet, path: "/debug/agents/dashboard/choice_stats", wantScope: rbac.ScopeWorkflowView},
-		{name: "choice over time stats", method: http.MethodGet, path: "/debug/agents/dashboard/choice_over_time_stats", wantScope: rbac.ScopeWorkflowView},
-		{name: "agent detail", method: http.MethodGet, path: "/debug/agents/workflow-id", wantScope: rbac.ScopeWorkflowView},
-		{name: "approve agent", method: http.MethodPost, path: "/debug/agents/workflow-id/approve", wantScope: rbac.ScopeWorkflowAdmin},
+		{name: "agent list", method: http.MethodGet, path: "/system/agents", wantScope: rbac.ScopeWorkflowView},
+		{name: "dashboard", method: http.MethodGet, path: "/dashboards/agents", wantScope: rbac.ScopeWorkflowView},
+		{name: "duration stats", method: http.MethodGet, path: "/dashboards/agents/duration_stats", wantScope: rbac.ScopeWorkflowView},
+		{name: "choice stats", method: http.MethodGet, path: "/dashboards/agents/choice_stats", wantScope: rbac.ScopeWorkflowView},
+		{name: "choice over time stats", method: http.MethodGet, path: "/dashboards/agents/choice_over_time_stats", wantScope: rbac.ScopeWorkflowView},
+		{name: "agent detail", method: http.MethodGet, path: "/system/agents/workflow-id", wantScope: rbac.ScopeWorkflowView},
+		{name: "approve agent", method: http.MethodPost, path: "/system/agents/workflow-id/approve", wantScope: rbac.ScopeWorkflowAdmin},
 	}
 
 	for _, test := range tests {
@@ -137,7 +137,7 @@ func TestAgentDetailApprovalControlsRequireWorkflowAdmin(t *testing.T) {
 			ctx = rbac.ContextWithScopeChecker(ctx, func(_ context.Context, scope string) bool {
 				return test.canAdmin && scope == rbac.ScopeWorkflowAdmin
 			})
-			req := httptest.NewRequest(http.MethodGet, "/debug/agents/approval-workflow?run_id=approval-run", nil).WithContext(ctx)
+			req := httptest.NewRequest(http.MethodGet, "/system/agents/approval-workflow?run_id=approval-run", nil).WithContext(ctx)
 			req.SetPathValue("workflowID", "approval-workflow")
 			response := httptest.NewRecorder()
 
@@ -191,7 +191,7 @@ func TestSendApprovalHandlerScopesSignalsToTenantOwnedRun(t *testing.T) {
 		temporalClient := &recordingApprovalClient{}
 		ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantA}})
 		ctx = temporalutil.WithClient(ctx, temporalClient)
-		req := httptest.NewRequest(http.MethodPost, "/debug/agents/"+workflowID+"/approve", strings.NewReader(values.Encode())).WithContext(ctx)
+		req := httptest.NewRequest(http.MethodPost, "/system/agents/"+workflowID+"/approve", strings.NewReader(values.Encode())).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.SetPathValue("workflowID", workflowID)
 		response := httptest.NewRecorder()
@@ -239,5 +239,23 @@ func TestSendApprovalHandlerScopesSignalsToTenantOwnedRun(t *testing.T) {
 				t.Fatalf("SignalWorkflow calls = %d, want 0", len(temporalClient.signals))
 			}
 		})
+	}
+}
+
+func TestRenderAgentMessageUsesSafeMarkdown(t *testing.T) {
+	for _, input := range []string{`<img src=x onerror=alert(1)>`, `[click](javascript:alert%281%29)`, `<script>alert(1)</script>`} {
+		rendered, err := renderAgentMessage(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, forbidden := range []string{`<img`, `<script`, `href="javascript:`} {
+			if strings.Contains(string(rendered), forbidden) {
+				t.Errorf("active content %q in %s", forbidden, rendered)
+			}
+		}
+	}
+	rendered, err := renderAgentMessage("**agent response**")
+	if err != nil || !strings.Contains(string(rendered), "<strong>agent response</strong>") {
+		t.Fatalf("normal message = %s, error = %v", rendered, err)
 	}
 }

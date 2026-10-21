@@ -14,8 +14,11 @@ import (
 	"context"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 type registerArgs struct {
@@ -80,7 +83,9 @@ func (m *Module) deregisterWorkflowActivity(_ context.Context, args deregisterWo
 }
 
 func (m *Module) ensureConnectedActivity(ctx context.Context, _ ensureConnectedArgs) (*ensureConnectedResult, error) {
-	if err := m.ensureConnected(ctx); err != nil {
+	err := m.ensureConnected(ctx)
+	m.recordConsumerHealth(ctx, err)
+	if err != nil {
 		return nil, err
 	}
 	return &ensureConnectedResult{}, nil
@@ -90,4 +95,24 @@ func (m *Module) initializedRegistry() *topicRegistry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.registry
+}
+
+func (m *Module) recordConsumerHealth(ctx context.Context, checkErr error) {
+	if m.consumerHealthChecks == nil {
+		return
+	}
+	outcome := "disconnected"
+	if checkErr != nil {
+		outcome = "error"
+	} else if registry := m.initializedRegistry(); registry != nil {
+		registry.mu.RLock()
+		mqttClient := registry.client
+		registry.mu.RUnlock()
+		if mqttClient != nil && mqttClient.IsConnectionOpen() {
+			outcome = "connected"
+		}
+	}
+	// Silence on an incident topic is normal. Check the actual transport and
+	// entrypoint refresh instead of inferring consumer health from event volume.
+	m.consumerHealthChecks.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
 }

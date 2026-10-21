@@ -93,7 +93,7 @@ func (e *embedsrcsLang) GenerateRules(args language.GenerateArgs) language.Gener
 		jsLib := rule.NewRule(jsLibraryKind, jsLibName)
 		jsLib.SetAttr("srcs", []string{":" + templateFilegroup})
 		jsLib.SetAttr("visibility", []string{"//visibility:public"})
-		jsLib.SetAttr("deps", []string{"//internal/staticfiles:tailwind_srcs_js_library"})
+		jsLib.SetAttr("deps", []string{"//sdk/staticfiles:tailwind_srcs_js_library"})
 
 		gen = append(gen, jsLib)
 		imports = append(imports, nil)

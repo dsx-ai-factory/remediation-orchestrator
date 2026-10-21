@@ -12,9 +12,11 @@ package objectstore
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -26,8 +28,8 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"google.golang.org/api/iterator"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // --- Mock implementations ---
@@ -131,6 +133,7 @@ type mockGCSObject struct {
 	key            string
 	exists         bool
 	data           []byte
+	generation     int64
 	writerCloseErr error
 }
 
@@ -138,7 +141,14 @@ func (o *mockGCSObject) Attrs(ctx context.Context) (*storage.ObjectAttrs, error)
 	if !o.exists {
 		return nil, storage.ErrObjectNotExist
 	}
-	return &storage.ObjectAttrs{Name: o.key, Size: int64(len(o.data))}, nil
+	return &storage.ObjectAttrs{Name: o.key, Size: int64(len(o.data)), Generation: o.generation}, nil
+}
+
+func (o *mockGCSObject) Generation(generation int64) GCSObjectHandle {
+	if o.generation != 0 && generation != o.generation {
+		return &mockGCSObject{key: o.key}
+	}
+	return o
 }
 
 func (o *mockGCSObject) NewRangeReader(ctx context.Context, offset, length int64) (io.ReadCloser, error) {
@@ -178,6 +188,9 @@ func (w *mockGCSWriter) Close() error {
 	}
 	w.obj.data = w.data
 	w.obj.exists = true
+	if w.obj.generation == 0 {
+		w.obj.generation = 1
+	}
 	return nil
 }
 
@@ -844,5 +857,65 @@ func TestGCSCreateWritePresignedPostWithSigner(t *testing.T) {
 	}
 	if string(signature) != "signed:payload" {
 		t.Errorf("unexpected signature: %q", string(signature))
+	}
+}
+
+func TestGCSCreateImmutableWritePresignedURL(t *testing.T) {
+	t.Parallel()
+	client := newMockGCSClient()
+	provider := &gcsObjectStoreProvider{client: client}
+
+	request, err := provider.CreateImmutableWritePresignedURL(t.Context(), "test-bucket", "provider-repair/run/node/signature/report.log.gz", time.Hour, slogt.New(t))
+	if err != nil {
+		t.Fatalf("CreateImmutableWritePresignedURL() error = %v", err)
+	}
+	if request.Method != "PUT" {
+		t.Errorf("request method = %q, want PUT", request.Method)
+	}
+	if got := request.SignedHeader["x-goog-if-generation-match"]; len(got) != 1 || got[0] != "0" {
+		t.Fatalf("generation header = %v, want [0]", got)
+	}
+
+	bucket := client.Bucket("test-bucket").(*mockGCSBucket)
+	if bucket.signedURLOpts == nil {
+		t.Fatal("SignedURL options were not recorded")
+	}
+	if len(bucket.signedURLOpts.Headers) != 1 || bucket.signedURLOpts.Headers[0] != "x-goog-if-generation-match:0" {
+		t.Errorf("signed URL headers = %v, want create-only generation header", bucket.signedURLOpts.Headers)
+	}
+}
+
+func TestGCSVerifyObjectReturnsExactGenerationAndDigest(t *testing.T) {
+	t.Parallel()
+	client := newMockGCSClient()
+	bucket := client.Bucket("test-bucket").(*mockGCSBucket)
+	contents := []byte("verified diagnostic archive")
+	bucket.objects["provider-repair/run/node/signature/report.log.gz"] = &mockGCSObject{
+		key:        "provider-repair/run/node/signature/report.log.gz",
+		exists:     true,
+		data:       contents,
+		generation: 42,
+	}
+	digest := sha256.Sum256(contents)
+
+	provider := &gcsObjectStoreProvider{client: client}
+	verified, err := provider.VerifyObject(
+		t.Context(),
+		"test-bucket",
+		"provider-repair/run/node/signature/report.log.gz",
+		fmt.Sprintf("%x", digest[:]),
+		int64(len(contents)),
+	)
+	if err != nil {
+		t.Fatalf("VerifyObject() error = %v", err)
+	}
+	if verified.URI != "gs://test-bucket/provider-repair/run/node/signature/report.log.gz" {
+		t.Errorf("verified URI = %q", verified.URI)
+	}
+	if verified.Generation != 42 {
+		t.Errorf("verified generation = %d, want 42", verified.Generation)
+	}
+	if verified.SHA256 != fmt.Sprintf("%x", digest[:]) {
+		t.Errorf("verified SHA-256 = %q", verified.SHA256)
 	}
 }

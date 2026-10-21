@@ -1,0 +1,260 @@
+{{define "titleWidgets"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<span
+    nve-text="body sm muted"
+    style="margin-left: auto"
+    >Last updated: {{renderTime .LastUpdated}}</span
+>
+{{end}} {{define "content"}}
+<main nve-layout="column gap:lg pad:lg">
+    {{/* ── Snapshot section ─────────────────────────────────────────── */}}
+    <section
+        nve-layout="row gap:md"
+        style="flex-wrap: wrap"
+    >
+        <div
+            id="cluster-health-gauge-root"
+            style="flex: 1 1 220px; min-width: 220px"
+        ></div>
+        <div
+            id="nodes-in-automation-gauge-root"
+            style="flex: 1 1 220px; min-width: 220px"
+        ></div>
+        <div
+            id="overdue-provider-gauge-root"
+            style="flex: 1 1 220px; min-width: 220px"
+        ></div>
+        <script
+            id="dashboard-metrics-data"
+            type="application/json"
+        >
+            {{marshalJS .Gauges.DashboardMetrics}}
+        </script>
+        <script
+            id="overdue-provider-gauge-data"
+            type="application/json"
+        >
+            {{marshalJS .OverdueProvider}}
+        </script>
+    </section>
+
+    <section
+        nve-layout="row gap:md"
+        style="flex-wrap: wrap"
+    >
+        <nve-card style="flex: 1 1 220px; min-width: 220px">
+            <div nve-layout="column gap:sm pad:md">
+                <div nve-layout="row gap:xxs align:vertical-center">
+                    <span nve-text="muted uppercase">Known Nodes</span>
+                    <nve-icon-button
+                        interestfor="known-nodes-info"
+                        container="flat"
+                        icon-name="information-circle-stroke"
+                        size="md"
+                        data-tooltip-content="Total hosts currently visible in the cluster"
+                        aria-label="About Known Nodes"
+                    ></nve-icon-button>
+                </div>
+                <span
+                    nve-text="heading"
+                    style="font-size: 2.5rem; font-weight: 700"
+                    >{{.NodeCounts.KnownNodes}}</span
+                >
+            </div>
+        </nve-card>
+        <nve-card style="flex: 1 1 220px; min-width: 220px">
+            <div nve-layout="column gap:sm pad:md">
+                <div nve-layout="row gap:xxs align:vertical-center">
+                    <span nve-text="muted uppercase">Nodes in Breakfix</span>
+                    <nve-icon-button
+                        interestfor="nodes-in-breakfix-info"
+                        container="flat"
+                        icon-name="information-circle-stroke"
+                        size="md"
+                        data-tooltip-content="Nodes currently classified as BROKEN by host determination."
+                        aria-label="About Nodes in Breakfix"
+                    ></nve-icon-button>
+                </div>
+                <span
+                    nve-text="heading"
+                    style="font-size: 2.5rem; font-weight: 700"
+                    >{{.NodeCounts.NodesInBreakfix}}</span
+                >
+            </div>
+        </nve-card>
+        <nve-card style="flex: 1 1 220px; min-width: 220px">
+            <div nve-layout="column gap:sm pad:md">
+                <div nve-layout="row gap:xxs align:vertical-center">
+                    <span nve-text="muted uppercase">Nodes with Operator</span>
+                    <nve-icon-button
+                        interestfor="nodes-with-operator-info"
+                        container="flat"
+                        icon-name="information-circle-stroke"
+                        size="md"
+                        data-tooltip-content="Broken nodes currently assigned to OPERATOR."
+                        aria-label="About Nodes with Operator"
+                    ></nve-icon-button>
+                </div>
+                <span
+                    nve-text="heading"
+                    style="font-size: 2.5rem; font-weight: 700"
+                    >{{.NodeCounts.NodesWithOperator}}</span
+                >
+            </div>
+        </nve-card>
+        <nve-card style="flex: 1 1 220px; min-width: 220px">
+            <div nve-layout="column gap:sm pad:md">
+                <div nve-layout="row gap:xxs align:vertical-center">
+                    <span nve-text="muted uppercase">Nodes with Provider</span>
+                    <nve-icon-button
+                        interestfor="nodes-with-provider-info"
+                        container="flat"
+                        icon-name="information-circle-stroke"
+                        size="md"
+                        data-tooltip-content="Broken nodes sent to PROVIDER."
+                        aria-label="About Nodes with Provider"
+                    ></nve-icon-button>
+                </div>
+                <span
+                    nve-text="heading"
+                    style="font-size: 2.5rem; font-weight: 700"
+                    >{{.NodeCounts.NodesWithProvider}}</span
+                >
+            </div>
+        </nve-card>
+    </section>
+
+    <nve-divider></nve-divider>
+
+    {{/* ── Time-range section ────────────────────────────────────────── */}}
+    <nve-button-group
+        behavior-select="single"
+        aria-label="Time range"
+        style="align-self: flex-end"
+    >
+        {{range .ChartRanges}}
+        <nve-button
+            size="sm"
+            container="flat"
+            data-range-key="{{.Key}}"
+            {{if
+            .Active}}selected{{end}}
+            onclick="window.location.assign('?range={{.Key}}&tenant={{or (tenantID) (tenantUUID) | urlquery}}')"
+        >
+            {{.Label}}
+        </nve-button>
+        {{end}}
+    </nve-button-group>
+
+    <section
+        nve-layout="row gap:md"
+        style="flex-wrap: wrap; align-items: stretch"
+    >
+        <div
+            id="nodes-routed-gauge-root"
+            style="flex: 0 0 400px"
+        ></div>
+        <div
+            id="node-routed-line-chart-root"
+            style="flex: 1 1 0; min-width: 300px; display: block"
+        ></div>
+        <script
+            id="nodes-routed-gauge-data"
+            type="application/json"
+        >
+            {{marshalJS .Gauges.NodesRouted}}
+        </script>
+        <script
+            id="node-routed-line-chart-data"
+            type="application/json"
+        >
+            {{marshalJS .NodeRoutedSeries}}
+        </script>
+    </section>
+
+    <section
+        nve-layout="row gap:md"
+        style="flex-wrap: wrap; align-items: stretch"
+    >
+        <div
+            id="mttr-average-gauge-root"
+            style="flex: 0 0 400px"
+        ></div>
+        <div
+            id="mttr-line-chart-root"
+            style="flex: 1 1 0; min-width: 300px; display: block"
+        ></div>
+        <script
+            id="mttr-line-chart-data"
+            type="application/json"
+        >
+            {{marshalJS .MTTRSeries}}
+        </script>
+        <script
+            id="mttr-p95-data"
+            type="application/json"
+        >
+            {{marshalJS .MTTRD95Seconds}}
+        </script>
+    </section>
+
+    <section
+        nve-layout="row gap:md"
+        style="flex-wrap: wrap; align-items: stretch"
+    >
+        <div
+            id="active-workflows-chart-root"
+            style="flex: 0 0 400px; min-width: 0; display: flex; flex-direction: column"
+        ></div>
+        <div
+            id="workflow-timeseries-chart-root"
+            style="flex: 1 1 0; min-width: 300px; display: flex; flex-direction: column"
+        ></div>
+        <script
+            id="workflow-script-data"
+            type="application/json"
+        >
+            {{marshalJS .RunningWorkflowsByScript}}
+        </script>
+        <script
+            id="workflow-name-data"
+            type="application/json"
+        >
+            {{marshalJS .RunningWorkflowsByName}}
+        </script>
+        <script
+            id="workflow-timeseries-data"
+            type="application/json"
+        >
+            {{marshalJS .WorkflowTimeSeries}}
+        </script>
+    </section>
+
+    <script type="module">
+        const tooltipIds = ['known-nodes-info', 'nodes-in-breakfix-info', 'nodes-with-provider-info', 'nodes-with-operator-info', 'mttr-line-chart-info']
+        for (const id of tooltipIds) {
+            window.maestro.useSharedTooltip({
+                id,
+                position: 'top',
+                contentMaxWidth: '280px',
+            })
+        }
+    </script>
+    <script
+        type="module"
+        src="{{staticBundle `operator_dashboard_gauges.tsx`}}"
+    ></script>
+
+    {{staticEntry `operator_dashboard_charts.tsx`}}
+</main>
+
+{{end}}

@@ -22,11 +22,11 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/htmlutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 )
 
 //go:embed templates/*
@@ -52,7 +52,7 @@ func (fm *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {
 
 // registerRoutes registers all UI routes for the feature flags module
 func (ui *featureFlagsUI) registerRoutes(mux *authz.AuthorizedMux) {
-	mux.HandleFunc("GET /debug/feature-flags", rbac.ScopeFeatureFlagRead, ui.handleFeatureFlagsPage)
+	mux.HandleFunc("GET /system/feature-flags", rbac.ScopeFeatureFlagRead, ui.handleFeatureFlagsPage)
 
 	mux.HandleFunc("POST /api/v1/feature-flags", rbac.ScopeFeatureFlagAdmin, ui.handleCreateFeatureFlag)
 	mux.HandleFunc("PUT /api/v1/feature-flags/{flag_name}", rbac.ScopeFeatureFlagUpdate, ui.handleUpdateFeatureFlag)
@@ -462,25 +462,7 @@ func (ui *featureFlagsUI) createFeatureFlagsTable(ctx context.Context) (*htmluti
 	// nve-switch wraps a native checkbox input, similar to how nve-select wraps a native select
 	canUpdate := rbac.Allowed(ctx, rbac.ScopeFeatureFlagUpdate)
 	toggleFormatter := func(value any) template.HTML {
-		data, ok := value.(toggleData)
-		if !ok {
-			return template.HTML("")
-		}
-
-		if !canUpdate {
-			if data.Enabled {
-				return template.HTML(`<nve-badge status="success">Enabled</nve-badge>`)
-			}
-			return template.HTML(`<nve-badge>Disabled</nve-badge>`)
-		}
-
-		checkedAttr := ""
-		if data.Enabled {
-			checkedAttr = " checked"
-		}
-
-		return template.HTML(fmt.Sprintf(`<nve-switch data-feature-flag data-flag-name="%s" data-endpoint="/api/v1/feature-flags/%s"><input type="checkbox"%s></nve-switch>`,
-			data.FlagName, data.FlagName, checkedAttr))
+		return formatFeatureFlagToggle(value, canUpdate)
 	}
 
 	// Formatter for updated_by with data attribute
@@ -522,7 +504,7 @@ func (ui *featureFlagsUI) createFeatureFlagsTable(ctx context.Context) (*htmluti
 					return map[string]string{
 						"data-delete-flag": "",
 						"data-flag-name":   td.FlagName,
-						"data-endpoint":    "/api/v1/feature-flags/" + td.FlagName,
+						"data-endpoint":    "/api/v1/feature-flags/" + url.PathEscape(td.FlagName),
 					}
 				},
 				DisableReason: func(row any) string {
@@ -545,7 +527,7 @@ func (ui *featureFlagsUI) createFeatureFlagsTable(ctx context.Context) (*htmluti
 
 	table, err := htmlutil.NewTable(htmlutil.TableOptions{
 		ID:        "feature-flags-table",
-		BasePath:  "/debug/feature-flags",
+		BasePath:  "/system/feature-flags",
 		Columns:   columns,
 		PageSizes: []int{25, 50, 100},
 		FieldFormatters: map[string]htmlutil.FieldFormatter{
@@ -561,4 +543,26 @@ func (ui *featureFlagsUI) createFeatureFlagsTable(ctx context.Context) (*htmluti
 	}
 
 	return table, nil
+}
+
+func formatFeatureFlagToggle(value any, canUpdate bool) template.HTML {
+	data, ok := value.(toggleData)
+	if !ok {
+		return template.HTML("")
+	}
+
+	if !canUpdate {
+		if data.Enabled {
+			return template.HTML(`<nve-badge status="success">Enabled</nve-badge>`)
+		}
+		return template.HTML(`<nve-badge>Disabled</nve-badge>`)
+	}
+
+	checkedAttr := ""
+	if data.Enabled {
+		checkedAttr = " checked"
+	}
+
+	return template.HTML(fmt.Sprintf(`<nve-switch data-feature-flag data-flag-name="%s" data-endpoint="/api/v1/feature-flags/%s"><input type="checkbox"%s></nve-switch>`,
+		template.HTMLEscapeString(data.FlagName), template.HTMLEscapeString(url.PathEscape(data.FlagName)), checkedAttr))
 }

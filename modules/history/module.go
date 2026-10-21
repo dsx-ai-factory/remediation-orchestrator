@@ -24,9 +24,9 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -81,12 +81,12 @@ func (mod *Module) RegisterUI() *tenant.ModuleUI {
 		ModuleName: "history",
 		NavItems: []tenant.NavItem{
 			{
-				ID:    "history",
-				Label: "Break/Fix",
-				Order: 20,
+				ID:    tenant.NavGroupBreakFix,
+				Label: tenant.NavGroupBreakFixLabel,
+				Order: tenant.NavGroupBreakFixOrder,
 				Children: []tenant.NavItem{
-					{ID: "history-events", Label: "History Events", Path: "/history", Order: 10},
-					{ID: "history-analytics", Label: "History Analytics", Path: "/history/analytics", Order: 20},
+					{ID: "history-events", Label: "History Events", Path: "/history", Order: 30},
+					{ID: "history-analytics", Label: "History Analytics", Path: "/history/analytics", Order: 40},
 				},
 			},
 		},

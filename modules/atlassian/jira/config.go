@@ -21,8 +21,9 @@ import (
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/wfutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/wfutil"
 )
 
 type fieldChangeHistory struct {
@@ -51,6 +52,15 @@ type config struct {
 	// serverBaseURL is set on the first standardMessagingOptions call and reused
 	// for all subsequent calls within the same Read operation.
 	serverBaseURL string
+
+	// forWrite marks a config built for Write. A write's field participation
+	// filters revisions rather than requesting data, so the fetch is driven by
+	// writeFields, the fields the revisions touch.
+	forWrite    bool
+	writeFields []string
+	// narrowFetch is set when the issue fetch is limited to the fields the
+	// caller needs, which keeps unrequested payload out of workflow history.
+	narrowFetch bool
 }
 
 func (cfg *config) FieldValue(fieldID string) any {
@@ -324,11 +334,19 @@ func newConfigFromWorkItem(ctx workflow.Context, workitem *WorkItem, options ...
 	for _, o := range options {
 		o(cfg)
 	}
+	cfg.narrowFetch = narrowIssueFetch(ctx)
+	if cfg.narrowFetch && !cfg.forWrite && !namesFields(cfg.FieldParticipation) {
+		cfg.FieldParticipation = append(slices.Clone(defaultReadFields), cfg.FieldParticipation...)
+	}
 	if cfg.FieldsChanges == nil {
 		// Version gate: workflows recorded before this change always fetched the
 		// changelog. Skip only for new executions to avoid replay non-determinism.
 		skipChangelog := !cfg.needsChangelog() &&
 			workflow.GetVersion(ctx, "jira-read-skip-changelog", workflow.DefaultVersion, 1) == 1
+		if cfg.narrowFetch && cfg.forWrite {
+			// Writes never consult field history.
+			skipChangelog = true
+		}
 		if !skipChangelog {
 			changelogs, err := getAllChangeLogs(ctx, cfg.WorkItem)
 			if err != nil {
@@ -384,19 +402,41 @@ func newConfigFromWorkItem(ctx workflow.Context, workitem *WorkItem, options ...
 		// payload. Only include for new executions.
 		includeComments := cfg.fieldRequested("comment") &&
 			workflow.GetVersion(ctx, "jira-read-inline-comments", workflow.DefaultVersion, 1) == 1
-		fields := []string{"*all", "attachment", "created", "updated", "project", "issuetype"}
+		if cfg.narrowFetch && cfg.forWrite {
+			// Comment adds don't need the existing comments; edits and
+			// removals fetch them on demand in processRevisions.
+			includeComments = false
+		}
+		allFields := []string{"*all", "attachment", "created", "updated", "project", "issuetype"}
 		if !includeComments {
-			fields = append(fields, "-comment")
+			allFields = append(allFields, "-comment")
 		}
 		properties := cfg.PropertyParticipation
 
-		// retrieve the changed fields. The field list is by fieldID, not name.
-		// to avoid confusion when writing scripts, we won't try to filter by
-		// cfg.FieldParticipation when issuing this call and instead will filter
-		// by name or ID after we've retrieved the issue.
+		// The fields parameter only accepts field IDs, while scripts may name
+		// fields by display name. A narrow fetch is only kept when Jira
+		// recognized every requested field; otherwise fall back to fetching
+		// all fields and filtering by name or ID afterwards.
+		var requested []string
+		narrowed := false
+		if cfg.narrowFetch {
+			requested, narrowed = cfg.requestedFields()
+		}
+		fields := allFields
+		if narrowed {
+			fields = narrowFetchFields(requested, includeComments, cfg.forWrite)
+		}
 		result, err := cfg.WorkItem.executeWorkItemGet(ctx, fields, properties)
 		if err != nil {
 			return nil, err
+		}
+		if unresolved := unresolvedFields(requested, result.FieldMap); narrowed && len(unresolved) > 0 {
+			workflow.GetLogger(ctx).Warn("jira fields not recognized as field IDs; fetching all fields to resolve them by name",
+				"workItem", cfg.WorkItem.Key, "fields", unresolved)
+			result, err = cfg.WorkItem.executeWorkItemGet(ctx, allFields, properties)
+			if err != nil {
+				return nil, err
+			}
 		}
 		for fieldID, fieldValue := range wfutil.Iterate(result.FieldMap.Fields) {
 			fieldChanges := cfg.FieldChanges(fieldID)
@@ -539,6 +579,12 @@ func newConfigFromWorkItem(ctx workflow.Context, workitem *WorkItem, options ...
 
 type ConfigOption func(opts *config)
 
+// WithFieldParticipation lists the fields to include, by ID or display name.
+// Precede a name with "-" to exclude it; the last matching entry wins. For a
+// read, an empty list means status and summary and ["*all"] means every
+// field. Exclusions on their own apply to that default, so ["-summary"] reads
+// status only; use ["*all", "-comment"] to read everything but comments. For a
+// write, the list filters revisions and defaults to all of them.
 func WithFieldParticipation(fields []string) ConfigOption {
 	return func(opts *config) {
 		opts.FieldParticipation = append(opts.FieldParticipation, fields...)
@@ -569,6 +615,23 @@ func SetSince(since time.Time) ConfigOption {
 	}
 }
 
+// forWrite builds the config for writing revisions, fetching only the
+// fields those revisions touch.
+func forWrite(revisions []*messaging.Revision) ConfigOption {
+	return func(opts *config) {
+		opts.forWrite = true
+		opts.writeFields = nil
+		for _, rev := range revisions {
+			if rev.Element() == messaging.ElementMetadata {
+				continue
+			}
+			if id := fieldIDForRevision(rev); id != "" && !slices.Contains(opts.writeFields, id) {
+				opts.writeFields = append(opts.writeFields, id)
+			}
+		}
+	}
+}
+
 func SetFailFast(failFast bool) ConfigOption {
 	return func(opts *config) {
 		opts.FailFast = failFast
@@ -595,6 +658,109 @@ func (cfg *config) fieldRequested(name string) bool {
 		}
 	}
 	return false
+}
+
+// defaultReadFields are read when the caller names no fields. Comments are
+// left out because they dominate the payload; callers that need them ask.
+var defaultReadFields = []string{"status", "summary"}
+
+// narrowIssueFetch gates fetching only the fields a read or write needs.
+// Workflows recorded before it fetched every field, and passed *all for a
+// read without a field list.
+func narrowIssueFetch(ctx workflow.Context) bool {
+	return workflow.GetVersion(ctx, "jira-narrow-issue-fetch", workflow.DefaultVersion, 1) == 1
+}
+
+// starlarkReadFields applies the Starlark read binding's default when the
+// script omits fields. Recorded histories passed *all.
+func starlarkReadFields(ctx workflow.Context, fields []string) []string {
+	if fields == nil && !narrowIssueFetch(ctx) {
+		return []string{"*all"}
+	}
+	return fields
+}
+
+// namesFields reports whether a participation list says which fields it
+// wants, either by including some or by excluding all of them.
+func namesFields(participation []string) bool {
+	for _, f := range participation {
+		switch strings.ToLower(f) {
+		case "-*all", "-*navigable":
+			return true
+		default:
+			if !strings.HasPrefix(f, "-") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// requestedFields returns the fields the issue fetch needs. ok is false when
+// the caller asked for every field with *all or *navigable.
+func (cfg *config) requestedFields() (fields []string, ok bool) {
+	if cfg.forWrite {
+		return cfg.writeFields, true
+	}
+	for _, f := range cfg.FieldParticipation {
+		switch strings.ToLower(f) {
+		case "*all", "*navigable":
+			return nil, false
+		default:
+			if !strings.HasPrefix(f, "-") {
+				fields = append(fields, f)
+			}
+		}
+	}
+	return fields, true
+}
+
+// syntheticFields are not issue fields. Comments are fetched separately when
+// not inline, remote links are fabricated by newConfigFromWorkItem, and issue
+// links come from the changelog, so these are never sent to or resolved
+// against Jira's fields parameter.
+var syntheticFields = []string{"comment", "remoteworkitemlink", "link", "remoteissuelink"}
+
+func narrowFetchFields(requested []string, includeComments, forWrite bool) []string {
+	fields := []string{"created", "updated", "project", "issuetype"}
+	for _, f := range requested {
+		lower := strings.ToLower(f)
+		if lower == "comment" {
+			if includeComments {
+				fields = append(fields, "comment")
+			}
+			if !forWrite {
+				// Comment media nodes resolve against the attachment field.
+				fields = append(fields, "attachment")
+			}
+			continue
+		}
+		if !slices.Contains(syntheticFields, lower) {
+			fields = append(fields, f)
+		}
+	}
+	return fields
+}
+
+// unresolvedFields returns the requested fields a narrow fetch didn't return,
+// by ID or by display name. Only returned fields count: names and edit
+// metadata can describe fields whose values weren't fetched.
+func unresolvedFields(requested []string, item *atlassian.WorkItemScheme) []string {
+	known := make(map[string]bool)
+	for id := range wfutil.Iterate(item.Fields) {
+		known[strings.ToLower(id)] = true
+		if name, ok := item.Names[id]; ok {
+			known[strings.ToLower(name)] = true
+		}
+	}
+	var unresolved []string
+	for _, f := range requested {
+		lower := strings.ToLower(f)
+		if !slices.Contains(syntheticFields, lower) && !known[lower] {
+			unresolved = append(unresolved, f)
+		}
+	}
+	return unresolved
 }
 
 // needsChangelog returns true if the changelog must be fetched for this config.

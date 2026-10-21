@@ -1,11 +1,12 @@
 ---
+sidebar_label: Platform SLOs
 sidebar_position: 1
 description: SLOs for the Remediation Orchestrator platform itself, owned by the operator team running it
 ---
 
-<a id="maestro-platform-slos"></a>
-
 # Remediation Orchestrator Platform SLOs
+
+<a id="maestro-platform-slos"></a>
 
 These signals cover the health of the Remediation Orchestrator database, Temporal runtime, and API. They are the responsibility of the operator team running the Remediation Orchestrator deployment, not the Remediation Orchestrator engineering team.
 

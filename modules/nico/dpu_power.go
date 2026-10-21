@@ -24,14 +24,15 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 // DpuPowerArgs selects one previously verified DPU remediation target.
 type DpuPowerArgs struct {
-	DataHall string `json:"data_hall"`
+	DataHall    string `json:"data_hall"`
+	IncidentKey string `json:"incident_key,omitempty"`
 	DpuTargetRequest
 }
 
@@ -115,48 +116,57 @@ func dpuPowerFailureOutcome(err error) string {
 	}
 }
 
-func (a *activities) recordDpuPower(ctx context.Context, outcome string) {
-	if a.dpuPowerRequests != nil {
-		a.dpuPowerRequests.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome)))
+func (a *activities) recordDpuPower(ctx context.Context, outcome, stage string) {
+	if a.metrics.dpuPowerRequests != nil {
+		a.metrics.dpuPowerRequests.Add(ctx, 1, metric.WithAttributes(attribute.String("outcome", outcome), attribute.String("stage", stage)))
 	}
 }
 
 // DpuPowerActivity revalidates the target and submits one GracefulRestart.
 // Automatic activity retries are disabled at registration because a failed
 // response can be ambiguous after NICo dispatches the operation.
-func (a *activities) DpuPowerActivity(ctx context.Context, args DpuPowerArgs) (*DpuPowerResult, error) {
+func (a *activities) DpuPowerActivity(ctx context.Context, args DpuPowerArgs) (result *DpuPowerResult, returnErr error) {
+	outcome, stage := "configuration_failure", "configuration"
+	defer func() {
+		a.recordDpuPower(ctx, outcome, stage)
+		auditDpuAction(ctx, args.DataHall, args.IncidentKey, "restart", outcome, stage, args.DpuTargetRequest, returnErr)
+	}()
 	log := activity.GetLogger(ctx)
 	entry, err := a.routeEntry(args.DataHall)
 	if err != nil {
 		return nil, err
 	}
+	stage = "preflight"
 	if !a.dpuRemediationEnabled {
-		a.recordDpuPower(ctx, "rejected")
+		outcome = "rejected"
 		return nil, dpuSafetyError("DPU remediation is disabled")
 	}
 	// Core's existing power RPC has no conditional instance/tenant fields.
 	// Attached targets must be escalated rather than bypassing that protection.
 	if args.AcknowledgeAttachedInstance || args.ExpectedInstanceID != "" || args.ExpectedTenantID != "" {
-		a.recordDpuPower(ctx, "rejected")
+		outcome = "rejected"
 		return nil, dpuSafetyError("DPU power does not support attached-instance targets; escalate for operator handling")
 	}
+	stage = "configuration"
 	adminClient, err := entry.AdminClient()
 	if err != nil {
 		return nil, err
 	}
+	outcome, stage = "preflight_failure", "preflight"
 	if err := adminClient.validateDpuPowerTarget(ctx, entry.siteID, args.DpuTargetRequest); err != nil {
-		a.recordDpuPower(ctx, "preflight_failure")
+		outcome = dpuPreflightOutcome(err)
 		return nil, err
 	}
+	stage = "submission"
+	args.SiteID = entry.siteID
 	if err := adminClient.AdminPower(ctx, args.DpuMachineID, "GracefulRestart"); err != nil {
-		outcome := dpuPowerFailureOutcome(err)
-		a.recordDpuPower(ctx, outcome)
+		outcome = dpuPowerFailureOutcome(err)
 		log.Error("nico.dpu_power: request failed", "cluster", entry.cluster,
 			"site_id", entry.siteID, "dpu_machine_id", args.DpuMachineID,
 			"outcome", outcome, "error", err.Error())
 		return nil, err
 	}
-	a.recordDpuPower(ctx, "accepted")
+	outcome = "accepted"
 	log.Info("nico.dpu_power: graceful restart accepted", "cluster", entry.cluster,
 		"site_id", entry.siteID, "dpu_machine_id", args.DpuMachineID)
 	return &DpuPowerResult{
@@ -183,17 +193,19 @@ func (m *Module) addDpuPowerBinding(dict scriptrt.StarDict) {
 			{Name: "host_machine_id", Doc: "Expected NICo host machine ID."},
 			{Name: "dpu_machine_id", Doc: "NICo DPU machine ID attached to that host."},
 			{Name: "site_id", Doc: "Expected site UUID; omit to use the configured NICo site.", Optional: true, Default: ""},
+			{Name: "incident_key", Doc: "Incident correlation key for audit records; does not grant approval or deduplicate the external action.", Optional: true, Default: ""},
 		},
 		[]scriptrt.Return{{Name: "result", Doc: "DpuPowerResult with .accepted, target identifiers, and .action."}},
-		func(ctx workflow.Context, dataHall, hostMachineID, dpuMachineID, siteID string) (*DpuPowerResult, error) {
+		func(ctx workflow.Context, dataHall, hostMachineID, dpuMachineID, siteID, incidentKey string) (*DpuPowerResult, error) {
 			dataHall, err := m.routeDataHall(ctx, dataHall)
 			if err != nil {
 				return nil, err
 			}
-			result, err := m.dpuPowerActFn(ctx, DpuPowerArgs{DataHall: dataHall, DpuTargetRequest: DpuTargetRequest{
+			result, err := m.dpuPowerActFn(ctx, DpuPowerArgs{DataHall: dataHall, IncidentKey: incidentKey, DpuTargetRequest: DpuTargetRequest{
 				HostMachineID: hostMachineID, DpuMachineID: dpuMachineID, SiteID: siteID,
 			}}).Get(ctx)
 			if err != nil {
+				temporalutil.EscalateIncident(ctx, err)
 				return nil, fmt.Errorf("dpu_power activity failed: %w", err)
 			}
 			return result, nil

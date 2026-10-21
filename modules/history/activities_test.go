@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 func TestHistory_ActivityRecordHistory(t *testing.T) {

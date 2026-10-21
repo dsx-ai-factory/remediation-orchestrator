@@ -13,13 +13,14 @@ package filetransfer
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 // ModuleName is the public name of the file transfer module.
@@ -33,23 +34,35 @@ type writePresignedPostCreator interface {
 	CreateWritePresignedPost(ctx workflow.Context, path string, duration time.Duration) (*objectstore.PresignedPost, error)
 }
 
+type immutableObjectStore interface {
+	writePresignedPostCreator
+	CreateImmutableWritePresignedURL(ctx workflow.Context, path string, duration time.Duration) (*objectstore.PresignedRequest, error)
+	VerifyObject(ctx workflow.Context, path, expectedSHA256 string, expectedSize int64) (*objectstore.VerifiedObject, error)
+}
+
 // ModuleConfig configures the file transfer module. Transfer credentials and
 // provider settings are owned by the objectstore dependency.
-type ModuleConfig struct{}
+type ModuleConfig struct {
+	// ObjectStoreModule selects a configured objectstore module.
+	ObjectStoreModule string `toml:"objectstore_module"`
+}
 
 // Validate validates the file transfer module configuration.
-func (ModuleConfig) Validate() error {
+func (c ModuleConfig) Validate() error {
+	if c.ObjectStoreModule != "" && c.ObjectStoreModule != "objectstore" && !strings.HasPrefix(c.ObjectStoreModule, "objectstore_") {
+		return fmt.Errorf("objectstore_module must be objectstore or start with objectstore_")
+	}
 	return nil
 }
 
-// Module uploads node-local files through short-lived object-store grants.
+// Module uploads node-local files through short-lived object-store requests.
 type Module struct {
 	command     commandExecutor
-	objectstore writePresignedPostCreator
+	objectstore immutableObjectStore
 }
 
 // NewModule creates a file transfer module with its point-of-use dependencies.
-func NewModule(config *ModuleConfig, commandModule commandExecutor, objectstoreModule writePresignedPostCreator) (*Module, error) {
+func NewModule(config *ModuleConfig, commandModule commandExecutor, objectstoreModule immutableObjectStore) (*Module, error) {
 	if config == nil {
 		return nil, fmt.Errorf("module config is required")
 	}
@@ -93,6 +106,27 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 					Directory:         directory,
 					Prefix:            prefix,
 					ClearAfterSuccess: clearAfterSuccess,
+				})
+			},
+		),
+		"upload_verified_gzip": scriptrt.MakeStarFn(
+			"Validate a gzip archive on a node, upload it create-only to an exact provider-repair object path, then verify and return its URI, generation, SHA-256, and size. "+
+				"Example: filetransfer.upload_verified_gzip(node.node_id, '/tmp/report.log.gz', 'provider-repair/workflow/node/signature/report.log.gz', 'required marker').",
+			[]scriptrt.Param{
+				{Name: "node_id", Doc: "Node ID containing the source archive."},
+				{Name: "source_file", Doc: "Absolute path to the .gz archive on the node."},
+				{Name: "object_path", Doc: "Normalized provider-repair/.../*.log.gz destination path."},
+				{Name: "required_content", Doc: "Literal text that must be present in the decompressed archive."},
+				{Name: "max_size_bytes", Doc: "Maximum allowed archive size. Defaults to 512 MiB and cannot exceed 2 GiB.", Optional: true, Default: int64(0)},
+			},
+			[]scriptrt.Return{{Name: "object", Doc: "Verified immutable object metadata."}},
+			func(ctx workflow.Context, nodeID, sourceFile, objectPath, requiredContent string, maxSizeBytes int64) (*objectstore.VerifiedObject, error) {
+				return m.UploadVerifiedGzip(ctx, UploadVerifiedGzipArgs{
+					NodeID:          nodeID,
+					SourceFile:      sourceFile,
+					ObjectPath:      objectPath,
+					RequiredContent: requiredContent,
+					MaxSizeBytes:    maxSizeBytes,
 				})
 			},
 		),

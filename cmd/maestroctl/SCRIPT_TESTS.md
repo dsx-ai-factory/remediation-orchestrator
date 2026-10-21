@@ -307,10 +307,12 @@ its responses in order and repeats the last; an unrouted method gets
 `UNIMPLEMENTED`. The fake's `address` is its `host:port`. `tls=True` serves mTLS
 for the name `localhost` and requires a client certificate; the fake then also
 has `ca_path`, `client_cert_path` and `client_key_path`, PEM files a test puts
-in module configuration such as `[modules.nico]` `admin_*` settings. Pass the
-fake as `nebius=` on `test.environment` to point the `nebius` module at it; a
-test routes the module's IAM token exchange itself. The public build has no
-`nebius` module, so there `nebius=` has no effect.
+in module configuration such as `[modules.nico]` `admin_*` settings. A module
+whose configuration cannot name an endpoint takes the fake through
+`grpc_fakes` on `test.environment`, a dict from module name to a `tls=True`
+fake, such as `grpc_fakes={"nebius": fake}`. The module trusts that fake and
+presents its client certificate without any configuration; a test routes the
+module's own token exchange itself. A name the maestroctl build has no such module for fails the test.
 
 `test.jira(connection)` starts Remediation Orchestrator's Jira simulator for one `jira` module
 connection. Unlike a route table it keeps the work items, comments, properties,

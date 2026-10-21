@@ -13,11 +13,14 @@ load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "stringutils",
-    srcs = ["stringutils.go"],
+    srcs = [
+        "config.go",
+        "stringutils.go",
+    ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/stringutils",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/scriptrt",
+        "//sdk/scriptrt",
         "//third_party/starlark-go/starlark",
         "@org_golang_x_text//cases",
         "@org_golang_x_text//language",

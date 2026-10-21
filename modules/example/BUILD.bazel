@@ -16,9 +16,9 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/example",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/scriptrt",
-        "//internal/temporalutil",
-        "//internal/worker",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
+        "//sdk/worker",
         "//third_party/starlark-go/starlark",
     ],
 )

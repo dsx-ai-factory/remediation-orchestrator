@@ -19,11 +19,11 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporaltest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs"
 	"github.com/dsx-ai-factory/remediation-orchestrator/mcs/simcore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
 )
 
 // The Slurm module runs scontrol on the registry row with this tag.

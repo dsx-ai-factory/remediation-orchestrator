@@ -20,9 +20,9 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/temporalutil"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 // OperatingSystem is the projection of a NICo operating system definition; the
@@ -35,16 +35,16 @@ import (
 // secret: the screening body only appends the authority's public key, and
 // the signing key never leaves Vault.
 type OperatingSystem struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Type          string `json:"type,omitempty"`
-	ImageURL      string `json:"imageUrl,omitempty"`
-	ImageSha      string `json:"imageSha,omitempty"`
-	RootFsLabel   string `json:"rootFsLabel,omitempty"`
-	UserData      string `json:"userData,omitempty"`
-	AllowOverride bool   `json:"allowOverride,omitempty"`
-	IsActive      bool   `json:"isActive"`
-	Status        string `json:"status,omitempty"`
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Type          OperatingSystemType `json:"type,omitempty"`
+	ImageURL      string              `json:"imageUrl,omitempty"`
+	ImageSha      string              `json:"imageSha,omitempty"`
+	RootFsLabel   string              `json:"rootFsLabel,omitempty"`
+	UserData      string              `json:"userData,omitempty"`
+	AllowOverride bool                `json:"allowOverride,omitempty"`
+	IsActive      bool                `json:"isActive"`
+	Status        string              `json:"status,omitempty"`
 	// SiteSyncStatus is the siteAssociations status for the queried site
 	// (Synced, Syncing, Error, Deleting), flattened so callers can gate on
 	// sync state without walking nested site objects. Empty when the response
@@ -69,7 +69,7 @@ func (o *OperatingSystem) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"id":                scriptrt.MakeStarValue("Operating system definition UUID", o.ID),
 		"name":              scriptrt.MakeStarValue("Operating system name", o.Name),
-		"type":              scriptrt.MakeStarValue("Definition type as the REST API reports it (Image or iPXE)", o.Type),
+		"type":              scriptrt.MakeStarValue("Definition type as the REST API reports it (Image, iPXE or TemplatedIpxe)", string(o.Type)),
 		"image_url":         scriptrt.MakeStarValue("URL the site downloads the image from", o.ImageURL),
 		"image_sha":         scriptrt.MakeStarValue("SHA hash of the image file", o.ImageSha),
 		"root_fs_label":     scriptrt.MakeStarValue("Root filesystem label inside the image", o.RootFsLabel),
@@ -88,10 +88,10 @@ func (o *OperatingSystem) Attrs() scriptrt.StarDict {
 type ListOperatingSystemsArgs struct {
 	DataHall string `json:"data_hall,omitempty"`
 	SiteID   string `json:"site_id,omitempty"`
-	// Type filters the listing to one definition type (Image, iPXE or
-	// TemplatedIpxe). Empty sends no filter and lists every type, which is
-	// what the NICo API does when the parameter is omitted.
-	Type string `json:"type,omitempty"`
+	// Type filters the listing to one definition type; OperatingSystemType
+	// lists the accepted values. Empty sends no filter and lists every type,
+	// which is what the NICo API does when the parameter is omitted.
+	Type OperatingSystemType `json:"type,omitempty"`
 }
 
 type ListOperatingSystemsResult struct {
@@ -174,7 +174,7 @@ func (w *operatingSystemWire) project(siteID string) *OperatingSystem {
 // connection's configured site is never substituted. The endpoint has no
 // exact-name filter (its query parameter is a fuzzy match), so name matching
 // stays with the caller.
-func (c *client) ListOperatingSystemsOfType(ctx context.Context, osType, siteID string) ([]*OperatingSystem, error) {
+func (c *client) ListOperatingSystemsOfType(ctx context.Context, osType OperatingSystemType, siteID string) ([]*OperatingSystem, error) {
 	// maxPages guards against an endpoint that ignores pageNumber: without it
 	// the loop would accumulate the same page until the activity times out and
 	// every retry repeated the mistake.
@@ -186,7 +186,7 @@ func (c *client) ListOperatingSystemsOfType(ctx context.Context, osType, siteID 
 			"pageNumber": {strconv.Itoa(page)},
 		}
 		if osType != "" {
-			query.Set("type", osType)
+			query.Set("type", string(osType))
 		}
 		if siteID != "" {
 			query.Set("siteId", siteID)
@@ -211,8 +211,8 @@ func (c *client) ListOperatingSystemsOfType(ctx context.Context, osType, siteID 
 // list_machines.
 func (a *activities) listOperatingSystemsActivity(ctx context.Context, args ListOperatingSystemsArgs) (*ListOperatingSystemsResult, error) {
 	log := activity.GetLogger(ctx)
-	if err := validateOperatingSystemType(args.Type); err != nil {
-		return nil, nonRetryableNICoError(err)
+	if err := args.Type.validate(); err != nil {
+		return nil, nonRetryableNICoError(fmt.Errorf("list operating systems: %w", err))
 	}
 	entry, err := a.routeEntry(args.DataHall)
 	if err != nil {
@@ -258,17 +258,6 @@ func operatingSystemStarTypes() []scriptrt.StarType {
 	}
 }
 
-// validateOperatingSystemType accepts the three types the REST API filters
-// by, or empty for no filter. NICo answers an unknown type with a 400 whose
-// body names nothing, so the mistake is named here instead.
-func validateOperatingSystemType(osType string) error {
-	switch osType {
-	case "", OperatingSystemTypeImage, OperatingSystemTypeIPXE, OperatingSystemTypeTemplatedIPXE:
-		return nil
-	}
-	return fmt.Errorf("list operating systems: type %q must be empty, %s, %s or %s", osType, OperatingSystemTypeImage, OperatingSystemTypeIPXE, OperatingSystemTypeTemplatedIPXE)
-}
-
 func (m *Module) addOperatingSystemBindings(dict scriptrt.StarDict) {
 	dict["list_operating_systems"] = scriptrt.MakeStarFn(
 		"List operating system definitions from one data hall, every type unless type names one (Image, iPXE or TemplatedIpxe). "+
@@ -289,7 +278,7 @@ func (m *Module) addOperatingSystemBindings(dict scriptrt.StarDict) {
 			if err != nil {
 				return nil, err
 			}
-			result, err := m.listOperatingSystemsActFn(ctx, ListOperatingSystemsArgs{DataHall: dataHall, SiteID: siteID, Type: osType}).Get(ctx)
+			result, err := m.listOperatingSystemsActFn(ctx, ListOperatingSystemsArgs{DataHall: dataHall, SiteID: siteID, Type: OperatingSystemType(osType)}).Get(ctx)
 			if err != nil {
 				return nil, fmt.Errorf("list_operating_systems activity failed: %w", err)
 			}

@@ -22,10 +22,10 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/scriptrt",
-        "//internal/temporalutil",
-        "//internal/worker",
         "//modules/atlassian",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
+        "//sdk/worker",
         "//third_party/starlark-go/starlark",
         "@com_github_araddon_dateparse//:dateparse",
         "@com_github_ctreminiom_go_atlassian_v2//assets",

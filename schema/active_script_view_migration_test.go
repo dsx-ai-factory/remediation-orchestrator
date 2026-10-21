@@ -18,13 +18,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/neilotoole/slogt"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/schema"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
 func TestActiveScriptViewSelectsLegacyThenActiveRelease(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 216)
+	schematest.MigrateTo(t, pool, 216)
 	tenantUUID := insertReleaseStorageTenant(t, pool, "active-view")
 
 	if _, err := pool.Exec(t.Context(), `
@@ -49,7 +50,7 @@ func TestActiveScriptViewSelectsLegacyThenActiveRelease(t *testing.T) {
 		t.Fatalf("insert release scripts: %v", err)
 	}
 
-	migrateSchemaTo(t, pool, 217)
+	schematest.MigrateTo(t, pool, 217)
 	assertVisibleScripts(t, pool, tenantUUID, map[string]string{
 		"legacy-only.star": "legacy only",
 		"shared.star":      "new legacy",
@@ -71,7 +72,7 @@ func TestActiveScriptViewSelectsLegacyThenActiveRelease(t *testing.T) {
 
 func TestActiveScriptViewExcludesDeletedTenants(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 217)
+	schematest.MigrateTo(t, pool, 217)
 
 	legacyTenantUUID := insertReleaseStorageTenant(t, pool, "deleted-legacy-view")
 	if _, err := pool.Exec(t.Context(), `
@@ -121,7 +122,7 @@ func TestActiveScriptViewExcludesDeletedTenants(t *testing.T) {
 
 func TestActiveScriptViewMustPrecedeActivation(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 216)
+	schematest.MigrateTo(t, pool, 216)
 	tenantUUID := insertReleaseStorageTenant(t, pool, "active-view-guard")
 	releaseID := insertScriptRelease(t, pool, tenantUUID, 1)
 	if _, err := pool.Exec(t.Context(), `
@@ -142,7 +143,7 @@ func TestActiveScriptViewMustPrecedeActivation(t *testing.T) {
 
 func TestActiveScriptViewCannotBeRemovedAfterReleaseStorageIsUsed(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
-	migrateSchemaTo(t, pool, 217)
+	schematest.MigrateTo(t, pool, 217)
 	tenantUUID := insertReleaseStorageTenant(t, pool, "active-view-down-guard")
 	insertScriptRelease(t, pool, tenantUUID, 1)
 

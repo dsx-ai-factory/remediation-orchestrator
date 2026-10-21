@@ -24,7 +24,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/sshdockersim"
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 // testMemFileSource is a thread-safe in-memory FileSource for SFTP tests.

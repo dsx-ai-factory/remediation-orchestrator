@@ -13,6 +13,7 @@ package cdc
 import (
 	"context"
 	"log/slog"
+	"reflect"
 	"testing"
 )
 
@@ -39,7 +40,7 @@ func TestManifestRoundTrip(t *testing.T) {
 	if gerr != nil {
 		t.Fatal(gerr)
 	}
-	if got == nil || *got != *want {
+	if got == nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("round-trip = %+v, want %+v", got, want)
 	}
 }

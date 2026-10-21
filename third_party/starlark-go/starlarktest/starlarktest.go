@@ -26,8 +26,6 @@ import (
 	_ "embed"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -167,19 +165,8 @@ func floateq(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, 
 }
 
 // DataFile returns the effective filename of the specified
-// test data resource.  The function abstracts differences between
-// 'go build', under which a test runs in its package directory,
-// and Blaze, under which a test runs in the root of the tree.
+// test data resource. Both 'go test' and rules_go run a test in its
+// package directory, so pkgdir is ignored.
 var DataFile = func(pkgdir, filename string) string {
-	// Check if we're being run by Bazel and change directories if so.
-	// TEST_SRCDIR and TEST_WORKSPACE are set by the Bazel test runner, so that makes a decent check
-	testSrcdir := os.Getenv("TEST_SRCDIR")
-	testWorkspace := os.Getenv("TEST_WORKSPACE")
-	if testSrcdir != "" && testWorkspace != "" {
-		return filepath.Join(testSrcdir, testWorkspace, "third_party/starlark-go", pkgdir, filename)
-	}
-
-	// Under go test, ignore pkgdir, which is the directory of the
-	// current package relative to the module root.
 	return filename
 }

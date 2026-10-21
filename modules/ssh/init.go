@@ -14,9 +14,26 @@ import (
 	"encoding/json"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func init() {
+	modules.RegisterConstruct("ssh", func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
+		nr, err := modules.LoadDependency[*noderegistry.Module](l, "noderegistry")
+		if err != nil {
+			return nil, err
+		}
+		// featureflags is a hard dependency because both loaders auto-load it
+		// and ExecuteCommand calls IsEnabled on it without a nil check.
+		ff, err := modules.LoadDependency[*featureflags.Module](l, "featureflags")
+		if err != nil {
+			return nil, err
+		}
+		return NewModule(cfg, w, nr, ff, infra.Config.Datacenter)
+	})
 	modules.RegisterModuleDescriptor("ssh", modules.ModuleRegistration{
 		ParseConfig: func(raw json.RawMessage) (modules.ModuleConfig, error) {
 			var c ModuleConfig

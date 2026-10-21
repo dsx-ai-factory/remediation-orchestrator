@@ -18,12 +18,54 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/secrets"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 )
 
 // secretSubRE matches `{secret:NAME}` placeholders anywhere in a header value (e.g. `Bearer {secret:TOKEN}`).
 // Secret names may contain letters, digits, underscores, and hyphens.
-var secretSubRE = regexp.MustCompile(`\{secret:([A-Za-z0-9_-]+)\}`)
+var (
+	secretSubRE  = regexp.MustCompile(`\{secret:([A-Za-z0-9_-]+)\}`)
+	secretNameRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+func secretNamesFromRequest(args requestActivityArgs) ([]string, error) {
+	names, err := secretNamesFromHeaderValues(args.Headers)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		seen[name] = struct{}{}
+	}
+	addName := func(name string) error {
+		if !secretNameRE.MatchString(name) {
+			return fmt.Errorf("http: invalid secret name")
+		}
+		if _, exists := seen[name]; !exists {
+			seen[name] = struct{}{}
+			names = append(names, name)
+		}
+		return nil
+	}
+	if args.URLBaseSecret != "" {
+		if err := addName(args.URLBaseSecret); err != nil {
+			return nil, err
+		}
+	}
+	for _, key := range workflow.DeterministicKeys(args.Query) {
+		if _, err := queryValueString(args.Query[key]); err != nil {
+			return nil, err
+		}
+	}
+	for _, secretFields := range []map[string]string{args.QuerySecrets, args.BodySecrets} {
+		for _, key := range workflow.DeterministicKeys(secretFields) {
+			if err := addName(secretFields[key]); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return names, nil
+}
 
 func secretNamesFromHeaderValues(headers map[string]string) ([]string, error) {
 	seen := make(map[string]struct{})

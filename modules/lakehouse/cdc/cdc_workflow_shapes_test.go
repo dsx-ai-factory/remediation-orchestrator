@@ -37,6 +37,7 @@ func TestDynamicLoaderWorkflowShapes(t *testing.T) {
 		CDCApplierWorkflowName:       mod.cdcApplierWorkflow,
 		CDCPrepareSourceWorkflowName: mod.cdcPrepareSourceWorkflow,
 		CDCCleanSourceWorkflowName:   mod.cdcCleanSourceWorkflow,
+		CDCRepairWorkflowName:        mod.cdcRepairWorkflow,
 	}
 	ctxType := reflect.TypeFor[workflow.Context]()
 	errType := reflect.TypeFor[error]()

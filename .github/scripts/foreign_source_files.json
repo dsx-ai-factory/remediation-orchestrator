@@ -9,37 +9,37 @@
         "header_exclusions records exact reviewed paths that cannot safely carry an SPDX header."
     ],
     "files": {
-        "internal/scriptrt/docstring/docstring.go": "Fork of LUCI's docstring parser (Apache-2.0), adapted for the Starlark runtime",
-        "internal/scriptrt/docstring/docstring_test.go": "Tests for the LUCI docstring fork (Apache-2.0), adapted alongside it",
-        "internal/staticfiles/themes/basic.css": "Derived from uiw react-codemirror basic theme (MIT)",
-        "internal/staticfiles/themes/basic.js": "Derived from uiw react-codemirror basic theme (MIT)",
-        "internal/staticfiles/themes/github.css": "Derived from uiw react-codemirror github theme (MIT)",
-        "internal/staticfiles/themes/github.js": "Derived from uiw react-codemirror github theme (MIT)",
-        "internal/staticfiles/themes/material.css": "Derived from uiw react-codemirror material theme (MIT)",
-        "internal/staticfiles/themes/material.js": "Derived from uiw react-codemirror material theme (MIT)",
-        "internal/staticfiles/themes/solarized.css": "Derived from uiw react-codemirror solarized theme (MIT)",
-        "internal/staticfiles/themes/solarized.js": "Derived from uiw react-codemirror solarized theme (MIT)",
-        "internal/staticfiles/themes/tokyo.css": "Derived from uiw react-codemirror tokyo-night themes (MIT)",
-        "internal/staticfiles/themes/tokyo.js": "Derived from uiw react-codemirror tokyo-night themes (MIT)",
-        "internal/staticfiles/themes/vscode.css": "Derived from uiw react-codemirror vscode theme (MIT)",
-        "internal/staticfiles/themes/vscode.js": "Derived from uiw react-codemirror vscode theme (MIT)",
-        "internal/staticfiles/themes/xcode.css": "Derived from uiw react-codemirror xcode theme (MIT)",
-        "internal/staticfiles/themes/xcode.js": "Derived from uiw react-codemirror xcode theme (MIT)",
-        "internal/temporalutil/analysis/passes/workflowchecker/checker.go": "Fork of Temporal's workflowcheck analyzer (MIT), extended for Remediation Orchestrator-specific cases",
-        "internal/temporalutil/analysis/passes/workflowchecker/determinism/determinism.go": "Fork of Temporal's workflowcheck determinism pass (MIT)",
-        "internal/temporalutil/analysis/passes/workflowchecker/determinism/ident_refs.go": "Fork of Temporal's workflowcheck ident refs (MIT), extended with pgx and kubernetes entries",
-        "internal/temporalutil/analysis/passes/workflowchecker/determinism/reason.go": "Fork of Temporal's workflowcheck reason type (MIT)"
+        "sdk/scriptrt/docstring/docstring.go": "Fork of LUCI's docstring parser (Apache-2.0), adapted for the Starlark runtime",
+        "sdk/scriptrt/docstring/docstring_test.go": "Tests for the LUCI docstring fork (Apache-2.0), adapted alongside it",
+        "sdk/staticfiles/themes/basic.css": "Derived from uiw react-codemirror basic theme (MIT)",
+        "sdk/staticfiles/themes/basic.js": "Derived from uiw react-codemirror basic theme (MIT)",
+        "sdk/staticfiles/themes/github.css": "Derived from uiw react-codemirror github theme (MIT)",
+        "sdk/staticfiles/themes/github.js": "Derived from uiw react-codemirror github theme (MIT)",
+        "sdk/staticfiles/themes/material.css": "Derived from uiw react-codemirror material theme (MIT)",
+        "sdk/staticfiles/themes/material.js": "Derived from uiw react-codemirror material theme (MIT)",
+        "sdk/staticfiles/themes/solarized.css": "Derived from uiw react-codemirror solarized theme (MIT)",
+        "sdk/staticfiles/themes/solarized.js": "Derived from uiw react-codemirror solarized theme (MIT)",
+        "sdk/staticfiles/themes/tokyo.css": "Derived from uiw react-codemirror tokyo-night themes (MIT)",
+        "sdk/staticfiles/themes/tokyo.js": "Derived from uiw react-codemirror tokyo-night themes (MIT)",
+        "sdk/staticfiles/themes/vscode.css": "Derived from uiw react-codemirror vscode theme (MIT)",
+        "sdk/staticfiles/themes/vscode.js": "Derived from uiw react-codemirror vscode theme (MIT)",
+        "sdk/staticfiles/themes/xcode.css": "Derived from uiw react-codemirror xcode theme (MIT)",
+        "sdk/staticfiles/themes/xcode.js": "Derived from uiw react-codemirror xcode theme (MIT)",
+        "sdk/temporalutil/analysis/passes/workflowchecker/checker.go": "Fork of Temporal's workflowcheck analyzer (MIT), extended for Remediation Orchestrator-specific cases",
+        "sdk/temporalutil/analysis/passes/workflowchecker/determinism/determinism.go": "Fork of Temporal's workflowcheck determinism pass (MIT)",
+        "sdk/temporalutil/analysis/passes/workflowchecker/determinism/ident_refs.go": "Fork of Temporal's workflowcheck ident refs (MIT), extended with pgx and kubernetes entries",
+        "sdk/temporalutil/analysis/passes/workflowchecker/determinism/reason.go": "Fork of Temporal's workflowcheck reason type (MIT)"
     },
     "header_exclusions": {
         "third_party/patches/starlark-go/starlark-go_v0.0.0-20250603171236.patch": "Git format-patch transport artifact whose required mail envelope and patch payload are rejected by git apply when SPDX metadata is inserted; exact path remains covered by reviewed third-party provenance"
     },
     "third_party": {
-        "internal/staticfiles/third_party/clsx.LICENSE.txt": {
+        "sdk/staticfiles/third_party/clsx.LICENSE.txt": {
             "classification": "unmodified",
             "reason": "Third-party license text supplied by the reviewed source notice inventory",
             "sha256": "668d4d6f350688d5ecc1c7a4717b974f78f52fbc595af13b7f3f5ceb69ca2b64"
         },
-        "internal/staticfiles/third_party/clsx.js": {
+        "sdk/staticfiles/third_party/clsx.js": {
             "classification": "unmodified",
             "reason": "Vendored clsx 2.1.1 browser source with formatting-only differences from upstream; preserve the reviewed bytes and emit its MIT license in THIRD_PARTY_NOTICES.txt",
             "sha256": "487ee3a083936c9eb83d57248d1226e4bbcb29e556c0d4fd6730e91e2dfd86bd"
@@ -60,13 +60,19 @@
             "classification": "nvidia-authored",
             "reason": "NVIDIA-authored Bazel rules that download build and test artifacts; no embedded-postgres source is vendored"
         },
-        "third_party/io_temporal_go_sdk": {
-            "classification": "nvidia-authored",
-            "reason": "NVIDIA-authored module-override patch, build wiring, and documentation; the upstream-derived patch payload is attributed by the projected-source notice inventory"
-        },
         "third_party/java": {
             "classification": "nvidia-authored",
             "reason": "NVIDIA-authored Maven dependency lock and Bazel wiring; no third-party Java source is vendored"
+        },
+        "third_party/nogo-analyzer": {
+            "classification": "unmodified",
+            "reason": "Upstream sluongng/nogo-analyzer staticcheck wrapper at v0.0.0-20260723125808-cd483053fba7 with reviewed NVIDIA Bazel and Go import-path integration overlays",
+            "sha256": "59da420a0a45106eec4a9be19e6517cf4b98df8190e53a16b2e774dac5e26301",
+            "license": "Apache-2.0",
+            "nvidia_owned_patterns": [
+                "**/BUILD.bazel",
+                "staticcheck/analyzer.go"
+            ]
         },
         "third_party/patches": {
             "classification": "nvidia-authored",
@@ -131,6 +137,12 @@
                 "syntax/syntax.go",
                 "syntax/walk_test.go"
             ]
+        },
+        "tools/go/ruleguard/third_party/dsl": {
+            "classification": "unmodified",
+            "reason": "Upstream quasilyte/go-ruleguard/dsl v0.3.23 source, embedded as data by the ruleguard analyzer to type-check rule files; preserve the reviewed bytes and emit its BSD-3-Clause license in THIRD_PARTY_NOTICES.txt",
+            "sha256": "8324c4df8b4688397ca397d393eef77c97bf6d33b2314e64239ee786a7e3cfd4",
+            "license": "BSD-3-Clause"
         }
     }
 }

@@ -17,11 +17,11 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse",
     visibility = ["//visibility:public"],
     deps = [
-        "//internal/auth/authz",
-        "//internal/scriptrt",
-        "//internal/worker",
-        "//internal/workflowexec",
         "//modules/lakehouse/cdc",
+        "//sdk/auth/authz",
+        "//sdk/scriptrt",
+        "//sdk/worker",
+        "//sdk/workflowexec",
         "@com_github_jackc_pgx_v5//pgxpool",
     ],
 )
@@ -31,8 +31,8 @@ go_test(
     srcs = ["module_routes_test.go"],
     embed = [":lakehouse"],
     deps = [
-        "//internal/auth/authz",
-        "//internal/router",
         "//modules/lakehouse/cdc",
+        "//sdk/auth/authz",
+        "//sdk/router",
     ],
 )

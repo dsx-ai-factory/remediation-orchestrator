@@ -1,0 +1,167 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
+<!-- -->
+<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
+<!-- property and proprietary rights in and to this material, related -->
+<!-- documentation and any modifications thereto. Any use, reproduction, -->
+<!-- disclosure or distribution of this material and related documentation -->
+<!-- without an express license agreement from NVIDIA CORPORATION or -->
+<!-- its affiliates is strictly prohibited. -->
+
+<main nve-layout="column gap:lg align:horizontal-stretch">
+    <!-- Data Freshness Banner -->
+    {{ if or .SlurmDataAge .HistoryDataAge }}
+    <div style="width: fit-content">
+        <nve-alert-group>
+            <nve-alert>
+                <span nve-text="label sm emphasis">Data Freshness</span>
+                <div
+                    slot="content"
+                    nve-text="body sm muted"
+                    nve-layout="column gap:xxs align:stretch"
+                >
+                    {{ if .SlurmDataAge }}
+                    <p nve-text="body sm muted">
+                        <strong>SLURM data:</strong> Last synced <strong>{{ .SlurmDataAge }}</strong> ago{{ if .SlurmSyncInterval }} (syncs every {{
+                        .SlurmSyncInterval }}) {{ end }}
+                    </p>
+                    {{ end }} {{ if .HistoryDataAge }}
+                    <p nve-text="body sm muted"
+                        ><strong>History data:</strong> Last event recorded <strong>{{ .HistoryDataAge }}</strong> ago (real-time updates)</p
+                    >
+                    {{ end }}
+                    <p
+                        nve-text="body sm muted"
+                        class="opacity-75"
+                        >Host determination is calculated using the SLURM and History data.</p
+                    >
+                </div>
+            </nve-alert>
+        </nve-alert-group>
+    </div>
+    {{ end }}
+    <div nve-layout="row gap:sm align:vertical-center align:right align:wrap"> {{ .Badges}} </div>
+    {{ .Table }}
+</main>
+
+<!-- Irregularity Details Dialogs - One for each type -->
+{{ range $type, $details := .IrregularityDetails }}
+<!-- nve-dialog requires buttons to be right next to it to not always display; not obvious how to disable this behavior -->
+<!-- just hide the button but keep it in the DOM -->
+<div style="display: none">
+    <nve-button
+        size="sm"
+        popovertarget="irregularity-dialog-{{ $type }}"
+        >{{ $details.Name }}</nve-button
+    >
+</div>
+<nve-dialog
+    id="irregularity-dialog-{{ $type }}"
+    modal
+    closable
+>
+    <nve-dialog-header>
+        <h3 nve-text="heading semibold">{{ $details.Name }}</h3>
+    </nve-dialog-header>
+
+    <div nve-layout="column gap:md">
+        <p nve-text="body">{{ $details.Description }}</p>
+
+        {{ if $details.PossibleCauses }}
+        <div nve-layout="column gap:sm">
+            <h4 nve-text="label emphasis">Possible causes</h4>
+            <ul
+                nve-text="body"
+                class="list-disc pl-5"
+                nve-layout="column gap:xs"
+            >
+                {{ range $details.PossibleCauses }}
+                <li>{{ . }}</li>
+                {{ end }}
+            </ul>
+        </div>
+        {{ end }} {{ if $details.Remediation }}
+        <div nve-layout="column gap:sm">
+            <h4 nve-text="label emphasis">Remediation</h4>
+            <p nve-text="body">{{ $details.Remediation }}</p>
+        </div>
+        {{ end }} {{ if $details.RemediationSteps }}
+        <div
+            class="irregularity-commands"
+            nve-layout="column gap:sm"
+        >
+            {{ range $details.RemediationSteps }}
+            <div nve-layout="column gap:xxs">
+                <span nve-text="label xs muted">{{ .Label }}</span>
+                <div
+                    nve-layout="row gap:sm align:vertical-center"
+                    style="
+                        background: var(--nve-sys-layer-canvas-background);
+                        border: 1px solid var(--nve-ref-border-color-muted);
+                        border-radius: var(--nve-ref-border-radius-sm);
+                        padding: 6px 10px;
+                    "
+                >
+                    <code
+                        nve-text="body sm"
+                        class="irr-cmd-resolved"
+                        data-template="{{ .Template }}"
+                        style="flex: 1; word-break: break-all; font-family: monospace"
+                    ></code>
+                    <nve-copy-button
+                        container="flat"
+                        size="sm"
+                        behavior-copy
+                        class="irr-cmd-copy"
+                        aria-label="Copy command"
+                        title="Copy command"
+                    ></nve-copy-button>
+                </div>
+            </div>
+            {{ end }}
+        </div>
+        {{ end }}
+    </div>
+
+    <nve-dialog-footer>
+        <nve-button
+            popovertarget="irregularity-dialog-{{ $type }}"
+            popovertargetaction="hide"
+            >Close</nve-button
+        >
+    </nve-dialog-footer>
+</nve-dialog>
+{{ end }}
+
+<script>
+    function openIrregularityDialog(el) {
+        const dialogId = el.dataset.dialogId
+        const vars = JSON.parse(el.dataset.templateVars || '{}')
+        const dialog = document.getElementById(dialogId)
+
+        dialog.querySelectorAll('.irr-cmd-resolved').forEach(function (cmd) {
+            let resolved = cmd.dataset.template
+            for (const [key, val] of Object.entries(vars)) {
+                resolved = resolved.replaceAll('{' + '{.' + key + '}' + '}', val)
+            }
+            cmd.textContent = resolved
+            const copyBtn = cmd.parentElement.querySelector('.irr-cmd-copy')
+            if (copyBtn) {
+                copyBtn.setAttribute('value', resolved)
+            }
+        })
+
+        dialog.showPopover()
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        // Spans don't fire native interest events; delegate via shared tooltip.
+        window.maestro?.useSharedTooltip?.({
+            id: 'host-det-badge-tooltip',
+            position: 'top',
+            contentMaxWidth: '320px',
+        })
+    })
+</script>
+{{end}}

@@ -102,6 +102,14 @@ func init() {
 								HelpText: "Sync the cluster topology in addition to node state",
 							},
 							{
+								ID:          "slurm-topology-source",
+								JSONPath:    "topology_source",
+								Label:       "Topology Source",
+								Type:        "text",
+								Placeholder: TopologySourceSlurm,
+								HelpText:    "slurm reads domains from the synced Slurm topology; rack_naming derives them from synced node names with the rack naming pattern. Use rack_naming when Slurm has no block topology.",
+							},
+							{
 								ID:          "slurm-topology-name",
 								JSONPath:    "topology_name",
 								Label:       "Topology Name",

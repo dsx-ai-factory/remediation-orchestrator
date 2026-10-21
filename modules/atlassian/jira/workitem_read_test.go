@@ -23,9 +23,9 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 func TestCommentSyncUploadsOnlyReferencedAttachments(t *testing.T) {
@@ -151,6 +151,72 @@ func TestCommentSyncUploadsOnlyReferencedAttachments(t *testing.T) {
 			t.Errorf("destination media contains invalid mimeType attribute: %v", value)
 		}
 	})
+}
+
+func TestCollectCommentRevisionsSinceBoundary(t *testing.T) {
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	edited := since.Add(2 * time.Minute)
+	tests := []struct {
+		name          string
+		created       time.Time
+		updated       time.Time
+		wantTimestamp *time.Time
+	}{
+		{name: "created at since and edited later reports the edit", created: since, updated: edited, wantTimestamp: &edited},
+		{name: "created at since and never edited is already read", created: since, updated: since},
+		{name: "created after since reports creation", created: edited, updated: edited, wantTimestamp: &edited},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				cfg := &config{
+					WorkItem: &WorkItem{Key: "SRC-1", ConnectionName: "source"}, Since: &since,
+					FieldParticipation: []string{"comment"}, serverBaseURL: "https://source.example.com",
+					FieldsMetadata: map[string]*atlassian.WorkItemFieldMetadata{"comment": {
+						Key: "comment", Name: "Comment",
+						Schema: &models.IssueFieldSchemaScheme{System: "comment", Type: "comments-page"},
+					}},
+					FieldValues: map[string]any{
+						"comment": &atlassian.WorkItemCommentPageScheme{Comments: []*atlassian.WorkItemCommentScheme{{
+							IssueCommentScheme: models.IssueCommentScheme{
+								ID: "A", Created: tt.created.Format(models.TimeFormat), Updated: tt.updated.Format(models.TimeFormat),
+								Author: &models.UserScheme{}, UpdateAuthor: &models.UserScheme{},
+								Body: &models.CommentNodeScheme{Type: "doc", Version: 1},
+							},
+						}}},
+					},
+				}
+				var revs []*messaging.Revision
+				for rev, err := range collectCommentRevisions(ctx, cfg) {
+					if err != nil {
+						return err
+					}
+					revs = append(revs, rev)
+				}
+				if tt.wantTimestamp == nil {
+					if len(revs) != 0 {
+						return fmt.Errorf("got %d revisions, want 0", len(revs))
+					}
+					return nil
+				}
+				if len(revs) != 1 {
+					return fmt.Errorf("got %d revisions, want 1", len(revs))
+				}
+				var got time.Time
+				if !revs[0].Header(messaging.HeaderTimestamp, &got) {
+					return fmt.Errorf("revision has no timestamp")
+				}
+				if !got.Equal(*tt.wantTimestamp) {
+					return fmt.Errorf("timestamp = %v, want %v", got, *tt.wantTimestamp)
+				}
+				return nil
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 // projectKey on a wi must derive from wi.Key — there's no separate stored

@@ -42,11 +42,14 @@ func screeningImage() ScreeningImageConfig {
 	return ScreeningImageConfig{ManifestURL: testScreeningManifestURL}
 }
 
-// screeningConfig is validConfig with a screening image and, since the
-// reconciler dedupes its halls by site, a site on every hall.
+// screeningConfig is validConfig with a screening image, the Vault SSH table
+// the definition's CA key comes from and, since the reconciler dedupes its
+// halls by site, a site on every hall.
 func screeningConfig() ModuleConfig {
 	cfg := validConfig()
 	cfg.ScreeningImage = screeningImage()
+	ssh := validSSHConfig()
+	cfg.SSH = &ssh
 	for i := range cfg.DataHalls {
 		cfg.DataHalls[i].SiteID = testScreeningSiteID
 	}
@@ -272,6 +275,7 @@ func TestValidateRunsScreeningChecks(t *testing.T) {
 	}{
 		"manifest url error surfaces": {mutate: func(c *ModuleConfig) { c.ScreeningImage.ManifestURL = "manifest.json" }, wantErr: "manifest_url"},
 		"hall without site":           {mutate: func(c *ModuleConfig) { c.DataHalls[0].SiteID = "" }, wantErr: "data_halls[0].site_id is required when screening_image is configured"},
+		"ssh table required":          {mutate: func(c *ModuleConfig) { c.SSH = nil }, wantErr: "screening_image requires [modules.nico.ssh]"},
 		"rest disabled": {
 			mutate: func(c *ModuleConfig) {
 				c.DisableNICoREST = true

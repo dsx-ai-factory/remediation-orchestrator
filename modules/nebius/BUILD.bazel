@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "nebius",
+    srcs = [
+        "activities.go",
+        "init.go",
+        "instance.go",
+        "knowledge_graph.go",
+        "nebius.go",
+        "on_maintenance_event.go",
+        "util.go",
+        "wait_instance_state.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nebius",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules",
+        "//modules/signalstore",
+        "//modules/workflows",
+        "//sdk/core",
+        "//sdk/entrypointpoller",
+        "//sdk/knowledge",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/temporalutil",
+        "//sdk/worker",
+        "//third_party/starlark-go/starlark",
+        "@com_github_nebius_gosdk//:gosdk",
+        "@com_github_nebius_gosdk//auth",
+        "@com_github_nebius_gosdk//proto/nebius/common/v1:common",
+        "@com_github_nebius_gosdk//proto/nebius/compute/v1:compute",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+        "@org_golang_google_grpc//:grpc",
+        "@org_golang_google_grpc//codes",
+        "@org_golang_google_grpc//credentials",
+        "@org_golang_google_grpc//status",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+go_test(
+    name = "nebius_test",
+    srcs = [
+        "knowledge_graph_test.go",
+        "nebius_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":nebius"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//sdk/dbtest",
+        "//sdk/knowledge",
+        "@com_github_burntsushi_toml//:toml",
+        "@com_github_nebius_gosdk//proto/nebius/common/v1:common",
+        "@com_github_nebius_gosdk//proto/nebius/compute/v1:compute",
+    ],
+)

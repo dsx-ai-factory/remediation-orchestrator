@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "token",
+    srcs = ["token.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_github_coreos_go_oidc_v3//oidc",
+        "@org_golang_x_oauth2//:oauth2",
+    ],
+)
+
+go_test(
+    name = "token_test",
+    srcs = ["token_test.go"],
+    embed = [":token"],
+    deps = ["@com_github_golang_jwt_jwt_v4//:jwt"],
+)

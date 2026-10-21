@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
+load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "workflowserver",
+    srcs = [
+        "maintenance_ui.go",
+        "server.go",
+        "workflows_ui.go",
+    ],
+    embedsrcs = [
+        "templates/maintenance.html",
+        "templates/workflows.html",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowserver",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/core",
+        "//sdk/htmlutil",
+        "//sdk/router",
+        "//sdk/scriptrt",
+        "//sdk/store",
+    ],
+)
+
+go_test(
+    name = "workflowserver_test",
+    srcs = [
+        "maintenance_ui_test.go",
+        "server_test.go",
+        "tenant_fetch_test.go",
+        "workflows_ui_test.go",
+    ],
+    embed = [":workflowserver"],
+    deps = [
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "//sdk/router",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/store/mockstore",
+        "//sdk/tenantfetchtest",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@org_golang_x_net//html",
+    ],
+)
+
+copy_to_bin(
+    name = "templates_copy_to_bin",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "templates",
+    srcs = [
+        "templates/maintenance.html",
+        "templates/workflows.html",
+    ],
+)
+
+js_library(
+    name = "workflowserver_embedsrcs_eslint",
+    srcs = [":templates"],
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)

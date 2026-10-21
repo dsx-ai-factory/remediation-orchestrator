@@ -16,7 +16,7 @@ import (
 	"errors"
 	"io/fs"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/identity"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 )
 
 // SmokeTestStatus is the terminal-or-not state of a single smoke-test run.
@@ -118,7 +118,7 @@ type InProcessSmokeTest interface {
 // file alongside the module's Go code.
 //
 // The .star sources are served from the binary's embedded files (the
-// internal/smokescripts overlay), not the script-store database, so smoke
+// sdk/smokescripts overlay), not the script-store database, so smoke
 // tests are not seeded into the DB and do not appear in the script browser or
 // REPL. They must be self-contained: load() is unsupported.
 type ScriptSmokeTest interface {
@@ -145,7 +145,7 @@ type ScriptSmokeTest interface {
 }
 
 // RegisteredSmokeTestScripts pairs an embed.FS of .star sources with the
-// module that registered them. At startup internal/smokescripts.NewStore
+// module that registered them. At startup sdk/smokescripts.NewStore
 // iterates these registrations and serves each file from the embedded FS via
 // an overlay on the script-execution store (no DB seeding). ModuleName scopes
 // each script's overlay key and name-derived ID (see smokescripts.ScopedName),
@@ -213,7 +213,7 @@ func ListSmokeTestsForModule(name string) []SmokeTest {
 }
 
 // RegisterSmokeTestScripts associates an embed.FS containing .star sources
-// with the given module name so internal/smokescripts.NewStore can serve each
+// with the given module name so sdk/smokescripts.NewStore can serve each
 // file from the embedded FS at startup. Re-registering the same module name is
 // a no-op so packages can register from init() without ordering concerns.
 func RegisterSmokeTestScripts(moduleName string, files fs.FS) {
@@ -228,7 +228,7 @@ func RegisterSmokeTestScripts(moduleName string, files fs.FS) {
 }
 
 // ListRegisteredSmokeTestScripts returns every module-registered .star
-// bundle in registration order, consumed by internal/smokescripts.NewStore.
+// bundle in registration order, consumed by sdk/smokescripts.NewStore.
 func ListRegisteredSmokeTestScripts() []RegisteredSmokeTestScripts {
 	out := make([]RegisteredSmokeTestScripts, len(smokeTestScriptRegistry))
 	copy(out, smokeTestScriptRegistry)

@@ -13,22 +13,23 @@ package schema_test
 import (
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/schema/schematest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
 
-// nodeGroupRunIDIndex backs the PRISM Run Analysis list's driving join leg,
+// nodeGroupRunIDIndex backs the screen test run analysis list's driving join leg,
 // screentest_run_summaries -> node_group_runs on run_id.
 const nodeGroupRunIDIndex = "idx_screentest_node_group_runs_tenant_run_id"
 
 func TestMigrateTo216_AddsNodeGroupRunIDIndex(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
-	migrateSchemaTo(t, pool, 215)
+	schematest.MigrateTo(t, pool, 215)
 	if screentestIndexExists(t, pool, nodeGroupRunIDIndex) {
 		t.Fatalf("index %s exists at migration 215, before the migration that adds it", nodeGroupRunIDIndex)
 	}
 
-	migrateSchemaTo(t, pool, 216)
+	schematest.MigrateTo(t, pool, 216)
 	// Column order, not just existence: (run_id, tenant_uuid) would create an
 	// index of the same name.
 	assertScreentestIndexColumns(t, pool, nodeGroupRunIDIndex, "tenant_uuid, run_id")
@@ -40,10 +41,10 @@ func TestMigrateTo216_AddsNodeGroupRunIDIndex(t *testing.T) {
 func TestMigrateTo216_DownDropsNodeGroupRunIDIndex(t *testing.T) {
 	pool := dbtest.NewMaestroTestDBNoMigrate(t)
 
-	migrateSchemaTo(t, pool, 216)
+	schematest.MigrateTo(t, pool, 216)
 	assertScreentestIndexExists(t, pool, nodeGroupRunIDIndex)
 
-	migrateSchemaTo(t, pool, 215)
+	schematest.MigrateTo(t, pool, 215)
 	if screentestIndexExists(t, pool, nodeGroupRunIDIndex) {
 		t.Errorf("index %s still exists after rolling back to 215, want dropped", nodeGroupRunIDIndex)
 	}

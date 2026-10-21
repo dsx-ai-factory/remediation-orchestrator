@@ -15,7 +15,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 )
 
 type recordingMux struct {
@@ -36,8 +36,8 @@ func TestModule_RegisterRoutes(t *testing.T) {
 	(&Module{}).RegisterAuthorizedRoutes(authz.NewAuthorizedMux(mux, authz.NewAllowAllAuthorizer()))
 
 	want := []string{
-		"GET /debug/modelrec",
-		"GET /debug/modelrec/{id}",
+		"GET /system/modelrec",
+		"GET /system/modelrec/{id}",
 	}
 	if !slices.Equal(mux.patterns, want) {
 		t.Fatalf("registered routes = %v, want %v", mux.patterns, want)

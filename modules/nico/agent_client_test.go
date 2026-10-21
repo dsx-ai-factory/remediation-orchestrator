@@ -18,7 +18,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/agentrelay"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/agentrelay"
 	"github.com/neilotoole/slogt"
 	"go.opentelemetry.io/otel/metric/noop"
 )

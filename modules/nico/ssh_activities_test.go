@@ -19,8 +19,9 @@ import (
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"golang.org/x/crypto/ssh"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/internal/vaultssh"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/vaultssh"
 )
 
 // executeFetchSSHUserCAPublicKeyActivity runs the activity inside Temporal's
@@ -48,6 +49,10 @@ type caKeySource struct {
 	key   string
 	err   error
 	mount *string
+}
+
+func (s caKeySource) IssueCertificateSigner(context.Context, string) (ssh.Signer, error) {
+	return nil, errors.New("caKeySource does not issue certificate signers")
 }
 
 func (s caKeySource) CAPublicKey(_ context.Context, mount string) (string, error) {

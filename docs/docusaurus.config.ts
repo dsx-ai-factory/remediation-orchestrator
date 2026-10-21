@@ -47,24 +47,20 @@ const docusynxPlugins: NonNullable<Config['plugins']> =
                       sourcePathMappings: [
                           {
                               routePattern: '/',
-                              sourcePath:
-                                  'docs/src/pages/index.mdx',
+                              sourcePath: 'docs/src/pages/index.mdx',
                           },
                           {
                               routePattern: '/docs/category/operations/',
-                              sourcePath:
-                                  'docs/docs/ops/_category_.json',
+                              sourcePath: 'docs/docs/ops/_category_.json',
                           },
                           {
                               routePattern:
                                   '/.docusynx/category/docssidebar-reference-rest-api/',
-                              sourcePath:
-                                  'internal/docserver/BUILD',
+                              sourcePath: 'sdk/docserver/BUILD',
                           },
                           {
                               routePattern: '/docs/reference/api/**',
-                              sourcePath:
-                                  'internal/docserver/BUILD',
+                              sourcePath: 'sdk/docserver/BUILD',
                           },
                           {
                               routePattern: '/docs/reference/starlark/**',
@@ -97,8 +93,9 @@ const config: Config = {
     tagline: 'Datacenter automation workflows',
     favicon: 'img/nvidia-favicon.ico',
 
-    url: 'https://maestro.example.com',
-    baseUrl: '/',
+    url: process.env.DOCS_SITE_URL ?? 'https://maestro.example.com',
+    baseUrl: process.env.DOCS_BASE_URL ?? '/',
+    trailingSlash: true,
 
     onBrokenLinks: 'throw',
     onBrokenMarkdownLinks: 'throw',

@@ -17,6 +17,8 @@ import (
 	"reflect"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 // ModuleInputParser parses module-specific JSON into a ModuleConfig.
@@ -48,10 +50,24 @@ func ModuleDependencies(name string) []string {
 	return dep.Dependencies()
 }
 
-// ModuleRegistration bundles a module's config parser and optional onboarding form descriptor.
+// ModuleRegistration bundles what a module registers: an onboarding parser and
+// form descriptor, and a constructor for the loaders. Each part is optional.
 type ModuleRegistration struct {
+	// ParseConfig decodes the module's config for tenant onboarding. A module
+	// without one is unknown to onboarding, even when it registered a
+	// constructor.
 	ParseConfig      ModuleInputParser
 	ConfigDescriptor *ModuleConfigDescriptor // nil for modules without an onboarding form
+
+	// GlobalPersistentWorkflows are process resources that do not depend on
+	// tenant configuration. They start even when this module is tenant-only.
+	GlobalPersistentWorkflows []temporalutil.PersistentWorkflowSpec
+
+	// construct builds the module for both loaders, and newConfig returns the
+	// empty config they decode its table into. Only RegisterConstruct sets
+	// them, together, so the config type is checked.
+	construct Constructor
+	newConfig func() ModuleConfig
 }
 
 var (
@@ -63,10 +79,16 @@ var (
 )
 
 // RegisterModuleDescriptor registers a module's config parser and optional form descriptor.
-// Each module calls this in its init() function.
+// Each module calls this in its init() function. A constructor already
+// registered for the name is kept, so RegisterConstruct and this call can
+// appear in either order within a module's init.
 func RegisterModuleDescriptor(name string, reg ModuleRegistration) {
-	if _, exists := moduleRegistry[name]; !exists {
+	existing, exists := moduleRegistry[name]
+	if !exists {
 		moduleOrder = append(moduleOrder, name)
+	}
+	if reg.construct == nil {
+		reg.construct, reg.newConfig = existing.construct, existing.newConfig
 	}
 	moduleRegistry[name] = reg
 }
@@ -74,7 +96,7 @@ func RegisterModuleDescriptor(name string, reg ModuleRegistration) {
 // ParseModuleInput dispatches to the registered parser for the named module.
 func ParseModuleInput(name string, raw json.RawMessage) (ModuleConfig, error) {
 	reg, ok := moduleRegistry[name]
-	if !ok {
+	if !ok || reg.ParseConfig == nil {
 		return nil, fmt.Errorf("unknown module: %s", name)
 	}
 	return reg.ParseConfig(raw)
@@ -86,7 +108,7 @@ func ParseModuleInput(name string, raw json.RawMessage) (ModuleConfig, error) {
 // them through JSON, where a value like "5s" cannot unmarshal into an int64.
 func ParseModuleTOMLInput(name, raw string) (ModuleConfig, error) {
 	reg, ok := moduleRegistry[name]
-	if !ok {
+	if !ok || reg.ParseConfig == nil {
 		return nil, fmt.Errorf("unknown module: %s", name)
 	}
 	prototype, err := reg.ParseConfig(json.RawMessage(`{}`))
