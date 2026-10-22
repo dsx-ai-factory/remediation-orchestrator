@@ -20,6 +20,7 @@ import (
 type ModuleConfig struct {
 	IntervalSecs      int      `toml:"interval_secs"`
 	UnattendanceRules []string `toml:"unattendance_rules"`
+	SkipNoWorkflow    bool     `toml:"skip_no_workflow"`
 	// Remove ClusterID - we'll query all clusters
 
 	// Ticket configuration for hyperlinks

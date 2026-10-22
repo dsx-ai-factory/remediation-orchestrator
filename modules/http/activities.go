@@ -51,6 +51,7 @@ type requestActivityArgs struct {
 	Headers       map[string]string `json:"headers"`
 	Body          string            `json:"body,omitempty"`
 	BodySecrets   map[string]string `json:"body_secrets,omitempty"`
+	BodyFile      *scriptrt.File    `json:"body_file,omitempty"`
 	ContentType   string            `json:"content_type,omitempty"`
 	// AuthProfile names a configured OAuth2 client-credentials profile. When set,
 	// a bearer token is minted inside the activity and added as Authorization.
@@ -127,6 +128,11 @@ func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Respons
 	if err != nil {
 		return nil, err
 	}
+	if args.BodyFile != nil {
+		if closer, ok := body.(io.Closer); ok {
+			defer closer.Close()
+		}
+	}
 
 	requestURL, err := resolveRequestURL(reqCtx, args)
 	if err != nil {
@@ -150,6 +156,9 @@ func (a *activities) do(ctx context.Context, args requestActivityArgs) (*Respons
 	}
 	req, err = a.applyAuth(req, args.AuthProfile)
 	if err != nil {
+		if args.BodyFile != nil {
+			return nil, safeRequestError(err)
+		}
 		return nil, err
 	}
 
@@ -308,11 +317,16 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 	return delay
 }
 
-// requestBody builds the request body and its content type. Multipart parts take
-// precedence over a raw string body and set a multipart content type.
 func (a *activities) requestBody(ctx context.Context, args requestActivityArgs) (io.Reader, string, error) {
 	if len(args.Multipart) > 0 {
 		return buildMultipart(ctx, args.Multipart)
+	}
+	if args.BodyFile != nil {
+		reader, err := args.BodyFile.Open(ctx)
+		if err != nil {
+			return nil, "", fmt.Errorf("http: open body file %q: %w", args.BodyFile.Name, err)
+		}
+		return reader, args.ContentType, nil
 	}
 	if args.Body != "" {
 		return strings.NewReader(args.Body), args.ContentType, nil

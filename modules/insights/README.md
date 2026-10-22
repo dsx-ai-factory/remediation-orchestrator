@@ -118,6 +118,11 @@ Irregular hosts are in a state that does not match what breakfix automation expe
 
 Insights reports irregular hosts but does not reconcile them; resolving them is left to operators or workflows.
 
+Set `skip_no_workflow = true` to omit `NO_WORKFLOW` hosts from irregular-host
+results, including the API, page, logs, and metrics. The default is `false`.
+Skipped hosts are not reclassified under another irregularity. This setting does
+not change breakfix history, workflow state, or host determination.
+
 ## Configuration
 
 Insights carries no deployment conventions of its own. Each deployment describes them in `[modules.insights]`:
@@ -126,6 +131,8 @@ Insights carries no deployment conventions of its own. Each deployment describes
 [modules.insights]
 # How often host determination and breakfix effectiveness run, in seconds. Default 300.
 interval_secs = 300
+# Omit NO_WORKFLOW from irregular-host results. Default false.
+skip_no_workflow = false
 # Rules are evaluated in order and the first match decides. A rule with an empty decision keeps matching hosts attended.
 unattendance_rules = [
   'partition   !~ ^gpu$ => NOT_GPU',

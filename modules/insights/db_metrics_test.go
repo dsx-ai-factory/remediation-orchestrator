@@ -13,6 +13,7 @@ package insights
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -259,6 +260,66 @@ func TestActivityCountNVLDomains(t *testing.T) {
 				t.Errorf("DomainSize = %d, want %d", result.DomainSize, tt.expectedDomainSize)
 			}
 		})
+	}
+}
+
+func TestCountNVLDomainsQuery_AllThresholds(t *testing.T) {
+	ctx := t.Context()
+	pool := dbtest.NewMaestroTestDB(t)
+	const tenantUUID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	now := time.Now()
+	validRange := "[" + now.Add(-time.Hour).Format(time.RFC3339) + ",)"
+	for i := 1; i <= 3; i++ {
+		insertScopedFact(ctx, t, pool, tenantUUID, fmt.Sprintf("nvl001-host%02d", i), validRange, "IDLE", "")
+	}
+	insertScopedFact(ctx, t, pool, tenantUUID, "nvl002-host01", validRange, "IDLE", "")
+	insertScopedFact(ctx, t, pool, tenantUUID, "nvl002-host02", validRange, "DOWN", "")
+
+	// A finite range can still contain now(); restricting the query to open-ended facts would drop it.
+	finiteRange := "[" + now.Add(-time.Hour).Format(time.RFC3339) + "," + now.Add(time.Hour).Format(time.RFC3339) + ")"
+	insertScopedFact(ctx, t, pool, tenantUUID, "nvl003-host01", finiteRange, "IDLE", "")
+	expiredRange := "[" + now.Add(-2*time.Hour).Format(time.RFC3339) + "," + now.Add(-time.Hour).Format(time.RFC3339) + ")"
+	insertScopedFact(ctx, t, pool, tenantUUID, "nvlexpired-host01", expiredRange, "IDLE", "")
+	futureRange := "[" + now.Add(time.Hour).Format(time.RFC3339) + ",)"
+	insertScopedFact(ctx, t, pool, tenantUUID, "nvlfuture-host01", futureRange, "IDLE", "")
+	insertFact(ctx, t, pool, "nvlother-host01", validRange, "IDLE", "")
+	insertScopedFact(ctx, t, pool, tenantUUID, "nvlmissing-host01", validRange, "IDLE", "")
+	_, err := pool.Exec(ctx, `
+		DELETE FROM knowledgegraph_properties
+		WHERE prop_type = 'state' AND fact_id IN (
+			SELECT fact_id FROM knowledgegraph_facts
+			WHERE tenant_uuid = @tenant_uuid AND system_key = 'nvlmissing-host01'
+		)
+	`, pgx.NamedArgs{"tenant_uuid": tenantUUID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := pool.Query(ctx, countNVLDomainsQuery, pgx.NamedArgs{
+		"max_hosts_per_domain":            4,
+		"tenant_uuid":                     tenantUUID,
+		"hostname_like":                   nvlDomainPolicy.HostnameLike,
+		"group_delimiter":                 nvlDomainPolicy.GroupDelimiter,
+		"group_part":                      nvlDomainPolicy.GroupPart,
+		"unavailable_state_pattern":       nvlDomainPolicy.UnavailableStatePattern,
+		"unavailable_reservation_pattern": nvlDomainPolicy.UnavailableReservationPattern,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[countNVLDomainsOutputArgs])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []countNVLDomainsOutputArgs{
+		{MinHostsPerDomain: 0, TotalDomains: 3, AvailableDomains: 3, PartialDomains: 0},
+		{MinHostsPerDomain: 1, TotalDomains: 3, AvailableDomains: 3, PartialDomains: 0},
+		{MinHostsPerDomain: 2, TotalDomains: 2, AvailableDomains: 1, PartialDomains: 1},
+		{MinHostsPerDomain: 3, TotalDomains: 1, AvailableDomains: 1, PartialDomains: 2},
+		{MinHostsPerDomain: 4, TotalDomains: 0, AvailableDomains: 0, PartialDomains: 3},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("domain thresholds = %+v, want %+v", got, want)
 	}
 }
 

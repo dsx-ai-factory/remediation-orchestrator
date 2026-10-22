@@ -20,6 +20,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	commonpb "go.temporal.io/api/common/v1"
 	"go.temporal.io/api/enums/v1"
 	workflowpb "go.temporal.io/api/workflow/v1"
@@ -27,11 +29,15 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 var _ client.Client = (*fakeIrregularHostsTemporalClient)(nil)
@@ -490,6 +496,156 @@ func TestInsights_IrregularHosts(t *testing.T) {
 	}
 	if actualTickets["node-001-101"] != "TICKET-456" {
 		t.Errorf("Ticket for node-001-101: got %q, want %q", actualTickets["node-001-101"], "TICKET-456")
+	}
+}
+
+func TestInsights_SkipNoWorkflow(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		cfg            *ModuleConfig
+		wantNoWorkflow bool
+	}{
+		{name: "no configuration", wantNoWorkflow: true},
+		{name: "default configuration", cfg: &ModuleConfig{}, wantNoWorkflow: true},
+		{name: "skip enabled", cfg: &ModuleConfig{SkipNoWorkflow: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.cfg != nil {
+				tc.cfg.InitDefaults()
+			}
+			temporalClient := &fakeIrregularHostsTemporalClient{responses: []*workflowservice.ListWorkflowExecutionsResponse{{
+				Executions: []*workflowpb.WorkflowExecutionInfo{
+					{Execution: &commonpb.WorkflowExecution{WorkflowId: "workflow-healthy-host"}},
+					{Execution: &commonpb.WorkflowExecution{WorkflowId: "workflow-residual-host"}},
+				},
+			}}}
+			ctx := temporalutil.WithClient(t.Context(), temporalClient)
+			old := time.Now().Add(-4 * time.Hour)
+			recentBreakfixes := map[int][]*history.NodeHistory{
+				1: {{Hostname: "missing-workflow-host", EventType: history.ENTERED_BREAKFIX, WorkflowID: "workflow-missing-host", OccurredAt: old}},
+				2: {{Hostname: "healthy-host", EventType: history.ENTERED_BREAKFIX, WorkflowID: "workflow-healthy-host", OccurredAt: old}},
+				3: {
+					{Hostname: "residual-host", EventType: history.ENTERED_BREAKFIX, WorkflowID: "workflow-residual-host", OccurredAt: old},
+					{Hostname: "residual-host", EventType: history.EXITED_BREAKFIX, WorkflowID: "workflow-residual-host", OccurredAt: time.Now()},
+				},
+			}
+			nodes := []*slurm.Node{
+				{NodeID: "missing-workflow-host", ScontrolState: []string{"IDLE"}},
+				{NodeID: "healthy-host", ScontrolState: []string{"IDLE"}},
+				{NodeID: "residual-host", ScontrolState: []string{"IDLE"}},
+				{NodeID: "unhandled-host", ScontrolState: []string{"DOWN"}, LastBusyAt: old, ReasonChangedAt: old},
+			}
+			mod := &Module{cfg: tc.cfg, logger: slogt.New(t)}
+			actual := map[string]string{}
+			hosts := mod.checkAllHostsForIrregularities(ctx, nodes, recentBreakfixes, nil)
+			for _, host := range mod.filterIrregularHosts(hosts) {
+				actual[host.Hostname] = host.Irregularity
+			}
+			want := map[string]string{
+				"healthy-host":   IrregularityHealthy,
+				"residual-host":  IrregularityResidualWorkflow,
+				"unhandled-host": IrregularityNotPickedUp,
+			}
+			if tc.wantNoWorkflow {
+				want["missing-workflow-host"] = IrregularityNoWorkflow
+			}
+			if len(actual) != len(want) {
+				t.Fatalf("irregular hosts = %v, want %v", actual, want)
+			}
+			for hostname, irregularity := range want {
+				if actual[hostname] != irregularity {
+					t.Errorf("irregularity for %s = %q, want %q", hostname, actual[hostname], irregularity)
+				}
+			}
+		})
+	}
+}
+
+func TestInsights_SkipNoWorkflowClearsMetricsWithoutSlurm(t *testing.T) {
+	logger := slogt.New(t)
+	historyModule, initErr := history.NewModule(&history.ModuleConfig{}, "", dbtest.NewMaestroTestDB(t), worker.NewMockWorker(), logger)
+	if initErr != nil {
+		t.Fatal(initErr)
+	}
+	if err := historyModule.Insert(t.Context(), &history.NodeHistory{
+		Hostname:   "missing-workflow-host",
+		ClusterID:  "test-cluster",
+		WorkflowID: "workflow-missing-host",
+		EventType:  history.ENTERED_BREAKFIX,
+		OccurredAt: time.Now().Add(-4 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() {
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	mod := &Module{
+		cfg:           &ModuleConfig{},
+		logger:        logger,
+		historyModule: historyModule,
+		metricsModule: metrics.NewModule(worker.NewMockWorker(), provider, "test-datacenter", logger),
+	}
+	mod.defineMetrics()
+	temporalClient := &fakeIrregularHostsTemporalClient{responses: []*workflowservice.ListWorkflowExecutionsResponse{{}, {}, {}}}
+	ctx := temporalutil.WithClient(t.Context(), temporalClient)
+	collect := func(want int64) float64 {
+		t.Helper()
+		var collected metricdata.ResourceMetrics
+		if err := reader.Collect(ctx, &collected); err != nil {
+			t.Fatal(err)
+		}
+		countFound, timestampFound := false, false
+		var timestamp float64
+		for _, scope := range collected.ScopeMetrics {
+			for _, metric := range scope.Metrics {
+				switch metric.Name {
+				case MetricIrregularHosts:
+					for _, point := range metric.Data.(metricdata.Gauge[int64]).DataPoints {
+						value, _ := point.Attributes.Value("irregularity")
+						if value.AsString() == IrregularityNoWorkflow {
+							if countFound || point.Value != want {
+								t.Fatalf("NO_WORKFLOW metric = %d (duplicate=%v), want %d", point.Value, countFound, want)
+							}
+							countFound = true
+						}
+					}
+				case MetricIrregularHosts + telemetry.TimestampMetricSuffix:
+					for _, point := range metric.Data.(metricdata.Gauge[float64]).DataPoints {
+						value, _ := point.Attributes.Value("irregularity")
+						if value.AsString() == IrregularityNoWorkflow {
+							timestampFound = true
+							timestamp = point.Value
+						}
+					}
+				}
+			}
+		}
+		if !countFound || !timestampFound {
+			t.Fatalf("missing NO_WORKFLOW metric: count=%v timestamp=%v", countFound, timestampFound)
+		}
+		return timestamp
+	}
+	if _, err := mod.activityIrregularHosts(ctx, irregularHostsInputArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	previousTimestamp := collect(1)
+	mod.cfg.SkipNoWorkflow = true
+	if _, err := mod.activityIrregularHosts(ctx, irregularHostsInputArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	if timestamp := collect(0); timestamp <= previousTimestamp {
+		t.Errorf("calculation timestamp = %v, want greater than %v", timestamp, previousTimestamp)
+	}
+	hosts, err := mod.IrregularHosts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hosts) != 0 {
+		t.Errorf("reported hosts = %v, want none", hosts)
 	}
 }
 

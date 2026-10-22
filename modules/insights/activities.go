@@ -453,23 +453,9 @@ type (
 
 // activityIrregularHosts produces metrics for all irregular hosts
 func (mod *Module) activityIrregularHosts(ctx context.Context, _ irregularHostsInputArgs) (*irregularHostsOutputArgs, error) {
-	irregularHosts, err := mod.IrregularHosts(ctx)
+	irregularHosts, err := mod.collectIrregularHosts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to produce irregular hosts: %w", err)
-	}
-
-	for _, h := range irregularHosts {
-		mod.logger.Info(logEventIrregularHost,
-			"event", logEventIrregularHost,
-			"cluster_id", h.ClusterID,
-			"hostname", h.Hostname,
-			"irregularity", h.Irregularity,
-			"classification_path", h.ClassificationPath,
-			"classification_detail", h.ClassificationDetail,
-			"ticket", h.Ticket,
-			"slurm_state", strings.Join(h.State, ","),
-			"reason", h.Reason,
-		)
 	}
 
 	clusterIDs := []string{}
@@ -485,6 +471,22 @@ func (mod *Module) activityIrregularHosts(ctx context.Context, _ irregularHostsI
 				clusterIDs = append(clusterIDs, d.ClusterID)
 			}
 		}
+	}
+
+	// Keep metric labels for clusters whose only irregularity is suppressed.
+	irregularHosts = mod.filterIrregularHosts(irregularHosts)
+	for _, h := range irregularHosts {
+		mod.logger.Info(logEventIrregularHost,
+			"event", logEventIrregularHost,
+			"cluster_id", h.ClusterID,
+			"hostname", h.Hostname,
+			"irregularity", h.Irregularity,
+			"classification_path", h.ClassificationPath,
+			"classification_detail", h.ClassificationDetail,
+			"ticket", h.Ticket,
+			"slurm_state", strings.Join(h.State, ","),
+			"reason", h.Reason,
+		)
 	}
 
 	// Sum up on a per cluster and irregularity basis

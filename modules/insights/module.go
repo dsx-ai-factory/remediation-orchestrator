@@ -151,6 +151,14 @@ func (mod *Module) hostDeterminationFrom(ctx context.Context, brokenNodes map[in
 
 // IrregularHosts identifies all hosts in the data center with irregularities.
 func (mod *Module) IrregularHosts(ctx context.Context) (irregularities []*IrregularHost, err error) {
+	irregularities, err = mod.collectIrregularHosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return mod.filterIrregularHosts(irregularities), nil
+}
+
+func (mod *Module) collectIrregularHosts(ctx context.Context) (irregularities []*IrregularHost, err error) {
 	slurmNodeData, err := mod.getSlurmNodeData(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get Slurm node data: %w", err)

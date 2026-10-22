@@ -44,6 +44,7 @@ go_test(
     srcs = [
         "module_test.go",
         "poll_json_test.go",
+        "post_file_test.go",
         "result_test.go",
         "retry_policy_replay_test.go",
     ],

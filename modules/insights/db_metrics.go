@@ -32,18 +32,12 @@ type (
 	}
 )
 
-// countNVLDomainsQuery queries the knowledgegraph for NVL domains and counts
-// the number of domains that have at least the minimum number of hosts.
-//
-// The query returns the following columns:
-//   - min_hosts_per_domain: the minimum number of hosts required to consider a domain complete
-//   - total_domains: the total number of domains
-//   - available_domains: the number of domains that have at least the min number of hosts
-//   - partial_domains: the number of domains that have fewer than the min number of hosts
+// Materialize domain counts once so every threshold shares the same facts and
+// avoids repeating the knowledgegraph scan and aggregation.
 const countNVLDomainsQuery = `
 WITH params AS (
     SELECT
-        @min_hosts_per_domain::int AS min_hosts_per_domain,
+        @max_hosts_per_domain::int AS max_hosts_per_domain,
         @tenant_uuid::uuid AS tenant_uuid,
         now() AS ts
 ),
@@ -82,7 +76,7 @@ host_avail AS (
     GROUP BY fa.ts, fa.fact_id, fa.hostname
 ),
 
-domain_counts AS (
+domain_counts AS MATERIALIZED (
     SELECT
         ha.ts,
         ha.nvl_domain,
@@ -93,20 +87,20 @@ domain_counts AS (
 )
 
 SELECT
-    p.min_hosts_per_domain,
-    COUNT(*) FILTER (WHERE dc.existing_nodes >= p.min_hosts_per_domain)::bigint
+    thresholds.min_hosts_per_domain,
+    COUNT(*) FILTER (WHERE dc.existing_nodes >= thresholds.min_hosts_per_domain)::bigint
         AS total_domains,
-    COUNT(*) FILTER (WHERE dc.available_nodes >= p.min_hosts_per_domain)::bigint
+    COUNT(*) FILTER (WHERE dc.available_nodes >= thresholds.min_hosts_per_domain)::bigint
         AS available_domains,
-    COUNT(*) FILTER (WHERE dc.existing_nodes < p.min_hosts_per_domain)::bigint
+    COUNT(*) FILTER (WHERE dc.existing_nodes < thresholds.min_hosts_per_domain)::bigint
         AS partial_domains
 FROM domain_counts dc
 CROSS JOIN params p
-GROUP BY p.min_hosts_per_domain;
+CROSS JOIN LATERAL generate_series(0, p.max_hosts_per_domain) AS thresholds(min_hosts_per_domain)
+GROUP BY thresholds.min_hosts_per_domain
+ORDER BY thresholds.min_hosts_per_domain;
 `
 
-// activityCountNVLDomains queries the database for NVL domains count and records the metric.
-// It iterates from 0 up to and including NVLHostsPerDomain, emitting metrics for each domain size.
 func (mod *Module) activityCountNVLDomains(ctx context.Context, _ countNVLDomainsInputArgs) (*countNVLDomainsOutputArgs, error) {
 	if mod.cfg == nil {
 		// mod.logger.Debug("config not available, skipping NVL domains metric")
@@ -133,55 +127,42 @@ func (mod *Module) activityCountNVLDomains(ctx context.Context, _ countNVLDomain
 
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 
-	// Loop from 0 up to and including NVLHostsPerDomain
-	// this shows the rack count for each domain size
-	var result countNVLDomainsOutputArgs
-	for minHosts := 0; minHosts <= mod.cfg.NVLHostsPerDomain; minHosts++ {
-		var iterResult countNVLDomainsOutputArgs
-		err := mod.pool.QueryRow(ctx, countNVLDomainsQuery, pgx.NamedArgs{
-			"min_hosts_per_domain":            minHosts,
-			"tenant_uuid":                     tenantUUID,
-			"hostname_like":                   mod.cfg.DomainPolicy.HostnameLike,
-			"group_delimiter":                 mod.cfg.DomainPolicy.GroupDelimiter,
-			"group_part":                      mod.cfg.DomainPolicy.GroupPart,
-			"unavailable_state_pattern":       mod.cfg.DomainPolicy.UnavailableStatePattern,
-			"unavailable_reservation_pattern": mod.cfg.DomainPolicy.UnavailableReservationPattern,
-		}).Scan(
-			&iterResult.MinHostsPerDomain,
-			&iterResult.TotalDomains,
-			&iterResult.AvailableDomains,
-			&iterResult.PartialDomains,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("failed to query NVL domains for minHosts=%d: %w", minHosts, err)
-		}
+	rows, err := mod.pool.Query(ctx, countNVLDomainsQuery, pgx.NamedArgs{
+		"max_hosts_per_domain":            mod.cfg.NVLHostsPerDomain,
+		"tenant_uuid":                     tenantUUID,
+		"hostname_like":                   mod.cfg.DomainPolicy.HostnameLike,
+		"group_delimiter":                 mod.cfg.DomainPolicy.GroupDelimiter,
+		"group_part":                      mod.cfg.DomainPolicy.GroupPart,
+		"unavailable_state_pattern":       mod.cfg.DomainPolicy.UnavailableStatePattern,
+		"unavailable_reservation_pattern": mod.cfg.DomainPolicy.UnavailableReservationPattern,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to query NVL domains: %w", err)
+	}
+	results, err := pgx.CollectRows(rows, pgx.RowToStructByNameLax[countNVLDomainsOutputArgs])
+	if err != nil {
+		return nil, fmt.Errorf("failed to collect NVL domains: %w", err)
+	}
+	if len(results) == 0 {
+		return nil, fmt.Errorf("failed to query NVL domains: %w", pgx.ErrNoRows)
+	}
 
-		// get the domain size (GPU count) based on the current iteration
-		iterResult.DomainSize = int64(minHosts) * int64(mod.cfg.NVLGPUPerHost)
-
-		// Emit metrics for this domain size
+	for i := range results {
+		result := &results[i]
+		result.DomainSize = result.MinHostsPerDomain * int64(mod.cfg.NVLGPUPerHost)
 		if mod.metricsModule != nil {
 			mod.metricsModule.SetIntGauge(ctx, metrics.SetIntGaugeArgs{
 				GaugeName:  MetricNVLDomains,
-				GaugeValue: iterResult.AvailableDomains,
+				GaugeValue: result.AvailableDomains,
 				AttributeValues: map[string]string{
-					"domain_size": fmt.Sprintf("%d", iterResult.DomainSize),
-					"node_count":  fmt.Sprintf("%d", int64(minHosts)),
+					"domain_size": fmt.Sprintf("%d", result.DomainSize),
+					"node_count":  fmt.Sprintf("%d", result.MinHostsPerDomain),
 				},
 			})
 		}
-
-		// mod.logger.Debug("recorded NVL domains metrics",
-		// 	"min_hosts_per_domain", iterResult.MinHostsPerDomain,
-		// 	"domain_size", iterResult.DomainSize,
-		// 	"total_domains", iterResult.TotalDomains,
-		// 	"available_domains", iterResult.AvailableDomains,
-		// 	"partial_domains", iterResult.PartialDomains,
-		// )
-
-		// Keep the result from the last (max) iteration for the return value
-		result = iterResult
 	}
 
+	// The query orders thresholds so the activity still returns the configured maximum.
+	result := results[len(results)-1]
 	return &result, nil
 }
