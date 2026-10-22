@@ -368,6 +368,15 @@ func (mod *Module) checkAllHostsForIrregularities(ctx context.Context, slurmNode
 	return result
 }
 
+func (mod *Module) filterIrregularHosts(hosts []*IrregularHost) []*IrregularHost {
+	if mod.cfg != nil && mod.cfg.SkipNoWorkflow {
+		return slices.DeleteFunc(hosts, func(host *IrregularHost) bool {
+			return host.Irregularity == IrregularityNoWorkflow
+		})
+	}
+	return hosts
+}
+
 func maintenanceOwnershipConflict(events []*history.NodeHistory) *history.NodeHistory {
 	for _, event := range events {
 		if event.Tags["reason"] == maintenanceOwnershipConflictReason {
