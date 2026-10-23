@@ -2003,6 +2003,11 @@ func toAnyMap(d scriptrt.StarDict) map[string]interface{} {
 // transitions are deliberately absent.
 func TestSubmissionsDoNotRetryUnconfirmedOutcomes(t *testing.T) {
 	submissions := map[string]func(*testing.T, *client) error{
+		"bmc_reset": func(t *testing.T, c *client) error {
+			_, err := executeTestActivity(t, rackActivities(t, c).BmcResetRESTActivity,
+				BmcResetArgs{DataHall: "dh1", MachineID: "host-1"})
+			return err
+		},
 		"firmware_update_rack": func(t *testing.T, c *client) error {
 			_, err := executeTestActivity(t, rackActivities(t, c).FirmwareUpdateRackActivity,
 				FirmwareUpdateRackArgs{DataHall: "dh1", SiteID: "site-1", RackID: "rack-1", Version: "24.11.0"})

@@ -144,7 +144,12 @@ func (c *callHomeRESTClient) relay(ctx context.Context, method, apiPath string, 
 		BodyJson: body,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("dispatch REST request through Agent: %w", err)
+		err = fmt.Errorf("dispatch REST request through Agent: %w", err)
+		if errors.Is(err, callhome.ErrSessionNotFound) || errors.Is(err, callhome.ErrLocalSessionUnavailable) {
+			// The dispatcher found no live Agent session, so nothing was sent.
+			return nil, &notSubmittedError{err: err}
+		}
+		return nil, err
 	}
 	return &relayResponse{StatusCode: int(response.GetStatusCode()), BodyJSON: response.GetBodyJson()}, nil
 }

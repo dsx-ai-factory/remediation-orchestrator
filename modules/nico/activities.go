@@ -528,7 +528,7 @@ func (a *activities) BmcResetRESTActivity(ctx context.Context, args BmcResetArgs
 			Error:     err.Error(),
 			Cluster:   entry.cluster,
 			MachineID: args.MachineID,
-		}, nonRetryableIfForbidden(err)
+		}, classifySubmissionError(err)
 	}
 	log.Info("nico.bmc_reset_rest: ok", "cluster", entry.cluster, "machine_id", args.MachineID)
 	return &BmcResetResult{

@@ -387,7 +387,7 @@ func (c *client) doJSON(ctx context.Context, method, apiPath string, query url.V
 	}
 	tok, err := c.tokens.Token(ctx)
 	if err != nil {
-		return fmt.Errorf("auth: %w", err)
+		return &notSubmittedError{err: fmt.Errorf("auth: %w", err)}
 	}
 
 	var body io.Reader

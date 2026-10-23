@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+	temporalworker "go.temporal.io/sdk/worker"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -27,6 +30,7 @@ type recordingCallHomeDispatcher struct {
 	restKey      callhome.SessionKey
 	restRequest  *callhomev1.RestRequest
 	restResult   *callhomev1.RestResponse
+	restErr      error
 	restDeadline time.Time
 	restTimeout  time.Duration
 	grpcKey      callhome.SessionKey
@@ -43,7 +47,7 @@ func (d *recordingCallHomeDispatcher) REST(ctx context.Context, key callhome.Ses
 	d.restRequest = request
 	d.restDeadline, _ = ctx.Deadline()
 	d.restTimeout = time.Until(d.restDeadline)
-	return d.restResult, nil
+	return d.restResult, d.restErr
 }
 
 func (d *recordingCallHomeDispatcher) GRPC(_ context.Context, key callhome.SessionKey, request *callhomev1.GrpcRequest) (*callhomev1.GrpcResponse, error) {
@@ -145,6 +149,31 @@ func TestCallHomeGRPCClientPreservesUpstreamStatus(t *testing.T) {
 	err := client.Invoke(ctx, "/example.Service/Get", &emptypb.Empty{}, &emptypb.Empty{})
 	if status.Code(err) != codes.NotFound {
 		t.Fatalf("Invoke() code = %s, want %s", status.Code(err), codes.NotFound)
+	}
+}
+
+func TestBmcResetRetriesWhileAgentReconnects(t *testing.T) {
+	for _, reconnectErr := range []error{callhome.ErrSessionNotFound, callhome.ErrLocalSessionUnavailable} {
+		t.Run(reconnectErr.Error(), func(t *testing.T) {
+			dispatcher := &recordingCallHomeDispatcher{restErr: reconnectErr}
+			acts := rackActivities(t, &client{
+				cfg:      &resolvedConfig{},
+				callHome: &callHomeRESTClient{dispatcher: dispatcher, siteID: "site-1", requestTimeout: 5 * time.Second},
+			})
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.SetWorkerOptions(temporalworker.Options{
+				BackgroundActivityContext: tenantcontext.WithTenantUUIDInContext(context.Background(), uuid.NewString()),
+			})
+			env.RegisterActivity(acts.BmcResetRESTActivity)
+			_, err := env.ExecuteActivity(acts.BmcResetRESTActivity, BmcResetArgs{DataHall: "dh1", MachineID: "host-1"})
+			if dispatcher.restRequest == nil {
+				t.Fatal("BMC reset did not reach the Agent dispatcher")
+			}
+			var appErr *temporal.ApplicationError
+			if err == nil || (errors.As(err, &appErr) && appErr.NonRetryable()) {
+				t.Fatalf("BmcResetRESTActivity() error = %v, want retryable", err)
+			}
+		})
 	}
 }
 
