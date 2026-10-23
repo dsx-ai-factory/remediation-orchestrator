@@ -1,6 +1,6 @@
 # Bundled third-party source
 
-Built from the reviewed inventory for this evaluation snapshot.
+Built from the reviewed inventory for this distribution.
 This inventory includes vendored source, adapted source outside this directory,
 and upstream-derived patches. Bazel build wiring is not itself a vendored copy
 of the dependency it downloads. Dependencies referenced only by manifests are

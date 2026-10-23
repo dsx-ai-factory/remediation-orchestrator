@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package router_test
 
@@ -15,13 +8,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/neilotoole/slogt"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticfiles"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -369,40 +365,52 @@ func TestWithRequestContextRejectsSuspendedDefaultBeforeStaticTenantRoute(t *tes
 	}
 }
 
-func TestWithRequestContextReturnsErrorWhenTenantOptionsFail(t *testing.T) {
-	previousEnableOnboardingUI := htmlutil.EnableOnboardingUI
-	htmlutil.EnableOnboardingUI = true
-	t.Cleanup(func() {
-		htmlutil.EnableOnboardingUI = previousEnableOnboardingUI
-	})
+func TestWithRequestContextReturnsPlainErrorDuringTenantFailures(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		onboarding       bool
+		configParseError string
+		wantMessage      string
+	}{
+		{name: "tenant options unavailable", onboarding: true, wantMessage: "failed to load tenant switcher options"},
+		{name: "invalid default tenant configuration", configParseError: "invalid TOML", wantMessage: "tenant config error: invalid TOML"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			previous := htmlutil.EnableOnboardingUI
+			htmlutil.EnableOnboardingUI = test.onboarding
+			t.Cleanup(func() { htmlutil.EnableOnboardingUI = previous })
 
-	tenantID := tenant.DefaultTenantID
-	tenantUUID := uuid.New()
-	manager := &tenantOptionsFailureManager{
-		defaultTenant: &tenant.TenantInfo{
-			Tenant: &tenantstore.Tenant{
-				UUID: tenantUUID,
-				ID:   &tenantID,
-			},
-		},
-	}
-	handler := router.WithRequestContext(
-		manager,
-		nil,
-		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			t.Fatal("handler should not be called")
-		}),
-		staticurl.NoopProvider(),
-	)
+			tenantID := tenant.DefaultTenantID
+			manager := &tenantOptionsFailureManager{
+				defaultTenant: &tenant.TenantInfo{
+					Tenant:           &tenantstore.Tenant{UUID: uuid.New(), ID: &tenantID},
+					ConfigParseError: test.configParseError,
+				},
+			}
+			handler := router.WithRequestContext(manager, nil, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Fatal("handler should not be called")
+			}), staticurl.NoopProvider())
 
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+			for _, accept := range []string{"text/html", "application/json"} {
+				req := httptest.NewRequest(http.MethodGet, "/", nil)
+				req.Header.Set("Accept", accept)
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusInternalServerError)
-	}
-	if !manager.listTenantOptionsCalled {
-		t.Fatal("ListTenantOptions was not called")
+				if rec.Code != http.StatusInternalServerError {
+					t.Errorf("Accept %s: status = %d, want 500", accept, rec.Code)
+				}
+				if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+					t.Errorf("Accept %s: Content-Type = %q, want text/plain; charset=utf-8", accept, got)
+				}
+				if got := rec.Body.String(); got != test.wantMessage+"\n" {
+					t.Errorf("Accept %s: body = %q, want %q", accept, got, test.wantMessage+"\n")
+				}
+			}
+			if manager.listTenantOptionsCalled != test.onboarding {
+				t.Errorf("ListTenantOptions called = %t, want %t", manager.listTenantOptionsCalled, test.onboarding)
+			}
+		})
 	}
 }
 
@@ -469,4 +477,65 @@ func (m *tenantOptionsFailureManager) Environments() []tenant.Environment {
 func (m *tenantOptionsFailureManager) ListTenantOptions(ctx context.Context) ([]tenant.TenantOption, error) {
 	m.listTenantOptionsCalled = true
 	return nil, errors.New("tenant options unavailable")
+}
+
+func TestRecoveryLayersUseProductionAssetContext(t *testing.T) {
+	previousDevURL := htmlutil.FrontendDevServerURL
+	htmlutil.FrontendDevServerURL = ""
+	t.Cleanup(func() { htmlutil.FrontendDevServerURL = previousDevURL })
+	store := tenantstore.NewMockTenantStore()
+	if err := store.UpsertDefaultTenant(t.Context(), uuid.New(), tenant.DefaultTenantID, ""); err != nil {
+		t.Fatal(err)
+	}
+	manager := tenantmanager.NewTenantManager(store)
+	manifest := staticfiles.NewManifestLookup(staticfiles.ViteManifest{
+		"global_web_components.ts": {File: "assets/global-components-abc123.js"},
+		"tailwind.css":             {File: "assets/tailwind-def456.css"},
+	})
+	provider := staticurl.NewManifestProvider(manifest, staticfiles.GetHashLookup())
+	for _, beforeContext := range []bool{true, false} {
+		name := "after request context"
+		if beforeContext {
+			name = "before request context"
+		}
+		t.Run(name, func(t *testing.T) {
+			logger := slogt.New(t)
+			inner := router.WithPageRecoveryHandler(logger, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("application failure") }))
+			withContext := router.WithRequestContext(manager, nil, inner, provider)
+			outer := router.WithRecoveryHandler(logger, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if beforeContext {
+					panic("initialization failure")
+				}
+				withContext.ServeHTTP(w, r)
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/page", nil)
+			req.Header.Set("Accept", "text/html")
+			rec := httptest.NewRecorder()
+			outer.ServeHTTP(rec, req)
+			if rec.Code != http.StatusInternalServerError {
+				t.Errorf("status = %d, want 500", rec.Code)
+			}
+			body := rec.Body.String()
+			if beforeContext {
+				if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+					t.Errorf("Content-Type = %q, want text/plain", got)
+				}
+				if body != "Internal Server Error\n" {
+					t.Errorf("early panic response = %q, want plain error without asset dependencies", body)
+				}
+			} else {
+				if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+					t.Errorf("Content-Type = %q, want text/html", got)
+				}
+				for _, asset := range []string{"/static/assets/global-components-abc123.js", "/static/assets/tailwind-def456.css"} {
+					if !strings.Contains(body, asset) {
+						t.Errorf("error page missing production asset %q", asset)
+					}
+				}
+				if strings.Contains(body, "/static/global_web_components.ts") {
+					t.Error("error page uses an unbuilt source asset")
+				}
+			}
+		})
+	}
 }

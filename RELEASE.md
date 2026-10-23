@@ -112,7 +112,7 @@ tag is pushed.
 ### Candidate Checks
 
 Every RC starts **CI**, **MiniSlurm**, **Dependency license check**,
-**Private-preview license headers**, **Secret Scan (Pulse)**, and **CodeQL**
+**Apache license headers**, **Secret Scan (Pulse)**, and **CodeQL**
 against its tag. Together these run the build, tests, Gazelle/tidy, license
 checks, secret scan, and CodeQL analysis on the candidate revision.
 
@@ -177,8 +177,10 @@ waits for the next major version.
 
 ### Repository Setup
 
-Activate this process after the upstream source-authority handoff. The current
-private-preview projection remains governed by its existing contribution policy.
+Activate this process after the upstream source-authority handoff. The generated
+distribution remains governed by its existing contribution policy. Apache source
+preparation does not announce public availability. Earlier evaluation-only
+releases must continue from pre-conversion revisions with their original terms.
 
 - Enable GitHub Actions and allow the actions referenced by the release and CI
   workflows. Automation uses the built-in `GITHUB_TOKEN`; no additional release

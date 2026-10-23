@@ -1,12 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@aspect_rules_js//js:defs.bzl", "js_library")
@@ -27,7 +20,6 @@ go_library(
         "test_data.go",
     ],
     embedsrcs = [
-        "templates/script_detail.html",
         "templates/script_explorer.html",
         "templates/script_analysis.html",
     ],
@@ -69,27 +61,37 @@ go_test(
     name = "scriptserver_test",
     srcs = [
         "script_server_test.go",
+        "script_source_context_test.go",
         "tenant_fetch_test.go",
+        "testmain_test.go",
         "workflow_tenant_test.go",
     ],
     embed = [":scriptserver"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
     deps = [
         "//modules/workflows",
         "//sdk/auth/authz",
         "//sdk/auth/rbac",
         "//sdk/auth/token",
         "//sdk/core",
+        "//sdk/dbtest",
         "//sdk/scriptrt",
         "//sdk/store",
         "//sdk/store/mockstore",
+        "//sdk/store/pgxstore",
         "//sdk/temporalutil",
         "//sdk/tenant",
+        "//sdk/tenantcontext",
         "//sdk/tenantfetchtest",
         "//sdk/tenantmanager",
         "//sdk/tenantstore",
         "//sdk/worker",
         "//sdk/workflowexec",
         "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
         "@com_github_neilotoole_slogt//:slogt",
         "@io_temporal_go_api//common/v1:common",
         "@io_temporal_go_api//enums/v1:enums",
@@ -105,7 +107,6 @@ filegroup(
     name = "templates",
     srcs = [
         "templates/script_analysis.html",
-        "templates/script_detail.html",
         "templates/script_explorer.html",
     ],
 )

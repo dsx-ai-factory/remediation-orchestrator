@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package scriptserver
 
@@ -207,7 +200,7 @@ func (ss *ScriptServer) addNewScriptsBatch(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	batchSource := func(ctx context.Context, scriptName string) (*scriptrt.Script, error) {
+	batchSource := func(_ context.Context, scriptName string) (*scriptrt.Script, error) {
 		if c, ok := contentsByName[scriptName]; ok {
 			return &scriptrt.Script{
 				ID:             uuid.New(),
@@ -218,9 +211,9 @@ func (ss *ScriptServer) addNewScriptsBatch(w http.ResponseWriter, r *http.Reques
 			}, nil
 		}
 		if id, ok := externalDepIDs[scriptName]; ok {
-			return ss.m.Store.GetScript(ctx, id)
+			return ss.m.Store.GetScript(r.Context(), id)
 		}
-		return ss.m.Store.GetLatestVersionOfScript(ctx, scriptName)
+		return ss.m.Store.GetLatestVersionOfScript(r.Context(), scriptName)
 	}
 
 	scriptsNeedingWrite := make(map[string]struct{}, len(contentsByName))
@@ -644,11 +637,11 @@ func (ss *ScriptServer) addNewScript(w http.ResponseWriter, r *http.Request) {
 		depIDs[depName] = latestDep.ID
 	}
 
-	pinnedSource := func(ctx context.Context, scriptName string) (*scriptrt.Script, error) {
+	pinnedSource := func(_ context.Context, scriptName string) (*scriptrt.Script, error) {
 		if id, ok := depIDs[scriptName]; ok {
-			return ss.m.Store.GetScript(ctx, id)
+			return ss.m.Store.GetScript(r.Context(), id)
 		}
-		return ss.m.Store.GetLatestVersionOfScript(ctx, scriptName)
+		return ss.m.Store.GetLatestVersionOfScript(r.Context(), scriptName)
 	}
 
 	runtime, err := ss.runtimeForRequest(r.Context())

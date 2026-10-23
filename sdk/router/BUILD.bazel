@@ -1,12 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 load("@rules_go//go:def.bzl", "go_library")
 load("//rules/go:defs.bzl", "go_test")
@@ -17,6 +10,7 @@ go_library(
         "logging.go",
         "middleware.go",
         "router.go",
+        "status_page.go",
         "user.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/router",
@@ -30,6 +24,7 @@ go_library(
         "//sdk/tenant",
         "//sdk/tenantcontext",
         "//sdk/theme",
+        "@com_github_felixge_httpsnoop//:httpsnoop",
         "@com_github_google_uuid//:uuid",
         "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
         "@io_opentelemetry_go_otel//attribute",
@@ -48,12 +43,14 @@ go_test(
     embed = [":router"],
     deps = [
         "//sdk/htmlutil",
+        "//sdk/staticfiles",
         "//sdk/staticurl",
         "//sdk/tenant",
         "//sdk/tenantcontext",
         "//sdk/tenantmanager",
         "//sdk/tenantstore",
         "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
         "@io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp//:otelhttp",
     ],
 )

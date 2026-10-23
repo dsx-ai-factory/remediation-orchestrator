@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package getversiondupes
 
@@ -36,7 +29,7 @@ func TestDuplicateLiteral(t *testing.T) {
 
 	assertDiagnosticCount(t, result.Diagnostics, 1)
 	assertDiagnosticContains(t, result.Diagnostics[0], `duplicate workflow.GetVersion change ID "duplicate-literal"`)
-	assertDiagnosticContains(t, result.Diagnostics[0], `first seen in package dupeliteral at dupeliteral.go:16:6`)
+	assertDiagnosticContains(t, result.Diagnostics[0], `first seen in package dupeliteral at dupeliteral.go:9:6`)
 }
 
 func TestDuplicateConstKey(t *testing.T) {
@@ -52,7 +45,7 @@ func TestDuplicateConstKey(t *testing.T) {
 
 	assertDiagnosticCount(t, result.Diagnostics, 1)
 	assertDiagnosticContains(t, result.Diagnostics[0], `duplicate workflow.GetVersion change ID "duplicate-const"`)
-	assertDiagnosticContains(t, result.Diagnostics[0], `first seen in package constkey at constkey.go:18:6`)
+	assertDiagnosticContains(t, result.Diagnostics[0], `first seen in package constkey at constkey.go:11:6`)
 }
 
 func TestAllowlistedDuplicate(t *testing.T) {
@@ -110,7 +103,7 @@ func TestImportedPackageFacts(t *testing.T) {
 
 	assertDiagnosticCount(t, mainResult.Diagnostics, 1)
 	assertDiagnosticContains(t, mainResult.Diagnostics[0], `duplicate workflow.GetVersion change ID "cross-package"`)
-	assertDiagnosticContains(t, mainResult.Diagnostics[0], `first seen in package crosspkgdep at crosspkgdep.go:18:6`)
+	assertDiagnosticContains(t, mainResult.Diagnostics[0], `first seen in package crosspkgdep at crosspkgdep.go:11:6`)
 }
 
 type testResult struct {

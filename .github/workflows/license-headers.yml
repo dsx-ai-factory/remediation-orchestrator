@@ -1,16 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 # Projected from NVIDIA's primary repository. Changes made here are temporary
 # and will be replaced by the next projection.
-name: Private-preview license headers
+name: License headers
 
 on:
   workflow_dispatch: {}
@@ -25,7 +18,7 @@ permissions:
 
 jobs:
   check:
-    name: Check proprietary license headers
+    name: Check Apache license headers
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -36,5 +29,5 @@ jobs:
 
       # Validate the proposed tree and its license inventory together. Changes
       # to the checker or inventory are reviewed in the same PR as the source.
-      - name: Check proprietary license headers
+      - name: Check Apache license headers
         run: python3 .github/scripts/check_source_headers.py --include-mdx --strict-file-types --root .

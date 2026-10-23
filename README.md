@@ -11,12 +11,11 @@ either return the node to service or hand it off through a ticket.
 Commands and configuration retain the historical `maestro` name, including
 `//cmd/maestro` and `MAESTRO_*` environment variables.
 
-**Status:** NRO is in private preview. This repository is a generated
-evaluation snapshot governed by the [NVIDIA Software and Model Evaluation
-License](LICENSE). Changes made here are replaced by the next projection from
-the primary NRO source tree. See [Contributing](#contributing) for the
-current feedback process. This preview supports evaluation of the included
-runtime and integrations; it is not a production distribution.
+**Status:** This source tree is prepared for the Apache-2.0 distribution of
+Remediation Orchestrator. It is a generated snapshot of the primary source tree;
+changes made here are replaced by the next projection. See
+[Contributing](#contributing) for the current feedback process. Preparing this
+source tree does not announce public availability or production support.
 
 ## Table of contents
 
@@ -326,7 +325,7 @@ deploying scripts.
 
 ## Releases and governance
 
-This preview is delivered as generated snapshots.
+This distribution is delivered as generated snapshots.
 [GOVERNANCE.md](GOVERNANCE.md) describes the intended decision process,
 maintainer roles, and release policy for a future public release. That model
 targets Semantic Versioning and at least one scheduled minor release per
@@ -337,7 +336,7 @@ target, not a delivery or support commitment.
 
 This project is currently not accepting contributions.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the private-preview feedback process.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the feedback process.
 Issues and pull requests may communicate proposed changes, but pull requests
 cannot be merged directly into this generated repository. Accepted proposals
 are independently implemented in the primary source repository and may appear
@@ -352,9 +351,9 @@ file public issues for security reports.
 
 ## License
 
-This proprietary evaluation snapshot is governed by the
-[NVIDIA Software and Model Evaluation License](LICENSE). NVIDIA-authored source
-uses `LicenseRef-NvidiaProprietary`. This is not an open-source release of NRO.
+Remediation Orchestrator is licensed under the [Apache License, Version 2.0](LICENSE).
+NVIDIA-authored source uses `Apache-2.0` SPDX identifiers. Earlier private-preview
+snapshots and release artifacts retain the evaluation terms shipped with them.
 Bundled third-party software retains its respective license:
 
 | Component | License | License text |

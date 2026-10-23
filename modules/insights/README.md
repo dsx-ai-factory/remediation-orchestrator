@@ -100,6 +100,10 @@ Healthy hosts are attended hosts that are not broken. They fall into 3 determina
 - **Unutilized** (idle) hosts are in the `IDLE` Slurm state without state flags
 - **Stunned** hosts appear to be in an unhealthy state (such as a `DOWN` Slurm state) but are known to have been healthy and busy in the recent 20 minutes. These hosts are given a grace period to recover before entering breakfix automation. For example, an epilogue health check fails, Slurm reboots the node, and the node comes back healthy before automation is involved. They are tallied as healthy to smooth fluctuation in the health index, since dozens of nodes can enter this state at once
 
+### Host Determination Deduplication
+
+`determineAllHosts` (in `host_determination.go`) is the single entry point for all sources. It indexes Slurm nodes and inventory host summaries separately, then iterates broken node history last — only for hostnames not already covered by either index. This prevents a host that appears in both the broken history and a live source (Slurm or the inventory) from producing duplicate `HostDetermination` entries. Never call `determineOneHost` or `determineOneSummaryHost` outside of `determineAllHosts`.
+
 ## Irregular Hosts
 
 Irregular hosts are in a state that does not match what breakfix automation expects, often because something other than automation changed their Slurm data. The Host Determination page explains each irregularity and how to resolve it.
@@ -180,6 +184,28 @@ overdue_provider_threshold_hours = 336
 ## Machine Inventory
 
 Machines that are not managed through Slurm can still be determined, using records from a machine inventory. A module provides them by implementing `hostinventory.Provider` (in `sdk/hostinventory`), which returns one `HostSummary` per machine: hostname, GPU count, whether the inventory requests a repair or reports maintenance, whether a workload is running, and a status. The status must use the vocabulary documented on `HostSummary` (`Ready`, `InUse`, `Maintenance`, `Error`, and so on); a provider with different statuses translates them. Insights uses the loaded module that implements the interface; loading more than one is a configuration error, and without one insights determines Slurm and history hosts only.
+
+### Inventory Host Status Mapping
+
+Machines that are not managed through Slurm reach host determination as `hostinventory.HostSummary` records from the loaded module that implements `hostinventory.Provider`. Their mapping lives in `determineOneSummaryHost` (`host_determination_summary.go`). Rows are checked in this order:
+
+| Inventory summary | Determination | Subdetermination |
+|---|---|---|
+| No GPUs (`CountGPUs == 0`), even with `RequestRepair` | UNATTENDED | NOT_GPU |
+| `RequestRepair` set, any status | BROKEN | From history (ENGINEER/OPERATOR/PROVIDER/AUTOMATION/UNASSIGNED) |
+| Maintenance flag set (`IsUnderMaintenance`) | UNATTENDED | MAINTENANCE |
+| `Ready` (no instance) | HEALTHY | UNUTILIZED |
+| `Ready` (has instance) | HEALTHY | UTILIZED |
+| `InUse` | HEALTHY | UTILIZED |
+| `Maintenance` | UNATTENDED | MAINTENANCE |
+| `Initializing` | UNATTENDED | EXCLUDED |
+| `Reset` | UNATTENDED | EXCLUDED |
+| `Decommissioned` | UNATTENDED | EXCLUDED |
+| `Error` | BROKEN | UNASSIGNED |
+| `Unknown` | BROKEN | UNASSIGNED |
+| anything else | BROKEN | UNASSIGNED |
+
+Providers must translate their statuses into this vocabulary. The `inventory_*` classification paths are stable identifiers queried by dashboards and logs; do not rename them without a coordinated change.
 
 ## Indices
 

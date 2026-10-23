@@ -4,10 +4,10 @@
 
 Thank you for your interest in Remediation Orchestrator.
 
-## Private-preview status
+## Distribution and contribution status
 
-Remediation Orchestrator is currently in private preview. This GitHub repository is a generated
-evaluation snapshot derived using projection tooling from NVIDIA's primary
+This GitHub repository is a generated
+source snapshot derived using projection tooling from NVIDIA's primary
 Remediation Orchestrator source repository. It is not the source of truth, and changes cannot be
 merged into this repository directly because they are replaced by subsequent
 projections.
@@ -15,11 +15,10 @@ projections.
 This project is currently not accepting contributions. In particular, pull
 requests cannot be merged directly into this repository.
 
-The Remediation Orchestrator private-preview distribution is governed by the [NVIDIA Software
-and Model Evaluation License](LICENSE). NVIDIA-authored source uses
-`LicenseRef-NvidiaProprietary`, while third-party components remain governed by
-their respective licenses. A future public release may use a different project
-license.
+Remediation Orchestrator is governed by the [Apache License, Version 2.0](LICENSE).
+NVIDIA-authored source uses `Apache-2.0`, while third-party components remain
+governed by their respective licenses. Earlier private-preview releases retain
+the evaluation terms shipped with those releases.
 
 ## Feedback and proposed changes
 
@@ -39,7 +38,7 @@ later projection. Opening an issue or pull request does not guarantee adoption
 or a response within a particular timeframe.
 
 Before investing substantial effort in a proposal, open an issue so maintainers
-can confirm whether it is appropriate for the current private preview.
+can confirm whether it is appropriate for the project.
 
 ## Submitting a pull-request proposal
 

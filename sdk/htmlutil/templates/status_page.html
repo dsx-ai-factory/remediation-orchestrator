@@ -1,0 +1,270 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<style>
+    .status-page {
+        min-height: calc(100dvh - 4.5rem);
+        padding: clamp(2rem, 7vw, 7rem);
+        overflow: hidden;
+        background:
+            radial-gradient(circle at 26% 48%, color-mix(in oklab, var(--nve-sys-accent-primary-background) 8%, transparent) 0, transparent 32rem),
+            var(--nve-sys-layer-canvas-background);
+    }
+
+    .status-page-art {
+        flex: 0 0 auto;
+        padding: clamp(1rem, 4vw, 3rem);
+        border: 1px solid color-mix(in oklab, var(--nve-ref-border-color) 72%, transparent);
+        border-radius: var(--nve-ref-border-radius-lg);
+        background: color-mix(in oklab, var(--nve-sys-layer-canvas-accent-background) 74%, transparent);
+        box-shadow: 0 1.5rem 4rem color-mix(in oklab, var(--nve-sys-text-color) 8%, transparent);
+    }
+
+    .status-page-digits {
+        display: flex;
+        gap: clamp(0.75rem, 2vw, 1.5rem);
+    }
+
+    .status-page-digit {
+        --digit-delay: 0ms;
+        --tile-x: -2rem;
+        display: grid;
+        grid-template-columns: repeat(3, clamp(1rem, 3.6vw, 2rem));
+        gap: clamp(0.25rem, 0.8vw, 0.5rem);
+    }
+
+    .status-page-digit:nth-child(2) {
+        --digit-delay: 360ms;
+        --tile-x: 0;
+    }
+
+    .status-page-digit:nth-child(3) {
+        --digit-delay: 720ms;
+        --tile-x: 2rem;
+    }
+
+    .status-page-tile {
+        --tile-delay: 0ms;
+        aspect-ratio: 1;
+        border: 1px solid color-mix(in oklab, var(--nve-ref-border-color) 68%, transparent);
+        border-radius: var(--nve-ref-border-radius-sm);
+        background: color-mix(in oklab, var(--nve-sys-text-color) 4%, transparent);
+        opacity: 0;
+        animation: status-page-guide-arrive 420ms ease-out calc(var(--digit-delay) + var(--tile-delay)) forwards;
+    }
+
+    .status-page-tile.is-active {
+        border-color: color-mix(in oklab, var(--nve-sys-accent-primary-background) 76%, var(--nve-ref-border-color));
+        background: var(--nve-sys-accent-primary-background);
+        box-shadow: 0 0.35rem 0.85rem color-mix(in oklab, var(--nve-sys-accent-primary-background) 24%, transparent);
+        animation-name: status-page-task-arrive;
+        animation-duration: 560ms;
+        animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .status-page-tile:nth-child(2),
+    .status-page-tile:nth-child(6),
+    .status-page-tile:nth-child(10) {
+        --tile-delay: 45ms;
+    }
+    .status-page-tile:nth-child(3),
+    .status-page-tile:nth-child(7),
+    .status-page-tile:nth-child(11) {
+        --tile-delay: 90ms;
+    }
+    .status-page-tile:nth-child(4),
+    .status-page-tile:nth-child(8),
+    .status-page-tile:nth-child(12) {
+        --tile-delay: 135ms;
+    }
+    .status-page-tile:nth-child(5),
+    .status-page-tile:nth-child(9),
+    .status-page-tile:nth-child(13) {
+        --tile-delay: 180ms;
+    }
+    .status-page-tile:nth-child(14) {
+        --tile-delay: 225ms;
+    }
+    .status-page-tile:nth-child(15) {
+        --tile-delay: 270ms;
+    }
+
+    .status-page-copy {
+        max-width: 36rem;
+    }
+
+    #status-page-error-card:has(nve-accordion:not([expanded])) {
+        --box-shadow: none;
+    }
+
+    .status-page-code {
+        margin: 0 0 var(--nve-ref-space-sm);
+        color: var(--nve-sys-accent-primary-background);
+        font-family: var(--nve-ref-font-family-roboto-mono);
+        font-size: var(--nve-ref-font-size-100);
+        font-weight: var(--nve-ref-font-weight-semibold);
+        letter-spacing: 0.16em;
+    }
+
+    .status-page-title {
+        margin: 0;
+        color: var(--nve-sys-text-color);
+        font-size: clamp(2.5rem, 6vw, 5.25rem);
+        font-weight: var(--nve-ref-font-weight-semibold);
+        letter-spacing: -0.055em;
+        line-height: 0.96;
+    }
+
+    .status-page-description {
+        max-width: 32rem;
+        margin: var(--nve-ref-space-lg) 0 0;
+        color: var(--nve-sys-text-muted-color);
+        font-size: clamp(1rem, 1.5vw, 1.2rem);
+        line-height: 1.65;
+    }
+
+    .status-page-actions {
+        margin-top: var(--nve-ref-space-xl);
+    }
+
+    @keyframes status-page-task-arrive {
+        from {
+            opacity: 0;
+            transform: translateX(var(--tile-x)) translateY(0.8rem) scale(0.72) rotate(-8deg);
+        }
+        72% {
+            opacity: 1;
+            transform: translateX(0) translateY(0) scale(1.06) rotate(1deg);
+        }
+        to {
+            opacity: 1;
+            transform: none;
+        }
+    }
+
+    @keyframes status-page-guide-arrive {
+        from {
+            opacity: 0;
+            transform: scale(0.8);
+        }
+        to {
+            opacity: 1;
+            transform: none;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .status-page-tile {
+            opacity: 1;
+            animation: none;
+        }
+    }
+</style>
+
+<main
+    class="status-page"
+    nve-layout="row gap:xl align:center align:wrap"
+>
+    <div
+        class="status-page-art"
+        role="img"
+        aria-label="The number {{.Code}} assembled from workflow task tiles"
+    >
+        <div
+            class="status-page-digits"
+            aria-hidden="true"
+        >
+            {{range .Digits}}
+            <div class="status-page-digit"> {{range .}}<span class="status-page-tile{{if .}} is-active{{end}}"></span>{{end}} </div>
+            {{end}}
+        </div>
+    </div>
+
+    <section class="status-page-copy min-w-0">
+        <p class="status-page-code">{{.Code}}</p>
+        <h1 class="status-page-title">{{.Title}}</h1>
+        <p class="status-page-description">{{.Description}}</p>
+        {{if .Message}}
+        <div class="mt-4 min-w-0">
+            <nve-card id="status-page-error-card">
+                <nve-accordion
+                    id="status-page-error-details"
+                    container="flat"
+                    behavior-expand
+                    style="--header-padding: 0.25rem 1rem"
+                >
+                    <nve-accordion-header role="presentation">
+                        <h2
+                            slot="prefix"
+                            class="m-0"
+                            nve-text="body sm medium"
+                        >
+                            <span class="[[expanded]_&]:hidden">Show error details</span>
+                            <span class="hidden [[expanded]_&]:inline">Hide error details</span>
+                        </h2>
+                        <nve-copy-button
+                            slot="suffix"
+                            id="status-page-copy-error"
+                            container="inline"
+                            size="sm"
+                            value="{{.Message}}"
+                            aria-label="Copy error details"
+                        ></nve-copy-button>
+                    </nve-accordion-header>
+                    <nve-accordion-content style="--padding: 0">
+                        <div class="mx-4 mb-4 mt-2 max-h-80 overflow-y-auto">
+                            <pre
+                                class="m-0 whitespace-pre-wrap break-words"
+                                nve-text="monospace sm"
+                            >
+{{.Message}}</pre>
+                        </div>
+                    </nve-accordion-content>
+                </nve-accordion>
+            </nve-card>
+        </div>
+        {{end}}
+        <div
+            class="status-page-actions"
+            nve-layout="row gap:sm align:wrap"
+        >
+            {{with navigationItem .HomeLink}}
+            <nve-button interaction="emphasis"><a href="{{.Path}}">Return home</a></nve-button>
+            {{end}}
+            <div
+                id="status-page-previous-page"
+                class="hidden"
+            >
+                <nve-button>
+                    <a>
+                        <nve-icon
+                            name="arrow"
+                            direction="left"
+                            size="sm"
+                        ></nve-icon>
+                        Previous page
+                    </a>
+                </nve-button>
+            </div>
+        </div>
+    </section>
+</main>
+<script type="module">
+    const errorCopyButton = document.getElementById('status-page-copy-error')
+    if (errorCopyButton) {
+        errorCopyButton.addEventListener('click', function copyErrorDetails() {
+            maestro.copyToClipboard(errorCopyButton.getAttribute('value'), { tooltipTrigger: errorCopyButton })
+        })
+    }
+
+    if (document.referrer) {
+        const previousURL = new URL(document.referrer)
+        if (previousURL.origin === window.location.origin && previousURL.href !== window.location.href) {
+            const previousPage = document.getElementById('status-page-previous-page')
+            previousPage.querySelector('a').href = previousURL.href
+            previousPage.classList.remove('hidden')
+        }
+    }
+</script>
+{{end}}

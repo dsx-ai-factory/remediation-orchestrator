@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from 'react'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
@@ -89,7 +82,7 @@ type DataTableProps<T> = {
 function renderCell<T>(col: Column<T>, row: T, testId: string): ReactNode {
     if (!col.href) return col.render(row)
     return (
-        <a data-testid={`${testId}-link`} href={col.href(row)}>
+        <a data-testid={`${testId}-link`} href={col.href(row)} nve-text="link">
             {col.render(row)}
         </a>
     )

@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package signalstore
 
@@ -84,6 +77,7 @@ func (sui *ui) workflowSignalsPage(w http.ResponseWriter, r *http.Request) {
 		return htmlutil.RenderTemplateBytes(r.Context(), templateFS, "templates/signals.html", htmlutil.MapPage{
 			"Table":              tableHTML,
 			"Title":              "Workflow Signals",
+			"PageDescription":    "View durable workflow signals used by modules that poll external systems.",
 			"TotalSignals":       totalSignals,
 			"LastUpdated":        time.Now(),
 			"TemporalUIBasePath": sui.temporalUIBasePath,

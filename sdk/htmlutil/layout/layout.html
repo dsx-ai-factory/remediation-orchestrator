@@ -1,13 +1,6 @@
 {{ define "base" }}
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
-<!-- -->
-<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
-<!-- property and proprietary rights in and to this material, related -->
-<!-- documentation and any modifications thereto. Any use, reproduction, -->
-<!-- disclosure or distribution of this material and related documentation -->
-<!-- without an express license agreement from NVIDIA CORPORATION or -->
-<!-- its affiliates is strictly prohibited. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <!doctype html>
 <html
@@ -126,6 +119,20 @@
                 opacity: 1;
                 pointer-events: auto;
             }
+
+            .page-title-actions,
+            .page-title-metadata {
+                justify-content: flex-end;
+            }
+
+            .page-title-metadata {
+                margin-left: auto;
+            }
+
+            .page-title-actions:empty,
+            .page-title-metadata:empty {
+                display: none;
+            }
         </style>
     </head>
 
@@ -140,7 +147,7 @@
             title="{{datacenter}}"
             style="background-color: var(--env-primary-color); min-height: 0.5rem; max-height: 0.5rem; width: 100%"
         ></div>
-        <nve-page>
+        <nve-page style="--gap: 0">
             <nve-page-header
                 slot="header"
                 style="--padding: var(--nve-ref-space-xs) var(--nve-ref-space-md)"
@@ -307,14 +314,40 @@
             ></div>
             {{if eq (contentLayoutType .) "None"}} {{template "content" .}} {{else}}
             <main
-                nve-layout="column gap:sm pad:md align:horizontal-stretch"
-                style="overflow-y: auto; scrollbar-gutter: stable"
+                nve-layout="column gap:sm align:horizontal-stretch"
+                style="padding: var(--nve-ref-space-xs) var(--nve-ref-space-md) var(--nve-ref-space-md); overflow-y: auto; scrollbar-gutter: stable"
             >
-                <h1
-                    nve-text="heading xl semibold"
-                    nve-layout="row gap:sm align:vertical-center align:wrap"
-                    >{{.Title}} {{block "titleWidgets" .}}{{end}}</h1
-                >
+                {{$description := pageDescription .}}
+                <header nve-layout="column gap:xxs align:horizontal-stretch">
+                    <div nve-layout="row gap:sm align:vertical-center align:wrap">
+                        <h1 nve-text="heading xl semibold">{{.Title}}</h1>
+                        {{block "titleBadges" .}}{{end}}
+                        <!-- Temporary fallback for templates that have not migrated to titleBadges/pageActions. -->
+                        {{block "titleWidgets" .}}{{end}}
+                        <div
+                            class="page-title-actions"
+                            nve-layout="row gap:sm align:vertical-center align:wrap"
+                            >{{block "pageActions" .}}{{end}}</div
+                        >
+                        {{if not $description}}
+                        <div
+                            class="page-title-metadata"
+                            nve-layout="row gap:sm align:vertical-center align:wrap"
+                            >{{template "pageMetadata" .}}</div
+                        >
+                        {{end}}
+                    </div>
+                    {{with $description}}
+                    <div nve-layout="row gap:sm align:vertical-center align:wrap">
+                        <p nve-text="body muted">{{.}}</p>
+                        <div
+                            class="page-title-metadata"
+                            nve-layout="row gap:sm align:vertical-center align:wrap"
+                            >{{template "pageMetadata" $}}</div
+                        >
+                    </div>
+                    {{end}}
+                </header>
                 {{template "content" .}}
                 <!-- Empty div to push content to bottom of page -->
                 <div class="w-full text-xs">&nbsp;</div>
@@ -555,4 +588,4 @@
         </script>
     </body>
 </html>
-{{ end }}
+{{ end }} {{define "pageMetadata"}}{{end}}

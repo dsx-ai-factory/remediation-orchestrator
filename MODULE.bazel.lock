@@ -330,7 +330,7 @@
   "moduleExtensions": {
     "//third_party/embedded_postgres:extensions.bzl%non_module_deps": {
       "general": {
-        "bzlTransitiveDigest": "9ofBOle80BCso6JcGXBJspKTHmGaia8YNtKur92h++Q=",
+        "bzlTransitiveDigest": "Em7yOKkEJA42KTK8uB6VW/3XlAKuPrQw30vzZXvnHaU=",
         "usagesDigest": "FL+09iYeSFiJuCgujTuAjgURL7J+I7GKgc/KTHzg7Mo=",
         "recordedInputs": [
           "REPO_MAPPING:,bazel_tools bazel_tools"
@@ -462,7 +462,7 @@
         "usagesDigest": "M/HXtGgidKpvuZZYZzYQSawLFHFkQeaSuPTl4GS6Sdc=",
         "recordedInputs": [
           "REPO_MAPPING:aspect_rules_ts+,bazel_tools bazel_tools",
-          "FILE:@@//package.json 9909b6c739b66bab8749687255d16c6d9d795354539299f0fc202431da14709f"
+          "FILE:@@//package.json 7102b74b9cf0b6f33a0a46a1127864e8e6a544227858fec0b0dd00f3aece250d"
         ],
         "generatedRepoSpecs": {
           "npm_typescript": {

@@ -1,22 +1,15 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 name: Request a feature
-description: Suggest an improvement to the private-preview evaluation experience.
+description: Suggest an improvement to the Remediation Orchestrator experience.
 title: "[Feature]: "
 labels: ["enhancement", "needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Remediation Orchestrator is in private preview and is currently not accepting contributions.
+        Remediation Orchestrator is currently not accepting contributions.
         Suggestions do not guarantee adoption, a release commitment, or a response timeframe.
         Describe the user problem before proposing a solution.
         Read the [proposal policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md) before preparing changes.

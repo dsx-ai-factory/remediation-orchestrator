@@ -1,13 +1,6 @@
 {{define "content"}}
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
-<!-- -->
-<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
-<!-- property and proprietary rights in and to this material, related -->
-<!-- documentation and any modifications thereto. Any use, reproduction, -->
-<!-- disclosure or distribution of this material and related documentation -->
-<!-- without an express license agreement from NVIDIA CORPORATION or -->
-<!-- its affiliates is strictly prohibited. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <main
     id="agent-detail-container"
@@ -132,6 +125,7 @@
                                     {{if and (hasPermission `site:admin`) .TemporalUIBasePath}}<a
                                         href="{{.TemporalUIBasePath}}workflows/{{.WorkflowID}}/{{.RunID}}/history"
                                         target="_blank"
+                                        rel="noopener noreferrer"
                                         nve-text="body link truncate"
                                         style="display: block"
                                         >{{.WorkflowID}}/{{.RunID}}</a

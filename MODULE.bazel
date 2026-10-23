@@ -1,12 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 module(
     name = "nv_maestro",
@@ -111,6 +104,7 @@ use_repo(
     "com_github_dexidp_dex_api_v2",
     "com_github_eclipse_paho_mqtt_golang",
     "com_github_exaring_otelpgx",
+    "com_github_felixge_httpsnoop",
     "com_github_fergusstrange_embedded_postgres",
     "com_github_firebird_dc_firebird_proto_contracts",
     "com_github_fsnotify_fsnotify",

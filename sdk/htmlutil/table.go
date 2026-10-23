@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package htmlutil
 
@@ -609,6 +602,7 @@ func NewTable(opts TableOptions, provider DataProvider) (*Table, error) {
 			"mod":               func(a, b int) int { return a % b },
 			"queryString":       BuildQueryString,
 			"buildQueryString":  buildStateQueryString,
+			"isInternalHref":    isInternalHref,
 			"formatField":       t.formatField, // Use the method from the table instance
 			"hasMetadata":       func(m map[string]any, key string) bool { _, ok := m[key]; return ok },
 			"getMetadata":       func(m map[string]any, key string) any { return m[key] },
@@ -923,6 +917,17 @@ func (t *Table) formatField(state any, column any, value any) template.HTML {
 	default:
 		return template.HTML(fmt.Sprintf("%v", v))
 	}
+}
+
+// isInternalHref reports whether href is relative and has no host. Absolute
+// same-origin URLs cannot be identified without request-origin data, so table
+// callers should use relative URLs for internal destinations.
+func isInternalHref(href string) bool {
+	parsed, err := url.Parse(href)
+	if err != nil {
+		return false
+	}
+	return !parsed.IsAbs() && parsed.Host == ""
 }
 
 func (t *Table) exportFormatsForRequest(r *http.Request) ([]ExportFormat, error) {

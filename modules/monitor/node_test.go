@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package monitor
 
@@ -98,8 +91,8 @@ func TestGetNode(t *testing.T) {
 				if node.NodeID != "other-node" {
 					t.Errorf("expected node ID other-node, got %s", node.NodeID)
 				}
-				if node.Hostname != "" {
-					t.Errorf("expected node ID other-node not found, got %s", node.NodeID)
+				if node.Hostname != "other-node" {
+					t.Errorf("expected hostname other-node, got %s", node.Hostname)
 				}
 				if len(node.History.Events) != 0 {
 					t.Errorf("expected 0 history entries, got %d", len(node.History.Events))

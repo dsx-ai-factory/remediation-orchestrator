@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package authz
 
@@ -19,6 +12,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
@@ -55,6 +49,13 @@ func require(az Authorizer, scope string, next http.Handler) http.HandlerFunc {
 
 		var forbiddenErr *ForbiddenError
 		if errors.As(err, &forbiddenErr) {
+			rendered, renderErr := htmlutil.WriteStatusPage(w, r, http.StatusForbidden)
+			if renderErr != nil {
+				slog.Error("failed to render status page", "status", http.StatusForbidden, "error", renderErr)
+			}
+			if rendered {
+				return
+			}
 			payload := map[string]any{
 				"error": "forbidden",
 				"scope": forbiddenErr.Scope,
@@ -63,6 +64,13 @@ func require(az Authorizer, scope string, next http.Handler) http.HandlerFunc {
 			return
 		}
 
+		rendered, renderErr := htmlutil.WriteStatusPage(w, r, http.StatusInternalServerError)
+		if renderErr != nil {
+			slog.Error("failed to render status page", "status", http.StatusInternalServerError, "error", renderErr)
+		}
+		if rendered {
+			return
+		}
 		writeJSONError(w, http.StatusInternalServerError, map[string]any{
 			"error": "authorization_failed",
 		})

@@ -1,13 +1,6 @@
 {{define "content"}}
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
-<!-- -->
-<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
-<!-- property and proprietary rights in and to this material, related -->
-<!-- documentation and any modifications thereto. Any use, reproduction, -->
-<!-- disclosure or distribution of this material and related documentation -->
-<!-- without an express license agreement from NVIDIA CORPORATION or -->
-<!-- its affiliates is strictly prohibited. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <div class="flex flex-col gap-density-md">
     <!-- Table -->
@@ -521,11 +514,24 @@
 
         // Build JSON body from arg inputs
         const body = {}
-        form.querySelectorAll('input[data-arg-type]').forEach(function (input) {
+        for (const input of form.querySelectorAll('input[data-arg-type]')) {
             const val = input.value.trim()
-            if (val === '') return
-            body[input.name] = convertArgValue(val, input.dataset.argType)
-        })
+            if (val === '') continue
+            const argType = input.dataset.argType
+            if (
+                (argType === 'int' && (!/^[+-]?\d+$/.test(val) || !Number.isSafeInteger(Number(val)))) ||
+                (argType === 'float' && (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(val) || !Number.isFinite(Number(val))))
+            ) {
+                maestro.displayNotification({
+                    title: 'Invalid argument: ' + input.name,
+                    description: argType === 'int' ? 'must be a valid integer' : 'must be a valid number',
+                    type: 'error',
+                })
+                input.focus()
+                return
+            }
+            body[input.name] = convertArgValue(val, argType)
+        }
 
         // Build headers from header inputs
         const headers = { 'Content-Type': 'application/json' }

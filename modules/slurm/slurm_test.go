@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package slurm
 
@@ -1570,21 +1563,25 @@ func TestScontrolUpdatesMarkNodesStaleAfterWriting(t *testing.T) {
 	pair := []string{"nvl72d001-T01", "nvl72d001-T02"}
 
 	tests := []struct {
-		name      string
-		responses map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse
-		run       func(ctx workflow.Context, sm *Module) error
-		wantMarks [][]string
-		wantErr   string
+		name       string
+		responses  map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse
+		run        func(ctx workflow.Context, sm *Module) error
+		wantMarks  [][]string
+		wantErr    string
+		wantUpdate string
 	}{
 		{
-			name: "AddTagToDrainReason",
+			name: "AddTagToDrainReason/FUTURE",
 			responses: map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
-				cmd("show", "node", "nvl72d001-T01", "--json"): {Result: &command.ExecuteCommandResult{Stdout: `{"nodes":[{"reason":"old"}]}`}},
+				// Slurm hides FUTURE nodes unless the query explicitly includes them.
+				cmd("show", "node", "nvl72d001-T01", "--json"):             {Result: &command.ExecuteCommandResult{Stdout: `{"nodes":[]}`}},
+				cmd("show", "node", "nvl72d001-T01", "--json", "--future"): {Result: &command.ExecuteCommandResult{Stdout: `{"nodes":[{"state":["FUTURE"],"reason":"old"}]}`}},
 			},
 			run: func(ctx workflow.Context, sm *Module) error {
 				return sm.AddTagToDrainReason(ctx, "nvl72d001-T01", "tag", "message", false)
 			},
-			wantMarks: [][]string{{"nvl72d001-T01"}},
+			wantMarks:  [][]string{{"nvl72d001-T01"}},
+			wantUpdate: scontrol + ` update nodename=nvl72d001-T01 reason="[tag] message; old"`,
 		},
 		{
 			name: "SetSlurmState",
@@ -1739,6 +1736,9 @@ func TestScontrolUpdatesMarkNodesStaleAfterWriting(t *testing.T) {
 			}
 			if !slices.EqualFunc(marks, tt.wantMarks, slices.Equal) {
 				t.Fatalf("stale marks after updates = %v, want %v; events: %q", marks, tt.wantMarks, events)
+			}
+			if tt.wantUpdate != "" && !slices.Contains(events, tt.wantUpdate) {
+				t.Fatalf("missing update %q; events: %q", tt.wantUpdate, events)
 			}
 		})
 	}

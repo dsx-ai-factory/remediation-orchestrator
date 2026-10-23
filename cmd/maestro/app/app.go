@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package app
 
@@ -968,8 +961,9 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	// 3. RequireLoginMiddleware - redirects unauthenticated browser requests (needs claims from step 2)
 	// 4. WithRequestLogger - creates request-scoped logger with tenant tags
 	// 5. WithRequestContext - injects static URLs, theme, tenant selection + enrichment
-	// 6. WithAuthorizer - scope checker + role resolution (must run after tenant context from step 5)
-	// 7. WithTenantRouting - serves static routes first, then tenant dynamic routes
+	// 6. WithPageRecoveryHandler - needs step 5's context to resolve error-page assets
+	// 7. WithAuthorizer - scope checker + role resolution (must run after tenant context from step 5)
+	// 8. WithTenantRouting - serves static routes first, then tenant dynamic routes
 	var tenantMuxResolver router.TenantMuxResolver
 	var dynamicSetterLookup moduleloader.DynamicMaintenanceModeSetterLookup
 	if maestroConfig.EnableDynamicModules {
@@ -1019,7 +1013,8 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 
 	tenantRoutedMux := router.WithTenantRouting(originalMux, tenantMuxResolver)
 	handlerWithAuthorizer := authz.WithAuthorizer(authorizer, tenantRoutedMux)
-	handlerWithContext := router.WithRequestContext(tenantManager, hashLookup, handlerWithAuthorizer, staticProvider)
+	handlerWithRecovery := router.WithPageRecoveryHandler(logger, handlerWithAuthorizer)
+	handlerWithContext := router.WithRequestContext(tenantManager, hashLookup, handlerWithRecovery, staticProvider)
 	handlerWithLogger := router.WithRequestLogger(logger, handlerWithContext)
 	handlerWithRequireLogin := authSys.RequireLoginMiddleware()(handlerWithLogger)
 	handlerWithAuth := authSys.Middleware()(handlerWithRequireLogin)

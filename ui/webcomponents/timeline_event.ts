@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 import type { ElementsTagColor } from './types'
 
@@ -42,6 +35,18 @@ const DOT_RENDERER_CLASSES = [
 
 const TIMELINE_DOT_SIZE_PX = 12
 const DEFAULT_MINIMUM_MARKER_SPACING_PX = TIMELINE_DOT_SIZE_PX * 0.7
+
+// BigInt preserves database IDs beyond Number's safe integer range. Missing IDs
+// use zero so timestamp ties keep their input order before numbered events.
+export function compareTimelineEvents(
+    a: { timestamp: Date; eventId: bigint },
+    b: { timestamp: Date; eventId: bigint }
+): number {
+    const timeDifference = a.timestamp.getTime() - b.timestamp.getTime()
+    if (timeDifference !== 0) return timeDifference
+
+    return Number(a.eventId - b.eventId)
+}
 
 export function resolveTimelineEventColor(element: Element): ElementsTagColor {
     const explicitColor = element.getAttribute('color') as ElementsTagColor

@@ -1,12 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@aspect_rules_jest//jest:defs.bzl", "jest_test")
@@ -169,12 +162,34 @@ vite_bin.vite(
     visibility = ["//visibility:public"],
 )
 
-# View bundle visualizer report: bazel run //sdk/staticfiles:show-bundle-report
+# Separate build with bundle analysis, kept out of wildcard builds because the
+# per-module gzip and Brotli sizes add substantial build time.
+vite_bin.vite(
+    name = "frontend_bundle_report",
+    srcs = [
+        ":all_templates",
+        ":frontend_srcs",
+        "//:tsconfig_base",
+    ] + FRONTEND_NPM_DEPS,
+    args = ["build --config vite.config.ts --mode=bundle-report"],
+    chdir = package_name(),
+    out_dirs = ["bundle-report-dist"],
+    tags = [
+        "manual",
+        "no-sandbox",
+    ],
+)
+
+# View bundle visualizer report:
+# bazel run //sdk/staticfiles:show-bundle-report
 sh_binary(
     name = "show-bundle-report",
     srcs = ["show-bundle-report.sh"],
-    data = [":frontend"],
-    tags = ["no-sandbox"],
+    data = [":frontend_bundle_report"],
+    tags = [
+        "manual",
+        "no-sandbox",
+    ],
 )
 
 # Dev server - run with: bazel run //sdk/staticfiles:dev

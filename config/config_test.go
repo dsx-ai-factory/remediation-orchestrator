@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package config
 
@@ -232,6 +225,19 @@ func TestTeleportAuthenticationConfiguration(t *testing.T) {
 	}
 	if cfg.TeleportJWKSURL != "https://teleport.example.com/.well-known/jwks.json" {
 		t.Errorf("TeleportJWKSURL = %q", cfg.TeleportJWKSURL)
+	}
+}
+
+func TestNVProxyRequiresExplicitTrust(t *testing.T) {
+	t.Setenv("MAESTRO_DISABLE_NVPROXY_AUTH", "")
+	if err := os.Unsetenv("MAESTRO_DISABLE_NVPROXY_AUTH"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := configFromArgs(t); !cfg.DisableNVProxyAuth {
+		t.Fatal("unverified proxy identities are enabled by default")
+	}
+	if cfg := configFromArgs(t, "--disable-nvproxy-auth=false"); cfg.DisableNVProxyAuth {
+		t.Fatal("explicit validating-proxy opt-in was ignored")
 	}
 }
 

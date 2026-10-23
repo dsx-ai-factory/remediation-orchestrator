@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package workflowserver
 
@@ -21,8 +14,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 )
 
+const maintenancePageDescription = "Temporarily stop configured breakfix workflows from starting new runs during maintenance. Runs already in progress continue."
+
 type siteConfigPageData struct {
 	Title                       string
+	Description                 string
 	WorkflowsTable              template.HTML
 	SystemFlagsTable            template.HTML
 	IsPaused                    bool
@@ -32,34 +28,41 @@ type siteConfigPageData struct {
 
 func (d siteConfigPageData) PageTitle() string { return d.Title }
 
+func (d siteConfigPageData) PageDescription() string { return d.Description }
+
 func (s *Server) getSiteConfiguration(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	workflowsTable, err := s.createSiteConfigWorkflowsTable(ctx)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create workflows table: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(ctx, "failed to create workflows table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to create workflows table: %v", err))
 		return
 	}
 	workflowsHTML, err := workflowsTable.RenderWithRequest(r)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to render workflows table: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(ctx, "failed to render workflows table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to render workflows table: %v", err))
 		return
 	}
 
 	systemFlagsTable, err := s.createSiteConfigSystemFlagsTable(ctx)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create system flags table: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(ctx, "failed to create system flags table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to create system flags table: %v", err))
 		return
 	}
 	systemFlagsHTML, err := systemFlagsTable.RenderWithRequest(r)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to render system flags table: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(ctx, "failed to render system flags table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to render system flags table: %v", err))
 		return
 	}
 
 	pauseWorkflows, err := s.store.GetPauseOnMaintenanceWorkflows(ctx)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get pause workflows: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(ctx, "failed to get pause workflows", "error", err)
+		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to get pause workflows: %v", err))
 		return
 	}
 	isPaused := false
@@ -72,12 +75,14 @@ func (s *Server) getSiteConfiguration(w http.ResponseWriter, r *http.Request) {
 
 	maintenanceMode, err := s.store.GetFeatureFlag(ctx, "maintenance_mode")
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get maintenance_mode: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(ctx, "failed to get maintenance_mode", "error", err)
+		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to get maintenance_mode: %v", err))
 		return
 	}
 
 	data := siteConfigPageData{
 		Title:                       "Break/Fix Maintenance",
+		Description:                 maintenancePageDescription,
 		WorkflowsTable:              workflowsHTML,
 		SystemFlagsTable:            systemFlagsHTML,
 		IsPaused:                    isPaused,
@@ -87,7 +92,8 @@ func (s *Server) getSiteConfiguration(w http.ResponseWriter, r *http.Request) {
 
 	pageBytes, err := htmlutil.RenderTemplateBytes(ctx, templateFS, "templates/maintenance.html", data)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to render page: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(ctx, "failed to render page", "error", err)
+		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to render page: %v", err))
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

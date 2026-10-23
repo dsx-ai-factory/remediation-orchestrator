@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package slurm
 
@@ -1631,7 +1624,7 @@ func (sm *Module) AddTagToDrainReason(ctx workflow.Context, nodeID, tag, message
 	// TODO: replace the direct reason-fetching code with using the db, but blocking the thread until the next slurm db sync
 
 	// Fetch the current drain reason in order to prepend the new tag and message to it.
-	res, err := sm.callScontrol(ctx, availableNode, scontrolRetryConfig{}, "show", "node", nodeID, "--json")
+	res, err := sm.callScontrol(ctx, availableNode, scontrolRetryConfig{}, "show", "node", nodeID, "--json", "--future")
 	if err != nil {
 		return fmt.Errorf("error executing command to get current drain reason: %w", err)
 	}

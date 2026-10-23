@@ -1,12 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@aspect_rules_js//js:defs.bzl", "js_library")
@@ -21,6 +14,7 @@ go_library(
         "htmlutil.go",
         "row_actions.go",
         "static_grid.go",
+        "status_page.go",
         "table.go",
         "tabs.go",
         "temporal_button.go",
@@ -29,6 +23,7 @@ go_library(
     ],
     embedsrcs = [
         "layout/layout.html",
+        "templates/status_page.html",
         "templates/table.html",
         "templates/tabs.html",
         "templates/logo.svg",
@@ -86,6 +81,7 @@ filegroup(
     name = "templates",
     srcs = [
         "layout/layout.html",
+        "templates/status_page.html",
         "templates/table.html",
         "templates/tabs.html",
     ],

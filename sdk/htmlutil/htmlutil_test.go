@@ -1,22 +1,20 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package htmlutil
 
 import (
 	"bytes"
 	"context"
+	"embed"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"html/template"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,6 +25,246 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 )
+
+func TestWriteStatusPage(t *testing.T) {
+	tests := []struct {
+		status      int
+		title       string
+		activeTiles int
+	}{
+		{status: http.StatusForbidden, title: "Access denied.", activeTiles: 32},
+		{status: http.StatusNotFound, title: "Page not found.", activeTiles: 30},
+		{status: http.StatusInternalServerError, title: "Something went wrong.", activeTiles: 35},
+	}
+
+	for _, tt := range tests {
+		t.Run(http.StatusText(tt.status), func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+			req.Header.Set("Accept", "text/html")
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Cache-Control", "public, max-age=3600")
+
+			rendered, err := WriteStatusPage(rec, req, tt.status)
+			if err != nil {
+				t.Fatalf("WriteStatusPage() error = %v", err)
+			}
+			if !rendered {
+				t.Fatal("WriteStatusPage() = false, want true")
+			}
+			if rec.Code != tt.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.status)
+			}
+			if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+				t.Errorf("Content-Type = %q, want text/html; charset=utf-8", got)
+			}
+
+			if got := rec.Result().Header.Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q, want no-store", got)
+			}
+
+			body := rec.Body.String()
+			for _, want := range []string{
+				`<h1 class="status-page-title">` + tt.title + `</h1>`,
+				`aria-label="The number ` + strconv.Itoa(tt.status) + ` assembled from workflow task tiles"`,
+				`<p class="status-page-code">` + strconv.Itoa(tt.status) + `</p>`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("rendered page missing %q", want)
+				}
+			}
+			if got := strings.Count(body, `class="status-page-tile is-active"`); got != tt.activeTiles {
+				t.Errorf("active tiles = %d, want %d", got, tt.activeTiles)
+			}
+		})
+	}
+}
+
+func TestWriteInternalServerError(t *testing.T) {
+	const message = "Failed to load site configuration: <script>alert(1)</script>\nquery: a < b & c > d"
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		accept string
+		header string
+		value  string
+		page   bool
+	}{
+		{name: "browser navigation", method: http.MethodGet, path: "/page", accept: "text/html", page: true},
+		{name: "API", method: http.MethodGet, path: "/api/v1/page", accept: "text/html"},
+		{name: "HTMX", method: http.MethodGet, path: "/page", accept: "text/html", header: "HX-Request", value: "true"},
+		{name: "background fetch", method: http.MethodGet, path: "/page", accept: "text/html", header: "Sec-Fetch-Dest", value: "empty"},
+		{name: "mutation", method: http.MethodPost, path: "/page", accept: "text/html"},
+		{name: "non-HTML", method: http.MethodGet, path: "/page", accept: "application/json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req.Header.Set("Accept", tt.accept)
+			if tt.header != "" {
+				req.Header.Set(tt.header, tt.value)
+			}
+			rec := httptest.NewRecorder()
+			WriteInternalServerError(rec, req, message)
+			if rec.Code != http.StatusInternalServerError {
+				t.Errorf("status = %d, want 500", rec.Code)
+			}
+			wantType := "text/plain; charset=utf-8"
+			if tt.page {
+				wantType = "text/html; charset=utf-8"
+				if !strings.Contains(rec.Body.String(), "NRO ran into an unexpected problem") {
+					t.Errorf("missing generic NRO error page: %q", rec.Body.String())
+				}
+				if !strings.Contains(rec.Body.String(), html.EscapeString(message)) {
+					t.Error("browser error page lost caller-provided diagnostic details")
+				}
+				if strings.Contains(rec.Body.String(), "<script>alert(1)</script>") {
+					t.Error("caller-provided error was rendered as executable HTML")
+				}
+			} else if rec.Body.String() != message+"\n" {
+				t.Errorf("body = %q, want caller-supplied plain-text message", rec.Body.String())
+			}
+			if got := rec.Header().Get("Content-Type"); got != wantType {
+				t.Errorf("Content-Type = %q, want %q", got, wantType)
+			}
+		})
+	}
+}
+
+func TestWriteInternalServerErrorWithoutMessage(t *testing.T) {
+	for _, accept := range []string{"text/html", "text/plain"} {
+		t.Run(accept, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/page", nil)
+			req.Header.Set("Accept", accept)
+			rec := httptest.NewRecorder()
+			WriteInternalServerError(rec, req, "")
+			if rec.Code != http.StatusInternalServerError {
+				t.Errorf("status = %d, want 500", rec.Code)
+			}
+			if accept == "text/html" {
+				if !strings.Contains(rec.Body.String(), "NRO ran into an unexpected problem") {
+					t.Error("missing generic error page")
+				}
+				if strings.Contains(rec.Body.String(), "<pre") {
+					t.Error("generic error page has an empty diagnostic block")
+				}
+			} else if got := rec.Body.String(); got != "Internal Server Error\n" {
+				t.Errorf("body = %q, want generic plain-text error", got)
+			}
+		})
+	}
+}
+
+func TestWriteInternalServerErrorWhenRenderingFails(t *testing.T) {
+	// An empty filesystem forces a template failure before any response is
+	// committed, exercising the final HTTP error boundary.
+	original := statusPageTemplateFS
+	statusPageTemplateFS = embed.FS{}
+	t.Cleanup(func() { statusPageTemplateFS = original })
+
+	req := httptest.NewRequest(http.MethodGet, "/page", nil)
+	req.Header.Set("Accept", "text/html")
+	rec := httptest.NewRecorder()
+	WriteInternalServerError(rec, req, "Failed to load site configuration")
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", rec.Code)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", got)
+	}
+	if got := rec.Body.String(); got != "Failed to load site configuration\n" {
+		t.Errorf("body = %q, want safe plain-text error", got)
+	}
+}
+
+func TestWriteStatusPageHomeLinkPreservesTenant(t *testing.T) {
+	tenantUUID := uuid.MustParse("00000000-0000-0000-0000-000000000001")
+	tests := []struct {
+		name          string
+		tenantContext *tenant.TenantContext
+		wantURL       string
+	}{
+		{name: "no tenant", wantURL: "/"},
+		{name: "non-default tenant", tenantContext: &tenant.TenantContext{TenantID: "other"}, wantURL: "/?tenant=other"},
+		{name: "escaped tenant", tenantContext: &tenant.TenantContext{TenantID: "ops&team +/#?"}, wantURL: "/?tenant=ops%26team+%2B%2F%23%3F"},
+		{name: "UUID fallback", tenantContext: &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantUUID}}, wantURL: "/?tenant=00000000-0000-0000-0000-000000000001"},
+	}
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusInternalServerError} {
+		for _, tt := range tests {
+			t.Run(strconv.Itoa(status)+"/"+tt.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/missing?tenant=untrusted", nil)
+				req.Header.Set("Accept", "text/html")
+				if tt.tenantContext != nil {
+					req = req.WithContext(tenant.NewContext(req.Context(), tt.tenantContext))
+				}
+				rec := httptest.NewRecorder()
+				rendered, err := WriteStatusPage(rec, req, status)
+				if err != nil {
+					t.Fatalf("WriteStatusPage() error = %v", err)
+				}
+				if !rendered {
+					t.Fatal("WriteStatusPage() = false, want true")
+				}
+				want := `<a href="` + tt.wantURL + `">Return home</a>`
+				if !strings.Contains(html.UnescapeString(rec.Body.String()), want) {
+					t.Errorf("rendered page missing home link %q", want)
+				}
+			})
+		}
+	}
+}
+
+func TestWriteStatusPagePreservesNonBrowserResponses(t *testing.T) {
+	tests := []struct {
+		name   string
+		method string
+		path   string
+		accept string
+		htmx   bool
+		fetch  string
+		status int
+	}{
+		{name: "non-GET request", method: http.MethodPost, path: "/missing", accept: "text/html", status: http.StatusForbidden},
+		{name: "API request", method: http.MethodGet, path: "/api/v1/missing", accept: "text/html", status: http.StatusNotFound},
+		{name: "non-HTML request", method: http.MethodGet, path: "/missing", accept: "application/json", status: http.StatusInternalServerError},
+		{name: "HTMX request", method: http.MethodGet, path: "/missing", accept: "text/html", htmx: true, status: http.StatusNotFound},
+		{name: "HTML explicitly rejected", method: http.MethodGet, path: "/missing", accept: "text/html;q=0, application/json", status: http.StatusNotFound},
+		{name: "non-document browser fetch", method: http.MethodGet, path: "/missing", accept: "text/html", fetch: "empty", status: http.StatusNotFound},
+		{name: "unsupported status", method: http.MethodGet, path: "/missing", accept: "text/html", status: http.StatusTeapot},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, nil)
+			req.Header.Set("Accept", tt.accept)
+			if tt.htmx {
+				req.Header.Set("HX-Request", "true")
+			}
+			if tt.fetch != "" {
+				req.Header.Set("Sec-Fetch-Dest", tt.fetch)
+			}
+			rec := httptest.NewRecorder()
+			rec.Header().Set("Cache-Control", "public, max-age=3600")
+
+			rendered, err := WriteStatusPage(rec, req, tt.status)
+			if err != nil {
+				t.Fatalf("WriteStatusPage() error = %v", err)
+			}
+			if rendered {
+				t.Fatal("WriteStatusPage() = true, want false")
+			}
+			if got := rec.Header().Get("Cache-Control"); got != "public, max-age=3600" {
+				t.Errorf("Cache-Control = %q, want original value", got)
+			}
+			if rec.Body.Len() != 0 {
+				t.Errorf("response body = %q, want empty", rec.Body.String())
+			}
+			if got := rec.Header().Get("Content-Type"); got != "" {
+				t.Errorf("Content-Type = %q, want empty", got)
+			}
+		})
+	}
+}
 
 func TestNavigationLinksRetainTenantBeforeClick(t *testing.T) {
 	for _, tenantID := range []string{"default&ops", "other", ""} {
@@ -175,6 +413,101 @@ func TestMapPageTitle(t *testing.T) {
 			got := tt.page.PageTitle()
 			if got != tt.want {
 				t.Errorf("PageTitle() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPageDescription(t *testing.T) {
+	funcs := Funcs(context.Background())
+	pageDescription := funcs["pageDescription"].(func(any) string)
+
+	tests := []struct {
+		name string
+		page any
+		want string
+	}{
+		{
+			name: "returns map page description",
+			page: MapPage{"PageDescription": "  Supporting copy  "},
+			want: "Supporting copy",
+		},
+		{
+			name: "missing description",
+			page: MapPage{"Title": "My Page"},
+			want: "",
+		},
+		{
+			name: "page without description support",
+			page: "not a page",
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := pageDescription(tt.page); got != tt.want {
+				t.Errorf("pageDescription() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSharedPageHeader(t *testing.T) {
+	tests := []struct {
+		name        string
+		definitions string
+		want        []string
+	}{
+		{
+			name: "description badges and actions",
+			definitions: `
+				{{define "content"}}Content{{end}}
+				{{define "titleBadges"}}<nve-badge>Badge</nve-badge>{{end}}
+				{{define "pageActions"}}<nve-button>Action</nve-button>{{end}}
+				{{define "pageMetadata"}}<span>Metadata</span>{{end}}
+			`,
+			want: []string{
+				`<nve-page style="--gap: 0">`,
+				`<h1 nve-text="heading xl semibold">Page title</h1>`,
+				`<nve-badge>Badge</nve-badge>`,
+				`<nve-button>Action</nve-button>`,
+				`<span>Metadata</span>`,
+				`<p nve-text="body muted">Supporting copy</p>`,
+			},
+		},
+		{
+			name: "legacy title widgets",
+			definitions: `
+				{{define "content"}}Content{{end}}
+				{{define "titleWidgets"}}<nve-badge>Legacy</nve-badge>{{end}}
+			`,
+			want: []string{`<nve-badge>Legacy</nve-badge>`},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			funcs := Funcs(context.Background())
+			funcs["staticBundle"] = func(string) string { return "" }
+			tmpl, err := template.New("layout").Funcs(funcs).ParseFS(layoutFS, "layout/layout.html")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmpl, err = tmpl.Parse(tt.definitions)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var page bytes.Buffer
+			data := MapPage{"Title": "Page title", "PageDescription": "Supporting copy"}
+			if err := tmpl.ExecuteTemplate(&page, "base", data); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(page.String(), want) {
+					t.Errorf("rendered page missing %q", want)
+				}
 			}
 		})
 	}

@@ -1,12 +1,5 @@
 -- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
--- SPDX-License-Identifier: LicenseRef-NvidiaProprietary
---
--- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
--- property and proprietary rights in and to this material, related
--- documentation and any modifications thereto. Any use, reproduction,
--- disclosure or distribution of this material and related documentation
--- without an express license agreement from NVIDIA CORPORATION or
--- its affiliates is strictly prohibited.
+-- SPDX-License-Identifier: Apache-2.0
 
 CREATE TYPE node_state_type AS ENUM (
   'UNHEALTHY',    -- Recorded when a node fails a healthcheck (tags: reason for failure, e.g., "disk_failure", "network_error"), we record this one with a backdated created_at timestamp if we have one

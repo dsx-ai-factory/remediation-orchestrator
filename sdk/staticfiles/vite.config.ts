@@ -1,21 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 import { defineConfig, type PluginOption } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { compression } from 'vite-plugin-compression2'
+import { compression, defineAlgorithm } from 'vite-plugin-compression2'
 import { visualizer } from 'rollup-plugin-visualizer'
 import { spawnSync } from 'child_process'
 import { realpathSync } from 'fs'
 import { resolve } from 'path'
+import { constants as zlibConstants } from 'zlib'
 
 const host = process.env.MAESTRO_FRONTEND_DEV_SERVER_HOST || 'localhost'
 const port = parseInt(
@@ -106,7 +100,7 @@ function pnpmLockWatcher(wsDir: string): PluginOption {
     }
 }
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => ({
     root: srcDir,
     base: command === 'serve' ? '/' : '/static/',
     resolve: workspaceDir
@@ -131,12 +125,20 @@ export default defineConfig(({ command }) => ({
         react(),
         tailwindcss() as PluginOption,
         ...(workspaceDir ? [pnpmLockWatcher(workspaceDir)] : []),
-        compression({ algorithms: ['gzip', 'brotliCompress'] }),
-        ...(command === 'build'
+        compression({
+            algorithms: [
+                'gzip',
+                // Avoid Brotli's expensive default quality 11 on every rebuild.
+                defineAlgorithm('brotliCompress', {
+                    params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 6 },
+                }),
+            ],
+        }),
+        ...(command === 'build' && mode === 'bundle-report'
             ? [
                   visualizer({
                       title: 'Remediation Orchestrator Frontend Bundle Visualizer',
-                      filename: 'dist/stats.html',
+                      filename: 'bundle-report-dist/stats.html',
                       template: 'treemap',
                       gzipSize: true,
                       brotliSize: true,
@@ -146,7 +148,7 @@ export default defineConfig(({ command }) => ({
     ],
     build: {
         manifest: true,
-        outDir: 'dist',
+        outDir: mode === 'bundle-report' ? 'bundle-report-dist' : 'dist',
         rollupOptions: {
             // Preserve named exports on entry points so that inline <script type="module">
             // tags in Go HTML templates can import from them (e.g. charts).

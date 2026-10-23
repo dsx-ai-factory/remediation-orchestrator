@@ -1,4 +1,5 @@
 {
+    "project_license": "Apache-2.0",
     "_comment": [
         "Reviewed provenance for comment-capable source files in the OSS projection.",
         "files lists third-party-attributed files NVIDIA modified in place; they retain the",

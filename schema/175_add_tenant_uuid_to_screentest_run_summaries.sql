@@ -1,12 +1,5 @@
 -- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
--- SPDX-License-Identifier: LicenseRef-NvidiaProprietary
---
--- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
--- property and proprietary rights in and to this material, related
--- documentation and any modifications thereto. Any use, reproduction,
--- disclosure or distribution of this material and related documentation
--- without an express license agreement from NVIDIA CORPORATION or
--- its affiliates is strictly prohibited.
+-- SPDX-License-Identifier: Apache-2.0
 
 -- Add tenant_uuid to the screentest results-table cluster: screentest_run_summaries
 -- and the full FK closure rooted at it (DCA-8841). Companion to DCA-8310

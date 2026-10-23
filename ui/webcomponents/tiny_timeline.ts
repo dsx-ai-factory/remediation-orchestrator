@@ -1,16 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 import type { ElementsTagColor } from './types'
 import {
     calculateTimelineMarkerPositions,
+    compareTimelineEvents,
     displayTimelineEventPopover,
     registerTimelineEvent,
     removeTimelineEventPopover,
@@ -23,6 +17,7 @@ import {
 interface TimelineEventData {
     element: Element
     timestamp: Date
+    eventId: bigint
     eventType: string | null
     status: string
     color: ElementsTagColor
@@ -71,9 +66,6 @@ class TinyTimeline extends HTMLElement {
             this.collectEvents()
             this.render()
             this._rendered = true
-
-            // Watch for changes
-            this.observeChanges()
         }
     }
 
@@ -130,6 +122,7 @@ class TinyTimeline extends HTMLElement {
             attributes: true,
             attributeFilter: [
                 'timestamp',
+                'event-id',
                 'event-type',
                 'color',
                 'status',
@@ -154,6 +147,7 @@ class TinyTimeline extends HTMLElement {
                 return {
                     element: el,
                     timestamp: timestamp,
+                    eventId: BigInt(el.getAttribute('event-id') || '0'),
                     eventType: el.getAttribute('event-type'),
                     status: el.getAttribute('status') || '',
                     color: resolveTimelineEventColor(el),
@@ -165,10 +159,7 @@ class TinyTimeline extends HTMLElement {
                 return !isNaN(e.timestamp.getTime())
             })
 
-        // Sort by timestamp
-        this._events.sort((a, b) => {
-            return a.timestamp.getTime() - b.timestamp.getTime()
-        })
+        this._events.sort(compareTimelineEvents)
     }
 
     render(): void {

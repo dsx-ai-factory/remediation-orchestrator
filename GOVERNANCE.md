@@ -2,10 +2,11 @@
 
 # Remediation Orchestrator Governance
 
-The Remediation Orchestrator private preview is an NVIDIA-led project governed by the NVIDIA
-Software and Model Evaluation License. This document describes the intended
-governance model for a future public release, which may use a different project
-license; it does not describe the private-preview distribution as open source.
+Remediation Orchestrator is an NVIDIA-led project licensed under
+[Apache-2.0](LICENSE). This document describes the intended governance model for
+public releases. Preparing an Apache-licensed source tree does not itself
+announce public availability. Earlier private-preview releases retain the
+evaluation terms shipped with them.
 
 The project starts with a lightweight governance model suited to a small
 maintainer group. The model can evolve as the contributor community grows, but

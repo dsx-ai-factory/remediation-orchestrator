@@ -1,19 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 import type { ElementsTagColor } from './types'
-import { resolveTimelineEventColor } from './timeline_event'
+import {
+    compareTimelineEvents,
+    resolveTimelineEventColor,
+} from './timeline_event'
 
 // Type definitions for expanded timeline
 interface ExpandedTimelineEvent {
     timestamp: Date
+    eventId: bigint
     eventType: string
     owner: string
     details: string
@@ -87,8 +84,6 @@ class ExpandedTimeline extends HTMLElement {
             this.collectEvents()
             this.render()
             this._rendered = true
-
-            this.observeChanges()
         }
     }
 
@@ -138,6 +133,7 @@ class ExpandedTimeline extends HTMLElement {
             attributes: true,
             attributeFilter: [
                 'timestamp',
+                'event-id',
                 'event-type',
                 'owner',
                 'details',
@@ -160,6 +156,7 @@ class ExpandedTimeline extends HTMLElement {
             if (timestamp) {
                 const event: ExpandedTimelineEvent = {
                     timestamp: new Date(timestamp),
+                    eventId: BigInt(element.getAttribute('event-id') || '0'),
                     eventType: eventType || 'UNKNOWN',
                     owner: owner,
                     details: details,
@@ -170,9 +167,7 @@ class ExpandedTimeline extends HTMLElement {
             }
         })
 
-        this._events.sort((a, b) => {
-            return a.timestamp.getTime() - b.timestamp.getTime()
-        })
+        this._events.sort(compareTimelineEvents)
     }
 
     private parseDetailsToTags(details: string): Record<string, string> {

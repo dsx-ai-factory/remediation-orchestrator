@@ -1,16 +1,12 @@
-{{define "titleWidgets"}}
+{{define "pageActions"}}
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
-<!-- -->
-<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
-<!-- property and proprietary rights in and to this material, related -->
-<!-- documentation and any modifications thereto. Any use, reproduction, -->
-<!-- disclosure or distribution of this material and related documentation -->
-<!-- without an express license agreement from NVIDIA CORPORATION or -->
-<!-- its affiliates is strictly prohibited. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 {{$canWorkflowOperate := hasPermission "workflow:operate"}} {{$canREPLWrite := hasPermission "repl:write"}} {{if or $canWorkflowOperate $canREPLWrite}}
-<nve-button popovertarget="node-actions-dropdown">
+<nve-button
+    size="sm"
+    popovertarget="node-actions-dropdown"
+>
     Node Actions
     <nve-icon
         name="caret"
@@ -60,7 +56,7 @@
             {{end}}
             ><nve-menu-item
                 {{if
-                .Node.TeleportConsoleURL}}onclick="window.open('{{.Node.TeleportConsoleURL}}', '_blank')"
+                .Node.TeleportConsoleURL}}onclick="window.open('{{.Node.TeleportConsoleURL}}', '_blank', 'noopener,noreferrer')"
                 {{else}}disabled{{end}}
                 ><nve-icon
                     name="terminal"
@@ -507,6 +503,7 @@ ${initialBashCommandScriptLine}`
             {{if .Node.Issues}} {{with index .Node.Issues 0}} {{if .URL}}<a
                 href="{{.URL}}"
                 target="_blank"
+                rel="noopener noreferrer"
                 nve-text="link body sm"
                 >{{.IssueKey}}</a
             >{{else}}<span>{{.IssueKey}}</span>{{end}}<maestro-ticket-status-tag

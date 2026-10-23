@@ -53,7 +53,11 @@ The prod build differs from dev in several ways:
 - **Output**: hashed filenames under `dist/assets/` resolved at runtime via Vite's [manifest](https://vite.dev/guide/backend-integration) (see [`manifest.go`](manifest.go), [`static.go`](static.go))
 - **Compression**: gzip + brotli pre-compressed variants via `vite-plugin-compression2`
 - **OCI layer**: the `dist/` tree is packaged into a separate OCI layer at `/var/static` (see [`static_layer` in `BUILD.bazel`](../../cmd/maestro/BUILD.bazel)), keeping it independent of the Go binary layer
-- **Bundle analysis**: `bazel run //sdk/staticfiles:show-bundle-report`
+- **Bundle analysis**: the regular build skips it because calculating per-module gzip and Brotli sizes adds substantial build time. `show-bundle-report` builds a separate analyzed bundle and opens the report:
+
+  ```sh
+  bazel run //sdk/staticfiles:show-bundle-report
+  ```
 
 ### Testing the prod bundle locally
 

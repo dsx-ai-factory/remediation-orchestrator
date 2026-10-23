@@ -1,12 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 # Projected from NVIDIA's primary repository. Changes made here are temporary
 # and will be replaced by the next projection.
@@ -124,13 +117,34 @@ jobs:
           df -h /
           free -h
 
+      # The Docker daemon pulls BuildKit before its registry config applies.
+      - name: Pull BuildKit image
+        id: buildkit
+        if: steps.policy.outputs.run == 'true'
+        shell: bash
+        env:
+          BUILDKIT_IMAGE: moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+        run: |
+          set -euo pipefail
+          image="mirror.gcr.io/${BUILDKIT_IMAGE}"
+          if ! docker pull "${image}"; then
+            echo "::warning::BuildKit mirror pull failed; falling back to Docker Hub."
+            image="docker.io/${BUILDKIT_IMAGE}"
+            docker pull "${image}"
+          fi
+          printf 'image=%s\n' "${image}" >> "${GITHUB_OUTPUT}"
+
       - name: Set up Docker Buildx
         if: steps.policy.outputs.run == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           version: v0.37.2
           driver: docker-container
-          driver-opts: image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+          driver-opts: image=${{ steps.buildkit.outputs.image }}
+          # Avoid anonymous Docker Hub throttling on shared CI egress addresses.
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
           cleanup: true
 
       - name: Build MiniSlurm image

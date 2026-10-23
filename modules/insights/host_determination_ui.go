@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package insights
 
@@ -155,7 +148,7 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 			}
 			for prefix, config := range ticketPrefixURLMap {
 				if href := history.TicketURL(config.BaseURL, val); strings.HasPrefix(val, prefix) && href != "" {
-					return template.HTML(fmt.Sprintf(`<a nve-text="link" href="%s" target="_blank">%s</a>`, template.HTMLEscapeString(href), template.HTMLEscapeString(val)))
+					return template.HTML(fmt.Sprintf(`<a nve-text="link" href="%s" target="_blank" rel="noopener noreferrer">%s</a>`, template.HTMLEscapeString(href), template.HTMLEscapeString(val)))
 				}
 			}
 			return template.HTML(template.HTMLEscapeString(val))

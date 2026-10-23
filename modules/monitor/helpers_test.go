@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package monitor
 
@@ -22,6 +15,79 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
+
+func TestTimelineHistoryPreservesIDsAndPrecision(t *testing.T) {
+	base := time.Date(2026, time.October, 22, 10, 0, 0, 0, time.UTC)
+	events := []*history.NodeHistory{
+		{ID: 5, OccurredAt: base.Add(time.Second + 200*time.Nanosecond), EventType: history.ASSIGNED_TO_ENGINEER},
+		{ID: 4, OccurredAt: base.Add(time.Second + 200*time.Nanosecond), EventType: history.AUTOMATED_REMEDIATION},
+		{ID: 3, OccurredAt: base.Add(300 * time.Nanosecond), EventType: history.DIAGNOSED},
+		{ID: 2, OccurredAt: base.Add(200 * time.Nanosecond), EventType: history.VALIDATION},
+		{ID: 1, OccurredAt: base.Add(100 * time.Nanosecond), EventType: history.ENTERED_BREAKFIX},
+	}
+	original := append([]*history.NodeHistory(nil), events...)
+	wantIDs := []string{"5", "4", "3", "2", "1"}
+	wantTypes := []string{
+		history.ASSIGNED_TO_ENGINEER,
+		history.AUTOMATED_REMEDIATION,
+		history.DIAGNOSED,
+		history.VALIDATION,
+		history.ENTERED_BREAKFIX,
+	}
+	wantTimestamps := []string{
+		"2026-10-22T10:00:01.0000002Z",
+		"2026-10-22T10:00:01.0000002Z",
+		"2026-10-22T10:00:00.0000003Z",
+		"2026-10-22T10:00:00.0000002Z",
+		"2026-10-22T10:00:00.0000001Z",
+	}
+	for _, tc := range []struct {
+		name   string
+		render func([]*history.NodeHistory) template.HTML
+	}{
+		{"overview", generateTimelineHTML},
+		{"node", generateExpandedTimelineHTML},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := html.Parse(strings.NewReader(string(tc.render(events))))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotIDs, gotTypes, gotTimestamps []string
+			var visit func(*html.Node)
+			visit = func(n *html.Node) {
+				if n.Type == html.ElementNode && n.Data == "timeline-event" {
+					for _, attr := range n.Attr {
+						switch attr.Key {
+						case "event-id":
+							gotIDs = append(gotIDs, attr.Val)
+						case "event-type":
+							gotTypes = append(gotTypes, attr.Val)
+						case "timestamp":
+							gotTimestamps = append(gotTimestamps, attr.Val)
+						}
+					}
+				}
+				for child := n.FirstChild; child != nil; child = child.NextSibling {
+					visit(child)
+				}
+			}
+			visit(doc)
+			if !reflect.DeepEqual(gotIDs, wantIDs) {
+				t.Errorf("event IDs = %v, want %v", gotIDs, wantIDs)
+			}
+			if !reflect.DeepEqual(gotTypes, wantTypes) {
+				t.Errorf("event order = %v, want %v", gotTypes, wantTypes)
+			}
+			if !reflect.DeepEqual(gotTimestamps, wantTimestamps) {
+				t.Errorf("timestamps = %v, want %v", gotTimestamps, wantTimestamps)
+			}
+			if !reflect.DeepEqual(events, original) {
+				t.Error("rendering changed the caller's event order")
+			}
+		})
+	}
+}
 
 func TestHistoryFormattersKeepMarkupAsData(t *testing.T) {
 	key := `key" onmouseover="alert(1)`

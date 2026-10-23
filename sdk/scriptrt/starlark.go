@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package scriptrt
 
@@ -16,8 +9,8 @@ import (
 	"iter"
 	"reflect"
 	"runtime"
-	"slices"
 	"strings"
+	"sync"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -449,11 +442,22 @@ func (s *genericStarValue) MarshalJSON() ([]byte, error) {
 	return marshalStarJSON(s.value.Interface())
 }
 
+// Cache source locations to avoid resolving caller file and line for every value binding.
+// Entries are bounded by compiled Go call sites and remain valid for the process lifetime.
+var sourceLocationsByPC sync.Map
+
 // MakeStarValue creates a Starlark value for non-function types.
 func MakeStarValue(doc string, value any) *genericStarValue {
 	var srcLoc SourceLocation
-	if _, file, line, ok := runtime.Caller(1); ok {
-		srcLoc = SourceLocation{File: file, Line: line}
+	var pcs [1]uintptr
+	if runtime.Callers(2, pcs[:]) > 0 {
+		if cached, ok := sourceLocationsByPC.Load(pcs[0]); ok {
+			srcLoc = cached.(SourceLocation)
+		} else {
+			frame, _ := runtime.CallersFrames([]uintptr{pcs[0]}).Next()
+			srcLoc = SourceLocation{File: frame.File, Line: frame.Line}
+			sourceLocationsByPC.Store(pcs[0], srcLoc)
+		}
 	}
 
 	v := reflect.ValueOf(value)
@@ -562,19 +566,33 @@ func makeStarTypeInternal(doc string, star any, callerSkip int) *customStarType 
 // - The "real" type, such as "integration.MockRequest". (currently only used in mocked modules)
 // All of the above will return the same StarType.
 func (rt *Runtime) GetStarType(starType string) (StarType, error) {
-	rt.mu.RLock()
-	defer rt.mu.RUnlock()
-
-	for specificStarTypeString, generalStarType := range wfutil.Iterate(rt.starTypes) {
-		generalStarTypeString := generalStarType.starType
-		realStarTypeString := generalStarType.realStarType
-
-		if slices.Contains([]string{specificStarTypeString, generalStarTypeString, realStarTypeString}, starType) {
-			return generalStarType, nil
-		}
+	byName := rt.starTypeCache()
+	if star, ok := byName[starType]; ok {
+		return star, nil
 	}
 
 	return nil, fmt.Errorf("unknown or unregistered star type %q. register with MakeStarType().", starType)
+}
+
+func (rt *Runtime) starTypeCache() map[string]*customStarType {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if rt.starTypesByName != nil {
+		return rt.starTypesByName
+	}
+
+	// Published maps are immutable. Build a new map so concurrent readers can
+	// continue using the previous cache without mu.
+	byName := make(map[string]*customStarType, 3*len(rt.starTypes))
+	for specificName, star := range wfutil.Iterate(rt.starTypes) {
+		for _, name := range [...]string{specificName, star.starType, star.realStarType} {
+			if _, exists := byName[name]; !exists {
+				byName[name] = star
+			}
+		}
+	}
+	rt.starTypesByName = byName
+	return byName
 }
 
 type hasSequence interface {

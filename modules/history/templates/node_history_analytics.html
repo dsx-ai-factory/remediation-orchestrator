@@ -1,19 +1,12 @@
-{{define "titleWidgets"}}
+{{define "titleBadges"}}
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
-<!-- SPDX-License-Identifier: LicenseRef-NvidiaProprietary -->
-<!-- -->
-<!-- NVIDIA CORPORATION, its affiliates and licensors retain all intellectual -->
-<!-- property and proprietary rights in and to this material, related -->
-<!-- documentation and any modifications thereto. Any use, reproduction, -->
-<!-- disclosure or distribution of this material and related documentation -->
-<!-- without an express license agreement from NVIDIA CORPORATION or -->
-<!-- its affiliates is strictly prohibited. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <nve-badge id="current-count"><span nve-text="body sm medium">--</span> Nodes in Break/Fix</nve-badge>
+{{end}} {{define "pageActions"}}
 <nve-select
     container="flat"
     fit-content
-    style="margin-left: auto"
 >
     <select
         id="time-range"
@@ -28,6 +21,7 @@
         <option value="30d">Last 30 Days</option>
     </select>
 </nve-select>
+{{end}} {{define "pageMetadata"}}
 <span
     id="last-update"
     nve-text="body sm muted"

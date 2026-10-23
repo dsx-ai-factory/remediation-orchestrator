@@ -1,30 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 """Check (and optionally fix) NVIDIA SPDX source headers.
 
 Ported from NICo's check_source_headers.py
 (https://github.com/NVIDIA/infra-controller/blob/main/rest-api/scripts/check_source_headers.py),
-tuned to this repo's extensions. Emits the complete OSRB proprietary header
-in each file's native comment syntax:
-
-    // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-    // SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-    //
-    // NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-    // property and proprietary rights in and to this material, related
-    // documentation and any modifications thereto. Any use, reproduction,
-    // disclosure or distribution of this material and related documentation
-    // without an express license agreement from NVIDIA CORPORATION or
-    // its affiliates is strictly prohibited.
+tuned to this repo's extensions. The adjacent provenance census selects the
+project license: Apache-2.0 for the distributable module, or the default
+LicenseRef-NvidiaProprietary for private source. Apache headers contain the
+NVIDIA copyright and SPDX identifier; proprietary headers also require the
+complete proprietary notice. Third-party attribution is preserved in both.
 
 Default (no args) is a check: exit 1 listing offenders. `--fix` inserts or
 normalizes headers in place and, following the pre-commit formatter convention,
@@ -355,10 +341,10 @@ def header_payloads(header: str) -> list[str | None]:
 
 
 def canonical_nvidia_license(header: str) -> str | None:
-    """Return the license from an exact complete NVIDIA proprietary header."""
+    """Return the license from a complete NVIDIA header, rejecting mixed terms."""
     payloads = header_payloads(header)
     for index, copyright_line in enumerate(payloads):
-        if index + 8 >= len(payloads):
+        if index + 1 >= len(payloads):
             break
         license_line = payloads[index + 1]
         if copyright_line is None or license_line is None:
@@ -366,11 +352,17 @@ def canonical_nvidia_license(header: str) -> str | None:
         if CANONICAL_COPYRIGHT_RE.fullmatch(copyright_line) is None:
             continue
         match = LICENSE_ID_RE.fullmatch(license_line)
-        if match is None or payloads[index + 2] != "":
+        if match is None:
             continue
-        if tuple(payloads[index + 3 : index + 9]) != PROPRIETARY_NOTICE_LINES:
+        license_id = match.group(1).strip()
+        if license_id == APACHE_ID:
+            if any(payload in PROPRIETARY_NOTICE_LINES for payload in payloads):
+                return None
+            return license_id
+        if index + 8 >= len(payloads) or payloads[index + 2] != "":
             continue
-        return match.group(1).strip()
+        if tuple(payloads[index + 3 : index + 9]) == PROPRIETARY_NOTICE_LINES:
+            return license_id
     return None
 
 
@@ -621,8 +613,7 @@ def line_header(marker: str, copyright: str) -> str:
     payloads = [
         f"SPDX-FileCopyrightText: {copyright}",
         f"SPDX-License-Identifier: {PROJECT_LICENSE_ID}",
-        "",
-        *PROPRIETARY_NOTICE_LINES,
+        *(["", *PROPRIETARY_NOTICE_LINES] if PROJECT_LICENSE_ID != APACHE_ID else []),
     ]
     return "".join(f"{marker}{' ' + payload if payload else ''}\n" for payload in payloads) + "\n"
 
@@ -643,8 +634,7 @@ def css_header(copyright: str) -> str:
     payloads = [
         f"SPDX-FileCopyrightText: {copyright}",
         f"SPDX-License-Identifier: {PROJECT_LICENSE_ID}",
-        "",
-        *PROPRIETARY_NOTICE_LINES,
+        *(["", *PROPRIETARY_NOTICE_LINES] if PROJECT_LICENSE_ID != APACHE_ID else []),
     ]
     body = "\n".join(f" *{' ' + payload if payload else ''}" for payload in payloads)
     return f"/*\n{body}\n */\n\n"
@@ -654,8 +644,7 @@ def html_header(copyright: str) -> str:
     payloads = [
         f"SPDX-FileCopyrightText: {copyright}",
         f"SPDX-License-Identifier: {PROJECT_LICENSE_ID}",
-        "",
-        *PROPRIETARY_NOTICE_LINES,
+        *(["", *PROPRIETARY_NOTICE_LINES] if PROJECT_LICENSE_ID != APACHE_ID else []),
     ]
     return "".join(f"<!--{' ' + payload + ' ' if payload else ' '}-->\n" for payload in payloads) + "\n"
 
@@ -782,7 +771,7 @@ def strip_existing_apache_header(text: str, style: str) -> str:
 
 
 def strip_existing_nvidia_header(text: str, style: str) -> str:
-    """Remove only an NVIDIA proprietary header.
+    """Remove only an NVIDIA header, including a legacy proprietary notice.
 
     Other lines in the same comment block can be package documentation or
     third-party attribution and must survive normalization verbatim.
@@ -1073,7 +1062,7 @@ def scan(
                 continue
             if nvidia_license == PROJECT_LICENSE_ID:
                 continue
-            missing[path] = "NVIDIA-modified third-party file lacks the complete stacked NVIDIA proprietary header"
+            missing[path] = "NVIDIA-modified third-party file lacks the complete stacked NVIDIA project-license header"
             if fix:
                 full_path.write_text(
                     fix_text_foreign(path, text, default),
@@ -1093,7 +1082,7 @@ def scan(
             needs_fix = True
         else:
             if has_misplaced_go_template_header(path, text, style):
-                missing[path] = "proprietary SPDX header must follow the leading Go-template definition"
+                missing[path] = "SPDX header must follow the leading Go-template definition"
                 needs_fix = True
             if APACHE_LONG_MARKER in header:
                 if has_long_apache_header(text, style):
@@ -1187,6 +1176,13 @@ def within_paths(path: Path, roots: list[Path]) -> bool:
 
 
 def main() -> int:
+    global PROJECT_LICENSE_ID
+    if FOREIGN_ALLOWLIST.is_file():
+        policy = json.loads(FOREIGN_ALLOWLIST.read_text(encoding="utf-8"))
+        PROJECT_LICENSE_ID = policy.get("project_license", PROJECT_LICENSE_ID)
+    if PROJECT_LICENSE_ID not in {"LicenseRef-NvidiaProprietary", APACHE_ID}:
+        print(f"Unsupported project_license in {FOREIGN_ALLOWLIST}: {PROJECT_LICENSE_ID!r}", file=sys.stderr)
+        return 1
     parser = argparse.ArgumentParser(
         description=f"Check NVIDIA source files for canonical {PROJECT_LICENSE_ID} SPDX headers."
     )

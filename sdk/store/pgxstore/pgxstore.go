@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package pgxstore
 
@@ -153,12 +146,6 @@ func (p *PGXStore) getQuerier(ctx context.Context) Querier {
 }
 
 func (p *PGXStore) GetScript(ctx context.Context, id uuid.UUID) (*scriptrt.Script, error) {
-	// Keeps the nil-widening resolver on purpose: script-source closures are
-	// invoked with context.Background() by the dependency script loader, so a
-	// non-default tenant's load() dependency (resolved by ID under the request
-	// tenant) is only found because a nil tenant skips the ownership predicate.
-	// Convert to the default-tenant resolver only together with plumbing tenant
-	// context into those closures.
 	tenantUUID := tenantcontext.ResolveUUIDFromContext(ctx)
 	q := p.getQuerier(ctx)
 
@@ -197,10 +184,6 @@ func (p *PGXStore) GetAllScripts(ctx context.Context, scriptName string) ([]*scr
 }
 
 func (p *PGXStore) GetLatestVersionOfScript(ctx context.Context, scriptName string) (*scriptrt.Script, error) {
-	// Keeps the nil-widening resolver on purpose: see GetScript. load() name
-	// resolution in non-workflow sessions (upload validation, entrypoint
-	// discovery) runs under context.Background() and still needs to find
-	// non-default tenants' scripts until the loader carries tenant context.
 	tenantUUID := tenantcontext.ResolveUUIDFromContext(ctx)
 	q := p.getQuerier(ctx)
 	// "Latest" means the tenant's active script, not the newest stored version.

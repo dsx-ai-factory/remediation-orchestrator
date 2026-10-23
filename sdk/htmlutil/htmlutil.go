@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package htmlutil
 
@@ -74,6 +67,11 @@ type PageData interface {
 	PageTitle() string
 }
 
+// PageDescriber is implemented by pages that provide supporting copy below the page title.
+type PageDescriber interface {
+	PageDescription() string
+}
+
 // MapPage is a map[string]any that implements PageData.
 // Use it for pages that build template data dynamically.
 // Templates access fields the same way as with map[string]any: {{.Key}}
@@ -82,6 +80,14 @@ type MapPage map[string]any
 func (m MapPage) PageTitle() string {
 	if title, ok := m["Title"].(string); ok {
 		return strings.TrimSpace(title)
+	}
+	return ""
+}
+
+// PageDescription returns the optional supporting copy for a map-backed page.
+func (m MapPage) PageDescription() string {
+	if description, ok := m["PageDescription"].(string); ok {
+		return strings.TrimSpace(description)
 	}
 	return ""
 }
@@ -554,6 +560,14 @@ func Funcs(ctx context.Context) template.FuncMap {
 	// hasPermission reports whether the current user is granted the given scope.
 	funcs["hasPermission"] = func(scope string) bool {
 		return rbac.Allowed(ctx, scope)
+	}
+
+	funcs["pageDescription"] = func(data any) string {
+		page, ok := data.(PageDescriber)
+		if !ok {
+			return ""
+		}
+		return strings.TrimSpace(page.PageDescription())
 	}
 
 	// contentLayoutType extracts ContentLayoutType from template data, with "Default" as fallback

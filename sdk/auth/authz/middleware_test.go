@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package authz
 
@@ -68,6 +61,29 @@ func TestRequireFuncForbidden(t *testing.T) {
 	}
 	if got := rec.Body.String(); got == "" || !strings.Contains(got, `"error":"forbidden"`) || !strings.Contains(got, `"scope":"workflow:admin"`) {
 		t.Fatalf("unexpected body: %q", got)
+	}
+}
+
+func TestRequireFuncForbiddenRendersStatusPageForBrowser(t *testing.T) {
+	handler := RequireFunc(&staticAuthorizer{
+		err: &ForbiddenError{Scope: "workflow:admin"},
+	}, "workflow:admin", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/workflows", nil)
+	req.Header.Set("Accept", "text/html")
+	rec := httptest.NewRecorder()
+	handler(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/html; charset=utf-8", got)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "Access denied.") || !strings.Contains(body, ">403<") {
+		t.Fatalf("unexpected body: %q", body)
 	}
 }
 

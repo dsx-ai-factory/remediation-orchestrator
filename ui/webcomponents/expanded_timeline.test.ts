@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 import {
     beforeAll,
@@ -99,32 +92,5 @@ describe('expanded-timeline provider lane', () => {
         }
         expect(component.findEventAtPosition(500, 77, canvas)).toBe(0)
         expect(component.findEventAtPosition(500, 31, canvas)).toBe(-1)
-    })
-})
-
-describe('expanded-timeline event ordering', () => {
-    test('sorts events chronologically from oldest to newest', () => {
-        const timeline = document.createElement('expanded-timeline')
-        for (const [eventType, timestamp] of [
-            ['LATEST', '2026-01-03T00:00:00Z'],
-            ['OLDEST', '2026-01-01T00:00:00Z'],
-            ['MIDDLE', '2026-01-02T00:00:00Z'],
-        ]) {
-            const event = document.createElement('timeline-event')
-            event.setAttribute('event-type', eventType)
-            event.setAttribute('timestamp', timestamp)
-            timeline.appendChild(event)
-        }
-
-        document.body.appendChild(timeline)
-
-        const component = timeline as unknown as {
-            _events: { eventType: string }[]
-        }
-        expect(
-            component._events.map(function eventType(event) {
-                return event.eventType
-            })
-        ).toEqual(['OLDEST', 'MIDDLE', 'LATEST'])
     })
 })

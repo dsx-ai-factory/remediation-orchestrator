@@ -1,24 +1,21 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package router
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime/debug"
 	"strings"
 
+	"github.com/felixge/httpsnoop"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
@@ -44,6 +41,10 @@ var tenantExemptPrefixes = []string{
 type ServeMux interface {
 	Handle(pattern string, handler http.Handler)
 	HandleFunc(pattern string, handlerFunc func(http.ResponseWriter, *http.Request))
+}
+
+type responseStartedPanic struct {
+	value any
 }
 
 // TenantManager is the subset of tenantmanager.TenantManager used by the router.
@@ -74,16 +75,91 @@ func (m httpServeMuxWrapper) HandleFunc(pattern string, handlerFunc func(http.Re
 	m.ServeMux.Handle(pattern, http.HandlerFunc(handlerFunc))
 }
 
+// WithRecoveryHandler keeps the outer recovery boundary independent of request
+// initialization, which may itself panic before static assets can be resolved.
 func WithRecoveryHandler(logger *slog.Logger, httpMux http.Handler) http.Handler {
+	return withRecoveryHandler(logger, httpMux, false)
+}
+
+// WithPageRecoveryHandler must run inside WithRequestContext because styled
+// errors require its static asset provider and tenant context to render correctly.
+func WithPageRecoveryHandler(logger *slog.Logger, httpMux http.Handler) http.Handler {
+	return withRecoveryHandler(logger, httpMux, true)
+}
+
+func withRecoveryHandler(logger *slog.Logger, httpMux http.Handler, renderPage bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		responseStarted := false
+		response := httpsnoop.Wrap(w, httpsnoop.Hooks{
+			Hijack: func(next httpsnoop.HijackFunc) httpsnoop.HijackFunc {
+				return func() (net.Conn, *bufio.ReadWriter, error) {
+					connection, readWriter, err := next()
+					if err == nil {
+						responseStarted = true
+					}
+					return connection, readWriter, err
+				}
+			},
+			WriteHeader: func(next httpsnoop.WriteHeaderFunc) httpsnoop.WriteHeaderFunc {
+				return func(statusCode int) {
+					next(statusCode)
+					// Informational headers still allow a final error response, except
+					// 101, which commits the connection to a different protocol.
+					if statusCode >= http.StatusOK || statusCode == http.StatusSwitchingProtocols {
+						responseStarted = true
+					}
+				}
+			},
+			Write: func(next httpsnoop.WriteFunc) httpsnoop.WriteFunc {
+				return func(body []byte) (int, error) {
+					responseStarted = true
+					return next(body)
+				}
+			},
+			ReadFrom: func(next httpsnoop.ReadFromFunc) httpsnoop.ReadFromFunc {
+				return func(source io.Reader) (int64, error) {
+					responseStarted = true
+					return next(source)
+				}
+			},
+			Flush: func(next httpsnoop.FlushFunc) httpsnoop.FlushFunc {
+				return func() {
+					responseStarted = true
+					next()
+				}
+			},
+			FlushError: func(next httpsnoop.FlushErrorFunc) httpsnoop.FlushErrorFunc {
+				return func() error {
+					responseStarted = true
+					return next()
+				}
+			},
+			WriteString: func(next httpsnoop.WriteStringFunc) httpsnoop.WriteStringFunc {
+				return func(body string) (int, error) {
+					responseStarted = true
+					return next(body)
+				}
+			},
+		})
 		defer func() {
-			if r := recover(); r != nil {
-				logger.Error("panic in http handler", "error", r, "stack", string(debug.Stack()))
-				http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+			if recovered := recover(); recovered != nil {
+				if propagated, ok := recovered.(responseStartedPanic); ok {
+					panic(propagated.value)
+				}
+				logger.Error("panic in http handler", "error", recovered, "stack", string(debug.Stack()))
+				if responseStarted {
+					// Tell an outer recovery layer that rendering another response is unsafe.
+					panic(responseStartedPanic{value: recovered})
+				}
+				if renderPage {
+					htmlutil.WriteInternalServerError(w, r, "")
+				} else {
+					http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+				}
 			}
 		}()
 
-		httpMux.ServeHTTP(w, r)
+		httpMux.ServeHTTP(response, r)
 	})
 }
 
@@ -137,6 +213,8 @@ const TenantQueryParam = tenant.QueryParam
 // This combines: static URLs, theme, tenant selection, and tenant enrichment.
 // When a staticProvider is given, it is used directly (e.g. manifest-backed). Otherwise a
 // hash-based provider is created from the lookup.
+// Tenant initialization errors stay plain text because these failures can also
+// block the static assets needed to display a styled error page.
 func WithRequestContext(
 	tenantManager TenantManager,
 	lookup staticurl.FileHashLookup,
@@ -175,6 +253,7 @@ func WithRequestContext(
 			}
 		}
 		ctx = theme.NewContext(ctx, &theme.ThemeContext{ColorScheme: colorScheme})
+		r = r.WithContext(ctx)
 
 		// 3. Tenant selection (priority: param > header > default; see getTenantIDsFromRequest)
 		selectedTenants, tenantErr := getTenantIDsFromRequest(ctx, r, tenantManager)
@@ -209,10 +288,12 @@ func WithRequestContext(
 			}
 		}
 
-		// 5. Create and enrich TenantContext
+		// 5. Create, inject, and enrich TenantContext
 		tc := &tenant.TenantContext{
 			Environments: tenantManager.Environments(),
 		}
+		ctx = tenant.NewContext(ctx, tc)
+		r = r.WithContext(ctx)
 		if htmlutil.EnableOnboardingUI {
 			tenantOptions, err := tenantManager.ListTenantOptions(ctx)
 			if err != nil {
@@ -287,8 +368,7 @@ func WithRequestContext(
 			}
 		}
 
-		// 9. Inject TenantContext and continue
-		ctx = tenant.NewContext(ctx, tc)
+		// 9. Continue with the enriched request context
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
@@ -442,24 +522,49 @@ func WithPublicRouting(publicMux *http.ServeMux, next http.Handler) http.Handler
 // (sets tenant context) → WithTenantRouting → mux.
 func WithTenantRouting(staticMux *http.ServeMux, resolveTenantMux TenantMuxResolver) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, pattern := staticMux.Handler(r); pattern != "" {
+		staticHandler, staticPattern := staticMux.Handler(r)
+		if staticPattern != "" {
 			staticMux.ServeHTTP(w, r)
+			return
+		}
+		staticResponse := generatedMuxResponse(r, staticHandler)
+		if staticResponse != nil && staticResponse.statusCode != http.StatusMethodNotAllowed {
+			staticResponse.replay(w)
 			return
 		}
 
 		if resolveTenantMux == nil {
-			http.NotFound(w, r)
+			if staticResponse != nil {
+				staticResponse.replay(w)
+				return
+			}
+			serveNotFound(w, r)
 			return
 		}
 
 		tenantMux, err := resolveTenantMux(r)
 		if err != nil {
 			slog.Error("failed to resolve tenant HTTP mux", "method", r.Method, "path", r.URL.Path, "error", err)
-			http.Error(w, "tenant route unavailable", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "tenant route unavailable")
 			return
 		}
 		if tenantMux == nil {
-			http.NotFound(w, r)
+			if staticResponse != nil {
+				staticResponse.replay(w)
+				return
+			}
+			serveNotFound(w, r)
+			return
+		}
+
+		if handler, pattern := tenantMux.Handler(r); pattern == "" {
+			if tenantResponse := generatedMuxResponse(r, handler); tenantResponse != nil {
+				tenantResponse.replay(w)
+			} else if staticResponse != nil {
+				staticResponse.replay(w)
+			} else {
+				serveNotFound(w, r)
+			}
 			return
 		}
 

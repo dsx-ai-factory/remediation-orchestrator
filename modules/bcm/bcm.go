@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 // Package bcm interacts with BCM (Base Command Manager), which is used to build and manage ML clusters.
 // In systems supported by Remediation Orchestrator, this is most commonly used along with Slurm (BCM/Slurm) to provide the
@@ -169,6 +162,7 @@ type Module struct {
 	getSysinfoGPUsHashFn         temporalutil.ExecuteActivityFunc[getSysInfoCollectorsArgs, getSysinfoGPUsHashResult]
 	isAvailableFn                temporalutil.ExecuteActivityFunc[isAvailableArgs, availableResult]
 	getServerStatusFn            temporalutil.ExecuteActivityFunc[getServerStatusArgs, getServerStatusResult]
+	isSlurmConfigFrozenFn        temporalutil.ExecuteActivityFunc[isSlurmConfigFrozenArgs, isSlurmConfigFrozenResult]
 	removeDeviceFn               temporalutil.ExecuteActivityFunc[removeDeviceArgs, removeDeviceResult]
 	getCategoriesFn              temporalutil.ExecuteActivityFunc[getCategoriesArgs, getCategoriesResult]
 
@@ -382,6 +376,7 @@ func NewModule(name string, bcmc *ModuleConfig, w worker.Worker, store store.Sto
 		temporalutil.DefaultFastTimeout,
 	)
 	m.removeDeviceFn = temporalutil.RegisterActivity(w, name, "remove_device", withBCMActivitySession(bcma, bcma.removeDevice), temporalutil.DefaultFastTimeout)
+	m.isSlurmConfigFrozenFn = temporalutil.RegisterActivity(w, name, "is_slurm_config_frozen", withBCMActivitySession(bcma, bcma.isSlurmConfigFrozen), temporalutil.DefaultFastTimeout)
 	m.getCategoriesFn = temporalutil.RegisterActivity(w, name, "get_categories", withBCMActivitySession(bcma, bcma.getCategories), temporalutil.DefaultFastTimeout)
 
 	if bcmc.PollOciNodesInterval != "" && getEntrypoints != nil && executeWorkflow != nil && rt != nil {
@@ -1329,6 +1324,18 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}
 
 				return result.Available, nil
+			},
+		),
+		"is_slurm_config_frozen": scriptrt.MakeStarFn(
+			"Check whether BCM has frozen slurm.conf on the primary Slurm controller. Requires exactly one Slurm workload manager. Fails if its file status is missing or ambiguous. Example: bcm.is_slurm_config_frozen().",
+			[]scriptrt.Param{},
+			[]scriptrt.Return{{Name: "frozen", Doc: "True if BCM reports slurm.conf as frozen, false if it reports the file as managed."}},
+			func(ctx workflow.Context) (bool, error) {
+				result, err := m.isSlurmConfigFrozenFn(ctx, isSlurmConfigFrozenArgs{}).Get(ctx)
+				if err != nil {
+					return false, fmt.Errorf("failed to check whether BCM Slurm configuration is frozen: %w", err)
+				}
+				return result.Frozen, nil
 			},
 		),
 		"get_server_status": scriptrt.MakeStarFn(

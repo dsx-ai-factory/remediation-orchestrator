@@ -1,12 +1,5 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-#
-# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-# property and proprietary rights in and to this material, related
-# documentation and any modifications thereto. Any use, reproduction,
-# disclosure or distribution of this material and related documentation
-# without an express license agreement from NVIDIA CORPORATION or
-# its affiliates is strictly prohibited.
+# SPDX-License-Identifier: Apache-2.0
 
 load("@rules_go//go:def.bzl", "go_library")
 load("//rules/go:defs.bzl", "go_test")
@@ -21,6 +14,7 @@ go_library(
         "logger.go",
         "metrics.go",
         "mock_logger.go",
+        "slurm_config.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm",
     visibility = ["//visibility:public"],
@@ -55,6 +49,7 @@ go_test(
     name = "bcm_test",
     srcs = [
         "bcm_test.go",
+        "slurm_config_test.go",
         "tenant_isolation_test.go",
     ],
     embed = [":bcm"],

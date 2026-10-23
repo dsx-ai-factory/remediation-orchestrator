@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package mcs
 
@@ -36,6 +29,19 @@ type ClusterState struct {
 	controllersDown     bool
 	veracityUploads     map[string]VeracityUploadRecord
 	objectStoreUploader ObjectStoreUploader
+	resumeRefused       map[string]bool
+}
+
+// SetResumeRefused pins a node whose drain does not lift on resume: scontrol
+// accepts the update but the readback shows the state unchanged, like a
+// health daemon re-draining the node the moment slurmctld frees it
+func (c *ClusterState) SetResumeRefused(nodeID string, refused bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.resumeRefused == nil {
+		c.resumeRefused = map[string]bool{}
+	}
+	c.resumeRefused[nodeID] = refused
 }
 
 // ObjectStoreUploader writes an object directly to whatever object store MCS
@@ -337,6 +343,27 @@ func (c *ClusterState) SetNodePartitions(nodeID string, partitions []string) err
 	}
 	node.Partitions = append([]string{}, partitions...)
 	node.UpdatedAt = c.clockNow()
+	return nil
+}
+
+// SetNodeSlurmState pins a node's Slurm base state and flags, for states no
+// command in the simulator mints (DOWN, PLANNED, NOT_RESPONDING, an unknown
+// token). Flags a reservation derives (RESERVED, MAINT) are re-derived from
+// membership afterwards, as slurmctld reports them
+func (c *ClusterState) SetNodeSlurmState(nodeID string, state SlurmState, flags []SlurmFlag) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	node, ok := c.nodes[nodeID]
+	if !ok {
+		return fmt.Errorf("node %q not found", nodeID)
+	}
+	node.SlurmState = state
+	node.SlurmFlags = make(map[SlurmFlag]bool, len(flags))
+	for _, flag := range flags {
+		node.SlurmFlags[flag] = true
+	}
+	node.UpdatedAt = c.clockNow()
+	c.reconcileReservationsLocked()
 	return nil
 }
 

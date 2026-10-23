@@ -1,12 +1,5 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-// SPDX-License-Identifier: LicenseRef-NvidiaProprietary
-//
-// NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
-// property and proprietary rights in and to this material, related
-// documentation and any modifications thereto. Any use, reproduction,
-// disclosure or distribution of this material and related documentation
-// without an express license agreement from NVIDIA CORPORATION or
-// its affiliates is strictly prohibited.
+// SPDX-License-Identifier: Apache-2.0
 
 package monitor
 
@@ -62,9 +55,10 @@ func generateTimelineHTML(events []*history.NodeHistory) template.HTML {
 
 	for _, event := range events {
 		fmt.Fprintf(&timelineHTML,
-			`<timeline-event timestamp="%s" event-type="%s">`,
-			event.OccurredAt.Format(time.RFC3339),
-			event.EventType)
+			`<timeline-event timestamp="%s" event-type="%s" event-id="%d">`,
+			event.OccurredAt.Format(time.RFC3339Nano),
+			event.EventType,
+			event.ID)
 
 		// Render tags as HTML content inside the timeline-event
 		if len(event.Tags) > 0 {
@@ -108,9 +102,10 @@ func generateExpandedTimelineHTML(events []*history.NodeHistory) template.HTML {
 
 	for _, event := range events {
 		fmt.Fprintf(&timelineHTML,
-			`<timeline-event timestamp="%s" event-type="%s" owner="%s">`,
-			html.EscapeString(event.OccurredAt.Format(time.RFC3339)),
+			`<timeline-event timestamp="%s" event-type="%s" event-id="%d" owner="%s">`,
+			html.EscapeString(event.OccurredAt.Format(time.RFC3339Nano)),
 			html.EscapeString(event.EventType),
+			event.ID,
 			html.EscapeString(determineOwnerFromEventType(event.EventType)),
 		)
 
@@ -360,7 +355,7 @@ func makeTicketKeyFormatter(ticketMap map[string]ticketSettings) htmlutil.FieldF
 		}
 		for prefix, config := range ticketMap {
 			if href := history.TicketURL(config.BaseURL, val); strings.HasPrefix(val, prefix) && href != "" {
-				return template.HTML(fmt.Sprintf(`<a href="%s" nve-text="link" target="_blank">%s</a>`, html.EscapeString(href), html.EscapeString(val)))
+				return template.HTML(fmt.Sprintf(`<a href="%s" nve-text="link" target="_blank" rel="noopener noreferrer">%s</a>`, html.EscapeString(href), html.EscapeString(val)))
 			}
 		}
 		return template.HTML(fmt.Sprintf(`<span>%s</span>`, html.EscapeString(val)))
