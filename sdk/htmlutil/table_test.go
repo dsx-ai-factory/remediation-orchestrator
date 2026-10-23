@@ -2729,3 +2729,93 @@ func TestServeHTTP_UserVisibleError_ShowsPlaceholder(t *testing.T) {
 		t.Errorf("expected placeholder message in body, got: %s", body)
 	}
 }
+
+func TestDeferredSubRowRendering(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		query        string
+		disabled     bool
+		empty        bool
+		appendRows   bool
+		wantTemplate bool
+	}{
+		{name: "closed", wantTemplate: true},
+		{name: "grouped", query: "group_by=status", wantTemplate: true},
+		{name: "expanded", query: "expand_subrow=%5B%22row-1%22%5D"},
+		{name: "expand all", query: "toggle_all=true"},
+		{name: "grouped expanded", query: "group_by=status&toggle_all=true"},
+		{name: "empty", empty: true},
+		{name: "disabled accordion", disabled: true},
+		{name: "append expanded", query: "append=1&nextToken=next&expand_subrow=%5B%22row-1%22%5D", appendRows: true},
+		{name: "append", query: "append=1&nextToken=next", appendRows: true, wantTemplate: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := map[string]any{"id": "row-1", "status": "Active"}
+			provider := &MockGroupedDataProvider{
+				MockDataProvider: MockDataProvider{Data: []map[string]any{row}},
+				GroupedData: GroupedTableData{
+					Rows:           []any{row},
+					GroupSummaries: []GroupSummary{{Value: "Active", TotalRows: 1}},
+				},
+			}
+			formatCalls := 0
+			table, err := NewTable(TableOptions{
+				ID: "deferred-subrows", BasePath: "/table",
+				Columns:          []Column{{ID: "status", Header: "Status", Field: "status", Groupable: true}},
+				CursorPagination: tc.appendRows,
+				InfiniteScroll:   tc.appendRows,
+				SubRowAccordion:  &SubRowAccordion{Enabled: !tc.disabled, IDField: "id"},
+				SubRowFormatter: func(row any) template.HTML {
+					formatCalls++
+					if tc.empty {
+						return ""
+					}
+					return template.HTML(`<span>deferred-detail-marker</span>`)
+				},
+			}, provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, serveHTTP := range []bool{false, true} {
+				formatCalls = 0
+				req := httptest.NewRequest(http.MethodGet, "/table?"+tc.query, nil)
+				var body string
+				if serveHTTP {
+					recorder := httptest.NewRecorder()
+					req.Header.Set("HX-Request", "true")
+					table.ServeHTTP(recorder, req)
+					if recorder.Code != http.StatusOK {
+						t.Fatalf("status = %d: %s", recorder.Code, recorder.Body.String())
+					}
+					body = recorder.Body.String()
+				} else {
+					rendered, err := table.RenderWithRequest(req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body = string(rendered)
+				}
+				wantCalls := 1
+				if tc.disabled {
+					wantCalls = 0
+				}
+				if formatCalls != wantCalls {
+					t.Errorf("ServeHTTP=%v: formatter calls = %d, want %d", serveHTTP, formatCalls, wantCalls)
+				}
+				if got := strings.Contains(body, `<template data-role="subrow-template">`); got != tc.wantTemplate {
+					t.Errorf("ServeHTTP=%v: inert template = %v, want %v", serveHTTP, got, tc.wantTemplate)
+				}
+				wantDetails := !tc.disabled && !tc.empty
+				for _, marker := range []string{"deferred-detail-marker", `data-role="subrow-toggle"`} {
+					if got := strings.Contains(body, marker); got != wantDetails {
+						t.Errorf("ServeHTTP=%v: %s present = %v, want %v", serveHTTP, marker, got, wantDetails)
+					}
+				}
+				if tc.wantTemplate && !strings.Contains(body, `<div nve-layout="row gap:xs align:wrap" class="min-w-0"><span>deferred-detail-marker</span></div>`) {
+					t.Error("inert template lost formatted details")
+				}
+			}
+		})
+	}
+}

@@ -844,3 +844,34 @@ func TestHistory_KnownHosts(t *testing.T) {
 		t.Error("nonexistent should not be known")
 	}
 }
+
+func TestHistory_TableDefersClosedDetails(t *testing.T) {
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mod.BatchInsert(t.Context(), []*NodeHistory{{
+		Hostname: "deferred-history-node", EventType: DIAGNOSED,
+		OccurredAt: time.Now(), Tags: map[string]string{"reason": "deferred-history-marker"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mod.RegisterAuthorizedRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer()))
+	handler := routertest.WithContext("test", "#76b900", staticurl.NoopProvider(), mux)
+	for _, expanded := range []bool{false, true} {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/history?filter_hostname=deferred-history-node&toggle_all=%t", expanded), nil)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d: %s", recorder.Code, recorder.Body.String())
+		}
+		body := recorder.Body.String()
+		if !strings.Contains(body, "deferred-history-marker") {
+			t.Error("History response lost tag details")
+		}
+		if got := strings.Contains(body, `<template data-role="subrow-template">`); got == expanded {
+			t.Errorf("expanded=%v: inert template present = %v", expanded, got)
+		}
+	}
+}

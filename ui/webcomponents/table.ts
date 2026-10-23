@@ -1461,16 +1461,31 @@ export class Table {
         }
     }
 
+    private setSubrowExpanded(subrow: HTMLElement, expanded: boolean): void {
+        if (expanded) {
+            const template = subrow.querySelector<HTMLTemplateElement>(
+                ':scope > template[data-role="subrow-template"]'
+            )
+            if (template) {
+                subrow.append(template.content)
+                template.remove()
+                // HTMX skips inert templates during initial page processing.
+                ;(
+                    window as unknown as {
+                        htmx: { process: (element: Element) => void }
+                    }
+                ).htmx.process(subrow)
+            }
+        }
+        subrow.toggleAttribute('data-expanded', expanded)
+    }
+
     private handleSubrowAccordionChange(btn: HTMLElement): void {
         const row = btn.closest('nve-grid-row')
         const sub = row?.querySelector<HTMLElement>('.subrow-content')
         if (!sub) return
         const willExpand = !sub.hasAttribute('data-expanded')
-        if (willExpand) {
-            sub.setAttribute('data-expanded', '')
-        } else {
-            sub.removeAttribute('data-expanded')
-        }
+        this.setSubrowExpanded(sub, willExpand)
         btn.setAttribute('direction', willExpand ? 'up' : 'down')
         const rowId = btn.dataset.rowId || ''
         const state = this.getAccordionState()
@@ -1564,11 +1579,7 @@ export class Table {
             const row = toggle.closest('nve-grid-row')
             const sub = row?.querySelector<HTMLElement>('.subrow-content')
             if (sub) {
-                if (willExpand) {
-                    sub.setAttribute('data-expanded', '')
-                } else {
-                    sub.removeAttribute('data-expanded')
-                }
+                this.setSubrowExpanded(sub, willExpand)
             }
         })
         state.toggledIDs.clear()
@@ -1665,11 +1676,7 @@ export class Table {
             const row = toggle.closest('nve-grid-row')
             const sub = row?.querySelector<HTMLElement>('.subrow-content')
             if (sub) {
-                if (shouldExpand) {
-                    sub.setAttribute('data-expanded', '')
-                } else {
-                    sub.removeAttribute('data-expanded')
-                }
+                this.setSubrowExpanded(sub, shouldExpand)
             }
         })
 

@@ -342,6 +342,121 @@ describe('Table', () => {
         )
     })
 
+    function deferredRow(id: string): string {
+        return `<nve-grid-row>
+            <button data-role="subrow-toggle" data-row-id="${id}">Expand</button>
+            <nve-grid-cell class="subrow-content">
+                <template data-role="subrow-template"><input aria-label="Detail ${id}" value="original"></template>
+            </nve-grid-cell>
+        </nve-grid-row>`
+    }
+
+    function deferredTable(): void {
+        document.body.innerHTML = `<div id="table-${tableId}">
+            <div id="table-container-${tableId}">
+                <input name="toggle_all" class="filter-input" disabled>
+                <button data-role="subrow-expand-collapse-all">Expand all</button>
+                <div id="table-content-${tableId}">${deferredRow('row-1')}</div>
+            </div>
+        </div>`
+    }
+
+    test('deferred details initialize once and retain edited content on reopen', () => {
+        deferredTable()
+        new Table(tableId)
+        const toggle = document.querySelector<HTMLButtonElement>(
+            '[data-role="subrow-toggle"]'
+        )!
+        expect(document.querySelector('[aria-label="Detail row-1"]')).toBeNull()
+        expect(processHTMX).not.toHaveBeenCalled()
+        toggle.click()
+        const input = document.querySelector<HTMLInputElement>(
+            '[aria-label="Detail row-1"]'
+        )!
+        expect(input).not.toBeNull()
+        input.value = 'edited'
+        expect(processHTMX).toHaveBeenCalledTimes(1)
+        expect(processHTMX).toHaveBeenCalledWith(input.parentElement)
+        expect(window.location.search).toContain('expand_subrow=')
+        expect(
+            document.querySelector<HTMLInputElement>(
+                'input[name="expand_subrow"]'
+            )?.value
+        ).toBe('["row-1"]')
+        toggle.click()
+        expect(input.parentElement?.hasAttribute('data-expanded')).toBe(false)
+        toggle.click()
+        expect(document.querySelector('[aria-label="Detail row-1"]')).toBe(
+            input
+        )
+        expect(input.value).toBe('edited')
+        expect(input.parentElement?.hasAttribute('data-expanded')).toBe(true)
+        expect(processHTMX).toHaveBeenCalledTimes(1)
+    })
+
+    test.each(['url', 'session', 'all'])(
+        'deferred details materialize during %s restoration',
+        (source) => {
+            deferredTable()
+            if (source === 'url') {
+                window.history.replaceState(
+                    {},
+                    '',
+                    '/?expand_subrow=%5B%22row-1%22%5D'
+                )
+            } else {
+                sessionStorage.setItem(
+                    `table-accordion-${tableId}`,
+                    JSON.stringify({
+                        isToggleAll: source === 'all',
+                        toggledIDs: source === 'all' ? [] : ['row-1'],
+                        urlSig: '0|',
+                    })
+                )
+            }
+            new Table(tableId)
+            const input = document.querySelector<HTMLInputElement>(
+                '[aria-label="Detail row-1"]'
+            )!
+            expect(input).not.toBeNull()
+            expect(input.parentElement?.hasAttribute('data-expanded')).toBe(
+                true
+            )
+            expect(processHTMX).toHaveBeenCalledTimes(1)
+        }
+    )
+
+    test('expand all materializes appended details and preserves a collapsed exception', () => {
+        deferredTable()
+        new Table(tableId)
+        const all = document.querySelector<HTMLButtonElement>(
+            '[data-role="subrow-expand-collapse-all"]'
+        )!
+        all.click()
+        document
+            .querySelector<HTMLButtonElement>('[data-role="subrow-toggle"]')!
+            .click()
+        const content = document.getElementById(`table-content-${tableId}`)!
+        content.insertAdjacentHTML('beforeend', deferredRow('row-2'))
+        document.dispatchEvent(
+            new CustomEvent('htmx:afterSettle', { detail: { target: content } })
+        )
+        expect(
+            document
+                .querySelector('[aria-label="Detail row-1"]')
+                ?.parentElement?.hasAttribute('data-expanded')
+        ).toBe(false)
+        expect(
+            document
+                .querySelector('[aria-label="Detail row-2"]')
+                ?.parentElement?.hasAttribute('data-expanded')
+        ).toBe(true)
+        expect(processHTMX).toHaveBeenCalledTimes(2)
+        all.click()
+        all.click()
+        expect(processHTMX).toHaveBeenCalledTimes(2)
+    })
+
     test('expand_subrow in URL on page load overwrites existing accordion session', () => {
         const key = `table-accordion-${tableId}`
         sessionStorage.setItem(

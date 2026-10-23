@@ -5,6 +5,7 @@
 <!-- eslint-disable @nvidia-elements/lint/no-unexpected-slot-value -->
 <div
     class="table-component min-w-full"
+    data-testid="table-component"
     id="table-{{.ID}}"
     hx-swap="morph:innerHTML"
     {{if .ResizableColumns}}data-resizable-columns{{end}}
@@ -601,7 +602,7 @@
             </nve-grid-row>
             {{range $rowIndex, $rowValue := $group.Rows}}
             <nve-grid-row data-testid="table-row" data-row-index="{{$rowIndex}}"{{if hasRowClassFormatter}}{{$rowClass := getRowClass $rowValue $.Rows}}{{if $rowClass}} class="{{$rowClass}}"{{end}}{{end}}>
-                {{$row := .}} {{if hasMultiSelect $.TableState}} {{$idField := getMultiSelectIDField $.TableState}} {{$secondaryField :=
+                {{$row := .}} {{$subRowContent := ``}}{{if hasSubRowAccordion $.TableState}}{{$subRowContent = formatSubRow $row}}{{end}} {{if hasMultiSelect $.TableState}} {{$idField := getMultiSelectIDField $.TableState}} {{$secondaryField :=
                 getMultiSelectSecondaryField $.TableState}} {{$rowStatus := getMultiSelectRowStatus $.TableState $row}}
                 <nve-grid-cell data-testid="table-cell" data-col-id="_multiselect">
                     <nve-checkbox>
@@ -700,7 +701,7 @@
                 {{if hasSubRowAccordion $.TableState}}
                 {{- $rowExpanded := isSubRowExpanded $.TableState $row -}}
                 <nve-grid-cell data-testid="table-cell" data-col-id="_subrow_accordion" style="flex-shrink: 0; --border-left: none; --border-bottom: none; --padding: 0">
-                    {{$idField := getSubRowIDField $.TableState}}{{$subRowContent := formatSubRow $row}}{{if $subRowContent}}
+                    {{$idField := getSubRowIDField $.TableState}}{{if $subRowContent}}
                     <nve-icon-button
                         data-role="subrow-toggle"
                         data-row-id="{{getFieldValue $row $idField}}"
@@ -762,8 +763,14 @@
                 {{end}}
                 {{if hasSubRowFormatter}}
                 {{if $subRowContent}}
-                <nve-grid-cell class="subrow-content" {{if $rowExpanded}}data-expanded{{end}} style="grid-column: 1 / -1; --padding: var(--nve-ref-size-100) var(--nve-ref-size-400); contain: inline-size;">
-                    <div nve-layout="row gap:xs align:wrap" style="min-width: 0">{{$subRowContent}}</div>
+                <nve-grid-cell data-testid="table-row-details" class="subrow-content" {{if $rowExpanded}}data-expanded{{end}} style="grid-column: 1 / -1; --padding: var(--nve-ref-size-100) var(--nve-ref-size-400); contain: inline-size;">
+                    {{if not $rowExpanded}}
+                    <template data-role="subrow-template">
+                        <div nve-layout="row gap:xs align:wrap" class="min-w-0">{{$subRowContent}}</div>
+                    </template>
+                    {{else}}
+                    <div nve-layout="row gap:xs align:wrap" class="min-w-0">{{$subRowContent}}</div>
+                    {{end}}
                 </nve-grid-cell>
                 {{end}}{{end}}{{end}}
                 {{if and (hasAnyRowActions) (not (hasSubRowAccordion $.TableState))}}
@@ -841,6 +848,7 @@
 
     <!-- Card footer with item count and optional pagination controls -->
     <nve-card-footer
+        data-testid="table-footer"
         {{if
         .ShowPagination}}style="--padding: var(--nve-ref-size-100) var(--nve-ref-size-400)"
         {{end}}
@@ -1118,7 +1126,7 @@
 
 {{/* table_flat_data_row: one ungrouped data row; EffectiveRowIndex is data-row-index and row-action id suffix (RowOffset + local index for append). */}}
 {{define "table_flat_data_row"}}
-            {{$row := .Row}}
+            {{$row := .Row}} {{$subRowContent := ``}}{{if hasSubRowAccordion $.TableState}}{{$subRowContent = formatSubRow $row}}{{end}}
             <nve-grid-row data-testid="table-row" data-row-index="{{.EffectiveRowIndex}}"{{if hasRowClassFormatter}}{{$rowClass := getRowClass .Row $.Rows}}{{if $rowClass}} class="{{$rowClass}}"{{end}}{{end}}>
                 {{if hasMultiSelect $.TableState}} {{$idField := getMultiSelectIDField $.TableState}} {{$secondaryField :=
                 getMultiSelectSecondaryField $.TableState}} {{$rowStatus := getMultiSelectRowStatus $.TableState $row}}
@@ -1219,7 +1227,7 @@
                 {{if hasSubRowAccordion $.TableState}}
                 {{- $rowExpanded := isSubRowExpanded $.TableState $row -}}
                 <nve-grid-cell data-testid="table-cell" data-col-id="_subrow_accordion" style="flex-shrink: 0; --border-left: none; --border-bottom: none; --padding: 0">
-                    {{$idField := getSubRowIDField $.TableState}}{{$subRowContent := formatSubRow $row}}{{if $subRowContent}}
+                    {{$idField := getSubRowIDField $.TableState}}{{if $subRowContent}}
                     <nve-icon-button
                         data-role="subrow-toggle"
                         data-row-id="{{getFieldValue $row $idField}}"
@@ -1283,10 +1291,15 @@
                 {{if hasSubRowAccordion $.TableState}}
                 {{if hasSubRowFormatter}}
                 {{- $rowExpanded := isSubRowExpanded $.TableState $row -}}
-                {{$subRowContent := formatSubRow $row}}
                 {{if $subRowContent}}
-                <nve-grid-cell class="subrow-content" {{if $rowExpanded}}data-expanded{{end}} style="grid-column: 1 / -1; --padding: var(--nve-ref-size-100) var(--nve-ref-size-400); contain: inline-size;">
-                    <div nve-layout="row gap:xs align:wrap" style="min-width: 0">{{$subRowContent}}</div>
+                <nve-grid-cell data-testid="table-row-details" class="subrow-content" {{if $rowExpanded}}data-expanded{{end}} style="grid-column: 1 / -1; --padding: var(--nve-ref-size-100) var(--nve-ref-size-400); contain: inline-size;">
+                    {{if not $rowExpanded}}
+                    <template data-role="subrow-template">
+                        <div nve-layout="row gap:xs align:wrap" class="min-w-0">{{$subRowContent}}</div>
+                    </template>
+                    {{else}}
+                    <div nve-layout="row gap:xs align:wrap" class="min-w-0">{{$subRowContent}}</div>
+                    {{end}}
                 </nve-grid-cell>
                 {{end}}{{end}}{{end}}
             </nve-grid-row>
