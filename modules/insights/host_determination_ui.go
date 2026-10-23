@@ -154,12 +154,11 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 				return ""
 			}
 			for prefix, config := range ticketPrefixURLMap {
-				if strings.HasPrefix(val, prefix) {
-					href := fmt.Sprintf("%s%s", config.BaseURL, val)
-					return template.HTML(fmt.Sprintf(`<a nve-text="link" href="%s" target="_blank">%s</a>`, href, val))
+				if href := history.TicketURL(config.BaseURL, val); strings.HasPrefix(val, prefix) && href != "" {
+					return template.HTML(fmt.Sprintf(`<a nve-text="link" href="%s" target="_blank">%s</a>`, template.HTMLEscapeString(href), template.HTMLEscapeString(val)))
 				}
 			}
-			return template.HTML(val)
+			return template.HTML(template.HTMLEscapeString(val))
 		},
 		"determination": func(value any) template.HTML {
 			if determinations, ok := value.([]string); ok {

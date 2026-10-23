@@ -1,24 +1,29 @@
 <a id="maestro"></a>
+<a id="remediation-orchestrator"></a>
 
-# Remediation Orchestrator
+# NVIDIA Remediation Orchestrator
 
-Remediation Orchestrator is NVIDIA's repair, remediation, and maintenance engine for GPU
+NVIDIA Remediation Orchestrator (NRO) is a repair, remediation, and maintenance engine for GPU
 infrastructure. It runs the automation that starts when a node is marked faulty
 or flagged for maintenance: diagnose the issue, take a remediation step, and
 either return the node to service or hand it off through a ticket.
 
-**Status:** Remediation Orchestrator is in private preview. This repository is a generated
+Commands and configuration retain the historical `maestro` name, including
+`//cmd/maestro` and `MAESTRO_*` environment variables.
+
+**Status:** NRO is in private preview. This repository is a generated
 evaluation snapshot governed by the [NVIDIA Software and Model Evaluation
 License](LICENSE). Changes made here are replaced by the next projection from
-the primary Remediation Orchestrator source tree. See [Contributing](#contributing) for the
+the primary NRO source tree. See [Contributing](#contributing) for the
 current feedback process. This preview supports evaluation of the included
 runtime and integrations; it is not a production distribution.
 
 ## Table of contents
 
-- [Why Remediation Orchestrator exists](#why-maestro-exists)
+- [Why NRO exists](#why-nro-exists)
 - [Prerequisites](#prerequisites)
 - [Local quickstart](#local-quickstart)
+- [Helm deployment and documentation](#helm-deployment-and-documentation)
 - [Usage](#usage)
 - [How it works](#how-it-works)
 - [Deployment model](#deployment-model)
@@ -31,11 +36,12 @@ runtime and integrations; it is not a production distribution.
 - [Reporting issues](#reporting-issues)
 
 <a id="why-maestro-exists"></a>
+<a id="why-remediation-orchestrator-exists"></a>
 
-## Why Remediation Orchestrator exists
+## Why NRO exists
 
 A repair task can span opening a ticket, running diagnostics, taking a node out
-of service, waiting for a technician, and resuming after the repair. Remediation Orchestrator
+of service, waiting for a technician, and resuming after the repair. NRO
 lets you express that sequence as a script.
 
 Go modules handle integration with schedulers, ticketing systems, cloud APIs,
@@ -48,65 +54,60 @@ For more detail, see the [architecture overview](docs/docs/concepts/architecture
 [secrets management guide](docs/docs/guides/secrets-management.md), and
 [documentation sources](docs/).
 
+[Guardword checks](.github/GUARDWORDS.md) describes the local pre-commit hook,
+private catalog access, and the required GitHub check.
+
 ## Prerequisites
 
 - Bazelisk, which selects the Bazel version pinned in `.bazelversion`. Bazel
   downloads the Go toolchain specified by the repository.
-- Docker with Compose support for local PostgreSQL, Temporal, Grafana, and
-  RustFS services.
+- Docker with Compose and Buildx for the local PostgreSQL, Temporal, and
+  MiniSlurm containers.
 - Git to clone the repository.
 
 ## Local quickstart
 
-Clone the repository and start PostgreSQL, Temporal, Grafana, and RustFS:
+The breakfix quickstart runs a disposable MiniSlurm cluster and BCM simulator,
+then loads the example entrypoint, poller, and agent-assisted remediation scripts.
+It requires Docker Buildx, at least 8 GiB of Docker memory and 10 GiB of free
+space, and an OpenAI-compatible LLM endpoint with a model capable of generating Starlark. A local
+endpoint can be used; no particular hosted provider is required.
 
 ```sh
 git clone https://github.com/dsx-ai-factory/remediation-orchestrator.git
 cd remediation-orchestrator
-docker compose up -d
+
+export LLM_BASE_URL="https://llm.example.com/v1"
+export LLM_API_KEY="<your-api-key>"
+export LLM_MODEL="<model-id>"
+
+bazelisk run //examples/quickstart
 ```
 
-Build the production frontend, then start Remediation Orchestrator with the
-credential-free local example:
+The command builds NRO, its production frontend, and the simulators; starts
+PostgreSQL and Temporal; waits for worker inventory; and submits remediation
+for `worker-1`. The first build downloads toolchains and builds MiniSlurm from
+source, so allow several minutes. Later runs reuse build caches.
 
-```sh
-bazelisk build //sdk/staticfiles:frontend
+Open [NRO](http://localhost:6787), [Temporal UI](http://localhost:8080),
+and the [agent debug page](http://localhost:6787/system/agents). The command
+prints workflow IDs and links. Follow the drain request, poller, `remediate_node`,
+and agent child workflow in Temporal. A successful remediation returns the
+worker to service; an unsuccessful investigation can leave it drained with
+`needs_attention`. Poller completion alone does not prove remediation succeeded.
 
-MAESTRO_STATIC_DIR="$(bazelisk info bazel-bin)/sdk/staticfiles" \
-MAESTRO_CONFIG_FILE=config_files/examples/local_demo.toml \
-MAESTRO_FRONTEND_DEV_SERVER_PORT=0 \
-bazelisk run //cmd/maestro -- \
-  --load-scripts-from-folder=examples/starlark/local_demo
-```
+Keep the command running while inspecting the UI. `Ctrl-C` stops its processes
+and removes its dedicated containers, network, and disposable databases.
+Logs remain in the temporary directory printed at startup. Ports 2223, 5432,
+5433, 6787, 7233, 8080, 8081, 8090, and 10443 must be free. The stack binds to
+loopback and is intended for local evaluation.
 
-The first start builds Remediation Orchestrator and applies its database migrations. When the
-service reports that it is listening on port 6787, check its status and submit
-a simulated GCP maintenance workflow from another terminal:
-
-```sh
-curl --fail http://localhost:6787/status
-
-curl --fail-with-body -X POST \
-  http://localhost:6787/api/v1/script/maintenance.star/run_maintenance_demo \
-  -H 'Content-Type: application/json' \
-  -d '{"instance":"gcp-demo-01","zone":"us-central1-a","reason":"scheduled validation"}'
-```
-
-The request returns a workflow ID. Open the [Temporal UI](http://localhost:8080)
-to watch the workflow complete and inspect its activity history and logs. The
-[Remediation Orchestrator UI](http://localhost:6787) provides access to scripts and workflows,
-and [Grafana](http://localhost:3000) provides local observability. This example
-performs no cloud mutations and requires no GCP credentials.
-
-Stop Remediation Orchestrator with `Ctrl-C`, then stop its dependencies:
-
-```sh
-docker compose down
-```
-
-The workflows under `examples/starlark/breakfix` also need MiniSlurm, the BCM
-simulator, and an LLM endpoint you provide; their README covers the setup. Use
-`local_demo` for an end-to-end local smoke test.
+See [Getting Started](docs/docs/getting-started/index.mdx) for troubleshooting
+and timeout configuration, or the [breakfix example](examples/starlark/breakfix/README.md)
+for manual setup. For a simpler credential-free simulation, use
+`config_files/examples/local_demo.toml` with
+`--load-scripts-from-folder=examples/starlark/local_demo`; that simulation does
+not exercise Slurm, BCM, or the agent.
 
 To build without starting the service, or run the repository's tests:
 
@@ -115,7 +116,7 @@ bazelisk build //cmd/maestro
 bazelisk test -- //... -//docs:docusaurus_test
 ```
 
-The Documentation workflow builds the site and generated API and Starlark
+The Documentation workflow builds the site and generated API, Starlark, and Helm
 references with GitHub Pages routing. To check the documentation locally:
 
 ```sh
@@ -123,6 +124,8 @@ bazelisk build //docs:build
 ```
 
 See [Pages setup](.github/PAGES.md) for publishing and custom-domain configuration.
+The independent Helm module has its own CI workflow; root `//...` does not
+cover it.
 
 To build the container image (including production frontend assets):
 
@@ -140,9 +143,36 @@ The image uses Ubuntu 24.04 with public, locked APT packages. Linux CGO
 cross-compilers are configured for builds on macOS as well as Linux.
 Build `//cmd/maestro:maestro.image.index` to produce both AMD64 and ARM64 images.
 
+## Helm deployment and documentation
+
+Deploy on Kubernetes with the [Helm deployment guide](helm/README.md). Start with
+its [Local K8s quick start](helm/docs/quick-start/local-k8s.md), or the
+[Shared K8s quick start](helm/docs/quick-start/shared-k8s.md) for an existing cluster.
+Native Helmfile needs no Bazel; the [Bazel module guide](helm/BAZEL.md) is for
+consumers and contributors. Evaluation deployments require your own
+configuration and credentials; review rendered manifests before deploying.
+
+`helm/` is an independent Bazel module with its own version pin. From the
+repository root, validate it without deploying or pushing artifacts:
+
+```sh
+cd helm
+bazelisk test //...
+```
+
+The [Docusaurus site sources](docs/) publish the Helm landing page, the guides under
+`helm/docs/`, the root design, Bazel and validation guides, and both chart READMEs
+under `/docs/deployment/helm/`, with the landing page at
+`/docs/deployment/helm/index`. To build the site locally, run this
+from the repository root:
+
+```sh
+bazelisk build //docs:build
+```
+
 ## Usage
 
-A Remediation Orchestrator script defines a Starlark function and registers it as a workflow.
+An NRO script defines a Starlark function and registers it as a workflow.
 For example, this workflow runs a diagnostic command on a target node and
 returns its output:
 
@@ -164,7 +194,7 @@ register_workflow(run_diagnostic_command)
 
 This example requires the `command` module and a configured executor with
 access to the target node. To use it, save it as `diagnostic.star` in your script
-folder, configure the required modules and credentials, and start Remediation Orchestrator with
+folder, configure the required modules and credentials, and start NRO with
 that configuration and folder. The credential-free quickstart configuration
 does not enable remote command execution.
 
@@ -178,7 +208,7 @@ curl --fail-with-body -X POST \
 ```
 
 The `Args` and `Returns` docstring sections describe the workflow's input and
-output types. Remediation Orchestrator uses them to validate request arguments and the return
+output types. NRO uses them to validate request arguments and the return
 value. See the [scripting guide](docs/docs/guides/script-development.md) for
 supported types and workflow registration options.
 
@@ -225,7 +255,7 @@ request parameters.
 
 ## Deployment model
 
-Remediation Orchestrator supports automation for both infrastructure operators and workload
+NRO supports automation for both infrastructure operators and workload
 owners. Each can deploy and manage its own instance:
 
 - **Infrastructure operators** can drain faulty nodes, diagnose and remediate
@@ -275,7 +305,7 @@ Two starting points for exploring the module interfaces:
 
 ## CLI
 
-`maestroctl scripts` manages script bundles for a Remediation Orchestrator deployment. Build it
+`maestroctl scripts` manages script bundles for an NRO deployment. Build it
 or inspect the available commands with:
 
 ```sh
@@ -324,7 +354,7 @@ file public issues for security reports.
 
 This proprietary evaluation snapshot is governed by the
 [NVIDIA Software and Model Evaluation License](LICENSE). NVIDIA-authored source
-uses `LicenseRef-NvidiaProprietary`. This is not an open-source release of Remediation Orchestrator.
+uses `LicenseRef-NvidiaProprietary`. This is not an open-source release of NRO.
 Bundled third-party software retains its respective license:
 
 | Component | License | License text |

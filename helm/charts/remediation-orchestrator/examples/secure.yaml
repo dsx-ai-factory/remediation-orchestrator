@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Production-style install against existing services. Every value below is a
+# placeholder: replace the digest, hostnames, Secret names and groups.
+image:
+  repository: registry.example.com/team/remediation-orchestrator
+  digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+
+environmentId: production
+# Dex issuer (publicUrl + /auth/dex) and redirect URI (publicUrl + /auth/callback) derive from this.
+publicUrl: https://remediation-orchestrator.example.com
+
+replicaCount: 2
+
+database:
+  existingSecret: remediation-orchestrator-database
+
+temporal:
+  address: temporal.example.com:7233
+  namespace: remediation-orchestrator
+  uiUrl: https://temporal.example.com/namespaces/remediation-orchestrator/
+  auth:
+    mode: mtls
+    mtls:
+      existingSecret: remediation-orchestrator-temporal-client
+      caKey: ca.crt
+      serverName: temporal.example.com
+
+auth:
+  mode: dex
+  siteAdminGroups:
+    - remediation-orchestrator-administrators
+  dex:
+    backendUrl: http://dex.identity.svc:5556
+    existingSecret: remediation-orchestrator-dex-client
+    grpcAddress: dex.identity.svc:5557
+
+config:
+  toml: |
+    csp = "example-provider"
+    datacenter = "production"
+
+telemetry:
+  metricsEndpoint: otel-collector.observability.svc:4318
+  tracesEndpoint: otel-collector.observability.svc:4318
+
+ingress:
+  enabled: true
+  className: nginx
+  tlsSecretName: remediation-orchestrator-tls
+
+metrics:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus
+
+# With two replicas the default "auto" creates the budget; shown for clarity.
+podDisruptionBudget:
+  enabled: auto
+  minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  ingressPeers:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+    # Permit the helm test Pod.
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: remediation-orchestrator
+          app.kubernetes.io/component: test
+    # Permit Prometheus, which the ServiceMonitor above points at the http port.
+    # Placeholders: match your monitoring namespace and your Prometheus pod labels.
+    # Both selectors sit in one peer, so only those pods in that namespace match.
+    # The peer reaches the whole HTTP port, not only /metrics. In dex mode NRO
+    # authenticates users itself, so the peer gains no identity. In the proxy
+    # modes (nvproxy, teleport, oidcProxy) the identity layer must be the only
+    # source on the HTTP port, so do not copy this peer there.
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: prometheus

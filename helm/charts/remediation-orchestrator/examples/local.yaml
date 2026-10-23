@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Local development on an isolated cluster (kind). No login.
+# Build the image and load it into the cluster first, for example:
+#   bazel run //cmd/maestro:maestro.image.local_load   (from the application source root)
+#   docker tag maestro:latest remediation-orchestrator:local
+#   kind load docker-image remediation-orchestrator:local --name remediation-orchestrator
+image:
+  repository: remediation-orchestrator
+  tag: local
+  pullPolicy: Never
+
+environmentId: local
+publicUrl: http://localhost:6787
+
+database:
+  existingSecret: nro-db-app
+  connectionStringKey: uri
+
+temporal:
+  address: nro-temporal-frontend:7233
+  # The namespace the Helmfile local environment prepares.
+  namespace: default
+  # Temporal UI reached through `kubectl port-forward` on port 8080.
+  uiUrl: http://localhost:8080/namespaces/default/
+
+auth:
+  mode: developmentNone
+development:
+  allowUnauthenticated: true
+
+config:
+  toml: |
+    csp = "example-provider"
+    datacenter = "local"
+
+telemetry:
+  metricsEndpoint: nro-collector:4318
+  tracesEndpoint: nro-collector:4318

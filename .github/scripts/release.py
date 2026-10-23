@@ -9,7 +9,7 @@
 # without an express license agreement from NVIDIA CORPORATION or
 # its affiliates is strictly prohibited.
 
-"""Release refs and reviewed backports for the projected GitHub repository."""
+"""Release candidates and source publication for the projected GitHub repository."""
 
 import argparse
 import json
@@ -79,7 +79,7 @@ class GitHub:
         self.repo = os.environ["GITHUB_REPOSITORY"]
         self.token = os.environ["GH_TOKEN"]
         if not self.token:
-            raise ValueError("RELEASE_AUTOMATION_TOKEN must be configured")
+            raise ValueError("GH_TOKEN must be configured")
         self.url = f"{os.environ['GITHUB_API_URL']}/repos/{self.repo}"
 
     def request(self, method, path, payload=None, missing_ok=False):
@@ -95,7 +95,7 @@ class GitHub:
         )
         try:
             with urllib.request.urlopen(request, timeout=30) as response:
-                return json.load(response)
+                return None if response.status == 204 else json.load(response)
         except urllib.error.HTTPError as error:
             if missing_ok and error.code == 404:
                 return None
@@ -163,23 +163,23 @@ def prepare(api, tag):
                 raise ValueError("the first release candidate must be rc.1")
             if api.ref("tags/v" + version):
                 raise ValueError("cannot start a candidate branch for a stable version")
+            main = api.ref("heads/main")
+            if not main or not ancestor(sha, main):
+                raise ValueError("the first release candidate must belong to main")
             api.ensure_ref(branch, sha)
         validate_candidate(api, tag)
-    else:
-        candidates = [
-            name
-            for name, base, number in release_tags()
-            if base == version and number is not None and api.ref("tags/" + name) == sha
-        ]
-        if not candidates:
-            raise ValueError("stable tag must identify an existing release candidate")
-        validate_candidate(api, candidates[0])
+        return {"tag": tag, "version": version, "sha": sha}
+    candidates = [
+        name
+        for name, base, number in release_tags()
+        if base == version and number is not None and api.ref("tags/" + name) == sha
+    ]
+    if not candidates:
+        raise ValueError("stable tag must identify an existing release candidate")
+    validate_candidate(api, candidates[0])
     previous = []
-    generate_notes = True
     for release in api.pages("/releases"):
         name = release["tag_name"]
-        if name == tag and release.get("body"):
-            generate_notes = False
         if release["draft"] or release["prerelease"] or not TAG.fullmatch(name):
             continue
         base, number = parse_tag(name)
@@ -191,19 +191,64 @@ def prepare(api, tag):
         "tag": tag,
         "version": version,
         "sha": sha,
-        "prerelease": str(rc is not None).lower(),
         "previous_tag": max(previous)[1] if previous else "",
-        "generate_release_notes": str(generate_notes).lower(),
     }
 
 
-def promote(api, tag, expected_sha):
+def select_candidate(api, tag):
     version, sha = validate_candidate(api, tag)
+    if any(r["tag_name"] == "v" + version and not r["draft"] for r in api.pages("/releases")):
+        raise ValueError("this version has already been published")
+    return {"version": version, "sha": sha}
+
+
+def check_candidate(api, tag):
+    version, rc = parse_tag(tag)
+    if rc is None:
+        raise ValueError("candidate checks require an RC tag")
+    if api.ref("tags/v" + version):
+        raise ValueError("stable release branches are closed")
+    result = prepare(api, tag)
+    if rc > 1:
+        previous = api.ref(f"tags/v{version}-rc.{rc - 1}")
+        if not previous or not ancestor(previous, result["sha"]):
+            raise ValueError("RC tags must be sequential and follow the previous candidate")
+    for workflow in (
+        "ci.yml",
+        "minislurm.yml",
+        "license-check.yml",
+        "license-headers.yml",
+        "secret-scan.yml",
+        "codeql.yml",
+    ):
+        api.request("POST", f"/actions/workflows/{workflow}/dispatches", {"ref": tag})
+    return result
+
+
+def promote(api, tag, expected_sha):
+    selected = select_candidate(api, tag)
+    version, sha = selected["version"], selected["sha"]
     if not expected_sha or sha != expected_sha:
         raise ValueError("candidate changed after it was selected for promotion")
     stable = "v" + version
     api.ensure_ref("tags/" + stable, sha)
     return prepare(api, stable)
+
+
+def is_runtime_schema(path):
+    prefix = "validation/schemas/"
+    if not path.startswith(prefix):
+        return False
+    relative = Path(path.removeprefix(prefix))
+    if any(
+        part in {"examples", "testdata", "tests", "docs", "documentation", "vocabularies"} for part in relative.parts
+    ):
+        return False
+    if relative.name.endswith("_test.go"):
+        return False
+    if relative.parts[0] == "tools" and not path.startswith(prefix + "tools/bundle_schema/"):
+        return False
+    return relative.suffix in {".go", ".json"} or relative.name in {"BUILD", "BUILD.bazel"}
 
 
 def candidate(api, branch, sha):
@@ -245,12 +290,16 @@ def candidate(api, branch, sha):
     if not is_patch:
         return {}
     files = git("diff", "--name-only", previous_sha, sha).splitlines()
+    # Include both sides of schema renames: removing a runtime input also affects the bundle.
+    schema_files = git(
+        "diff", "--name-only", "--no-renames", previous_sha, sha, "--", "validation/schemas/"
+    ).splitlines()
     if not any(
         not path.endswith("_test.go")
         and "/testdata/" not in path
         and (path in RUNTIME_FILES or path.startswith(RUNTIME_PREFIXES))
         for path in files
-    ):
+    ) and not any(is_runtime_schema(path) for path in schema_files):
         return {}
     number = latest[1] + 1
     tag = f"v{version}-rc.{number}"
@@ -258,79 +307,20 @@ def candidate(api, branch, sha):
     return {"tag": tag}
 
 
-def backport(api, number):
-    pr = api.request("GET", f"/pulls/{number}")
-    source = pr["base"]["ref"]
-    if not pr["merged"] or (source != "main" and not BRANCH.fullmatch(source)):
-        raise ValueError("select a merged PR targeting main or a release branch")
-    targets = {
-        label["name"].removeprefix("port-to::") for label in pr["labels"] if label["name"].startswith("port-to::")
-    }
-    targets = sorted(
-        target for target in targets if target != source and (target == "main" or BRANCH.fullmatch(target))
-    )
-    if not targets:
-        return {}
-    sha = pr["merge_commit_sha"]
-    parents = git("rev-list", "--parents", "-n", "1", sha).split()[1:]
-    if len(parents) == 1 and pr["commits"] > 1 and api.request("GET", "")["allow_rebase_merge"]:
-        raise ValueError("multi-commit ports require squash merging with rebase merges disabled; port manually")
-    if len(parents) not in (1, 2):
-        raise ValueError("unsupported merge history; port manually")
-    for target in targets:
-        if not api.ref("heads/" + target):
-            raise ValueError(f"target branch {target} does not exist")
-        if target != "main" and api.ref("tags/v" + target.removeprefix("release/")):
-            raise ValueError("stable release branches are closed; select the next patch version")
-        branch = f"port-pr-{number}-to-{target.replace('/', '-')}"
-        query = urllib.parse.urlencode({"state": "all", "head": api.repo.split("/")[0] + ":" + branch, "base": target})
-        existing = api.request("GET", "/pulls?" + query)
-        if existing:
-            print(f"Existing backport PR: {existing[0]['html_url']} (source: {pr['html_url']})")
-            continue
-        if api.ref("heads/" + branch) is None:
-            git("checkout", "--detach", "refs/remotes/origin/" + target)
-            git("config", "user.name", "github-actions[bot]")
-            git("config", "user.email", "github-actions[bot]@users.noreply.github.com")
-            args = ["cherry-pick", "-x"]
-            if len(parents) == 2:
-                args += ["-m", "1"]
-            git(*args, sha)
-            git("push", "origin", f"HEAD:refs/heads/{branch}")
-        result = api.request(
-            "POST",
-            "/pulls",
-            {
-                "head": branch,
-                "base": target,
-                "title": pr["title"],
-                "body": f"Ports {pr['html_url']} to `{target}`.\n\nReview and test before merging.",
-            },
-        )
-        print(f"Created backport PR: {result['html_url']} (source: {pr['html_url']})")
-    return {}
-
-
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["prepare", "select", "promote", "candidate", "backport"])
+    parser.add_argument("command", choices=["check", "select", "promote", "candidate"])
     args = parser.parse_args()
     api = GitHub()
     tag = os.environ.get("RELEASE_TAG", "")
-    if args.command == "prepare":
-        result = prepare(api, tag)
+    if args.command == "check":
+        result = check_candidate(api, tag)
     elif args.command == "select":
-        version, sha = validate_candidate(api, tag)
-        result = {"version": version, "sha": sha}
+        result = select_candidate(api, tag)
     elif args.command == "promote":
         result = promote(api, tag, os.environ.get("APPROVED_SHA", ""))
-    elif args.command == "candidate":
-        result = candidate(api, os.environ["RELEASE_BRANCH"], os.environ["SOURCE_SHA"])
     else:
-        number = os.environ["PULL_NUMBER"]
-        if not number.isdecimal() or int(number) < 1:
-            raise ValueError("pull request number must be a positive integer")
-        result = backport(api, int(number))
+        result = candidate(api, os.environ["RELEASE_BRANCH"], os.environ["SOURCE_SHA"])
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         for key, value in result.items():
             print(f"{key}={value}", file=output)

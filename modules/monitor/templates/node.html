@@ -177,21 +177,21 @@
             if (initialBashCommand.trim() !== '') {
                 initialBashCommandScriptLine = `
 # Execute initial bash command on node
-print(bash("${initialBashCommand.replace(/"/g, '\\"')}"))`
+print(bash(${JSON.stringify(initialBashCommand)}))`
             }
 
             const bashScript = `# Define node information as REPL globals
-node_id = "${NodeID}"
-node_hostname = "${NodeHostname}"
-node_last_seen = "${LastSeen}"
-node_last_seen_str_ago = "${LastSeenStrAgo}"
-node_breakfix_state = "${BreakfixState}"
-node_reason = "${Reason}"
-node_reason_updated_ago = "${ReasonUpdatedAgo}"
-node_reservation = "${Reservation}"
-node_slurm_state = "${SlurmState}"
-node_workflow_id = "${WorkflowID}"
-node_breakfix_id = "${BreakfixID}"
+node_id = ${JSON.stringify(NodeID)}
+node_hostname = ${JSON.stringify(NodeHostname)}
+node_last_seen = ${JSON.stringify(LastSeen)}
+node_last_seen_str_ago = ${JSON.stringify(LastSeenStrAgo)}
+node_breakfix_state = ${JSON.stringify(BreakfixState)}
+node_reason = ${JSON.stringify(Reason)}
+node_reason_updated_ago = ${JSON.stringify(ReasonUpdatedAgo)}
+node_reservation = ${JSON.stringify(Reservation)}
+node_slurm_state = ${JSON.stringify(SlurmState)}
+node_workflow_id = ${JSON.stringify(WorkflowID)}
+node_breakfix_id = ${JSON.stringify(BreakfixID)}
 
 # Look up node from node registry
 datacenter_node = noderegistry.get_node_by_hostname(node_hostname)
@@ -331,8 +331,7 @@ ${initialBashCommandScriptLine}`
             maestro.ampli.nodeAction({ operation: 'drain', 'Cluster ID': ClusterID })
 
             const reason = result.form.reason || 'Manual drain via UI'
-            const escapedReason = reason.replace(/"/g, '\\"')
-            const drainScript = `slurm.drain_node("${ClusterID}", "${NodeID}", "${escapedReason}")`
+            const drainScript = `slurm.drain_node(${JSON.stringify(ClusterID)}, ${JSON.stringify(NodeID)}, ${JSON.stringify(reason)})`
 
             try {
                 const headers = new Headers({ 'Content-Type': 'application/x-www-form-urlencoded' })

@@ -349,6 +349,16 @@ use_repo(
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
+# The documentation site publishes manuals of the independent Helm module in
+# helm/. This docs-only repository exposes just the inventoried Markdown, so the
+# Helm module's own dependencies and tools never join this module's graph.
+helm_docs_repository = use_repo_rule("//docs:helm_docs.bzl", "helm_docs_repository")
+
+helm_docs_repository(
+    name = "nro_helm_docs",
+    inventory = "//docs:helm_docs.json",
+)
+
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node", dev_dependency = True)
 node.toolchain(node_version_from_nvmrc = ".nvmrc")
 use_repo(node, "nodejs_toolchains")

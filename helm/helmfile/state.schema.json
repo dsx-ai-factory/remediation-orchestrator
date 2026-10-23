@@ -1,0 +1,467 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$comment": "The core Helmfile state: every key helmfile/environments/defaults.yaml declares, with its type, and the passthrough keys the stack reads. helmfile.yaml.gotmpl checks the merged state against it before any other rule reads the state (validate.schema in helmfile/_validate.tpl). Rules across keys or environments stay in _validate.tpl. auth and config pass whole to the NRO chart, whose schema owns their keys. Documentation: defaults.yaml.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "namespace",
+        "environmentId",
+        "publicUrl",
+        "image",
+        "imagePullSecrets",
+        "upstreamImages",
+        "cnpg",
+        "storageClass",
+        "postgresql",
+        "temporal",
+        "auth",
+        "development",
+        "config",
+        "database",
+        "telemetry",
+        "bootstrap",
+        "readiness",
+        "remediation-orchestrator"
+    ],
+    "properties": {
+        "namespace": {
+            "type": "string"
+        },
+        "environmentId": {
+            "type": "string"
+        },
+        "publicUrl": {
+            "type": "string"
+        },
+        "image": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repository", "tag", "digest", "pullPolicy"],
+            "properties": {
+                "repository": {
+                    "type": "string"
+                },
+                "tag": {
+                    "type": "string"
+                },
+                "digest": {
+                    "type": "string"
+                },
+                "pullPolicy": {
+                    "type": "string"
+                }
+            }
+        },
+        "imagePullSecrets": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "upstreamImages": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "temporalServer",
+                "temporalAdminTools",
+                "temporalUi",
+                "collector"
+            ],
+            "properties": {
+                "temporalServer": {
+                    "type": "string"
+                },
+                "temporalAdminTools": {
+                    "type": "string"
+                },
+                "temporalUi": {
+                    "type": "string"
+                },
+                "collector": {
+                    "type": "string"
+                }
+            }
+        },
+        "cnpg": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "install",
+                "operatorNamespace",
+                "operatorDeployment",
+                "expectedImage",
+                "values"
+            ],
+            "properties": {
+                "install": {
+                    "type": "boolean"
+                },
+                "operatorNamespace": {
+                    "type": "string"
+                },
+                "operatorDeployment": {
+                    "type": "string"
+                },
+                "expectedImage": {
+                    "type": "string"
+                },
+                "values": {
+                    "$comment": "cloudnative-pg chart values; the protected paths are in helmfile/values/_passthrough.tpl.",
+                    "type": ["object", "null"]
+                }
+            }
+        },
+        "storageClass": {
+            "type": "string"
+        },
+        "postgresql": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["instances", "storage", "image", "values"],
+            "properties": {
+                "instances": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9
+                },
+                "storage": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["size"],
+                    "properties": {
+                        "size": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "image": {
+                    "type": "string"
+                },
+                "values": {
+                    "$comment": "cnpg/cluster chart values for both clusters.",
+                    "type": ["object", "null"]
+                }
+            }
+        },
+        "temporal": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "mode",
+                "address",
+                "management",
+                "bootstrapJob",
+                "auth",
+                "namespace",
+                "replicas",
+                "historyShards",
+                "web",
+                "uiUrl",
+                "values"
+            ],
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["managed", "external"]
+                },
+                "address": {
+                    "type": ["string", "null"]
+                },
+                "management": {
+                    "type": "string",
+                    "enum": ["verify", "manage"]
+                },
+                "bootstrapJob": {
+                    "type": "boolean"
+                },
+                "auth": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["mode", "apiKey", "mtls"],
+                    "properties": {
+                        "mode": {
+                            "type": "string",
+                            "enum": ["none", "apiKey", "mtls"]
+                        },
+                        "apiKey": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["existingSecret", "key"],
+                            "properties": {
+                                "existingSecret": {
+                                    "type": ["string", "null"]
+                                },
+                                "key": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "mtls": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                                "existingSecret",
+                                "certKey",
+                                "keyKey",
+                                "caKey",
+                                "serverName"
+                            ],
+                            "properties": {
+                                "existingSecret": {
+                                    "type": ["string", "null"]
+                                },
+                                "certKey": {
+                                    "type": "string"
+                                },
+                                "keyKey": {
+                                    "type": "string"
+                                },
+                                "caKey": {
+                                    "type": "string"
+                                },
+                                "serverName": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                },
+                "namespace": {
+                    "type": "string"
+                },
+                "replicas": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10
+                },
+                "historyShards": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16384
+                },
+                "web": {
+                    "type": "boolean"
+                },
+                "uiUrl": {
+                    "type": "string"
+                },
+                "values": {
+                    "$comment": "temporal/temporal chart values.",
+                    "type": ["object", "null"]
+                }
+            }
+        },
+        "auth": {
+            "$comment": "Passed whole to the NRO chart. Only mode is typed here, because environment validation reads it; the chart's values.schema.json owns every other auth key, so a misspelt one fails on template, diff and sync.",
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["mode"],
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "dex",
+                        "developmentNone",
+                        "nvproxy",
+                        "teleport",
+                        "oidcProxy"
+                    ]
+                }
+            }
+        },
+        "development": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["allowUnauthenticated", "allowInsecureHttp"],
+            "properties": {
+                "allowUnauthenticated": {
+                    "type": "boolean"
+                },
+                "allowInsecureHttp": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "config": {
+            "$comment": "Passed whole to the NRO chart, whose values.schema.json owns every config key.",
+            "type": "object",
+            "additionalProperties": true
+        },
+        "database": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "mode",
+                "existingSecret",
+                "connectionStringKey",
+                "poolMaxConnections"
+            ],
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["managed", "external"]
+                },
+                "existingSecret": {
+                    "type": ["string", "null"]
+                },
+                "connectionStringKey": {
+                    "type": "string"
+                },
+                "poolMaxConnections": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                }
+            }
+        },
+        "telemetry": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "collector",
+                "metricsEndpoint",
+                "tracesEndpoint",
+                "values"
+            ],
+            "properties": {
+                "collector": {
+                    "type": "string",
+                    "enum": ["managed", "external", "none"]
+                },
+                "metricsEndpoint": {
+                    "type": ["string", "null"]
+                },
+                "tracesEndpoint": {
+                    "type": ["string", "null"]
+                },
+                "values": {
+                    "$comment": "opentelemetry-collector chart values.",
+                    "type": ["object", "null"]
+                }
+            }
+        },
+        "bootstrap": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["runToken", "jobs", "readiness", "migrations"],
+            "properties": {
+                "runToken": {
+                    "type": "string"
+                },
+                "jobs": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["activeDeadlineSeconds", "backoffLimit"],
+                    "properties": {
+                        "activeDeadlineSeconds": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 86400
+                        },
+                        "backoffLimit": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 10
+                        }
+                    }
+                },
+                "readiness": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["timeoutSeconds"],
+                    "properties": {
+                        "timeoutSeconds": {
+                            "$comment": "The bootstrap chart's minimum.",
+                            "type": "integer",
+                            "minimum": 10,
+                            "maximum": 86400
+                        }
+                    }
+                },
+                "migrations": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["extraVolumes", "extraVolumeMounts"],
+                    "properties": {
+                        "extraVolumes": {
+                            "type": "array",
+                            "items": {
+                                "type": "object"
+                            }
+                        },
+                        "extraVolumeMounts": {
+                            "type": "array",
+                            "items": {
+                                "type": "object"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "readiness": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["timeoutSeconds"],
+            "properties": {
+                "timeoutSeconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 86400
+                }
+            }
+        },
+        "remediation-orchestrator": {
+            "$comment": "Free-form NRO chart values, checked by the chart's schema. The keys typed here include the Temporal UI path, which the stack reads. validate.nroOwned in _validate.tpl rejects the values the stack sets from other state.",
+            "type": "object",
+            "properties": {
+                "nameOverride": {
+                    "type": ["string", "null"]
+                },
+                "fullnameOverride": {
+                    "type": ["string", "null"]
+                },
+                "commonLabels": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "commonAnnotations": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "service": {
+                    "type": "object",
+                    "properties": {
+                        "port": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 65535
+                        }
+                    }
+                },
+                "database": {
+                    "type": "object"
+                },
+                "temporal": {
+                    "type": "object",
+                    "properties": {
+                        "uiProxy": {
+                            "type": "object"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,224 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# State defaults shared by both environments (local and dev).
+#
+# This file is the first state layer; later layers win (maps merge, lists replace).
+# The layer order is in "State layers" (docs/configuration/environments.md#state-layers).
+# helmfile/state.schema.json gives every key here its type and rejects any other key, so a
+# new key goes in both files.
+# The exceptions are auth and config, which the NRO chart's schema owns (see auth below), and
+# the free-form passthrough maps.
+#
+# Never put credentials here. Reference Kubernetes Secrets by name instead.
+
+# Namespace for the remediation-orchestrator release, bootstrap Temporal Job and managed services. Required.
+namespace: ""
+# MAESTRO_ENVIRONMENT_ID. Empty means the Helm release name.
+environmentId: ""
+# Browser-facing origin (scheme://host[:port], no path). Required. The chart
+# derives MAESTRO_HOST, the OAuth callback and the Dex issuer from it.
+publicUrl: ""
+
+# NVIDIA Remediation Orchestrator image shared by the NRO chart and the bootstrap chart. Set exactly one of tag or digest.
+image:
+  repository: ""
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+# Pull Secrets for the NRO image and every managed release in the namespace, e.g.
+# [{name: regcred}]. Not the CNPG operator, which runs in its own namespace: use
+# cnpg.values.imagePullSecrets.
+imagePullSecrets: []
+
+# Upstream runtime images. Empty uses the reference pinned in locks/upstream.lock.json; set one
+# to pull from a mirror. Each is repository:tag (a registry port is fine); collector, and
+# temporalAdminTools with temporal.mode external, also take repository@sha256:<digest>.
+# temporalServer and temporalUi need temporal.mode managed (temporalUi also temporal.web: true);
+# collector needs telemetry.collector managed. temporalAdminTools also runs the bootstrap Temporal Job.
+# The CNPG operator and PostgreSQL images are cnpg.expectedImage and postgresql.image.
+# imagePullSecrets above also reaches the managed releases in the namespace (nro-db,
+# nro-temporal-db, nro-temporal, nro-collector).
+upstreamImages:
+  temporalServer: ""
+  temporalAdminTools: ""
+  temporalUi: ""
+  collector: ""
+
+# CloudNativePG operator.
+cnpg:
+  # true: install the operator. false: a cluster-wide operator already exists
+  # and is only verified before each database release.
+  install: false
+  operatorNamespace: cnpg-system
+  # Deployment the readiness gate verifies; also the installed name when install is true.
+  # A lowercase DNS label, at most 63 characters (the operator chart's name limit).
+  operatorDeployment: cnpg-cloudnative-pg
+  # Exact operator image the readiness gate accepts, and the image installed
+  # when install is true. Change it only after you validate that operator
+  # version. Installing requires repository:tag (registry ports are supported,
+  # digest references are not supported by the operator chart).
+  # The default must match locks/upstream.lock.json.
+  expectedImage: ghcr.io/cloudnative-pg/cloudnative-pg:1.30.1
+  # Last values layer of the cnpg operator release (install: true only); keys follow the
+  # cloudnative-pg chart. Maps merge, lists replace. The keys the stack wires fail when
+  # set and name the state key that owns them; they are listed in passthrough.protected
+  # (values/_passthrough.tpl).
+  values: {}
+
+# StorageClass for both CNPG clusters. Empty uses the cluster default.
+storageClass: ""
+
+# Applied to both CNPG clusters.
+postgresql:
+  instances: 1
+  storage:
+    size: 2Gi
+  # The default must match locks/upstream.lock.json.
+  # Managed clusters require a PostgreSQL version tag (for example :16.6 or :17beta1).
+  # A digest may pin that tag; a digest-only reference cannot tell CNPG the version.
+  image: ghcr.io/cloudnative-pg/postgresql:16.6
+  # Last values layer of both CNPG clusters, nro-db and nro-temporal-db; keys follow the
+  # cnpg/cluster chart, for example backups (each cluster archives under its own name in
+  # the destination) or cluster.resources. Maps merge, lists replace. Reference backup
+  # credentials by Secret (backups.secret.create: false and backups.secret.name), never inline.
+  # The keys the stack wires fail when set and name the state key that owns them; they are
+  # listed in passthrough.protected (values/_passthrough.tpl).
+  values: {}
+
+temporal:
+  # managed: this Helmfile deploys nro-temporal-db and nro-temporal.
+  # external: an existing Temporal server; set address.
+  mode: managed
+  # external only: Temporal frontend host:port.
+  address: ""
+  # external only: what the bootstrap Job does with the namespace and search attributes.
+  # verify: fail when they are missing. manage: create what is missing. Managed servers always manage.
+  management: verify
+  # Run the bootstrap Temporal Job, which verifies or creates the namespace and search
+  # attributes before NRO starts. false is for an external server whose operator prepares
+  # them: it needs mode external and management verify. The migration Job and the database
+  # presync gate still run.
+  bootstrapJob: true
+  # external only: credentials for the frontend, same shape as the NRO chart's temporal.auth.
+  auth:
+    # none, apiKey or mtls.
+    mode: none
+    apiKey:
+      # Existing Secret holding the API key. Required when mode is apiKey.
+      existingSecret: ""
+      key: api-key
+    mtls:
+      # Existing Secret holding the client certificate. Required when mode is mtls.
+      existingSecret: ""
+      certKey: tls.crt
+      keyKey: tls.key
+      # Empty uses the system trust store.
+      caKey: ""
+      # Empty uses the host in address.
+      serverName: ""
+  # Temporal namespace. Required. Shared clusters need a unique one.
+  namespace: ""
+  # Managed server only: the replica count of each Temporal service Deployment.
+  replicas: 1
+  # Managed server only. Fixed after initialization. Do not change against retained data.
+  historyShards: 4
+  # Deploy the Temporal web UI (ClusterIP Service nro-temporal-web:8080). Managed mode only.
+  web: false
+  # Temporal UI base URL ending in /namespaces/<namespace>/, written to config.toml.
+  # Empty lets the chart decide.
+  uiUrl: ""
+  # Last values layer of the nro-temporal release (mode managed only); keys follow the
+  # temporal/temporal chart, for example server.resources. Maps merge, lists replace.
+  # The keys the stack wires fail when set and name the state key that owns them; they are
+  # listed in passthrough.protected (values/_passthrough.tpl).
+  values: {}
+
+# Passed whole to the NRO chart. Only mode has a state default, because environment
+# validation reads it. The other keys (siteAdminGroups,
+# authorizationProvider, allowEmptySiteAdminGroups, teleport.*, dex.*) take the chart's
+# defaults and rules: charts/remediation-orchestrator/values.yaml, auth.
+auth:
+  # dex: sign in through an existing Dex. developmentNone: no login, local only.
+  # nvproxy, teleport and oidcProxy are the proxy modes: an identity layer in front of the
+  # service must be the only path to the pod. The rules are in the chart README's "The
+  # proxy modes"; the state for them is in docs/configuration/access.md,
+  # "Authenticate through a proxy or Teleport".
+  mode: dex
+
+# Explicit acknowledgements for insecure setups. Only the local environment accepts them.
+development:
+  allowUnauthenticated: false
+  allowInsecureHttp: false
+
+# Tenant config.toml.
+config:
+  toml: ""
+
+database:
+  # managed: this Helmfile deploys the nro-db CNPG cluster and reads nro-db-app.
+  # external: an existing PostgreSQL; set existingSecret.
+  mode: managed
+  # external only: existing Secret in the namespace holding the connection string.
+  existingSecret: ""
+  # Key in that Secret holding the connection string. Must stay uri for the managed database.
+  connectionStringKey: uri
+  # MAESTRO_DB_POOL_MAX_CONNECTIONS per remediation-orchestrator process. 0 keeps the binary default.
+  poolMaxConnections: 0
+
+telemetry:
+  # managed: this Helmfile deploys nro-collector and points NRO at it.
+  # external: an existing OTLP/HTTP collector; set the endpoints below.
+  # none: no collector and no endpoint; the binary's default target logs export errors if nothing listens there.
+  collector: managed
+  # external only: OTLP/HTTP host:port for metrics and for traces. Set at least one.
+  metricsEndpoint: ""
+  tracesEndpoint: ""
+  # Last values layer of the nro-collector release (collector managed only); keys follow the
+  # opentelemetry-collector chart, for example config.exporters and
+  # config.service.pipelines.<signal>.exporters to forward instead of the debug exporter.
+  # Maps merge, lists replace. The keys the stack wires fail when set and name the state
+  # key that owns them; they are listed in passthrough.protected (values/_passthrough.tpl).
+  values: {}
+
+bootstrap:
+  # Change to retry a retained failed Job after a credential change.
+  runToken: ""
+  jobs:
+    activeDeadlineSeconds: 600
+    # Helmfile retries a failed bootstrap pod once; the bare bootstrap chart defaults to 0.
+    backoffLimit: 1
+  readiness:
+    # Init container deadline, at least 10. Plus 60s migration headroom it must stay below
+    # jobs.activeDeadlineSeconds.
+    timeoutSeconds: 300
+  # Extra volumes for the migration Job and its wait-postgres init container, for example the
+  # CA bundle an external database requires. Pod volume and mount shape; the names tmp and
+  # temporal-tls are reserved. Mount the same files for NRO through the passthrough keys
+  # remediation-orchestrator.extraVolumes and extraVolumeMounts.
+  migrations:
+    extraVolumes: []
+    extraVolumeMounts: []
+
+readiness:
+  # Helm --timeout (seconds) and the deadline of the presync gate scripts. Greater than
+  # bootstrap.jobs.activeDeadlineSeconds, so Helm waits out a bootstrap Job.
+  timeoutSeconds: 900
+
+# The passthrough: last values layer for the NRO chart: resources, ingress, placement,
+# extra env and similar. Free-form; keys follow charts/remediation-orchestrator/values.yaml.
+# The values the stack sets from other state fail here and name the top-level key to set:
+# image, imagePullSecrets, environmentId, publicUrl, auth, development, config, telemetry,
+# database.existingSecret, database.connectionStringKey,
+# database.migrateOnStartup, temporal.address, temporal.namespace and temporal.auth
+# (validate.nroOwned in helmfile/_validate.tpl). extensions is reserved and fails as well.
+# Tuning keys such as database.poolMaxConnections, temporal.uiUrl, temporal.ui and
+# temporal.uiProxy pass through.
+remediation-orchestrator: {}

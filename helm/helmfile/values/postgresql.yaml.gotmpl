@@ -1,0 +1,32 @@
+{{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */}}
+
+{{- /* Both CNPG clusters (release template "database"). Each release adds cluster.initdb, then
+the postgresql.values passthrough (passthrough.yaml.gotmpl), for example to enable backups. */ -}}
+{{- $v := .StateValues -}}
+fullnameOverride: {{ .Release.Name }}
+cluster:
+  instances: {{ $v.postgresql.instances | int }}
+  imageName: {{ $v.postgresql.image | quote }}
+  imagePullSecrets: {{ $v.imagePullSecrets | toYaml | nindent 4 }}
+  storage:
+    size: {{ $v.postgresql.storage.size | quote }}
+{{- if $v.storageClass }}
+    storageClass: {{ $v.storageClass | quote }}
+{{- end }}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  enableSuperuserAccess: false
+  enablePDB: false
+  monitoring: {enabled: false, podMonitor: {enabled: false}, prometheusRule: {enabled: false}}
+backups: {enabled: false}

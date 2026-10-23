@@ -58,6 +58,10 @@ function resolvePnpmBin(): string {
 
 const pnpmEnv = { ...process.env, JS_BINARY__CHDIR: '' }
 
+// tsc emits JS beside the TS inputs in Bazel's output tree. Prefer the sources
+// so a previous test compilation cannot shadow a newer component implementation.
+const sourceExtensions = ['.mjs', '.mts', '.ts', '.tsx', '.js', '.jsx', '.json']
+
 function runPnpmInstall(pnpmBin: string) {
     // eslint-disable-next-line no-console
     console.log('Running pnpm install...')
@@ -107,6 +111,7 @@ export default defineConfig(({ command }) => ({
     base: command === 'serve' ? '/' : '/static/',
     resolve: workspaceDir
         ? {
+              extensions: sourceExtensions,
               // srcDir contains a node_modules symlink into the Bazel output tree.
               // CSS url() references (e.g. @font-face in @nvidia-elements/themes) resolve there,
               // which is outside Vite's serving allow list. Alias to the workspace's
@@ -121,7 +126,7 @@ export default defineConfig(({ command }) => ({
               },
               dedupe: ['chart.js'],
           }
-        : { dedupe: ['chart.js'] },
+        : { extensions: sourceExtensions, dedupe: ['chart.js'] },
     plugins: [
         react(),
         tailwindcss() as PluginOption,

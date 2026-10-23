@@ -1210,6 +1210,11 @@ def main() -> int:
         "in the script's own repo (for generated trees that are not git repos).",
     )
     parser.add_argument(
+        "--git-root",
+        help="Scan this directory's tracked and untracked, non-ignored files (git ls-files), "
+        "so Git-ignored local files in a source checkout stay out of the scan.",
+    )
+    parser.add_argument(
         "--copyright-year",
         type=int,
         help="Year for newly synthesized copyright lines (default: current year).",
@@ -1232,11 +1237,21 @@ def main() -> int:
 
     if args.root is not None and args.staged:
         parser.error("--root and --staged are mutually exclusive")
+    if args.git_root is not None and (args.root is not None or args.staged):
+        parser.error("--git-root cannot be combined with --root or --staged")
     if args.root is not None:
         repo = Path(args.root).resolve()
         if not repo.is_dir():
             parser.error(f"--root {args.root} is not a directory")
         files = walk_files(repo, strict_file_types=args.strict_file_types)
+    elif args.git_root is not None:
+        repo = Path(args.git_root).resolve()
+        if not repo.is_dir():
+            parser.error(f"--git-root {args.git_root} is not a directory")
+        try:
+            files = repository_files(repo)
+        except subprocess.CalledProcessError:
+            parser.error(f"--git-root {args.git_root} is not in a Git work tree")
     else:
         repo = Path(__file__).resolve().parents[1]
         files = staged_files(repo) if args.staged else repository_files(repo)

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/moby/moby/client"
+	"golang.org/x/crypto/ssh"
 
 	slurm "github.com/dsx-ai-factory/remediation-orchestrator/third_party/slurm"
 )
@@ -190,11 +191,11 @@ func run(ctx context.Context, ms *slurm.MiniSlurm, knownHosts string) error {
 	}
 
 	if knownHosts != "" {
-		key, err := ms.ExecController("cat", "/etc/ssh/ssh_host_ed25519_key.pub")
+		keys, err := ms.ExecController("sh", "-c", "cat /etc/ssh/ssh_host_*_key.pub")
 		if err != nil {
-			return fmt.Errorf("read controller SSH host key: %w", err)
+			return fmt.Errorf("read controller SSH host keys: %w", err)
 		}
-		if err := writeKnownHosts(knownHosts, key, ms.HostSSHPort); err != nil {
+		if err := writeKnownHosts(knownHosts, keys, ms.HostSSHPort); err != nil {
 			return fmt.Errorf("write known hosts: %w", err)
 		}
 	}
@@ -214,21 +215,35 @@ func run(ctx context.Context, ms *slurm.MiniSlurm, knownHosts string) error {
 	return nil
 }
 
-// Read the public key through the trusted local Docker connection, not from
+// Read public keys through the trusted local Docker connection, not from
 // an unauthenticated SSH network scan. Never write into a user's shared file.
-func writeKnownHosts(filename, key string, port int) error {
-	fields := strings.Fields(key)
-	if len(fields) < 2 || fields[0] != "ssh-ed25519" {
-		return fmt.Errorf("expected an ed25519 public host key")
-	}
-	if err := os.MkdirAll(filepath.Dir(filename), 0o700); err != nil {
-		return err
-	}
+func writeKnownHosts(filename, keys string, port int) error {
 	// OpenSSH looks up bare hostnames when connecting to its default port.
 	hosts := "localhost,127.0.0.1"
 	if port != 22 {
 		hosts = fmt.Sprintf("[localhost]:%d,[127.0.0.1]:%d", port, port)
 	}
-	entry := fmt.Sprintf("%s %s %s\n", hosts, fields[0], fields[1])
-	return os.WriteFile(filename, []byte(entry), 0o600)
+	var entries strings.Builder
+	for line := range strings.SplitSeq(strings.TrimSpace(keys), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		publicKey, _, options, _, err := ssh.ParseAuthorizedKey([]byte(line))
+		if err != nil {
+			return fmt.Errorf("parse SSH host public key: %w", err)
+		}
+		if len(options) != 0 {
+			return fmt.Errorf("SSH host public key must not include authorization options")
+		}
+		// Clients negotiate different host-key algorithms. Pin every offered
+		// key so verification succeeds without trusting an unauthenticated key.
+		fmt.Fprintf(&entries, "%s %s", hosts, ssh.MarshalAuthorizedKey(publicKey))
+	}
+	if entries.Len() == 0 {
+		return fmt.Errorf("no SSH host public keys")
+	}
+	if err := os.MkdirAll(filepath.Dir(filename), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filename, []byte(entries.String()), 0o600)
 }

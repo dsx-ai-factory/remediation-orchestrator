@@ -103,7 +103,8 @@ func (r *topicRegistry) rebuildFromStore(ctx context.Context) error {
 		}
 
 		desc, descErr := r.tc.DescribeWorkflowExecution(ctx, sig.WorkflowID, sig.RunID)
-		if descErr != nil {
+		var notFoundErr *serviceerror.NotFound
+		if descErr != nil && !errors.As(descErr, &notFoundErr) {
 			r.logger.Warn("failed to describe workflow during MQTT rebuild",
 				"signal_id", sig.ID.String(),
 				"workflow_id", sig.WorkflowID,
@@ -113,8 +114,8 @@ func (r *topicRegistry) rebuildFromStore(ctx context.Context) error {
 			rebuildErrs = append(rebuildErrs, fmt.Errorf("describe workflow %q run %q for MQTT signal %q: %w", sig.WorkflowID, sig.RunID, sig.ID.String(), descErr))
 			continue
 		}
-		if desc == nil || desc.WorkflowExecutionInfo == nil || desc.WorkflowExecutionInfo.Status != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
-			r.logger.Info("removing stale MQTT signal for non-running workflow",
+		if notFoundErr != nil || desc == nil || desc.WorkflowExecutionInfo == nil || desc.WorkflowExecutionInfo.Status != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
+			r.logger.Info("removing stale MQTT signal for missing or non-running workflow",
 				"signal_id", sig.ID.String(),
 				"workflow_id", sig.WorkflowID,
 				"topic", topic,

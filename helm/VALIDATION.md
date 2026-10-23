@@ -1,0 +1,274 @@
+# Validating the Helm deployment
+
+Use this guide when changing the NVIDIA Remediation Orchestrator (NRO) charts,
+Helmfile or Bazel integration. It explains which checks to run and where to find
+failure evidence. To preview or check an installation without changing this module,
+use [Native operator previews](#native-operator-previews) and the
+[quick starts](README.md#install-the-stack).
+
+Bazel runs every check in the Helm module. Run the Bazel commands below from the Helm
+module root, the directory containing `helmfile/`, `charts/` and the `nro_helm`
+`MODULE.bazel`. Application probe tests are explicitly marked to run from the
+application source root instead. To run every check:
+
+```sh
+# Run every cluster-free check in the module.
+bazel test //...
+```
+
+That command runs the suites of `//:tests` and the runtime, staging and tool-lock tests
+below. These offline regression suites need no cluster. They render with real Helm and
+Helmfile and run selected script regressions against fake CLIs. Actions request network
+blocking under Bazel sandboxing; dependency downloads happen before those actions.
+
+CI runs `bazel test //...` whenever its trigger rules select the Helm job ([CI](#ci)).
+Run it before handing any change over for review, lock updates and rebases included.
+Live checks, such as `helm test` and a kind `sync`, create or change cluster
+resources, so run them only against a cluster you are authorized to change.
+
+```text
+//:tests                                                  offline, no cluster required
+├── remediation_orchestrator_chart_test                   charts/remediation-orchestrator/ci/test.py
+├── remediation_orchestrator_chart_helm3_test             the same suite with the pinned Helm 3.19.4
+├── remediation_orchestrator_bootstrap_chart_test         charts/remediation-orchestrator-bootstrap/tests/test_bootstrap.py
+├── remediation_orchestrator_bootstrap_chart_helm3_test   the same suite with the pinned Helm 3.19.4
+├── readiness_gates_test                                  tests/readiness_gates.py
+└── validate_test                                         tests/validate.py: Helmfile renders, state checks, lock
+
+//bazel/tests:lock_tools_test                             lock tool versions match the pinned binaries
+//bazel/private:stage_test                                declared inputs, tool staging and isolated homes
+//scripts:process_test                                    deadlines, signals and process-group cleanup
+//scripts:runtime_test                                    task contracts and credential-safe failures
+//scripts:schema_check_test                               schema-check stdin, exit codes and diagnostics
+
+helm test remediation-orchestrator                        live cluster after sync; creates a test Pod
+```
+
+A module that depends on `nro_helm` runs the same suites as `bazel test @nro_helm//:tests`,
+or everything as `bazel test @nro_helm//...` ([Add the module](BAZEL.md#add-the-module)).
+
+## Requirements
+
+For the repository checks, Bazel provides Helm, Helmfile, jq and yq, pinned in
+`bazel/tools.lock.json` ([Pinned tools](BAZEL.md#pinned-tools),
+[support matrix](docs/reference/tools.md#support-matrix)). Docker and kind serve only the supplied kind
+example of the [local quick start](docs/quick-start/local-k8s.md); the default tests need neither.
+The Python suites use Bazel's pinned Python 3.12 interpreter. Setting up Bazel itself
+needs more on a bare image: on a fresh Debian slim host, the minimum is
+`ca-certificates`, `curl`, `g++`, `git` and `python3`. A developer machine normally has
+them already.
+
+## What each suite covers
+
+The table below summarizes each suite. For the detailed list, read the suite's header
+comment and its cases in order before adding a case
+([Changing the test suites](#changing-the-test-suites)).
+
+| Suite | Covers |
+| --- | --- |
+| NRO chart | Offline renders of `examples/*.yaml` and the `ci/lint-*.yaml` overlays: the environment, authentication modes, exposure, NetworkPolicy peers, extension contributions and collisions, managed TOML, null overrides, deterministic output and the packaged chart |
+| Bootstrap chart | Rendered Job specs, pgx command wiring, Secret and name rules, and Python Temporal tasks against a fake CLI |
+| Readiness gates | No `postsync` hooks, gate ordering through a fake `helm`, the precedence of the kube context the gates receive, and the gate scripts and their messages against a fake `kubectl`. PostgreSQL failures keep a fixed SQL diagnostic across silent retries; diagnostics never print psql output or a password |
+| `validate.py` | Helmfile `build`, `show-dag` and `template` for `local` and `dev`, a declared custom environment in a copy of the Helmfile that keeps the shared-cluster checks, plus five groups: state and schema rejection, release and environment wiring, backing-service modes, passthrough ownership, and locks and repositories. The `check_*` steps and the `tests/nrotest/cases_*.py` fixtures hold the individual cases |
+| `helm test` | A live check outside `//...`. A test Pod runs curl with `--fail-with-body` against the NRO Service's `/status` and passes on a successful HTTP status. NRO answers 503 when its core PostgreSQL or Temporal check is degraded, and its result can be up to ten seconds old. This is narrow core-health evidence, not integration or workflow validation |
+
+## When to run what
+
+After an authorized `sync`, select the cluster
+([Select the cluster](docs/configuration/environments.md#select-the-cluster); `kind-remediation-orchestrator`
+for the local stack). Before the live test, clear any Helm context override or confirm
+that it selects the same cluster. Check the install in its namespace:
+
+```sh
+# Confirm that the current context is the deployment's cluster.
+kubectl config current-context
+# Run the chart's health test and print its output.
+helm -n <namespace> test remediation-orchestrator --logs
+```
+
+### Native operator previews
+
+Native Helmfile previews need no Bazel. They support Helm 3.19.4 or later, including
+Helm 4, with Helmfile 1.8.1, which is broader than the [CI coverage](#limits). Run the
+cluster-free commands in [Quick start: Local K8s](docs/quick-start/local-k8s.md#preview-without-a-cluster) or
+[Render, deploy and verify](docs/quick-start/shared-k8s.md#5-render-deploy-and-verify) in the shared quick start. Chart
+preparation can download dependencies. These previews do not replace the regression
+suites or verify archives against the custom checksum lock.
+
+### Faster subsets while iterating
+
+Each target runs one part of `//...`. Finish with `bazel test //...`.
+
+| You are editing | Run |
+| --- | --- |
+| NRO chart templates or values | `bazel test //:remediation_orchestrator_chart_test //:remediation_orchestrator_chart_helm3_test` |
+| The bootstrap chart or Temporal tasks | `bazel test //:remediation_orchestrator_bootstrap_chart_test //:remediation_orchestrator_bootstrap_chart_helm3_test` |
+| The PostgreSQL readiness probe or its packaging | [Application probe tests](#application-probe-tests), from the application source root |
+| `charts/remediation-orchestrator-bootstrap/files/nro-python/nro_helm/gates.py`, or hooks and `needs:` in `helmfile/helmfile.yaml.gotmpl` | `bazel test //:readiness_gates_test` |
+| The Helmfile, its state, values templates or the lock | `bazel test //:validate_test` |
+| A tool version or `tests/nrotest/` | `bazel test //...`, since every suite depends on them |
+
+### Application probe tests
+
+The PostgreSQL probe is implemented in the application image, not in `nro_helm`. From
+the application source root, validate changes to `database-ready` with:
+
+```sh
+# Test the readiness probe and its command.
+bazel test //internal/postgresready:postgresready_test //cmd/database-ready:database-ready_test
+# Check that the image packages both executables.
+bazel test //cmd/maestro:maestro_image_test
+```
+
+A module that depends on the application module uses the same labels with an
+`@nv_maestro` prefix.
+
+These tests cover pgx URI and keyword settings, authentication failures, bounded
+connection/query attempts, and a real unmigrated PostgreSQL database with
+`statement_timeout=60000`. The image test checks that both executables are packaged
+and executable by non-root users, without requiring Docker. It is tagged `manual`
+because it builds the complete application image; run it explicitly with the command
+above when changing the probe or its packaging. Rebuild the application image
+before deploying a changed probe.
+
+## Reading failures
+
+| Failure from | Where to look |
+| --- | --- |
+| The NRO chart suite | The unittest report names each failed test and its assertion; other test functions still run |
+| The bootstrap chart suite | Each `test_*` reports `ok`, `FAIL` or `ERROR`, followed by details for failures |
+| Any `validate.py` check | The run prints its evidence directory before the checks, written `<run>` below |
+| Helmfile build or dependency graph | Errors appear in the terminal |
+| Helmfile render | `<run>/<env>.render.log`; the rendered output is in `<run>/<env>.manifests.yaml` |
+| Fail-closed checks | `<run>/missing-*.log`, and `<run>/<case>.log` for each rejected state. The Helmfile validation suite's chart-auth cases are in `auth-*.log`. Rejection failures include the captured output |
+| Passthrough and `upstreamImages` checks | `<run>/pt-*` |
+| Backing service mode checks | The terminal names the failed assertion; overlays, builds, renders and negative logs are `<run>/ds-*` |
+| The lock | The validation suite names the chart and version with a mismatched checksum, or the pinned archives that are missing |
+| Readiness gates | The terminal names the failed assertion and includes fixture logs for some failures |
+
+A message from Helmfile or the NRO chart is explained in
+[Validation messages](docs/operations/troubleshooting.md#validation-messages).
+
+## Changing the test suites
+
+### Test layout for contributors
+
+The chart and Helmfile suites run through `tests/bazel_test.py`. They copy `helmfile/`,
+`charts/`, `scripts/`, `tests/nrotest/` and the suite scripts in `tests/` into their
+sandboxes and put the pinned tools first on `PATH`. They share these helpers in
+`tests/nrotest/`:
+
+| File | Provides |
+| --- | --- |
+| `helpers.py`, `chart.py` | Process assertions and parsed Helm manifests. yq remains the YAML oracle |
+| `cache.py` | The pinned chart cache |
+| `validation_helpers.py` | `Stack`, one Helmfile validation run: its evidence directory, Helmfile and query helpers |
+| `validation_state.py`, `validation_services.py`, `validation_images.py` | The `check_*` steps of `validate.py` |
+| `cases_*.py` | Helmfile rejection and passthrough fixtures; a comment above each table gives its column order |
+| `fake_cli.py` | Stateful fake tools shared by the bootstrap and readiness suites |
+
+NRO chart tests live in `charts/remediation-orchestrator/ci/chart_tests/` and bootstrap
+modules in `charts/remediation-orchestrator-bootstrap/tests/`; existing test names
+remain selectable as command-line arguments to each entrypoint. Keep render names
+stable: evidence files are named after them and assertion tables look them up by name.
+Comments in the bootstrap runtime tasks (`files/nro-python/`) record each step's shared
+deadline, the checks run after a create, and how credentials travel; keep them when you
+change a helper.
+
+### Upgrading a pinned tool
+
+A tool version appears in more than one place. A bump touches:
+
+1. `bazel/tools.lock.json`: the URLs and sha256 values for every platform. The `helm`
+   entry is the default Helm; the `helm3` entry is the Helm 3 that only the `*_helm3_test`
+   chart suites use.
+2. For the default Helm or Helmfile, the `tools` key of `helmfile/locks/upstream.lock.json`,
+   which `//bazel/tests:lock_tools_test` keeps equal to the pinned binaries.
+3. The [support matrix](docs/reference/tools.md#support-matrix) in Tools and compatibility.
+
+Then run `bazel test //...`.
+
+### Upstream charts and evidence
+
+`validate_test` renders the pinned upstream charts without a network.
+`bazel/upstream_charts.bzl` downloads each archive named in
+`helmfile/locks/upstream.lock.json` and checks its `sha256`; `validate.py` serves the
+archives to Helm from a content cache and an index that lists only the pinned versions.
+A chart bump changes its `version`, `url` and `sha256` in the lock, the chart's link in
+[Tune the charts through passthroughs](docs/configuration/environments.md#tune-the-charts-through-passthroughs),
+and, for `cnpg/cloudnative-pg`, the Kubernetes floor in the
+[support matrix](docs/reference/tools.md#support-matrix).
+
+Each run writes its evidence, Helm's homes included, to a new directory beneath
+`$STATE_DIR/helmfile-validation/runs/`. `STATE_DIR` defaults to `.state/` in the checkout
+the suite runs from, which Git ignores. The suite prints `Evidence: <directory>` to
+standard error before running checks. Under Bazel that
+directory is in the sandbox copy, so a failed `//:validate_test` keeps it under
+`validate-runs/` in `bazel-testlogs/validate_test/test.outputs/outputs.zip`.
+
+## CI
+
+The `Helm Bazel test` job in `.github/workflows/helm.yml` installs a checksum-verified
+Bazelisk, runs from `helm/` and passes the flags in `NRO_BAZEL_FLAGS`. They add
+`--lockfile_mode=error` and switch off the build event service, remote cache and
+remote execution. To run the same command from the Helm module root in Bash or zsh,
+pass each flag explicitly:
+
+```sh
+bazel test \
+  --lockfile_mode=error \
+  --bes_backend= \
+  --remote_cache= \
+  --remote_upload_local_results=false \
+  --remote_executor= \
+  //...
+```
+
+`--lockfile_mode=error` fails the job when `MODULE.bazel.lock` is stale instead of
+rewriting it; include the updated lock in the reviewed changes after a dependency
+change. A failed job uploads its command output and Bazel test logs as an artifact
+kept for 14 days. Consumers own their runners, images, mirror configuration,
+credentials and publication jobs outside the provider. The job requires no private
+configuration.
+
+## Runtime image checks
+
+When changing the admin-tools image, verify Python 3.12+ and the Temporal CLI on Linux
+amd64 and arm64; see the bootstrap chart's
+[image contract](charts/remediation-orchestrator-bootstrap/README.md#images).
+
+The bootstrap suite runs the rendered ConfigMap code with isolated Python and a
+fake Temporal CLI, including Kubernetes-style projected-file symlinks. It checks
+that code remains read-only and that source changes rename the ConfigMap and
+Temporal Job without changing migration. Validate actual image overrides with
+the chart's numeric user, read-only root filesystem and Temporal API-key/mTLS modes.
+
+Test the NRO application
+image separately against PostgreSQL: include authenticated `SELECT 1`,
+bad credentials, mounted TLS files, `sslrootcert=system`, `verify-full`, retry deadlines and termination. A local kind deployment additionally exercises the managed
+PostgreSQL gate's non-TTY `psql -W` password input and the full release ordering.
+Offline fakes do not establish those live service contracts.
+
+## Limits
+
+The cluster-free checks lint and render the tested configurations and verify selected
+wiring. They do not prove that a real cluster accepts the manifests. The Python suites
+render with Helm's default capabilities: Kubernetes 1.37 for Helm 4.3.0, and Helm 3.19.4's
+own default in the `*_helm3_test` targets.
+The two `*_helm3_test` targets run the NRO and bootstrap chart suites unchanged with the
+pinned Helm 3.19.4, so `//...` and CI cover both charts with 3.19.4 and 4.3.0 only. In
+CI, Helmfile renders, `validate_test` and the readiness gates use Helm 4.3.0 with
+Helmfile 1.8.1 only. No CI test renders at the Kubernetes floors in the
+[support matrix](docs/reference/tools.md#support-matrix), and no live cluster compatibility matrix is
+maintained.
+
+Native Helmfile 1.8.1 with Helm 3.19.4 also passed manual `build`, `list`, `show-dag`
+and `template` checks for `local` and `dev` on macOS arm64, outside CI. These previews
+do not establish live Helm 3 deployment coverage.
+
+Image pulls, storage provisioning, the CloudNativePG operator and network policies need
+a live install, so follow a change to those with an authorized `sync` and `helm test` on
+the local kind cluster, or another authorized local cluster
+([Quick start: Local K8s](docs/quick-start/local-k8s.md)). NRO module
+settings, TLS handshakes, Gateway route acceptance and Agent connectivity need their own
+runtime checks; neither rendering nor the `/status` test proves those integrations work.

@@ -1,0 +1,572 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Default values for the NVIDIA Remediation Orchestrator chart.
+#
+# PostgreSQL, Temporal, Dex and the one-time schema/namespace bootstrap are NOT
+# part of this chart. Install them (and remediation-orchestrator-bootstrap) first; this chart
+# only consumes them through existing Secrets and addresses.
+#
+# Required (no usable default): image.repository plus exactly one of image.tag
+# or image.digest, database.existingSecret, temporal.address, temporal.namespace.
+# With the default auth.mode=dex you also need publicUrl (https), auth.dex.* and
+# auth.siteAdminGroups. See examples/local.yaml and examples/secure.yaml.
+#
+# Helm deletes a key set to null instead of restoring its default, so the schema
+# requires every key that has a default here and a null override fails validation.
+# The README lists the few keys where null is allowed.
+
+# ---------------------------------------------------------------------------
+# Naming and metadata
+# ---------------------------------------------------------------------------
+
+# Overrides the chart name used in resource names and the app.kubernetes.io/name label.
+nameOverride: ""
+# Overrides the generated release-based resource name entirely (at most 50 characters).
+# The effective resource name must start with a lowercase letter for Kubernetes Services;
+# set this override when using a release name that starts with a digit.
+fullnameOverride: ""
+# Labels added to every resource this chart renders (not to the helm test Pod).
+# Chart-owned labels take precedence over conflicting custom labels.
+commonLabels: {}
+# Annotations added to every resource this chart renders, including the helm test Pod.
+# The test Pod's helm.sh/hook annotations take precedence over conflicting keys.
+commonAnnotations: {}
+
+# ---------------------------------------------------------------------------
+# Image
+# ---------------------------------------------------------------------------
+
+# NVIDIA Remediation Orchestrator publishes no image; build one from the source tree and reference it
+# here. Exactly one of tag or digest is required (there is no appVersion fallback).
+image:
+  # Image repository, for example registry.example.com/team/remediation-orchestrator.
+  # Lowercase, without a tag or digest (OCI distribution reference syntax).
+  repository: ""
+  # Image tag. Leave empty when using digest.
+  tag: ""
+  # Image digest (sha256:<64 hex>). When set the image is pulled as repository@digest and tag must be empty.
+  digest: ""
+  # Kubernetes imagePullPolicy. Use Never for an image loaded into kind.
+  pullPolicy: IfNotPresent
+# Existing image pull Secrets, e.g. [{name: regcred}]. Applied to NVIDIA Remediation Orchestrator, nginx proxy and test Pods.
+imagePullSecrets: []
+
+# ---------------------------------------------------------------------------
+# Public URL and identity of this environment
+# ---------------------------------------------------------------------------
+
+# Browser-facing scheme://host[:port] with no path. It must match what users
+# type in the browser. Everything below is derived from it:
+#   MAESTRO_HOST                = host[:port]
+#   MAESTRO_AUTH_REDIRECT_URL   = publicUrl + /auth/callback   (dex mode)
+#   Dex issuer                  = publicUrl + /auth/dex        (unless auth.dex.issuerUrl is set)
+#   ingress / httpRoute host    = hostname of publicUrl
+#   Temporal UI link            = publicUrl + /temporal/namespaces/<ns>/ (uiProxy enabled and temporal.uiUrl empty)
+# auth.mode=dex requires https (or an http://localhost URL together with
+# development.allowInsecureHttp=true).
+publicUrl: "http://localhost:6787"
+# MAESTRO_ENVIRONMENT_ID. Empty means the Helm release name.
+environmentId: ""
+
+# ---------------------------------------------------------------------------
+# Workload
+# ---------------------------------------------------------------------------
+
+# Number of NVIDIA Remediation Orchestrator pods. Values above 1 need runtime qualification of overlapping workers.
+replicaCount: 1
+# Deployment strategy. Recreate (default) avoids two NVIDIA Remediation Orchestrator versions running
+# workers and startup logic at once. RollingUpdate is possible once your
+# module set is tested for overlapping replicas, e.g.
+#   type: RollingUpdate
+#   rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+# Do not set this or its type to null; Helm removes the key instead of restoring
+# the default, and the chart fails rather than fall back to the API default.
+deploymentStrategy:
+  type: Recreate
+# Old ReplicaSets kept for rollback.
+revisionHistoryLimit: 3
+# NVIDIA Remediation Orchestrator container resources.
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    memory: 2Gi
+# Probe tuning, merged into each probe. The startup probe is a TCP check on the
+# HTTP port (the listener only opens after dependencies are dialed, so
+# periodSeconds x failureThreshold = 5s x 60 = 5 minutes by default).
+# /healthz and /readyz are deliberately shallow: they do not check the
+# database or Temporal, so the UI stays up through dependency outages.
+# /status is the deep check and is used only by `helm test`.
+probes:
+  startup:
+    periodSeconds: 5
+    failureThreshold: 60
+  liveness:
+    periodSeconds: 10
+    timeoutSeconds: 2
+    failureThreshold: 3
+  readiness:
+    periodSeconds: 5
+    timeoutSeconds: 2
+    failureThreshold: 3
+# Extra annotations on the NVIDIA Remediation Orchestrator pod template. The chart's computed
+# checksum/config takes precedence when it renders the config ConfigMap.
+podAnnotations: {}
+# Extra labels on the NVIDIA Remediation Orchestrator pod template.
+# Selector labels take precedence over conflicting commonLabels or podLabels.
+podLabels: {}
+# Standard Kubernetes scheduling settings for the NVIDIA Remediation Orchestrator pod. nodeSelector,
+# tolerations and priorityClassName also apply to the nginx proxy pod.
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+# Seconds Kubernetes waits after SIGTERM before killing the pod.
+terminationGracePeriodSeconds: 60
+# Pod security context. The image is expected to contain the numeric user 10001.
+# Add fields freely; the chart requires runAsNonRoot: true and a RuntimeDefault or
+# Localhost seccompProfile, and rejects null for this key.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+# NVIDIA Remediation Orchestrator container security context. /tmp is the only writable path (emptyDir).
+# Add fields freely; the chart requires readOnlyRootFilesystem: true,
+# allowPrivilegeEscalation: false and capabilities.drop containing ALL, rejects
+# runAsNonRoot: false and an Unconfined seccompProfile, and rejects null for this key.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+# ServiceAccount for the NVIDIA Remediation Orchestrator pod. Token automount is off unless
+# kubernetesAccess.enabled=true.
+serviceAccount:
+  # Create the ServiceAccount. When false, name must reference an existing one.
+  create: true
+  # ServiceAccount name; empty uses the generated release name.
+  name: ""
+  # Annotations on the created ServiceAccount (e.g. cloud workload identity).
+  annotations: {}
+
+# ---------------------------------------------------------------------------
+# PostgreSQL
+# ---------------------------------------------------------------------------
+
+database:
+  # Name of an existing Secret holding the PostgreSQL connection string
+  # (a postgresql:// URI). Required. Put TLS parameters in the URI and mount
+  # CA files through extraVolumes/extraVolumeMounts.
+  existingSecret: ""
+  # Key in that Secret holding the connection string.
+  connectionStringKey: uri
+  # MAESTRO_DB_POOL_MAX_CONNECTIONS. 0 leaves the variable unset (binary default).
+  poolMaxConnections: 0
+  # false: NRO only checks at startup that the schema has reached its version, and
+  # the remediation-orchestrator-bootstrap chart runs the migration. true: NRO
+  # migrates the schema at startup with the connection string above, for installs
+  # that do not run the bootstrap migration Job. See the README's Database migrations.
+  migrateOnStartup: false
+
+# ---------------------------------------------------------------------------
+# Temporal
+# ---------------------------------------------------------------------------
+
+temporal:
+  # Temporal frontend host:port. Required.
+  address: ""
+  # Existing Temporal namespace. Required. The bootstrap chart creates/verifies it.
+  namespace: ""
+  # Browser link to this namespace in the Temporal UI, written to config.toml
+  # as temporal_ui_base_url (chart-rendered config.toml only; existingConfigMap and
+  # database mode never receive it). When set it must be an absolute http(s) URL
+  # with a host and no query or fragment. Its decoded path must end with
+  # /namespaces/<temporal.namespace>/, because NVIDIA Remediation Orchestrator appends
+  # workflows/<workflow ID>/<run ID>/history to it, for example
+  # https://temporal.example.org/namespaces/remediation-orchestrator/.
+  # Empty means: derived as publicUrl + /temporal/namespaces/<namespace>/ when
+  # uiProxy.enabled, else not written. When set or derived, config.toml and
+  # config.extraToml must not set a top-level temporal_ui_base_url themselves (rejected).
+  uiUrl: ""
+  # Credentials NVIDIA Remediation Orchestrator uses to talk to the Temporal frontend.
+  auth:
+    # none: no credentials. apiKey: API key from a Secret (NVIDIA Remediation Orchestrator then
+    # also enables server TLS). mtls: client certificate from a Secret.
+    # apiKey and mtls are mutually exclusive. Required; null is rejected.
+    mode: none
+    apiKey:
+      # Existing Secret holding the API key. Required when mode=apiKey.
+      existingSecret: ""
+      # Key in that Secret.
+      key: api-key
+    mtls:
+      # Existing Secret holding the client certificate. Required when mode=mtls.
+      # Mounted read-only at /var/remediation-orchestrator/temporal-tls.
+      existingSecret: ""
+      # Secret key with the client certificate.
+      certKey: tls.crt
+      # Secret key with the client private key.
+      keyKey: tls.key
+      # Secret key with the CA bundle; empty uses the system trust store.
+      # caKey and serverName are rejected unless mode=mtls.
+      caKey: ""
+      # TLS server name override; empty uses the host in temporal.address.
+      serverName: ""
+  # The Temporal web UI that uiProxy forwards /temporal to.
+  ui:
+    # Kubernetes Service name of the Temporal web UI. Required when uiProxy.enabled.
+    # The UI must run with TEMPORAL_UI_PUBLIC_PATH=/temporal.
+    service: ""
+    # Port of that Service.
+    port: 8080
+  # Optional nginx proxy in front of NVIDIA Remediation Orchestrator that also serves the Temporal UI
+  # under /temporal, authorizing each request through NVIDIA Remediation Orchestrator's
+  # /internal/authz/temporal subrequest. When enabled, ingress and httpRoute
+  # send all traffic to the nginx Service instead of the NVIDIA Remediation Orchestrator Service.
+  # Requires auth.mode dex, teleport or oidcProxy, auth.authorizationProvider rbac and at least
+  # one auth.siteAdminGroups entry.
+  uiProxy:
+    enabled: false
+    image:
+      repository: nginxinc/nginx-unprivileged
+      # Exactly one of tag or digest, as for image above.
+      tag: "1.27.5"
+      # Image digest (sha256:<64 hex>). To pin by digest, set it and set tag to "".
+      digest: ""
+      pullPolicy: IfNotPresent
+    # nginx pod count. nginx accepts request bodies up to 100m (script bundles are
+    # under 1m) and answers 404 for /internal/ and /metrics on the public side.
+    replicas: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 128Mi
+    networkPolicy:
+      # Destination port on the Temporal web UI pods, as a number or container port name.
+      # This must match the Service's targetPort, which may differ from temporal.ui.port.
+      webPodPort: 8080
+      # Labels of the Temporal web UI pods (at least one). With networkPolicy.enabled the
+      # chart restricts ingress to those pods so only the proxy can reach them.
+      webPodSelector:
+        app.kubernetes.io/name: temporal
+        app.kubernetes.io/component: web
+
+# ---------------------------------------------------------------------------
+# Authentication and authorization
+# ---------------------------------------------------------------------------
+
+auth:
+  # Authorization after authentication. rbac: roles from groups and the site administrators below.
+  # none: disables scope checks without requiring an identity; the binary's default. In the
+  # proxy modes the external proxy must enforce authentication. developmentNone accepts
+  # either value and always renders none, since it authenticates no one.
+  # Required; null is rejected.
+  authorizationProvider: rbac
+  # With rbac, an empty siteAdminGroups makes every administrator route unreachable. Set true to
+  # deploy that way on purpose (for example until the groups are known). Rejected once groups
+  # are listed, with authorizationProvider none, and in developmentNone. Required; null is
+  # rejected.
+  allowEmptySiteAdminGroups: false
+  # dex: sign-in through an existing Dex; the chart enables UI auth.
+  # developmentNone: no login and allow-all authorization. Requires
+  # development.allowUnauthenticated=true and rejects ingress, httpRoute,
+  # NodePort/LoadBalancer, onboarding, dynamic modules and the Temporal UI proxy.
+  # nvproxy, teleport and oidcProxy are the proxy modes: an identity layer in front of the
+  # service must be the only path to the pod. Each requires networkPolicy with ingressPeers
+  # that select only that layer's pods, service.type ClusterIP, no ingress and empty Dex keys.
+  # nvproxy: an identity-aware proxy authenticates users and forwards their identity token;
+  # also rejects httpRoute and the Temporal UI proxy.
+  # teleport: Teleport application access; the service verifies the Teleport JWT. Requires
+  # auth.teleport.appName and issuer; also rejects httpRoute.
+  # oidcProxy: an OIDC-terminating proxy (an Envoy Gateway SecurityPolicy, oauth2-proxy)
+  # authenticates every request and forwards an identity token.
+  # The chart README's Authentication modes section lists the headers each proxy must own.
+  # Required; null is rejected because it would not restore this default.
+  mode: dex
+  # Groups (from the identity provider's group claim) that are site administrators, each
+  # without commas or surrounding whitespace. With rbac, non-empty unless
+  # allowEmptySiteAdminGroups is true. Must be empty with authorizationProvider none and in
+  # developmentNone, which also rejects allowEmptySiteAdminGroups: true.
+  siteAdminGroups: []
+  teleport:
+    # teleport.dev/name on the frontend Service; required in teleport mode.
+    appName: ""
+    # Teleport cluster name, e.g. teleport.example.org; required in teleport mode.
+    issuer: ""
+    # JWT audience. Empty derives http://<frontend Service>.<namespace>.svc.<clusterDomain>:<port>.
+    audience: ""
+    # Empty lets the service derive https://<issuer>/.well-known/jwks.json.
+    jwksUrl: ""
+    # Cluster DNS domain used to derive the audience.
+    clusterDomain: cluster.local
+    # Extra labels and annotations on the frontend Service, for site-specific Teleport settings.
+    serviceLabels: {}
+    serviceAnnotations: {}
+  # Read only in dex mode; every other mode requires issuerUrl, backendUrl, existingSecret
+  # and grpcAddress to be empty.
+  dex:
+    # Dex issuer URL as Dex itself is configured. Empty means
+    # publicUrl + /auth/dex (NVIDIA Remediation Orchestrator proxies Dex under that path).
+    # The current application rewrites authorization endpoints to paths on the NRO
+    # origin. Custom issuer paths need separate proxy routing; use the default
+    # /auth/dex path with the supplied chart routing.
+    issuerUrl: ""
+    # In-cluster root URL of Dex that NVIDIA Remediation Orchestrator calls, e.g. http://dex.identity.svc:5556. Required in dex mode.
+    backendUrl: ""
+    # OAuth client ID registered in Dex. The Dex client's redirect URI must be publicUrl + /auth/callback.
+    clientId: remediation-orchestrator
+    # Existing Secret holding the Dex client secret. Required in dex mode.
+    existingSecret: ""
+    # Key in that Secret.
+    clientSecretKey: client-secret
+    # Dex gRPC address host:port. The current login page needs a working connector
+    # API with DEX_API_CONNECTORS_CRUD=true and at least one connector; an empty
+    # address has no generic sign-in fallback, even though the chart accepts it.
+    # The client uses plaintext gRPC, so keep it on a protected network.
+    grpcAddress: ""
+
+# Explicit acknowledgements for insecure development setups.
+development:
+  # Required to select auth.mode=developmentNone. Rejected in every other mode.
+  allowUnauthenticated: false
+  # Permits auth.mode=dex with an http://localhost (or 127.0.0.1) publicUrl and
+  # an http loopback Dex issuer. Requires ClusterIP and no ingress/httpRoute.
+  # Rejected in every other mode.
+  allowInsecureHttp: false
+
+# ---------------------------------------------------------------------------
+# Tenant configuration, relatedEnvironments
+# ---------------------------------------------------------------------------
+
+config:
+  # managedFile: mount a config.toml from this chart (toml) or from
+  #   existingConfigMap (key config.toml) at /etc/remediation-orchestrator/config.toml. NVIDIA Remediation Orchestrator
+  #   uploads it to the default tenant on every start, overwriting UI edits.
+  # database: mount nothing; configuration is owned by the database.
+  # Required; null is rejected.
+  mode: managedFile
+  # config.toml content (managedFile mode, mutually exclusive with existingConfigMap).
+  # No Helm tpl expansion is applied. Extension configToml fragments parse and
+  # reserialize the complete TOML; otherwise literal rendering is preserved.
+  # Keep secrets out; use the config's {env:NAME} or
+  # {file:/path} references. Example: csp = "example-provider" / datacenter = "local".
+  toml: ""
+  # TOML appended verbatim after config.toml (e.g. [modules.x] tables). Needs
+  # config.mode=managedFile with config.toml set; rejected with existingConfigMap and in
+  # database mode. Not passed through tpl. Must not
+  # repeat a key or table header from config.toml: the chart parses the combined
+  # file on every render and fails on repeats, as NVIDIA Remediation Orchestrator would.
+  # A fragment without a table header continues the last table of config.toml, so
+  # start extraToml with a header.
+  extraToml: ""
+  # Existing ConfigMap with a config.toml key (managedFile mode, mutually
+  # exclusive with toml). Helm cannot checksum it: roll the Deployment after changes.
+  existingConfigMap: ""
+
+# Links to other NVIDIA Remediation Orchestrator environments shown in the UI, rendered as
+# [[environments]] tables appended to the managed config.toml (needs config.mode=managedFile
+# with config.toml set; rejected with existingConfigMap and in database mode).
+# Each entry: {name, url, color (optional), description (optional)}, e.g.
+#   - name: staging
+#     url: https://remediation-orchestrator-staging.example.com
+#     color: "#3b82f6"
+#     description: Pre-production
+relatedEnvironments: []
+
+# ---------------------------------------------------------------------------
+# Telemetry and features
+# ---------------------------------------------------------------------------
+
+# OTLP/HTTP collector host:port. NVIDIA Remediation Orchestrator has no off switch; when empty
+# the variable is not set and the binary default (127.0.0.1:4318) applies, which
+# logs export errors if nothing listens there.
+telemetry:
+  metricsEndpoint: ""
+  tracesEndpoint: ""
+
+features:
+  # MAESTRO_ENABLE_ONBOARDING_UI. Rejected with auth.mode=developmentNone.
+  onboarding: false
+  # MAESTRO_ENABLE_DYNAMIC_MODULES. Rejected with auth.mode=developmentNone.
+  dynamicModules: false
+
+# ---------------------------------------------------------------------------
+# Exposure
+# ---------------------------------------------------------------------------
+
+service:
+  # ClusterIP, NodePort or LoadBalancer. developmentNone and the proxy modes (nvproxy,
+  # teleport, oidcProxy) require ClusterIP.
+  type: ClusterIP
+  # Service port (the container always listens on 6787).
+  port: 6787
+  annotations: {}
+
+# Kubernetes Ingress. Needs an existing ingress controller and TLS Secret.
+# Mutually exclusive with httpRoute.
+ingress:
+  enabled: false
+  # ingressClassName; empty uses the cluster default.
+  className: ""
+  annotations: {}
+  # Existing kubernetes.io/tls Secret. Required when enabled.
+  tlsSecretName: ""
+  # Extra hostnames (strings) served in addition to the publicUrl host.
+  extraHosts: []
+
+# Gateway API HTTPRoute. Needs the Gateway API CRDs: the chart checks for the exact
+# capability gateway.networking.k8s.io/v1/HTTPRoute (offline: --api-versions
+# gateway.networking.k8s.io/v1/HTTPRoute). Mutually exclusive with ingress. The route
+# sends every path (PathPrefix /) to NVIDIA Remediation Orchestrator (or the nginx proxy).
+httpRoute:
+  enabled: false
+  annotations: {}
+  # Gateways to attach to. Required when enabled, e.g.
+  #   - name: public-gateway
+  #     namespace: gateway-system
+  parentRefs: []
+  # Hostnames; empty means the publicUrl hostname.
+  hostnames: []
+
+metrics:
+  # Prometheus Operator ServiceMonitor scraping GET /metrics on the http port.
+  # Needs the Prometheus Operator CRDs: the chart checks for the exact capability
+  # monitoring.coreos.com/v1/ServiceMonitor (offline: --api-versions
+  # monitoring.coreos.com/v1/ServiceMonitor).
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    # Must not exceed interval.
+    scrapeTimeout: 10s
+    # Extra labels, e.g. the release label your Prometheus selects on. They override
+    # commonLabels; chart-owned label keys override them.
+    labels: {}
+    # Namespace for the ServiceMonitor; empty means the release namespace.
+    namespace: ""
+
+# PodDisruptionBudget for the NVIDIA Remediation Orchestrator pods.
+podDisruptionBudget:
+  # auto: create it only when replicaCount > 1. true: always (needs
+  # replicaCount >= 2). false: never.
+  enabled: auto
+  # Set exactly one of minAvailable and maxUnavailable; set the other to null.
+  minAvailable: 1
+  maxUnavailable: null
+
+# NetworkPolicy for the NVIDIA Remediation Orchestrator pods (needs a CNI that enforces it). With
+# temporal.uiProxy.enabled it also covers the nginx proxy and the Temporal web UI.
+networkPolicy:
+  enabled: false
+  # Sources allowed to reach NVIDIA Remediation Orchestrator on 6787 (and nginx on 8080 with the proxy).
+  # They also apply to extension ports with ingressFrom ingressPeers.
+  # Empty permits every source; supply peers to restrict it. Include the helm
+  # test Pod (app.kubernetes.io/component: test) if you run helm test, and your
+  # Prometheus pods if metrics.serviceMonitor is enabled (examples/secure.yaml
+  # shows a namespace and pod selector pair to adapt). /metrics shares the HTTP
+  # port, so in the proxy modes a scrape peer also reaches the port the identity
+  # layer guards; the chart adds none for you.
+  # The proxy modes (nvproxy, teleport, oidcProxy) require at least one peer, and each peer needs matchLabels or matchExpressions on its selectors
+  # (a namespaceSelector, when present, included) or an ipBlock with a prefix from /8 to /32
+  # (IPv4) or /32 to /128 (IPv6).
+  ingressPeers: []
+  # When true, only the rules in egress are allowed; an empty list denies all
+  # egress. Cover DNS, PostgreSQL, Temporal, Dex, telemetry and module targets.
+  restrictEgress: false
+  egress: []
+
+# ---------------------------------------------------------------------------
+# Extensions
+# ---------------------------------------------------------------------------
+
+# What extensions add to the NVIDIA Remediation Orchestrator pod and managed config, keyed by extension name
+# (a lowercase DNS label, at most 45 characters; the templates reject other names with
+# a message that names the key). Helmfile fills this from built-in
+# or private extensions; with plain Helm, start from the extension's chart examples.
+# Helmfile consumes extensionPath and enabled in state; chart entries contain rendered contributions.
+# Each entry may set:
+#   env:           EnvVar objects. MAESTRO_ names are allowed, except names the
+#                  chart sets.
+#   ports:         container ports {name, containerPort, protocol, ingressFrom,
+#                  ingressPeers}. protocol defaults to TCP. With networkPolicy.enabled
+#                  each port gets its own ingress rule: ingressFrom ingressPeers (the
+#                  default) admits networkPolicy.ingressPeers, portPeers admits only the
+#                  port's own ingressPeers (NetworkPolicyPeer objects, at least one), and
+#                  any admits every source. ingressPeers is rejected with any other
+#                  ingressFrom. Port peers never reach 6787 or the nginx proxy.
+#   volumes:       Volume objects with a name and exactly one source: configMap,
+#                  secret, emptyDir, persistentVolumeClaim, or projected whose sources
+#                  are configMap, secret or downwardAPI. Every other source (hostPath,
+#                  csi, nfs, a projected serviceAccountToken, ...) fails the schema.
+#   volumeMounts:  VolumeMount objects, each naming a volume of the same extension.
+#   singleReplica: true requires replicaCount 1 and deploymentStrategy.type Recreate.
+#   configToml:    Literal TOML fragment merged recursively into the complete managed TOML.
+#                  Only [modules.<module>] tables: any other top-level key, or a
+#                  modules.<module> that is not a table, fails.
+#                  Equal values/types are allowed; differing ones conflict, and the
+#                  message names who set the existing value. Arrays are atomic.
+#                  Fragments that parse to a nonempty table require managedFile and
+#                  chart-rendered config.toml; database mode and existingConfigMap are
+#                  not supported. No tpl expansion. Empty, whitespace-only and
+#                  comment-only fragments are no-ops; a table header alone is not.
+# Env names, port names, port/protocol pairs, volume names and normalized mount paths
+# must not collide with the chart's own, another extension's or the extra* values below.
+# The chart reserves http and 6787/TCP. TCP and UDP can share a number with distinct names.
+# Empty or null entries are no-ops; null list fields are invalid.
+extensions: {}
+
+# ---------------------------------------------------------------------------
+# Module access to the cluster and extension points
+# ---------------------------------------------------------------------------
+
+# Namespace-scoped Role/RoleBinding for modules that call the Kubernetes API,
+# plus pod token automount. Rules are required, wildcards and nonResourceURLs
+# are rejected. No ClusterRole is created.
+kubernetesAccess:
+  enabled: false
+  # e.g. [{apiGroups: [""], resources: [pods], verbs: [get, list]}]
+  rules: []
+
+# Extra container environment (standard EnvVar objects). Names must be unique
+# and must not start with MAESTRO_ (the chart owns those).
+extraEnv: []
+# Extra envFrom sources. Explicit chart and extension env values take precedence.
+extraEnvFrom: []
+# Extra pod volumes and container mounts. Names tmp, config and temporal-tls,
+# the chart's own mount paths, and every extension's volume names and mount paths
+# are reserved. Each extraVolumeMounts entry must name an extraVolumes entry.
+extraVolumes: []
+extraVolumeMounts: []
+
+# ---------------------------------------------------------------------------
+# helm test
+# ---------------------------------------------------------------------------
+
+# `helm test` runs a curl Pod that requests /status (database and Temporal check).
+tests:
+  enabled: true
+  image:
+    repository: curlimages/curl
+    tag: 8.21.0
+    digest: ""
+    pullPolicy: IfNotPresent
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      memory: 64Mi

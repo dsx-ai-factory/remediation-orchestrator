@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# This request workflow has no catalog access.
+# Its completion starts the trusted default-branch controller via workflow_run.
+name: Guardwords request
+
+on:
+  merge_group:
+    types: [checks_requested]
+    branches: [main]
+  push:
+    branches:
+      - '**'
+      - '!gh-readonly-queue/**'
+
+permissions: {}
+
+jobs:
+  request:
+    if: github.repository == 'dsx-ai-factory/remediation-orchestrator' && vars.GUARDWORDS_ENABLED == 'true'
+    runs-on: linux-amd64-cpu4
+    timeout-minutes: 5
+    steps:
+      - name: Request scan of this commit
+        run: echo 'The trusted controller will scan the commit recorded by GitHub.'

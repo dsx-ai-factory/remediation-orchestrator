@@ -1,0 +1,654 @@
+# NVIDIA Remediation Orchestrator chart
+
+This chart installs the NVIDIA Remediation Orchestrator (NRO) server as one Deployment.
+The server runs the API, UI, Temporal worker and indexers. The chart also creates a
+Service. Optional resources include Ingress or Gateway API HTTPRoute, Prometheus
+ServiceMonitor, PodDisruptionBudget and NetworkPolicies. An optional nginx proxy serves
+the Temporal UI under `/temporal`.
+
+It does not install PostgreSQL, Temporal, Dex or an OpenTelemetry collector, and it
+generates no credentials. Its only hook is the Helm test; it has no install or upgrade
+hooks. Provision those dependencies before installing this chart, then configure it with
+the existing Secrets and service addresses. The `0.1.0` chart is experimental; rendering
+an example does not certify its placeholder endpoints or image digest.
+
+For Helmfile's coordinated installation, follow a
+[quick start](../../README.md#install-the-stack); Helmfile can also use
+[existing backing services](../../docs/configuration/services.md#use-existing-backing-services).
+Use plain Helm when you want to manage the charts separately. Prepare PostgreSQL and
+Temporal first. By default, then install the
+[bootstrap chart](../remediation-orchestrator-bootstrap/README.md); it prepares the
+Temporal namespace and migrates the NRO database schema. Install this chart after its
+Jobs complete. With the [startup-migration alternative](#database-migrations), NRO
+migrates the schema itself, so an installation that prepares Temporal another way can
+omit the bootstrap chart.
+Terms such as DSN, JWKS and pgx are defined in the [glossary](../../docs/reference/stack.md#glossary).
+
+## Requirements
+
+| Requirement | Detail |
+| --- | --- |
+| Helm | 3.19.4 or later, including Helm 4 (CI tests 3.19.4 and 4.3.0) |
+| Kubernetes | 1.21 or later, per `kubeVersion: ">=1.21.0-0"` in `Chart.yaml` |
+
+`Chart.yaml` cannot express a Helm version constraint, so check `helm version` before
+installing; the install notes repeat the supported versions. The Kubernetes floor comes
+from the `policy/v1` PodDisruptionBudget; HTTPRoute and ServiceMonitor are CRDs with
+their own requirements. The stack's
+[support matrix](../../docs/reference/tools.md#support-matrix)
+covers the whole stack, which needs a newer cluster.
+
+Helm 4.0.0's `helm template` renders with Kubernetes 1.20 capabilities by default and
+rejects the chart's 1.21 floor. Pass `--kube-version 1.21.0` or later to it; this is a
+rendering default, and the floor stays 1.21.
+
+Use TOML 1.0 syntax when sharing values across Helm versions; Helm 4.1 and later also
+accept TOML 1.1. Only Helm 4.1 and later reject duplicate array-valued keys
+([Configuration and scripts](#configuration-and-scripts)).
+
+The chart parses its TOML with Helm's native `fromToml` and serializes merged extension
+fragments with native `toToml`, both present in Helm 3.19.4 and 4.x. The chart checks the
+encoded text and fails with a fixed message if encoding fails, so encoder output, which
+can quote configuration values, is never printed. Each Helm version bundles its own TOML
+library ([v1.5.0](https://raw.githubusercontent.com/BurntSushi/toml/v1.5.0/README.md) in
+3.19.4 and 4.0, [v1.6.0](https://raw.githubusercontent.com/BurntSushi/toml/v1.6.0/README.md)
+from 4.1), so rendered TOML formatting can differ. The
+[validation limits](../../VALIDATION.md#limits) describe the tested Helm versions.
+
+## Quick start
+
+NRO publishes no image. Build one in an application source checkout
+([Build the NRO image](../../docs/operations/images.md#build-the-nro-image)) or use a compatible
+image you already have. Load or push the image, and use the same image for
+`remediation-orchestrator-bootstrap`. The image must contain `/bin/maestro`,
+`/var/static/dist`, the `/bin/database-ready` probe that bootstrap runs with its retry
+flags, and runtime libraries, and run as UID 10001. To install the whole
+stack (databases, Temporal, collector, bootstrap and this chart) use the Helmfile
+instead; see the [quick starts](../../README.md#install-the-stack).
+
+### Install with plain Helm
+
+1. Provision PostgreSQL and Temporal, create the Kubernetes namespace, and create the
+   Secrets your values reference in it.
+2. Install the [bootstrap chart](../remediation-orchestrator-bootstrap/README.md#install)
+   in that namespace and wait for its Jobs.
+3. Change to this chart's directory, `charts/remediation-orchestrator` under the Helm
+   module root, copy `examples/secure.yaml` to `my-values.yaml` and replace every
+   placeholder.
+4. Render the values. The `--api-versions` flag stands in for the ServiceMonitor CRD
+   offline; drop it if you disable the ServiceMonitor. Continue only after the render
+   succeeds and you have reviewed its output; it changes nothing in the cluster.
+
+```sh
+# Render the chart with your values for review.
+helm template remediation-orchestrator . -f my-values.yaml \
+  --namespace remediation-orchestrator --api-versions monitoring.coreos.com/v1/ServiceMonitor
+```
+
+5. Select the target cluster
+   ([Select the cluster](../../docs/configuration/environments.md#select-the-cluster)), then install and run
+   the Helm test. These commands change the cluster:
+
+```sh
+# Make the target cluster the current context.
+kubectl config use-context CONTEXT
+# Clear the override that would send Helm to another cluster.
+unset HELM_KUBECONTEXT
+# Install or upgrade NRO and wait until it is ready.
+helm upgrade --install remediation-orchestrator . \
+  --namespace remediation-orchestrator -f my-values.yaml --wait --timeout 15m
+# Run the chart's health test and print its output.
+helm test remediation-orchestrator --namespace remediation-orchestrator --logs
+```
+
+### Try the example on the local stack
+
+This path needs the local Helmfile stack already running: follow
+[Quick start: Local K8s](../../docs/quick-start/local-k8s.md), which creates the kind cluster,
+loads the image as `remediation-orchestrator:local`, and installs the dependencies with
+the Temporal namespace `default` that `examples/local.yaml` uses.
+
+The `helm upgrade` below replaces the values of the Helmfile-managed
+`remediation-orchestrator` release with the example's values. They stay in effect until
+a later `helmfile -f ./helmfile -e local sync` from the Helm module root reapplies the
+Helmfile's values; Helmfile does not do this on its own. Use these commands only to try
+the example.
+The Helmfile's pinned context does not change your kubeconfig's current context, so
+select the kind cluster first and confirm it
+([Select the cluster](../../docs/configuration/environments.md#select-the-cluster)). From the Helm module root:
+
+```sh
+# Make the kind cluster the current context.
+kubectl config use-context kind-remediation-orchestrator
+# Clear the override that would send Helm to another cluster.
+unset HELM_KUBECONTEXT
+# Enter the chart directory.
+cd charts/remediation-orchestrator
+# Lint the chart with the example values.
+helm lint --strict . -f examples/local.yaml
+# Render the example for review.
+helm template remediation-orchestrator . -f examples/local.yaml --namespace remediation-orchestrator
+# Replace the release's values with the example's and wait until NRO is ready.
+helm upgrade --install remediation-orchestrator . \
+  --namespace remediation-orchestrator -f examples/local.yaml --wait --timeout 15m
+# Run the chart's health test and print its output.
+helm test remediation-orchestrator --namespace remediation-orchestrator --logs
+# Forward the NRO web UI to http://127.0.0.1:6787.
+kubectl --namespace remediation-orchestrator \
+  port-forward --address 127.0.0.1 service/remediation-orchestrator 6787:6787
+```
+
+The example installs only NRO; it uses the databases, Temporal namespace and collector the
+Helmfile provisioned. Rendering it alone does not test those connections. After `helm test`
+passes, use the port-forward to check `http://127.0.0.1:6787/status` from the host as well.
+
+- `examples/local.yaml`: no login (`developmentNone`),
+  image `remediation-orchestrator:local` with `pullPolicy: Never`, loaded into a
+  kind cluster named `remediation-orchestrator` (the build, tag and
+  `kind load docker-image` commands are in the file's header). For isolated
+  development clusters only. It reads the database Secret `nro-db-app` and the
+  Temporal frontend `nro-temporal-frontend:7233` in the release namespace.
+- `examples/secure.yaml`: Dex login, HTTPS `publicUrl`, image by digest, Ingress,
+  ServiceMonitor, PodDisruptionBudget and NetworkPolicy. Every endpoint, Secret
+  name and the digest are placeholders. Its `replicaCount: 2` illustrates the
+  disruption budget; it is not a high-availability promise, and more than one replica
+  needs runtime qualification of overlapping workers for your module set. Its Ingress
+  also exposes the [endpoints without authentication](#endpoints-without-authentication),
+  including `/metrics`; decide on edge path rules before exposing it. Its ServiceMonitor
+  needs the Prometheus Operator CRDs, so render it offline with
+  `--api-versions monitoring.coreos.com/v1/ServiceMonitor`
+  ([Offline validation](#offline-validation)). Its NetworkPolicy admits Prometheus
+  through one peer that pairs a `namespaceSelector` for the `monitoring` namespace with a
+  `podSelector` for `app.kubernetes.io/name: prometheus`; change both to match your
+  monitoring namespace and Prometheus pod labels, or the scrape is blocked.
+
+## Important values
+
+The generated resource name must start with a lowercase letter for Kubernetes
+Services. If your release name starts with a digit, set `fullnameOverride` to a
+name such as `nro-1234`. Numeric label values and existing Secret or ServiceAccount
+names remain supported.
+
+Every key is documented in `values.yaml`. The table below lists the keys most
+installations set: the required connection and image settings, plus common
+authentication, exposure and runtime options.
+
+| Key | Meaning |
+| --- | --- |
+| `image.repository`, `image.tag` or `image.digest` | Required. Exactly one of tag or digest. The repository is lowercase and carries no tag or digest (OCI distribution reference syntax); `temporal.uiProxy.image` and `tests.image` follow the same rules. |
+| `publicUrl` | Browser-facing `scheme://host[:port]`, no path. A colon must be followed by a port. With `ingress.enabled`, or `httpRoute.enabled` and empty `httpRoute.hostnames`, the host must be a DNS name, not an IP address. Default `http://localhost:6787`. |
+| `environmentId` | `MAESTRO_ENVIRONMENT_ID`. Empty means the release name. |
+| `database.existingSecret`, `database.connectionStringKey` | Secret with the PostgreSQL URI (key default `uri`). Required. |
+| `database.poolMaxConnections` | `MAESTRO_DB_POOL_MAX_CONNECTIONS`; `0` leaves the binary default. |
+| `database.migrateOnStartup` | `false` (default): the bootstrap chart migrates the schema. `true`: NRO migrates it at startup. See [Database migrations](#database-migrations). |
+| `temporal.address`, `temporal.namespace` | Frontend `host:port` and an existing namespace. Required. |
+| `temporal.auth.mode` | `none`, `apiKey` or `mtls`, with the matching Secret references. |
+| `temporal.uiUrl` | Link to the namespace in the Temporal UI; derived when the proxy is on. When set, use an absolute HTTP(S) URL with a host and no query or fragment. Its decoded path must end with `/namespaces/<temporal.namespace>/`, for example `https://temporal.example.org/namespaces/remediation-orchestrator/`, because NRO appends `workflows/<workflow ID>/<run ID>/history` to it. Percent-encoded namespace characters are accepted. |
+| `temporal.ui.service`, `temporal.uiProxy.enabled` | Temporal UI Service and the nginx `/temporal` proxy. `temporal.uiProxy.image` takes exactly one of tag or digest. |
+| `auth.mode`, `auth.dex.*`, `auth.teleport.*` | How users sign in: `dex` (default), `developmentNone`, `nvproxy`, `teleport` or `oidcProxy`. `auth.dex` and `auth.teleport` hold the settings of those two modes; see [Authentication modes](#authentication-modes). |
+| `auth.authorizationProvider`, `auth.siteAdminGroups`, `auth.allowEmptySiteAdminGroups` | Who administers NRO; see [Authorization](#authorization). |
+| `config.mode`, `config.toml`, `config.extraToml`, `config.existingConfigMap` | Tenant configuration source. |
+| `relatedEnvironments` | Links to other NRO environments, rendered as `[[environments]]`. |
+| `telemetry.metricsEndpoint`, `telemetry.tracesEndpoint` | OTLP/HTTP `host:port`; unset when empty. |
+| `ingress.*`, `httpRoute.*` | Exposure through Ingress or Gateway API (not both). |
+| `metrics.serviceMonitor.*` | Prometheus Operator ServiceMonitor for `/metrics`. `scrapeTimeout` must not exceed `interval`. `labels` override `commonLabels`, and chart-owned label keys override both. |
+| `commonLabels`, `commonAnnotations`, `podLabels`, `podAnnotations`, `nodeSelector`, every `annotations` map, `metrics.serviceMonitor.labels`, `temporal.uiProxy.networkPolicy.webPodSelector`, `auth.teleport.serviceLabels`, `auth.teleport.serviceAnnotations` | Keys follow Kubernetes key syntax: a name of at most 63 characters, optionally after a lowercase DNS subdomain prefix of at most 253 characters and `/`. `webPodSelector` needs at least one label. |
+| `replicaCount`, `deploymentStrategy`, `podDisruptionBudget.*` | Scale, rollout and availability. |
+| `networkPolicy.*`, `kubernetesAccess.*` | Network restriction and namespace-scoped module RBAC. |
+| `extensions.<name>.*` | Pod settings and TOML configuration fragments supplied by extensions ([Extensions](#extensions)). |
+| `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` | Integration hooks for modules. |
+| `serviceAccount.create`, `serviceAccount.name` | The chart creates the ServiceAccount by default; with `create: false`, `name` is required and must name an existing one. |
+
+## How the public URL is used
+
+`publicUrl` is the single place to say where users reach NRO. Set it to the
+URL people type in the browser, and these follow from it:
+
+| Derived value | Result |
+| --- | --- |
+| `MAESTRO_HOST` | host and port of `publicUrl` |
+| `MAESTRO_AUTH_REDIRECT_URL` | `publicUrl` + `/auth/callback` (dex mode). Register this redirect URI in the Dex client. |
+| Dex issuer | `publicUrl` + `/auth/dex`, unless `auth.dex.issuerUrl` is set. Configure Dex with the same issuer. |
+| Ingress and HTTPRoute host | hostname of `publicUrl` (`ingress.extraHosts` and `httpRoute.hostnames` add or replace hosts) |
+| `temporal_ui_base_url` | `temporal.uiUrl`, else `publicUrl` + `/temporal/namespaces/<namespace>/` when the proxy is enabled, else not written |
+
+Dex mode requires an `https://` `publicUrl`. For a loopback-only development
+install over plain HTTP, set `development.allowInsecureHttp: true` together with
+an `http://localhost` `publicUrl`, with or without a port; this also requires ClusterIP and no
+Ingress or HTTPRoute. Every other mode rejects `development.allowInsecureHttp: true`.
+
+In nvproxy and teleport modes the chart exposes nothing itself (see
+[The proxy modes](#the-proxy-modes)), but `publicUrl` still sets
+`MAESTRO_HOST` and the Temporal UI link. Set it to the address users reach through the
+proxy or Teleport. In oidcProxy mode it also names the HTTPRoute host when `httpRoute` is on.
+
+## Authentication modes
+
+| `auth.mode` | Use it when | Who verifies the identity |
+| --- | --- | --- |
+| `dex` (default) | Users sign in through an existing Dex | NRO, against Dex |
+| `developmentNone` | You run an isolated development cluster | Nobody |
+| `nvproxy` | A proxy forwards the token in the `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie | The proxy |
+| `teleport` | Teleport application access is the entry point | NRO, against the Teleport cluster's keys |
+| `oidcProxy` | An OIDC-terminating proxy forwards a standard bearer token | The proxy |
+
+`dex` is the default; use it with an existing Dex. Behind a proxy, use `oidcProxy` for any
+proxy that forwards a standard bearer token; `nvproxy` applies only to a proxy that
+forwards the token in the `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie.
+
+### dex
+
+`auth.mode: dex` (default) signs users in through an existing Dex. The chart
+turns on UI authentication and fails unless `auth.dex.backendUrl`, `clientId` and
+`existingSecret` are set; the Secret holds the client secret under `clientSecretKey`
+(default `client-secret`). NRO proxies Dex under `/auth/dex`; the
+backend URL is the in-cluster Dex root such as `http://dex.identity.svc:5556`.
+`grpcAddress` must point to a working connector-list API for the current NRO login
+page. Enable `DEX_API_CONNECTORS_CRUD=true` in Dex and configure at least one
+connector. Although the chart accepts an empty address, the current application
+has no generic sign-in fallback; an empty address or failed connector request can
+leave login unavailable. The client uses plaintext gRPC, so keep that port on a
+protected network.
+
+Configure Dex's issuer as `publicUrl` + `/auth/dex` and leave `auth.dex.issuerUrl`
+empty for the supplied routing. The current application rewrites discovered
+authorization URLs to paths on the NRO origin, where it proxies only `/auth/dex/`.
+Setting a different issuer does not automatically route its endpoints; custom
+issuer paths need separately verified proxy routing.
+
+Choose a Dex connector that
+emits explicit group claims. Verify login, administrator access, denial of
+non-administrators and rejection of forged headers against your connector before
+relying on it. Only dex reads the `auth.dex` keys and `development.allowInsecureHttp`:
+every other mode rejects a non-empty `issuerUrl`, `backendUrl`, `existingSecret` or
+`grpcAddress`, and `allowInsecureHttp: true`.
+
+### developmentNone
+
+`auth.mode: developmentNone` disables login and authorization entirely. It
+needs `development.allowUnauthenticated: true` and rejects Ingress, HTTPRoute,
+NodePort/LoadBalancer, onboarding, dynamic modules and the Temporal UI proxy.
+Other workloads in the cluster can still reach the ClusterIP Service, so use an
+isolated cluster.
+
+### The proxy modes
+
+`nvproxy`, `teleport` and `oidcProxy` are the proxy modes: an identity layer in front of the
+service authenticates users, and it must be the only path to the pod. In each of them the
+chart:
+
+- requires `networkPolicy.enabled: true` with `ingressPeers` that select only the proxy or
+  Teleport agent pods, checked as described below;
+- requires `service.type: ClusterIP`, because a NodePort or LoadBalancer Service reaches the
+  pod from outside the cluster, often from a node address that no peer can tell apart from
+  the proxy;
+- rejects Ingress, which would reach the pod without the identity layer;
+- sets `MAESTRO_REQUIRE_UI_AUTH=true`, so a request that reaches the pod without an identity
+  cannot open a REPL session, even with `auth.authorizationProvider: none`.
+
+Every `networkPolicy.ingressPeers` entry must carry `matchLabels` or `matchExpressions` on its
+`podSelector` or `namespaceSelector`, or an `ipBlock` whose `cidr` is an address with a
+prefix from `/8` to `/32` for IPv4 or `/32` to `/128` for IPv6. A `namespaceSelector` needs
+labels or expressions of its own whenever it is present: `namespaceSelector: {}` beside a labelled
+`podSelector` selects that label in every namespace, so a pod anywhere in the cluster could
+pass as the proxy. Omit `namespaceSelector` to stay in the release namespace. The chart
+rejects these open shapes with a message that names the peer. It cannot tell whether a
+labelled selector or a narrow CIDR covers only the proxy; that check is yours. Prefer
+selectors, because an `ipBlock` admits every workload in its range.
+
+### nvproxy
+
+`auth.mode: nvproxy` is for a proxy that authenticates users and forwards their identity
+token in the `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie.
+The proxy must set or strip both on every request it forwards. The chart sets
+`MAESTRO_DISABLE_NVPROXY_AUTH=false`,
+`MAESTRO_AUTHORIZATION_PROVIDER` from `auth.authorizationProvider` and
+`MAESTRO_SITE_ADMIN_GROUPS` (see [Authorization](#authorization)), and leaves every Dex
+variable empty. The proxy, its login flow and its route to the `/temporal` UI live outside
+the chart, so the chart also rejects HTTPRoute and the Temporal UI proxy.
+
+### teleport
+
+`auth.mode: teleport` is for Teleport application access. The Teleport agent forwards each
+request with a signed `Teleport-Jwt-Assertion` header, and NRO verifies it against the
+JWKS of `auth.teleport.issuer` (the Teleport cluster name, required) with the expected
+audience. The chart sets:
+
+| Variable | Value |
+| --- | --- |
+| `MAESTRO_ENABLE_TELEPORT_AUTH` | `true` |
+| `MAESTRO_TELEPORT_ISSUER` | `auth.teleport.issuer` |
+| `MAESTRO_TELEPORT_AUDIENCE` | `auth.teleport.audience` (no surrounding whitespace; the binary rejects a blank value), else `http://<frontend Service>.<namespace>.svc.<auth.teleport.clusterDomain>:<port>` |
+| `MAESTRO_TELEPORT_JWKS_URL` | `auth.teleport.jwksUrl`, only when set: an `https://` URL, or `http://` on `localhost`, `127.0.0.1` or `[::1]` only, as the binary requires, with no user information, query or fragment; otherwise the binary uses `https://<issuer>/.well-known/jwks.json` |
+
+The frontend Service is the nginx proxy Service when `temporal.uiProxy.enabled` is true;
+otherwise, it is the NRO Service. The chart gives it the required annotation
+`teleport.dev/name: <auth.teleport.appName>`, plus `auth.teleport.serviceAnnotations` and
+`auth.teleport.serviceLabels`, so a Teleport agent with Kubernetes app discovery can
+publish it. The derived audience matches the URI such an
+agent uses; set `audience` when your Teleport app uses another URI. The Teleport agent and
+its app definition live outside the chart. The chart also rejects HTTPRoute. The Temporal
+UI proxy is allowed; nginx forwards the Teleport header to the authorization check.
+
+### oidcProxy
+
+`auth.mode: oidcProxy` is for an OIDC-terminating proxy in front of the service, such as
+an Envoy Gateway `SecurityPolicy` or oauth2-proxy. The proxy must authenticate every
+request to the route, browsers and bearer tokens alike, and forward the token in the
+`Authorization: Bearer` header or the `nvproxyIdToken` cookie. The chart sets
+`MAESTRO_ENABLE_OIDC_AUTH=true`, keeps `MAESTRO_DISABLE_NVPROXY_AUTH=false` and leaves every
+Dex variable empty.
+
+NRO reads the claims of the first token it finds in the `Authorization` header, the
+`X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie, in that order. The proxy must
+validate or strip all three before forwarding the request. An Envoy Gateway
+`SecurityPolicy` does this when its JWT provider extracts tokens from all three and its
+authorization denies requests without a valid token.
+
+The NVProxy provider stays on because an OIDC proxy can carry a browser session in a cookie
+alone: an Envoy Gateway `SecurityPolicy` can name its ID-token cookie `nvproxyIdToken`, and
+the browser's requests then reach NRO with no `Authorization` header. Without the NVProxy
+provider those sessions would have no identity.
+
+The chart cannot verify that the proxy's policy exists or covers the route. The rendered
+NetworkPolicy restricts sources only when the cluster enforces it; verify that its peers
+and any other effective policies admit only the intended identity layer. `httpRoute` is allowed
+and is where a Gateway policy usually attaches; the chart does not require it. For Envoy
+Gateway, select the Envoy data plane pods in `ingressPeers`. The Temporal UI proxy is
+allowed; nginx forwards the cookie and `Authorization` header to the authorization check.
+
+### Environment by mode
+
+| `auth.mode` | `MAESTRO_DISABLE_NVPROXY_AUTH` | `MAESTRO_ENABLE_OIDC_AUTH` | `MAESTRO_ENABLE_TELEPORT_AUTH` | `MAESTRO_REQUIRE_UI_AUTH` | `MAESTRO_AUTHORIZATION_PROVIDER` |
+| --- | --- | --- | --- | --- | --- |
+| `dex` | `true` | `false` | `false` | `true` | `auth.authorizationProvider` |
+| `developmentNone` | `true` | `false` | `false` | `false` | `none` |
+| `nvproxy` | `false` | `false` | `false` | `true` | `auth.authorizationProvider` |
+| `teleport` | `true` | `false` | `true` | `true` | `auth.authorizationProvider` |
+| `oidcProxy` | `false` | `true` | `false` | `true` | `auth.authorizationProvider` |
+
+`MAESTRO_REQUIRE_UI_AUTH=true` sends unauthenticated browsers to the Dex login only in dex
+mode; in the proxy modes its effect is that the REPL refuses a caller without an identity
+and lists only the caller's own sessions.
+
+### Authorization
+
+`auth.authorizationProvider: rbac` (default) derives roles from group claims, and users in
+`auth.siteAdminGroups` are site administrators. Write each group without commas or
+surrounding whitespace. With `rbac` an empty list fails, because
+every administrator route would be unreachable; set `auth.allowEmptySiteAdminGroups: true`
+to deploy that way on purpose. The flag fails once groups are listed, so remove it then.
+
+`auth.authorizationProvider: none` disables scope checks and is the binary's default. It
+does not itself require an identity. In the proxy modes, most routes therefore rely on
+the external proxy to authenticate requests. The REPL and Temporal UI exceptions are in
+[Environment by mode](#environment-by-mode) and [Temporal UI proxy](#temporal-ui-proxy).
+`auth.siteAdminGroups` must be empty, and
+`auth.allowEmptySiteAdminGroups` must stay `false`. developmentNone accepts
+either provider, always renders `none` and rejects `auth.allowEmptySiteAdminGroups: true`.
+Outside developmentNone mode, `helm install` and `helm upgrade` warn when authorization
+is disabled or the administrator group list is explicitly allowed to be empty.
+
+### Temporal credentials
+
+Temporal credentials are separate. `temporal.auth.mode: apiKey` needs
+`apiKey.existingSecret`; `mtls` needs `mtls.existingSecret` (optional `caKey`
+and `serverName`, files mounted at `/var/remediation-orchestrator/temporal-tls`). The two are
+mutually exclusive. `certKey`, `keyKey` and `caKey` must name distinct keys of that Secret,
+and `caKey` and `serverName` are accepted only with `mtls`. Secret contents never appear in
+rendered output.
+
+## Temporal UI proxy
+
+Set `temporal.uiProxy.enabled: true` and `temporal.ui.service` to put an nginx
+Deployment and Service in front of NRO. This requires `auth.mode: dex`, `teleport` or
+`oidcProxy`, so users can authenticate and receive authorization. It also requires
+`auth.authorizationProvider: rbac` with at least one `auth.siteAdminGroups` entry. The
+`/internal/authz/temporal` endpoint admits site administrators only, and denies every
+request while authorization is not enforced. Either opt-out would therefore leave the
+Temporal UI unreachable for everyone. nginx serves the Temporal web UI under
+`/temporal/`. It checks each request with NRO's `/internal/authz/temporal` before
+forwarding it. nginx returns 404 for `/internal/` and `/metrics`; its catch-all route
+forwards other paths to NRO. Ingress and HTTPRoute then route to the nginx Service
+(port 80) instead of the NRO Service. The Temporal UI itself must run with
+`TEMPORAL_UI_PUBLIC_PATH=/temporal`. The supplied Helmfile sets this automatically
+on its managed UI when the proxy is enabled. A request for `/temporal` without the
+trailing slash gets a relative 301 to `/temporal/`, keeping its query string. Every
+redirect nginx generates is relative. This preserves the browser's scheme, host and
+port behind TLS termination. nginx accepts request bodies up to 100m. With
+`networkPolicy.enabled` the chart also limits the Temporal web pods (selected by
+`temporal.uiProxy.networkPolicy.webPodSelector`, in the release namespace) to
+traffic from nginx. The proxy assumes the NRO binary
+serves `/internal/authz/temporal`, answering 204 to allow, 401 when
+unauthenticated and 403 when forbidden.
+
+`temporal.ui.port` is the Service port nginx connects to. The NetworkPolicy uses
+`temporal.uiProxy.networkPolicy.webPodPort` for the destination pod port instead.
+It defaults to `8080` and accepts either a port number or a named container port
+such as `http`. For a Service with `port: 80` and `targetPort: 8080`, set
+`temporal.ui.port: 80` and leave `webPodPort: 8080`.
+
+## Extensions
+
+`extensions` is a map keyed by extension name (a lowercase DNS label of at most 45
+characters). Each entry adds pod settings or managed TOML without forking the
+chart, through six fields: `env`, `ports`, `volumes`, `volumeMounts`, `singleReplica`
+and `configToml`. Extensions render in name order, after the chart's own entries and
+before `extraEnv`, `extraVolumes` and `extraVolumeMounts`; with `networkPolicy.enabled`
+each port gets its own ingress rule. `singleReplica: true` requires `replicaCount: 1` and
+`deploymentStrategy.type: Recreate`. The chart rejects collisions with the chart's own
+names and paths and with other extensions, naming the key. Mount paths are compared after
+normalization, so a path that repeats, contains or sits inside another mount collides, and
+no extension can mount over the service-account token or the system trust store. A null
+entry is a no-op.
+
+A port's `ingressFrom` picks the sources of its rule:
+
+| `ingressFrom` | Sources admitted to the port |
+| --- | --- |
+| `ingressPeers` (default) | `networkPolicy.ingressPeers`, without the nginx peer; every source when that list is empty |
+| `portPeers` | Only the port's own `ingressPeers` list of NetworkPolicy peers, which needs at least one entry |
+| `any` | Every source |
+
+A port's `ingressPeers` is accepted only with `ingressFrom: portPeers`. Use `portPeers`
+when a port needs sources that must not reach the HTTP port. For example, a Gateway may
+front a call-home listener while only an identity proxy may reach 6787. The port's rule
+names only that port, so its peers never reach 6787 or nginx. The proxy modes' peer
+checks still apply to `networkPolicy.ingressPeers` alone.
+
+An extension volume has a `name` and exactly one source from an allow list: `configMap`,
+`secret`, `emptyDir`, `persistentVolumeClaim`, or `projected` whose sources are
+`configMap`, `secret` or `downwardAPI`. The schema rejects every other source, so an
+extension cannot mount a node path (`hostPath`), reach storage drivers (`csi`, `nfs`) or
+project a token for the NRO ServiceAccount (`serviceAccountToken`), which the pod
+otherwise does not mount. The error names the rejected source, for example
+`- at '/extensions/<name>/volumes/<i>': additional properties 'hostPath' not allowed`,
+followed by a `'oneOf' failed` list of the allowed sources; a rejected projected source
+reports at `.../projected/sources/<j>`. A volume with two sources fails with
+`'oneOf' failed, subschemas 0, 1 matched`. The operator's own `extraVolumes` take any
+source.
+
+The Helmfile in this module does not set this map, and its `remediation-orchestrator`
+passthrough rejects it.
+
+## Configuration and scripts
+
+A tenant is a configuration and script scope within one NRO installation. Application
+modules are integrations configured under `[modules.<name>]` in its TOML configuration;
+they are separate from the `nro_helm` Bazel module.
+
+`config.mode: managedFile` mounts `/etc/remediation-orchestrator/config.toml` from exactly one of
+`config.toml` (rendered into a chart ConfigMap) or `config.existingConfigMap`
+(which must contain the key `config.toml`). NRO uploads this file to the
+default tenant on every start, so Helm-owned configuration overwrites UI edits.
+The chart hashes its rendered configuration into the pod's `checksum/config`
+annotation to restart NRO when that configuration changes. This
+computed value takes precedence over `podAnnotations`; other pod annotations are
+preserved.
+
+`config.mode: database` mounts nothing and keeps configuration in the database;
+`config.toml` and `existingConfigMap` must then be empty.
+
+`config.toml` and `config.extraToml` are not passed through Helm `tpl`, so `{{ }}`
+text remains literal. Keep secrets out of the file and use
+the module's `{env:NAME}` or `{file:/path}` references.
+
+For chart-rendered TOML the file is built in this order: `temporal_ui_base_url`
+(when known, see above), `config.toml`, `config.extraToml`, then one
+`[[environments]]` table per `relatedEnvironments` entry (`name`, `url`, and
+optional `color` and `description`). Do not set a top-level `temporal_ui_base_url`
+yourself when the chart writes it; that fails. `extraToml` and `relatedEnvironments` need
+`config.toml` and are rejected with an external ConfigMap or database mode.
+
+The chart parses this assembled document on every render with Helm's native TOML parser, even
+when no extension contributes configuration. `extraToml` is appended as text, so it must
+not repeat a key or table header from `config.toml` (add keys to an existing table in
+`config.toml` itself), and `config.toml` must not define a plain `[environments]` table when
+`relatedEnvironments` is set. A fragment without a table header continues the last table
+of `config.toml`, so start `extraToml` with a header. If the parser rejects the document,
+the chart fails with a message naming `config.toml`, `config.extraToml` and the generated
+settings; the parser's own message is withheld because it can quote configuration values.
+
+Helm 3.19.4 and 4.0 parsers accept repeated array-valued keys. When no extension
+contributes configuration, those invalid duplicates remain in the rendered TOML. When an
+extension contributes configuration, re-encoding silently keeps the last array. Do not
+rely on those versions to catch this case. Lint or render the same values with Helm 4.1
+or later for strict duplicate-key validation.
+
+Extensions can add literal TOML through `configToml`, in `[modules.<module>]` tables
+only; the chart rejects a fragment that sets any other key. The chart merges fragments
+into the complete managed document and rejects conflicting values or types; an
+extension cannot override operator settings. A conflict message names the extension, the
+dotted key and the owner of the existing value: `config.toml or config.extraToml`, or an
+earlier extension in name order. A fragment counts only when it parses to a nonempty
+table, so blank and comment-only fragments are no-ops, while a table header alone
+(`[modules.x]`) adds that table. Fragments that count require chart-rendered `config.toml`
+and fail with database mode or an existing ConfigMap. Composition can reformat TOML and
+remove comments; without such fragments the original rendering is preserved byte for byte.
+
+The chart does not ship or load scripts. Deploy them to each tenant through the
+script bundle API, a plan request and then a deploy request. `maestroctl scripts deploy`
+does both from a script repository, as the
+[script deployment guide](../../../docs/docs/guides/deploying-scripts.md)
+describes; the Helm module's [script deployment overview](../../docs/operations/maintenance.md#deploy-workflow-scripts)
+summarizes it.
+With any mode other than `developmentNone`, the caller needs the
+`script-uploader` role in the tenant. The chart sets
+`MAESTRO_LOAD_SCRIPTS_FROM_FOLDER` and `MAESTRO_LOAD_LATEST_SCRIPTS_AT_STARTUP`
+empty, so the legacy startup loader stays off.
+
+## Operational notes
+
+| Topic | What to know | Configured by |
+| --- | --- | --- |
+| Rollout | `Recreate` by default, so an ordinary Deployment-controlled upgrade stops old NRO pods before new ones start, and two NRO versions do not run workers and startup logic at once. Move to `RollingUpdate` only after testing your modules with overlapping replicas. | `deploymentStrategy` |
+| Bootstrap | Install `remediation-orchestrator-bootstrap` with `--wait --wait-for-jobs` before this chart; it prepares Temporal and, by default, migrates the schema. See [Database migrations](#database-migrations). | the bootstrap chart, `database.migrateOnStartup` |
+| External configuration | Helm cannot checksum external ConfigMaps or Secrets. After changing one, restart the Deployment (`kubectl rollout restart`) or use a reloader. Chart-rendered config rolls the pods automatically. | `config.existingConfigMap`, credential Secrets |
+| Health checks | `/healthz` and `/readyz` are shallow on purpose, so the UI stays up when a dependency is down. `helm test` calls `/status`, which checks the database and Temporal. Exposure of these paths is covered in [Endpoints without authentication](#endpoints-without-authentication). | `probes`, `tests` |
+| Pod security | By default the pod runs non-root (UID 10001) with a read-only root filesystem, dropped capabilities, the RuntimeDefault seccomp profile and no service-account token; Module RBAC below mounts one. You may add fields, but the chart rejects `runAsNonRoot` other than true, a seccomp profile other than RuntimeDefault or Localhost, a writable root filesystem, privilege escalation and a `capabilities.drop` without `ALL`. | `podSecurityContext`, `securityContext` |
+| Module RBAC | `kubernetesAccess.enabled` adds a namespace-scoped Role and mounts the token. Rules are required; wildcards and nonResourceURLs are rejected, and no ClusterRole is made. | `kubernetesAccess` |
+| Disruption budget | `enabled: auto` creates the budget only when `replicaCount > 1`; `true` requires at least two replicas. Set exactly one of `minAvailable` and `maxUnavailable`, and the other to `null`. | `podDisruptionBudget` |
+| NetworkPolicy | Off by default. The [proxy modes](#the-proxy-modes) require it with `ingressPeers` and also check each peer. It needs a CNI that enforces NetworkPolicy. An empty `ingressPeers` allows all sources; extension ports follow it unless they set `ingressFrom: any` or `portPeers` ([Extensions](#extensions)). With `restrictEgress: true` an empty `egress` list denies all egress, so list DNS, PostgreSQL, Temporal, Dex, telemetry and module targets. Allow the helm test pod (`app.kubernetes.io/component: test`) as an ingress peer, and Prometheus when the ServiceMonitor is on. `/metrics` shares the HTTP port, so in the proxy modes a scrape peer also reaches the port the identity layer guards; the chart never adds one, so decide whether to admit Prometheus there. | `networkPolicy` |
+| Extra env and volumes | `extraEnvFrom` supplies module variables; explicit chart, extension and `extraEnv` entries take precedence over it. Database, Dex and Temporal credentials come from their dedicated Secret references, not `extraEnvFrom`. `extraEnv` names must be unique, cannot start with `MAESTRO_` and cannot repeat an extension's env name. `extraVolumes` cannot use `tmp`, `config`, `temporal-tls` or an extension's volume names, and `extraVolumeMounts` cannot overlap the chart's paths or an extension's mounts. | `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` |
+| ServiceMonitor | Scrapes `GET /metrics` on the `http` port of the NRO Service. Requires the cluster (or `--api-versions`) to report `monitoring.coreos.com/v1/ServiceMonitor`; the bare group is not enough, and enabling it without that API fails the render. | `metrics.serviceMonitor` |
+| HTTPRoute | Requires the cluster (or `--api-versions`) to report `gateway.networking.k8s.io/v1/HTTPRoute`; enabling it without that API fails the render. | `httpRoute` |
+| Telemetry | Optional. When empty the variables are not set and the binary default (127.0.0.1:4318) applies, which logs export errors if nothing listens there. | `telemetry` |
+| Renames | Changing `nameOverride` or the release name changes the Deployment selector, and `fullnameOverride` renames resources. Plan replacements before changing them on an existing installation. | `nameOverride`, `fullnameOverride` |
+| Null overrides | A `null` override fails validation; see [Null overrides](#null-overrides). | every key |
+
+### Database migrations
+
+Each install needs exactly one schema migrator; `database.migrateOnStartup` chooses it:
+
+| Value | Who migrates | NRO at startup |
+| --- | --- | --- |
+| `false` (default) | The bootstrap chart's migration Job, installed first | Checks the schema version and exits while the schema is behind (`MAESTRO_DISABLE_STARTUP_SCHEMA_MIGRATIONS=true`) |
+| `true` | NRO | Applies pending migrations before it opens its port (`MAESTRO_DISABLE_STARTUP_SCHEMA_MIGRATIONS=false`) |
+
+Set `true` only for an install that does not run the bootstrap migration Job. If you
+still install the bootstrap chart for its Temporal Job, set `migrations.enabled: false`
+there. With `true`:
+
+- NRO migrates with the connection string in `database.existingSecret`, so that user
+  needs schema-management privileges and keeps them while NRO serves. The bootstrap
+  chart can give its Job a separate credential (`migrations.existingSecret`); startup
+  migrations cannot.
+- Replicas that start together wait on a PostgreSQL session advisory lock, so each
+  migration runs once. Session locks do not work through a pooler in transaction mode;
+  connect directly or through a session-mode pooler.
+- The startup probe fails until migrations finish. A migration that outlasts
+  `probes.startup` (300 seconds by default) restarts the container mid-migration, so
+  raise `probes.startup.failureThreshold` before an upgrade with long migrations.
+- With the default `Recreate` strategy, old pods stop before new pods migrate. With
+  `RollingUpdate`, old pods keep serving against the schema the new pods are changing.
+
+The Helmfile stack always runs the bootstrap migration Job and rejects this key in the
+`remediation-orchestrator` passthrough.
+
+### Null overrides
+
+Helm deletes a key set to `null` in a later values file instead of restoring the chart
+default. The schema therefore requires every key that has a default, at every level, and
+a null override fails with `at '/path': missing property 'key'`. Remove the override
+instead. Schema validation is required; `--skip-schema-validation` is unsupported.
+
+Null is allowed only in these places:
+
+| Key | Why null is allowed |
+| --- | --- |
+| `nameOverride`, `fullnameOverride` | Null means no override, like the empty default. |
+| `podAnnotations` | Null adds no annotations, like `{}`; the render does not change. |
+| `extensions` | Null means no contributions. |
+| `podDisruptionBudget.minAvailable` | Null selects `maxUnavailable` instead. |
+| `podDisruptionBudget.maxUnavailable` | Null selects `minAvailable` instead. |
+| Entries of free-form maps such as `resources` and the label maps | Null removes one default entry; for example `resources.limits: null` drops the default memory limit. |
+
+### Endpoints without authentication
+
+NRO serves these paths without a login in every authentication mode. The Ingress (`/`,
+`Prefix`) and the HTTPRoute (`PathPrefix /`) route every path to the Service, so they are
+public wherever NRO is exposed. Path-level restriction belongs to the Gateway or the ingress
+controller, not to this chart. With `temporal.uiProxy.enabled`, both send traffic to
+nginx. nginx blocks `/metrics` and `/internal/`; its catch-all route forwards other
+paths outside `/temporal/` to NRO. In nvproxy and teleport
+modes the chart renders neither, and the paths are reachable wherever the proxy or Teleport
+forwards them; restrict them there. In oidcProxy mode the proxy's policy applies to them
+too, unless it exempts them.
+
+| Path | What it reveals | Reached through | How to restrict it today |
+| --- | --- | --- | --- |
+| `/metrics` | Every application metric in Prometheus text format, Go runtime and process metrics, and `target_info` with the environment ID, datacenter, CSP (cloud service provider), NRO version and pod name | Ingress or HTTPRoute without the proxy. The proxy answers 404 for it. | Enable the proxy, or use path rules at the Gateway or ingress controller (below) |
+| `/status` | JSON with `ok` or `degraded` and one `ok` or `failed` per database and Temporal check, with HTTP 503 when degraded; no error details. A request can run database lock checks; results are cached for 10 seconds. | Ingress or HTTPRoute, with or without the proxy | Path rules at the Gateway or ingress controller (below) |
+| `/healthz`, `/readyz` | The text `OK`, which shows only that the process serves HTTP | Ingress or HTTPRoute, with or without the proxy | Path rules at the Gateway or ingress controller (below) |
+
+In-cluster callers such as probes and `helm test` reach the NRO pod or Service directly, so
+blocking these paths at the edge does not affect them.
+
+- HTTPRoute: the chart routes `PathPrefix /` only. At the Gateway, attach a second
+  HTTPRoute, outside this chart, for the same hostname with `Exact` matches on these paths
+  and send them where you choose; Gateway API gives an `Exact` match precedence over
+  `PathPrefix /`.
+- Ingress: the chart routes `/` only, and a standard Ingress cannot exclude a path. Use the
+  proxy, or your controller's own path rules through `ingress.annotations`.
+- NetworkPolicy filters by source and port, not by path. `networkPolicy.ingressPeers` keeps
+  other pods off port 6787 but does not stop the ingress controller or Gateway from
+  forwarding these paths.
+
+## Offline validation
+
+No cluster is needed. From `helm/`, `bazel test //:remediation_orchestrator_chart_test`
+runs this chart's suite, `ci/test.py`, with the pinned tools
+([validation guide](../../VALIDATION.md)).
+By hand, render with `helm template` and pass optional kinds by exact group/version/Kind,
+such as `--api-versions monitoring.coreos.com/v1/ServiceMonitor` or
+`gateway.networking.k8s.io/v1/HTTPRoute`; with Helm 4.0.0, also pass a `--kube-version`
+([Requirements](#requirements)). `helm lint` does not stop on the chart's
+validation failures, so rely on `helm template` for fail-closed checks.
+
+## Versions
+
+The chart's `version` tracks changes to the chart, independently of NRO. When you
+release the chart, set its `appVersion` to the latest published NRO semantic version:
+the NRO release tag without its `maestro-v` prefix, keeping any
+prerelease suffix. `appVersion` is informational; the deployed image is always set
+through `image.tag` or `image.digest`.

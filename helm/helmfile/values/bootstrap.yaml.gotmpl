@@ -1,0 +1,62 @@
+{{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */}}
+
+{{- /* State -> charts/remediation-orchestrator-bootstrap values. */ -}}
+{{- $v := .StateValues -}}
+{{- /* Modes are checked by helmfile/_validate.tpl before any values template renders. */ -}}
+{{- $dbManaged := eq $v.database.mode "managed" -}}
+{{- $temporalManaged := eq $v.temporal.mode "managed" -}}
+{{- /* Use the same Temporal CLI image as the service the Job waits on,
+so a lock bump or registry mirror reaches the bootstrap Temporal Job too. */ -}}
+{{- /* The bootstrap chart accepts repository:tag or repository@sha256:<digest>. */ -}}
+{{- $adminToolsKey := dict "values" $v "key" "temporalAdminTools" -}}
+{{- $adminTools := include "imageRef" (dict "ref" (include "upstreamImage" $adminToolsKey) "name" (include "upstreamImage.name" $adminToolsKey)) | fromYaml -}}
+fullnameOverride: {{ .Release.Name }}
+image: {{ $v.image | toYaml | nindent 2 }}
+imagePullSecrets: {{ $v.imagePullSecrets | toYaml | nindent 2 }}
+database:
+  existingSecret: {{ ternary "nro-db-app" $v.database.existingSecret $dbManaged | quote }}
+  connectionStringKey: {{ $v.database.connectionStringKey | quote }}
+temporal:
+  # false only with an external Temporal server whose operator prepares the namespace and
+  # search attributes (validate); the migration Job still runs.
+  job:
+    enabled: {{ $v.temporal.bootstrapJob }}
+  address: {{ ternary (printf "nro-temporal-frontend.%s.svc:7233" $v.namespace) $v.temporal.address $temporalManaged | quote }}
+  namespace: {{ $v.temporal.namespace | quote }}
+  auth:
+{{- if $temporalManaged }}
+    mode: none
+{{- else }}
+    {{- $v.temporal.auth | toYaml | nindent 4 }}
+{{- end }}
+  # A managed Temporal server is ours, so the bootstrap Job creates what is missing.
+  # An external one follows temporal.management: verify fails on anything missing.
+{{- $management := ternary "manage" $v.temporal.management $temporalManaged }}
+  namespaceManagement:
+    mode: {{ $management }}
+  searchAttributes:
+    mode: {{ $management }}
+adminTools:
+  image: {repository: {{ $adminTools.repository | quote }}, tag: {{ $adminTools.tag | quote }}, digest: {{ $adminTools.digest | quote }}}
+readiness:
+  timeoutSeconds: {{ $v.bootstrap.readiness.timeoutSeconds | int }}
+runToken: {{ $v.bootstrap.runToken | quote }}
+jobs: {{ $v.bootstrap.jobs | toYaml | nindent 2 }}
+{{- /* Only when set, so the managed render stays unchanged. The chart applies both lists to the
+migration Job and its wait-postgres init container. */}}
+{{- $migrations := $v.bootstrap.migrations | default dict }}
+{{- if or $migrations.extraVolumes $migrations.extraVolumeMounts }}
+migrations:
+  extraVolumes: {{ $migrations.extraVolumes | default list | toYaml | nindent 4 }}
+  extraVolumeMounts: {{ $migrations.extraVolumeMounts | default list | toYaml | nindent 4 }}
+{{- end }}

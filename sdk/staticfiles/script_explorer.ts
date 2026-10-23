@@ -14,6 +14,23 @@
  */
 import '@nvidia-elements/monaco/editor/define.js'
 
+// These page-level actions are defined by script_explorer.html.
+declare function toggleTagEditor(scriptId: string): void
+declare function openUpdateSplitModal(
+    versionId: string,
+    designation: string,
+    currentPercentage: number,
+    scriptName: string
+): Promise<void>
+declare function setStableDesignation(
+    versionId: string,
+    defaultPct: number | null,
+    scriptName: string,
+    isLatest: boolean
+): Promise<void>
+declare function clearStableDesignation(scriptName: string): Promise<void>
+declare function clearGreenDesignation(scriptName: string): Promise<void>
+
 type VersionEntry = {
     id: string
     name: string
@@ -78,7 +95,7 @@ function canWriteScript(): boolean {
 function escapeHtml(s: string): string {
     const div = document.createElement('div')
     div.textContent = s
-    return div.innerHTML
+    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
 async function loadScriptDeletionSummary(
@@ -595,15 +612,31 @@ function updateTopBar(
     }
     if (editTagsEl) {
         editTagsEl.innerHTML = canAdmin()
-            ? `<nve-button container="flat" size="sm" onclick="toggleTagEditor('${escapeHtml(script.id)}')">Edit Tags</nve-button>`
+            ? '<nve-button container="flat" size="sm">Edit Tags</nve-button>'
             : ''
+        editTagsEl
+            .querySelector('nve-button')
+            ?.addEventListener('click', function editTags() {
+                toggleTagEditor(script.id)
+            })
     }
     if (tagEditorContainer) {
         tagEditorContainer.innerHTML = canAdmin()
-            ? `<div id="tag-editor-${escapeHtml(script.id)}" class="hidden" style="padding: var(--nve-ref-space-sm); border-bottom: 1px solid var(--nve-ref-border-color);">
-            <tag-editor script-id="${escapeHtml(script.id)}" data-tags="${escapeHtml((script.tags ?? []).join(','))}" action="/api/v1/script/${escapeHtml(script.id)}/tags"></tag-editor>
+            ? `<div class="hidden" style="padding: var(--nve-ref-space-sm); border-bottom: 1px solid var(--nve-ref-border-color);">
+            <tag-editor></tag-editor>
         </div>`
             : ''
+        if (canAdmin()) {
+            tagEditorContainer.querySelector('div')!.id =
+                `tag-editor-${script.id}`
+            const editor = tagEditorContainer.querySelector('tag-editor')!
+            editor.setAttribute('script-id', script.id)
+            editor.setAttribute(
+                'action',
+                `/api/v1/script/${encodeURIComponent(script.id)}/tags`
+            )
+            editor.setAttribute('data-tags', (script.tags ?? []).join(','))
+        }
     }
     const isLatestVersion =
         version && allVersions && allVersions.length > 0
@@ -625,23 +658,53 @@ function updateTopBar(
         if (isStable) {
             const editAttrs = isLatestVersion
                 ? `disabled popovertarget="blue-green-edit-tooltip" data-tooltip-content-id="blue-green-edit-tooltip-content"`
-                : `onclick="openUpdateSplitModal('${escapeHtml(version.id)}', '${escapeHtml(version.designation)}', ${version.traffic_percentage}, '${escapeHtml(version.name)}')"`
+                : ''
             actionsEl.innerHTML = `<span id="blue-green-edit-tooltip-content" hidden><span style="overflow-wrap:break-word">The <maestro-latest-script-tag size="xs" readonly></maestro-latest-script-tag> version cannot be set to less than 100% as <strong style="color:var(--blue-deployment)">Blue Deployment</strong></span></span>
                 <nve-button id="blue-green-trigger" popovertarget="blue-green-dropdown" container="flat" size="sm"><span><strong style="color:var(--blue-deployment)">Blue Deployment</strong>: ${version.traffic_percentage}%</span><nve-icon name="caret" direction="down" size="sm"></nve-icon></nve-button>
                 <nve-dropdown id="blue-green-dropdown" anchor="blue-green-trigger"><nve-menu>
-                    <nve-menu-item ${editAttrs}><nve-icon name="edit" size="sm"></nve-icon> Edit</nve-menu-item>
-                    <nve-menu-item onclick="clearStableDesignation('${escapeHtml(version.name)}')"><nve-icon name="cancel" size="sm"></nve-icon> Clear</nve-menu-item>
+                    <nve-menu-item data-action="edit" ${editAttrs}><nve-icon name="edit" size="sm"></nve-icon> Edit</nve-menu-item>
+                    <nve-menu-item data-action="clear-blue"><nve-icon name="cancel" size="sm"></nve-icon> Clear</nve-menu-item>
                 </nve-menu></nve-dropdown>`
         } else if (isLatest && hasStable) {
             actionsEl.innerHTML = `<nve-button id="blue-green-trigger" popovertarget="blue-green-dropdown" container="flat" size="sm"><span><strong style="color:var(--green-deployment)">Green Deployment</strong>: ${version.traffic_percentage}%</span><nve-icon name="caret" direction="down" size="sm"></nve-icon></nve-button>
                 <nve-dropdown id="blue-green-dropdown" anchor="blue-green-trigger"><nve-menu>
-                    <nve-menu-item onclick="openUpdateSplitModal('${escapeHtml(version.id)}', '${escapeHtml(version.designation)}', ${version.traffic_percentage}, '${escapeHtml(version.name)}')"><nve-icon name="edit" size="sm"></nve-icon> Edit</nve-menu-item>
-                    <nve-menu-item onclick="clearGreenDesignation('${escapeHtml(version.name)}')"><nve-icon name="cancel" size="sm"></nve-icon> Clear</nve-menu-item>
-                    <nve-menu-item onclick="setStableDesignation('${escapeHtml(version.id)}', null, '${escapeHtml(version.name)}', true)"><nve-icon name="branch" size="sm" style="transform: rotate(90deg)"></nve-icon> <span>Set as <strong style="color:var(--blue-deployment)">Blue Deployment</strong></span></nve-menu-item>
+                    <nve-menu-item data-action="edit"><nve-icon name="edit" size="sm"></nve-icon> Edit</nve-menu-item>
+                    <nve-menu-item data-action="clear-green"><nve-icon name="cancel" size="sm"></nve-icon> Clear</nve-menu-item>
+                    <nve-menu-item data-action="set-blue" data-testid="set-blue-deployment"><nve-icon name="branch" size="sm" style="transform: rotate(90deg)"></nve-icon> <span>Set as <strong style="color:var(--blue-deployment)">Blue Deployment</strong></span></nve-menu-item>
                 </nve-menu></nve-dropdown>`
         } else {
-            actionsEl.innerHTML = `<nve-button container="flat" size="sm" onclick="setStableDesignation('${escapeHtml(version.id)}', null, '${escapeHtml(version.name)}', ${isLatestVersion})"><span>Set as <strong style="color:var(--blue-deployment)">Blue Deployment</strong></span></nve-button>`
+            actionsEl.innerHTML = `<nve-button container="flat" size="sm" data-action="set-blue" data-testid="set-blue-deployment"><span>Set as <strong style="color:var(--blue-deployment)">Blue Deployment</strong></span></nve-button>`
         }
+        actionsEl
+            .querySelector('[data-action="edit"]:not([disabled])')
+            ?.addEventListener('click', function editSplit() {
+                void openUpdateSplitModal(
+                    version.id,
+                    version.designation,
+                    version.traffic_percentage,
+                    version.name
+                )
+            })
+        actionsEl
+            .querySelector('[data-action="clear-blue"]')
+            ?.addEventListener('click', function clearBlue() {
+                void clearStableDesignation(version.name)
+            })
+        actionsEl
+            .querySelector('[data-action="clear-green"]')
+            ?.addEventListener('click', function clearGreen() {
+                void clearGreenDesignation(version.name)
+            })
+        actionsEl
+            .querySelector('[data-action="set-blue"]')
+            ?.addEventListener('click', function setBlue() {
+                void setStableDesignation(
+                    version.id,
+                    null,
+                    version.name,
+                    (isLatest && hasStable) || isLatestVersion
+                )
+            })
     }
     renderDeleteAction(script)
     window.maestro.refreshSharedTooltips()
@@ -671,42 +734,51 @@ function renderVersionsList(
     loading.style.display = 'none'
     if (empty) empty.style.display = 'none'
     container.style.display = 'block'
-    container.innerHTML = versions
-        .map((v, i) => {
-            const tagsHtml = v.tags?.length
-                ? `<div nve-layout="row gap:xxs align:wrap">${v.tags.map((t) => `<nve-tag readonly color="gray-slate">${escapeHtml(t)}</nve-tag>`).join('')}</div>`
+    const nodes = versions.map((v, i) => {
+        const tagsHtml = v.tags?.length
+            ? `<div nve-layout="row gap:xxs align:wrap">${v.tags.map((t) => `<nve-tag readonly color="gray-slate">${escapeHtml(t)}</nve-tag>`).join('')}</div>`
+            : ''
+        const workflowLine =
+            (v.active_workflow_count ?? 0) > 0
+                ? `<div nve-text="body sm">${v.active_workflow_count} active workflow${v.active_workflow_count !== 1 ? 's' : ''}</div>`
                 : ''
-            const workflowLine =
-                (v.active_workflow_count ?? 0) > 0
-                    ? `<div nve-text="body sm">${v.active_workflow_count} active workflow${v.active_workflow_count !== 1 ? 's' : ''}</div>`
-                    : ''
-            let designationLine = ''
-            if (v.designation === 'stable' || v.designation === 'latest') {
-                const role =
-                    v.designation === 'stable'
-                        ? '<strong style="color:var(--blue-deployment)">Blue Deployment</strong>'
-                        : '<strong style="color:var(--green-deployment)">Green Deployment</strong>'
-                designationLine = `<div nve-text="body sm">${role}: ${v.traffic_percentage}%</div>`
-            }
-            const latestBadge =
-                i === 0
-                    ? '<maestro-latest-script-tag size="sm"></maestro-latest-script-tag>'
-                    : ''
-            const createdBy = v.created_by
-                ? `<div nve-text="body sm muted">by ${escapeHtml(v.created_by)}</div>`
+        let designationLine = ''
+        if (v.designation === 'stable' || v.designation === 'latest') {
+            const role =
+                v.designation === 'stable'
+                    ? '<strong style="color:var(--blue-deployment)">Blue Deployment</strong>'
+                    : '<strong style="color:var(--green-deployment)">Green Deployment</strong>'
+            designationLine = `<div nve-text="body sm">${role}: ${v.traffic_percentage}%</div>`
+        }
+        const latestBadge =
+            i === 0
+                ? '<maestro-latest-script-tag size="sm"></maestro-latest-script-tag>'
                 : ''
-            const sel = selectedId === v.id ? ' selected' : ''
-            return `<nve-tree-node data-testid="version-item"${sel}>
-        <a href="${withQuery(`/script/${escapeHtml(selectedScript)}/${v.id}`)}" class="script-viewer-version-link" data-version-id="${v.id}" style="display:flex; align-items:center; gap:var(--nve-ref-space-xs);">
+        const createdBy = v.created_by
+            ? `<div nve-text="body sm muted">by ${escapeHtml(v.created_by)}</div>`
+            : ''
+        const node = document.createElement('nve-tree-node')
+        node.dataset.testid = 'version-item'
+        if (selectedId === v.id) node.setAttribute('selected', '')
+        const link = document.createElement('a')
+        link.href = withQuery(
+            `/script/${encodeURIComponent(selectedScript)}/${encodeURIComponent(v.id)}`
+        )
+        link.className = 'script-viewer-version-link'
+        link.dataset.versionId = v.id
+        link.style.cssText =
+            'display:flex; align-items:center; gap:var(--nve-ref-space-xs);'
+        link.innerHTML = `
           <div nve-layout="column gap:xxs" style="flex:1; min-width:0;">
             <div nve-text="body sm"><time-renderer timestamp="${escapeHtml(v.created_at)}"></time-renderer></div>${createdBy}
             <div nve-text="body sm muted" style="font-family: monospace;">${escapeHtml(v.id)}</div>
             ${tagsHtml}${workflowLine}${designationLine}
           </div>${latestBadge}
-        </a>
-      </nve-tree-node>`
-        })
-        .join('')
+        `
+        node.append(link)
+        return node
+    })
+    container.replaceChildren(...nodes)
 }
 
 function showVersionsLoading(): void {
@@ -772,7 +844,10 @@ function parsePath(): { name: string | null; id: string | null } {
     const rest = path.slice(prefix.length).replace(/^\//, '')
     if (!rest) return { name: null, id: null }
     const parts = rest.split('/')
-    return { name: parts[0] || null, id: parts[1] || null }
+    return {
+        name: parts[0] ? decodeURIComponent(parts[0]) : null,
+        id: parts[1] ? decodeURIComponent(parts[1]) : null,
+    }
 }
 
 async function loadVersionContent(
@@ -856,7 +931,9 @@ async function selectScript(
             window.history.replaceState(
                 {},
                 '',
-                withQuery(`/script/${name}/${targetId}`)
+                withQuery(
+                    `/script/${encodeURIComponent(name)}/${encodeURIComponent(targetId)}`
+                )
             )
             await loadVersionContent(targetId, versions, name)
         } else if (scriptContent) {
@@ -1070,7 +1147,11 @@ function run(): void {
         ev.preventDefault()
         const name = a.getAttribute('data-script-name')
         if (!name) return
-        window.history.pushState({}, '', withQuery(`/script/${name}`))
+        window.history.pushState(
+            {},
+            '',
+            withQuery(`/script/${encodeURIComponent(name)}`)
+        )
         await navigateTo(name, null)
     })
 
@@ -1084,7 +1165,9 @@ function run(): void {
             window.history.pushState(
                 {},
                 '',
-                withQuery(`/script/${selectedScript}/${id}`)
+                withQuery(
+                    `/script/${encodeURIComponent(selectedScript)}/${encodeURIComponent(id)}`
+                )
             )
         highlightVersion(id)
         await loadVersionContent(id, currentVersions, selectedScript!)

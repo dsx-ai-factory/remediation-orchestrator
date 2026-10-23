@@ -663,6 +663,11 @@ func TestPrepareWorkflowExecutionFromScript_WorkflowContextLoadDeps(t *testing.T
 		t.Fatalf("InsertScriptDependencies: %v", err)
 	}
 
+	// Newer source must not replace the dependency snapshot used for replay.
+	if _, err := depStore.AddNewScript(ctx, "dep.star", "UNRELATED = 2\n", "test-user"); err != nil {
+		t.Fatal(err)
+	}
+
 	testCases := []struct {
 		name             string
 		version          workflow.Version

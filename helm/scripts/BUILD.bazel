@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_python//python:defs.bzl", "py_test")
+load("//bazel/private:common.bzl", "nro_source_manifest")
+
+filegroup(
+    name = "sources",
+    srcs = [
+        "__main__.py",
+        "//charts:nro_python_sources",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+[
+    py_test(
+        name = name,
+        size = "small",
+        srcs = [name + ".py"],
+        python_version = "3.12",
+        tags = ["block-network"],
+        deps = ["//charts:nro_helm"],
+    )
+    for name in [
+        "process_test",
+        "runtime_test",
+    ]
+]
+
+# Process-contract tests stage only the native task package and its launcher.
+nro_source_manifest(
+    name = "schema_sources_manifest",
+    srcs = [":sources"],
+)
+
+py_test(
+    name = "schema_check_test",
+    size = "small",
+    srcs = ["schema_check_test.py"],
+    data = [":schema_sources_manifest"],
+    env = {"NRO_SOURCES": "$(rlocationpath :schema_sources_manifest)"},
+    python_version = "3.12",
+    tags = ["block-network"],
+    deps = ["//bazel/private:stage"],
+)

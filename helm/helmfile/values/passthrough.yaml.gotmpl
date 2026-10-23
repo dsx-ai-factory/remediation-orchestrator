@@ -1,0 +1,24 @@
+{{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */}}
+
+{{- /* Last values layer of a managed upstream release: the state passthrough key that reaches
+it (passthrough.releases in _passthrough.tpl), after the fail-closed checks. Maps merge, lists
+replace, as for every Helm values layer. */ -}}
+{{- $v := .StateValues -}}
+{{- $stateKey := "" -}}
+{{- range $key, $releases := include "passthrough.releases" . | fromYaml -}}
+{{- if has $.Release.Name $releases }}{{ $stateKey = $key }}{{ end -}}
+{{- end -}}
+{{- if not $stateKey -}}
+{{- fail (printf "values/passthrough.yaml.gotmpl: no passthrough state key reaches release %s" .Release.Name) -}}
+{{- end -}}
+{{ include "passthrough.get" (dict "values" $v "key" $stateKey) }}

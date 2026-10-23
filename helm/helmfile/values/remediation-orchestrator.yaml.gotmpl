@@ -1,0 +1,59 @@
+{{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */}}
+
+{{- /* State -> charts/remediation-orchestrator values. */ -}}
+{{- $v := .StateValues -}}
+{{- /* Modes are checked by helmfile/_validate.tpl before any values template renders. */ -}}
+{{- $dbManaged := eq $v.database.mode "managed" -}}
+{{- $temporalManaged := eq $v.temporal.mode "managed" -}}
+fullnameOverride: {{ .Release.Name }}
+image: {{ $v.image | toYaml | nindent 2 }}
+imagePullSecrets: {{ $v.imagePullSecrets | toYaml | nindent 2 }}
+environmentId: {{ $v.environmentId | quote }}
+publicUrl: {{ $v.publicUrl | quote }}
+database:
+  existingSecret: {{ ternary "nro-db-app" $v.database.existingSecret $dbManaged | quote }}
+  connectionStringKey: {{ $v.database.connectionStringKey | quote }}
+  poolMaxConnections: {{ $v.database.poolMaxConnections | int }}
+temporal:
+  address: {{ ternary (printf "nro-temporal-frontend.%s.svc:7233" $v.namespace) $v.temporal.address $temporalManaged | quote }}
+  namespace: {{ $v.temporal.namespace | quote }}
+  uiUrl: {{ $v.temporal.uiUrl | quote }}
+  auth:
+{{- if $temporalManaged }}
+    mode: none
+{{- else }}
+    {{- $v.temporal.auth | toYaml | nindent 4 }}
+{{- end }}
+{{- if $v.temporal.web }}
+  # Default uiProxy target: the managed UI. The passthrough layer can override it.
+  ui:
+    service: nro-temporal-web
+{{- end }}
+{{- /* auth passes through whole, so a new chart key needs no edit here and an unknown key fails the
+chart schema. Only dex reads the Dex connection keys; the chart rejects them set in every other
+mode, developmentNone included. */}}
+auth: {{ $v.auth | toYaml | nindent 2 }}
+development: {{ $v.development | toYaml | nindent 2 }}
+# managed: nro-collector. external: the state endpoints. none: unset, the binary default.
+telemetry:
+{{- if eq $v.telemetry.collector "managed" }}
+  metricsEndpoint: {{ printf "nro-collector.%s.svc:4318" $v.namespace | quote }}
+  tracesEndpoint: {{ printf "nro-collector.%s.svc:4318" $v.namespace | quote }}
+{{- else if eq $v.telemetry.collector "external" }}
+  metricsEndpoint: {{ $v.telemetry.metricsEndpoint | default "" | quote }}
+  tracesEndpoint: {{ $v.telemetry.tracesEndpoint | default "" | quote }}
+{{- else }}
+  metricsEndpoint: ""
+  tracesEndpoint: ""
+{{- end }}
+config: {{ $v.config | toYaml | nindent 2 }}

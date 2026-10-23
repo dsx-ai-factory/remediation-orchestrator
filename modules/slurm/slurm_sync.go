@@ -130,7 +130,7 @@ type readNodeStatesDirectResult struct {
 func (ssa *slurmSyncActivities) readNodeStatesDirectActivity(ctx context.Context, args readNodeStatesDirectArgs) (*readNodeStatesDirectResult, error) {
 	result := &readNodeStatesDirectResult{Nodes: map[string]nodeStateReadback{}}
 	err := ssa.sshMod.ExecuteWith(ctx, args.Host, args.ClusterID, func(client *ssh.Client) error {
-		output, err := runSSHCommand(activity.GetLogger(ctx), client, fmt.Sprintf("scontrol show node %s --json --future", args.NodeList))
+		output, err := runSSHCommand(activity.GetLogger(ctx), client, nodeStatesReadCommand(args.NodeList))
 		if err != nil {
 			return fmt.Errorf("failed to read node states: %w", err)
 		}
@@ -147,6 +147,10 @@ func (ssa *slurmSyncActivities) readNodeStatesDirectActivity(ctx context.Context
 		return nil, err
 	}
 	return result, nil
+}
+
+func nodeStatesReadCommand(nodeList string) string {
+	return fmt.Sprintf("scontrol show node %s --json --future", command.ShellQuote(nodeList))
 }
 
 // syncClusterDirectArgs defines arguments for the direct SSH sync activity.

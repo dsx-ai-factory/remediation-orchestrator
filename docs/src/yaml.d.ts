@@ -8,7 +8,7 @@
 // without an express license agreement from NVIDIA CORPORATION or
 // its affiliates is strictly prohibited.
 
-declare module '*.yml' {
+declare module '*.yml?raw' {
     const content: string
     export default content
 }

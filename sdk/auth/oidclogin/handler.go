@@ -137,7 +137,7 @@ func (d loginPageData) PageTitle() string { return d.Title }
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+h.loginPath, h.handleLoginPage)
 	mux.HandleFunc("GET /auth/login", h.handleLoginRedirect)
-	mux.HandleFunc("POST /auth/login/password", h.handlePasswordLogin)
+	mux.Handle("POST /auth/login/password", http.NewCrossOriginProtection().Handler(http.HandlerFunc(h.handlePasswordLogin)))
 	mux.HandleFunc("GET /auth/callback", h.handleCallback)
 	mux.HandleFunc("GET /auth/logout", h.handleLogout)
 }
@@ -191,6 +191,7 @@ func (h *Handler) handleLoginRedirect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	http.SetCookie(w, h.stateCookie(state))
 	authURL := h.oauth2Config.AuthCodeURL(state, oidc.Nonce(nonce))
 
 	if connectorID := r.URL.Query().Get("connector_id"); connectorID != "" {
@@ -280,11 +281,50 @@ func (h *Handler) handlePasswordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	http.SetCookie(w, h.stateCookie(state))
 	http.Redirect(w, r, capturedCallbackURL.RequestURI(), http.StatusFound)
+}
+
+// A cookie per login attempt lets independent browser tabs finish their own flows.
+func (h *Handler) stateCookie(state string) *http.Cookie {
+	secure := strings.HasPrefix(h.oauth2Config.RedirectURL, "https://")
+	name := "maestro_oauth_state_" + state
+	if secure {
+		name = "__Host-" + name
+	}
+	return &http.Cookie{
+		Name:     name,
+		Value:    state,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   15 * 60,
+		Expires:  time.Now().Add(15 * time.Minute),
+	}
 }
 
 func (h *Handler) handleCallback(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
+	if len(state) != 32 {
+		http.Error(w, "invalid state parameter", http.StatusBadRequest)
+		return
+	}
+	if _, err := hex.DecodeString(state); err != nil {
+		http.Error(w, "invalid state parameter", http.StatusBadRequest)
+		return
+	}
+
+	binding := h.stateCookie(state)
+	cookie, err := r.Cookie(binding.Name)
+	if err != nil || cookie.Value != state {
+		http.Error(w, "invalid login browser binding", http.StatusBadRequest)
+		return
+	}
+	binding.Value = ""
+	binding.MaxAge = -1
+	binding.Expires = time.Unix(1, 0)
+	http.SetCookie(w, binding)
 
 	stored, err := h.stateStore.Lookup(r.Context(), state)
 	if err != nil {

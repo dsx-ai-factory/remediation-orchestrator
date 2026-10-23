@@ -1,0 +1,190 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# The NRO Helm checks as Bazel tests. Chart and Helmfile suites run scripts
+# through tests/bazel_test.py, with Helm, Helmfile, yq and jq pinned
+# in bazel/tools.lock.json. Every test runs offline: validate_test reads the
+# upstream chart archives that bazel/upstream_charts.bzl downloads from
+# helmfile/locks/upstream.lock.json. The chart suites also run with the pinned
+# Helm 3 (helm3 in the lock). The same targets run from a module that depends
+# on nro_helm, as @nro_helm//:tests.
+# PostgreSQL runtime tests run separately from the application root.
+
+load("@rules_python//python:defs.bzl", "py_test")
+load("//bazel/private:common.bzl", "RENDER_TOOLS", "nro_source_manifest")
+
+exports_files([
+    "LICENSE",
+    "helmfile/locks/upstream.lock.json",
+])
+
+# The published manuals: the landing page, the guides under docs/, the root
+# design, Bazel and validation guides, and both chart READMEs. The application's
+# documentation site reads the same files through its own docs-only repository;
+# this group serves checks from a module that depends on nro_helm.
+filegroup(
+    name = "docs",
+    srcs = [
+        "BAZEL.md",
+        "DESIGN.md",
+        "README.md",
+        "VALIDATION.md",
+        "docs/configuration/access.md",
+        "docs/configuration/environments.md",
+        "docs/configuration/services.md",
+        "docs/operations/images.md",
+        "docs/operations/maintenance.md",
+        "docs/operations/troubleshooting.md",
+        "docs/quick-start/local-k8s.md",
+        "docs/quick-start/shared-k8s.md",
+        "docs/reference/stack.md",
+        "docs/reference/tools.md",
+        "//charts:docs",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# What a suite reads: the Helmfile, charts, runtime package and shared helpers.
+# Top-level documentation and the stack's suites
+# under tests/ stay out; charts are included whole, their READMEs and suites
+# too, so editing one of those runs the suites again.
+filegroup(
+    name = "runtime_sources",
+    srcs = [
+        "//charts:remediation_orchestrator",
+        "//charts:remediation_orchestrator_bootstrap",
+        "//scripts:sources",
+    ] + glob(
+        [
+            "helmfile/**",
+            "tests/nrotest/**/*.py",
+        ],
+        exclude = ["**/*.local.yaml"],
+    ),
+    visibility = ["//bazel:__subpackages__"],
+)
+
+# Suites use the runtime inputs and root test scripts. Keep all chart inputs
+# through runtime_sources; top-level documentation and Bazel implementation
+# files are not suite inputs.
+filegroup(
+    name = "sources",
+    srcs = [":runtime_sources"] + glob(
+        [
+            "tests/*.py",
+        ],
+        exclude = ["**/*.local.yaml"],
+    ),
+    visibility = ["//bazel:__subpackages__"],
+)
+
+nro_source_manifest(
+    name = "suite_sources_manifest",
+    srcs = [":sources"],
+)
+
+TOOLS = {
+    "NRO_" + name.upper(): "@nro_helm_tools//tools/" + name
+    for name in RENDER_TOOLS
+}
+
+TEST_DATA = [
+    ":suite_sources_manifest",
+] + TOOLS.values()
+
+TEST_ENV = {
+    var: "$(rlocationpath %s)" % tool
+    for var, tool in TOOLS.items()
+} | {
+    "NRO_SOURCES": "$(rlocationpath :suite_sources_manifest)",
+}
+
+# Test name: (suite script relative to the repository root, size).
+SUITES = {
+    "remediation_orchestrator_chart_test": ("charts/remediation-orchestrator/ci/test.py", "large"),
+    "remediation_orchestrator_bootstrap_chart_test": ("charts/remediation-orchestrator-bootstrap/tests/test_bootstrap.py", "large"),
+    "readiness_gates_test": ("tests/readiness_gates.py", "large"),
+}
+
+[
+    py_test(
+        name = name,
+        size = size,
+        srcs = ["tests/bazel_test.py"],
+        args = [suite],
+        data = TEST_DATA,
+        env = TEST_ENV,
+        main = "tests/bazel_test.py",
+        python_version = "3.12",
+        tags = ["block-network"],
+        deps = ["//bazel/private:stage"],
+    )
+    for name, (suite, size) in SUITES.items()
+]
+
+# The chart suites again with the pinned Helm 3, the oldest supported Helm.
+HELM3_TOOLS = TOOLS | {"NRO_HELM": "@nro_helm_tools//tools/helm3"}
+
+HELM3_TEST_DATA = [
+    ":suite_sources_manifest",
+] + HELM3_TOOLS.values()
+
+HELM3_TEST_ENV = {
+    var: "$(rlocationpath %s)" % tool
+    for var, tool in HELM3_TOOLS.items()
+} | {
+    "NRO_SOURCES": "$(rlocationpath :suite_sources_manifest)",
+}
+
+HELM3_SUITES = {
+    "remediation_orchestrator_chart_helm3_test": SUITES["remediation_orchestrator_chart_test"],
+    "remediation_orchestrator_bootstrap_chart_helm3_test": SUITES["remediation_orchestrator_bootstrap_chart_test"],
+}
+
+[
+    py_test(
+        name = name,
+        size = size,
+        srcs = ["tests/bazel_test.py"],
+        args = [suite],
+        data = HELM3_TEST_DATA,
+        env = HELM3_TEST_ENV,
+        main = "tests/bazel_test.py",
+        python_version = "3.12",
+        tags = ["block-network"],
+        deps = ["//bazel/private:stage"],
+    )
+    for name, (suite, size) in HELM3_SUITES.items()
+]
+
+# Helmfile build, DAG and render of the local and dev environments, the
+# backing service modes, the fail-closed checks, image wiring and the
+# upstream lock.
+py_test(
+    name = "validate_test",
+    size = "large",
+    srcs = ["tests/bazel_test.py"],
+    args = ["tests/validate.py"],
+    data = TEST_DATA + ["@nro_upstream_charts//:charts"],
+    env = TEST_ENV | {
+        "NRO_UPSTREAM_CHARTS": "$(rlocationpaths @nro_upstream_charts//:charts)",
+    },
+    main = "tests/bazel_test.py",
+    python_version = "3.12",
+    tags = ["block-network"],
+    deps = ["//bazel/private:stage"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [":" + name for name in SUITES] + [":" + name for name in HELM3_SUITES] + [
+        ":validate_test",
+    ],
+)

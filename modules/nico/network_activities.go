@@ -436,7 +436,7 @@ func (a *activities) listInstancesActivity(ctx context.Context, args ListInstanc
 	if err != nil {
 		return nil, err
 	}
-	instances, err := listAllInstancesInVPC(ctx, client, args.VPCID, args.SiteID)
+	instances, err := listAllInstancesInVPC(ctx, client, InstanceFilter{VPCID: args.VPCID, SiteID: args.SiteID})
 	if err != nil {
 		return &ListInstancesResult{Success: false, Error: err.Error(), DataHall: entry.cluster}, classifyNICoActivityError(err)
 	}
@@ -445,20 +445,19 @@ func (a *activities) listInstancesActivity(ctx context.Context, args ListInstanc
 	return &ListInstancesResult{Success: true, DataHall: entry.cluster, Instances: instances, Count: len(instances)}, nil
 }
 
-// listAllInstancesInVPC pages through every instance of one VPC with the
-// Machine relation expanded, until a short page signals the end.
-func listAllInstancesInVPC(ctx context.Context, c *client, vpcID, siteID string) ([]*Instance, error) {
+// listAllInstancesInVPC pages through every instance matching filter with the
+// Machine relation expanded, until a short page signals the end. Callers set
+// the identifying fields (VPCID, SiteID, Status); the helper owns pagination
+// and the relation expansion.
+func listAllInstancesInVPC(ctx context.Context, c *client, filter InstanceFilter) ([]*Instance, error) {
+	filter.IncludeRelations = []string{instanceMachineRelation}
+	filter.PageSize = defaultPageSize
 	var all []*Instance
 	for pageNumber := defaultPageNumber; ; pageNumber++ {
-		instances, err := c.ListInstances(ctx, InstanceFilter{
-			VPCID:            vpcID,
-			SiteID:           siteID,
-			IncludeRelations: []string{instanceMachineRelation},
-			PageNumber:       pageNumber,
-			PageSize:         defaultPageSize,
-		})
+		filter.PageNumber = pageNumber
+		instances, err := c.ListInstances(ctx, filter)
 		if err != nil {
-			return nil, fmt.Errorf("list instances for VPC %q page %d: %w", vpcID, pageNumber, err)
+			return nil, fmt.Errorf("list instances for VPC %q page %d: %w", filter.VPCID, pageNumber, err)
 		}
 		all = append(all, instances...)
 		if len(instances) < defaultPageSize {

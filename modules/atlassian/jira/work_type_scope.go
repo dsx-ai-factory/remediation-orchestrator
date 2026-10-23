@@ -151,5 +151,15 @@ func (w *WorkTypeScope) Attrs() scriptrt.StarDict {
 			func(ctx workflow.Context, jql string) ([]*WorkItem, error) {
 				return w.SearchWorkItems(ctx, jql)
 			}),
+		"transition_graph": transitionGraphFn(w.TransitionGraph),
 	}
+}
+
+// TransitionGraph maps each status in this issue type's workflow to the
+// statuses reachable from it in one transition. Triggers Resolve if needed.
+func (w *WorkTypeScope) TransitionGraph(ctx workflow.Context) (map[string][]string, error) {
+	if err := w.Resolve(ctx); err != nil {
+		return nil, err
+	}
+	return executeTransitionGraph(ctx, w.ConnectionName, w.ProjectKey, w.IssueTypeID)
 }

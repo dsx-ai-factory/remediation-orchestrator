@@ -15,6 +15,7 @@ The most important directories:
 - `sdk/` - core service, script runtime, stores, auth, and the frontend under `sdk/staticfiles/`.
 - `integration/sim/` - service simulators.
 - `docs/` - this documentation site.
+- `helm/` - the Helm charts and Helmfile stack that deploy the service on Kubernetes, an independent Bazel module; see the [Helm deployment guide](/docs/deployment/helm/index).
 
 ## Set Up Your Environment
 
@@ -85,6 +86,8 @@ Test layers you will touch:
 - **Simulators** in `integration/sim/` stand in for external services, for example a Jira simulator built with `jirasim.NewJiraSimulator`. For new external integrations, `integration/sim/jirasim` is a good pattern to follow.
 
 To scope a run to what you changed, target the specific package, for example `bazel test //modules/slurm/...`.
+
+The application root's `//...` excludes the independent `helm/` module. Validate changes under `helm/` from that directory as [Helm validation](/docs/deployment/helm/reference/validation) describes.
 
 ## Lint and Format
 

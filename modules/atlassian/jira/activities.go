@@ -53,6 +53,7 @@ const (
 	ActivitySearch                   = "search"
 	ActivitySearchMultiple           = "search_multiple"
 	ActivityServerInfo               = "serverinfo"
+	ActivityTransitionGraph          = "transition_graph"
 	ActivityWorkItemAttach           = "workitem.attach"
 	ActivityWorkItemChangeLog        = "workitem.changelog"
 	ActivityWorkItemCommentAdd       = "workitem.comment_add"
@@ -437,6 +438,7 @@ func registerActivities(w worker.Worker, clients *jiraClientProvider) {
 	registerConnectionActivities(w, clients)
 	registerWorkItemReadActivities(w, clients)
 	registerWorkItemWriteActivities(w, clients)
+	registerTransitionGraphActivity(w, clients)
 	registerHelperActivities(w, clients)
 	registerPollerActivities(w, clients)
 }

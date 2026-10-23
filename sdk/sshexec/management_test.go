@@ -172,6 +172,62 @@ func TestTerminationCommandRejectsStaleProcessIdentity(t *testing.T) {
 	}
 }
 
+func TestTerminationCommandHandlesExitDuringIdentityRead(t *testing.T) {
+	for _, keepDescendants := range []bool{false, true} {
+		for _, exits := range []bool{false, true} {
+			t.Run(strconv.FormatBool(keepDescendants)+"/exits="+strconv.FormatBool(exits), func(t *testing.T) {
+				dir := t.TempDir()
+				const pid = "2147483647"
+				if err := os.WriteFile(filepath.Join(dir, pidFileName), []byte(pid+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, processIdentityFileName), []byte(pid+"|"+pid+"|ps:started\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				bin := t.TempDir()
+				// Make the process disappear between the liveness and identity probes.
+				ps := `#!/bin/sh
+case "$*" in
+  '-eo pgid=,sess=,stat=')
+    [ -f "$SSH_TEST_EXITED" ] || printf '2147483647 2147483647 S\n'
+    ;;
+  '-p 2147483647') test ! -f "$SSH_TEST_EXITED" ;;
+  '-o stat= -p 2147483647')
+    [ ! -f "$SSH_TEST_EXITED" ] || exit 1
+    printf 'S\n'
+    ;;
+  '-o sess= -p 2147483647')
+    if [ "$SSH_TEST_EXIT" = true ]; then
+      : > "$SSH_TEST_EXITED"
+      exit 1
+    fi
+    printf 'different-session\n'
+    ;;
+  '-o lstart= -p 2147483647')
+    [ ! -f "$SSH_TEST_EXITED" ] || exit 1
+    printf 'started\n'
+    ;;
+  *) exit 2 ;;
+esac
+`
+				if err := os.WriteFile(filepath.Join(bin, "ps"), []byte(ps), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.CommandContext(t.Context(), "bash", "-c", TerminationCommand(dir, keepDescendants, 0))
+				cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "SSH_TEST_EXITED="+filepath.Join(dir, "exited"), "SSH_TEST_EXIT="+strconv.FormatBool(exits))
+				result, err := cmd.CombinedOutput()
+				if exits {
+					if err != nil || strings.TrimSpace(string(result)) != OutcomeAlreadyStopped {
+						t.Fatalf("vanished process outcome = %q, error = %v", result, err)
+					}
+				} else if err == nil || !strings.Contains(string(result), "ssh_cancel_cleanup_identity_mismatch") {
+					t.Fatalf("live process with changed identity outcome = %q, error = %v", result, err)
+				}
+			})
+		}
+	}
+}
+
 func TestTerminationCommandKeepsDescendantsAliveWhenRequested(t *testing.T) {
 	command := exec.CommandContext(t.Context(), "bash", "-c", `tail -f /dev/null & printf '%s\n' "$!"; wait`)
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

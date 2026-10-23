@@ -11,12 +11,37 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
+func testHostKey(t *testing.T) ssh.PublicKey {
+	t.Helper()
+	public, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ssh.NewPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
 func TestWriteKnownHosts(t *testing.T) {
+	original := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(testHostKey(t))))
+	replacement := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(testHostKey(t))))
 	for _, tt := range []struct {
 		name  string
 		port  int
@@ -28,17 +53,17 @@ func TestWriteKnownHosts(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			filename := filepath.Join(t.TempDir(), "fixture", "known_hosts")
-			if err := writeKnownHosts(filename, "ssh-ed25519 example-public-key controller\n", tt.port); err != nil {
+			if err := writeKnownHosts(filename, original+" controller\n", tt.port); err != nil {
 				t.Fatal(err)
 			}
-			if err := writeKnownHosts(filename, "ssh-ed25519 replacement-public-key\n", tt.port); err != nil {
+			if err := writeKnownHosts(filename, replacement+"\n", tt.port); err != nil {
 				t.Fatal(err)
 			}
 			got, err := os.ReadFile(filename)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := tt.hosts + " ssh-ed25519 replacement-public-key\n"
+			want := tt.hosts + " " + replacement + "\n"
 			if string(got) != want {
 				t.Fatalf("known hosts = %q, want %q", got, want)
 			}
@@ -54,16 +79,69 @@ func TestWriteKnownHosts(t *testing.T) {
 }
 
 func TestWriteKnownHostsRejectsInvalidKey(t *testing.T) {
-	for _, key := range []string{"", "ssh-ed25519", "ssh-rsa example-public-key"} {
-		t.Run(key, func(t *testing.T) {
+	valid := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(testHostKey(t))))
+	for _, tt := range []struct {
+		name string
+		key  string
+	}{
+		{name: "empty"},
+		{name: "missing key material", key: "ssh-ed25519"},
+		{name: "malformed key material", key: "ssh-rsa example-public-key"},
+		{name: "malformed second key", key: valid + "\nmalformed"},
+		{name: "authorization options", key: "command=whoami " + valid},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			filename := filepath.Join(t.TempDir(), "known_hosts")
-			if err := writeKnownHosts(filename, key, 2223); err == nil {
+			if err := writeKnownHosts(filename, tt.key, 2223); err == nil {
 				t.Fatal("expected invalid public key error")
 			}
 			if _, err := os.Stat(filename); !os.IsNotExist(err) {
 				t.Fatalf("invalid key must not write a file: %v", err)
 			}
 		})
+	}
+}
+
+func TestWriteKnownHostsVerifiesEveryNegotiatedAlgorithm(t *testing.T) {
+	ecdsaPrivate, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecdsaPublic, err := ssh.NewPublicKey(&ecdsaPrivate.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaPrivate, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaPublic, err := ssh.NewPublicKey(&rsaPrivate.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []ssh.PublicKey{testHostKey(t), ecdsaPublic, rsaPublic}
+	var input strings.Builder
+	for _, key := range keys {
+		input.Write(ssh.MarshalAuthorizedKey(key))
+	}
+	filename := filepath.Join(t.TempDir(), "known_hosts")
+	if err := writeKnownHosts(filename, input.String(), 2223); err != nil {
+		t.Fatal(err)
+	}
+	verify, err := knownhosts.New(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 2223}
+	for _, key := range keys {
+		for _, hostname := range []string{"localhost:2223", "127.0.0.1:2223"} {
+			if err := verify(hostname, remote, key); err != nil {
+				t.Errorf("verify %s for %s: %v", key.Type(), hostname, err)
+			}
+		}
+	}
+	if err := verify("localhost:2223", remote, testHostKey(t)); err == nil {
+		t.Fatal("untrusted replacement host key must be rejected")
 	}
 }
 

@@ -22,7 +22,7 @@ func TestRequestTypeScopeAttrs(t *testing.T) {
 		RequestTypeID:  "456",
 	}
 	attrs := r.Attrs()
-	for _, k := range []string{"connection", "project_key", "service_desk_id", "info", "request", "requests"} {
+	for _, k := range []string{"connection", "project_key", "service_desk_id", "info", "request", "requests", "transition_graph"} {
 		if _, ok := attrs[k]; !ok {
 			t.Errorf("missing attr %q", k)
 		}

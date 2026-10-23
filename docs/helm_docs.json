@@ -1,0 +1,82 @@
+[
+    {
+        "source": "README.md",
+        "page": "index",
+        "title": "Helm overview"
+    },
+    {
+        "source": "docs/quick-start/local-k8s.md",
+        "page": "quick-start/local-k8s",
+        "title": "Local K8s"
+    },
+    {
+        "source": "docs/quick-start/shared-k8s.md",
+        "page": "quick-start/shared-k8s",
+        "title": "Shared K8s"
+    },
+    {
+        "source": "docs/configuration/environments.md",
+        "page": "configuration/environments",
+        "title": "Environments and state"
+    },
+    {
+        "source": "docs/configuration/access.md",
+        "page": "configuration/access",
+        "title": "Authentication and access"
+    },
+    {
+        "source": "docs/configuration/services.md",
+        "page": "configuration/services",
+        "title": "Databases, Temporal, and telemetry"
+    },
+    {
+        "source": "docs/operations/images.md",
+        "page": "operations/images",
+        "title": "Build and publish images"
+    },
+    {
+        "source": "docs/operations/maintenance.md",
+        "page": "operations/maintenance",
+        "title": "Update and remove deployments"
+    },
+    {
+        "source": "docs/operations/troubleshooting.md",
+        "page": "operations/troubleshooting",
+        "title": "Troubleshooting"
+    },
+    {
+        "source": "docs/reference/tools.md",
+        "page": "reference/tools",
+        "title": "Tools and compatibility"
+    },
+    {
+        "source": "docs/reference/stack.md",
+        "page": "reference/stack",
+        "title": "Stack reference"
+    },
+    {
+        "source": "DESIGN.md",
+        "page": "reference/design",
+        "title": "Design"
+    },
+    {
+        "source": "charts/remediation-orchestrator/README.md",
+        "page": "reference/application-chart",
+        "title": "Application chart"
+    },
+    {
+        "source": "charts/remediation-orchestrator-bootstrap/README.md",
+        "page": "reference/bootstrap-chart",
+        "title": "Bootstrap chart"
+    },
+    {
+        "source": "BAZEL.md",
+        "page": "reference/bazel",
+        "title": "Bazel integration"
+    },
+    {
+        "source": "VALIDATION.md",
+        "page": "reference/validation",
+        "title": "Validation"
+    }
+]

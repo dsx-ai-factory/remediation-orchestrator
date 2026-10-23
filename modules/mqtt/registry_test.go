@@ -12,7 +12,9 @@ package mqtt
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -33,6 +35,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
@@ -341,9 +344,14 @@ func TestRegistryTransientErrorKeepsSubscriber(t *testing.T) {
 }
 
 func TestRegistryRebuildFromStore(t *testing.T) {
+	unavailableErr := serviceerror.NewUnavailable("temporal unavailable")
+	removeErr := errors.New("signalstore unavailable")
 	tests := []struct {
 		name            string
 		workflowStatus  enums.WorkflowExecutionStatus
+		describeErr     error
+		removeErr       error
+		wantErr         error
 		wantSubscribers int
 		wantRemoved     bool
 	}{
@@ -359,6 +367,28 @@ func TestRegistryRebuildFromStore(t *testing.T) {
 			wantSubscribers: 0,
 			wantRemoved:     true,
 		},
+		{
+			name:        "missing workflow is pruned",
+			describeErr: serviceerror.NewNotFound("workflow history expired"),
+			wantRemoved: true,
+		},
+		{
+			name:        "wrapped missing workflow is pruned",
+			describeErr: fmt.Errorf("describe execution: %w", serviceerror.NewNotFound("workflow history expired")),
+			wantRemoved: true,
+		},
+		{
+			name:        "transient describe failure preserves signal",
+			describeErr: unavailableErr,
+			wantErr:     unavailableErr,
+		},
+		{
+			name:        "missing workflow cleanup failure is returned",
+			describeErr: serviceerror.NewNotFound("workflow history expired"),
+			removeErr:   removeErr,
+			wantErr:     removeErr,
+			wantRemoved: true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -367,6 +397,7 @@ func TestRegistryRebuildFromStore(t *testing.T) {
 			sigID := uuid.New()
 			topic := "/test/" + tt.name
 			sc := &mockSignalstoreClient{
+				removeErr: tt.removeErr,
 				signals: []signalstore.Signal{
 					{
 						ID:         sigID,
@@ -382,6 +413,9 @@ func TestRegistryRebuildFromStore(t *testing.T) {
 			tc := &mockTemporalClient{
 				DescribeWorkflowExecutionFunc: func(_ context.Context, _, _ string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
 					describeCalls.Add(1)
+					if tt.describeErr != nil {
+						return nil, tt.describeErr
+					}
 					return &workflowservice.DescribeWorkflowExecutionResponse{
 						WorkflowExecutionInfo: &workflow.WorkflowExecutionInfo{
 							Status: tt.workflowStatus,
@@ -391,8 +425,8 @@ func TestRegistryRebuildFromStore(t *testing.T) {
 			}
 			r := newTestRegistry(t, mqttClient, tc, sc)
 
-			if err := r.rebuildFromStore(context.Background()); err != nil {
-				t.Fatalf("rebuildFromStore failed: %v", err)
+			if err := r.rebuildFromStore(context.Background()); !errors.Is(err, tt.wantErr) {
+				t.Fatalf("rebuildFromStore error = %v, want %v", err, tt.wantErr)
 			}
 
 			if describeCalls.Load() != 1 {
@@ -1044,5 +1078,71 @@ func TestMachineStateSustainedTrafficKeepsBoundedIncidentDispatch(t *testing.T) 
 	}
 	if len(started) != 1000 {
 		t.Fatalf("incident executions=%d; want 1000 deduplicated, individually guarded workflows", len(started))
+	}
+}
+
+func TestEnsureRegistryPrunesMissingWorkflowAndDelivers(t *testing.T) {
+	topic := "sensors/+/state"
+	orphanID, runningID := uuid.New(), uuid.New()
+	sc := &mockSignalstoreClient{signals: []signalstore.Signal{
+		{ID: orphanID, Kind: signalKind, WorkflowID: "missing", RunID: "expired-run", Metadata: map[string]any{"topic": topic}},
+		{ID: runningID, Kind: signalKind, WorkflowID: "running", RunID: "active-run", Metadata: map[string]any{"topic": topic}},
+	}}
+	var delivered []string
+	tc := &mockTemporalClient{
+		DescribeWorkflowExecutionFunc: func(_ context.Context, workflowID, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+			if workflowID == "missing" && runID == "expired-run" {
+				return nil, serviceerror.NewNotFound("workflow history expired")
+			}
+			if workflowID != "running" || runID != "active-run" {
+				t.Fatalf("unexpected describe: %q %q", workflowID, runID)
+			}
+			return &workflowservice.DescribeWorkflowExecutionResponse{
+				WorkflowExecutionInfo: &workflow.WorkflowExecutionInfo{Status: enums.WORKFLOW_EXECUTION_STATUS_RUNNING},
+			}, nil
+		},
+		SignalWorkflowFunc: func(_ context.Context, workflowID, runID, signalName string, arg interface{}) error {
+			if runID != "active-run" || arg != "ready" {
+				t.Errorf("unexpected signal: run=%q payload=%v", runID, arg)
+			}
+			delivered = append(delivered, workflowID+"/"+signalName)
+			return nil
+		},
+	}
+	mqttClient := newMockMQTTClient()
+	connectCalls := 0
+	m := &Module{
+		cfg:    &ModuleConfig{BrokerURL: "tcp://test:1883"},
+		sc:     sc,
+		logger: slogt.New(t),
+		connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, handler pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
+			connectCalls++
+			mqttClient.defaultHandler = handler
+			return mqttClient, nil
+		},
+	}
+	ctx := temporalutil.WithClient(context.Background(), tc)
+	if err := m.ensureConnected(ctx); err != nil {
+		t.Fatalf("ensureConnected failed: %v", err)
+	}
+	if len(sc.removed) != 1 || sc.removed[0] != orphanID.String() {
+		t.Fatalf("removed signals = %v, want only %s", sc.removed, orphanID)
+	}
+	if _, err := m.registerActivity(ctx, registerArgs{Topic: topic, WorkflowID: "new", RunID: "active-run", SignalName: "new-signal"}); err != nil {
+		t.Fatalf("registerActivity failed: %v", err)
+	}
+	if err := m.ensureConnected(ctx); err != nil {
+		t.Fatalf("subsequent ensureConnected failed: %v", err)
+	}
+	if connectCalls != 1 {
+		t.Errorf("connect calls = %d, want 1", connectCalls)
+	}
+	if msg := mqttClient.simulateMessage("sensors/device1/state", "ready"); !msg.isAcknowledged() {
+		t.Error("message was not acknowledged")
+	}
+	slices.Sort(delivered)
+	want := []string{"new/new-signal", "running/" + runningID.String()}
+	if !slices.Equal(delivered, want) {
+		t.Errorf("deliveries = %v, want %v", delivered, want)
 	}
 }

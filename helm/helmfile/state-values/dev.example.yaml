@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Example state file for the dev environment. Copy it wherever you manage deployment
+# configuration, for example "$HOME/.config/remediation-orchestrator/dev.yaml", replace every REPLACE_ME value
+# (-e dev fails while any value still holds REPLACE_ME), then from the Helm module root:
+#   helmfile -f ./helmfile -e dev \
+#     --state-values-file "$HOME/.config/remediation-orchestrator/dev.yaml" sync
+# Pass a quoted absolute path: a relative --state-values-file resolves from the selected
+# helmfile/ directory, not from the shell. A copy at helmfile/state-values/<name>.local.yaml
+# is ignored by Git and also works, as state-values/<name>.local.yaml. Never save operator
+# YAML directly in helmfile/, which directory-form -f loads as a Helmfile.
+# Helmfile installs the whole stack in the current context or the one selected with --kube-context.
+# The state file holds references only, never credentials.
+namespace: REPLACE_ME_NAMESPACE
+
+# Browser-facing origin, https only. The Dex issuer derives as publicUrl + /auth/dex.
+publicUrl: REPLACE_ME_PUBLIC_URL
+
+image:
+  repository: REPLACE_ME_IMAGE_REPOSITORY
+  tag: candidate
+
+# Replace with a StorageClass name, or with "" to use the cluster default.
+storageClass: REPLACE_ME_STORAGE_CLASS
+
+# CloudNativePG operator for the managed databases. false: a cluster-wide operator already
+# runs and is only verified before each database release; on a fresh cluster that check
+# fails. true: this deployment installs the operator (cluster-wide CRDs and webhooks), so
+# set it on a cluster without one and leave it false on a shared cluster that has one.
+cnpg:
+  install: false
+  # Match the existing operator's namespace and Deployment name.
+  operatorNamespace: cnpg-system
+  operatorDeployment: cnpg-cloudnative-pg
+
+temporal:
+  # Use a unique namespace per installation.
+  namespace: remediation-orchestrator-dev
+
+# The default deploys PostgreSQL, Temporal and the OpenTelemetry collector with this stack.
+# To use existing ones, uncomment database and telemetry, and move the temporal keys into
+# the temporal block above (a second temporal key is a YAML error).
+# database:
+#   mode: external
+#   # Existing Secret with a postgresql:// URI under key uri.
+#   existingSecret: remediation-orchestrator-db
+# temporal:
+#   mode: external
+#   address: temporal-frontend.temporal.svc:7233
+#   # verify fails when the namespace or search attributes are missing. manage creates them.
+#   management: verify
+#   auth:
+#     mode: mtls
+#     mtls:
+#       # Existing Secret with tls.crt, tls.key and ca.crt.
+#       existingSecret: remediation-orchestrator-temporal-client
+#       caKey: ca.crt
+# telemetry:
+#   # external sends to an existing OTLP/HTTP collector. none deploys no collector.
+#   collector: external
+#   metricsEndpoint: otel-collector.monitoring.svc:4318
+#   tracesEndpoint: otel-collector.monitoring.svc:4318
+
+auth:
+  siteAdminGroups: [remediation-orchestrator-admins]
+  dex:
+    # In-cluster Dex root URL.
+    backendUrl: http://dex.identity.svc:5556
+    # Existing Secret with the client secret under key client-secret.
+    existingSecret: remediation-orchestrator-dex-client
+    # Dex gRPC host:port for the login page connector list.
+    grpcAddress: dex.identity.svc:5557
+
+config:
+  toml: |
+    csp = "example-provider"
+    datacenter = "dev"

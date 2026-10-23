@@ -90,6 +90,9 @@ type ListInstancesArgs struct {
 
 // ListInstancesResult contains the instances of one VPC, each with its
 // Machine relation expanded so callers can read the hardware serial number.
+// This is the raw record of a VPC the caller names. To list what is claimed
+// into a data hall, use list_claimed_nodes: it resolves the hall's
+// tenant-operations VPC and returns the trimmed ClaimedNode projection.
 type ListInstancesResult struct {
 	Success   bool        `json:"success"`
 	Error     string      `json:"error,omitempty"`

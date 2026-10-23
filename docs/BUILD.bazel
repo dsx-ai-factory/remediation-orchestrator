@@ -18,6 +18,10 @@ load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
 npm_link_all_packages()
 
+# The inventory of published Helm manuals, also read by checks outside this
+# package.
+exports_files(["helm_docs.json"])
+
 copy_file(
     name = "quickstart_compose",
     src = "//:docker-compose.quickstart",
@@ -60,6 +64,25 @@ run_binary(
     tool = ":starlark_reference_generator",
 )
 
+# The Helm manuals listed in helm_docs.json, read through the docs-only
+# @nro_helm_docs repository (helm_docs.bzl), become CommonMark pages under
+# /docs/deployment/helm/.
+run_binary(
+    name = "gen_helm_docs",
+    srcs = [
+        "helm_docs.json",
+        "@nro_helm_docs//:README.md",
+        "@nro_helm_docs//:docs",
+    ],
+    args = [
+        "-inventory=$(location helm_docs.json)",
+        "-helm-root=$(execpath @nro_helm_docs//:README.md)/..",
+        "-out-docs-dir=$(RULEDIR)/docs/deployment/helm",
+    ],
+    out_dirs = ["docs/deployment/helm"],
+    tool = "//docs/cmd/genhelmdocs",
+)
+
 filegroup(
     name = "src",
     srcs = glob(
@@ -91,6 +114,8 @@ filegroup(
 DOCUSAURUS_SRCS = [
     "docusaurus.config.ts",
     "fix-cjs-helpers.js",
+    "helm_docs.json",
+    ":gen_helm_docs",
     "package.json",
     "sidebars.ts",
     "tsconfig.json",

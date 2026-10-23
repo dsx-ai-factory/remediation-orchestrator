@@ -1,0 +1,101 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+{{- if .Values.networkPolicy.enabled }}
+{{- $proxy := .Values.temporal.uiProxy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "remediation-orchestrator.fullname" . | quote }}
+  labels:
+    {{- include "remediation-orchestrator.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "remediation-orchestrator.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if .Values.networkPolicy.restrictEgress }}
+    - Egress
+    {{- end }}
+  ingress:
+    - ports:
+        - port: 6787
+          protocol: TCP
+      {{- if .Values.networkPolicy.ingressPeers }}
+      from:
+        {{- if $proxy }}
+        # The nginx proxy forwards every request to NVIDIA Remediation Orchestrator.
+        - podSelector:
+            matchLabels:
+              {{- include "remediation-orchestrator.componentSelectorLabels" (dict "root" . "component" "nginx") | nindent 14 }}
+        {{- end }}
+        {{- toYaml .Values.networkPolicy.ingressPeers | nindent 8 }}
+      {{- end }}
+    {{- /*
+    Extension ports. They do not pass through the nginx proxy, so ingressFrom
+    ingressPeers (the default) uses networkPolicy.ingressPeers without the nginx
+    peer, ingressFrom portPeers uses the port's own ingressPeers, and ingressFrom
+    any admits every source. Each rule names only its own port, so a port's
+    peers never reach 6787.
+    */}}
+    {{- range $name, $extRaw := .Values.extensions }}
+    {{- $ext := $extRaw | default dict }}
+    {{- range $ext.ports }}
+    {{- $from := .ingressFrom | default "ingressPeers" }}
+    - ports:
+        - port: {{ .containerPort }}
+          protocol: {{ .protocol | default "TCP" }}
+      {{- if eq $from "portPeers" }}
+      from:
+        {{- toYaml .ingressPeers | nindent 8 }}
+      {{- else if and (eq $from "ingressPeers") $.Values.networkPolicy.ingressPeers }}
+      from:
+        {{- toYaml $.Values.networkPolicy.ingressPeers | nindent 8 }}
+      {{- end }}
+    {{- end }}
+    {{- end }}
+  {{- if .Values.networkPolicy.restrictEgress }}
+  egress:
+    {{- toYaml .Values.networkPolicy.egress | nindent 4 }}
+  {{- end }}
+{{- if $proxy }}
+---
+# The nginx proxy is the public entry point when temporal.uiProxy.enabled.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "remediation-orchestrator.nginxName" . }}
+  labels:
+    {{- include "remediation-orchestrator.componentLabels" (dict "root" . "component" "nginx") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "remediation-orchestrator.componentSelectorLabels" (dict "root" . "component" "nginx") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - port: 8080
+          protocol: TCP
+      {{- with .Values.networkPolicy.ingressPeers }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}

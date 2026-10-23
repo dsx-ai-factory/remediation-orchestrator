@@ -15,6 +15,14 @@ import { themes as prismThemes } from 'prism-react-renderer'
 const githubEditBaseUrl =
     'https://github.com/dsx-ai-factory/remediation-orchestrator/edit/main/'
 
+// The canonical Helm manuals published under /docs/deployment/helm/; the same
+// inventory drives the generator (//docs:gen_helm_docs).
+const helmDocuments = require('./helm_docs.json') as {
+    source: string
+    page: string
+    title: string
+}[]
+
 const darkTheme = {
     ...prismThemes.dracula,
     styles: [
@@ -40,11 +48,21 @@ const docusynxPlugins: NonNullable<Config['plugins']> =
                       rootDocumentId: 'page:index',
                       sourceBaseUrl:
                           'https://github.com/dsx-ai-factory/remediation-orchestrator',
+                      sourceUrlTemplate:
+                          'https://github.com/dsx-ai-factory/remediation-orchestrator/blob/{commit}/{path}',
                       sourceCommit: 'main',
                       sourcePathPrefix: 'docs',
                       strict: true,
+                      // Helm pages use source conversion: rendered mode drops the
+                      // line breaks inside code blocks and their languages.
                       renderedRoutePatterns: ['/docs/reference/api/**'],
                       sourcePathMappings: [
+                          ...helmDocuments.map(function helmSource(document) {
+                              return {
+                                  routePattern: `/docs/deployment/helm/${document.page}/`,
+                                  sourcePath: `helm/${document.source}`,
+                              }
+                          }),
                           {
                               routePattern: '/',
                               sourcePath: 'docs/src/pages/index.mdx',
@@ -52,6 +70,12 @@ const docusynxPlugins: NonNullable<Config['plugins']> =
                           {
                               routePattern: '/docs/category/operations/',
                               sourcePath: 'docs/docs/ops/_category_.json',
+                          },
+                          {
+                              routePattern:
+                                  '/.docusynx/category/docssidebar-deployment/',
+                              sourcePath:
+                                  'docs/docs/deployment/_category_.json',
                           },
                           {
                               routePattern:
@@ -134,6 +158,7 @@ const config: Config = {
                             rules: [
                                 {
                                     test: /\.ya?ml$/,
+                                    resourceQuery: /^\?raw$/,
                                     type: 'asset/source',
                                 },
                                 {
@@ -179,6 +204,22 @@ const config: Config = {
                     sidebarPath: './sidebars.ts',
                     docItemComponent: '@theme/ApiItem',
                     editUrl: function editUrl({ docPath }) {
+                        if (docPath.startsWith('deployment/helm/')) {
+                            const page = docPath
+                                .slice('deployment/helm/'.length)
+                                .replace(/\.md$/, '')
+                            const document = helmDocuments.find(
+                                function canonicalDocument(entry) {
+                                    return entry.page === page
+                                }
+                            )
+                            if (!document) {
+                                throw new Error(
+                                    `Missing canonical Helm document for ${docPath}`
+                                )
+                            }
+                            return `${githubEditBaseUrl}helm/${document.source}`
+                        }
                         if (docPath.startsWith('reference/api/')) {
                             return undefined
                         }

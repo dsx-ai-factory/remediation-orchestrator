@@ -28,16 +28,31 @@ that a guide is confidential. Review excluded guides separately before publishin
 them. Use generic identifiers and placeholder credentials in all examples.
 
 Add or edit documentation in `docs/`; the sidebar is built from that directory. For site styling or components, edit `src/`. Change `docusaurus.config.ts` only for site-wide configuration.
+Append `?raw` when importing `.yml` as code-block text; normal Markdown file links remain downloadable.
 
-Do not edit generated content under `docs/reference/api/` or `docs/reference/starlark/`.
+Do not edit generated content under `docs/reference/api/`, `docs/reference/starlark/` or `docs/deployment/helm/`. The Helm pages, served from `/docs/deployment/helm/index`, come from the [canonical Helm guides](../helm/) listed in the [publication inventory](helm_docs.json); edit those guides instead.
 
-Run the docs locally from the `remediation-orchestrator` module root:
+An inventory `page` is a route below `/docs/deployment/helm/`: one or more slash-separated kebab-case segments, such as `index` or `quick-start/local-k8s`. Inventory order sets each page's sidebar position; keep each group's pages together. Pages directly under `quick-start/`, `configuration/`, `operations/` and `reference/` appear in the Helm sidebar's Quick Start, Configuration, Operations and Reference categories, in that fixed set, each placed at the position of its first page; the generator omits a category with no pages. Helm pages turn off Docusaurus's previous and next links, because they are independent tasks rather than a reading sequence: connect them with explicit links where a reader needs the next task.
+
+The Docusynx export converts every Helm page from its generated Markdown source, which keeps shell line breaks, code-block languages and the Mermaid diagram intact. The Helm generator rewrites only real Markdown link destinations: code, raw HTML, escaped text and link titles stay literal, even when they look like links. Inline links, images and reference definitions are recognized wherever CommonMark accepts them, including destinations on the next line and definitions inside block quotes or lists. Source and edit links point back to the canonical Helm files.
+
+Use paths relative to the current guide for links within this repository.
+This keeps the links usable when browsing the source.
+
+The Helm generator maps published guides to site URLs. Other files, including
+the application README, link to their GitHub source. Queries and fragments are
+preserved. Links outside the application repository are rejected.
+
+Application guides under `docs/docs/` must use default Docusaurus routes.
+The generator does not read `slug` or `id` front matter.
+
+Run the docs locally from the application root, the directory that contains `docs/`:
 
 ```sh
 bazel run //docs:serve
 ```
 
-Open <http://localhost:3000>. Before submitting, run `bazel build //docs:build`.
+Open <http://localhost:3000>. Before submitting, run `bazel build //docs:build` from the same directory.
 
 To verify a Pages build with its canonical URL and a non-root path:
 
@@ -48,8 +63,8 @@ bazel build \
   //docs:pages_build
 ```
 
-Both builds generate the API and Starlark references and fail on broken links.
+Both builds generate the API, Starlark, and Helm pages and fail on broken links.
 The Pages workflow reads the deployed site's URL and base path from the
 repository's existing GitHub Pages settings. See
-[Pages setup](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/.github/PAGES.md)
+[Pages setup](../.github/PAGES.md)
 for activation, access control, domain configuration, and release integration.

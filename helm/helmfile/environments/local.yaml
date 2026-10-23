@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Local kind profile. No state file is needed; from the Helm module root:
+#   helmfile -f ./helmfile -e local sync
+# Everything is disposable, unauthenticated and served over http.
+# The local environment always targets the kube context kind-remediation-orchestrator, the
+# kind cluster from kind/config.yaml (helmfile.yaml.gotmpl sets it), whatever the current
+# kubectl context is. Only --kube-context or the HELMFILE_KUBE_CONTEXT environment variable
+# overrides it, so unset HELMFILE_KUBE_CONTEXT before -e local (README.md, Environments).
+namespace: remediation-orchestrator
+environmentId: local
+publicUrl: http://localhost:6787
+
+# The image is loaded into kind with `kind load docker-image`, never pulled.
+image:
+  repository: remediation-orchestrator
+  tag: local
+  digest: ""
+  pullPolicy: Never
+
+# This Helmfile installs the CloudNativePG operator.
+cnpg:
+  install: true
+
+# No login. The remediation-orchestrator chart requires the explicit acknowledgement below.
+auth:
+  mode: developmentNone
+development:
+  allowUnauthenticated: true
+
+# "default" is safe only because this Temporal server is private to the cluster.
+# The web UI is reachable with:
+#   kubectl -n remediation-orchestrator port-forward svc/nro-temporal-web 8080:8080
+temporal:
+  namespace: default
+  web: true
+  uiUrl: http://localhost:8080/namespaces/default/
+
+config:
+  toml: |
+    csp = "example-provider"
+    datacenter = "local"

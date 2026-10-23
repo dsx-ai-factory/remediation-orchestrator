@@ -25,6 +25,10 @@ jobs:
     if: github.repository == 'dsx-ai-factory/remediation-orchestrator'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+      actions: write
     concurrency:
       group: release-automation
       cancel-in-progress: false
@@ -37,8 +41,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Tag the next release candidate
+        id: release
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ github.ref_name }}
           SOURCE_SHA: ${{ github.sha }}
         run: python3 .github/scripts/release.py candidate
+      - name: Start candidate checks
+        if: steps.release.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: python3 .github/scripts/release.py check

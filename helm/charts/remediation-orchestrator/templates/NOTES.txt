@@ -1,0 +1,69 @@
+NVIDIA Remediation Orchestrator consumes existing PostgreSQL, Temporal, and authentication services.
+{{- if .Values.database.migrateOnStartup }}
+database.migrateOnStartup=true: this release migrates the schema at startup. The Temporal namespace and
+search attributes must already exist; remediation-orchestrator-bootstrap with migrations.enabled=false
+can prepare them.
+{{- else }}
+Complete remediation-orchestrator-bootstrap with --wait --wait-for-jobs before installing this release;
+it migrates the schema and prepares Temporal.
+{{- end }}
+This chart supports Helm 3.19.4 or later, which provides its native fromToml and toToml functions; CI tests Helm 3.19.4 and 4.3.0.
+
+Public URL:  {{ include "remediation-orchestrator.publicUrl" . }}
+Service:     {{ include "remediation-orchestrator.fullname" . }} in namespace {{ .Release.Namespace }}
+Auth mode:   {{ .Values.auth.mode }}
+{{- if .Values.temporal.uiProxy.enabled }}
+Temporal UI: {{ include "remediation-orchestrator.publicUrl" . }}/temporal/ (nginx proxy {{ include "remediation-orchestrator.nginxName" . }}; the Temporal UI must serve under /temporal)
+{{- end }}
+{{- /* In the proxy modes a port-forwarded request carries no identity, so the hint would only produce 401s. */}}
+{{- if has .Values.auth.mode (list "dex" "developmentNone") }}
+
+kubectl --namespace {{ .Release.Namespace }} port-forward --address 127.0.0.1 service/{{ include "remediation-orchestrator.frontendServiceName" . }} 6787:{{ include "remediation-orchestrator.frontendServicePort" . }}
+{{- else }}
+
+The service answers users only through {{ ternary "Teleport" "the proxy" (eq .Values.auth.mode "teleport") }}; a port-forwarded request carries no identity.
+{{- end }}
+helm test {{ .Release.Name }} --namespace {{ .Release.Namespace }} --logs
+
+/healthz and /readyz are shallow process checks. /status tests dependencies.
+Existing Secret/ConfigMap updates require an explicit Deployment rollout.
+{{- if and (not .Values.telemetry.metricsEndpoint) (not .Values.telemetry.tracesEndpoint) }}
+
+No OpenTelemetry endpoint is set. The binary then uses its own default
+(127.0.0.1:4318) and may log export errors; set telemetry.metricsEndpoint and
+telemetry.tracesEndpoint to an OTLP/HTTP collector.
+{{- end }}
+{{- if eq .Values.auth.mode "developmentNone" }}
+
+Development authentication is disabled by explicit acknowledgement. Use an isolated
+cluster and loopback port-forwarding; other cluster workloads can reach ClusterIP.
+{{- else if eq .Values.auth.mode "nvproxy" }}
+
+The identity-aware proxy in front of the service authenticates users.
+The proxy must set or strip the X-Nvproxy-Auth-Token
+header and the nvproxyIdToken cookie on every request.
+The NetworkPolicy keeps that proxy the only source; the cluster must enforce NetworkPolicy.
+{{- else if eq .Values.auth.mode "teleport" }}
+
+Teleport application {{ .Values.auth.teleport.appName }} targets Service {{ include "remediation-orchestrator.frontendServiceName" . }} (teleport.dev/name).
+JWT issuer {{ .Values.auth.teleport.issuer }}, audience {{ include "remediation-orchestrator.teleportAudience" . }}.
+The NetworkPolicy keeps the Teleport agent the only source; the cluster must enforce NetworkPolicy.
+{{- else if eq .Values.auth.mode "oidcProxy" }}
+
+The OIDC proxy in front of the service authenticates every request.
+The proxy must validate or strip the Authorization
+and X-Nvproxy-Auth-Token headers and the nvproxyIdToken cookie on every request.
+The chart cannot check that the proxy's policy exists. The NetworkPolicy keeps that proxy
+the only source; the cluster must enforce NetworkPolicy.
+{{- end }}
+{{- if ne .Values.auth.mode "developmentNone" }}
+{{- if eq .Values.auth.authorizationProvider "none" }}
+
+WARNING: auth.authorizationProvider=none. Scope checks are disabled and do not require an
+identity; in the proxy modes, the external proxy must enforce authentication.
+{{- else if not .Values.auth.siteAdminGroups }}
+
+WARNING: auth.siteAdminGroups is empty (auth.allowEmptySiteAdminGroups=true). Every
+administrator route is unreachable until you list at least one group.
+{{- end }}
+{{- end }}

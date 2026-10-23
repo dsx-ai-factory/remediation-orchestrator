@@ -15,9 +15,9 @@ temporal_ui_base_url = "http://localhost:8080/namespaces/default/"
 
 # Agent tools use a configured OpenAI-compatible LLM endpoint.
 [modules.llm]
-base_url = "<base-url>"
-api_key = "<api-key>"
-default_model = "<model-id>"
+base_url = "{env:LLM_BASE_URL}"
+api_key = "{env:LLM_API_KEY}"
+default_model = "{env:LLM_MODEL}"
 
 [modules.agent]
 max_iterations = 6

@@ -79,22 +79,13 @@ yq(
     name = "docker-compose.quickstart",
     srcs = ["docker-compose.yml"],
     outs = ["docker-compose.generated.yml"],
+    # The launcher runs Maestro and the simulators on the host. Keep only its
+    # core dependencies, binding published ports to the local machine.
     expression = """
         ... comments="" |
-        del(.services.["otel-lgtm"], .services.rustfs, .services.["rustfs-init"], .services.["maestro-vite"]) |
-        .services = {"maestro": {
-            "image": "maestro:latest",
-            "ports": ["6787:6787"],
-            "environment": [
-                "MAESTRO_DB_CONNECTION_STRING=user=maestro password=maestro host=maestro-postgresql port=5432 dbname=maestro",
-                "MAESTRO_TEMPORAL_URI=temporal:7233",
-                "MAESTRO_HOST=localhost:6787"
-            ],
-            "depends_on": {
-                "maestro-postgresql": {"condition": "service_started"},
-                "temporal": {"condition": "service_healthy"}
-            }
-        }} * .services
+        .services |= pick(["maestro-postgresql", "temporal-postgresql", "temporal", "temporal-ui", "temporal-admin-tools"]) |
+        .volumes |= pick(["maestro-pg-data", "temporal-pg-data"]) |
+        (.services[] | select(has("ports")) | .ports) |= map("127.0.0.1:" + .)
     """,
     visibility = ["//visibility:public"],
 )

@@ -55,35 +55,26 @@ export class MaestroTagWithTooltip extends HTMLElement {
         }
         const tagStyle = `--font-weight: 600; ${sizeStyles}`
 
-        // If readonly, skip tooltip setup entirely
-        if (this._readonly) {
-            this.innerHTML = `
-                <nve-badge color="${this._color}" style="${tagStyle}">
-                    ${this._label}
-                </nve-badge>
-            `
-            return
-        }
+        const badge = document.createElement('nve-badge')
+        badge.setAttribute('color', this._color)
+        badge.style.cssText = tagStyle
+        badge.textContent = this._label
+        this.replaceChildren(badge)
 
         const hasTooltip =
+            !this._readonly &&
             this._useSharedTooltip &&
             this._tooltipContent &&
             document.getElementById(SHARED_TOOLTIP_ID)
-
-        const badgeAttrs = hasTooltip
-            ? `interestfor="${SHARED_TOOLTIP_ID}" data-tooltip-content-id="${this._contentId}"`
-            : ''
-
-        const hiddenContentHtml = hasTooltip
-            ? `<div id="${this._contentId}" style="display: none;">${this._tooltipContent}</div>`
-            : ''
-
-        const cursorStyle = hasTooltip ? ' cursor: help;' : ''
-
-        this.innerHTML = `
-            ${hiddenContentHtml}<nve-badge color="${this._color}" ${badgeAttrs} style="${tagStyle}${cursorStyle}">
-                ${this._label}
-            </nve-badge>
-        `
+        if (hasTooltip) {
+            const content = document.createElement('div')
+            content.id = this._contentId
+            content.style.display = 'none'
+            content.innerHTML = this._tooltipContent!
+            this.prepend(content)
+            badge.setAttribute('interestfor', SHARED_TOOLTIP_ID)
+            badge.setAttribute('data-tooltip-content-id', this._contentId)
+            badge.style.cursor = 'help'
+        }
     }
 }

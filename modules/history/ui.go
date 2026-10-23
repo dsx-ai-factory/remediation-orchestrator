@@ -679,10 +679,10 @@ func CreateTagsSubRowFormatterWithExclusions(ticketMap map[string]TicketSettings
 				parts := strings.Split(val, "-")
 				if len(parts) > 0 {
 					prefix := parts[0]
-					if settings, ok := ticketMap[prefix]; ok {
+					if settings, ok := ticketMap[prefix]; ok && TicketURL(settings.BaseURL, val) != "" {
 						// Wrap nve-badge in anchor for clickable ticket links
 						tags = append(tags, fmt.Sprintf(`<a href="%s" target="_blank" style="text-decoration: none;"><nve-badge color="purple-plum" %s title="%s">%s</nve-badge></a>`,
-							html.EscapeString(settings.BaseURL+escapedVal), tagStyle, tagContent, tagContent))
+							html.EscapeString(TicketURL(settings.BaseURL, val)), tagStyle, tagContent, tagContent))
 						continue
 					}
 				}

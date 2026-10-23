@@ -11,7 +11,7 @@
 import type { ReactElement } from 'react'
 import CodeBlock from '@theme/CodeBlock'
 
-import composeFile from '@site/static/docker-compose.yml'
+import composeFile from '@site/static/docker-compose.yml?raw'
 
 export default function ComposeBlock(): ReactElement {
     return (

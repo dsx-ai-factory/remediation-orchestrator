@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "helmdocs",
+    srcs = ["pages.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/helmdocs",
+    visibility = ["//docs:__subpackages__"],
+    deps = [
+        "@com_github_yuin_goldmark//ast",
+        "@com_github_yuin_goldmark//parser",
+        "@com_github_yuin_goldmark//text",
+        "@com_github_yuin_goldmark//util",
+    ],
+)
+
+go_test(
+    name = "helmdocs_test",
+    srcs = ["pages_test.go"],
+    embed = [":helmdocs"],
+    deps = ["@com_github_yuin_goldmark//:goldmark"],
+)

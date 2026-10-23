@@ -241,7 +241,7 @@ func (m *Module) parseNodeIssues(events []NodeHistoryEntry) ([]NodeJiraIssue, er
 			for _, key := range keys {
 				config := m.ticketPrefixURLMap[key]
 				if strings.HasPrefix(event.IssueKey, key) {
-					url = fmt.Sprintf("%s%s", config.BaseURL, event.IssueKey)
+					url = history.TicketURL(config.BaseURL, event.IssueKey)
 					status = event.Status
 					found = true
 					break

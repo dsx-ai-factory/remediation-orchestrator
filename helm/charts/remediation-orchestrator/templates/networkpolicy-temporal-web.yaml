@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+{{- if and .Values.networkPolicy.enabled .Values.temporal.uiProxy.enabled }}
+# Only the nginx proxy may reach the Temporal web UI, so /temporal cannot be
+# used to bypass NVIDIA Remediation Orchestrator's authorization subrequest. The selector and this
+# policy apply to pods in the release namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "remediation-orchestrator.fullname" . }}-temporal-web
+  labels:
+    {{- include "remediation-orchestrator.componentLabels" (dict "root" . "component" "temporal-web") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml .Values.temporal.uiProxy.networkPolicy.webPodSelector | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: {{ .Values.temporal.uiProxy.networkPolicy.webPodPort | toJson }}
+      from:
+        - podSelector:
+            matchLabels:
+              {{- include "remediation-orchestrator.componentSelectorLabels" (dict "root" . "component" "nginx") | nindent 14 }}
+{{- end }}

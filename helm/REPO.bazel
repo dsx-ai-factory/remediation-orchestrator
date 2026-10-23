@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Directories Bazel never reads, also when nro_helm is an external module:
+# Bazel convenience symlinks, local state and caches, private author files,
+# and examples/consumer-module, a module of its own that depends on this one
+# (built from its own directory). .git is ignored here as a directory only; in
+# a git worktree it is a file, which BUILD.bazel's globs exclude by name.
+ignore_directories([
+    "bazel-*",
+    "examples/consumer-module",
+    ".cache",
+    ".claude",
+    ".git",
+    ".local",
+    ".obsidian",
+    ".state",
+    "logs",
+])

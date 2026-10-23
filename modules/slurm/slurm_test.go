@@ -661,9 +661,9 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			t.Fatalf("ExactNodeIDsFilter = %v, want %v", c.getNodesArgs[0].ExactNodeIDsFilter, nodeIDs)
 		}
 		for _, args := range [][]string{
-			{"update", "reservation=old-a", "nodes-=node-[01-02]"},
+			{"update", "reservation=old-a", "'nodes-=node-[01-02]'"},
 			{"update", "reservation=old-c", "nodes-=node-01"},
-			{"update", "reservation=new-reservation", "nodes+=node-[01-03]"},
+			{"update", "reservation=new-reservation", "'nodes+=node-[01-03]'"},
 		} {
 			mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
@@ -706,7 +706,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "reservation=old-a", "nodes-=node-[01-02]"},
+				Args:    []string{"update", "reservation=old-a", "'nodes-=node-[01-02]'"},
 			}): invalidReservationResponse,
 		})
 
@@ -727,7 +727,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "reservation=new-reservation", "nodes+=node-[01-03]"},
+				Args:    []string{"update", "reservation=new-reservation", "'nodes+=node-[01-03]'"},
 			}): targetAddFailure,
 		})
 
@@ -743,7 +743,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			t.Fatalf("RemoveAllAndAddNewReservationBatch error = %q, want add failure", err.Error())
 		}
 		for _, args := range [][]string{
-			{"update", "reservation=old-a", "nodes+=node-[01-02]"},
+			{"update", "reservation=old-a", "'nodes+=node-[01-02]'"},
 			{"update", "reservation=old-c", "nodes+=node-01"},
 		} {
 			mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
@@ -768,7 +768,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "reservation=new-reservation", "nodes+=node-[01-03]"},
+				Args:    []string{"update", "reservation=new-reservation", "'nodes+=node-[01-03]'"},
 			}): targetAddFailure,
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
@@ -796,7 +796,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 		mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 			NodeID:  "scontrol-node-id",
 			Command: "$(which scontrol)",
-			Args:    []string{"update", "reservation=old-a", "nodes+=node-[01-02]"},
+			Args:    []string{"update", "reservation=old-a", "'nodes+=node-[01-02]'"},
 		})
 		if got := mockExecutor.GetExecuteCommandCallCount(); got != 6 {
 			t.Fatalf("command call count = %d, want 6 (which, two removals, failed add, failed restore, successful restore)", got)
@@ -829,7 +829,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 		mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 			NodeID:  "scontrol-node-id",
 			Command: "$(which scontrol)",
-			Args:    []string{"update", "reservation=old-a", "nodes+=node-[01-02]"},
+			Args:    []string{"update", "reservation=old-a", "'nodes+=node-[01-02]'"},
 		})
 		if got := mockExecutor.GetExecuteCommandCallCount(); got != 4 {
 			t.Fatalf("command call count = %d, want 4 (which, successful remove, failed remove, restore)", got)
@@ -860,7 +860,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 		mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 			NodeID:  "scontrol-node-id",
 			Command: "$(which scontrol)",
-			Args:    []string{"update", "reservation=old-a", "nodes+=node-[01-02]"},
+			Args:    []string{"update", "reservation=old-a", "'nodes+=node-[01-02]'"},
 		})
 		if got := mockExecutor.GetExecuteCommandCallCount(); got != 3 {
 			t.Fatalf("command call count = %d, want 3 (which, landed remove, restore)", got)
@@ -878,7 +878,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 			t.Fatalf("RemoveNodesFromAllReservationsBatch returned error: %v", err)
 		}
 		for _, args := range [][]string{
-			{"update", "reservation=old-a", "nodes-=node-[01-02]"},
+			{"update", "reservation=old-a", "'nodes-=node-[01-02]'"},
 			{"update", "reservation=old-c", "nodes-=node-01"},
 		} {
 			mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
@@ -918,7 +918,7 @@ func TestRemoveAllAndAddNewReservationBatch(t *testing.T) {
 		mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 			NodeID:  "scontrol-node-id",
 			Command: "$(which scontrol)",
-			Args:    []string{"update", "reservation=old-a", "nodes+=node-[01-02]"},
+			Args:    []string{"update", "reservation=old-a", "'nodes+=node-[01-02]'"},
 		})
 		if got := mockExecutor.GetExecuteCommandCallCount(); got != 4 {
 			t.Fatalf("command call count = %d, want 4 (which, successful remove, failed remove, restore)", got)
@@ -1153,7 +1153,7 @@ func TestBulkSetSlurmState(t *testing.T) {
 		mockExecutor.AssertExecuteCommandCalledWithArgs(t, command.ExecuteCommandArgs{
 			NodeID:  "scontrol-node-id",
 			Command: "$(which scontrol)",
-			Args:    []string{"update", "state=RESUME", "nodename=nvl72d001-T[01-03]"},
+			Args:    []string{"update", "state=RESUME", "'nodename=nvl72d001-T[01-03]'"},
 		})
 		// which + one update: the cohort must not fan out per node; readbacks are a separate
 		// activity, not command-executor calls.
@@ -1167,7 +1167,7 @@ func TestBulkSetSlurmState(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "state=RESUME", "nodename=nvl72d001-T[01-03]"},
+				Args:    []string{"update", "state=RESUME", "'nodename=nvl72d001-T[01-03]'"},
 			}): {
 				Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "Invalid node state specified"},
 			},
@@ -1216,7 +1216,7 @@ func TestBulkSetSlurmState(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "state=RESUME", "nodename=nvl72d001-T[01-03]"},
+				Args:    []string{"update", "state=RESUME", "'nodename=nvl72d001-T[01-03]'"},
 			}): {
 				Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "Invalid node state specified"},
 			},
@@ -1258,7 +1258,7 @@ func TestBulkSetSlurmState(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "state=RESUME", "nodename=nvl72d001-T[01-03]"},
+				Args:    []string{"update", "state=RESUME", "'nodename=nvl72d001-T[01-03]'"},
 			}): {
 				Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "Invalid node state specified"},
 			},
@@ -1300,7 +1300,7 @@ func TestBulkSetSlurmState(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "state=RESUME", "nodename=nvl72d001-T[01-03]"},
+				Args:    []string{"update", "state=RESUME", "'nodename=nvl72d001-T[01-03]'"},
 			}): {
 				Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "Invalid node state specified"},
 			},
@@ -1347,7 +1347,7 @@ func TestBulkSetSlurmState(t *testing.T) {
 			commandtest.NewMockExecuteCommandArgs(command.ExecuteCommandArgs{
 				NodeID:  "scontrol-node-id",
 				Command: "$(which scontrol)",
-				Args:    []string{"update", "state=RESUME", "nodename=nvl72d001-T[01-03]"},
+				Args:    []string{"update", "state=RESUME", "'nodename=nvl72d001-T[01-03]'"},
 			}): {
 				Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "Invalid node state specified"},
 			},
@@ -1643,7 +1643,7 @@ func TestScontrolUpdatesMarkNodesStaleAfterWriting(t *testing.T) {
 		{
 			name: "RemoveAllAndAddNewReservationBatch removal, failed add and restore",
 			responses: map[commandtest.MockExecuteCommandArgs]*commandtest.MockCommandResponse{
-				cmd("update", "reservation=new-reservation", "nodes+=nvl72d001-T[01-02]"): {Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "add failed"}},
+				cmd("update", "reservation=new-reservation", "'nodes+=nvl72d001-T[01-02]'"): {Result: &command.ExecuteCommandResult{ExitCode: 1, Stderr: "add failed"}},
 			},
 			run: func(ctx workflow.Context, sm *Module) error {
 				return sm.RemoveAllAndAddNewReservationBatch(ctx, pair, "new-reservation", nil, false)
@@ -1870,7 +1870,7 @@ example-cluster-v1|nvl72D008-T03|2025-11-14T14:52:43|Unknown|DRAIN|[HC] GPU_RESE
 				"--parsable2",
 				"--noheader",
 				"format=Cluster,NodeName,TimeStart,TimeEnd,State,Reason,User",
-				"Node=nvl72D008-T03",
+				"'Node=nvl72D008-T03'",
 				"State=DRAIN",
 				"Start=2025-11-14T12:00:00",
 			},
@@ -1902,7 +1902,7 @@ example-cluster-v1|nvl72D008-T03|2025-11-14T14:52:43|Unknown|DRAIN|[HC] GPU_RESE
 				"--parsable2",
 				"--noheader",
 				"format=Cluster,NodeName,TimeStart,TimeEnd,State,Reason,User",
-				"Node=nvl72D008-T03",
+				"'Node=nvl72D008-T03'",
 				"State=DRAIN",
 				"Start=2025-11-14T12:00:00",
 			},

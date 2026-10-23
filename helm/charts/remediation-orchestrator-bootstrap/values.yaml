@@ -1,0 +1,180 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Default values for the NVIDIA Remediation Orchestrator bootstrap chart.
+#
+# This chart runs two finite Jobs: the NVIDIA Remediation Orchestrator schema migration and the
+# Temporal prerequisite check. PostgreSQL, Temporal and their Secrets must
+# already exist. Required: image.repository plus image.tag or image.digest,
+# database.existingSecret, and, while temporal.job.enabled is true,
+# temporal.address and temporal.namespace.
+
+# The same user-built NVIDIA Remediation Orchestrator image that the remediation-orchestrator chart uses. No public
+# image is published. Set exactly one of tag or digest.
+image:
+  repository: ""
+  tag: ""
+  # When set, the image is pulled as repository@digest and tag must be empty.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# Pull secrets for every image used by both Jobs.
+imagePullSecrets: []
+
+# Overrides the base name of the Jobs and ServiceAccount (max 40 characters).
+fullnameOverride: ""
+
+# Extra labels and annotations added to every resource and Job pod.
+# Annotations starting with helm.sh/hook are rejected.
+commonLabels: {}
+commonAnnotations: {}
+podLabels: {}
+podAnnotations: {}
+
+# The NVIDIA Remediation Orchestrator database. The Secret key holds a full PostgreSQL connection
+# string, including any TLS parameters. Credentials never appear in values.
+database:
+  # Name of an existing Secret in the release namespace. Required.
+  existingSecret: ""
+  connectionStringKey: uri
+
+# The schema migration Job (/bin/maestro migrate, run with the NVIDIA Remediation Orchestrator image).
+migrations:
+  # Set to false to skip the migrate Job entirely.
+  enabled: true
+  # Optional Secret with a connection string that has schema-management
+  # privileges. When empty, the migration uses the database block above.
+  existingSecret: ""
+  # Key in migrations.existingSecret. Ignored when existingSecret is empty.
+  connectionStringKey: uri
+  # Volumes and mounts for database TLS trust roots or client certificates that
+  # the connection string refers to by path. They apply only to the migrate Job
+  # and to its wait-postgres init container. The names "tmp" and "temporal-tls"
+  # are reserved. Mounts cannot overlap /tmp, /temporal-tls, /bin/maestro or
+  # /bin/database-ready, including parent paths such as /bin.
+  extraVolumes: []
+  extraVolumeMounts: []
+
+# The Temporal frontend used by the temporal Job.
+temporal:
+  job:
+    # Set to false when Temporal is prepared outside this chart, for example by a
+    # platform team, and no Temporal Job should run. The address, namespace and auth
+    # settings below are then not required, and both manage modes are rejected.
+    enabled: true
+  # Frontend host:port. Required while job.enabled is true.
+  address: ""
+  # Temporal namespace NVIDIA Remediation Orchestrator uses. Required while job.enabled is true.
+  namespace: ""
+  # How the Job authenticates. One of: none, apiKey, mtls.
+  auth:
+    mode: none
+    # Used only when mode is apiKey. The key is read from the environment.
+    apiKey:
+      existingSecret: ""
+      key: api-key
+    # Used only when mode is mtls. The Secret is mounted read-only.
+    mtls:
+      existingSecret: ""
+      certKey: tls.crt
+      keyKey: tls.key
+      # Optional. Empty selects the image's system trust roots.
+      caKey: ""
+      # Optional TLS server name override for SNI and verification.
+      serverName: ""
+  namespaceManagement:
+    # verify: require the namespace to exist and be registered.
+    # manage: create the namespace when a successful list proves it is missing.
+    mode: verify
+    # Applied only when creating a missing namespace; never updates retention.
+    retention: 72h
+  searchAttributes:
+    # verify: require the five Keyword attributes.
+    # manage: create missing attributes, then check their types.
+    mode: verify
+  # Retry bounds for the main prerequisite script.
+  retry:
+    attempts: 12
+    delaySeconds: 5
+    # Applied to each Temporal CLI command and connection.
+    commandTimeout: 20s
+
+# Public image providing Python and the Temporal CLI for the Temporal Job.
+# Set exactly one of tag or digest. This default is pinned by digest.
+adminTools:
+  image:
+    repository: temporalio/admin-tools
+    tag: ""
+    digest: sha256:b5377e8689f15fb43cd3d7903d73d00e9bb19d907dd0cd3fe562b6e5fbca6e3e
+    pullPolicy: IfNotPresent
+
+# Deadline-bounded init containers that gate each Job on its dependency.
+# They make plain "helm install" safe without Helmfile ordering.
+# The migrate Job gets wait-postgres. The temporal Job gets wait-temporal.
+# Each init container exits 1 with a clear message once timeoutSeconds elapse.
+# wait-postgres uses the NRO image and pgx for an authenticated SELECT 1.
+# With migrations enabled, timeoutSeconds plus migrationHeadroomSeconds must be
+# below jobs.activeDeadlineSeconds (300 + 60 < 600 by default). That keeps the
+# init container message ahead of a generic Job DeadlineExceeded and leaves
+# time for the migration itself.
+readiness:
+  enabled: true
+  # Deadline for each init container, in seconds.
+  timeoutSeconds: 300
+  # Pause between probes, in seconds. Must not exceed timeoutSeconds.
+  intervalSeconds: 3
+  # Connect and statement budget for each wait-postgres probe attempt, in
+  # seconds. Must not exceed timeoutSeconds.
+  attemptTimeoutSeconds: 10
+  # Job time reserved for the migration after readiness succeeds, in seconds.
+  # Zero reserves nothing.
+  migrationHeadroomSeconds: 60
+
+# Change after credential rotation or to retry an unchanged failed Job.
+# Part of the Job name hash.
+runToken: ""
+
+jobs:
+  # Whole-Job time limit, including init containers.
+  activeDeadlineSeconds: 600
+  # Zero keeps a failed Job for inspection instead of retrying.
+  backoffLimit: 0
+
+serviceAccount:
+  create: true
+  # Required when create is false; otherwise defaults to the base name.
+  name: ""
+  annotations: {}
+
+# Pod and container security. The pod defaults run as a nonroot UID and GID.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+# Applied to every container. The root filesystem is read-only; /tmp is writable.
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Resources for the main containers. Init containers use small fixed values.
+resources: {}
+
+# Pod placement for both Jobs.
+nodeSelector: {}
+affinity: {}
+tolerations: []
+topologySpreadConstraints: []
+priorityClassName: ""

@@ -1668,6 +1668,8 @@ func (sa *sshActivities) bashActivity(ctx context.Context, args bashActivityArgs
 			)
 		case errors.Is(err, sshexec.ErrCommandStillRunning):
 			return nil, temporal.NewApplicationError("command is still running", retryableErrorTypeSSHCommandStillRunning, err)
+		case errors.Is(err, sshexec.ErrInvalidConfiguration):
+			return nil, temporal.NewNonRetryableApplicationError("invalid SSH command configuration", nonretryableErrorTypeSSHInvalidConfig, err)
 		case errors.Is(err, sshexec.ErrUserNotInGroup):
 			return nil, temporal.NewNonRetryableApplicationError("user not in group", nonretryableErrorTypeSSHInvalidConfig, err)
 		case errors.Is(err, sshexec.ErrManagementDirectoryAlreadyExists):

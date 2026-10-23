@@ -11,14 +11,82 @@
 package monitor
 
 import (
+	"html/template"
 	"reflect"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/net/html"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 )
+
+func TestHistoryFormattersKeepMarkupAsData(t *testing.T) {
+	key := `key" onmouseover="alert(1)`
+	value := `<img src=x onerror="alert(2)"> & 'value'`
+	ticket := `ISSUE-1"><svg onload="alert(3)">`
+	baseURL := `https://tickets.example.com/view?source="history"&id=`
+	for _, tc := range []struct {
+		name string
+		html template.HTML
+		text string
+		attr string
+		want string
+	}{
+		{"tags", tagsFormatter(map[string]string{key: value}), key + ": " + value, "title", key + ": " + value},
+		{"invalid ticket", makeTicketKeyFormatter(map[string]ticketSettings{"ISSUE-": {BaseURL: baseURL}})(ticket), ticket, "", ""},
+		{"unlinked ticket", makeTicketKeyFormatter(nil)(ticket), ticket, "", ""},
+		{"ordinary ticket", makeTicketKeyFormatter(map[string]ticketSettings{"ISSUE-": {BaseURL: baseURL}})("ISSUE-42"), "ISSUE-42", "href", baseURL + "ISSUE-42"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := html.Parse(strings.NewReader(string(tc.html)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var text strings.Builder
+			var attrCount int
+			var visit func(*html.Node)
+			visit = func(n *html.Node) {
+				if n.Type == html.TextNode {
+					text.WriteString(n.Data)
+				}
+				if n.Type == html.ElementNode {
+					if n.Data == "a" && tc.attr != "href" {
+						t.Error("invalid or unconfigured ticket became a link")
+					}
+					switch n.Data {
+					case "html", "head", "body", "div", "span", "u", "a":
+					default:
+						t.Errorf("unexpected element %s", n.Data)
+					}
+					for _, attr := range n.Attr {
+						if strings.HasPrefix(attr.Key, "on") {
+							t.Errorf("unexpected event attribute %s", attr.Key)
+						}
+						if attr.Key == tc.attr {
+							attrCount++
+							if attr.Val != tc.want {
+								t.Errorf("%s = %q, want %q", tc.attr, attr.Val, tc.want)
+							}
+						}
+					}
+				}
+				for child := n.FirstChild; child != nil; child = child.NextSibling {
+					visit(child)
+				}
+			}
+			visit(doc)
+			if strings.TrimSpace(text.String()) != tc.text {
+				t.Errorf("text = %q, want %q", text.String(), tc.text)
+			}
+			if tc.attr != "" && attrCount != 1 {
+				t.Errorf("got %d %s attributes, want one", attrCount, tc.attr)
+			}
+		})
+	}
+}
 
 func TestFilterTableRows_NodeListSyntax(t *testing.T) {
 	baseTime := time.Now()

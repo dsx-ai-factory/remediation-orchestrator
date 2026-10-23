@@ -54,6 +54,12 @@ can confirm whether it is appropriate for the current private preview.
    bazelisk test //...
    ```
 
+   These commands do not cover `helm/`, an independent Bazel module that the
+   application root excludes. For a change under `helm/`, run its checks from that
+   directory as the
+   [Helm validation guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/VALIDATION.md)
+   describes.
+
 4. Do not include confidential, proprietary, personal, or production data.
 5. Open the pull request against `main` and acknowledge that it is being
    submitted as a proposal under the process described above.

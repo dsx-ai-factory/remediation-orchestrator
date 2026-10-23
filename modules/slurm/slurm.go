@@ -1660,7 +1660,7 @@ func (sm *Module) AddTagToDrainReason(ctx workflow.Context, nodeID, tag, message
 	// Note: We don't escape individual parts here since they'll be escaped together
 	newReason := fmt.Sprintf("[%s] %s; %s", tag, message, currentDrainReason)
 
-	res, err = sm.scontrolUpdate(ctx, availableNode, []string{nodeID}, "nodename="+nodeID, fmt.Sprintf("reason=\"%s\"", escapeForShellDoubleQuotes(newReason)))
+	res, err = sm.scontrolUpdate(ctx, availableNode, []string{nodeID}, "nodename="+nodeID, "reason="+newReason)
 	if err != nil {
 		return fmt.Errorf("error executing command to add tag to drain reason: %w", err)
 	}
@@ -1991,7 +1991,7 @@ func (sm *Module) DrainNode(ctx workflow.Context, nodeID, reason string, waitFor
 		return fmt.Errorf("failed to get scontrol node: %w", err)
 	}
 
-	res, err := sm.scontrolUpdate(ctx, availableNode, []string{nodeID}, "state=DRAIN", "nodename="+nodeID, fmt.Sprintf("reason=\"%s\"", escapeForShellDoubleQuotes(reason)))
+	res, err := sm.scontrolUpdate(ctx, availableNode, []string{nodeID}, "state=DRAIN", "nodename="+nodeID, "reason="+reason)
 	if err != nil {
 		logger.Error("failed to execute command to drain node", "cluster", sm.GetClusterID(), "node", nodeID, "reason", reason)
 		return fmt.Errorf("error executing command to drain node: %w", err)
@@ -2038,7 +2038,7 @@ func (sm *Module) BulkDrain(ctx workflow.Context, nodeIDs []string, reason strin
 	}
 
 	nodeList := slurmutil.ConvertToNodeListSyntax(nodeIDs)
-	res, err := sm.scontrolUpdate(ctx, availableNode, nodeIDs, "state=DRAIN", "nodename="+nodeList, fmt.Sprintf("reason=\"%s\"", escapeForShellDoubleQuotes(reason)))
+	res, err := sm.scontrolUpdate(ctx, availableNode, nodeIDs, "state=DRAIN", "nodename="+nodeList, "reason="+reason)
 	if err != nil {
 		logger.Error("failed to execute command to drain nodes", "cluster", sm.GetClusterID(), "node_count", len(nodeIDs), "reason", reason)
 		return fmt.Errorf("error executing command to drain nodes: %w", err)
@@ -2826,7 +2826,7 @@ func (sm *Module) GetRecentDrainEventsVia(ctx workflow.Context, availableNode *n
 	timeFormat := "2006-01-02T15:04:05"
 
 	format := "Cluster,NodeName,TimeStart,TimeEnd,State,Reason,User"
-	args := []string{"--parsable2", "--noheader", "format=" + format, "Node=" + nodeID, "State=DRAIN"}
+	args := []string{"--parsable2", "--noheader", "format=" + format, command.ShellQuote("Node=" + nodeID), "State=DRAIN"}
 	if !start.IsZero() {
 		args = append(args, "Start="+start.In(timeZone).Format(timeFormat))
 	}
@@ -3219,6 +3219,8 @@ func (sm *Module) scontrolUpdate(
 	return res, err
 }
 
+var plainScontrolArgument = regexp.MustCompile(`^[a-zA-Z0-9_@%+=:,./-]+$`)
+
 // ErrScontrolNotStarted marks a RunScontrolUpdates failure before any command was sent, so
 // the caller knows no node was touched
 var ErrScontrolNotStarted = errors.New("scontrol updates not started")
@@ -3270,6 +3272,16 @@ func (sm *Module) runOnScontrolHost(ctx workflow.Context, script string, timeout
 }
 
 func (sm *Module) scontrolCommand(ctx workflow.Context, args ...string) (string, []string, error) {
+	args = slices.Clone(args)
+	for i, arg := range args {
+		if reason, ok := strings.CutPrefix(arg, "reason="); ok {
+			// Command capture and simulation expect the reason key outside the quotes.
+			args[i] = fmt.Sprintf("reason=\"%s\"", escapeForShellDoubleQuotes(reason))
+		} else if !plainScontrolArgument.MatchString(arg) {
+			args[i] = command.ShellQuote(arg)
+		}
+	}
+
 	version := workflow.GetVersion(ctx, "slurm_call_scontrol_use_sudo", workflow.DefaultVersion, 1)
 	if version == workflow.DefaultVersion {
 		return "sudo", append([]string{"$(which scontrol)"}, args...), nil

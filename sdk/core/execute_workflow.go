@@ -406,6 +406,12 @@ func (m *Maestro) prepareWorkflowExecutionFromScript(
 
 	rt := m.Runtime
 	if stdCtx, ok := ctx.(context.Context); ok {
+		// Keep request context out of the legacy workflow replay path.
+		loadOptions = []scriptrt.SessionOption{
+			scriptrt.WithScriptSource(func(_ context.Context, scriptName string) (*scriptrt.Script, error) {
+				return m.Store.GetLatestVersionOfScript(stdCtx, scriptName)
+			}),
+		}
 		tenantID := tenantcontext.ResolveUUIDFromContextWithDefault(stdCtx, tenant.DefaultTenantUUID).String()
 		// A pinned ConfigRef (onboarding smoke tests) compiles the script against
 		// the draft config under validation rather than the tenant's active

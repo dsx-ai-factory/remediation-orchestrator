@@ -359,12 +359,11 @@ func makeTicketKeyFormatter(ticketMap map[string]ticketSettings) htmlutil.FieldF
 			return ""
 		}
 		for prefix, config := range ticketMap {
-			if strings.HasPrefix(val, prefix) {
-				href := fmt.Sprintf("%s%s", config.BaseURL, val)
-				return template.HTML(fmt.Sprintf(`<a href="%s" nve-text="link" target="_blank">%s</a>`, href, val))
+			if href := history.TicketURL(config.BaseURL, val); strings.HasPrefix(val, prefix) && href != "" {
+				return template.HTML(fmt.Sprintf(`<a href="%s" nve-text="link" target="_blank">%s</a>`, html.EscapeString(href), html.EscapeString(val)))
 			}
 		}
-		return template.HTML(fmt.Sprintf(`<span>%s</span>`, val))
+		return template.HTML(fmt.Sprintf(`<span>%s</span>`, html.EscapeString(val)))
 	}
 }
 
@@ -381,6 +380,8 @@ func tagsFormatter(value any) template.HTML {
 	var spans []string
 	for _, key := range keys {
 		val := tagsMap[key]
+		key = html.EscapeString(key)
+		val = html.EscapeString(val)
 		spans = append(spans, fmt.Sprintf(`<span class="inline-flex items-center nv-badge nv-badge--color-purple" title="%s: %s"><u>%s</u>: %s</span> `, key, val, key, val))
 	}
 	return template.HTML(fmt.Sprintf(`<div class="flex flex-wrap gap-xs">%s</div>`, strings.Join(spans, "")))

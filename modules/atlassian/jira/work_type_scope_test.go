@@ -21,7 +21,7 @@ func TestWorkTypeScopeAttrs(t *testing.T) {
 		IssueTypeID:    "10001",
 	}
 	attrs := w.Attrs()
-	for _, k := range []string{"connection", "project_key", "info", "workitem", "workitems"} {
+	for _, k := range []string{"connection", "project_key", "info", "workitem", "workitems", "transition_graph"} {
 		if _, ok := attrs[k]; !ok {
 			t.Errorf("missing attr %q", k)
 		}

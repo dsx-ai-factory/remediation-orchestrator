@@ -308,7 +308,31 @@ func (lc *ServiceManagementLegacyConnection) Attrs() scriptrt.StarDict {
 			},
 			scriptrt.AllowDuringValidation(),
 		),
+
+		"transition_graph": transitionGraphFn(lc.transitionGraph),
 	}
+}
+
+// transitionGraph delegates to the scope matching how the connection was
+// opened: jira.sm.legacy pins a service desk and request type, jira.legacy
+// pins a project key and issue type name.
+func (lc *ServiceManagementLegacyConnection) transitionGraph(ctx workflow.Context) (map[string][]string, error) {
+	if lc.serviceDeskID != 0 {
+		scope := &RequestTypeScope{
+			ConnectionName: lc.conn.Name,
+			ServiceDeskID:  strconv.Itoa(lc.serviceDeskID),
+			RequestTypeID:  strconv.Itoa(lc.requestTypeID),
+		}
+		return scope.TransitionGraph(ctx)
+	}
+	projectKey, _ := lc.defaultCreateFields["project"].(string)
+	issueTypeName, _ := lc.defaultCreateFields["issuetype"].(string)
+	scope := &WorkTypeScope{
+		ConnectionName: lc.conn.Name,
+		ProjectKey:     projectKey,
+		IssueTypeName:  issueTypeName,
+	}
+	return scope.TransitionGraph(ctx)
 }
 
 // LegacyRequest wraps WorkItem with jirasm-compatible methods

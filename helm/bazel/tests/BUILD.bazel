@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+load("@rules_python//python:defs.bzl", "py_test")
+
+py_test(
+    name = "lock_tools_test",
+    size = "small",
+    srcs = ["lock_tools_test.py"],
+    data = [
+        "//:helmfile/locks/upstream.lock.json",
+        "//tools:helm",
+        "//tools:helmfile",
+    ],
+    env = {
+        "HELM": "$(rlocationpath //tools:helm)",
+        "HELMFILE": "$(rlocationpath //tools:helmfile)",
+        "UPSTREAM_LOCK": "$(rlocationpath //:helmfile/locks/upstream.lock.json)",
+    },
+    python_version = "3.12",
+    tags = ["block-network"],
+    deps = ["@rules_python//python/runfiles"],
+)

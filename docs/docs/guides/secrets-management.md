@@ -17,6 +17,14 @@ values on the worker is deployment-specific — for example
 [External Secrets Operator](https://external-secrets.io/latest/introduction/getting-started/),
 or a JSON file mounted onto the worker for local use.
 
+With the Helm charts, the operator places values on the worker pods through the
+application chart's `extraEnv`, `extraEnvFrom`, `extraVolumes` and `extraVolumeMounts`,
+and supplies the TOML mapping through its configuration
+([Helm configuration](/docs/deployment/helm/reference/application-chart#configuration-and-scripts),
+[important values](/docs/deployment/helm/reference/application-chart#important-values)). The charts
+do not install a secrets manager: the referenced Kubernetes Secrets must already exist or
+be synchronized by your own tooling. This guide owns placeholder resolution and rotation.
+
 ## Placeholders
 
 | Placeholder | Where | When it resolves | Result |

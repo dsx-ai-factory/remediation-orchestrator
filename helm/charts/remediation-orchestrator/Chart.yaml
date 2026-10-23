@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+apiVersion: v2
+name: remediation-orchestrator
+description: >-
+  NVIDIA Remediation Orchestrator workflow orchestration server. Consumes an existing PostgreSQL
+  database, Temporal frontend and Dex (all installed separately) and optionally
+  adds an Ingress or Gateway API route, a Prometheus ServiceMonitor, a
+  PodDisruptionBudget and an nginx proxy that serves the Temporal UI under
+  /temporal. Requires Helm 3.19.4 or later (native fromToml and toToml).
+type: application
+version: 0.1.0
+appVersion: "0.28.0-dev"
+kubeVersion: ">=1.21.0-0"
+keywords:
+  - remediation-orchestrator
+  - temporal
+  - starlark
+  - workflow

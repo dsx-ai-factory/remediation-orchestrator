@@ -11,3 +11,7 @@
 node_modules/
 docs/node_modules/
 out/
+
+# Independent Bazel module, present in the public repository root; the
+# documentation reads its manuals through @nro_helm_docs.
+helm/

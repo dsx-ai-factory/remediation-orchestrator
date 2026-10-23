@@ -20,7 +20,9 @@ class MaestroAgentToolTag extends MaestroTagWithTooltip {
 
         this._label = name
         this._color = color as typeof this._color
-        this._tooltipContent = description
+        const tooltip = document.createElement('span')
+        tooltip.textContent = description
+        this._tooltipContent = description ? tooltip.outerHTML : null
         this._size = 'sm'
 
         super.connectedCallback()

@@ -593,7 +593,7 @@ func (m *Maestro) ExecuteFnForScript(ctx context.Context, scriptID uuid.UUID, fn
 
 	session, err := rt.LoadScript(
 		script,
-		scriptrt.WithScriptSource(func(ctx context.Context, scriptName string) (*scriptrt.Script, error) {
+		scriptrt.WithScriptSource(func(_ context.Context, scriptName string) (*scriptrt.Script, error) {
 			return m.Store.GetLatestVersionOfScript(ctx, scriptName)
 		}),
 	)

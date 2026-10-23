@@ -11,17 +11,20 @@ description: Quickstart checklist for standing up Remediation Orchestrator
 The shortest path to a running Remediation Orchestrator deployment. No prescribed hosting
 provider, orchestrator, secrets manager, or delivery pipeline. An empty workflow list is valid on first start.
 
+For Kubernetes, follow the [Helm deployment guide](/docs/deployment/helm/index) instead of this checklist. It can deploy PostgreSQL and Temporal alongside the application, and it runs schema migrations in a bootstrap Job before the application release installs. The provisioning and startup steps below are for deployments without Helm.
+
 ## Prerequisites
 
 Have these ready before deployment:
 
 - **Artifact**
   - A reviewed Remediation Orchestrator source revision
-  - An immutable OCI image built from that revision. One command builds it and
-    loads it into the local container runtime as `maestro:latest`:
+  - An immutable OCI image built from that revision. From the application source
+    root (the directory containing `cmd/maestro/`), this command builds the image
+    and loads it into the local container runtime as `maestro:latest`:
 
     ```bash
-    bazel run //cmd/maestro:maestro.image.local_load --config=release
+    bazel run //cmd/maestro:maestro.image.local_load
     ```
 
   - Compatibility information for the selected revision: PostgreSQL and Temporal
@@ -179,9 +182,9 @@ Set these environment variables:
 
 ## 4. Start and expose Remediation Orchestrator
 
-1. Start the image with no arguments. Schema migrations apply automatically on
-   startup, so there is no separate migration job to run. With the image
-   available to the runtime and secrets in an env file, this is one command:
+1. Start the image with no arguments. Without Helm, schema migrations apply
+   automatically on startup, so there is no separate migration job to run. With
+   the image available to the runtime and secrets in an env file, this is one command:
 
    ```bash
    docker run --rm -p 6787:6787 --env-file maestro.env maestro:latest
@@ -198,8 +201,9 @@ For rollouts that must apply migrations before any instance serves traffic,
 run the same image once with the `migrate` argument, wait for exit `0`, then
 set `MAESTRO_DISABLE_STARTUP_SCHEMA_MIGRATIONS=true` on the service.
 
-Keep the route on a trusted network until the security controls in Appendix B
-are configured.
+Keep the route on a trusted network until
+[authentication and authorization](#appendix-b-authentication-and-authorization) are
+configured.
 
 **Pass condition:** the service answers through its route:
 
@@ -297,5 +301,4 @@ a TCP or authenticated HTTP probe in that topology.
 ## Next Steps
 
 With a running, protected Remediation Orchestrator deployment, continue to
-[First Scripts, Inventory, and Triggers](./first-scripts-checklist.md) to push
-your first script, build node inventory, and choose a workflow trigger.
+[Your First Script](./first-scripts-checklist.md) to upload and run a workflow.

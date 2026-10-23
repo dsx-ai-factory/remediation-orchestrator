@@ -10,7 +10,19 @@
         "docs.temporal.io",
         "www.rfc-editor.org",
         "cdn.teleport.dev",
-        "schema.org"
+        "schema.org",
+        "bazel.build",
+        "docs.docker.com",
+        "docs.nvidia.com",
+        "helm.sh",
+        "kind.sigs.k8s.io",
+        "kubernetes.io",
+        "raw.githubusercontent.com",
+        "bcr-mirror.example.org",
+        "mirror.example.org",
+        "remediation-orchestrator.example.org",
+        "temporal.example.org",
+        "dex.identity.svc"
     ],
     "modules": {
         "agent": "agent",

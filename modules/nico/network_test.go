@@ -1264,6 +1264,7 @@ func TestModuleExportsFunctions(t *testing.T) {
 
 	dict := module.ToStarDict(nil, nil)
 	for _, name := range []string{
+		"INSTANCE_STATUS_READY",
 		"create_repair_instance",
 		"set_repair_outcome_labels",
 		"release_repair_instance",

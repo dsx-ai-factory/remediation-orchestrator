@@ -478,7 +478,8 @@ func unwrapGzipPipeline(command string) (string, bool) {
 	if inner == "" {
 		return command, false
 	}
-	return inner, true
+	// Bash removes this outer quote escaping before interpreting the command.
+	return strings.ReplaceAll(inner, `'\''`, "'"), true
 }
 
 func readManagementRequestWithTimeout(r io.Reader, timeout time.Duration) (managementRequest, error) {

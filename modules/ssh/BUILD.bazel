@@ -60,6 +60,7 @@ go_test(
     size = "large",
     srcs = [
         "auth_test.go",
+        "bash_error_test.go",
         "cancellation_replay_test.go",
         "cancellation_test.go",
         "config_test.go",
@@ -79,6 +80,8 @@ go_test(
     ],
     deps = [
         "//integration/sim/sshdockersim",
+        "//mcs",
+        "//mcs/simcore",
         "//modules",
         "//modules/command",
         "//modules/featureflags",

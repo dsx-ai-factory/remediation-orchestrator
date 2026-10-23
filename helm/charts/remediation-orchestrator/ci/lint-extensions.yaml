@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Overlay: two made-up extensions that contribute env, ports, volumes and mounts.
+networkPolicy:
+  enabled: true
+extensions:
+  example-alpha:
+    singleReplica: true
+    env:
+      - name: EXAMPLE_ALPHA_MODE
+        value: relay
+      - name: EXAMPLE_ALPHA_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: example-alpha-token
+            key: token
+    ports:
+      - name: alpha-grpc
+        containerPort: 9100
+    volumes:
+      - name: example-alpha-tls
+        secret:
+          secretName: example-alpha-tls
+          defaultMode: 288
+    volumeMounts:
+      - name: example-alpha-tls
+        mountPath: /var/example-alpha/tls
+        readOnly: true
+  example-beta:
+    env:
+      - name: MAESTRO_EXAMPLE_BETA_ENDPOINT
+        value: https://beta.example.invalid
+    ports:
+      - name: beta-public
+        containerPort: 9200
+        protocol: TCP
+        ingressFrom: any
+    volumes:
+      - name: example-beta-ca
+        configMap:
+          name: example-beta-ca
+    volumeMounts:
+      - name: example-beta-ca
+        mountPath: /etc/example-beta-ca
+        readOnly: true

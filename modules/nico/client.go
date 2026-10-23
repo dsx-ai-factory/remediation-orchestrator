@@ -499,6 +499,9 @@ func valuesForInstanceFilter(filter InstanceFilter) url.Values {
 	if filter.SiteID != "" {
 		query.Set("siteId", filter.SiteID)
 	}
+	if filter.Status != "" {
+		query.Add("status", filter.Status)
+	}
 	for _, relation := range filter.IncludeRelations {
 		query.Add("includeRelation", relation)
 	}

@@ -166,23 +166,7 @@ class TagEditor extends HTMLElement {
     private render(): void {
         this.innerHTML = `
             <form>
-                  <div class="flex flex-wrap gap-1.5 items-center p-2 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 min-h-[2.5rem] focus-within:ring-2 focus-within:ring-blue-500">
-                     ${this.tags
-                         .map((tag, index) => {
-                             return `
-                         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 nv-badge nv-badge--color-teal rounded-full hover:bg-teal-50 dark:hover:bg-teal-900 transition font-normal" data-testid="tag-badge">
-                             <span>${this.escapeHtml(tag)}</span>
-                             <button 
-                                 type="button" 
-                                 class="flex items-center justify-center w-4 h-4 rounded-full bg-teal-500 hover:bg-red-500 text-white cursor-pointer text-[10px] leading-none transition"
-                                 data-testid="remove-tag"
-                                 data-tag-index="${index}"
-                                 aria-label="Remove ${this.escapeHtml(tag)}"
-                             >×</button>
-                         </span>
-                     `
-                         })
-                         .join('')}
+                  <div data-tag-list class="flex flex-wrap gap-1.5 items-center p-2 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-700 min-h-[2.5rem] focus-within:ring-2 focus-within:ring-blue-500">
                     <input
                         type="text"
                         class="flex-1 min-w-[120px] border-none outline-none bg-transparent text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 tag-input"
@@ -190,7 +174,7 @@ class TagEditor extends HTMLElement {
                         autocomplete="off"
                     />
                 </div>
-                <input type="hidden" name="tags" value="${this.tags.join(',')}" />
+                <input type="hidden" name="tags" />
                 <div class="mt-2 flex gap-2">
                     <button
                         type="submit"
@@ -209,6 +193,8 @@ class TagEditor extends HTMLElement {
         `
 
         // Attach event listeners
+        this.querySelector<HTMLInputElement>('input[name="tags"]')!.value =
+            this.tags.join(',')
         const input = this.querySelector<HTMLInputElement>('.tag-input')!
         input.addEventListener('keydown', (e) => {
             return this.handleKeyDown(e)
@@ -222,16 +208,29 @@ class TagEditor extends HTMLElement {
             })
         }
 
-        const removeButtons = this.querySelectorAll('button[data-tag-index]')
-        removeButtons.forEach((btn) => {
-            btn.addEventListener('click', (e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                const index = parseInt(
-                    (btn as HTMLElement).dataset.tagIndex ?? '0'
-                )
+        const tagList = this.querySelector('[data-tag-list]')!
+        this.tags.forEach((tag, index) => {
+            const chip = document.createElement('span')
+            chip.className =
+                'inline-flex items-center gap-1.5 px-2.5 py-1 nv-badge nv-badge--color-teal rounded-full hover:bg-teal-50 dark:hover:bg-teal-900 transition font-normal'
+            chip.dataset.testid = 'tag-badge'
+            const label = document.createElement('span')
+            label.textContent = tag
+            const remove = document.createElement('button')
+            remove.type = 'button'
+            remove.className =
+                'flex items-center justify-center w-4 h-4 rounded-full bg-teal-500 hover:bg-red-500 text-white cursor-pointer text-[10px] leading-none transition'
+            remove.dataset.testid = 'remove-tag'
+            remove.dataset.tagIndex = String(index)
+            remove.setAttribute('aria-label', `Remove ${tag}`)
+            remove.textContent = '×'
+            remove.addEventListener('click', (event) => {
+                event.preventDefault()
+                event.stopPropagation()
                 this.removeTag(index)
             })
+            chip.append(label, remove)
+            tagList.insertBefore(chip, input)
         })
 
         const cancelBtn = this.querySelector('.cancel-btn')
@@ -245,12 +244,6 @@ class TagEditor extends HTMLElement {
                 )
             })
         }
-    }
-
-    private escapeHtml(text: string): string {
-        const div = document.createElement('div')
-        div.textContent = text
-        return div.innerHTML
     }
 }
 

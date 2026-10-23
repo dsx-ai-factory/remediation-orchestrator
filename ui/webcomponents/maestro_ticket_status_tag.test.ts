@@ -10,6 +10,7 @@
 
 import { beforeEach, describe, expect, jest, test } from '@jest/globals'
 import registerMaestroTicketStatusTag from './maestro_ticket_status_tag'
+import registerMaestroAgentToolTag from './maestro_agent_tool_tag'
 
 beforeEach(() => {
     // The base class calls window.maestro.useSharedTooltip — stub it out.
@@ -24,6 +25,41 @@ function render(attrs: string): Element {
 }
 
 describe('maestro-ticket-status-tag', () => {
+    test('base tag keeps dynamic color, label and tooltip values inert', () => {
+        registerMaestroAgentToolTag()
+        document.body.innerHTML =
+            '<div id="maestro-tag-with-tooltip-shared-tooltip"></div>'
+        const el = document.createElement('maestro-agent-tool-tag')
+        const payload = '<img src=x onerror=alert(1)>'
+        el.setAttribute('name', payload)
+        el.setAttribute('description', payload)
+        el.setAttribute('color', 'red" onmouseover="alert(1)')
+        document.body.append(el)
+        expect(el.querySelector('nve-badge')!.textContent).toBe(payload)
+        expect(el.querySelector('nve-badge')!.getAttribute('color')).toBe(
+            'red" onmouseover="alert(1)'
+        )
+        expect(el.querySelector('img')).toBeNull()
+        expect(el.querySelector('[onmouseover], [onerror]')).toBeNull()
+        expect(el.querySelector('[data-tooltip-content-id]')).not.toBeNull()
+        expect(el.querySelector('div')!.textContent).toBe(payload)
+    })
+    test.each([false, true])(
+        'keeps decoded status markup as text (readonly=%s)',
+        (readonly) => {
+            const status = '<img src=x onerror=alert(1)>'
+            const el = render(
+                `status="&lt;img src=x onerror=alert(1)&gt;" ${readonly ? 'readonly' : ''}`
+            )
+            expect(el.getAttribute('status')).toBe(status)
+            expect(el.querySelector('nve-badge')!.textContent).toBe(
+                '<img Src=x Onerror=alert(1)>'
+            )
+            expect(el.querySelector('img')).toBeNull()
+            expect(el.querySelector('[onerror]')).toBeNull()
+        }
+    )
+
     describe('without ticket-id', () => {
         test('renders badge with known status label', () => {
             const el = render(`status="OPEN"`)

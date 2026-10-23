@@ -1,0 +1,45 @@
+{
+    "formatVersion": 1,
+    "charts": [
+        {
+            "chart": "cnpg/cloudnative-pg",
+            "version": "0.29.1",
+            "repository": "https://cloudnative-pg.github.io/charts",
+            "url": "https://github.com/cloudnative-pg/charts/releases/download/cloudnative-pg-v0.29.1/cloudnative-pg-0.29.1.tgz",
+            "sha256": "b53d3991fe84bcf38767e7702cae78666265427a127a26fff168ab4207d2b1df"
+        },
+        {
+            "chart": "cnpg/cluster",
+            "version": "0.3.1",
+            "repository": "https://cloudnative-pg.github.io/charts",
+            "url": "https://github.com/cloudnative-pg/charts/releases/download/cluster-v0.3.1/cluster-0.3.1.tgz",
+            "sha256": "e3567817bdcc8a6285c3cc54a2f12ba2cfe7f6c0144b35d231d2c106aa436d99"
+        },
+        {
+            "chart": "opentelemetry/opentelemetry-collector",
+            "version": "0.117.3",
+            "repository": "https://open-telemetry.github.io/opentelemetry-helm-charts",
+            "url": "https://github.com/open-telemetry/opentelemetry-helm-charts/releases/download/opentelemetry-collector-0.117.3/opentelemetry-collector-0.117.3.tgz",
+            "sha256": "13696412fce5a06192191c43e6f7a91d87f1fcc51d159ca1b19c776ab435c093"
+        },
+        {
+            "chart": "temporal/temporal",
+            "version": "0.60.0",
+            "repository": "https://go.temporal.io/helm-charts",
+            "url": "https://github.com/temporalio/helm-charts/releases/download/temporal-0.60.0/temporal-0.60.0.tgz",
+            "sha256": "00c69bb9c1bb0a80e236761cb9de767831413492e6e77e0094db049a9f5dff1a"
+        }
+    ],
+    "images": {
+        "cnpgOperator": "ghcr.io/cloudnative-pg/cloudnative-pg:1.30.1",
+        "postgresql": "ghcr.io/cloudnative-pg/postgresql:16.6",
+        "temporalServer": "temporalio/server:1.29.6",
+        "temporalAdminTools": "temporalio/admin-tools:1.29.6-tctl-1.18.4-cli-1.6.2",
+        "temporalUi": "temporalio/ui:2.36.1",
+        "collector": "otel/opentelemetry-collector-k8s:0.120.0"
+    },
+    "tools": {
+        "helm": "4.3.0",
+        "helmfile": "1.8.1"
+    }
+}

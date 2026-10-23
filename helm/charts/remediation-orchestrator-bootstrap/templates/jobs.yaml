@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+{{- include "remediation-orchestrator-bootstrap.validate" . -}}
+{{- $root := . -}}
+{{- range $component := list "migrate" "temporal" -}}
+{{- if or (and (eq $component "migrate") $root.Values.migrations.enabled) (and (eq $component "temporal") $root.Values.temporal.job.enabled) }}
+{{- $spec := include "remediation-orchestrator-bootstrap.spec" (dict "root" $root "component" $component) | fromYaml -}}
+{{- $labels := include "remediation-orchestrator-bootstrap.labels" $root | fromYaml -}}
+{{- $_ := set $labels "app.kubernetes.io/component" $component -}}
+{{- $inputs := dict "spec" $spec "labels" $labels "annotations" $root.Values.commonAnnotations "namespace" $root.Release.Namespace "runToken" $root.Values.runToken "serviceAccount" $root.Values.serviceAccount -}}
+{{- $hash := $inputs | toJson | sha256sum | trunc 12 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "remediation-orchestrator-bootstrap.fullname" $root }}-{{ $component }}-{{ $hash }}
+  namespace: {{ $root.Release.Namespace | quote }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  annotations:
+    {{- toYaml $root.Values.commonAnnotations | nindent 4 }}
+spec:
+  {{- toYaml $spec | nindent 2 }}
+{{- end }}
+{{- end }}

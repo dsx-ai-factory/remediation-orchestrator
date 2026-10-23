@@ -71,6 +71,15 @@ rt = conn.service_desk(123).request_type(456)
 wi = rt.request("", create=[messaging.field("summary", "..."), ...])
 ```
 
+A Jira project maps each issue type to one workflow, so the workflow graph lives on these scopes. `transition_graph()` maps each status to the statuses one transition away, for exploring a workflow from the REPL:
+
+```python
+rt.transition_graph()           # {"Open": ["Canceled", "In progress"], ...}
+wi.work_type().transition_graph()
+```
+
+It is costly, so keep it off a workflow's hot path. On Jira Cloud, when the connection can view workflows, it reads the workflow definition in one request. On a 403, and always on Server and Data Center, which lack that endpoint, it probes instead: it lists the issue type's statuses, finds one work item in each, and reads the transitions Jira offers that work item. Probed results only include transitions the connection's account may take, and leave out statuses with no work item to probe. On either path, workflow conditions can still refuse a listed transition on a given work item.
+
 ### WorkItem
 
 ```python

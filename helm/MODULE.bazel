@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+module(
+    name = "nro_helm",
+    version = "0.1.0",
+    # CI tests Bazel 9.0.0 (.bazelversion) only. The rules use Bazel 9 APIs
+    # (including REPO.bazel ignore_directories),
+    # so older releases fail to resolve the module instead of failing later.
+    bazel_compatibility = [">=9.0.0"],
+)
+
+bazel_dep(name = "rules_multitool", version = "1.11.1")
+bazel_dep(name = "rules_python", version = "2.0.1")
+
+# Helm, Helmfile, yq, jq, kubectl and oras, pinned per platform in
+# bazel/tools.lock.json. The hub has its own name, so a root module that keeps
+# its own @multitool hub does not change these pins.
+multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
+multitool.hub(
+    hub_name = "nro_helm_tools",
+    lockfile = "//bazel:tools.lock.json",
+)
+
+# The extension also reports its default @multitool hub as a direct
+# dependency; importing it keeps `bazel mod tidy` quiet.
+use_repo(multitool, "multitool", "nro_helm_tools")
+
+# rules_multitool registers the toolchains of its default hub only.
+register_toolchains("@nro_helm_tools//toolchains:all")
+
+# The upstream chart archives pinned in helmfile/locks/upstream.lock.json.
+upstream_charts = use_extension("//bazel:upstream_charts.bzl", "upstream_charts")
+use_repo(upstream_charts, "nro_upstream_charts")
+
+# Tests explicitly request this interpreter even when an independent
+# consumer selects a different default Python version.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.12")

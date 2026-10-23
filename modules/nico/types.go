@@ -47,6 +47,19 @@ type Machine struct {
 	DataHall string `json:"dataHall,omitempty"`
 }
 
+// Instance status as NICo reports it on the object. Ready means provisioned
+// and usable.
+const (
+	InstanceStatusPending      = "Pending"
+	InstanceStatusProvisioning = "Provisioning"
+	InstanceStatusConfiguring  = "Configuring"
+	InstanceStatusReady        = "Ready"
+	InstanceStatusUpdating     = "Updating"
+	InstanceStatusRebooting    = "Rebooting"
+	InstanceStatusTerminating  = "Terminating"
+	InstanceStatusError        = "Error"
+)
+
 // Instance is the nested .instance block; nil when no tenant instance attached.
 type Instance struct {
 	ID                string              `json:"id,omitempty"`
@@ -149,6 +162,7 @@ type VPCFilter struct {
 type InstanceFilter struct {
 	VPCID            string
 	SiteID           string
+	Status           string
 	IncludeRelations []string
 	PageNumber       int
 	PageSize         int

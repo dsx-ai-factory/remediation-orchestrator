@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+{{- if and (eq .Values.config.mode "managedFile") .Values.config.toml }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "remediation-orchestrator.fullname" . }}-config
+  labels:
+    {{- include "remediation-orchestrator.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  config.toml: |
+    {{- include "remediation-orchestrator.config" . | nindent 4 }}
+{{- end }}

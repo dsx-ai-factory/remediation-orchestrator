@@ -150,6 +150,7 @@ filegroup(
         exclude = ["*.test.js"],
     ) + [
         ":ts_srcs",
+        "//ui/webcomponents:ts_copy_to_bin",
     ],
     visibility = ["//visibility:public"],
 )

@@ -106,6 +106,8 @@ func (e *Executor) validate() error {
 	return nil
 }
 
+const commandBodyDelimiter = "INLINED_COMMAND_BODY"
+
 var (
 	// This template generates the Bash script that launches the command
 	// idempotently, as well as checking the command's status. Nominally, this
@@ -210,12 +212,12 @@ if [[ ! -f "{{.ManagementDirectory}}/cmd.pid" ]]; then
 	# process tree can be cleanly terminated using process-group kill if needed.
 	# The detached wrapper publishes an atomic PID plus start/session identity and
 	# checks the tombstone once more before the caller command can execute.
-	nohup setsid {{.GroupWrapper}} 'pid=$(ps -o pgid= -p $$ | tr -d " "); session=$(ps -o sess= -p "$pid" | tr -d " "); if [ -r "/proc/$pid/stat" ]; then stat=$(cat "/proc/$pid/stat"); stat=${stat##*) }; set -- $stat; started="proc:${20}"; else started="ps:$(ps -o lstart= -p "$pid")"; fi; printf "%s|%s|%s\n" "$pid" "$session" "$started" > "{{.ManagementDirectory}}/cmd.identity.tmp.$$"; printf "%s\n" "$pid" > "{{.ManagementDirectory}}/cmd.pid.tmp.$$"; mv -f "{{.ManagementDirectory}}/cmd.identity.tmp.$$" "{{.ManagementDirectory}}/cmd.identity"; mv -f "{{.ManagementDirectory}}/cmd.pid.tmp.$$" "{{.ManagementDirectory}}/cmd.pid"; if [ -f "{{.ManagementDirectory}}/cancel.requested" ]; then printf "130\n" > "{{.ManagementDirectory}}/cmd.exit"; exit 130; fi; bash -s; echo $? > "{{.ManagementDirectory}}/cmd.exit"' > "{{.ManagementDirectory}}/cmd.out" 2> "{{.ManagementDirectory}}/cmd.err" <<'INLINED_COMMAND_BODY' &
+	nohup setsid {{.GroupWrapper}} 'pid=$(ps -o pgid= -p $$ | tr -d " "); session=$(ps -o sess= -p "$pid" | tr -d " "); if [ -r "/proc/$pid/stat" ]; then stat=$(cat "/proc/$pid/stat"); stat=${stat##*) }; set -- $stat; started="proc:${20}"; else started="ps:$(ps -o lstart= -p "$pid")"; fi; printf "%s|%s|%s\n" "$pid" "$session" "$started" > "{{.ManagementDirectory}}/cmd.identity.tmp.$$"; printf "%s\n" "$pid" > "{{.ManagementDirectory}}/cmd.pid.tmp.$$"; mv -f "{{.ManagementDirectory}}/cmd.identity.tmp.$$" "{{.ManagementDirectory}}/cmd.identity"; mv -f "{{.ManagementDirectory}}/cmd.pid.tmp.$$" "{{.ManagementDirectory}}/cmd.pid"; if [ -f "{{.ManagementDirectory}}/cancel.requested" ]; then printf "130\n" > "{{.ManagementDirectory}}/cmd.exit"; exit 130; fi; bash -s; echo $? > "{{.ManagementDirectory}}/cmd.exit"' > "{{.ManagementDirectory}}/cmd.out" 2> "{{.ManagementDirectory}}/cmd.err" <<'` + commandBodyDelimiter + `' &
 set --
 `))
 	launchCommandIdempotentlySuffixTemplate = template.Must(template.New("launch-command-idempotently-suffix").Parse(`set --
 {{.Command}}
-INLINED_COMMAND_BODY
+` + commandBodyDelimiter + `
 
 	# To avoid doing an unnecessary round trip for when the command is
 	# short, we poll for the cmd.exit file, whose existence would indicate that
@@ -320,6 +322,9 @@ func (e *Executor) ExecuteIdempotently(ctx context.Context, config Config) (*Res
 	}
 	if config.Command == "" {
 		return nil, fmt.Errorf("command is required: %w", ErrInvalidConfiguration)
+	}
+	if err := validateCommandBody(config.Command); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidConfiguration, err)
 	}
 	env, err := prepareBashEnvironment(config.Env)
 	if err != nil {
@@ -482,6 +487,21 @@ func groupWrapper(groupName string) string {
 		return "bash -c"
 	}
 	return "sg " + shellquote.Quote(groupName) + " -c"
+}
+
+func validateCommandBody(command string) error {
+	// Bash discards NUL bytes while reading scripts, which can create a delimiter
+	// line that was not present in the original input.
+	if strings.IndexByte(command, 0) >= 0 {
+		return errors.New("command contains NUL")
+	}
+	// Argument quoting is interpreted only after the outer shell reads the heredoc.
+	for line := range strings.SplitSeq(command, "\n") {
+		if line == commandBodyDelimiter {
+			return errors.New("command contains SSH heredoc delimiter")
+		}
+	}
+	return nil
 }
 
 func writeLaunchCommand(writer io.Writer, data bashTemplateData) error {

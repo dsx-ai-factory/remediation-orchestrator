@@ -4,6 +4,8 @@
 
 This guide provides comprehensive instructions for setting up and running Remediation Orchestrator in various local development environments.
 
+To run the full stack on Kubernetes instead, including a local kind cluster, follow the [Helm deployment guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/README.md). This guide covers source development.
+
 ## Prerequisites
 
 The requirements listed below may be in addition to software you already have.

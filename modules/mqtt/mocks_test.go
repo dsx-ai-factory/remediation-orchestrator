@@ -163,9 +163,10 @@ func (m *mockTemporalClient) DescribeWorkflowExecution(ctx context.Context, work
 }
 
 type mockSignalstoreClient struct {
-	signals []signalstore.Signal
-	removed []string
-	getErr  error
+	signals   []signalstore.Signal
+	removed   []string
+	getErr    error
+	removeErr error
 }
 
 func (m *mockSignalstoreClient) Count(context.Context, ...signalstore.GetOption) (int, error) {
@@ -186,7 +187,7 @@ func (m *mockSignalstoreClient) Kinds(context.Context, ...signalstore.GetOption)
 
 func (m *mockSignalstoreClient) Remove(_ context.Context, name string) error {
 	m.removed = append(m.removed, name)
-	return nil
+	return m.removeErr
 }
 
 func (m *mockSignalstoreClient) Mark(context.Context, string) error  { return nil }

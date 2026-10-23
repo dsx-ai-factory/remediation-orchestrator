@@ -1,0 +1,193 @@
+# Databases, Temporal, and telemetry
+
+Use this page to connect NRO to a CloudNativePG operator, PostgreSQL, Temporal or
+telemetry collector you already run. **Bootstrap** is the set of Jobs that run NRO
+database schema migrations and verify or create Temporal prerequisites before Helmfile
+installs or upgrades NRO. Each change is made in your state file. If you do not have
+one yet, follow
+[Write your state file](../quick-start/shared-k8s.md#4-write-your-state-file).
+
+## Use an existing CloudNativePG operator
+
+CloudNativePG (CNPG) is the Kubernetes operator that runs this stack's managed
+PostgreSQL clusters. Set `cnpg.install: false` to use an operator already installed in
+the cluster.
+
+Set `cnpg.operatorNamespace` to its namespace and `cnpg.operatorDeployment` to its
+Deployment name; the default name is `cnpg-cloudnative-pg`. For example, a Helm release
+named `postgres-operator` normally creates the Deployment
+`postgres-operator-cloudnative-pg`. Check the operator's compatibility with the pinned
+database charts, then set `cnpg.expectedImage` to its exact image reference.
+
+`cnpg.operatorDeployment` must be a lowercase DNS label of at most 63 characters.
+With `cnpg.install: true`, it also sets the installed operator's name, keeping the
+Deployment and readiness gate aligned. Choose it before installation; changing it
+later renames the operator resources. The gate still expects the standard CNPG webhook
+names; an installation with custom webhook names needs a Helmfile adaptation.
+
+## Use existing backing services
+
+A **backing service** is a database, Temporal server or telemetry collector that NRO
+connects to. In `managed` mode, this Helmfile installs and updates that service's
+releases in your cluster. In `external` mode, you supply an existing service and its
+connection settings; it can run in the same cluster or elsewhere. Choose a mode for each
+service:
+
+| Service | State key | `managed` (default) deploys | Alternative |
+| --- | --- | --- | --- |
+| NRO database | `database.mode` | `nro-db` | `external`: the connection string in Secret `database.existingSecret`, key `database.connectionStringKey` (default `uri`; the managed database always uses `uri`) |
+| Temporal | `temporal.mode` | `nro-temporal-db`, `nro-temporal` | `external`: the frontend at `temporal.address`, as `host:port` |
+| Telemetry | `telemetry.collector` | `nro-collector` | `external`: your OTLP/HTTP endpoints; `none`: no collector and no endpoints |
+
+`namespace` sets the Kubernetes namespace for NRO and its managed backing-service
+releases. The CloudNativePG operator's release uses `cnpg.operatorNamespace`.
+`temporal.namespace` selects the workflow scope inside Temporal; the two names do not
+have to match.
+
+The following example uses an existing database, Temporal server and collector. Replace
+your `temporal:` block with the one below and add the `database:` and `telemetry:`
+blocks. Also set `cnpg.install: false`, because no managed database remains:
+
+```yaml
+database:
+  mode: external
+  existingSecret: nro-database
+
+temporal:
+  mode: external
+  address: temporal-frontend.temporal.svc:7233
+  namespace: remediation-orchestrator-dev # required in every mode
+  management: verify # manage creates a missing namespace and search attributes
+  uiUrl: https://temporal.example.org/namespaces/remediation-orchestrator-dev/
+  auth:
+    mode: mtls # none | apiKey | mtls
+    mtls:
+      existingSecret: nro-temporal-client
+      caKey: ca.crt
+
+telemetry:
+  collector: external
+  metricsEndpoint: otel-collector.observability.svc:4318
+  tracesEndpoint: otel-collector.observability.svc:4318
+```
+
+`temporal.auth` has the same shape as the NRO chart's `temporal.auth`
+([Temporal authentication](../../charts/remediation-orchestrator-bootstrap/README.md#temporal-authentication))
+and applies only to an external server. External Temporal rejects `temporal.web: true`;
+set `temporal.uiUrl` to your existing UI instead. NRO appends `workflows/<id>/...` to
+that URL, so it must end with `/namespaces/<temporal.namespace>/`, trailing slash
+included.
+
+`telemetry.collector: none` leaves the NRO telemetry endpoints unset. The binary then
+logs export errors unless something listens at its
+[default target](../../charts/remediation-orchestrator/README.md#operational-notes).
+
+Presync gates run only for managed databases. In every mode, the migration Job's
+`wait-postgres` init container waits for the database. When the optional Temporal Job
+runs, its `wait-temporal` init container waits for the Temporal frontend
+([Skip the bootstrap Temporal Job](#skip-the-bootstrap-temporal-job)). An unreachable
+external service makes its bootstrap init container retry. The readiness deadline bounds
+those retries, and other errors can fail the Job sooner. Any failure prevents bootstrap
+from completing. Have these prerequisites in place before `sync`:
+
+| Setting | Prerequisite |
+| --- | --- |
+| `database.mode: external` | A Secret in the NRO namespace holding a PostgreSQL connection string under `database.connectionStringKey`; see the PostgreSQL requirements below |
+| `temporal.mode: external`, `management: verify` | The Temporal namespace `temporal.namespace` and the five [search attributes](../../charts/remediation-orchestrator-bootstrap/README.md#temporal-prerequisites); the Temporal bootstrap Job fails when they are missing |
+| `temporal.mode: external`, `management: manage` | A Temporal identity allowed to list and register namespaces and to create search attributes |
+| `temporal.auth.mode: apiKey` or `mtls` | The Secret named by `temporal.auth.<mode>.existingSecret` |
+| `telemetry.collector: external` | An OTLP/HTTP receiver at `telemetry.metricsEndpoint`, `telemetry.tracesEndpoint` or both |
+
+For an external PostgreSQL database, the migration Job uses the same connection string as
+NRO. Its database user needs permission to create and alter tables.
+
+The migrations also create the `pgcrypto`, `citext` and `btree_gist` extensions. Install
+them in the database beforehand, or let the database role create them where your
+PostgreSQL service permits it.
+
+Mount any certificate files named in the connection string in both NRO and the migration
+Job ([Connect to PostgreSQL over TLS](#connect-to-postgresql-over-tls)).
+
+The Helmfile renders no release for an external service. Switching a service from
+`managed` to `external` therefore leaves its old release and data in place, and neither
+`sync` nor `destroy` touches them again. After moving the data and taking a backup,
+remove the old release as a separate step. For the NRO database, run
+`helm -n "$nro_namespace" uninstall nro-db`, with `nro_namespace` set to your state's
+`namespace`. For Temporal, uninstall `nro-temporal` and then `nro-temporal-db`.
+
+This retention is Helmfile behavior. A controller that applies a raw render must keep
+those resources out of its own pruning. It must also apply each release's namespaced
+resources into that release's namespace, because some manifests name no namespace.
+
+### Connect to PostgreSQL over TLS
+
+If the connection string names certificate files, such as
+`sslrootcert=/database-tls/ca.crt`, those files must exist at the same paths in NRO and
+in the migration Job. The Job's `wait-postgres` init container receives the same mounts.
+Keep the certificates in a Secret and mount it in both places:
+
+```yaml
+bootstrap:
+  migrations:
+    extraVolumes:
+      - name: database-tls
+        secret:
+          secretName: database-client-tls
+    extraVolumeMounts:
+      - name: database-tls
+        mountPath: /database-tls
+        readOnly: true
+
+remediation-orchestrator:
+  extraVolumes:
+    - name: database-tls
+      secret:
+        secretName: database-client-tls
+  extraVolumeMounts:
+    - name: database-tls
+      mountPath: /database-tls
+      readOnly: true
+```
+
+The bootstrap chart's [Database connection](../../charts/remediation-orchestrator-bootstrap/README.md#database-connection)
+section lists the reserved volume names and paths. After changing a certificate behind
+an unchanged Secret name, restart NRO and change `bootstrap.runToken` to rerun the
+migration Job ([Rebuild and redeploy](../operations/maintenance.md#rebuild-and-redeploy)
+explains the token).
+
+### Skip the bootstrap Temporal Job
+
+By default, the bootstrap Temporal Job checks the Temporal namespace and the five search
+attributes before NRO starts; in `manage` mode, it creates them when they are missing.
+Even `verify` mode needs an identity that can describe the namespace and list its search
+attributes. If a platform team prepares both on an external server and bootstrap cannot
+reach that server's admin APIs, set:
+
+```yaml
+temporal:
+  mode: external
+  management: verify
+  bootstrapJob: false
+```
+
+The Helmfile then sets the bootstrap chart's `temporal.job.enabled: false`. The bootstrap
+chart omits the Temporal Job and its address, namespace and credential requirements. NRO
+still uses `temporal.address`, `temporal.namespace` and `temporal.auth`. The migration
+Job still runs. A managed database also keeps its presync gate.
+
+`bootstrapJob: false` fails with managed Temporal, whose server starts empty. It also
+fails with `temporal.management: manage`, because nothing would then create what is
+missing; the bootstrap chart likewise rejects `manage` for both its namespace and
+search-attribute modes. Nothing checks the namespace or the search attributes before NRO
+starts, so keep the Job on whenever bootstrap can reach those APIs.
+
+## Next steps
+
+- Apply the change: render, then sync, as in
+  [Render, deploy and verify](../quick-start/shared-k8s.md#5-render-deploy-and-verify).
+  After a mode switch, sync NRO together with what it depends on as
+  [Components](../reference/stack.md#components) shows.
+- Tune the managed services' charts, such as backups or resources:
+  [Tune the charts through passthroughs](environments.md#tune-the-charts-through-passthroughs).
+- A bootstrap Job waits or fails:
+  [Bootstrap, application and login](../operations/troubleshooting.md#bootstrap-application-and-login).

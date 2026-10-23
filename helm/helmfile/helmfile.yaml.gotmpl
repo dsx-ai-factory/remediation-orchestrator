@@ -1,0 +1,247 @@
+{{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */}}
+
+# NVIDIA Remediation Orchestrator (NRO): the full release graph.
+#
+#   cnpg (optional) -> nro-db, nro-temporal-db
+#   nro-temporal-db -> nro-temporal
+#   both databases + temporal -> nro-bootstrap
+#   bootstrap + nro-collector -> remediation-orchestrator
+#   database.mode or temporal.mode external omits that store's releases, needs and gates;
+#   telemetry.collector external or none omits nro-collector.
+#
+# local targets the kube context kind-remediation-orchestrator, which only --kube-context or
+# HELMFILE_KUBE_CONTEXT overrides; dev uses the context selected with --kube-context or
+# HELMFILE_KUBE_CONTEXT, or the current kubectl context by default.
+# Select kubeconfig with KUBECONFIG: native Helmfile's --kubeconfig reaches Helm,
+# but is not exposed to the presync hook processes.
+# Readiness gating: helm wait/waitForJobs plus presync gate scripts. Hooks are
+# presync only. Each gate runs before the release that consumes the service:
+#   wait-for-cnpg-operator  before each database release (operator installed here or existing)
+#   wait-for-postgresql     before nro-temporal and nro-bootstrap (managed databases only)
+# Everything else relies on helm wait/waitForJobs and the bootstrap chart's init containers.
+
+# State layers, later wins (maps merge, lists replace):
+#   environments/defaults.yaml -> environments/<env>.yaml -> --state-values-file
+# local needs no state file. dev needs one (see state-values/dev.example.yaml).
+environments:
+  local:
+    # Pinned to the kind cluster from kind/config.yaml (kind create cluster --name
+    # remediation-orchestrator), so -e local never reaches a shared current context.
+    # --kube-context and the HELMFILE_KUBE_CONTEXT environment variable still override it.
+    kubeContext: kind-remediation-orchestrator
+    values:
+      - environments/defaults.yaml
+      - environments/local.yaml
+  dev:
+    values:
+      - environments/defaults.yaml
+      - environments/dev.yaml
+---
+{{- if .Namespace }}
+{{- fail "Helmfile --namespace/HELMFILE_NAMESPACE is not supported; set namespace in state instead (and cnpg.operatorNamespace for the operator)" }}
+{{- end }}
+{{- $v := deepCopy .StateValues }}
+{{- $environment := dict "Name" .Environment.Name }}
+{{- /* State validation, helmfile/_validate.tpl: the environment check first, then the core
+state schema (helmfile/state.schema.json), so no state scalar reaches this template or a
+values template unchecked, then the rules across keys. */}}
+{{- include "validate.environment" (dict "Environment" $environment) }}
+{{- include "validate.schema" (dict "values" $v) }}
+{{- include "validate" (dict "StateValues" $v "Environment" $environment) }}
+{{- $_ := tpl (printf "%s\n{{- include \"upstream.validate\" . -}}" (readFile "values/_passthrough.tpl")) $v }}
+{{- /* Hook arguments. Helmfile renders every hook argument as a Go template again when the hook
+fires (sync, apply), with exec, env and readFile in scope, so a state value may reach one only
+when it cannot hold "{{": an integer rendered through int (readiness.timeoutSeconds), a
+lowercase DNS label (namespace, cnpg.operatorNamespace, cnpg.operatorDeployment) or an image reference in the
+values/_images.tpl forms (cnpg.expectedImage), each checked by validate before this point.
+quote does not help: the braces would sit inside the quoted string. */}}
+{{- $namespace := $v.namespace | quote }}
+{{- $timeout := $v.readiness.timeoutSeconds | int | quote }}
+{{- $gate := dict "namespace" $namespace "timeout" $timeout }}
+{{- /* Data store modes, checked by validate. A store that is not managed is omitted from the
+graph rather than marked installed: false, because helmfile sync would then uninstall a
+database that still holds data when an operator switches a store to external. */}}
+{{- $dbManaged := eq $v.database.mode "managed" }}
+{{- $temporalManaged := eq $v.temporal.mode "managed" }}
+{{- $collectorManaged := eq $v.telemetry.collector "managed" }}
+{{- /* Chart versions come from the lock, which also pins each chart's sha256. */}}
+{{- $chartVersion := dict }}
+{{- range (readFile "locks/upstream.lock.json" | fromYaml).charts }}
+{{- $_ := set $chartVersion .chart (.version | quote) }}
+{{- end }}
+
+repositories:
+  - name: cnpg
+    url: https://cloudnative-pg.github.io/charts
+  - name: temporal
+    url: https://go.temporal.io/helm-charts
+  - name: opentelemetry
+    url: https://open-telemetry.github.io/opentelemetry-helm-charts
+
+helmDefaults:
+  wait: true
+  waitForJobs: true
+  timeout: {{ $v.readiness.timeoutSeconds | int }}
+
+templates:
+  # Both CNPG clusters. Each release adds its own initdb values.
+  database:
+    namespace: {{ $namespace }}
+    chart: cnpg/cluster
+    version: {{ index $chartVersion "cnpg/cluster" }}
+    labels:
+      component: database
+{{- if $v.cnpg.install }}
+    needs:
+      - {{ printf "%s/cnpg" $v.cnpg.operatorNamespace | quote }}
+{{- end }}
+    values:
+      - values/postgresql.yaml.gotmpl
+    # Each argument is a literal or a value validate checked (see "Hook arguments" above). The
+    # last one is a template on purpose: Helmfile resolves the kube context per release when the
+    # hook fires.
+    hooks:
+      - events: [presync]
+        showlogs: true
+        command: python3
+        args:
+          - -I
+          - ../scripts
+          - wait-for-cnpg-operator
+          - {{ $v.cnpg.operatorNamespace | quote }}  # operator namespace, a DNS label
+          - {{ $v.cnpg.operatorDeployment | quote }} # operator Deployment, a DNS label
+          - {{ $timeout }}                           # deadline, seconds, an integer
+          - {{ $v.cnpg.expectedImage | quote }}      # the only image accepted, an image reference
+          - '{{`{{ or .Release.KubeContext .Environment.KubeContext (env "HELM_KUBECONTEXT") }}`}}'
+
+releases:
+{{- if $v.cnpg.install }}
+  - name: cnpg
+    namespace: {{ $v.cnpg.operatorNamespace | quote }}
+    chart: cnpg/cloudnative-pg
+    version: {{ index $chartVersion "cnpg/cloudnative-pg" }}
+    labels:
+      component: operator
+    values:
+      - values/cnpg-operator.yaml.gotmpl
+      # State key `cnpg.values`: last layer (values/passthrough.yaml.gotmpl).
+      - values/passthrough.yaml.gotmpl
+{{- end }}
+{{- if $dbManaged }}
+
+  - name: nro-db
+    inherit:
+      - template: database
+    values:
+      - cluster:
+          initdb:
+            database: remediation-orchestrator
+            owner: remediation-orchestrator
+      # State key `postgresql.values`: last layer (values/passthrough.yaml.gotmpl).
+      - values/passthrough.yaml.gotmpl
+{{- end }}
+{{- if $temporalManaged }}
+
+  - name: nro-temporal-db
+    inherit:
+      - template: database
+    values:
+      - cluster:
+          initdb:
+            database: temporal
+            owner: temporal
+            postInitSQL: ["CREATE DATABASE temporal_visibility OWNER temporal;"]
+      # State key `postgresql.values`: last layer (values/passthrough.yaml.gotmpl).
+      - values/passthrough.yaml.gotmpl
+
+  - name: nro-temporal
+    namespace: {{ $namespace }}
+    chart: temporal/temporal
+    version: {{ index $chartVersion "temporal/temporal" }}
+    labels:
+      component: temporal
+    needs:
+      - nro-temporal-db
+    values:
+      - values/temporal.yaml.gotmpl
+      # State key `temporal.values`: last layer (values/passthrough.yaml.gotmpl).
+      - values/passthrough.yaml.gotmpl
+    hooks:
+      - events: [presync]
+        showlogs: true
+        command: python3
+        args: {{- include "gates.temporalDbArgs" $gate | nindent 10 }}
+{{- end }}
+{{- if $collectorManaged }}
+
+  - name: nro-collector
+    namespace: {{ $namespace }}
+    chart: opentelemetry/opentelemetry-collector
+    version: {{ index $chartVersion "opentelemetry/opentelemetry-collector" }}
+    labels:
+      component: telemetry
+    values:
+      - values/collector.yaml.gotmpl
+      # State key `telemetry.values`: last layer (values/passthrough.yaml.gotmpl).
+      - values/passthrough.yaml.gotmpl
+{{- end }}
+
+  - name: nro-bootstrap
+    namespace: {{ $namespace }}
+    chart: ../charts/remediation-orchestrator-bootstrap
+    labels:
+      component: bootstrap
+{{- /* External stores add no needs. */}}
+{{- if or $dbManaged $temporalManaged }}
+    needs:
+{{- if $dbManaged }}
+      - nro-db
+{{- end }}
+{{- if $temporalManaged }}
+      - nro-temporal-db
+      - nro-temporal
+{{- end }}
+{{- end }}
+    values:
+      - values/bootstrap.yaml.gotmpl
+{{- if or $dbManaged $temporalManaged }}
+    # Each managed database, so the gates still hold when bootstrap is selected alone.
+    hooks:
+{{- if $dbManaged }}
+      - events: [presync]
+        showlogs: true
+        command: python3
+        args: {{- include "gates.nroDbArgs" $gate | nindent 10 }}
+{{- end }}
+{{- if $temporalManaged }}
+      - events: [presync]
+        showlogs: true
+        command: python3
+        args: {{- include "gates.temporalDbArgs" $gate | nindent 10 }}
+{{- end }}
+{{- end }}
+
+  - name: remediation-orchestrator
+    namespace: {{ $namespace }}
+    chart: ../charts/remediation-orchestrator
+    labels:
+      component: remediation-orchestrator
+    needs:
+      - nro-bootstrap
+{{- if $collectorManaged }}
+      - nro-collector
+{{- end }}
+    values:
+      - values/remediation-orchestrator.yaml.gotmpl
+      # State key `remediation-orchestrator`: free-form, last layer.
+      - {{ index $v "remediation-orchestrator" | toYaml | nindent 8 }}

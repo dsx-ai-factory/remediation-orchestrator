@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Overlay: ingress, ServiceMonitor, PDB, nginx Temporal UI proxy, NetworkPolicy,
+# related environments, multiple replicas.
+replicaCount: 2
+temporal:
+  auth:
+    mode: mtls
+    mtls:
+      existingSecret: remediation-orchestrator-temporal-client
+      caKey: ca.crt
+  ui:
+    service: temporal-web
+  uiProxy:
+    enabled: true
+relatedEnvironments:
+  - name: staging
+    url: https://remediation-orchestrator-staging.example.com
+    color: "#3b82f6"
+    description: Pre-production
+telemetry:
+  metricsEndpoint: otel-collector:4318
+  tracesEndpoint: otel-collector:4318
+ingress:
+  enabled: true
+  className: nginx
+  tlsSecretName: remediation-orchestrator-tls
+  extraHosts:
+    - remediation-orchestrator.internal.example.com
+metrics:
+  serviceMonitor:
+    enabled: true
+podDisruptionBudget:
+  enabled: auto
+networkPolicy:
+  enabled: true
+  ingressPeers:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx

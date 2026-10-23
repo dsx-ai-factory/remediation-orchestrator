@@ -1,0 +1,68 @@
+{{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */}}
+
+{{- $v := .StateValues -}}
+{{- /* First, so an override this chart cannot take fails with its own message. */ -}}
+{{- /* Images come from locks/upstream.lock.json unless upstreamImages overrides them
+(_images.tpl). The chart joins repository and tag, so none takes a digest. */ -}}
+{{- $server := include "taggedImage" (include "upstreamImage" (dict "values" $v "key" "temporalServer")) | fromYaml -}}
+{{- $adminTools := include "taggedImage" (include "upstreamImage" (dict "values" $v "key" "temporalAdminTools")) | fromYaml -}}
+{{- $ui := include "taggedImage" (include "upstreamImage" (dict "values" $v "key" "temporalUi")) | fromYaml -}}
+fullnameOverride: {{ .Release.Name }}
+# The top-level pull Secrets, for every pod of this release (server, web UI, schema Jobs).
+imagePullSecrets: {{ $v.imagePullSecrets | toYaml | nindent 2 }}
+server:
+  image: {repository: {{ $server.repository | quote }}, tag: {{ $server.tag | quote }}, pullPolicy: IfNotPresent}
+  replicaCount: {{ $v.temporal.replicas | int }}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
+  config:
+    numHistoryShards: {{ $v.temporal.historyShards | int }}
+    logLevel: info
+    namespaces: {create: false}
+    persistence:
+{{- range $store, $db := dict "default" "temporal" "visibility" "temporal_visibility" }}
+      {{ $store }}:
+        driver: sql
+        sql:
+          driver: postgres12_pgx
+          host: {{ printf "nro-temporal-db-rw.%s.svc" $v.namespace | quote }}
+          port: 5432
+          database: {{ $db }}
+          user: temporal
+          password: ""
+          existingSecret: nro-temporal-db-app
+          secretKey: password
+          maxConns: 10
+          maxIdleConns: 10
+{{- end }}
+admintools:
+  enabled: false
+  image: {repository: {{ $adminTools.repository | quote }}, tag: {{ $adminTools.tag | quote }}, pullPolicy: IfNotPresent}
+web:
+  enabled: {{ $v.temporal.web }}
+  image: {repository: {{ $ui.repository | quote }}, tag: {{ $ui.tag | quote }}, pullPolicy: IfNotPresent}
+{{- if $v | get "remediation-orchestrator.temporal.uiProxy.enabled" false }}
+  additionalEnv:
+    - name: TEMPORAL_UI_PUBLIC_PATH
+      value: /temporal
+{{- end }}
+schema:
+  createDatabase: {enabled: false}
+  setup: {enabled: true, backoffLimit: 3}
+  update: {enabled: true, backoffLimit: 3}
+cassandra: {enabled: false}
+mysql: {enabled: false}
+elasticsearch: {enabled: false}
+prometheus: {enabled: false}
+grafana: {enabled: false}

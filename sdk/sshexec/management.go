@@ -126,8 +126,14 @@ func TerminationCommand(managementDirectory string, keepDescendantsAlive bool, g
 	[ "$status" -eq 0 ] || return 2
 	if [ -r "/proc/$pid/stat" ] || ps -p "$pid" >/dev/null 2>&1; then
 		current_session=$(ps -o sess= -p "$pid" 2>/dev/null | tr -d ' ')
-		current_started=$(read_process_started "$pid") || return 2
-		[ "$current_session" = "$expected_session" ] && [ "$current_started" = "$expected_started" ] || return 2
+		if current_started=$(read_process_started "$pid") &&
+			[ "$current_session" = "$expected_session" ] && [ "$current_started" = "$expected_started" ]; then
+			return 0
+		fi
+		if [ -r "/proc/$pid/stat" ] || ps -p "$pid" >/dev/null 2>&1; then
+			return 2
+		fi
+		continue
 	fi
 	return 0`
 	if keepDescendantsAlive {
@@ -136,9 +142,14 @@ func TerminationCommand(managementDirectory string, keepDescendantsAlive bool, g
 	state=$(ps -o stat= -p "$pid" 2>/dev/null) || return 1
 	case "$state" in Z*) return 1 ;; esac
 	current_session=$(ps -o sess= -p "$pid" 2>/dev/null | tr -d ' ')
-	current_started=$(read_process_started "$pid") || return 2
-	[ "$current_session" = "$expected_session" ] && [ "$current_started" = "$expected_started" ] || return 2
-	return 0`
+	if current_started=$(read_process_started "$pid") &&
+		[ "$current_session" = "$expected_session" ] && [ "$current_started" = "$expected_started" ]; then
+		return 0
+	fi
+	if [ -r "/proc/$pid/stat" ] || ps -p "$pid" >/dev/null 2>&1; then
+		return 2
+	fi
+	continue`
 	}
 	return fmt.Sprintf(`management_directory=%s
 pid_file="$management_directory/%s"
@@ -203,7 +214,13 @@ read_process_started() {
 }
 %s
 probe_target() {
-	%s
+	# A process can exit between the liveness and identity reads. Recheck
+	# liveness once in that case; a live process with a changed identity
+	# still fails closed before any signal is sent.
+	for identity_probe_attempt in 1 2; do
+		%s
+	done
+	return 2
 }
 probe_target
 status=$?

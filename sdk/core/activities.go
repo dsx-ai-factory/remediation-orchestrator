@@ -313,8 +313,8 @@ func (a *activities) validateWorkflowExecution(ctx context.Context, args validat
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve runtime for tenant %q: %w", tenantID, err)
 	}
-	// Load the script session
-	session, err := rt.LoadScript(script, scriptrt.WithScriptSource(func(ctx context.Context, scriptName string) (*scriptrt.Script, error) {
+	// The loader supplies a background context; store reads need the activity tenant and cancellation.
+	session, err := rt.LoadScript(script, scriptrt.WithScriptSource(func(_ context.Context, scriptName string) (*scriptrt.Script, error) {
 		return a.store.GetLatestVersionOfScript(ctx, scriptName)
 	}))
 	if err != nil {

@@ -47,7 +47,9 @@ Remediation Orchestrator boots with zero modules enabled. The baseline deploymen
 that perform pure logic, but real breakfix requires modules: `command` for SSH
 execution, `noderegistry` for inventory, and `bcm`, `teleport`, or `slurm` as
 the environment requires. Each module is enabled at deploy time by the Remediation Orchestrator
-operator; add only the modules a given script actually calls.
+operator; add only the modules a given script actually calls. Ask your operator to enable a
+module rather than redeploying yourself; with Helm, operators set module configuration as
+described in [Helm configuration](/docs/deployment/helm/reference/application-chart#configuration-and-scripts).
 
 The steps in [Your First Script](./first-scripts-checklist.md) work with no
 modules. Real breakfix does not.

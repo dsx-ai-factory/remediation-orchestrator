@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Chart sources. The root //:runtime_sources and //:sources filegroups include
+# the charts through these targets, because a glob in the root package cannot
+# reach into this one. nro_helm does not package, version-stamp or publish charts.
+
+load("@rules_python//python:defs.bzl", "py_library")
+
+package(default_visibility = ["//:__pkg__"])
+
+exports_files([
+    "remediation-orchestrator/LICENSE",
+    "remediation-orchestrator-bootstrap/LICENSE",
+    "remediation-orchestrator/Chart.yaml",
+    "remediation-orchestrator/ci/lint-values.yaml",
+    "remediation-orchestrator/values.schema.json",
+    "remediation-orchestrator/values.yaml",
+])
+
+# The chart READMEs, published with the root guides as //:docs.
+filegroup(
+    name = "docs",
+    srcs = [
+        "remediation-orchestrator-bootstrap/README.md",
+        "remediation-orchestrator/README.md",
+    ],
+)
+
+py_library(
+    name = "nro_helm",
+    srcs = glob(["remediation-orchestrator-bootstrap/files/nro-python/nro_helm/*.py"]),
+    imports = ["remediation-orchestrator-bootstrap/files/nro-python"],
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
+    name = "nro_python_sources",
+    srcs = glob(["remediation-orchestrator-bootstrap/files/nro-python/**/*.py"]),
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
+    name = "remediation_orchestrator_templates",
+    srcs = glob(["remediation-orchestrator/templates/**"]),
+    visibility = ["//visibility:public"],
+)
+
+# Chart source globs omit local Python bytecode from native runs and imports.
+
+# Every file of the NVIDIA Remediation Orchestrator application chart,
+# including its tests, CI values and examples; .helmignore lists what a
+# package leaves out.
+filegroup(
+    name = "remediation_orchestrator",
+    srcs = glob(
+        ["remediation-orchestrator/**"],
+        exclude = [
+            "**/__pycache__/**",
+            "**/*.pyc",
+        ],
+    ),
+    visibility = ["//visibility:public"],
+)
+
+# The bootstrap chart (migrations, Temporal prerequisites).
+filegroup(
+    name = "remediation_orchestrator_bootstrap",
+    srcs = glob(
+        ["remediation-orchestrator-bootstrap/**"],
+        exclude = [
+            "**/__pycache__/**",
+            "**/*.pyc",
+        ],
+    ),
+)

@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# The pinned tools, public so a module that depends on nro_helm can use them
+# (bazel run, data dependencies, $(rlocationpath ...)) without importing the
+# private nro_helm_tools hub. Versions: bazel/tools.lock.json; the list:
+# TOOLS in bazel/private/common.bzl.
+
+load("//bazel/private:common.bzl", "TOOLS")
+
+[
+    alias(
+        name = tool,
+        actual = "@nro_helm_tools//tools/" + tool,
+        visibility = ["//visibility:public"],
+    )
+    for tool in TOOLS
+]

@@ -1,6 +1,6 @@
 # Example breakfix workflows
 
-These scripts form a runnable, breakfix-style example using Remediation Orchestrator,
+These scripts form a runnable, breakfix-style example using NVIDIA Remediation Orchestrator (NRO),
 PostgreSQL, Temporal, MiniSlurm, the local BCM simulator, and an
 OpenAI-compatible LLM endpoint:
 
@@ -21,13 +21,30 @@ Postgres-backed key-value store holds orchestration metadata; Slurm and BCM
 remain the source of truth for node state.
 
 <a id="configure-maestro"></a>
+<a id="configure-remediation-orchestrator"></a>
 
-## Configure Remediation Orchestrator
+## One-command quickstart
+
+With Docker, Compose, Buildx, and the three LLM environment variables below
+configured, run from the repository root:
+
+```sh
+bazel run //examples/quickstart
+```
+
+This builds and starts the local stack, loads these scripts, waits for inventory,
+and submits a remediation request for `worker-1`. Keep the command running to
+inspect NRO and Temporal; `Ctrl-C` stops the stack and deletes its disposable
+databases. See [Getting Started](../../../docs/docs/getting-started/index.mdx)
+for prerequisites, expected results, logs, and troubleshooting. The remaining
+instructions describe how to run the components manually.
+
+## Configure NRO
 
 Configure the LLM provider through environment variables so credentials and deployment-specific values are not written to tracked files:
 
 ```shell
-export LLM_BASE_URL="https://your-provider.example/v1"
+export LLM_BASE_URL="https://llm.example.com/v1"
 export LLM_API_KEY="<your-api-key>"
 export LLM_MODEL="<model-id>"
 ```
@@ -41,7 +58,7 @@ api_key = "{env:LLM_API_KEY}"
 default_model = "{env:LLM_MODEL}"
 ```
 
-In the terminal that will run Remediation Orchestrator, export the example configuration:
+In the terminal that will run NRO, export the example configuration:
 
 ```bash
 export MAESTRO_CONFIG_FILE=config_files/examples/workflows.toml
@@ -54,7 +71,7 @@ The SSH configuration verifies MiniSlurm's host key using
 file through the local Docker connection when it starts. Do not disable
 host-key verification or reuse this disposable fixture's credentials remotely.
 
-PostgreSQL, Temporal, and UI authentication use Remediation Orchestrator's local defaults. To
+PostgreSQL, Temporal, and UI authentication use NRO's local defaults. To
 see optional configuration flags, run:
 
 ```bash
@@ -63,7 +80,7 @@ bazel run //cmd/maestro -- -h
 
 ## Run locally
 
-From the repository root, start Remediation Orchestrator's local dependencies:
+From the repository root, start NRO's local dependencies:
 
 ```bash
 docker compose -f docker-compose.yml up -d
@@ -81,7 +98,7 @@ bazel run //third_party/slurm/cmd:cmd -- \
   -known-hosts-file="$HOME/.config/maestro/minislurm_known_hosts"
 ```
 
-Wait until the launcher reports readiness before starting Remediation Orchestrator. See the
+Wait until the launcher reports readiness before starting NRO. See the
 [MiniSlurm guide](../../../third_party/slurm/README.md) for readiness,
 secure SSH checks, and cleanup.
 
@@ -91,18 +108,18 @@ Start the BCM simulator in a third terminal:
 bazel run //integration/sim/bcmsim/cmd/bcmsim
 ```
 
-Set `MINISLURM_SSH_PASSWORD` in the Remediation Orchestrator terminal to the password printed by
+Set `MINISLURM_SSH_PASSWORD` in the NRO terminal to the password printed by
 the local MiniSlurm command. Keep the value in your environment, not in the
 tracked TOML configuration.
 
-Start Remediation Orchestrator in the terminal where you exported the example configuration:
+Start NRO in the terminal where you exported the example configuration:
 
 ```bash
 bazel run //cmd/maestro -- \
   --load-scripts-from-folder=examples/starlark/breakfix
 ```
 
-Remediation Orchestrator loads every `.star` file from the example directory into PostgreSQL at
+NRO loads every `.star` file from the example directory into PostgreSQL at
 startup. Its inventory and Slurm sync schedules run every 15 seconds. Wait
 until `worker-1` appears on the [Slurm nodes page](http://localhost:6787/slurm/nodes),
 then submit a remediation request:
@@ -123,7 +140,7 @@ curl --fail-with-body -X POST \
   -d '{}'
 ```
 
-Remediation Orchestrator returns a workflow ID for each request because workflows run
+NRO returns a workflow ID for each request because workflows run
 asynchronously. Open [Temporal UI](http://localhost:8080) to see the poller
 launch `remediate_node`, the state machine, and the agent child workflow.
 Agent iterations and tool calls are also available on the

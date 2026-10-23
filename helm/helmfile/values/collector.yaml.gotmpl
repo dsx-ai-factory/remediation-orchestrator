@@ -1,0 +1,47 @@
+{{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+ *
+ * NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+ * property and proprietary rights in and to this material, related
+ * documentation and any modifications thereto. Any use, reproduction,
+ * disclosure or distribution of this material and related documentation
+ * without an express license agreement from NVIDIA CORPORATION or
+ * its affiliates is strictly prohibited.
+ */}}
+
+{{- /* The image comes from locks/upstream.lock.json unless upstreamImages.collector overrides
+it (_images.tpl); the chart takes repository:tag or a sha256 digest. */ -}}
+{{- $v := .StateValues -}}
+{{- $imageKey := dict "values" $v "key" "collector" -}}
+{{- $image := include "imageRef" (dict "ref" (include "upstreamImage" $imageKey) "name" (include "upstreamImage.name" $imageKey)) | fromYaml -}}
+fullnameOverride: {{ .Release.Name }}
+mode: deployment
+replicaCount: 1
+image: {repository: {{ $image.repository | quote }}, tag: {{ $image.tag | quote }}, digest: {{ $image.digest | quote }}}
+imagePullSecrets: {{ $v.imagePullSecrets | toYaml | nindent 2 }}
+command: {name: otelcol-k8s}
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    prometheus: null
+    otlp:
+      protocols:
+        grpc: {endpoint: "0.0.0.0:4317"}
+        http: {endpoint: "0.0.0.0:4318"}
+  exporters:
+    debug: {verbosity: basic}
+  service:
+    pipelines:
+      logs: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [debug]}
+      metrics: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [debug]}
+      traces: {receivers: [otlp], processors: [memory_limiter, batch], exporters: [debug]}
+ports:
+  jaeger-compact: {enabled: false}
+  jaeger-thrift: {enabled: false}
+  jaeger-grpc: {enabled: false}
+  zipkin: {enabled: false}
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}

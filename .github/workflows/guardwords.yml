@@ -1,0 +1,155 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Copied unchanged by //tools/oss/projection from the public source folder.
+name: Guardwords controller
+
+on:
+  workflow_run:
+    workflows: [Guardwords request]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Complete candidate commit SHA; defaults to the workflow commit
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+
+jobs:
+  guardwords:
+    if: github.repository == 'dsx-ai-factory/remediation-orchestrator' && vars.GUARDWORDS_ENABLED == 'true'
+    runs-on: linux-amd64-cpu4
+    timeout-minutes: 15
+    # Store the App key in this environment. Allow only the default branch.
+    environment: guardwords
+    env:
+      POLICY_REPOSITORY: ${{ vars.GUARDWORDS_POLICY_REPOSITORY }}
+      APPROVAL_BOT_ID: ${{ vars.GUARDWORDS_APPROVAL_BOT_ID }}
+      POLICY_APPROVAL_BRANCH: ${{ vars.GUARDWORDS_POLICY_APPROVAL_BRANCH || 'oss/projection' }}
+    steps:
+      - name: Check out trusted controller
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: controller
+          persist-credentials: false
+
+      - name: Validate approved request
+        id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I controller/.github/guardwords/guardwords_github.py prepare
+
+      - name: Create check reporting token
+        if: steps.request.outputs.candidate_sha != ''
+        id: reporting-token
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3 # v3.1.1
+        with:
+          app-id: ${{ vars.GUARDWORDS_APP_ID }}
+          private-key: ${{ secrets.GUARDWORDS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-checks: write
+
+      - name: Start check on candidate commit
+        if: steps.request.outputs.candidate_sha != ''
+        id: check
+        env:
+          GH_TOKEN: ${{ steps.reporting-token.outputs.token }}
+          CANDIDATE_SHA: ${{ steps.request.outputs.candidate_sha }}
+        run: python3 -I controller/.github/guardwords/guardwords_github.py start
+
+      - name: Fetch candidate data
+        if: steps.request.outputs.candidate_sha != '' && steps.request.outputs.request_failed != 'true'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          ref: ${{ steps.request.outputs.candidate_sha }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Select approved policy transition
+        if: steps.request.outputs.candidate_sha != '' && steps.request.outputs.request_failed != 'true'
+        id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ steps.request.outputs.candidate_sha }}
+          CANDIDATE_DIRECTORY: candidate
+        run: python3 -I controller/.github/guardwords/guardwords_github.py load-policy
+
+      - name: Create read-only policy token
+        if: steps.request.outputs.candidate_sha != '' && steps.request.outputs.request_failed != 'true'
+        id: policy-token
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3 # v3.1.1
+        with:
+          app-id: ${{ vars.GUARDWORDS_APP_ID }}
+          private-key: ${{ secrets.GUARDWORDS_APP_PRIVATE_KEY }}
+          owner: ${{ steps.policy.outputs.policy_owner }}
+          repositories: ${{ steps.policy.outputs.policy_name }}
+          permission-contents: read
+
+      - name: Check out private policy
+        if: steps.request.outputs.candidate_sha != '' && steps.request.outputs.request_failed != 'true'
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6
+        with:
+          repository: ${{ env.POLICY_REPOSITORY }}
+          ref: ${{ steps.policy.outputs.policy_revision }}
+          token: ${{ steps.policy-token.outputs.token }}
+          path: private-policy
+          persist-credentials: false
+
+      - name: Verify shared policy snapshot
+        if: steps.request.outputs.candidate_sha != '' && steps.request.outputs.request_failed != 'true'
+        env:
+          POLICY_DIRECTORY: private-policy
+          CANDIDATE_SHA: ${{ steps.request.outputs.candidate_sha }}
+          CANDIDATE_DIRECTORY: candidate
+        run: python3 -I controller/.github/guardwords/guardwords_github.py verify-policy
+
+      - name: Scan candidate Git objects
+        if: steps.request.outputs.candidate_sha != '' && steps.request.outputs.request_failed != 'true'
+        id: scan
+        # Leave time to publish failure if scanning is terminated.
+        timeout-minutes: 8
+        env:
+          CANDIDATE_SHA: ${{ steps.request.outputs.candidate_sha }}
+        run: |
+          set +e
+          python3 -I controller/.github/guardwords/guardwords_scan.py \
+            --git-tree "$CANDIDATE_SHA" --repo candidate --public-tree \
+            --policy-dir private-policy --json > "$RUNNER_TEMP/guardwords-report.json"
+          status=$?
+          set -e
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Complete candidate check
+        if: always() && steps.check.outputs.check_id != ''
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ steps.reporting-token.outputs.token }}
+          CHECK_ID: ${{ steps.check.outputs.check_id }}
+          SCAN_STATUS: ${{ steps.scan.outputs.status }}
+          SCAN_REPORT: ${{ runner.temp }}/guardwords-report.json
+          POLICY_REVISION: ${{ steps.policy.outputs.policy_revision }}
+          POLICY_PUBLICATION_SHA: ${{ steps.policy.outputs.policy_publication_sha }}
+          POLICY_READ_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ steps.request.outputs.candidate_sha }}
+          DETAILED_REPORT: ${{ steps.request.outputs.detailed_report }}
+        run: python3 -I controller/.github/guardwords/guardwords_github.py finish
+
+      - name: Enforce scanner result
+        if: always() && steps.request.outputs.candidate_sha != ''
+        env:
+          SCAN_STATUS: ${{ steps.scan.outputs.status }}
+        run: test "$SCAN_STATUS" = 0

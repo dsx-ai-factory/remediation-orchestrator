@@ -185,7 +185,24 @@ func (r *RequestTypeScope) Attrs() scriptrt.StarDict {
 			func(ctx workflow.Context, jql string) ([]*WorkItem, error) {
 				return r.SearchWorkItems(ctx, jql)
 			}),
+		"transition_graph": transitionGraphFn(r.TransitionGraph),
 	}
+}
+
+// TransitionGraph maps each status in the workflow behind this request type's
+// issue type to the statuses reachable from it in one transition. Triggers
+// Resolve if needed.
+func (r *RequestTypeScope) TransitionGraph(ctx workflow.Context) (map[string][]string, error) {
+	if err := r.Resolve(ctx); err != nil {
+		return nil, err
+	}
+	// Resolve fetches the request type too but keeps only its name, so the
+	// issue type behind it costs a second lookup.
+	rt, err := executeSMGetRequestType(ctx, r.ConnectionName, r.ServiceDeskID, r.RequestTypeID)
+	if err != nil {
+		return nil, err
+	}
+	return executeTransitionGraph(ctx, r.ConnectionName, r.ProjectKey, rt.IssueTypeID)
 }
 
 // smPortalCreate routes a create through the SM portal API.  The

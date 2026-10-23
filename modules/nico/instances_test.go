@@ -105,7 +105,7 @@ func TestListAllInstancesInVPCPagesUntilShortPage(t *testing.T) {
 		}
 	})
 
-	instances, err := listAllInstancesInVPC(context.Background(), c, "vpc-1", "")
+	instances, err := listAllInstancesInVPC(context.Background(), c, InstanceFilter{VPCID: "vpc-1"})
 	if err != nil {
 		t.Fatalf("listAllInstancesInVPC returned error: %v", err)
 	}

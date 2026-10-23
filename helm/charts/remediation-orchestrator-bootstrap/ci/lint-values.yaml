@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: LicenseRef-NvidiaProprietary
+#
+# NVIDIA CORPORATION, its affiliates and licensors retain all intellectual
+# property and proprietary rights in and to this material, related
+# documentation and any modifications thereto. Any use, reproduction,
+# disclosure or distribution of this material and related documentation
+# without an express license agreement from NVIDIA CORPORATION or
+# its affiliates is strictly prohibited.
+
+# Base values for `helm lint --strict` and the offline suite: the keys the chart
+# requires, with placeholder names. Every tests/fixtures/*.yaml file is an overlay on
+# top of this one:
+#   helm lint --strict . -f ci/lint-values.yaml
+image:
+  repository: registry.example.invalid/remediation-orchestrator
+  tag: user-build
+database:
+  existingSecret: remediation-orchestrator-db
+temporal:
+  address: temporal-frontend:7233
+  namespace: remediation-orchestrator

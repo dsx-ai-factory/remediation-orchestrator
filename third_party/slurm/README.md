@@ -50,7 +50,7 @@ ssh -p 2223 \
 
 The disposable root password is `minislurm`. Do not expose this fixture to
 remote users. Every container generates its own SSH host keys at startup.
-The launcher reads the controller's public key through the trusted local
+The launcher reads the controller's public host keys through the trusted local
 Docker connection and writes it to the dedicated `-known-hosts-file` path.
 That file is replaced when the fixture restarts; do not point the flag at
 your shared SSH `known_hosts`. This avoids trusting an unauthenticated

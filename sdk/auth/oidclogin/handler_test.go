@@ -225,11 +225,29 @@ func TestHandler_CallbackSuccess(t *testing.T) {
 	// 3. Exchange code via our callback handler
 	callbackReq := httptest.NewRequest(http.MethodGet,
 		"/auth/callback?state="+state+"&code="+code, nil)
+	for _, cookie := range w.Result().Cookies() {
+		callbackReq.AddCookie(cookie)
+	}
 	callbackW := httptest.NewRecorder()
 	h.handleCallback(callbackW, callbackReq)
 
 	if callbackW.Code != http.StatusFound {
 		t.Fatalf("callback status = %d, want %d; body: %s", callbackW.Code, http.StatusFound, callbackW.Body.String())
+	}
+
+	cleared := false
+	for _, c := range callbackW.Result().Cookies() {
+		if c.Name == h.stateCookie(state).Name && c.MaxAge == -1 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Error("callback did not clear login binding")
+	}
+	replayW := httptest.NewRecorder()
+	h.handleCallback(replayW, callbackReq)
+	if replayW.Code != http.StatusBadRequest {
+		t.Fatalf("replayed callback = %d", replayW.Code)
 	}
 
 	// Verify session cookie was set
@@ -285,7 +303,16 @@ func TestHandler_PasswordLoginSuccess(t *testing.T) {
 
 	loc := w.Header().Get("Location")
 	if strings.Contains(loc, "error") {
-		t.Errorf("password login redirected with error: %s", loc)
+		t.Fatalf("password login redirected with error: %s", loc)
+	}
+	callbackReq := httptest.NewRequest(http.MethodGet, loc, nil)
+	for _, cookie := range w.Result().Cookies() {
+		callbackReq.AddCookie(cookie)
+	}
+	callbackW := httptest.NewRecorder()
+	h.handleCallback(callbackW, callbackReq)
+	if callbackW.Code != http.StatusFound || callbackW.Header().Get("Location") != "/" {
+		t.Fatalf("password callback = %d %q: %s", callbackW.Code, callbackW.Header().Get("Location"), callbackW.Body.String())
 	}
 }
 
@@ -403,6 +430,9 @@ func TestHandler_CallbackNonceMismatch(t *testing.T) {
 
 	callbackReq := httptest.NewRequest(http.MethodGet,
 		"/auth/callback?state="+state+"&code="+code, nil)
+	for _, cookie := range w.Result().Cookies() {
+		callbackReq.AddCookie(cookie)
+	}
 	callbackW := httptest.NewRecorder()
 	h.handleCallback(callbackW, callbackReq)
 
@@ -442,5 +472,105 @@ func TestHandler_Logout(t *testing.T) {
 		if c.Name == session.CookieName && c.MaxAge != -1 {
 			t.Errorf("session cookie MaxAge = %d, want -1", c.MaxAge)
 		}
+	}
+}
+
+func TestHandler_CallbackRequiresInitiatingBrowser(t *testing.T) {
+	h, _, _ := setupTestHandler(t)
+	for _, mode := range []string{"missing", "mismatched", "other login", "expired state"} {
+		t.Run(mode, func(t *testing.T) {
+			start := httptest.NewRecorder()
+			h.handleLoginRedirect(start, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+			location, err := url.Parse(start.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := location.Query().Get("state")
+			cookies := start.Result().Cookies()
+			if len(cookies) != 1 {
+				t.Fatalf("login cookies = %d", len(cookies))
+			}
+			req := httptest.NewRequest(http.MethodGet, "/auth/callback?state="+state+"&code=unused", nil)
+			switch mode {
+			case "mismatched":
+				cookies[0].Value = "another-browser"
+				req.AddCookie(cookies[0])
+			case "other login":
+				other := httptest.NewRecorder()
+				h.handleLoginRedirect(other, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+				for _, cookie := range other.Result().Cookies() {
+					req.AddCookie(cookie)
+				}
+			case "expired state":
+				if err = h.stateStore.Create(t.Context(), state, "expired", time.Now().Add(-time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				req.AddCookie(cookies[0])
+			}
+			result := httptest.NewRecorder()
+			h.handleCallback(result, req)
+			if result.Code != http.StatusBadRequest {
+				t.Fatalf("callback = %d: %s", result.Code, result.Body.String())
+			}
+			for _, c := range result.Result().Cookies() {
+				if c.Name == session.CookieName {
+					t.Fatal("rejected callback created a session cookie")
+				}
+			}
+			if mode != "expired state" {
+				if _, err = h.stateStore.Lookup(t.Context(), state); err != nil {
+					t.Fatalf("wrong browser consumed legitimate login: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func TestHandler_StateCookieSecurity(t *testing.T) {
+	h, _, _ := setupTestHandler(t)
+	for _, scheme := range []string{"http", "https"} {
+		t.Run(scheme, func(t *testing.T) {
+			h.oauth2Config.RedirectURL = scheme + "://login.example/auth/callback"
+			w := httptest.NewRecorder()
+			h.handleLoginRedirect(w, httptest.NewRequest(http.MethodGet, "/auth/login", nil))
+			location, err := url.Parse(w.Header().Get("Location"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cookies := w.Result().Cookies()
+			if len(cookies) != 1 {
+				t.Fatalf("login cookies = %d", len(cookies))
+			}
+			c := cookies[0]
+			if c.Value != location.Query().Get("state") || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" || c.MaxAge != 900 {
+				t.Fatalf("unexpected cookie: %+v", c)
+			}
+			if c.Secure != (scheme == "https") || strings.HasPrefix(c.Name, "__Host-") != c.Secure {
+				t.Fatalf("invalid secure cookie: %+v", c)
+			}
+		})
+	}
+}
+
+func TestHandler_PasswordLoginRejectsCrossSitePost(t *testing.T) {
+	_, mux, _ := setupTestHandler(t)
+	for _, header := range []string{"Origin", "Sec-Fetch-Site"} {
+		t.Run(header, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "https://login.example/auth/login/password", strings.NewReader("login=admin&password=pass"))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if header == "Origin" {
+				req.Header.Set(header, "https://attacker.example")
+			} else {
+				req.Header.Set(header, "cross-site")
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("cross-site password POST = %d", w.Code)
+			}
+			if len(w.Result().Cookies()) != 0 {
+				t.Fatal("cross-site password POST set cookies")
+			}
+		})
 	}
 }

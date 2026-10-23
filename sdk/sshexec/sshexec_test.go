@@ -509,6 +509,64 @@ func TestExecRejectsNULWithoutStartingExecutorOrLeakingValue(t *testing.T) {
 	}
 }
 
+func TestRejectCommandHeredocEscapeBeforeSSH(t *testing.T) {
+	for _, command := range []string{
+		"scontrol update reason=\"before\nINLINED_COMMAND_BODY\nprintf injected\n#\"",
+		"scontrol update 'nodename=before\nINLINED_COMMAND_BODY\nprintf injected\n#'",
+		"INLINED_COMMAND_BODY\nprintf injected",
+		"printf before\nINLINED_COMMAND_BODY",
+		"printf before\nINLINED_COMMAND_\x00BODY\nprintf injected",
+		"printf 'sensitive\x00command'",
+	} {
+		t.Run(command, func(t *testing.T) {
+			executor := &Executor{}
+			_, err := executor.ExecuteIdempotently(t.Context(), Config{
+				ManagementDirectory: "/tmp/test-command-heredoc",
+				Command:             command,
+			})
+			if !errors.Is(err, ErrInvalidConfiguration) ||
+				(!strings.Contains(err.Error(), "heredoc delimiter") && !strings.Contains(err.Error(), "command contains NUL")) {
+				t.Fatalf("ExecuteIdempotently() error = %v, want command rejected before SSH validation", err)
+			}
+			if strings.Contains(err.Error(), command) {
+				t.Error("invalid-command error disclosed the command")
+			}
+		})
+	}
+}
+
+func TestLaunchCommandAllowsNonTerminatingMultilineArguments(t *testing.T) {
+	for _, command := range []string{
+		"scontrol update reason=\"first\nsecond\rline\"",
+		"printf '%s' INLINED_COMMAND_BODY",
+		"printf '%s' 'first\n INLINED_COMMAND_BODY\nlast'",
+		"printf '%s' 'first\nINLINED_COMMAND_BODY_suffix\nlast'",
+	} {
+		t.Run(command, func(t *testing.T) {
+			var script bytes.Buffer
+			if err := writeLaunchCommand(&script, bashTemplateData{
+				ManagementDirectory: "/tmp/test-command-heredoc",
+				Command:             command,
+				ExitCode: map[string]int{
+					"CommandProcessAborted":             exitCodeCommandProcessAborted,
+					"UserNotInGroup":                    exitCodeUserNotInGroup,
+					"ManagementDirectoryAlreadyExists":  exitCodeManagementDirectoryAlreadyExists,
+					"ManagementDirectoryCreationFailed": exitCodeManagementDirectoryCreationFailed,
+					"ParentDirectoryNotWritable":        exitCodeParentDirectoryNotWritable,
+					"CommandStillRunning":               exitCodeCommandStillRunning,
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "/bin/bash", "-n")
+			cmd.Stdin = &script
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("launch script did not parse: %v: %s", err, output)
+			}
+		})
+	}
+}
+
 func TestPrepareBashEnvironmentSortsAndPreservesValues(t *testing.T) {
 	values := map[string]string{
 		"ZED":   "last",

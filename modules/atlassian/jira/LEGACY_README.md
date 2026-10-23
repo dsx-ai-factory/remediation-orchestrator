@@ -181,6 +181,15 @@ Registers a workflow to run when work items match a JQL query. Must be called at
 conn.start_workflow_when("triage", handle_new_ticket, 'status = "Open"')
 ```
 
+#### `conn.transition_graph()`
+
+Returns a dict mapping each status in the workflow of the connection's project and issue type to a sorted list of the statuses reachable from it in one transition. Every ticket the connection creates shares this workflow. Pass those names to `ticket.transition()`, though workflow conditions can still refuse a listed transition on a given ticket. For `jira.sm.legacy`, the issue type is the one behind the request type. This call is costly and meant for exploring a workflow from the REPL; see the scopes section in [README.md](README.md) for how it works and its limits.
+
+```python
+for status, targets in conn.transition_graph().items():
+    print(status, "->", targets)
+```
+
 ### WorkItem Methods
 
 #### `ticket.key`
