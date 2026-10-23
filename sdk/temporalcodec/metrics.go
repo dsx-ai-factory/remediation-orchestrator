@@ -75,10 +75,17 @@ func newCodecMetrics(meter metric.Meter) (*codecMetrics, error) {
 	return m, nil
 }
 
-func (m *codecMetrics) recordPayload(source, outcome string, before, after int) {
+func (m *codecMetrics) recordPayload(source, outcome, activityType, workflowType string, before, after int) {
 	ctx := context.Background()
-	m.size.Record(ctx, int64(before), metric.WithAttributes(attribute.String("source", source), attribute.String("stage", "before")))
-	m.size.Record(ctx, int64(after), metric.WithAttributes(attribute.String("source", source), attribute.String("stage", "after")))
+	attrs := []attribute.KeyValue{attribute.String("source", source)}
+	if activityType != "" {
+		attrs = append(attrs, attribute.String("activity_type", activityType))
+	}
+	if workflowType != "" {
+		attrs = append(attrs, attribute.String("workflow_type", workflowType))
+	}
+	m.size.Record(ctx, int64(before), metric.WithAttributes(append(attrs, attribute.String("stage", "before"))...))
+	m.size.Record(ctx, int64(after), metric.WithAttributes(append(attrs, attribute.String("stage", "after"))...))
 	m.compression.Add(ctx, 1, metric.WithAttributes(attribute.String("source", source), attribute.String("outcome", outcome)))
 }
 

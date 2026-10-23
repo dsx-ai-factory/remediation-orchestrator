@@ -15,10 +15,12 @@ import (
 )
 
 type payloadCodec struct {
-	compress bool
-	zlib     converter.PayloadCodec
-	source   string
-	metrics  func() (*codecMetrics, error)
+	compress     bool
+	zlib         converter.PayloadCodec
+	source       string
+	metrics      func() (*codecMetrics, error)
+	activityType string
+	workflowType string
 }
 
 func newCodec(compress bool, source string) *payloadCodec {
@@ -28,6 +30,25 @@ func newCodec(compress bool, source string) *payloadCodec {
 		source:   source,
 		metrics:  loadMetrics,
 	}
+}
+
+// WithSerializationContext is invoked by Temporal's SDK via its optional
+// PayloadCodecWithSerializationContext interface before encoding or decoding.
+func (c *payloadCodec) WithSerializationContext(ctx converter.SerializationContext) converter.PayloadCodec {
+	activityType, workflowType := "", ""
+	if activityCtx, ok := ctx.(converter.ActivitySerializationContext); ok {
+		activityType = activityCtx.ActivityType
+		workflowType = activityCtx.WorkflowType
+	}
+	if activityType == c.activityType && workflowType == c.workflowType {
+		return c
+	}
+	// The SDK shares codecs between activities; keep context on a copy so names
+	// cannot leak between concurrent encodes or into workflow-level payloads.
+	contextual := *c
+	contextual.activityType = activityType
+	contextual.workflowType = workflowType
+	return &contextual
 }
 
 func (c *payloadCodec) Encode(payloads []*commonpb.Payload) (encoded []*commonpb.Payload, err error) {
@@ -58,7 +79,7 @@ func (c *payloadCodec) Encode(payloads []*commonpb.Payload) (encoded []*commonpb
 				outcome = "not_smaller"
 			}
 		}
-		m.recordPayload(c.source, outcome, before, after)
+		m.recordPayload(c.source, outcome, c.activityType, c.workflowType, before, after)
 	}
 	return encoded, nil
 }

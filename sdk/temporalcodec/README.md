@@ -38,6 +38,10 @@ configuration are needed for Maestro's own views.
 
 Possible `source` values: `sdk`, `history`, `http`.
 
+The `maestro_temporal_payload_size_bytes` metric includes `activity_type` and
+`workflow_type` attributes when the SDK supplies them for activity payloads.
+Workflow-level and context-free payloads omit these labels.
+
 ## Temporal Web UI
 
 For Temporal's separate UI, configure its codec endpoint as
