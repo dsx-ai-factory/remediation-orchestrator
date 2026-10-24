@@ -111,10 +111,12 @@ target, `//cmd/maestro:maestro`, does not package a deployable image.
 
 ## Bootstrap runtime
 
-The Temporal Job runs chart-mounted Python in the public admin-tools image. No
-separate image build or load step is needed. Helmfile uses the locked image by default;
-set `upstreamImages.temporalAdminTools` to select a mirror or compatible override. The
-selected image must provide Python 3.12 or later and the Temporal CLI on `PATH`.
+The Temporal Job runs a POSIX `sh` script, inlined by the chart, in the public
+admin-tools image. No separate image build or load step is needed. Helmfile uses the
+locked image, from the same Temporal release as the server, by default; set
+`upstreamImages.temporalAdminTools` to select a mirror or compatible override. The
+selected image must meet the bootstrap chart's
+[image contract](../../charts/remediation-orchestrator-bootstrap/README.md#images).
 
 PostgreSQL readiness uses `/bin/database-ready` in the NRO application image.
 Rebuild that image to include the retry flags required by this chart.

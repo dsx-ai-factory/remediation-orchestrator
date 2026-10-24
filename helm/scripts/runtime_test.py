@@ -10,7 +10,6 @@ end-to-end task scenarios live under tests/.
 import base64
 from contextlib import redirect_stderr
 import io
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -18,14 +17,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from nro_helm import cli, gates, temporal
+from nro_helm import cli, gates
 from nro_helm.cli import TaskError
-
-TEMPORAL_ENV = {
-    "TEMPORAL_ADDRESS": "temporal:7233",
-    "TEMPORAL_NAMESPACE": "nro",
-    "COMMAND_TIMEOUT": "20s",
-}
 
 
 class RuntimeTest(unittest.TestCase):
@@ -78,88 +71,21 @@ class RuntimeTest(unittest.TestCase):
             self.assertNotIn("records no status.currentPrimary", message)
             self.assertNotIn("untrusted SQL error", message)
 
-    def test_typed_json_rejects_ambiguous_documents(self):
-        for data in (
-            b"{} {}",
-            b"[]",
-            b"null",
-            b'{"customAttributes":null}',
-            b'{"customAttributes":{"Hostname":2}}',
-            b'{"systemAttributes":[]}',
-        ):
-            with self.subTest(data=data):
-                with self.assertRaises(TaskError):
-                    temporal.attributes_document(data)
-        self.assertEqual(temporal.attributes_document(b'{"systemAttributes":{}}'), {"systemAttributes": {}})
-        self.assertEqual(temporal.attributes_document(b'{"storageSchema":{}}'), {"storageSchema": {}})
-        for data in (b"{}", b"null", b"[{}]", b'[{"namespaceInfo":{"name":2}}]'):
-            with self.subTest(data=data):
-                with self.assertRaises(TaskError):
-                    temporal.namespace_names(data)
-        self.assertEqual(temporal.namespace_names(b'[{"namespaceInfo":{"name":"nro"}}]'), ["nro"])
-        self.assertTrue(temporal.namespace_valid(b'{"namespaceInfo":{"name":"nro","state":"Registered"}}', "nro"))
-        self.assertFalse(temporal.namespace_valid(b'{"namespaceInfo":{"name":"other","state":"Registered"}}', "nro"))
-        self.assertFalse(temporal.namespace_valid(b'{"namespaceInfo":{"name":"nro","state":"Deleted"}}', "nro"))
-        self.assertFalse(temporal.namespace_valid(b"{", "nro"))
-        self.assertFalse(temporal.namespace_valid(b"{} {}", "nro"))
-
-    def test_cli_names_missing_environment_setting_without_values(self):
-        for error, diagnostic in (
-            (KeyError("READINESS_TIMEOUT_SECONDS"), "missing required setting READINESS_TIMEOUT_SECONDS"),
-            (ValueError("sensitive-value"), "contains an invalid value"),
-        ):
-            stderr = io.StringIO()
-            with (
-                self.subTest(error=type(error)),
-                patch.object(sys, "argv", ["nro_helm", "wait-temporal"]),
-                patch.object(temporal, "wait", side_effect=error),
-                patch.object(cli.signal, "signal"),
-                redirect_stderr(stderr),
-            ):
-                self.assertEqual(cli.main(), 1)
-            self.assertIn(diagnostic, stderr.getvalue())
-            self.assertNotIn("sensitive-value", stderr.getvalue())
-
-    def test_cli_usage_lists_both_entry_points_and_tasks(self):
+    def cli_run(self, *argv):
         stderr = io.StringIO()
-        with patch.object(sys, "argv", ["nro_helm"]), patch.object(cli.signal, "signal"), redirect_stderr(stderr):
-            self.assertEqual(cli.main(), 2)
-        usage = stderr.getvalue()
-        self.assertNotIn("wait-postgres", usage)
-        self.assertIn("python3 -I ../scripts TASK", usage)
-        self.assertIn("python3 -I -B /opt/nro-python TASK", usage)
-        for task in (
-            "extension-schema-check",
-            "wait-for-cnpg-operator",
-            "wait-for-postgresql",
-            "wait-temporal",
-            "temporal-prerequisites",
-        ):
-            self.assertIn(task, usage)
-
-    def test_temporal_supervision_has_grace_and_obeys_overall_deadline(self):
-        env = TEMPORAL_ENV | {"AUTH_MODE": "none"}
-        timeout = subprocess.CompletedProcess([], 124, b"", b"private helper output")
         with (
-            patch.dict(os.environ, env),
-            patch.object(temporal, "run", return_value=timeout) as run,
-            patch.object(temporal.time, "monotonic", return_value=1000),
+            patch.object(sys, "argv", ["nro_helm", *argv]),
+            patch.object(cli.signal, "signal"),
+            redirect_stderr(stderr),
         ):
-            result = temporal.command(["operator", "namespace", "describe"], errors=False)
-            self.assertEqual(run.call_args.kwargs["deadline"], 1022)
-            self.assertIn(b"supervision deadline", result.stderr)
-            self.assertNotIn(b"private helper output", result.stderr)
-            temporal.command(["operator", "namespace", "describe"], deadline=1003, errors=False)
-            self.assertEqual(run.call_args.kwargs["deadline"], 1003)
+            return cli.main(), stderr.getvalue()
 
-    def test_temporal_auth_never_places_api_key_in_arguments(self):
-        env = TEMPORAL_ENV | {"AUTH_MODE": "apiKey", "TEMPORAL_API_KEY": "sensitive-key"}
-        with patch.dict(os.environ, env):
-            argv = temporal.cli_arguments(["operator", "namespace", "describe"])
-        self.assertIn("--tls", argv)
-        self.assertNotIn("sensitive-key", argv)
-        self.assertIn("--disable-config-file", argv)
-        self.assertNotIn("--api-key", argv)
+    def test_cli_rejects_missing_and_unknown_tasks(self):
+        for argv in ((), ("wait-postgres",), ("no-such-task",)):
+            with self.subTest(argv=argv):
+                status, stderr = self.cli_run(*argv)
+                self.assertEqual(status, 2)
+                self.assertIn("tasks: extension-schema-check, wait-for-cnpg-operator, wait-for-postgresql\n", stderr)
 
 
 if __name__ == "__main__":

@@ -4,25 +4,42 @@
 """Check rendered bootstrap resources, credentials and content-derived Job names.
 
 Loaded by test_bootstrap.py, these cases use real Helm to exercise accepted and
-rejected chart values without a cluster. Readiness wiring and mounted Python
-execution have separate case modules.
+rejected chart values without a cluster. Readiness wiring and the inlined
+Temporal script have separate case modules.
 """
 
 import json
 from nrotest.helpers import check, has, test_env
 from bootstrap_fixtures import (
     A64,
+    ADMIN_IMAGE,
     B64,
-    MOUNTED_COMMAND,
     fixture,
-    init,
     jobs,
     next_named,
     ok,
     parse_manifests,
     render,
     render_fail,
+    script_text,
+    temporal_container,
 )
+
+
+def temporal_env(mode="verify", retention="72h", auth=()):
+    """The Temporal container's env list in rendered order, for the default timing values."""
+    values = [
+        ("HOME", "/tmp"),
+        ("MODE", mode),
+        ("TEMPORAL_ADDRESS", "temporal-frontend:7233"),
+        ("TEMPORAL_NAMESPACE", "remediation-orchestrator"),
+        ("NAMESPACE_RETENTION", retention),
+        ("TIMEOUT_SECONDS", "300"),
+        ("INTERVAL_SECONDS", "3"),
+        ("COMMAND_TIMEOUT_SECONDS", "20"),
+        ("TEMPORAL_TLS", "true" if auth else "false"),
+    ]
+    return [{"name": name, "value": value} for name, value in values] + list(auth)
 
 
 def test_manifest_parser_preserves_unicode_line_separators():
@@ -33,7 +50,7 @@ def test_manifest_parser_preserves_unicode_line_separators():
 
 def test_job_contract():
     docs = render()
-    check.eq(sorted({doc["kind"] for doc in docs}), ["ConfigMap", "Job", "ServiceAccount"])
+    check.eq(sorted({doc["kind"] for doc in docs}), ["Job", "ServiceAccount"])
     jobs_by_component = jobs()
     check.eq(sorted(jobs_by_component.keys()), ["migrate", "temporal"])
     ok(
@@ -54,11 +71,19 @@ def test_job_contract():
         pod["containers"][0]["env"][0]["valueFrom"]["secretKeyRef"],
         {"name": "remediation-orchestrator-db", "key": "uri"},
     )
-    temporal = jobs_by_component["temporal"]["spec"]["template"]["spec"]["containers"][0]
-    check.eq(
-        temporal["command"] + temporal.get("args", []),
-        MOUNTED_COMMAND + ["temporal-prerequisites"],
-    )
+    pod = jobs_by_component["temporal"]["spec"]["template"]["spec"]
+    check.eq(pod.get("initContainers"), None)
+    check.eq(pod["volumes"], [{"name": "tmp", "emptyDir": {}}])
+    temporal = temporal_container(jobs_by_component["temporal"])
+    check.eq(temporal["image"], ADMIN_IMAGE)
+    check.eq(temporal["imagePullPolicy"], "IfNotPresent")
+    check.eq(temporal["command"], ["/bin/sh"])
+    check.eq(temporal["args"], ["-c", script_text()])
+    check.eq(temporal["env"], temporal_env())
+    check.eq(temporal["volumeMounts"], [{"name": "tmp", "mountPath": "/tmp"}])
+    migrate = jobs_by_component["migrate"]["spec"]["template"]["spec"]["containers"][0]
+    for key in ["securityContext", "resources"]:
+        check.eq(temporal[key], migrate[key], key)
 
 
 def test_stable_hash():
@@ -87,7 +112,9 @@ def test_complete_spec_changes_get_new_names():
         ("database.connectionStringKey=dsn", ["migrate"]),
         ("temporal.address=other:7233", ["temporal"]),
         ("temporal.namespace=other", ["temporal"]),
-        ("temporal.retry.attempts=3", ["temporal"]),
+        ("temporal.management=manage", ["temporal"]),
+        ("temporal.namespaceRetention=24h", ["temporal"]),
+        ("temporal.commandTimeoutSeconds=10", ["temporal"]),
     ] + [
         (setting, ["migrate", "temporal"])
         for setting in [
@@ -125,7 +152,6 @@ def test_image_digest_and_migration_credential():
     jobs_by_component = jobs(["--set", "adminTools.image.tag=", "--set", "adminTools.image.digest=sha256:" + B64])
     expected = "temporalio/admin-tools@sha256:" + B64
     check.eq(jobs_by_component["temporal"]["spec"]["template"]["spec"]["containers"][0]["image"], expected)
-    check.eq(init(jobs_by_component["temporal"], "wait-temporal")["image"], expected)
     check.eq(jobs_by_component["migrate"], jobs()["migrate"])
 
 
@@ -188,17 +214,40 @@ def test_invalid_migration_volume_collisions():
 
 
 def test_auth_interfaces():
-    jobs_by_component = jobs(["-f", fixture("api-key")])
-    ok(
-        "apiKey mode",
-        jobs_by_component["temporal"]["spec"]["template"]["spec"],
-        """(.containers[0] | envmap) as $e | $e.AUTH_MODE.value == "apiKey" and $e.TEMPORAL_API_KEY.valueFrom.secretKeyRef == {"name":"temporal-api-key","key":"token"}""",
-    )
-    pod = jobs(["-f", fixture("mtls")])["temporal"]["spec"]["template"]["spec"]
-    ok("mtls mode", pod, '(.containers[0] | envmap).AUTH_MODE.value == "mtls"')
-    volume = next_named(pod["volumes"], "temporal-tls")
-    check.eq(volume["secret"]["secretName"], "temporal-client")
-    check.eq(len(volume["secret"]["items"]), 3)
+    # The Temporal CLI reads TLS and the API key from TEMPORAL_* variables, so no credential reaches argv.
+    api_key = {"name": "TEMPORAL_API_KEY", "valueFrom": {"secretKeyRef": {"name": "temporal-api-key", "key": "token"}}}
+    certificate = [
+        {"name": "TEMPORAL_TLS_CLIENT_CERT_PATH", "value": "/temporal-tls/client.crt"},
+        {"name": "TEMPORAL_TLS_CLIENT_KEY_PATH", "value": "/temporal-tls/client.key"},
+    ]
+    ca_and_name = [
+        {"name": "TEMPORAL_TLS_SERVER_CA_CERT_PATH", "value": "/temporal-tls/ca.crt"},
+        {"name": "TEMPORAL_TLS_SERVER_NAME", "value": "temporal.example.invalid"},
+    ]
+    minimal_mtls = ["--set", "temporal.auth.mtls.caKey=,temporal.auth.mtls.serverName="]
+    items = [{"key": "cert.pem", "path": "client.crt"}, {"key": "key.pem", "path": "client.key"}]
+    tls_mount = {"name": "temporal-tls", "mountPath": "/temporal-tls", "readOnly": True}
+    for args, auth, volume_items in [
+        (["-f", fixture("api-key")], [api_key], None),
+        (["-f", fixture("mtls")], certificate + ca_and_name, items + [{"key": "ca.pem", "path": "ca.crt"}]),
+        (["-f", fixture("mtls"), *minimal_mtls], certificate, items),
+    ]:
+        job = jobs(args)["temporal"]
+        container = temporal_container(job)
+        check.eq(container["env"], temporal_env(auth=auth), args)
+        volumes = job["spec"]["template"]["spec"]["volumes"]
+        if volume_items is None:
+            check.eq(volumes, [{"name": "tmp", "emptyDir": {}}])
+            check.eq(container["volumeMounts"], [{"name": "tmp", "mountPath": "/tmp"}])
+            continue
+        check.eq(
+            next_named(volumes, "temporal-tls"),
+            {
+                "name": "temporal-tls",
+                "secret": {"secretName": "temporal-client", "defaultMode": 288, "items": volume_items},
+            },
+        )
+        check.eq(container["volumeMounts"], [{"name": "tmp", "mountPath": "/tmp"}, tls_mount])
 
 
 def test_resource_names_and_secret_keys():
@@ -263,12 +312,14 @@ def test_invalid_values():
         "temporal.auth.mode=mtls",
         "temporal.auth.apiKey.existingSecret=token",
         "temporal.auth.mtls.caKey=ca.pem",
-        "temporal.searchAttributes.mode=externallyVerified",
-        "temporal.searchAttributes.externallyVerified=true",
         "temporal.job.enabled=no",
         "jobs.activeDeadlineSeconds=0",
-        "temporal.retry.attempts=0",
-        "temporal.retry.commandTimeout=0s",
+        "temporal.management=create",
+        "temporal.namespaceRetention=72",
+        "temporal.namespaceRetention=0h",
+        "temporal.namespaceRetention=3d",
+        "temporal.commandTimeoutSeconds=0",
+        "temporal.commandTimeoutSeconds=1.5",
         "serviceAccount.create=false",
         "temporal.typo=value",
         "unexpected=value",
@@ -277,8 +328,11 @@ def test_invalid_values():
         "adminTools.image.digest=sha256:invalid",
     ]:
         render_fail(["--set", setting])
-    for name in ["invalid-auth", "invalid-type"]:
-        render_fail(["-f", fixture(name)])
+    render_fail(["-f", fixture("invalid-auth")])
+    has(
+        render_fail(["-f", fixture("invalid-type")]),
+        "at '/temporal/management': value must be one of 'verify', 'manage'",
+    )
     render_fail(["--set", "commonAnnotations.helm\\.sh/hook=pre-install"])
 
 

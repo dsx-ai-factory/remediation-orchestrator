@@ -6,6 +6,8 @@ database schema migrations and verify or create Temporal prerequisites before He
 installs or upgrades NRO. Each change is made in your state file. If you do not have
 one yet, follow
 [Write your state file](../quick-start/shared-k8s.md#4-write-your-state-file).
+[Managed Temporal](#managed-temporal) describes the schema migration and the
+ServiceAccount of the managed Temporal release.
 
 ## Use an existing CloudNativePG operator
 
@@ -82,19 +84,21 @@ included.
 logs export errors unless something listens at its
 [default target](../../charts/remediation-orchestrator/README.md#operational-notes).
 
-Presync gates run only for managed databases. In every mode, the migration Job's
-`wait-postgres` init container waits for the database. When the optional Temporal Job
-runs, its `wait-temporal` init container waits for the Temporal frontend
+Presync gates run only for managed databases: `wait-for-postgresql` runs before
+`nro-temporal` for the Temporal database and before `nro-bootstrap` for the NRO
+database. In every mode, the migration Job's `wait-postgres` init container waits for
+the database. When the optional Temporal Job runs, its `temporal` container retries each
+Temporal command while the frontend is unavailable
 ([Skip the bootstrap Temporal Job](#skip-the-bootstrap-temporal-job)). An unreachable
-external service makes its bootstrap init container retry. The readiness deadline bounds
-those retries, and other errors can fail the Job sooner. Any failure prevents bootstrap
-from completing. Have these prerequisites in place before `sync`:
+external service, or a rejected credential, makes the bootstrap Job retry. The readiness
+deadline bounds those retries, and other errors can fail the Job sooner. Any failure
+prevents bootstrap from completing. Have these prerequisites in place before `sync`:
 
 | Setting | Prerequisite |
 | --- | --- |
 | `database.mode: external` | A Secret in the NRO namespace holding a PostgreSQL connection string under `database.connectionStringKey`; see the PostgreSQL requirements below |
 | `temporal.mode: external`, `management: verify` | The Temporal namespace `temporal.namespace` and the five [search attributes](../../charts/remediation-orchestrator-bootstrap/README.md#temporal-prerequisites); the Temporal bootstrap Job fails when they are missing |
-| `temporal.mode: external`, `management: manage` | A Temporal identity allowed to list and register namespaces and to create search attributes |
+| `temporal.mode: external`, `management: manage` | A Temporal identity allowed to describe and register namespaces and to list and add search attributes |
 | `temporal.auth.mode: apiKey` or `mtls` | The Secret named by `temporal.auth.<mode>.existingSecret` |
 | `telemetry.collector: external` | An OTLP/HTTP receiver at `telemetry.metricsEndpoint`, `telemetry.tracesEndpoint` or both |
 
@@ -177,9 +181,82 @@ Job still runs. A managed database also keeps its presync gate.
 
 `bootstrapJob: false` fails with managed Temporal, whose server starts empty. It also
 fails with `temporal.management: manage`, because nothing would then create what is
-missing; the bootstrap chart likewise rejects `manage` for both its namespace and
-search-attribute modes. Nothing checks the namespace or the search attributes before NRO
-starts, so keep the Job on whenever bootstrap can reach those APIs.
+missing; the bootstrap chart likewise rejects `temporal.management: manage` with its Job
+off. Nothing checks the namespace or the search attributes before NRO starts, so keep
+the Job on whenever bootstrap can reach those APIs.
+
+## Managed Temporal
+
+With `temporal.mode: managed`, the `nro-temporal` release installs the pinned upstream
+`temporal/temporal` 1.7.0 chart against the managed PostgreSQL cluster `nro-temporal-db`.
+Tune it through `temporal.values`
+([Tune the charts through passthroughs](environments.md#tune-the-charts-through-passthroughs)).
+
+### Temporal schema migration
+
+The chart's schema Job `nro-temporal-schema` is a Helm `pre-install,pre-upgrade` hook of
+`nro-temporal`. It sets up and then updates the `temporal` and `temporal_visibility`
+stores in `nro-temporal-db`, with the password from Secret `nro-temporal-db-app`, before
+Helm creates or updates any Temporal server. CNPG creates both databases, so the Job
+creates none. Repeating the setup on an initialized store changes nothing, so the hook
+runs on every upgrade. Before the release, the presync gate `wait-for-postgresql` checks
+authenticated SQL on both databases.
+
+The hook's Job deadline (`activeDeadlineSeconds`) is `readiness.timeoutSeconds`, with up
+to three retries. Helm waits `readiness.timeoutSeconds` plus 60 seconds for `nro-temporal`
+only; every other release keeps `readiness.timeoutSeconds`. The extra minute is
+diagnostic headroom for Kubernetes to mark an overrunning Job `DeadlineExceeded` while Helm
+is still waiting. It does not guarantee that Helm prints the Job's final status, so check
+the Job itself after a failure. A failed hook fails `nro-temporal`, and Helmfile then
+deploys none of the releases that need it; the existing servers keep running. A successful
+Job is deleted. A failed one stays for inspection until the next attempt replaces it, or
+until `schema.ttlSecondsAfterFinished` (default 86400 seconds, settable through
+`temporal.values`) after the Job finishes. To retry, fix the cause and run `sync`, as
+[diff and apply](../operations/maintenance.md#optional-diff-and-apply) explains.
+
+A rollback does not revert the schema, so back up `nro-temporal-db` before a Temporal
+upgrade. Helm's `--no-hooks` (for example through Helmfile `--args`) skips the
+migration; do not pass it.
+
+On a fresh database, the first servers create the cluster metadata record when they
+start. Servers that start at the same time race for it; a loser exits and its restart
+reads the winner's record, so a few restarts right after the first install are expected.
+The bootstrap Temporal Job retries its commands until the frontend answers, and
+`helm test nro-temporal` checks `temporal operator cluster health`.
+
+Anything the schema hook mounts through `temporal.values`, such as
+`admintools.additionalVolumes`, must reference objects that exist before the hook runs: a
+pre-install hook runs before the release's other resources exist.
+
+The chart appends `admintools.additionalEnv` to the migration containers after the
+variables that point them at `nro-temporal-db`, so the stack rejects entries named
+`SQL_PLUGIN`, `SQL_HOST`, `SQL_PORT`, `SQL_DATABASE`, `SQL_USER` or `SQL_PASSWORD`, with
+`value` or `valueFrom`. Other names stay open, including `SQL_CONNECT_ATTRIBUTES` and the
+`SQL_TLS*` settings, as do `admintools.additionalEnvSecretName` and
+`additionalEnvConfigMapName`: explicit `env` entries take precedence over `envFrom`.
+
+### The Temporal ServiceAccount
+
+`temporal.values.serviceAccount` passes through to the chart. With `create: true`, the
+chart creates the account (`serviceAccount.name`, default `nro-temporal`) as a
+`pre-install, pre-upgrade` hook. Helm deletes and recreates it on every install and
+upgrade, so its UID changes each time. Helm replaces an existing account of that name
+whatever created it, and leaves the account in place on `helm uninstall` and on a full
+`destroy`. The servers, the web UI, the test Pod and the schema hook run as it, so bind
+roles to it by name.
+
+With `create: true`, give the account a dedicated `serviceAccount.name` that nothing else
+in the namespace uses. Never set it to `default` or to an account that an application, a
+database or another release runs as: Helm would delete and recreate that account on
+every upgrade. The stack does not reject such a name.
+
+When the UID must stay stable, or the account already exists, create it outside the
+release and set `create: false` with its `name`. The servers and the schema hook then run
+as that account, which must exist (default `default`). `serviceAccount.extraAnnotations`
+and per-component accounts follow the chart's own values.
+
+To delete a created account after an uninstall, follow
+[Uninstall](../operations/maintenance.md#uninstall).
 
 ## Next steps
 

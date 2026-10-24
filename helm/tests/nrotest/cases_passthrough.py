@@ -17,6 +17,7 @@ from .cases_common import (
     IMAGES_QUERY,
     MIRROR,
     POSTGRES_IMAGE_OVERRIDE_VALUES,
+    SCHEMA_HOOK_QUERY,
     TEMPORAL_SERVER_DIGEST_VALUES,
 )
 
@@ -151,13 +152,13 @@ PASSTHROUGH_REJECTIONS = [
     ],
     [
         "pt-temporal-shards",
-        "temporal.values.server.config.numHistoryShards is set by the stack from temporal.historyShards",
-        '{"temporal":{"values":{"server":{"config":{"numHistoryShards":512}}}}}',
+        "temporal.values.server.config.persistence.numHistoryShards is set by the stack from temporal.historyShards",
+        '{"temporal":{"values":{"server":{"config":{"persistence":{"numHistoryShards":512}}}}}}',
     ],
     [
-        "pt-temporal-db-host",
-        "temporal.values.server.config.persistence.default.sql.host is fixed by the stack",
-        '{"temporal":{"values":{"server":{"config":{"persistence":{"default":{"sql":{"host":"other-db"}}}}}}}}',
+        "pt-temporal-datastore",
+        "temporal.values.server.config.persistence.datastores.default.sql.connectAddr is fixed by the stack: the stores are the nro-temporal-db databases",
+        '{"temporal":{"values":{"server":{"config":{"persistence":{"datastores":{"default":{"sql":{"connectAddr":"other-db:5432"}}}}}}}}}',
     ],
     [
         "pt-temporal-web",
@@ -170,14 +171,64 @@ PASSTHROUGH_REJECTIONS = [
         '{"temporal":{"values":{"fullnameOverride":"temporal"}}}',
     ],
     [
-        "pt-temporal-es-external",
-        "temporal.values.elasticsearch.external is fixed by the stack",
-        '{"temporal":{"values":{"elasticsearch":{"external":true,"host":"es.example.invalid"}}}}',
-    ],
-    [
         "pt-temporal-frontend-tls",
         "temporal.values.server.config.tls is fixed by the stack",
         '{"temporal":{"values":{"server":{"config":{"tls":{"frontend":{"server":{"enabled":true,"certFile":"/tls/tls.crt","keyFile":"/tls/tls.key"}}}}}}}}',
+    ],
+    [
+        "pt-temporal-server-tls",
+        "temporal.values.server.tls is fixed by the stack",
+        '{"temporal":{"values":{"server":{"tls":{"frontend":{"enabled":true,"secretName":"frontend-tls"}}}}}}',
+    ],
+    [
+        "pt-temporal-server-enabled",
+        "temporal.values.server.enabled is fixed by the stack: nro-temporal runs the Temporal server",
+        '{"temporal":{"values":{"server":{"enabled":false}}}}',
+    ],
+    [
+        "pt-temporal-server-null",
+        "temporal.values.server must be a map of chart values (got null)",
+        '{"temporal":{"values":{"server":null}}}',
+    ],
+    [
+        "pt-temporal-schema-update-null",
+        "temporal.values.schema must be a map of chart values (got null): it holds schema.useHelmHooks, which the stack sets",
+        '{"temporal":{"values":{"schema":null}}}',
+    ],
+    [
+        "pt-temporal-schema-hooks",
+        "temporal.values.schema.useHelmHooks is fixed by the stack: the schema Job runs as the release's pre-install,pre-upgrade hook",
+        '{"temporal":{"values":{"schema":{"useHelmHooks":false}}}}',
+    ],
+    [
+        "pt-temporal-schema-deadline",
+        "temporal.values.schema.activeDeadlineSeconds is set by the stack from readiness.timeoutSeconds",
+        '{"temporal":{"values":{"schema":{"activeDeadlineSeconds":60}}}}',
+    ],
+    [
+        "pt-temporal-hook-annotation",
+        "temporal.values.schema.jobAnnotations.helm.sh/hook sets a Helm lifecycle annotation: the stack owns helm.sh/* and meta.helm.sh/*",
+        '{"temporal":{"values":{"schema":{"jobAnnotations":{"helm.sh/hook":"post-install"}}}}}',
+    ],
+    [
+        "pt-temporal-extra-annotations-helm",
+        "temporal.values.serviceAccount.extraAnnotations.meta.helm.sh/release-name sets a Helm lifecycle annotation",
+        '{"temporal":{"values":{"serviceAccount":{"extraAnnotations":{"meta.helm.sh/release-name":"other"}}}}}',
+    ],
+    [
+        "pt-temporal-schema-scalar",
+        "temporal.values.schema must be a map of chart values (got string)",
+        '{"temporal":{"values":{"schema":"disabled"}}}',
+    ],
+    [
+        "pt-temporal-namespaces-create",
+        "temporal.values.server.config.namespaces.create is fixed by the stack",
+        '{"temporal":{"values":{"server":{"config":{"namespaces":{"create":true}}}}}}',
+    ],
+    [
+        "pt-temporal-namespaces-null",
+        "temporal.values.server.config.namespaces must be a map of chart values (got null)",
+        '{"temporal":{"values":{"server":{"config":{"namespaces":null}}}}}',
     ],
     [
         "pt-collector-none",
@@ -228,6 +279,27 @@ PASSTHROUGH_REJECTIONS = [
         "pt-temporal-ui-env-null",
         "temporal.values.web.additionalEnv replaces the list that sets TEMPORAL_UI_PUBLIC_PATH=/temporal",
         '{"temporal":{"web":true,"values":{"web":{"additionalEnv":null}}},"remediation-orchestrator":{"temporal":{"uiProxy":{"enabled":true}}}}',
+    ],
+    # Each wired SQL_* name of the schema hook (SQL_PASSWORD by valueFrom, the others by value),
+    # after an allowed entry, so the message must name the offending index.
+    *[
+        [
+            "pt-temporal-admin-env-" + name.lower().replace("_", "-") + "-" + form,
+            "temporal.values.admintools.additionalEnv[1] sets " + name + ", which the stack wires",
+            '{"temporal":{"values":{"admintools":{"additionalEnv":[{"name":"EXAMPLE_OPTION","value":"on"},{"name":"'
+            + name
+            + '",'
+            + source
+            + "}]}}}}",
+        ]
+        for name, form, source in [
+            ["SQL_PLUGIN", "value", '"value":"other"'],
+            ["SQL_HOST", "value", '"value":"other"'],
+            ["SQL_PORT", "value", '"value":"other"'],
+            ["SQL_DATABASE", "value", '"value":"other"'],
+            ["SQL_USER", "value", '"value":"other"'],
+            ["SQL_PASSWORD", "value-from", '"valueFrom":{"secretKeyRef":{"name":"other","key":"value"}}'],
+        ]
     ],
     [
         "pt-cnpg-not-installed",
@@ -282,7 +354,7 @@ PASSTHROUGH_REJECTIONS = [
     [
         "pt-images-unknown",
         "state: at '/upstreamImages': additional properties 'temporalWorker' not allowed; the keys are collector, temporalAdminTools, temporalServer and temporalUi",
-        '{"upstreamImages":{"temporalWorker":"temporalio/server:1.29.6"}}',
+        '{"upstreamImages":{"temporalWorker":"temporalio/server:1.32.0"}}',
     ],
     [
         "pt-images-string",
@@ -294,12 +366,12 @@ PASSTHROUGH_REJECTIONS = [
         "upstreamImages.temporalServer is used only with temporal.mode=managed",
         '{"temporal":{"mode":"external","address":"'
         + EXTERNAL_TEMPORAL_ADDRESS
-        + '"},"upstreamImages":{"temporalServer":"temporalio/server:1.29.6"}}',
+        + '"},"upstreamImages":{"temporalServer":"temporalio/server:1.32.0"}}',
     ],
     [
         "pt-images-ui-no-web",
         "upstreamImages.temporalUi is used only with temporal.mode=managed and temporal.web: true",
-        '{"upstreamImages":{"temporalUi":"temporalio/ui:2.36.1"}}',
+        '{"upstreamImages":{"temporalUi":"temporalio/ui:2.54.1"}}',
     ],
     [
         "pt-images-collector-none",
@@ -386,14 +458,20 @@ PASSTHROUGH_RENDERS = [
         "name=nro-temporal",
     ],
     [
+        "temporal-admin-env",
+        '{"temporal":{"values":{"admintools":{"additionalEnv":[{"name":"EXAMPLE_OPTION","value":"on"},{"name":"SQL_CONNECT_ATTRIBUTES","value":"application_name=nro-schema"},{"name":"SQL_TLS","value":"true"},{"name":"SQL_TLS_CA_FILE","value":"/etc/ca/ca.crt"}],"additionalEnvSecretName":"schema-env","additionalEnvConfigMapName":"schema-tuning"}}}}',
+        "-l",
+        "name=nro-temporal",
+    ],
+    [
         "images",
         '{"imagePullSecrets":[{"name":"mirror-pull"}],"temporal":{"web":true},"upstreamImages":{\n  "temporalServer":"'
         + MIRROR
-        + '/temporalio/server:1.29.6",\n  "temporalAdminTools":"'
+        + '/temporalio/server:1.32.0",\n  "temporalAdminTools":"'
         + MIRROR
-        + '/temporalio/admin-tools:1.29.6-tctl-1.18.4-cli-1.6.2",\n  "temporalUi":"'
+        + '/temporalio/admin-tools:1.32.0",\n  "temporalUi":"'
         + MIRROR
-        + '/temporalio/ui:2.36.1",\n  "collector":"'
+        + '/temporalio/ui:2.54.1",\n  "collector":"'
         + MIRROR
         + "/otel/opentelemetry-collector-k8s@"
         + DIGEST
@@ -405,7 +483,7 @@ PASSTHROUGH_RENDERS = [
         "-l",
         "name=nro-collector",
         "-l",
-        "name=nro-bootstrap",
+        "component=bootstrap",
     ],
     [
         "images-external",
@@ -445,6 +523,26 @@ PASSTHROUGH_CHECKS = [
         '\n  [.[] | select(.kind == "Deployment" and .metadata.name == "nro-temporal-web") | .spec.template.spec.containers[0].env[]\n    | select(.name | startswith("TEMPORAL_UI_")) | {(.name): .value}] | add\n  | .TEMPORAL_UI_PUBLIC_PATH == "/temporal" and .TEMPORAL_UI_EXTRA == "on"\n',
     ],
     [
+        "temporal-admin-env",
+        "temporal.values.admintools additionalEnv tuning and envFrom must reach both migration containers and leave the wired SQL_* variables single",
+        "--arg",
+        "sa",
+        "default",
+        "--arg",
+        "ns",
+        "remediation-orchestrator-dev",
+        SCHEMA_HOOK_QUERY
+        + """
+  and ($migrations | all(
+    ([.env[] | {(.name): .value}] | add) as $env
+    | $env.EXAMPLE_OPTION == "on"
+    and $env.SQL_CONNECT_ATTRIBUTES == "application_name=nro-schema"
+    and $env.SQL_TLS == "true"
+    and $env.SQL_TLS_CA_FILE == "/etc/ca/ca.crt"
+    and .envFrom == [{secretRef: {name: "schema-env"}}, {configMapRef: {name: "schema-tuning"}}]))
+""",
+    ],
+    [
         "images",
         "upstreamImages must redirect the Temporal server, UI, admin-tools and collector images, and imagePullSecrets must reach every managed pod",
         "--arg",
@@ -454,7 +552,18 @@ PASSTHROUGH_CHECKS = [
         "digest",
         DIGEST,
         IMAGES_QUERY
-        + ' as $images\n  | [.[] | select(.kind == "Deployment" or .kind == "Job") | select(.metadata.name | endswith("-ping-test") | not)\n      | .spec.template.spec.imagePullSecrets] as $secrets\n  | ($images | map(select(.pod == "nro-temporal-frontend")) | map(.image)) == [$mirror + "/temporalio/server:1.29.6"]\n    and ($images | map(select(.pod == "nro-temporal-web")) | map(.image)) == [$mirror + "/temporalio/ui:2.36.1"]\n    and ($images | map(select(.pod == "nro-collector")) | map(.image)) == [$mirror + "/otel/opentelemetry-collector-k8s@" + $digest]\n    and ($images | map(select(.image | contains("admin-tools"))) | map(.pod | sub("-[0-9a-f]+$"; "")) | unique) == ["nro-bootstrap-temporal", "nro-temporal-schema"]\n    and ($images | map(select(.image | contains("admin-tools"))) | all(.image == $mirror + "/temporalio/admin-tools:1.29.6-tctl-1.18.4-cli-1.6.2"))\n    and ($images | map(select(.image | test("(^|/)(temporalio|otel)/"))) | all(.image | startswith($mirror + "/")))\n    and ($secrets | length) >= 8 and ($secrets | all(. == [{name: "mirror-pull"}]))\n    and ([.[] | select(.kind == "Cluster") | .spec.imagePullSecrets] == [[{name: "mirror-pull"}]])\n',
+        + ' as $images\n  | [.[] | select(.kind == "Deployment" or .kind == "Job" or .kind == "Pod") | select(.metadata.name | endswith("-ping-test") | not)\n      | (if .kind == "Pod" then .spec else .spec.template.spec end).imagePullSecrets] as $secrets\n  | ($images | map(select(.pod == "nro-temporal-frontend")) | map(.image)) == [$mirror + "/temporalio/server:1.32.0"]\n    and ($images | map(select(.pod == "nro-temporal-web")) | map(.image)) == [$mirror + "/temporalio/ui:2.54.1"]\n    and ($images | map(select(.pod == "nro-collector")) | map(.image)) == [$mirror + "/otel/opentelemetry-collector-k8s@" + $digest]\n    and ($images | map(select(.image | contains("admin-tools"))) | map(.pod | sub("-[0-9a-f]+$"; "")) | unique) == ["nro-bootstrap-temporal", "nro-temporal-schema"]\n    and ($images | map(select(.image | contains("admin-tools"))) | all(.image == $mirror + "/temporalio/admin-tools:1.32.0"))\n    and ($images | map(select(.image | test("(^|/)(temporalio|otel)/"))) | all(.image | startswith($mirror + "/")))\n    and ($secrets | length) >= 8 and ($secrets | all(. == [{name: "mirror-pull"}]))\n    and ([.[] | select(.kind == "Cluster") | .spec.imagePullSecrets] == [[{name: "mirror-pull"}]])\n',
+    ],
+    [
+        "images",
+        "the Temporal schema hook must keep its contract with mirrored images and pull Secrets",
+        "--arg",
+        "sa",
+        "default",
+        "--arg",
+        "ns",
+        "remediation-orchestrator-dev",
+        SCHEMA_HOOK_QUERY,
     ],
     [
         "images-external",
@@ -463,6 +572,6 @@ PASSTHROUGH_CHECKS = [
         "image",
         MIRROR + "/temporalio/admin-tools@" + DIGEST,
         IMAGES_QUERY
-        + ' | map(select(.name == "wait-temporal" or .name == "temporal")) | length == 2 and all(.image == $image)',
+        + ' | map(select(.pod | startswith("nro-bootstrap-temporal-"))) | length == 1 and .[0].name == "temporal" and .[0].image == $image',
     ],
 ]

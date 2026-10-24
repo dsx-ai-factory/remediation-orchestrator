@@ -7,7 +7,8 @@
 The test harness copies this script under each tool's name, and argv[0] selects
 the command behavior without invoking the real tool or contacting a service.
 Environment-selected fixtures model credentials, readiness failures and database
-failover; MOCK_STATE persists Temporal state and GATE_JSON_TRACE records tool calls.
+failover; MOCK_RESPONSES scripts Temporal answers, MOCK_STATE records Temporal
+calls and GATE_JSON_TRACE records the other tool calls.
 Heartbeat children and silent failures let tests exercise subprocess deadlines
 and descendant cleanup through the same executable.
 """
@@ -25,18 +26,8 @@ def b64(value):
     return base64.b64encode(value.encode()).decode()
 
 
-# Stateful fake tool behavior for offline bootstrap and gate tests.
+# Fake tool behavior for offline bootstrap and gate tests.
 # Each copied executable selects its tool from argv[0].
-
-
-def _value(args, name, default=""):
-    return args[args.index(name) + 1] if name in args else default
-
-
-def _write(state):
-    path = os.environ.get("MOCK_STATE", "")
-    if path:
-        Path(path).write_text(json.dumps(state))
 
 
 def _output(text, code=0):
@@ -50,103 +41,28 @@ def _error(text="", code=1):
 
 
 def _temporal(args):
-    for flag, expected in [("--address", "test:7233"), ("--namespace", "remediation-orchestrator")]:
-        if _value(args, flag) != expected:
-            return _error("mock assertion failed: " + flag, 9)
-    if "--disable-config-file" not in args or "secret-token" in args:
-        return _error("mock assertion failed: config/credential transport", 9)
-    auth = os.environ.get("AUTH_MODE", "none")
-    if auth == "apiKey" and (os.environ.get("TEMPORAL_API_KEY", "") != "secret-token" or "--tls" not in args):
-        return _error("mock assertion failed: API key transport", 9)
-    if auth == "mtls":
-        for flag, expected in [
-            ("--tls-cert-path", "/temporal-tls/client.crt"),
-            ("--tls-key-path", "/temporal-tls/client.key"),
-            ("--tls-ca-path", "/temporal-tls/ca.crt"),
-            ("--tls-server-name", os.environ.get("TLS_SERVER_NAME", "")),
-        ]:
-            if _value(args, flag) != expected:
-                return _error("mock assertion failed: " + flag, 9)
-    if auth == "none" and "--tls=false" not in args:
-        return _error("mock assertion failed: --tls=false", 9)
-    command = args[args.index("operator") + 1 :]
-    path = os.environ.get("MOCK_STATE", "")
-    state = json.loads(Path(path).read_text())
-    state.setdefault("calls", []).append(command)
-    state.setdefault("argv", []).append(args)
-    if os.environ.get("MOCK_WAIT", ""):
-        _write(state)
-        if len(state["calls"]) <= int(os.environ.get("MOCK_FAILURES", "0")):
-            return _error("connection refused")
-        return _output("{}")
-    for flag, expected in [("--output", "json"), ("--command-timeout", os.environ.get("COMMAND_TIMEOUT", ""))]:
-        if _value(args, flag) != expected:
-            return _error("mock assertion failed: " + flag, 9)
-    kind = " ".join(command[:2])
-    response = ""
-    code = 0
-    if kind == "namespace describe":
-        # transient_failures models lost connectivity: the describe fails and
-        # the following list fails too, so discovery cannot claim absence.
-        # transient_describe_failures fails only the describe; the list still
-        # shows an existing namespace, which must not be treated as absent.
-        if state.get("transient_failures", 0):
-            state["transient_failures"] -= 1
-            state["readiness_blocked"] = True
-            code = 1
-        else:
-            state["readiness_blocked"] = False
-            if state.get("transient_describe_failures", 0):
-                state["transient_describe_failures"] -= 1
-                code = 1
-            elif state.get("auth_error") or not state.get("namespace"):
-                code = 1
-            else:
-                response = state.get(
-                    "namespace_response",
-                    json.dumps(
-                        {
-                            "namespaceInfo": {
-                                "name": "remediation-orchestrator",
-                                "state": state.get("namespace_state", "Registered"),
-                            }
-                        }
-                    ),
-                )
-    elif kind == "namespace list":
-        if state.get("auth_error") or state.get("readiness_blocked"):
-            code = 1
-        else:
-            response = state.get(
-                "namespaces_response",
-                json.dumps([{"namespaceInfo": {"name": "remediation-orchestrator"}}] if state.get("namespace") else []),
-            )
-    elif kind == "namespace create":
-        if _value(args, "--retention") != "72h":
-            return _error("mock assertion failed: --retention", 9)
-        if state.get("namespace_create_failure"):
-            code = 1
-        else:
-            state["namespace"] = True
-            if state.get("namespace_create_race"):
-                code = 1
-    elif kind == "search-attribute list":
-        response = state.get(
-            "malformed", json.dumps({"customAttributes": state.get("attributes", {}), "systemAttributes": {}})
-        )
-    elif kind == "search-attribute create":
-        if _value(args, "--type") != "Keyword" or not _value(args, "--name"):
-            return _error("mock assertion failed: attribute create", 9)
-        if state.get("create_failure"):
-            code = 1
-        else:
-            state.setdefault("attributes", {})[_value(args, "--name")] = state.get("created_type", "Keyword")
-            if state.get("create_race"):
-                code = 1
-    else:
+    """Answer from the MOCK_RESPONSES script and append the call to MOCK_STATE.
+
+    Each subcommand (the two words after "operator") takes its next scripted
+    response, and the last one repeats. Tests assert on the recorded argv and
+    TEMPORAL_* environment instead of the fake checking them here."""
+    if "operator" not in args:
         return _error("unexpected Temporal command", 9)
-    _write(state)
-    return _output(response, code)
+    command = " ".join(args[args.index("operator") + 1 :][:2])
+    responses = json.loads(Path(os.environ["MOCK_RESPONSES"]).read_text()).get(command)
+    if not responses:
+        return _error("unexpected Temporal command", 9)
+    path = Path(os.environ["MOCK_STATE"])
+    state = json.loads(path.read_text()) if path.exists() else {"calls": []}
+    index = sum(call["command"] == command for call in state["calls"])
+    environment = {key: value for key, value in os.environ.items() if key.startswith("TEMPORAL_")}
+    state["calls"].append({"command": command, "argv": args, "env": environment})
+    path.write_text(json.dumps(state))
+    response = responses[min(index, len(responses) - 1)]
+    time.sleep(response.get("delay", 0))
+    if response["rc"] == 0:
+        return _output(response["out"])
+    return _error(response["out"], response["rc"])
 
 
 def _trace(tool, args):
@@ -249,6 +165,8 @@ def main(tool, args):
         _trace("helm", args)
         if "version" in args:
             return _output("v" + os.environ.get("GATE_HELM_VERSION", "") + "+fixture")
+        if args[:2] == ["plugin", "list"]:
+            return _output("NAME\tVERSION\tDESCRIPTION\ndiff\t3.14.0\tPreview helm upgrade changes as a diff")
         if "list" in args:
             return _output("[]")
         if "status" in args:

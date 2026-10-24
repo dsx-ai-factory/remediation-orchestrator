@@ -95,6 +95,8 @@ class SchemaCheckTest(unittest.TestCase):
         )
         self.assertEqual(trace["schema"], SCHEMA + "\n")
         self.assertEqual(trace["settings"], SETTINGS + "\n")
+        # Native Helmfile calls omit -B; the entrypoint keeps the task package free of bytecode.
+        self.assertEqual(list((self.root / "scripts/nro_helm").rglob("__pycache__")), [])
 
     def test_long_interpreter_path_with_spaces(self):
         # Pad from the base length so the alias exceeds 256 bytes even under a short TMPDIR.

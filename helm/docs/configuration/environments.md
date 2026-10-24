@@ -261,7 +261,7 @@ keys:
 | `namespace` | Kubernetes namespace of every release except the CNPG operator. Required |
 | `publicUrl` | Browser-facing origin, `scheme://host[:port]`. Required ([how NRO uses it](../../charts/remediation-orchestrator/README.md#how-the-public-url-is-used)) |
 | `image.repository`, and `image.tag` or `image.digest` | The NRO image, shared by NRO and the bootstrap migration Job |
-| `upstreamImages.temporalAdminTools` | Optional mirror or override for the public image used by Temporal bootstrap; it must provide Python 3.12+ and the compatible Temporal CLI |
+| `upstreamImages.temporalAdminTools` | Optional mirror or override for the Temporal admin-tools image, which runs the bootstrap Temporal Job and, with managed Temporal, the chart's schema hook. It must meet the bootstrap chart's [image contract](../../charts/remediation-orchestrator-bootstrap/README.md#images) |
 | `imagePullSecrets` | Pull Secrets for the NRO image and the managed releases in the namespace. The CNPG operator takes its own, `cnpg.values.imagePullSecrets` |
 | `storageClass` | StorageClass of both managed databases; `""` uses the cluster default |
 | `cnpg.install` | `true` installs the CloudNativePG operator; `false`, the default, verifies an existing cluster-wide one ([Use an existing CloudNativePG operator](services.md#use-an-existing-cloudnativepg-operator)) |
@@ -291,7 +291,7 @@ itself are protected: setting one fails, and the message names the state key tha
 | `remediation-orchestrator` | `remediation-orchestrator` | [NRO chart](../../charts/remediation-orchestrator/values.yaml) | The values the stack sets from top-level state: `image`, `imagePullSecrets`, `environmentId`, `publicUrl`, `auth`, `development`, `config`, `telemetry`, `database.existingSecret`, `database.connectionStringKey`, `temporal.address`, `temporal.namespace` and `temporal.auth`. Also `database.migrateOnStartup`, because the bootstrap Job is the only migrator, and the reserved `extensions`. `fullnameOverride`, `database.poolMaxConnections`, `temporal.uiUrl`, `temporal.ui` and `temporal.uiProxy` pass through |
 | `cnpg.values` | `cnpg`, when `cnpg.install: true` | [`cnpg/cloudnative-pg`](https://github.com/cloudnative-pg/charts/tree/cloudnative-pg-v0.29.1/charts/cloudnative-pg) | names, namespace, image, `config.clusterWide`, the webhook Service name, `webhook.mutating.create`, `webhook.validating.create`, `crds.create` |
 | `postgresql.values` | `nro-db` and `nro-temporal-db`, whichever is managed | [`cnpg/cluster`](https://github.com/cloudnative-pg/charts/tree/cluster-v0.3.1/charts/cluster) | names, namespace, image, instances, storage, pull Secrets, `initdb`, mode, recovery |
-| `temporal.values` | `nro-temporal`, managed Temporal only | [`temporal/temporal`](https://github.com/temporalio/helm-charts/tree/temporal-0.60.0) | names, images, `web.enabled`, replicas, history shards, persistence connection, `cassandra.enabled`, `mysql.enabled`, `elasticsearch.enabled` and `elasticsearch.external`, frontend TLS (`server.config.tls`), ports, pull Secrets |
+| `temporal.values` | `nro-temporal`, managed Temporal only | [`temporal/temporal`](https://github.com/temporalio/helm-charts/tree/temporal-1.7.0/charts/temporal) | names, images, `web.enabled`, replicas, `server.config.persistence.numHistoryShards`, `defaultStore` and `visibilityStore`, the connection fields, `sql.createDatabase`, `sql.manageSchema`, `cassandra` and `elasticsearch` under `server.config.persistence.datastores.<default\|visibility>`, TLS (`server.tls`, `server.config.tls`), ports, pull Secrets, `server.enabled`, `server.config.namespaces.create`, `schema.useHelmHooks`, `schema.enabled`, `schema.activeDeadlineSeconds`, and `admintools.additionalEnv` entries named `SQL_PLUGIN`, `SQL_HOST`, `SQL_PORT`, `SQL_DATABASE`, `SQL_USER` or `SQL_PASSWORD` |
 | `telemetry.values` | `nro-collector`, managed collector only | [`opentelemetry/opentelemetry-collector`](https://github.com/open-telemetry/opentelemetry-helm-charts/tree/opentelemetry-collector-0.117.3/charts/opentelemetry-collector) | names, namespace, `image` and `global.imageRegistry`, pull Secrets, OTLP receiver and port, `alternateConfig`, `mode`, `service.enabled`, `command` |
 
 The authoritative list of protected NRO passthrough keys is `validate.nroOwned` in
@@ -301,6 +301,22 @@ list for the upstream charts is `passthrough.protected` in
 protected upstream path to `null` or a scalar also fails. `cnpg.values.imagePullSecrets`
 is allowed because the top-level `imagePullSecrets` does not reach the operator's
 namespace.
+
+No key anywhere in `temporal.values` may start with `helm.sh/` or `meta.helm.sh/`. The
+stack owns hook ordering, delete policies, resource retention and release ownership, and
+chart 1.7.0 writes `schema.jobAnnotations` after its own hook annotations. Manifest
+strings in `extraObjects` are not inspected. Store tuning such as `maxConns`,
+`maxIdleConns`, `maxConnLifetime`, `connectAttributes` and `tls` stays open under
+`server.config.persistence.datastores.<store>.sql`; keep credentials out of
+`connectAttributes`, which the chart renders into the server ConfigMap.
+
+Passthroughs carry the same trust as the Helmfile itself. The protections catch an
+accidental override of a key the stack wires. One indirect channel is guarded:
+`temporal.values.admintools.additionalEnv` may not name the six `SQL_*` variables that
+point the schema hook at `nro-temporal-db`
+([Temporal schema migration](services.md#temporal-schema-migration)). The others stay
+open, such as other `additionalEnv` entries, `additionalInitContainers` or `extraObjects`
+manifests, and remain the operator's responsibility.
 
 Configure the NRO chart's optional Ingress, HTTPRoute, ServiceMonitor,
 PodDisruptionBudget and Temporal UI proxy through the NRO passthrough. When
@@ -342,6 +358,7 @@ postgresql:
 Check each change with `template` before `sync`; the upstream chart, not this stack,
 validates these values. The chart links in the table open the versions that
 [`helmfile/locks/upstream.lock.json`](../../helmfile/locks/upstream.lock.json) pins.
+
 
 ## Next steps
 

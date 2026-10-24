@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */}}
 
+{{- /* State -> temporal/temporal values of the nro-temporal release. The temporal.values
+passthrough follows as the last layer (helmfile.yaml.gotmpl). */ -}}
 {{- $v := .StateValues -}}
 {{- /* First, so an override this chart cannot take fails with its own message. */ -}}
 {{- /* Images come from locks/upstream.lock.json unless upstreamImages overrides them
@@ -10,34 +12,42 @@
 {{- $server := include "taggedImage" (include "upstreamImage" (dict "values" $v "key" "temporalServer")) | fromYaml -}}
 {{- $adminTools := include "taggedImage" (include "upstreamImage" (dict "values" $v "key" "temporalAdminTools")) | fromYaml -}}
 {{- $ui := include "taggedImage" (include "upstreamImage" (dict "values" $v "key" "temporalUi")) | fromYaml -}}
-fullnameOverride: {{ .Release.Name }}
-# The top-level pull Secrets, for every pod of this release (server, web UI, schema Jobs).
+# Fixed, so NRO and the bootstrap Jobs dial nro-temporal-frontend.
+fullnameOverride: nro-temporal
+# The top-level pull Secrets, for every pod of the servers, the web UI and the schema hook.
 imagePullSecrets: {{ $v.imagePullSecrets | toYaml | nindent 2 }}
 server:
+  enabled: true
   image: {repository: {{ $server.repository | quote }}, tag: {{ $server.tag | quote }}, pullPolicy: IfNotPresent}
   replicaCount: {{ $v.temporal.replicas | int }}
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 768Mi}
   config:
-    numHistoryShards: {{ $v.temporal.historyShards | int }}
     logLevel: info
+    # The bootstrap Temporal Job registers the NRO namespace and search attributes.
     namespaces: {create: false}
     persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      numHistoryShards: {{ $v.temporal.historyShards | int }}
+      datastores:
 {{- range $store, $db := dict "default" "temporal" "visibility" "temporal_visibility" }}
-      {{ $store }}:
-        driver: sql
-        sql:
-          driver: postgres12_pgx
-          host: {{ printf "nro-temporal-db-rw.%s.svc" $v.namespace | quote }}
-          port: 5432
-          database: {{ $db }}
-          user: temporal
-          password: ""
-          existingSecret: nro-temporal-db-app
-          secretKey: password
-          maxConns: 10
-          maxIdleConns: 10
+        {{ $store }}:
+          sql:
+            # CNPG creates both databases.
+            createDatabase: false
+            # The release's pre-install,pre-upgrade hook sets up and updates the store.
+            manageSchema: true
+            pluginName: postgres12_pgx
+            databaseName: {{ $db }}
+            connectAddr: {{ printf "nro-temporal-db-rw.%s.svc:5432" $v.namespace | quote }}
+            connectProtocol: tcp
+            user: temporal
+            existingSecret: nro-temporal-db-app
+            secretKey: password
+            maxConns: 10
+            maxIdleConns: 10
 {{- end }}
 admintools:
   enabled: false
@@ -51,11 +61,9 @@ web:
       value: /temporal
 {{- end }}
 schema:
-  createDatabase: {enabled: false}
-  setup: {enabled: true, backoffLimit: 3}
-  update: {enabled: true, backoffLimit: 3}
-cassandra: {enabled: false}
-mysql: {enabled: false}
-elasticsearch: {enabled: false}
-prometheus: {enabled: false}
-grafana: {enabled: false}
+  # Both stores are migrated before Helm creates or updates the servers.
+  useHelmHooks: true
+  backoffLimit: 3
+  # Helm waits 60 seconds longer for nro-temporal (helmfile.yaml.gotmpl), diagnostic headroom
+  # to observe the Job's DeadlineExceeded.
+  activeDeadlineSeconds: {{ $v.readiness.timeoutSeconds | int }}

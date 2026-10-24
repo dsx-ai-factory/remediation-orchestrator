@@ -18,6 +18,24 @@ from nrotest.cases_passthrough import PASSTHROUGH_CHECKS, PASSTHROUGH_RENDERS
 from nrotest.helpers import read_text
 from nrotest.validation_helpers import ensure
 
+# Every locked image on exactly the containers that run it. Arguments: the lock's images, and
+# $web "true" when the render includes the Temporal web UI.
+IMAGE_WIRING_QUERY = (
+    IMAGES_QUERY
+    + """ as $images
+  | ["nro-temporal-frontend", "nro-temporal-history", "nro-temporal-matching", "nro-temporal-worker"] as $names
+  | [$images[] | select(.pod | IN($names[]))] as $servers
+  | [$images[] | select(.pod | startswith("nro-bootstrap-temporal-"))] as $bootstrap
+  | ($servers | map(.pod) | unique) == $names
+    and ($servers | all(.image == $server))
+    and ([$images[] | select(.pod == "nro-temporal-web") | .image] == (if $web == "true" then [$ui] else [] end))
+    and ($bootstrap | length) == 1
+    and $bootstrap[0].name == "temporal"
+    and $bootstrap[0].image == $tools
+    and [$images[] | select(.pod == "nro-collector") | .image] == [$collector]
+"""
+)
+
 
 def check_images(stack):
     digest = "sha256:" + "a" * 64
@@ -204,13 +222,19 @@ def check_images(stack):
 
 
 def check_passthrough(stack):
-    dev = stack.evidence("dev.manifests.yaml")
-    for key in ["temporalServer", "temporalAdminTools", "collector"]:
+    images = stack.lock["images"]
+    # dev keeps the default temporal.web: false; local turns the web UI on.
+    for environment, web in [["dev", "false"], ["local", "true"]]:
+        manifest = stack.evidence(environment + ".manifests.yaml")
         stack.manifest_check(
-            dev,
-            IMAGES_QUERY + " | any(.image == $image)",
-            "locked image absent: " + key,
-            image=stack.lock["images"][key],
+            manifest,
+            IMAGE_WIRING_QUERY,
+            environment + " render does not wire the locked images to their containers",
+            server=images["temporalServer"],
+            ui=images["temporalUi"],
+            tools=images["temporalAdminTools"],
+            collector=images["collector"],
+            web=web,
         )
     for name, payload, *args in PASSTHROUGH_RENDERS:
         stack.overlay("pt-" + name, payload, args + RENDER)

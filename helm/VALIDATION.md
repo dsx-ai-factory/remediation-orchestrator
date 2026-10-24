@@ -67,10 +67,14 @@ comment and its cases in order before adding a case
 | Suite | Covers |
 | --- | --- |
 | NRO chart | Offline renders of `examples/*.yaml` and the `ci/lint-*.yaml` overlays: the environment, authentication modes, exposure, NetworkPolicy peers, extension contributions and collisions, managed TOML, null overrides, deterministic output and the packaged chart |
-| Bootstrap chart | Rendered Job specs, pgx command wiring, Secret and name rules, and Python Temporal tasks against a fake CLI |
-| Readiness gates | No `postsync` hooks, gate ordering through a fake `helm`, the precedence of the kube context the gates receive, and the gate scripts and their messages against a fake `kubectl`. PostgreSQL failures keep a fixed SQL diagnostic across silent retries; diagnostics never print psql output or a password |
-| `validate.py` | Helmfile `build`, `show-dag` and `template` for `local` and `dev`, a declared custom environment in a copy of the Helmfile that keeps the shared-cluster checks, plus five groups: state and schema rejection, release and environment wiring, backing-service modes, passthrough ownership, and locks and repositories. The `check_*` steps and the `tests/nrotest/cases_*.py` fixtures hold the individual cases |
+| Bootstrap chart | Rendered Job specs, pgx command wiring, Secret and name rules, and the Temporal prerequisite script against a scripted fake CLI |
+| Readiness gates | [`tests/readiness_gates.py`](tests/readiness_gates.py): Helmfile hook placement and `needs:` ordering through a fake `helm` and helm-diff, the kube context the gates receive, and the gate scripts and their secret-free messages against a fake `kubectl` |
+| Runtime tasks | `scripts/*_test.py`: the bounded process runner and CLI dispatch |
+| `validate.py` | Helmfile `build`, `show-dag` and `template` for `local`, `dev` and a declared custom environment, then state and schema rejection, release and environment wiring, backing-service modes including the Temporal schema hook render contract ([`tests/nrotest/validation_services.py`](tests/nrotest/validation_services.py)), passthrough ownership, and locks and repositories. The `check_*` steps and the `tests/nrotest/cases_*.py` fixtures hold the individual cases |
 | `helm test` | A live check outside `//...`. A test Pod runs curl with `--fail-with-body` against the NRO Service's `/status` and passes on a successful HTTP status. NRO answers 503 when its core PostgreSQL or Temporal check is degraded, and its result can be up to ten seconds old. This is narrow core-health evidence, not integration or workflow validation |
+
+The offline suites render Helm resource hooks but never execute them. Validate hook
+ordering, failure and cleanup, such as the Temporal schema Job, on an authorized cluster.
 
 ## When to run what
 
@@ -102,9 +106,9 @@ Each target runs one part of `//...`. Finish with `bazel test //...`.
 | You are editing | Run |
 | --- | --- |
 | NRO chart templates or values | `bazel test //:remediation_orchestrator_chart_test //:remediation_orchestrator_chart_helm3_test` |
-| The bootstrap chart or Temporal tasks | `bazel test //:remediation_orchestrator_bootstrap_chart_test //:remediation_orchestrator_bootstrap_chart_helm3_test` |
+| The bootstrap chart or its Temporal script | `bazel test //:remediation_orchestrator_bootstrap_chart_test //:remediation_orchestrator_bootstrap_chart_helm3_test` |
 | The PostgreSQL readiness probe or its packaging | [Application probe tests](#application-probe-tests), from the application source root |
-| `charts/remediation-orchestrator-bootstrap/files/nro-python/nro_helm/gates.py`, or hooks and `needs:` in `helmfile/helmfile.yaml.gotmpl` | `bazel test //:readiness_gates_test` |
+| `scripts/nro_helm/gates.py`, or hooks and `needs:` in `helmfile/helmfile.yaml.gotmpl` | `bazel test //:readiness_gates_test` |
 | The Helmfile, its state, values templates or the lock | `bazel test //:validate_test` |
 | A tool version or `tests/nrotest/` | `bazel test //...`, since every suite depends on them |
 
@@ -130,6 +134,7 @@ and executable by non-root users, without requiring Docker. It is tagged `manual
 because it builds the complete application image; run it explicitly with the command
 above when changing the probe or its packaging. Rebuild the application image
 before deploying a changed probe.
+
 
 ## Reading failures
 
@@ -165,15 +170,15 @@ sandboxes and put the pinned tools first on `PATH`. They share these helpers in
 | `validation_helpers.py` | `Stack`, one Helmfile validation run: its evidence directory, Helmfile and query helpers |
 | `validation_state.py`, `validation_services.py`, `validation_images.py` | The `check_*` steps of `validate.py` |
 | `cases_*.py` | Helmfile rejection and passthrough fixtures; a comment above each table gives its column order |
-| `fake_cli.py` | Stateful fake tools shared by the bootstrap and readiness suites |
+| `fake_cli.py` | Fake tools shared by the bootstrap and readiness suites |
 
 NRO chart tests live in `charts/remediation-orchestrator/ci/chart_tests/` and bootstrap
 modules in `charts/remediation-orchestrator-bootstrap/tests/`; existing test names
 remain selectable as command-line arguments to each entrypoint. Keep render names
 stable: evidence files are named after them and assertion tables look them up by name.
-Comments in the bootstrap runtime tasks (`files/nro-python/`) record each step's shared
-deadline, the checks run after a create, and how credentials travel; keep them when you
-change a helper.
+The header comment of the bootstrap Temporal script (`files/temporal-prerequisites.sh`)
+records the image it is pinned to, how credentials travel and what the deadline
+bounds; keep it accurate when you change the script.
 
 ### Upgrading a pinned tool
 
@@ -198,6 +203,14 @@ A chart bump changes its `version`, `url` and `sha256` in the lock, the chart's 
 [Tune the charts through passthroughs](docs/configuration/environments.md#tune-the-charts-through-passthroughs),
 and, for `cnpg/cloudnative-pg`, the Kubernetes floor in the
 [support matrix](docs/reference/tools.md#support-matrix).
+
+A `temporal/temporal` bump also needs a review of `helmfile/values/temporal.yaml.gotmpl` and the
+protected paths in `helmfile/values/_passthrough.tpl` against the new chart's `values.yaml`
+and templates, in particular `server-job.yaml` (the schema hook), `serviceaccount.yaml`,
+`_helpers.tpl` (how each component resolves its account) and `_deprecations.tpl`. Keep
+the lock's `temporalServer` and `temporalAdminTools` on the same Temporal release, and
+run the [runtime image checks](#runtime-image-checks) when they change. Then run
+`bazel test //:validate_test`.
 
 Each run writes its evidence, Helm's homes included, to a new directory beneath
 `$STATE_DIR/helmfile-validation/runs/`. `STATE_DIR` defaults to `.state/` in the checkout
@@ -233,15 +246,29 @@ configuration.
 
 ## Runtime image checks
 
-When changing the admin-tools image, verify Python 3.12+ and the Temporal CLI on Linux
-amd64 and arm64; see the bootstrap chart's
+Run the image check after changing `files/temporal-prerequisites.sh` or the admin-tools
+image, and keep that image on the same Temporal release as the server. The check runs
+the chart's Temporal script inside the image, as the Job's non-root user on a read-only
+root filesystem, against a Temporal development server. It needs Docker and is not part
+of `//...`. The image must meet the bootstrap chart's
 [image contract](charts/remediation-orchestrator-bootstrap/README.md#images).
 
-The bootstrap suite runs the rendered ConfigMap code with isolated Python and a
-fake Temporal CLI, including Kubernetes-style projected-file symlinks. It checks
-that code remains read-only and that source changes rename the ConfigMap and
-Temporal Job without changing migration. Validate actual image overrides with
-the chart's numeric user, read-only root filesystem and Temporal API-key/mTLS modes.
+From the Helm module root:
+
+```sh
+# Check the script against the locked admin-tools image (needs python3).
+sh charts/remediation-orchestrator-bootstrap/tests/image_smoke.sh
+# Check it against another reference: a tag, a mirror or a digest.
+IMAGE=registry.example.com/temporalio/admin-tools@sha256:<digest> \
+  sh charts/remediation-orchestrator-bootstrap/tests/image_smoke.sh
+```
+
+Without `IMAGE`, the script reads `images.temporalAdminTools` from
+`helmfile/locks/upstream.lock.json` with `python3`. It covers both modes, an unreachable
+server, a missing namespace and attributes, and a search-attribute type conflict, which
+must fail within 10 seconds and add no attributes. It prints one line per case and a
+failure count, and exits non-zero when any case fails. Validate API-key and mTLS modes
+against your own Temporal service.
 
 Test the NRO application
 image separately against PostgreSQL: include authenticated `SELECT 1`,
@@ -261,10 +288,6 @@ CI, Helmfile renders, `validate_test` and the readiness gates use Helm 4.3.0 wit
 Helmfile 1.8.1 only. No CI test renders at the Kubernetes floors in the
 [support matrix](docs/reference/tools.md#support-matrix), and no live cluster compatibility matrix is
 maintained.
-
-Native Helmfile 1.8.1 with Helm 3.19.4 also passed manual `build`, `list`, `show-dag`
-and `template` checks for `local` and `dev` on macOS arm64, outside CI. These previews
-do not establish live Helm 3 deployment coverage.
 
 Image pulls, storage provisioning, the CloudNativePG operator and network policies need
 a live install, so follow a change to those with an authorized `sync` and `helm test` on

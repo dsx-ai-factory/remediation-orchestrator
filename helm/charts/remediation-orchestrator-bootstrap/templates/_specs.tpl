@@ -10,40 +10,50 @@
       name: {{ default .Values.database.existingSecret .Values.migrations.existingSecret | quote }}
       key: {{ ternary .Values.migrations.connectionStringKey .Values.database.connectionStringKey (not (empty .Values.migrations.existingSecret)) | quote }}
 {{- end -}}
-{{- define "remediation-orchestrator-bootstrap.temporalEnv" -}}
+{{- /* Inputs of files/temporal-prerequisites.sh. The Temporal CLI reads the TLS and API-key settings itself. */ -}}
+{{- define "remediation-orchestrator-bootstrap.temporalJobEnv" -}}
+{{- $temporal := .Values.temporal -}}
+{{- $auth := $temporal.auth -}}
 - name: HOME
   value: /tmp
+- name: MODE
+  value: {{ $temporal.management | quote }}
 - name: TEMPORAL_ADDRESS
-  value: {{ .Values.temporal.address | quote }}
+  value: {{ $temporal.address | quote }}
 - name: TEMPORAL_NAMESPACE
-  value: {{ .Values.temporal.namespace | quote }}
-- name: AUTH_MODE
-  value: {{ .Values.temporal.auth.mode | quote }}
-- name: TLS_CA_KEY
-  value: {{ .Values.temporal.auth.mtls.caKey | quote }}
-- name: TLS_SERVER_NAME
-  value: {{ .Values.temporal.auth.mtls.serverName | quote }}
-- name: NAMESPACE_MODE
-  value: {{ .Values.temporal.namespaceManagement.mode | quote }}
+  value: {{ $temporal.namespace | quote }}
 - name: NAMESPACE_RETENTION
-  value: {{ .Values.temporal.namespaceManagement.retention | quote }}
-- name: ATTRIBUTES_MODE
-  value: {{ .Values.temporal.searchAttributes.mode | quote }}
-- name: RETRY_ATTEMPTS
-  value: {{ .Values.temporal.retry.attempts | quote }}
-- name: RETRY_DELAY_SECONDS
-  value: {{ .Values.temporal.retry.delaySeconds | quote }}
-- name: COMMAND_TIMEOUT
-  value: {{ .Values.temporal.retry.commandTimeout | quote }}
-{{- if eq .Values.temporal.auth.mode "apiKey" }}
+  value: {{ $temporal.namespaceRetention | quote }}
+- name: TIMEOUT_SECONDS
+  value: {{ .Values.readiness.timeoutSeconds | quote }}
+- name: INTERVAL_SECONDS
+  value: {{ .Values.readiness.intervalSeconds | quote }}
+- name: COMMAND_TIMEOUT_SECONDS
+  value: {{ $temporal.commandTimeoutSeconds | quote }}
+- name: TEMPORAL_TLS
+  value: {{ ne $auth.mode "none" | toString | quote }}
+{{- if eq $auth.mode "mtls" }}
+- name: TEMPORAL_TLS_CLIENT_CERT_PATH
+  value: "/temporal-tls/client.crt"
+- name: TEMPORAL_TLS_CLIENT_KEY_PATH
+  value: "/temporal-tls/client.key"
+{{- if $auth.mtls.caKey }}
+- name: TEMPORAL_TLS_SERVER_CA_CERT_PATH
+  value: "/temporal-tls/ca.crt"
+{{- end }}
+{{- with $auth.mtls.serverName }}
+- name: TEMPORAL_TLS_SERVER_NAME
+  value: {{ . | quote }}
+{{- end }}
+{{- else if eq $auth.mode "apiKey" }}
 - name: TEMPORAL_API_KEY
   valueFrom:
     secretKeyRef:
-      name: {{ .Values.temporal.auth.apiKey.existingSecret | quote }}
-      key: {{ .Values.temporal.auth.apiKey.key | quote }}
+      name: {{ $auth.apiKey.existingSecret | quote }}
+      key: {{ $auth.apiKey.key | quote }}
 {{- end }}
 {{- end -}}
-{{- /* Mounts shared by the main and init containers. Takes dict "root" . "temporal" bool. */ -}}
+{{- /* Mounts of the main and init containers. Takes dict "root" . "temporal" bool. */ -}}
 {{- define "remediation-orchestrator-bootstrap.volumeMounts" -}}
 - name: tmp
   mountPath: /tmp
@@ -52,19 +62,11 @@
 {{ toYaml . }}
 {{- end }}
 {{- end }}
-{{- if .temporal }}
-- name: nro-python
-  mountPath: /opt/nro-python
-  readOnly: true
-{{- end }}
 {{- if and .temporal (eq .root.Values.temporal.auth.mode "mtls") }}
 - name: temporal-tls
   mountPath: /temporal-tls
   readOnly: true
 {{- end }}
-{{- end -}}
-{{- define "remediation-orchestrator-bootstrap.taskCommand" -}}
-{{- list "python3" "-I" "-B" "/opt/nro-python" . | toJson -}}
 {{- end -}}
 
 {{- define "remediation-orchestrator-bootstrap.waitPostgres" -}}
@@ -94,29 +96,6 @@
   volumeMounts:
     {{- include "remediation-orchestrator-bootstrap.volumeMounts" (dict "root" . "temporal" false) | nindent 4 }}
 {{- end -}}
-{{- define "remediation-orchestrator-bootstrap.waitTemporal" -}}
-{{- $image := .Values.adminTools.image -}}
-- name: wait-temporal
-  image: {{ include "remediation-orchestrator-bootstrap.image" $image | quote }}
-  imagePullPolicy: {{ $image.pullPolicy }}
-  command: {{ include "remediation-orchestrator-bootstrap.taskCommand" "wait-temporal" }}
-  env:
-    {{- include "remediation-orchestrator-bootstrap.temporalEnv" . | nindent 4 }}
-    - name: READINESS_TIMEOUT_SECONDS
-      value: {{ .Values.readiness.timeoutSeconds | quote }}
-    - name: READINESS_INTERVAL_SECONDS
-      value: {{ .Values.readiness.intervalSeconds | quote }}
-  securityContext:
-    {{- toYaml .Values.securityContext | nindent 4 }}
-  resources:
-    requests:
-      cpu: 10m
-      memory: 32Mi
-    limits:
-      memory: 256Mi
-  volumeMounts:
-    {{- include "remediation-orchestrator-bootstrap.volumeMounts" (dict "root" . "temporal" true) | nindent 4 }}
-{{- end -}}
 {{- define "remediation-orchestrator-bootstrap.spec" -}}
 {{- $root := .root -}}
 {{- $temporal := eq .component "temporal" -}}
@@ -134,13 +113,9 @@ template:
       {{- toYaml $root.Values.podAnnotations | nindent 6 }}
   spec:
     {{- include "remediation-orchestrator-bootstrap.podCommon" $root | nindent 4 }}
-    {{- if $root.Values.readiness.enabled }}
+    {{- if and (not $temporal) $root.Values.readiness.enabled }}
     initContainers:
-      {{- if $temporal }}
-      {{- include "remediation-orchestrator-bootstrap.waitTemporal" $root | nindent 6 }}
-      {{- else }}
       {{- include "remediation-orchestrator-bootstrap.waitPostgres" $root | nindent 6 }}
-      {{- end }}
     {{- end }}
     containers:
       - name: {{ .component }}
@@ -151,9 +126,12 @@ template:
         resources:
           {{- toYaml $root.Values.resources | nindent 10 }}
         {{- if $temporal }}
-        command: {{ include "remediation-orchestrator-bootstrap.taskCommand" "temporal-prerequisites" }}
+        command: ["/bin/sh"]
+        args:
+          - "-c"
+          - {{ $root.Files.Get "files/temporal-prerequisites.sh" | quote }}
         env:
-          {{- include "remediation-orchestrator-bootstrap.temporalEnv" $root | nindent 10 }}
+          {{- include "remediation-orchestrator-bootstrap.temporalJobEnv" $root | nindent 10 }}
         {{- else }}
         command: [/bin/maestro]
         args: [migrate]
@@ -171,17 +149,6 @@ template:
       {{- with $root.Values.migrations.extraVolumes }}
       {{- toYaml . | nindent 6 }}
       {{- end }}
-      {{- end }}
-      {{- if $temporal }}
-      - name: nro-python
-        configMap:
-          name: {{ include "remediation-orchestrator-bootstrap.taskConfigMapName" $root }}
-          defaultMode: 0444
-          items:
-            {{- range $path := include "remediation-orchestrator-bootstrap.taskPaths" $root | fromJsonArray }}
-            - key: {{ base $path | quote }}
-              path: {{ trimPrefix "files/nro-python/" $path | quote }}
-            {{- end }}
       {{- end }}
       {{- if and $temporal (eq $root.Values.temporal.auth.mode "mtls") }}
       - name: temporal-tls

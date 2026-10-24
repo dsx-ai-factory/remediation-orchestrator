@@ -153,20 +153,20 @@ helm -n remediation-orchestrator test remediation-orchestrator --logs
 ```
 
 Expect the NRO pod and its dependency pods (the two databases, Temporal and the
-collector) to be `Running` and ready. The stack also runs three initialization Jobs, and
-each should complete:
+collector) to be `Running` and ready. Two initialization Jobs should be complete:
 
 | Job | Release | Role |
 | --- | --- | --- |
-| `nro-temporal-schema-<revision>` | `nro-temporal` | Creates or updates the Temporal server's database schemas. The suffix is that release's Helm revision. |
 | `nro-bootstrap-migrate-<hash>` | `nro-bootstrap` | Applies NRO's database migrations. |
 | `nro-bootstrap-temporal-<hash>` | `nro-bootstrap` | Prepares NRO's Temporal namespace and search attributes. |
 
-Kubernetes can delete the completed schema Job a day after it finishes, so a later check
-may not list it. On the first install, Temporal pods can restart while its schemas and
-services initialize. A nonzero restart count alone is not a failure. If pods keep
-restarting, stay unready or pending, or a Job fails, see
-[Troubleshooting](../operations/troubleshooting.md).
+A third Job, `nro-temporal-schema`, creates or updates the Temporal server's database
+schemas as a Helm hook before the Temporal servers start. Helm deletes it on success, so a
+successful sync does not list it; a failed one stays for inspection
+([Temporal schema migration](../configuration/services.md#temporal-schema-migration)).
+On the first install, Temporal pods can restart while the servers initialize. A nonzero
+restart count alone is not a failure. If pods keep restarting, stay unready or pending,
+or a Job fails, see [Troubleshooting](../operations/troubleshooting.md).
 
 The Helm test requests NRO's `/status` and passes when PostgreSQL and Temporal checks
 succeed.

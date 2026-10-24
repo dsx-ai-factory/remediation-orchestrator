@@ -60,7 +60,7 @@ temporal:
   job:
     # Set to false when Temporal is prepared outside this chart, for example by a
     # platform team, and no Temporal Job should run. The address, namespace and auth
-    # settings below are then not required, and both manage modes are rejected.
+    # settings below are then not required, and management: manage is rejected.
     enabled: true
   # Frontend host:port. Required while job.enabled is true.
   address: ""
@@ -82,49 +82,46 @@ temporal:
       caKey: ""
       # Optional TLS server name override for SNI and verification.
       serverName: ""
-  namespaceManagement:
-    # verify: require the namespace to exist and be registered.
-    # manage: create the namespace when a successful list proves it is missing.
-    mode: verify
-    # Applied only when creating a missing namespace; never updates retention.
-    retention: 72h
-  searchAttributes:
-    # verify: require the five Keyword attributes.
-    # manage: create missing attributes, then check their types.
-    mode: verify
-  # Retry bounds for the main prerequisite script.
-  retry:
-    attempts: 12
-    delaySeconds: 5
-    # Applied to each Temporal CLI command and connection.
-    commandTimeout: 20s
+  # verify: require the registered namespace and the five Keyword search
+  # attributes; never mutates.
+  # manage: create the namespace (with namespaceRetention) and the missing
+  # attributes first, then the same checks.
+  management: verify
+  # Used only when manage creates the namespace. Never changes an existing
+  # namespace's retention.
+  namespaceRetention: 72h
+  # Deadline for each Temporal CLI command and its connection, in seconds.
+  # readiness.timeoutSeconds plus this must be below jobs.activeDeadlineSeconds.
+  commandTimeoutSeconds: 20
 
-# Public image providing Python and the Temporal CLI for the Temporal Job.
-# Set exactly one of tag or digest. This default is pinned by digest.
+# Public image providing the Temporal CLI and a POSIX shell for the Temporal
+# Job. Set exactly one of tag or digest. This default is pinned by digest.
 adminTools:
   image:
     repository: temporalio/admin-tools
     tag: ""
-    digest: sha256:b5377e8689f15fb43cd3d7903d73d00e9bb19d907dd0cd3fe562b6e5fbca6e3e
+    # temporalio/admin-tools:1.32.0
+    digest: sha256:a9f84fb9a374b2374fe2e67c8efc0468ff3f1c66c8a0b14597ec86e349e62bca
     pullPolicy: IfNotPresent
 
-# Deadline-bounded init containers that gate each Job on its dependency.
-# They make plain "helm install" safe without Helmfile ordering.
-# The migrate Job gets wait-postgres. The temporal Job gets wait-temporal.
-# Each init container exits 1 with a clear message once timeoutSeconds elapse.
-# wait-postgres uses the NRO image and pgx for an authenticated SELECT 1.
-# With migrations enabled, timeoutSeconds plus migrationHeadroomSeconds must be
-# below jobs.activeDeadlineSeconds (300 + 60 < 600 by default). That keeps the
-# init container message ahead of a generic Job DeadlineExceeded and leaves
-# time for the migration itself.
+# Deadlines that make plain "helm install" safe without Helmfile ordering.
 readiness:
-  enabled: true
-  # Deadline for each init container, in seconds.
+  # Shared by the migrate Job's wait-postgres init container and the Temporal
+  # Job, whatever enabled says.
+  # Overall readiness deadline and the Temporal Job's retry budget, in seconds.
   timeoutSeconds: 300
-  # Pause between probes, in seconds. Must not exceed timeoutSeconds.
+  # Pause between wait-postgres probes and between Temporal retries, in seconds.
   intervalSeconds: 3
-  # Connect and statement budget for each wait-postgres probe attempt, in
-  # seconds. Must not exceed timeoutSeconds.
+
+  # PostgreSQL only. enabled adds wait-postgres, which uses the NRO image for an
+  # authenticated SELECT 1 and exits 1 with a clear message after timeoutSeconds.
+  # With it and migrations enabled, intervalSeconds and attemptTimeoutSeconds
+  # must not exceed timeoutSeconds, and timeoutSeconds plus
+  # migrationHeadroomSeconds must be below jobs.activeDeadlineSeconds
+  # (300 + 60 < 600 by default), so the init container fails before the Job
+  # deadline and the migration has time.
+  enabled: true
+  # Connect and statement budget for each wait-postgres probe, in seconds.
   attemptTimeoutSeconds: 10
   # Job time reserved for the migration after readiness succeeds, in seconds.
   # Zero reserves nothing.

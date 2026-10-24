@@ -396,52 +396,17 @@
                     },
                     "required": ["mode", "apiKey", "mtls"]
                 },
-                "namespaceManagement": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "mode": {
-                            "type": "string",
-                            "enum": ["verify", "manage"]
-                        },
-                        "retention": {
-                            "type": "string",
-                            "pattern": "^[1-9][0-9]*h$"
-                        }
-                    },
-                    "required": ["mode", "retention"]
+                "management": {
+                    "type": "string",
+                    "enum": ["verify", "manage"]
                 },
-                "searchAttributes": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "mode": {
-                            "type": "string",
-                            "enum": ["verify", "manage"]
-                        }
-                    },
-                    "required": ["mode"]
+                "namespaceRetention": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]*h$"
                 },
-                "retry": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                        "attempts": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 100
-                        },
-                        "delaySeconds": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": 60
-                        },
-                        "commandTimeout": {
-                            "type": "string",
-                            "pattern": "^[1-9][0-9]*s$"
-                        }
-                    },
-                    "required": ["attempts", "delaySeconds", "commandTimeout"]
+                "commandTimeoutSeconds": {
+                    "type": "integer",
+                    "minimum": 1
                 }
             },
             "required": [
@@ -449,9 +414,9 @@
                 "address",
                 "namespace",
                 "auth",
-                "namespaceManagement",
-                "searchAttributes",
-                "retry"
+                "management",
+                "namespaceRetention",
+                "commandTimeoutSeconds"
             ],
             "if": {
                 "properties": {

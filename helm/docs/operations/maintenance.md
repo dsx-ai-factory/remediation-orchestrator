@@ -137,15 +137,23 @@ helmfile -f ./helmfile -e dev \
   --state-values-set-string bootstrap.runToken=retry-1 sync
 ```
 
-Do not change `temporal.historyShards` against retained Temporal data.
+Do not change `temporal.historyShards` against retained Temporal data. A Temporal upgrade
+reruns the [schema hook](../configuration/services.md#temporal-schema-migration) before
+the servers roll, and a rollback does not revert the schema. 
 
 ## Optional diff and apply
 
 `diff` compares releases against a cluster, and `apply` performs that comparison
 before syncing changes. Both need [helm-diff](https://github.com/databus23/helm-diff)
-in addition to Helmfile. This checkout does not pin or test a helm-diff plugin setup.
-Install a plugin version compatible with your selected Helm version and verify it
-before using these commands; Helm 4 requires a Helm-4-compatible plugin.
+in addition to Helmfile. This checkout does not pin helm-diff or install it for
+automated tests. Install a plugin version compatible with your selected Helm version and
+verify it before using these commands; Helm 4 requires a Helm-4-compatible plugin.
+
+`apply` is supported for a healthy stack. After any failed release, recover with `sync`:
+helm-diff compares against the latest stored revision, including a failed one, so `apply`
+with unchanged values can skip a release whose pre-upgrade hook failed, such as
+`nro-temporal` after a failed
+[schema hook](../configuration/services.md#temporal-schema-migration).
 
 Once verified, keep the same environment, ordered state files and context as for
 `sync`, for example from the Helm module root:
@@ -158,10 +166,6 @@ helmfile -f ./helmfile -e dev \
 helmfile -f ./helmfile -e dev \
   --state-values-file "$HOME/.config/remediation-orchestrator/dev.yaml" apply
 ```
-
-`diff` always reports a change to `nro-temporal`, and `apply` always upgrades it, even
-when nothing else changed. The upstream Temporal chart names its schema Job after the
-release revision (`nro-temporal-schema-<revision>`), so every render differs.
 
 For the local stack, `helmfile -f ./helmfile -e local status` lists the installed
 releases without the plugin.
@@ -188,6 +192,8 @@ helmfile -f ./helmfile -e local --selector component=remediation-orchestrator de
 helmfile -f ./helmfile -e local --selector component=bootstrap destroy
 ```
 
+`component=bootstrap` selects `nro-bootstrap` only ([Components](../reference/stack.md#components)).
+
 The following commands remove every release while keeping the cluster. First confirm
 that `kubectl config current-context` prints your local cluster's context
 (`kind-remediation-orchestrator` for the supplied kind setup).
@@ -205,7 +211,8 @@ kubectl -n remediation-orchestrator get pvc
 ```
 
 The `remediation-orchestrator` and `cnpg-system` namespaces and the CNPG
-CustomResourceDefinitions remain.
+CustomResourceDefinitions remain, and so do the `nro-temporal` hook objects that
+[Uninstall](#uninstall) describes.
 
 To discard the whole disposable cluster instead, follow
 [Remove the local cluster](../quick-start/local-k8s.md#remove-the-local-cluster).
@@ -229,6 +236,8 @@ helmfile -f ./helmfile -e dev \
   --selector component=bootstrap destroy
 ```
 
+`component=bootstrap` selects `nro-bootstrap` only ([Components](../reference/stack.md#components)).
+
 To remove every release this Helmfile manages, including the managed database clusters
 and, if this Helmfile installed it, the CloudNativePG operator, run the command below.
 It deletes both managed databases and their data: each CNPG `Cluster` owns its
@@ -247,6 +256,40 @@ one this Helmfile installed. Keep it while any of them still needs it. To do so,
 with `cnpg.install: false` in the state, which omits the `cnpg` release and leaves the
 operator in place, or destroy only selected releases. Uninstall the operator with
 `helm uninstall` once nothing uses it.
+
+A Temporal ServiceAccount created with `temporal.values.serviceAccount.create` is a Helm
+hook, so it also stays after a full `destroy`
+([The Temporal ServiceAccount](../configuration/services.md#the-temporal-serviceaccount)).
+Before you delete it, remove every workload that runs as it and review the RoleBindings
+and other references to it:
+
+```sh
+# Confirm that the current context is the deployment's cluster.
+kubectl config current-context
+# Delete the account; substitute your serviceAccount.name if you set one.
+kubectl -n "$nro_namespace" delete serviceaccount nro-temporal
+```
+
+A failed schema Job `nro-temporal-schema` can also stay after the `nro-temporal` release
+itself is removed, by a full `destroy` or a `helm uninstall`
+([retention](../configuration/services.md#temporal-schema-migration)). Destroying only
+the NRO or bootstrap releases leaves `nro-temporal` installed; keep the Job then.
+
+Collect the failed Job's diagnostics before you delete anything:
+
+```sh
+# Confirm that the current context is the deployment's cluster.
+kubectl config current-context
+# Confirm that nro-temporal is gone; this must report the release as not found.
+helm -n "$nro_namespace" status nro-temporal
+# Check whether the failed Job remains.
+kubectl -n "$nro_namespace" get job/nro-temporal-schema --ignore-not-found
+# Keep the failed Job's status, events and migration logs.
+kubectl -n "$nro_namespace" describe job nro-temporal-schema
+kubectl -n "$nro_namespace" logs job/nro-temporal-schema --all-containers --prefix
+# Delete the Job.
+kubectl -n "$nro_namespace" delete job nro-temporal-schema --ignore-not-found
+```
 
 External backing services are untouched. So is a release left in place by a
 [mode switch](../configuration/services.md#use-existing-backing-services); remove such a

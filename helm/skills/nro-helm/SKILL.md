@@ -11,10 +11,11 @@ root, the directory holding `helmfile/helmfile.yaml.gotmpl`, as
 `helmfile -f ./helmfile <args>`. Pass `--state-values-file` a quoted absolute path and
 never save operator YAML directly in `helmfile/`
 ([where state files live](../../docs/configuration/environments.md#where-to-keep-your-state-file)). Use
-Python 3.12 or later as `python3`, Helm 3.19.4 or later (including Helm 4) and Helmfile
-1.8.1; the [support matrix](../../docs/reference/tools.md#support-matrix) gives CI coverage and the
-[prerequisites](../../docs/reference/tools.md#prerequisites) installation. Admin-tools image overrides must
-keep the [bootstrap image contract](../../charts/remediation-orchestrator-bootstrap/README.md#images).
+Python 3.12 or later as `python3` on the host, Helm 3.19.4 or later (including Helm 4) and
+Helmfile 1.8.1; the [support matrix](../../docs/reference/tools.md#support-matrix) gives CI coverage and the
+[prerequisites](../../docs/reference/tools.md#prerequisites) installation. The Temporal bootstrap Job
+runs an inline `sh` script, not Python; admin-tools image overrides must keep the
+[bootstrap image contract](../../charts/remediation-orchestrator-bootstrap/README.md#images).
 
 ## Authority
 
@@ -39,7 +40,17 @@ keep the [bootstrap image contract](../../charts/remediation-orchestrator-bootst
 - Keep the `remediation-orchestrator` release, chart, namespace and image names, the
   `nro-` prefix for supporting releases, and `maestro`/`MAESTRO_*` in the runtime. Trace
   derived Secret names, selectors and endpoints when changing wiring.
-- Readiness gates are `presync` hooks only; do not add `postsync` readiness.
+- Readiness gates are Helmfile `presync` hooks only; do not add `postsync` readiness or
+  a global Helmfile hook. The graph is `nro-temporal-db -> nro-temporal -> nro-bootstrap
+  -> remediation-orchestrator`. With managed Temporal, the pinned chart's schema Job is a
+  `pre-install,pre-upgrade` hook of `nro-temporal`, so both stores are migrated before the
+  servers; keep `schema.useHelmHooks` protected, and reject any
+  `helm.sh/*` or `meta.helm.sh/*` key in `temporal.values`
+  ([migration](../../docs/configuration/services.md#temporal-schema-migration)).
+- `temporal.values.serviceAccount` passes through to the chart: with `create: true` the
+  account is the chart's own `pre-install, pre-upgrade` hook, recreated on every upgrade
+  and used by the servers and the schema hook. Do not add stack-side ownership for it
+  ([the account](../../docs/configuration/services.md#the-temporal-serviceaccount)).
 - Keep chart-value constraints in the charts so plain Helm enforces them.
   Core state checks run before release selection, including on `build` and `list`.
   Checks requiring live cluster state, such as Secret contents or connectivity,
@@ -81,8 +92,10 @@ helmfile -f ./helmfile -e dev \
 
 Native operations pin chart versions but do not verify the custom archive sha256
 entries. `diff` and `apply` require a separately verified helm-diff plugin compatible
-with the selected Helm version. Use `build` to inspect release `needs`; a selected
-`sync` skips unselected needs unless given `--include-transitive-needs`. Pass exact
+with the selected Helm version; recover a failed release with `sync`, not `apply`
+([diff and apply](../../docs/operations/maintenance.md#optional-diff-and-apply)). Use `build` to
+inspect release `needs`; a selected `sync` skips unselected needs, such as `nro-temporal-db`
+before a selected `nro-temporal`, unless given `--include-transitive-needs`. Pass exact
 `group/version/Kind` capabilities for optional CRDs. Cluster-free rendering does not
 prove image pulls, TLS handshakes, route acceptance or module connectivity; report the
 checks actually run and the runtime evidence still missing.

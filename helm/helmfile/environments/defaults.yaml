@@ -189,8 +189,8 @@ bootstrap:
     # Helmfile retries a failed bootstrap pod once; the bare bootstrap chart defaults to 0.
     backoffLimit: 1
   readiness:
-    # Init container deadline, at least 10. Plus 60s migration headroom it must stay below
-    # jobs.activeDeadlineSeconds.
+    # wait-postgres deadline and the Temporal Job's retry budget, at least 10. Plus 60s
+    # migration headroom it must stay below jobs.activeDeadlineSeconds.
     timeoutSeconds: 300
   # Extra volumes for the migration Job and its wait-postgres init container, for example the
   # CA bundle an external database requires. Pod volume and mount shape; the names tmp and
@@ -202,7 +202,9 @@ bootstrap:
 
 readiness:
   # Helm --timeout (seconds) and the deadline of the presync gate scripts. Greater than
-  # bootstrap.jobs.activeDeadlineSeconds, so Helm waits out a bootstrap Job.
+  # bootstrap.jobs.activeDeadlineSeconds, so Helm waits out a bootstrap Job. Also the Temporal
+  # schema hook's activeDeadlineSeconds; nro-temporal alone gets this plus 60 seconds of Helm
+  # timeout as diagnostic headroom.
   timeoutSeconds: 900
 
 # The passthrough: last values layer for the NRO chart: resources, ingress, placement,

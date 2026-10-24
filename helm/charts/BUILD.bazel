@@ -5,8 +5,6 @@
 # the charts through these targets, because a glob in the root package cannot
 # reach into this one. nro_helm does not package, version-stamp or publish charts.
 
-load("@rules_python//python:defs.bzl", "py_library")
-
 package(default_visibility = ["//:__pkg__"])
 
 exports_files([
@@ -27,26 +25,13 @@ filegroup(
     ],
 )
 
-py_library(
-    name = "nro_helm",
-    srcs = glob(["remediation-orchestrator-bootstrap/files/nro-python/nro_helm/*.py"]),
-    imports = ["remediation-orchestrator-bootstrap/files/nro-python"],
-    visibility = ["//:__subpackages__"],
-)
-
-filegroup(
-    name = "nro_python_sources",
-    srcs = glob(["remediation-orchestrator-bootstrap/files/nro-python/**/*.py"]),
-    visibility = ["//:__subpackages__"],
-)
-
 filegroup(
     name = "remediation_orchestrator_templates",
     srcs = glob(["remediation-orchestrator/templates/**"]),
     visibility = ["//visibility:public"],
 )
 
-# Chart source globs omit local Python bytecode from native runs and imports.
+# Chart source globs omit local Python bytecode from chart test runs.
 
 # Every file of the NVIDIA Remediation Orchestrator application chart,
 # including its tests, CI values and examples; .helmignore lists what a

@@ -15,8 +15,8 @@ from nrotest.helpers import check, command, run, test_env
 
 A64 = "a" * 64
 B64 = "b" * 64
-ADMIN_IMAGE = "temporalio/admin-tools@sha256:b5377e8689f15fb43cd3d7903d73d00e9bb19d907dd0cd3fe562b6e5fbca6e3e"
-MOUNTED_COMMAND = ["python3", "-I", "-B", "/opt/nro-python"]
+ADMIN_IMAGE = "temporalio/admin-tools@sha256:a9f84fb9a374b2374fe2e67c8efc0468ff3f1c66c8a0b14597ec86e349e62bca"
+SCRIPT = "files/temporal-prerequisites.sh"
 JQ_DEFS = """
 def init($job; $name): [$job.spec.template.spec.initContainers // [] | .[] | select(.name == $name)] | first;
 def envmap: .env | map({key: .name, value: .}) | from_entries;
@@ -33,6 +33,21 @@ def chart():
 
 def fixture(name):
     return chart() + "/tests/fixtures/" + name + ".yaml"
+
+
+def script_text(chart_dir=None):
+    return (Path(chart_dir or chart()) / SCRIPT).read_text()
+
+
+def temporal_container(job):
+    """Return the Temporal Job's only container, checking it is the only one."""
+    containers = job["spec"]["template"]["spec"]["containers"]
+    check.eq([container["name"] for container in containers], ["temporal"])
+    return containers[0]
+
+
+def envmap(container):
+    return {entry["name"]: entry for entry in container["env"]}
 
 
 def helm_args(args=(), release="bootstrap", chart_dir=None):

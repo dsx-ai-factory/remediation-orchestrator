@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nrotest.helpers import isolated_env, mkdir, run_suite
 from nrotest.validation_helpers import Stack
 from nrotest.validation_images import check_images, check_passthrough
-from nrotest.validation_services import check_datastores
+from nrotest.validation_services import check_datastores, check_temporal_schema
 from nrotest.validation_state import (
     check_authentication,
     check_base,
@@ -47,6 +47,7 @@ def test_helmfile_stack():
     check_ownership(stack)
     check_authentication(stack)
     check_datastores(stack)
+    check_temporal_schema(stack)
     check_images(stack)
     check_passthrough(stack)
     sys.stdout.write(

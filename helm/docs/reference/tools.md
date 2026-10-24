@@ -61,10 +61,11 @@ live-cluster compatibility matrix.
 | Component | Requirement | Basis |
 | --- | --- | --- |
 | Kubernetes, the Helmfile stack with the managed CNPG operator (`cnpg.install: true`, the `local` default) | 1.29 or later | The pinned `cnpg/cloudnative-pg` 0.29.1 chart requires `>=1.29.0-0` |
+| Kubernetes, the Helmfile stack with managed Temporal (`temporal.mode: managed`) | No floor of its own | The pinned `temporal/temporal` 1.7.0 chart declares no `kubeVersion`; the CNPG row above applies when the stack installs the operator. External Temporal adds no floor either |
 | Kubernetes, the NRO and bootstrap charts alone | 1.21 or later | `kubeVersion: ">=1.21.0-0"` in each `Chart.yaml`; the newest built-in API they render is the `policy/v1` PodDisruptionBudget |
-| Helm | 3.19.4 or later, including Helm 4 | CI runs both chart suites with the pinned Helm 3.19.4 and 4.3.0; Helmfile render tests use 4.3.0 with Helmfile 1.8.1. These CI pins do not raise the minimum Helm version. TOML and Helm 4.0.0 rendering caveats are in the [NRO chart requirements](../../charts/remediation-orchestrator/README.md#requirements) |
+| Helm | 3.19.4 or later, including Helm 4 | CI runs both local chart suites with the pinned Helm 3.19.4 and 4.3.0; Helmfile render tests use 4.3.0 with Helmfile 1.8.1. The upstream `temporal/temporal` chart's Helm 3 compatibility is its own CI contract. These CI pins do not raise the minimum Helm version. TOML and Helm 4.0.0 rendering caveats are in the [NRO chart requirements](../../charts/remediation-orchestrator/README.md#requirements) |
 | Helmfile | 1.8.1, tested | Pinned in `bazel/tools.lock.json`; no older version is tested |
-| Python | 3.12 or later on the host | Host tasks use the standard library; the public admin-tools image runs chart-mounted Python for Temporal |
+| Python | 3.12 or later on the host | Host tasks use the standard library; the Temporal bootstrap Job runs a shell script in the admin-tools image and needs no Python |
 | kubectl | Within one minor of the API server | Readiness hooks use `kubectl` on `PATH`; follow the [official skew policy](https://kubernetes.io/releases/version-skew-policy/#kubectl). This choice does not change chart API floors |
 | Host OS | macOS arm64 and Linux amd64 | Linux amd64 is the CI host |
 

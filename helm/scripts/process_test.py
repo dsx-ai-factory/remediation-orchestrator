@@ -7,6 +7,7 @@ Run as a unittest suite to check deadline cleanup and signal exit statuses,
 including orphan descendants and CLI retry sleeps, without live services.
 """
 
+import base64
 import os
 from pathlib import Path
 import signal
@@ -55,11 +56,10 @@ def orphan_code(pidfile):
 
 
 class ProcessTest(unittest.TestCase):
-    def signal_supervisor(self, code, ready, signum, not_ready, env=None):
+    def signal_supervisor(self, code, ready, signum, not_ready):
         """Signal a supervisor once `ready` exists; it must exit with 128 + signum."""
         supervisor = subprocess.Popen(
             [sys.executable, "-I", "-c", code],
-            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -143,28 +143,23 @@ class ProcessTest(unittest.TestCase):
                             pass
 
     def test_cli_handles_signals_during_retry_sleep(self):
+        # A Ready Cluster with a valid Secret but no recorded primary sends the
+        # PostgreSQL gate into its retry sleep.
+        secret = b"\n".join(base64.b64encode(value) for value in (b"postgres://db/nro", b"owner", b"password"))
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             with self.subTest(signal=signum), tempfile.TemporaryDirectory() as directory:
                 marker = Path(directory) / "sleeping"
                 code = (
-                    f"import sys,time,pathlib;sys.path.insert(0,{PACKAGE_ROOT!r});"
-                    "from nro_helm import cli,temporal;"
+                    f"import sys,time,pathlib,subprocess;sys.path.insert(0,{PACKAGE_ROOT!r});"
+                    "from nro_helm import cli,gates;"
                     "from unittest.mock import patch;"
-                    "sys.argv=['nro_helm','wait-temporal'];"
+                    "sys.argv=['nro_helm','wait-for-postgresql','ns','db','app','nro','owner','60'];"
                     f"\ndef sleep(*args): pathlib.Path({str(marker)!r}).touch();time.sleep(30)"
-                    "\nwith patch.object(temporal,'pause',sleep), patch.object(temporal,'command') as command:"
-                    "\n command.return_value.returncode=1;command.return_value.stderr=b'';cli.main()"
+                    f"\ndef run(argv,**kwargs): return subprocess.CompletedProcess(argv,0,{secret!r} if 'secret' in argv else b'',b'')"
+                    "\nwith patch.object(gates,'pause',sleep), patch.object(gates,'run',run):"
+                    "\n cli.main()"
                 )
-                env = os.environ | {
-                    "AUTH_MODE": "none",
-                    "TEMPORAL_ADDRESS": "temporal:7233",
-                    "TEMPORAL_NAMESPACE": "nro",
-                    "COMMAND_TIMEOUT": "1s",
-                    "NAMESPACE_MODE": "manage",
-                    "READINESS_TIMEOUT_SECONDS": "60",
-                    "READINESS_INTERVAL_SECONDS": "30",
-                }
-                self.signal_supervisor(code, marker, signum, "task did not reach its retry sleep", env)
+                self.signal_supervisor(code, marker, signum, "task did not reach its retry sleep")
 
 
 if __name__ == "__main__":

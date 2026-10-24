@@ -68,9 +68,9 @@ dependency that is unreachable from a migration or prerequisite task that failed
 | Dex redirect mismatch or login loop | Confirm that the browser URL matches `publicUrl` and that the registered callback is `publicUrl/auth/callback`. Check that Dex's issuer matches `auth.dex.issuerUrl` or its default ([Dex sign-in](../quick-start/shared-k8s.md#dex-sign-in)) |
 | Telemetry export errors | In `managed` mode, check the `nro-collector` pod and its Service on port 4318. In `external` mode, check your endpoints. In `none` mode, the errors are expected unless something listens at the binary's default target ([Use existing backing services](../configuration/services.md#use-existing-backing-services)) |
 
-By default, each bootstrap Job starts with an init container. This startup task must
-finish before the Job's main task runs. The migration Job uses `wait-postgres` and then
-`migrate`; the Temporal Job uses `wait-temporal` and then `temporal`. To investigate a
+By default, the migration Job starts with an init container. This startup task must
+finish before the Job's main task runs: `wait-postgres` and then `migrate`. The Temporal
+Job has a single container, `temporal`, which retries its own commands. To investigate a
 bootstrap failure, list the pods, then describe the failing one:
 
 ```sh
@@ -94,9 +94,7 @@ kubectl -n "$nro_namespace" logs BOOTSTRAP_POD -c migrate
 For a Temporal pod:
 
 ```sh
-# Print the readiness init container's logs.
-kubectl -n "$nro_namespace" logs BOOTSTRAP_POD -c wait-temporal
-# Print the Temporal prerequisite task's logs, only if that container started.
+# Print the Temporal prerequisite script's logs.
 kubectl -n "$nro_namespace" logs BOOTSTRAP_POD -c temporal
 ```
 
@@ -138,6 +136,7 @@ describe where each key belongs.
 | `extension-schema-check: helm is required to validate a state schema` | Helmfile, schema run | The schema checks run Helm from `PATH` or `HELMFILE_HELM_BINARY`; `--helm-binary` does not reach them ([Install native tools](../reference/tools.md#install-native-tools)) |
 | `cnpg.install: true installs the operator for managed databases`, or `<key> is used only with <mode>` | Helmfile | A half-finished switch between `managed` and `external`; see [Use existing backing services](../configuration/services.md#use-existing-backing-services) |
 | `upstream image must be repository:tag (registry ports are supported; digest references are not)` | Helmfile | The message names no key: an image in `locks/upstream.lock.json` that the managed Temporal chart reads is a digest or lacks a tag. Restore the lock entry as `repository:tag`; mirror images through `upstreamImages` instead |
+| `temporal.values.<path> sets a Helm lifecycle annotation` | Helmfile | Remove the `helm.sh/*` or `meta.helm.sh/*` key; the stack owns them ([Tune the charts through passthroughs](../configuration/environments.md#tune-the-charts-through-passthroughs)) |
 | `CNPG operator gate: <step> failed or did not finish within the <N>s readiness deadline (readiness.timeoutSeconds)` | CNPG presync gate | `<step>` is a CRD becoming Established, the operator Deployment's rollout, or reading its image. kubectl's error prints above it for CRD and rollout failures, but not for image-read failures. Fix the operator; raise `readiness.timeoutSeconds` only if it is just slow |
 | `CNPG operator image mismatch in Deployment <ns>/<deployment>: found <image>, expected <image>` | CNPG presync gate | Check `cnpg.expectedImage`, `cnpg.operatorNamespace` and `cnpg.operatorDeployment`. Change `cnpg.expectedImage` only after validating that operator version with the pinned database charts |
 | `CNPG admission webhook was not ready within the <N>s readiness deadline (readiness.timeoutSeconds); missing: <list>` | CNPG presync gate | The list names what is missing: a ready endpoint of `cnpg-webhook-service`, or a CA bundle of the mutating or validating webhook configuration. Check the operator pod and its certificates |
@@ -147,7 +146,8 @@ describe where each key belongs.
 | Container start error for `/bin/database-ready`, or `database-ready accepts only --timeout-seconds, --wait-seconds and --interval-seconds with positive integers` | Bootstrap migrate Job, init container `wait-postgres` | Rebuild the NRO application image from this revision and update its reference ([Build the NRO image](images.md#build-the-nro-image)) |
 | `PostgreSQL readiness requires MAESTRO_DB_CONNECTION_STRING` or `invalid PostgreSQL readiness connection configuration`, followed by `check Secret <ns>/<name> key <key>` | Bootstrap migrate Job, init container `wait-postgres` | The Secret key is empty or pgx rejects the connection string. Correct the named Secret and referenced [TLS files](../configuration/services.md#connect-to-postgresql-over-tls), then change `bootstrap.runToken` (`runToken` with plain Helm) to rerun the Job |
 | `PostgreSQL authenticated SELECT 1 did not succeed within <N>s (readiness.timeoutSeconds); check Secret <ns>/<name> key <key>` | Bootstrap migrate Job, init container `wait-postgres` | Check the named Secret, the database it names and its TLS files. In this message, `readiness.timeoutSeconds` is the bootstrap chart value, which Helmfile sets from the state key `bootstrap.readiness.timeoutSeconds` (300 s). The top-level state key `readiness.timeoutSeconds` is the presync gate deadline and does not change it |
-| `Temporal namespace <ns> at <address> could not be described after <N> attempts (temporal.retry.attempts)` | Bootstrap Temporal Job | Check the CLI errors above it, `temporal.address` and the Temporal credentials first. A failed describe does not prove the namespace is missing. If it is missing, ask the service owner to create it, or use `temporal.management: manage` only when bootstrap is authorized to create the namespace and search attributes |
+| `Timed out during <phase> for namespace <ns> at <address>; last error:` | Bootstrap Temporal Job | The last CLI error follows it. Check `temporal.address` and the Temporal credentials first: every CLI failure, including a wrong credential, is retried until the deadline. A failed `namespace describe` does not prove the namespace is missing. If it is missing, ask the service owner to create it, or use `temporal.management: manage` only when bootstrap is authorized to create the namespace and search attributes |
+| `Search attribute <name> has type '<type or none>', expected Keyword (<mode> mode)` or `already exists and has different type` | Bootstrap Temporal Job | An attribute is missing or has another type. Create the missing ones, or use `manage`; a conflicting type must be resolved by the Temporal service owner ([Temporal prerequisites](../../charts/remediation-orchestrator-bootstrap/README.md#temporal-prerequisites)) |
 
 ## Next steps
 

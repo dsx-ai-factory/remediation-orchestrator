@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Route deployment task names to readiness, schema and bootstrap operations.
+"""Route deployment task names to readiness and schema operations.
 
-Native and chart-mounted entrypoints share this dispatcher so argument failures,
-task errors and termination signals receive consistent command-line handling.
-These are deployment commands rather than repository test helpers.
+Helmfile runs these tasks natively through `python3 -I ../scripts TASK`, whose
+scripts/__main__.py entrypoint calls main. The dispatcher gives argument
+failures, task errors and termination signals consistent command-line handling.
 """
 
 import signal
@@ -23,8 +23,8 @@ def positive(value: str) -> int:
 
 
 def main() -> int:
-    # Container PID 1 must handle termination even between commands, including
-    # retry sleeps. process.run temporarily adds child-group cleanup handlers.
+    # Handle termination even between commands, including retry sleeps.
+    # process.run temporarily adds child-group cleanup handlers.
     def interrupted(number, _frame):
         raise SystemExit(128 + number)
 
@@ -33,20 +33,16 @@ def main() -> int:
 
     # Import the task modules here, not at the top: they import TaskError and
     # positive from this module, so a top-level import would be circular.
-    from . import gates, schema, temporal
+    from . import gates, schema
 
     tasks = {
         "extension-schema-check": schema.check,
         "wait-for-cnpg-operator": gates.operator,
         "wait-for-postgresql": gates.postgresql,
-        "wait-temporal": temporal.wait,
-        "temporal-prerequisites": temporal.prerequisites,
     }
     if len(sys.argv) < 2 or sys.argv[1] not in tasks:
         print(
-            "usage: python3 -I ../scripts TASK [ARGS...]\n"
-            "       python3 -I -B /opt/nro-python TASK [ARGS...]\n"
-            f"tasks: {', '.join(tasks)}",
+            f"usage: python3 -I ../scripts TASK [ARGS...]\ntasks: {', '.join(tasks)}",
             file=sys.stderr,
         )
         return 2
@@ -54,10 +50,4 @@ def main() -> int:
         return tasks[sys.argv[1]](sys.argv[2:]) or 0
     except (TaskError, OSError) as error:
         print(str(error), file=sys.stderr)
-        return 1
-    except KeyError as error:
-        print(f"Task environment is missing required setting {error.args[0]}", file=sys.stderr)
-        return 1
-    except ValueError:
-        print("Task environment contains an invalid value", file=sys.stderr)
         return 1

@@ -1,15 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-load("@rules_python//python:defs.bzl", "py_test")
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
 load("//bazel/private:common.bzl", "nro_source_manifest")
+
+# The native task package that `python3 -I ../scripts TASK` runs.
+py_library(
+    name = "nro_helm",
+    srcs = glob(["nro_helm/*.py"]),
+    imports = ["."],
+    visibility = ["//:__subpackages__"],
+)
 
 filegroup(
     name = "sources",
-    srcs = [
-        "__main__.py",
-        "//charts:nro_python_sources",
-    ],
+    srcs = ["__main__.py"] + glob(["nro_helm/*.py"]),
     visibility = ["//:__subpackages__"],
 )
 
@@ -20,7 +25,7 @@ filegroup(
         srcs = [name + ".py"],
         python_version = "3.12",
         tags = ["block-network"],
-        deps = ["//charts:nro_helm"],
+        deps = [":nro_helm"],
     )
     for name in [
         "process_test",

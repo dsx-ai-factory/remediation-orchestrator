@@ -34,11 +34,7 @@ temporal:
 {{- end }}
   # A managed Temporal server is ours, so the bootstrap Job creates what is missing.
   # An external one follows temporal.management: verify fails on anything missing.
-{{- $management := ternary "manage" $v.temporal.management $temporalManaged }}
-  namespaceManagement:
-    mode: {{ $management }}
-  searchAttributes:
-    mode: {{ $management }}
+  management: {{ ternary "manage" $v.temporal.management $temporalManaged }}
 adminTools:
   image: {repository: {{ $adminTools.repository | quote }}, tag: {{ $adminTools.tag | quote }}, digest: {{ $adminTools.digest | quote }}}
 readiness:

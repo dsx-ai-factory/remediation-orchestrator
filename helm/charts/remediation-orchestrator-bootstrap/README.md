@@ -10,9 +10,10 @@ It installs no databases, Temporal server, Kubernetes roles, or Helm hooks.
 All resources live in the Helm release namespace. The ServiceAccount and Pods
 disable Kubernetes API token mounting.
 
-By default each enabled Job starts with a deadline-bounded readiness init container,
-so the Job waits for its dependency even without Helmfile; `readiness.enabled: false`
-removes them. Use `--wait --wait-for-jobs` to make Helm wait for the Jobs to complete.
+By default the migrate Job starts with a deadline-bounded readiness init container, and
+the Temporal Job retries its commands within the same deadline, so each Job waits for
+its dependency even without Helmfile; `readiness.enabled: false` removes the init
+container. Use `--wait --wait-for-jobs` to make Helm wait for the Jobs to complete.
 See [Readiness](#readiness).
 
 For Helmfile's coordinated installation, follow a
@@ -24,10 +25,15 @@ such as DSN and pgx are defined in the
 [glossary](../../docs/reference/stack.md#glossary);
 [validation](../../VALIDATION.md) covers the repository checks.
 
+In the Helmfile stack this chart is the `nro-bootstrap` release
+([release graph](../../DESIGN.md#architecture)): it runs after the managed databases and
+`nro-temporal`, whose schema hook has migrated the Temporal stores, and before the NRO
+release.
+
 | Resource | When it runs | What it needs |
 | --- | --- | --- |
 | Job `<base>-migrate-<hash>` | On install, and on any upgrade that changes its spec or `runToken`. It first waits for an authenticated PostgreSQL `SELECT 1`. `migrations.enabled: false` removes it. | Your NRO `image`, and `database.existingSecret`, which `migrations.existingSecret` overrides when set |
-| Job `<base>-temporal-<hash>` | Same rule. It first waits for the Temporal frontend, then verifies, or in `manage` mode creates, the namespace and search attributes. `temporal.job.enabled: false` removes it ([Turning the Temporal Job off](#turning-the-temporal-job-off)). | `adminTools.image`, `temporal.address`, `temporal.namespace` and the credentials `temporal.auth.mode` names |
+| Job `<base>-temporal-<hash>` | Same rule. It verifies, or in `manage` mode creates, the namespace and search attributes, retrying while the Temporal frontend is unavailable. `temporal.job.enabled: false` removes it ([Turning the Temporal Job off](#turning-the-temporal-job-off)). | `adminTools.image`, `temporal.address`, `temporal.namespace` and the credentials `temporal.auth.mode` names |
 | ServiceAccount | Created with the release unless `serviceAccount.create: false` | Nothing; it has no permissions and no mounted token |
 
 ## Requirements
@@ -55,12 +61,12 @@ Prepare these before installing:
   every Secret your values reference ([Database connection](#database-connection)).
 - The databases, their connection Secrets, and Temporal's own server schemas. This chart
   never performs Temporal server schema migrations.
-- With the default `verify` modes, the registered Temporal namespace and the five
+- With the default `verify` mode, the registered Temporal namespace and the five
   Keyword search attributes in [Temporal prerequisites](#temporal-prerequisites).
-  A missing namespace makes readiness wait and then fail. Missing search attributes fail
-  the prerequisite check. On a fresh Temporal service, an owner with
-  namespace-registration and search-attribute creation permissions can select `manage`
-  mode instead.
+  A missing namespace makes the Temporal Job retry until its deadline and then fail.
+  Missing search attributes fail the prerequisite check. On a fresh Temporal service,
+  an owner with namespace-registration and search-attribute creation permissions can
+  select `manage` mode instead.
 
 These values keep the default `temporal.auth.mode: none`, which connects over plaintext
 gRPC without credentials. For a Temporal service that requires TLS or authentication,
@@ -118,8 +124,8 @@ release name. Its Jobs are therefore `nro-bootstrap-migrate-<hash>` and
 `nro-bootstrap-temporal-<hash>`. For the same names with plain Helm, add
 `--set fullnameOverride=nro-bootstrap`.
 
-For its managed Temporal server, the Helmfile sets both Temporal modes to `manage`. For
-an external one, it sets both modes from the state key `temporal.management`. It also
+For its managed Temporal server, the Helmfile sets `temporal.management: manage`. For
+an external one, it copies the state key `temporal.management`. It also
 sets `temporal.job.enabled` from the state key `temporal.bootstrapJob`; see
 [Dependency and wiring](../../docs/reference/stack.md#dependency-and-wiring).
 
@@ -182,13 +188,14 @@ name. The Temporal Job remains unchanged.
 
 ## Readiness
 
-Each Job has one init container that waits for its dependency. Both are
-enabled by default with `readiness.enabled: true`.
+The migrate Job has one init container that waits for PostgreSQL. It is enabled by
+default with `readiness.enabled: true`. The Temporal Job has no init container: its
+script retries every Temporal command until the same deadline.
 
-| Job | Init container | Waits for |
+| Job | Waits with | Waits for |
 | --- | --- | --- |
-| migrate | `wait-postgres` | Maestro authenticates with pgx and `SELECT 1` returns `1` |
-| temporal | `wait-temporal` | the Temporal frontend answers (see below) |
+| migrate | `wait-postgres` init container | Maestro authenticates with pgx and `SELECT 1` returns `1` |
+| temporal | retries in the `temporal` container | the Temporal frontend answers (see below) |
 
 `wait-postgres` uses the same `image`, pull policy and `securityContext` as
 migration. The NRO image includes the standalone `/bin/database-ready` binary,
@@ -221,25 +228,21 @@ The connection string stays in the environment and never appears in command
 arguments. The command suppresses individual probe errors and reports only readiness status
 and the Secret identity on deadline expiry.
 
-`wait-temporal` uses `adminTools.image` and the same address, namespace,
-authentication, TLS mounts, and CLI flags as the main script. An API key is
-read from `TEMPORAL_API_KEY` and never appears in arguments. It inherits the
-chart's security context, like the main container.
-
-* In verify mode it polls `temporal operator namespace describe` until the
-  namespace answers.
-* In manage mode (`temporal.namespaceManagement.mode: manage`) the namespace
-  may not exist yet. It polls `temporal operator cluster health` instead, and
-  the main script then creates the namespace.
+The Temporal Job's single `temporal` container uses `adminTools.image` and retries
+every failed Temporal CLI command, including connection failures while the frontend
+starts. `readiness.enabled` does not affect it.
+[Temporal prerequisites](#temporal-prerequisites) describes its retry and timeout
+behavior.
 
 Every wait is bounded. `readiness.timeoutSeconds` (default `300`) is the
-deadline for each init container. `readiness.intervalSeconds` (default `3`) is
-the pause between probes. When the deadline passes, the container prints a clear
+deadline for `wait-postgres` and the Temporal Job's whole retry budget.
+`readiness.intervalSeconds` (default `3`) is the pause between probes and between
+Temporal retries. When the deadline passes, the container prints a clear
 message to stderr and exits 1. The Job then fails and the pod is not retried
-unless `jobs.backoffLimit` allows it. Commands are bounded by the remaining deadline; Temporal commands may need
-a short process-group cleanup period after expiration.
+unless `jobs.backoffLimit` allows it. A Temporal command already running at the
+deadline may finish up to `temporal.commandTimeoutSeconds` later.
 
-The Job's `jobs.activeDeadlineSeconds` (default `600`) still caps the whole
+Each Job's `jobs.activeDeadlineSeconds` (default `600`) still caps the whole
 Job, including the init container. Reserve time for the migration itself with
 `readiness.migrationHeadroomSeconds` (default `60`). When both the migrate Job
 and readiness are enabled, rendering fails unless:
@@ -248,20 +251,23 @@ and readiness are enabled, rendering fails unless:
 * `attemptTimeoutSeconds <= timeoutSeconds`
 * `intervalSeconds <= timeoutSeconds`
 
-These constraints reserve time for the migration and let the init container report its
-own message before the Job ends with a generic `DeadlineExceeded`. Keep them satisfied
-if you change any of these values.
+While the Temporal Job is enabled, whatever `readiness.enabled` says, rendering fails
+unless `timeoutSeconds + temporal.commandTimeoutSeconds < jobs.activeDeadlineSeconds`.
 
-The init containers use fixed small resources (10m CPU, 32Mi memory
-requests). They share the chart's `securityContext`: nonroot, read-only root
+These constraints reserve time for the migration and the last Temporal command, and let
+each container report its own message before the Job ends with a generic
+`DeadlineExceeded`. Keep them satisfied if you change any of these values.
+
+The `wait-postgres` init container uses fixed small resources (10m CPU, 32Mi memory
+requests). It shares the chart's `securityContext`: nonroot, read-only root
 filesystem, no privilege escalation, and dropped capabilities. A writable
 `/tmp` is mounted. The connection string and database driver errors are never printed.
 
-Set `readiness.enabled: false` to remove both init containers. The init
-containers are part of the Job spec, so toggling this value or changing
-`readiness.timeoutSeconds`, `intervalSeconds` or `attemptTimeoutSeconds` gives the
-affected Jobs new names. `readiness.migrationHeadroomSeconds` is checked at render only
-and renames no Job.
+Set `readiness.enabled: false` to remove the init container. It is part of the
+migrate Job spec, so toggling this value or changing `attemptTimeoutSeconds` renames
+only the migrate Job. Changing `readiness.timeoutSeconds` or `intervalSeconds` renames
+the Temporal Job, and the migrate Job while its init container is rendered.
+`readiness.migrationHeadroomSeconds` is checked at render only and renames no Job.
 
 The Helmfile's presync gates, checks that run before a release is synced, are
 optional for this chart. They give earlier feedback and can wait on the operator
@@ -269,9 +275,8 @@ or database release; the chart does not depend on them for correctness.
 
 ## Temporal prerequisites
 
-By default, `temporal.namespaceManagement.mode: verify` describes the requested
-namespace and requires its registered state. `temporal.searchAttributes.mode:
-verify` requires these five attributes to have type `Keyword`:
+`temporal.management` (default `verify`) selects what the Temporal Job does. Both modes
+require a registered namespace in which these five attributes have type `Keyword`:
 
 | Attribute | Type |
 | --- | --- |
@@ -281,41 +286,38 @@ verify` requires these five attributes to have type `Keyword`:
 | ClusterID | Keyword |
 | TenantUUID | Keyword |
 
-`namespaceManagement.mode: manage` creates a missing namespace with
-`namespaceManagement.retention` (default `72h`). It proves absence using a
-successful JSON namespace list before creation. It never changes an existing
-namespace's retention.
+`verify` describes the namespace and lists its search attributes; it never changes
+Temporal. `manage` first runs `temporal operator namespace create` with
+`temporal.namespaceRetention` (default `72h`) and accepts the CLI's `already exists`
+answer. It then creates all five attributes in one
+`temporal operator search-attribute create` call and runs the same checks as `verify`.
+It never changes an existing namespace's retention. The CLI checks every requested
+attribute's existing type before adding any, so a type conflict creates nothing.
 
-This mode needs namespace list, describe, and register permissions, plus cluster health
-when readiness is enabled. Verify mode needs describe only. Search-attribute
-verification needs list permission; `searchAttributes.mode: manage` also needs create.
+Verify mode needs permission to describe the namespace and list search attributes.
+Manage mode also needs permission to register the namespace and add search attributes.
 
-Manage mode retries read-only describe and list failures within the configured
-bound, including transport failures while the frontend is starting. It also
-retries a failed describe when listing shows the namespace already exists.
-No creation occurs unless a successful structured list proves absence. After a
-creation attempt, even on the last retry, the task runs up to `retry.attempts` further
-describes that must confirm the registered namespace. Search-attribute creation gets the
-same postcondition budget.
+The [Temporal prerequisite script](#temporal-prerequisite-script) retries every failed
+CLI command after `readiness.intervalSeconds`, until `readiness.timeoutSeconds`
+(default `300`) has passed since it started. This covers a frontend that is still
+starting, and also a wrong address or credential, which therefore costs the whole
+budget before the Job fails. Each command and its connection are limited to
+`temporal.commandTimeoutSeconds` (default `20`), so a command already running at the
+deadline can finish that much later. When the budget runs out, the Job fails with
+`Timed out during <phase> for namespace <ns> at <address>; last error:` followed by
+the last CLI output, or with `Time budget exhausted before ...` when no further command
+could start.
 
-`searchAttributes.mode: manage` creates missing attributes and checks the typed
-postcondition. Both search-attribute modes fail on conflicting types. In manage mode,
-the task checks all existing attribute types before creating any missing attributes.
+These failures are immediate:
 
-A failed creation is accepted only after an authenticated recheck proves the
-requested namespace or exact attribute type exists. Failed creation without
-that postcondition fails the Job.
+| Message | Cause |
+| --- | --- |
+| `Namespace <ns> has state '<state>', expected NAMESPACE_STATE_REGISTERED` | The namespace exists but is not registered, for example deprecated or deleted |
+| `Error: search attribute <name> already exists and has different type <type>` | Manage mode only: the CLI found an attribute with another type and created nothing |
+| `Search attribute <name> has type '<type or none>', expected Keyword (<mode> mode)` | An attribute is missing (`none`) or has another type |
 
-The Python task parses Temporal CLI JSON, rejects malformed responses,
-and applies `temporal.retry.commandTimeout` to each command and connection.
-Retries are bounded by `retry.attempts` and `retry.delaySeconds`. When the namespace
-still cannot be described, the Job fails with `Temporal namespace <ns> at <address>
-could not be described after <N> attempts (temporal.retry.attempts)`. In `verify` mode,
-the message adds that verify never creates the namespace and names `manage` mode. After
-a creation attempt, it says that no later describe confirmed the namespace. The
-shared Python Temporal module supplies authentication and validation for both
-Temporal tasks. The entire
-Job is capped by `jobs.activeDeadlineSeconds` (600 by default).
+Success prints `Namespace <ns> is registered with all five Keyword search attributes
+(<mode>)`. The entire Job is capped by `jobs.activeDeadlineSeconds` (600 by default).
 `jobs.backoffLimit` defaults to zero in this chart, preserving an initial failure for
 inspection. The Helmfile sets it to 1 (state key `bootstrap.jobs.backoffLimit`), so
 under Helmfile a failed pod is retried once before the Job fails.
@@ -336,15 +338,14 @@ temporal:
 
 With the Job off:
 
-* The Temporal Job and its `wait-temporal` init container are not rendered, the same way
-  `migrations.enabled: false` removes the migrate Job. The migrate Job and its
-  `wait-postgres` init container are unchanged.
+* The Temporal Job is not rendered, the same way `migrations.enabled: false` removes
+  the migrate Job. The migrate Job and its `wait-postgres` init container are
+  unchanged.
 * `temporal.address`, `temporal.namespace` and the `temporal.auth` credentials are no
   longer required, and the auth consistency rules do not run, because nothing reads
   them. The schema still checks their types and enums.
-* `temporal.namespaceManagement.mode: manage` and `temporal.searchAttributes.mode:
-  manage` are rejected, because nothing would create a missing namespace or search
-  attribute. Keep both at `verify`, the default.
+* `temporal.management: manage` is rejected, because nothing would create a missing
+  namespace or search attribute. Keep it at `verify`, the default.
 * Nothing in this release checks Temporal connectivity or authentication. Before NRO
   starts, the platform team must have registered the namespace and created all five
   Keyword search attributes listed above.
@@ -358,12 +359,17 @@ Under Helmfile the state key `temporal.bootstrapJob` sets this value; see the
 
 ## Temporal authentication
 
-The same address, namespace, and authentication mode apply to every CLI request,
-including the `wait-temporal` probe. Credentials may differ from NRO
-when bootstrap needs administration permissions.
+The same address, namespace, and authentication mode apply to every CLI request.
+Credentials may differ from NRO when bootstrap needs administration permissions.
 
-`none` uses plaintext gRPC. API-key mode enables verified server TLS and reads
-the key through `TEMPORAL_API_KEY`, never a CLI argument:
+The Job configures the Temporal CLI through environment variables, never command
+arguments: `TEMPORAL_TLS`, and for mTLS `TEMPORAL_TLS_CLIENT_CERT_PATH`,
+`TEMPORAL_TLS_CLIENT_KEY_PATH`, the optional `TEMPORAL_TLS_SERVER_CA_CERT_PATH` and
+`TEMPORAL_TLS_SERVER_NAME`. The script passes `--disable-config-file`, so no CLI
+configuration file in the image applies.
+
+`none` uses plaintext gRPC (`TEMPORAL_TLS=false`). API-key mode enables verified server
+TLS and reads the key from the Secret into `TEMPORAL_API_KEY`:
 
 ```yaml
 temporal:
@@ -374,7 +380,8 @@ temporal:
       key: api-key
 ```
 
-mTLS mounts an existing Secret read-only and enables hostname verification:
+mTLS mounts an existing Secret read-only at `/temporal-tls` and enables hostname
+verification:
 
 ```yaml
 temporal:
@@ -391,24 +398,25 @@ temporal:
 The schema and template validation reject conflicting credential modes while the
 Temporal Job is enabled.
 
-The default admin-tools image is published with Temporal CLI 1.6.2. The tasks
-follow the JSON and flag contracts of the [namespace operations](https://github.com/temporalio/cli/blob/v1.6.2/internal/temporalcli/commands.operator_namespace.go)
-and [search attribute operations](https://github.com/temporalio/cli/blob/v1.6.2/internal/temporalcli/commands.operator_search_attribute.go).
-Image overrides must preserve these contracts; `wait-temporal` also requires
-`temporal operator cluster health`.
+CLI errors appear in the Job log. They never contain the API key, but a TLS error can
+name a certificate file such as `/temporal-tls/client.crt`.
 
 ## Images
 
 | Key | Default | Used by |
 | --- | --- | --- |
 | `image` | None: your NRO build | The migrate Job and `wait-postgres` |
-| `adminTools.image` | Public `temporalio/admin-tools`, pinned by digest in `values.yaml` | The Temporal Job and `wait-temporal` |
+| `adminTools.image` | Public `temporalio/admin-tools`, pinned by digest in `values.yaml` | The Temporal Job |
 
-The default digest identifies the multiarchitecture image published as
-`1.29.6-tctl-1.18.4-cli-1.6.2`; both amd64 and arm64 contain Python 3.12.12 at
-`/usr/bin/python3`. Overrides must provide Python 3.12 or later and `temporal` on
-`PATH`. No pip packages or image build are needed. Newer admin-tools releases can
-remove Python; verify the runtime before changing the image.
+The default digest identifies the multiarchitecture (amd64 and arm64)
+`temporalio/admin-tools:1.32.0` image, which ships Temporal CLI 1.9.0 and no Python.
+An override must provide `/bin/sh`, `awk`, `date`, `sleep` and a `temporal` CLI on
+`PATH` whose `-o json` output and error texts match the 1.9.x releases: the script
+reads the namespace state and attribute types from the pretty-printed JSON and matches
+`already exists` and `has different type` in errors. Use the admin-tools image from the
+same Temporal release as the server, and run the
+[runtime image checks](../../VALIDATION.md#runtime-image-checks) against it before
+deploying it.
 
 Set exactly one of `tag` or `digest`. With a digest, clear `tag`. Helmfile uses
 `upstreamImages.temporalAdminTools` or the tag in `helmfile/locks/upstream.lock.json`,
@@ -418,20 +426,15 @@ external Temporal; this stack supports only tagged overrides for managed Tempora
 only the NRO application `image`, whose `/bin/database-ready` must support the
 retry flags documented above.
 
-## Mounted Python tasks
+## Temporal prerequisite script
 
-`files/nro-python/` is the single source for the native Helmfile tasks and the
-Temporal containers. Helm renders these files into an immutable ConfigMap and
-mounts them read-only at `/opt/nro-python`. Both Temporal containers run
-`python3 -I -B /opt/nro-python <task>`, with `HOME=/tmp`. The interpreter uses the
-mounted application directory without loading user site packages or writing bytecode.
-
-The ConfigMap name includes a hash of its filenames and contents. Changing code
-therefore changes the Temporal Job's volume reference and name; the migration Job
-is unchanged. The ConfigMap is omitted when the Temporal Job is disabled. The ConfigMap
-is an ordinary Helm release resource, so upgrades and uninstall manage it alongside the
-Jobs. `commonAnnotations` applies to the ConfigMap and the Jobs; no retention policy is
-added by default.
+`files/temporal-prerequisites.sh` is the Temporal Job's whole program. Helm reads it
+with `.Files.Get` and passes it inline to `/bin/sh -c`, so no ConfigMap or image build
+is involved. The script has no defaults: the Job sets `MODE`, `TEMPORAL_ADDRESS`,
+`TEMPORAL_NAMESPACE`, `NAMESPACE_RETENTION`, `TIMEOUT_SECONDS`, `INTERVAL_SECONDS` and
+`COMMAND_TIMEOUT_SECONDS` from the chart values, and the script exits before any CLI
+call when one is missing. The script is part of the Job spec and therefore of the Job
+name hash: editing it renames the Temporal Job and leaves the migrate Job unchanged.
 
 ## Reconciliation and security
 
@@ -439,8 +442,8 @@ Job names contain a deterministic SHA-256 prefix over the normalized rendered Jo
 spec plus explicit metadata inputs: labels, annotations, namespace, ServiceAccount
 inputs and `runToken`.
 Task commands, image references and readiness init containers are part of the spec.
-The mounted Python ConfigMap reference is part of the Temporal spec, so script
-changes produce a new Job without rebuilding an image.
+The inline Temporal script is part of the Temporal spec, so script changes produce a
+new Job without rebuilding an image.
 
 Image, command, target, Secret references, resources, scheduling, security, and
 readiness changes produce new names. There are no timestamps, random values,
@@ -454,7 +457,7 @@ contents behind an unchanged name, or to deliberately rerun
 migration/verification, change `runToken`. Secret reference changes produce new
 Jobs automatically.
 
-By default, uninstalling this chart deletes its Jobs, Python ConfigMap and ServiceAccount. It does
+By default, uninstalling this chart deletes its Jobs and ServiceAccount. It does
 not delete external Secrets, databases, namespaces, or search attributes.
 
 Both Jobs default to a nonroot UID/GID, `RuntimeDefault` seccomp, dropped Linux
@@ -462,12 +465,12 @@ capabilities, no privilege escalation, and a read-only root filesystem with a
 writable `/tmp`. Test image overrides against these settings.
 
 Kubernetes placement and security maps and `resources` are configurable.
-`imagePullSecrets` applies to both Jobs and all their init containers. Existing
+`imagePullSecrets` applies to both Jobs and the init container. Existing
 ServiceAccounts are supported via `serviceAccount.create: false` with an
 explicit name. No Kubernetes permissions are granted by this chart.
 
 NetworkPolicies installed elsewhere must allow DNS and each Job's
-PostgreSQL and Temporal connections, including those of the init containers.
+PostgreSQL and Temporal connections, including those of the init container.
 
 ## Offline checks
 
@@ -492,17 +495,21 @@ helm template nro-bootstrap ./charts/remediation-orchestrator-bootstrap \
   -f ./charts/remediation-orchestrator-bootstrap/ci/lint-values.yaml
 ```
 
+Before changing `adminTools.image` or the script, run the
+[runtime image checks](../../VALIDATION.md#runtime-image-checks); `bazel test` does not
+run them.
+
 The tests check positive and
 negative renders, Secret and auth shapes, complete spec hash changes, and
 ordinary Job ownership. They also run `helm lint --strict`, package the chart
 (`.helmignore` keeps `tests/` and `ci/` out) and check that the longest release name
 still gives Job names of at most 63 characters.
 
-They run Python tasks against controlled fakes. Stateful Temporal cases cover
-credentials, creation races, typed postconditions, malformed JSON, retry bounds and
+They run the Temporal prerequisite script against a scripted fake CLI, covering both
+modes, credential environment, type conflicts, retry budgets, deadlines and
 idempotence. PostgreSQL command wiring is checked here; the application's Go tests in
 `internal/postgresready` and `cmd/database-ready` cover
-unchanged DSNs, authenticated results, retries, deadlines and secret-free diagnostics. Gate tests verify password transport over stdin without a shell.
+unchanged DSNs, authenticated results, retries, deadlines and secret-free diagnostics.
 
 The tests do not replace live database migrations or live API-key and mTLS
 handshakes against your services. `bazel test //...` runs this suite together with

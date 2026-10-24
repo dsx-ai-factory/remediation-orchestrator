@@ -252,10 +252,10 @@ def production(env=None):
     return env
 
 
-def production_run(env, good=True, args=()):
+def production_run(env, good=True, args=(), sync_args=()):
     write_text(env["GATE_JSON_TRACE"], "")
     helmfile = ["helmfile", "--helm-binary", env["GATE_FIXTURE_DIR"] + "/helm", "-f", env["GATE_PRODUCTION_STATE"]]
-    result = command([*helmfile, *args, "sync", "--skip-deps", "--skip-refresh"], env=env, timeout=90)
+    result = command([*helmfile, *args, "sync", "--skip-deps", "--skip-refresh", *sync_args], env=env, timeout=90)
     check.eq(result.returncode == 0, good, "\n" + result.stdout + result.stderr)
     trace = [json.loads(line) for line in read_text(env["GATE_JSON_TRACE"]).splitlines() if line]
     # Map each upgraded release to its position in the combined helm/kubectl
@@ -284,25 +284,25 @@ def production_sync(env, expected_context, args=()):
     )
     check.eq(
         sorted(outcome.upgraded.keys()),
-        [
-            "cnpg",
-            "nro-bootstrap",
-            "nro-collector",
-            "nro-db",
-            "nro-temporal",
-            "nro-temporal-db",
-            "remediation-orchestrator",
-        ],
+        sorted(
+            [
+                "cnpg",
+                "nro-bootstrap",
+                "nro-collector",
+                "nro-db",
+                "nro-temporal",
+                "nro-temporal-db",
+                "remediation-orchestrator",
+            ]
+        ),
     )
     check.true(
         outcome.upgraded["nro-db"] < outcome.upgraded["nro-bootstrap"]
         and outcome.upgraded["nro-bootstrap"] < outcome.upgraded["remediation-orchestrator"]
     )
-    check.true(
-        outcome.upgraded["nro-temporal-db"] < temporal_gate
-        and temporal_gate < outcome.upgraded["nro-temporal"]
-        and outcome.upgraded["nro-temporal"] < outcome.upgraded["nro-bootstrap"]
-    )
+    order = [outcome.upgraded[name] for name in ["nro-temporal-db", "nro-temporal", "nro-bootstrap"]]
+    check.true(order == sorted(order), "Temporal ran out of order")
+    check.true(outcome.upgraded["nro-temporal-db"] < temporal_gate < outcome.upgraded["nro-temporal"])
     for call in upgrades:
         check.true("--wait" in call["args"] and "--wait-for-jobs" in call["args"])
         check.eq(flag(call, "--kube-context") or call["contextEnv"], expected_context)
@@ -365,6 +365,74 @@ def test_failing_database_gate_blocks_dependents():
         for name in blocked:
             check.false(name in outcome.upgraded, name + " upgraded after failed gate")
         check.true(outcome.upgraded[cluster] < gate_index)
+
+
+def test_selected_runtime_sync_runs_the_database_only_with_transitive_needs():
+    # Helmfile's selector contract: a selected release syncs alone unless
+    # --include-transitive-needs adds what it needs, here the Temporal database, before the
+    # servers.
+    env = production()
+    alone = production_run(env, args=["-l", "name=nro-temporal"])
+    check.eq(sorted(alone.upgraded), ["nro-temporal"])
+    chained = production_run(env, args=["-l", "name=nro-temporal"], sync_args=["--include-transitive-needs"])
+    check.true(
+        {"nro-temporal-db", "nro-temporal"} <= set(chained.upgraded)
+        and not {"nro-db", "nro-bootstrap", "remediation-orchestrator"} & set(chained.upgraded),
+        sorted(chained.upgraded),
+    )
+    check.true(
+        chained.upgraded["nro-temporal-db"] < chained.upgraded["nro-temporal"],
+        "selected sync ran nro-temporal before its database",
+    )
+
+
+def stack_command(env, command_name, state=None, selection=()):
+    """Run the real Helmfile with the fake Helm; returns the result and the tool calls it made."""
+    write_text(env["GATE_JSON_TRACE"], "")
+    args = [
+        "helmfile",
+        "--helm-binary",
+        env["GATE_FIXTURE_DIR"] + "/helm",
+        "-f",
+        ROOT + "/helmfile/helmfile.yaml.gotmpl",
+    ]
+    args += ["-e", "local"]
+    if state is not None:
+        path = env["GATE_FIXTURE_DIR"] + "/command state.json"
+        write_text(path, json.dumps(state))
+        args += ["--state-values-file", path]
+    result = command([*args, *selection, command_name, "--skip-deps"], env=env, timeout=90)
+    trace = [json.loads(line) for line in read_text(env["GATE_JSON_TRACE"]).splitlines() if line]
+    return result, trace
+
+
+def test_no_global_hook_precedes_release_operations():
+    # Gates are release presync hooks only: the state declares no global hook (such as a
+    # prepare hook) that could run before Helm diffs or changes a release.
+    env = setup()
+    for state in [None, {"temporal": {"values": {"serviceAccount": {"create": True}}}}]:
+        args = ["helmfile", "-f", ROOT + "/helmfile/helmfile.yaml.gotmpl", "-e", "local"]
+        if state is not None:
+            path = env["GATE_FIXTURE_DIR"] + "/build state.json"
+            write_text(path, json.dumps(state))
+            args += ["--state-values-file", path]
+        built = run([*args, "build"], env).stdout
+        document = json.loads(run(["yq", "-o", "json", "select(.releases)"], env, stdin=built).stdout)
+        check.false(document.get("hooks"), "the state declares global hooks: " + json.dumps(document.get("hooks")))
+
+
+def test_diff_and_apply_reach_helm_diff_with_managed_and_external_temporal():
+    for command_name, state in [
+        ["diff", None],
+        ["apply", None],
+        ["apply", {"temporal": {"mode": "external", "address": "temporal.example.invalid:7233", "web": False}}],
+    ]:
+        result, trace = stack_command(setup(), command_name, state)
+        check.eq(result.returncode, 0, command_name + "\n" + result.stdout + result.stderr)
+        check.true(
+            any(call["tool"] == "helm" and "diff" in call["args"] for call in trace),
+            command_name + " did not reach helm-diff\n" + result.stdout + result.stderr,
+        )
 
 
 def test_hanging_exec_deadline_terminates_active_descendants():

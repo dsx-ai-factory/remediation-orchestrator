@@ -224,13 +224,19 @@ def check_context(stack):
     ) % (log, shutil.which("helm"))
     wrapper = stack.write("context helm", wrapper_source)
     os.chmod(wrapper, 0o755)
+    # The last case renders nro-temporal, the pinned Temporal chart Helm renders natively, with
+    # a context holding a space and a slash.
     for expected, args in [
-        ["kind-remediation-orchestrator", ["-e", "local"]],
-        ["other-cluster", ["--kube-context", "other-cluster", "-e", "local"]],
-        ["", stack.env_args("dev")],
+        ["kind-remediation-orchestrator", ["-e", "local", *NRO_TEMPLATE]],
+        ["other-cluster", ["--kube-context", "other-cluster", "-e", "local", *NRO_TEMPLATE]],
+        ["", stack.env_args("dev") + NRO_TEMPLATE],
+        [
+            "target cluster/review",
+            ["--kube-context", "target cluster/review", "-e", "local", "-l", "name=nro-temporal", *RENDER],
+        ],
     ]:
         write_text(log, "")
-        stack.helmfile(["--helm-binary", wrapper] + args + NRO_TEMPLATE, stdout="context.yaml", stderr="context.log")
+        stack.helmfile(["--helm-binary", wrapper] + args, stdout="context.yaml", stderr="context.log")
         actual = []
         for line in read_text(log).splitlines():
             argv = json.loads(line)

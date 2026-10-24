@@ -6,22 +6,26 @@
 # NVIDIA Remediation Orchestrator (NRO): the full release graph.
 #
 #   cnpg (optional) -> nro-db, nro-temporal-db
-#   nro-temporal-db -> nro-temporal
-#   both databases + temporal -> nro-bootstrap
-#   bootstrap + nro-collector -> remediation-orchestrator
+#   nro-temporal-db -> nro-temporal (pre-install,pre-upgrade schema hook, then servers)
+#   nro-db, nro-temporal -> nro-bootstrap
+#   nro-bootstrap + nro-collector -> remediation-orchestrator
 #   database.mode or temporal.mode external omits that store's releases, needs and gates;
 #   telemetry.collector external or none omits nro-collector.
+# A selected sync runs these prerequisites only with --include-transitive-needs.
 #
 # local targets the kube context kind-remediation-orchestrator, which only --kube-context or
 # HELMFILE_KUBE_CONTEXT overrides; dev uses the context selected with --kube-context or
 # HELMFILE_KUBE_CONTEXT, or the current kubectl context by default.
 # Select kubeconfig with KUBECONFIG: native Helmfile's --kubeconfig reaches Helm,
 # but is not exposed to the presync hook processes.
-# Readiness gating: helm wait/waitForJobs plus presync gate scripts. Hooks are
-# presync only. Each gate runs before the release that consumes the service:
+# Readiness gating: helm wait/waitForJobs plus presync gate scripts. Hooks are presync only.
+# Each gate runs before the release that consumes the service:
 #   wait-for-cnpg-operator  before each database release (operator installed here or existing)
-#   wait-for-postgresql     before nro-temporal and nro-bootstrap (managed databases only)
-# Everything else relies on helm wait/waitForJobs and the bootstrap chart's init containers.
+#   wait-for-postgresql     before nro-temporal (Temporal database) and nro-bootstrap (NRO database)
+# The schema hook migrates both Temporal stores before Helm creates or updates the servers.
+# Everything else relies on helm wait/waitForJobs. In nro-bootstrap only the migrate Job waits
+# for PostgreSQL in an init container; the Temporal Job retries its namespace and
+# search-attribute commands itself.
 
 # State layers, later wins (maps merge, lists replace):
 #   environments/defaults.yaml -> environments/<env>.yaml -> --state-values-file
@@ -159,15 +163,22 @@ releases:
 
   - name: nro-temporal
     namespace: {{ $namespace }}
+    # The pinned temporal/temporal chart: its pre-install,pre-upgrade schema hook migrates both
+    # stores before Helm creates or updates the servers.
     chart: temporal/temporal
     version: {{ index $chartVersion "temporal/temporal" }}
     labels:
       component: temporal
     needs:
       - nro-temporal-db
+    # The schema hook's activeDeadlineSeconds is readiness.timeoutSeconds. Helm waits 60 seconds
+    # longer for this release only, so it is usually still waiting when the Job controller marks
+    # an overrunning hook DeadlineExceeded. This is diagnostic headroom, not a guarantee that Helm
+    # reports the Job's final status. Every other release keeps helmDefaults.timeout.
+    timeout: {{ add (int $v.readiness.timeoutSeconds) 60 }}
     values:
       - values/temporal.yaml.gotmpl
-      # State key `temporal.values`: last layer (values/passthrough.yaml.gotmpl).
+      # State key `temporal.values` (values/passthrough.yaml.gotmpl).
       - values/passthrough.yaml.gotmpl
     hooks:
       - events: [presync]
@@ -191,37 +202,29 @@ releases:
 
   - name: nro-bootstrap
     namespace: {{ $namespace }}
+    # The NRO migration and Temporal prerequisite Jobs, gated on the NRO database, which the
+    # migration Job uses. The Temporal Job's single temporal container retries until the
+    # server answers.
     chart: ../charts/remediation-orchestrator-bootstrap
     labels:
       component: bootstrap
-{{- /* External stores add no needs. */}}
 {{- if or $dbManaged $temporalManaged }}
     needs:
 {{- if $dbManaged }}
       - nro-db
 {{- end }}
 {{- if $temporalManaged }}
-      - nro-temporal-db
       - nro-temporal
 {{- end }}
 {{- end }}
     values:
       - values/bootstrap.yaml.gotmpl
-{{- if or $dbManaged $temporalManaged }}
-    # Each managed database, so the gates still hold when bootstrap is selected alone.
-    hooks:
 {{- if $dbManaged }}
+    hooks:
       - events: [presync]
         showlogs: true
         command: python3
         args: {{- include "gates.nroDbArgs" $gate | nindent 10 }}
-{{- end }}
-{{- if $temporalManaged }}
-      - events: [presync]
-        showlogs: true
-        command: python3
-        args: {{- include "gates.temporalDbArgs" $gate | nindent 10 }}
-{{- end }}
 {{- end }}
 
   - name: remediation-orchestrator

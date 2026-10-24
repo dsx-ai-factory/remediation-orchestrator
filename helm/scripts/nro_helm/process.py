@@ -3,8 +3,8 @@
 
 """Provide bounded subprocess execution and retry pauses for deployment tasks.
 
-Readiness gates, schema checks and Temporal operations pass monotonic deadlines
-so commands and sleeps fit their caller's time budget. Each command owns a
+Readiness gates and schema checks pass monotonic deadlines so commands and
+sleeps fit their caller's time budget. Each command owns a
 session whose entire process group is cleaned up, preventing credential helpers
 and streaming descendants from lingering after completion or interruption.
 """

@@ -1,21 +1,22 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Check rendered PostgreSQL and Temporal readiness init-container contracts.
+"""Check rendered PostgreSQL readiness and the Temporal Job's retry settings.
 
 Loaded by test_bootstrap.py, these real-Helm cases cover credential and security
 wiring, timing budgets and conditional enablement without contacting services.
-Temporal retry execution is covered separately in temporal_reconciliation.py;
-PostgreSQL retry behavior belongs to the Go client tests.
+The migrate Job waits for PostgreSQL in a wait-postgres init container; the
+Temporal Job has no init container and retries inside its own script, whose
+execution is covered in temporal_script.py. PostgreSQL retry behavior belongs to
+the Go client tests.
 """
 
 import json
 from nrotest.helpers import check, has, lacks
 from bootstrap_fixtures import (
     A64,
-    ADMIN_IMAGE,
     B64,
-    MOUNTED_COMMAND,
+    envmap,
     fixture,
     init,
     jobs,
@@ -23,36 +24,34 @@ from bootstrap_fixtures import (
     ok,
     render,
     render_fail,
+    temporal_container,
 )
+
+
+def temporal_values(js, *names):
+    environment = envmap(temporal_container(js["temporal"]))
+    return [environment[name]["value"] for name in names]
 
 
 def test_default_init_containers():
     js = jobs()
-    for component, name in [("migrate", "wait-postgres"), ("temporal", "wait-temporal")]:
-        pod = js[component]["spec"]["template"]["spec"]
-        check.eq([container["name"] for container in pod["initContainers"]], [name])
-        init_container = init(js[component], name)
-        check.eq(init_container["imagePullPolicy"], "IfNotPresent")
-        check.eq(init_container["securityContext"]["readOnlyRootFilesystem"], True)
-        check.eq(init_container["securityContext"]["allowPrivilegeEscalation"], False)
-        check.eq(init_container["securityContext"]["capabilities"], {"drop": ["ALL"]})
-        check.eq(init_container["resources"]["requests"], {"cpu": "10m", "memory": "32Mi"})
-        check.true("memory" in init_container["resources"]["limits"])
-        check.eq(next_named(pod.get("volumes", []), "nro-tools"), None)
+    pod = js["migrate"]["spec"]["template"]["spec"]
+    check.eq([container["name"] for container in pod["initContainers"]], ["wait-postgres"])
     postgres = init(js["migrate"], "wait-postgres")
-    migrate = js["migrate"]["spec"]["template"]["spec"]["containers"][0]
+    check.eq(postgres["imagePullPolicy"], "IfNotPresent")
+    check.eq(postgres["securityContext"]["readOnlyRootFilesystem"], True)
+    check.eq(postgres["securityContext"]["allowPrivilegeEscalation"], False)
+    check.eq(postgres["securityContext"]["capabilities"], {"drop": ["ALL"]})
+    check.eq(postgres["resources"]["requests"], {"cpu": "10m", "memory": "32Mi"})
+    check.true("memory" in postgres["resources"]["limits"])
+    check.eq(next_named(pod.get("volumes", []), "nro-tools"), None)
+    migrate = pod["containers"][0]
     check.eq(postgres["image"], migrate["image"])
     check.eq(postgres["image"], "registry.example.invalid/remediation-orchestrator:user-build")
     check.eq(postgres["securityContext"], migrate["securityContext"])
     check.eq(postgres["volumeMounts"], migrate["volumeMounts"])
     check.eq(postgres["command"], ["/bin/database-ready"])
     check.eq(postgres["args"], ["--wait-seconds", "300", "--interval-seconds", "3", "--timeout-seconds", "10"])
-    temporal = init(js["temporal"], "wait-temporal")
-    check.eq(temporal["image"], ADMIN_IMAGE)
-    check.eq(
-        temporal["command"] + temporal.get("args", []),
-        MOUNTED_COMMAND + ["wait-temporal"],
-    )
     ok(
         "PostgreSQL credentials and Secret identity",
         js,
@@ -62,15 +61,11 @@ def test_default_init_containers():
         '.READINESS_SECRET_NAME.value == "remediation-orchestrator-db" and .READINESS_SECRET_KEY.value == "uri" and '
         '(has("READINESS_TIMEOUT_SECONDS") or has("READINESS_INTERVAL_SECONDS") or has("READINESS_ATTEMPT_TIMEOUT_SECONDS") | not)',
     )
-    ok(
-        "Temporal defaults",
-        js,
-        'init(.temporal; "wait-temporal") | envmap | '
-        '.TEMPORAL_ADDRESS.value == "temporal-frontend:7233" and .TEMPORAL_NAMESPACE.value == "remediation-orchestrator" and '
-        '.NAMESPACE_MODE.value == "verify" and .READINESS_TIMEOUT_SECONDS.value == "300"',
+    check.eq(js["temporal"]["spec"]["template"]["spec"].get("initContainers"), None)
+    check.eq(
+        temporal_values(js, "MODE", "TIMEOUT_SECONDS", "INTERVAL_SECONDS", "COMMAND_TIMEOUT_SECONDS"),
+        ["verify", "300", "3", "20"],
     )
-    check.eq(init(js["migrate"], "wait-temporal"), None)
-    check.eq(init(js["temporal"], "wait-postgres"), None)
 
 
 def test_readiness_disabled():
@@ -151,7 +146,7 @@ def test_migration_secret_override_and_tls_mounts_reach_wait_postgres():
 def test_tools_image_digest_and_default_numeric_user():
     js = jobs(["--set", "adminTools.image.tag=", "--set", "adminTools.image.digest=sha256:" + B64])
     pod = js["temporal"]["spec"]["template"]["spec"]
-    for c in pod["containers"] + pod["initContainers"]:
+    for c in pod["containers"] + pod.get("initContainers", []):
         check.eq(c["image"], "temporalio/admin-tools@sha256:" + B64)
         check.eq(c["securityContext"].get("runAsUser", pod["securityContext"].get("runAsUser")), 10001)
 
@@ -167,7 +162,7 @@ def test_wait_postgres_shares_app_image_and_security_context():
         check.eq(postgres[key], migrate[key], key)
     check.eq(postgres["imagePullPolicy"], "Always")
     check.eq(postgres["securityContext"]["runAsUser"], 20001)
-    check.eq(init(js["temporal"], "wait-temporal")["securityContext"]["runAsUser"], 20001)
+    check.eq(temporal_container(js["temporal"])["securityContext"]["runAsUser"], 20001)
 
 
 def test_deadline_and_interval_are_projected():
@@ -176,37 +171,35 @@ def test_deadline_and_interval_are_projected():
         init(js["migrate"], "wait-postgres")["args"],
         ["--wait-seconds", "90", "--interval-seconds", "7", "--timeout-seconds", "10"],
     )
-    ok(
-        "Temporal deadline and interval",
-        js,
-        'init(.temporal; "wait-temporal") | envmap | .READINESS_TIMEOUT_SECONDS.value == "90" and .READINESS_INTERVAL_SECONDS.value == "7"',
-    )
+    check.eq(temporal_values(js, "TIMEOUT_SECONDS", "INTERVAL_SECONDS"), ["90", "7"])
 
 
 def test_attempt_timeout_is_projected_to_wait_postgres_only():
+    baseline = jobs()
     for args, expected in [([], "10"), (["--set", "readiness.attemptTimeoutSeconds=25"], "25")]:
         js = jobs(args)
         postgres = init(js["migrate"], "wait-postgres")
         check.eq(postgres["args"], ["--wait-seconds", "300", "--interval-seconds", "3", "--timeout-seconds", expected])
         ok(
-            "timing environment belongs only to Temporal",
+            "timing environment stays out of wait-postgres",
             js,
-            '(init(.migrate; "wait-postgres") | envmap | '
-            'has("READINESS_TIMEOUT_SECONDS") or has("READINESS_INTERVAL_SECONDS") or has("READINESS_ATTEMPT_TIMEOUT_SECONDS") | not) and '
-            '(init(.temporal; "wait-temporal") | envmap | has("READINESS_ATTEMPT_TIMEOUT_SECONDS") | not)',
+            'init(.migrate; "wait-postgres") | envmap | '
+            'has("READINESS_TIMEOUT_SECONDS") or has("READINESS_INTERVAL_SECONDS") or has("READINESS_ATTEMPT_TIMEOUT_SECONDS") | not',
         )
+        check.eq(js["temporal"], baseline["temporal"])
 
 
 def test_readiness_budget_validation():
     # Readiness time plus the reserved migration headroom must be strictly below the
     # Job deadline: with the default 60s headroom and 600s deadline, 539 + 60 is
     # accepted and 540 + 60 is rejected.
+    # The Temporal Job's own budget check is off where it would mask the migrate boundary.
     for setting in [
         "readiness.timeoutSeconds=539",
-        "readiness.timeoutSeconds=600,readiness.migrationHeadroomSeconds=0,jobs.activeDeadlineSeconds=601",
+        "readiness.timeoutSeconds=600,readiness.migrationHeadroomSeconds=0,jobs.activeDeadlineSeconds=601,temporal.job.enabled=false",
         "readiness.attemptTimeoutSeconds=300,readiness.intervalSeconds=300",
-        "readiness.enabled=false,readiness.timeoutSeconds=900",
-        "migrations.enabled=false,readiness.timeoutSeconds=900",
+        "readiness.enabled=false,readiness.timeoutSeconds=900,temporal.job.enabled=false",
+        "migrations.enabled=false,readiness.timeoutSeconds=579",
     ]:
         render(["--set", setting])
     budget = (
@@ -228,27 +221,30 @@ def test_readiness_budget_validation():
         has(render_fail(["--set", setting]), message)
 
 
-def test_manage_mode_is_passed_to_wait_temporal():
-    ok(
-        "manage mode",
-        jobs(["-f", fixture("manage")]),
-        '(init(.temporal; "wait-temporal") | envmap).NAMESPACE_MODE.value == "manage"',
+def test_temporal_budget_validation():
+    # The Temporal Job retries for readiness.timeoutSeconds whatever readiness.enabled
+    # and migrations.enabled say, and its last command may run commandTimeoutSeconds longer.
+    budget = (
+        "readiness.timeoutSeconds plus temporal.commandTimeoutSeconds must be less than jobs.activeDeadlineSeconds"
+        " (%s): the Temporal Job's last command may finish that long after its retry budget"
     )
+    for toggle in ["migrations.enabled=false", "readiness.enabled=false"]:
+        for setting, message in [
+            ("readiness.timeoutSeconds=580", budget % "580 + 20 >= 600"),
+            ("temporal.commandTimeoutSeconds=100,jobs.activeDeadlineSeconds=400", budget % "300 + 100 >= 400"),
+        ]:
+            has(render_fail(["--set", toggle + "," + setting]), message)
+        # Only the Job deadline bounds commandTimeoutSeconds; pauses are clamped by the script.
+        render(["--set", toggle + ",readiness.timeoutSeconds=10"])
+        render(["--set", toggle + ",readiness.timeoutSeconds=100,temporal.commandTimeoutSeconds=101"])
+        render(["--set", toggle + ",readiness.intervalSeconds=301"])
+    render(["--set", "temporal.job.enabled=false,migrations.enabled=false,readiness.timeoutSeconds=900"])
 
 
-def test_wait_temporal_auth_and_tls():
-    ok(
-        "mtls",
-        jobs(["-f", fixture("mtls")]),
-        """init(.temporal; "wait-temporal") as $c | ($c | envmap) as $e |
-      $e.AUTH_MODE.value == "mtls" and $e.TLS_CA_KEY.value == "ca.pem" and $e.TLS_SERVER_NAME.value == "temporal.example.invalid" and
-      any($c.volumeMounts[]; . == {"name":"temporal-tls","mountPath":"/temporal-tls","readOnly":true}) and
-      $c.volumeMounts == .temporal.spec.template.spec.containers[0].volumeMounts""",
-    )
-    ok(
-        "apiKey",
-        jobs(["-f", fixture("api-key")]),
-        '(init(.temporal; "wait-temporal") | envmap).TEMPORAL_API_KEY as $k | $k.valueFrom.secretKeyRef == {"name":"temporal-api-key","key":"token"} and ($k | has("value") | not)',
+def test_manage_mode_is_passed_to_temporal_job():
+    check.eq(
+        temporal_values(jobs(["-f", fixture("manage")]), "MODE", "NAMESPACE_RETENTION"),
+        ["manage", "24h"],
     )
 
 
@@ -257,7 +253,7 @@ def test_disabled_temporal_job_still_renders_migrate_job():
     check.eq(sorted(js.keys()), ["migrate"])
     check.true(init(js["migrate"], "wait-postgres") is not None)
     check.eq(js["migrate"], jobs()["migrate"])
-    lacks(json.dumps(js), "wait-temporal")
+    lacks(json.dumps(js), "TEMPORAL_ADDRESS")
 
 
 def test_disabled_temporal_job_needs_no_temporal_settings():
@@ -282,20 +278,12 @@ def test_disabled_temporal_job_needs_no_temporal_settings():
 
 
 def test_disabled_temporal_job_rejects_manage_modes():
-    for key, message in [
-        (
-            "namespaceManagement",
-            "with the Temporal Job off nothing would manage the namespace; create it outside this chart and set the mode to verify",
-        ),
-        (
-            "searchAttributes",
-            "with the Temporal Job off nothing would manage the search attributes; register them outside this chart and set the mode to verify",
-        ),
-    ]:
-        has(
-            render_fail(["-f", fixture("temporal-job-disabled"), "--set", "temporal." + key + ".mode=manage"]),
-            "temporal." + key + ".mode=manage requires temporal.job.enabled=true: " + message,
-        )
+    has(
+        render_fail(["-f", fixture("temporal-job-disabled"), "--set", "temporal.management=manage"]),
+        "temporal.management=manage requires temporal.job.enabled=true: with the Temporal Job off nothing would"
+        " create a missing namespace or search attribute; prepare them outside this chart and set"
+        " temporal.management: verify",
+    )
 
 
 def test_enabled_temporal_job_requires_temporal_settings():
@@ -308,9 +296,10 @@ def test_enabled_temporal_job_requires_temporal_settings():
 
 
 def test_toggling_readiness_changes_job_names():
+    # readiness.enabled only adds or removes wait-postgres; the Temporal Job retries on its own.
     enabled, disabled = jobs(), jobs(["--set", "readiness.enabled=false"])
-    for key in enabled:
-        check.ne(enabled[key]["metadata"]["name"], disabled[key]["metadata"]["name"])
+    check.ne(enabled["migrate"]["metadata"]["name"], disabled["migrate"]["metadata"]["name"])
+    check.eq(disabled["temporal"], enabled["temporal"])
     check.eq(disabled, jobs(["--set", "readiness.enabled=false"]))
 
 
@@ -369,18 +358,4 @@ def test_tools_image_changes_only_jobs_that_execute_tools():
                 check.ne(
                     changed["temporal"]["metadata"]["name"], baseline["temporal"]["metadata"]["name"], image_setting
                 )
-                pod = changed["temporal"]["spec"]["template"]["spec"]
-                check.true(all(c["image"] == pod["containers"][0]["image"] for c in pod.get("initContainers", [])))
-
-
-def test_scripts_are_bounded_and_quiet():
-    # Jobs invoke binaries or Python tasks directly, without shell tracing.
-    # PostgreSQL retry/deadline behavior is covered by the Go client tests.
-    for job in jobs().values():
-        pod = job["spec"]["template"]["spec"]
-        for container in pod["containers"] + pod.get("initContainers", []):
-            check.true(
-                container["command"] in [["/bin/maestro"], ["/bin/database-ready"]]
-                or container["command"][:4] == MOUNTED_COMMAND
-            )
-            lacks(json.dumps(container.get("args", [])), "set -x")
+                check.eq(changed["temporal"]["spec"]["template"]["spec"].get("initContainers"), None)

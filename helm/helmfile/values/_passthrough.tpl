@@ -4,7 +4,7 @@
  */}}
 
 {{/* The managed upstream releases' passthrough keys and the upstream image overrides.
-passthrough.yaml.gotmpl writes the passthrough as each release's last values layer;
+passthrough.yaml.gotmpl writes the passthrough as each release's values layer after the stack's;
 upstream.validate runs once when the Helmfile state loads, before
 release selection, so every command checks the whole state. */}}
 
@@ -56,20 +56,26 @@ temporal.values:
   web.enabled: {from: temporal.web}
   web.service.port: {fixed: "the NRO Temporal UI proxy targets nro-temporal-web:8080"}
   server.replicaCount: {from: temporal.replicas}
-  server.config.numHistoryShards: {from: temporal.historyShards}
+  server.config.persistence.numHistoryShards: {from: temporal.historyShards}
   server.frontend.service.port: {fixed: "NRO and the bootstrap Jobs dial nro-temporal-frontend on port 7233"}
   server.config.persistence.defaultStore: {fixed: "the stores are the nro-temporal-db databases temporal and temporal_visibility"}
+  server.config.persistence.visibilityStore: {fixed: "the stores are the nro-temporal-db databases temporal and temporal_visibility"}
 {{- range $store := list "default" "visibility" }}
-  server.config.persistence.{{ $store }}.driver: {fixed: "the stores are the nro-temporal-db databases temporal and temporal_visibility"}
-{{- range $field := list "driver" "host" "port" "database" "user" "password" "existingSecret" "secretName" "secretKey" }}
-  server.config.persistence.{{ $store }}.sql.{{ $field }}: {fixed: "the stores are the nro-temporal-db databases temporal and temporal_visibility, read with Secret nro-temporal-db-app"}
+  server.config.persistence.datastores.{{ $store }}.cassandra: {fixed: "the persistence is the managed PostgreSQL cluster nro-temporal-db"}
+  server.config.persistence.datastores.{{ $store }}.elasticsearch: {fixed: "the persistence is the managed PostgreSQL cluster nro-temporal-db"}
+{{- range $field := list "pluginName" "databaseName" "connectAddr" "host" "port" "connectProtocol" "user" "password" "passwordCommand" "existingSecret" "secretKey" "createDatabase" "manageSchema" }}
+  server.config.persistence.datastores.{{ $store }}.sql.{{ $field }}: {fixed: "the stores are the nro-temporal-db databases temporal and temporal_visibility, read with Secret nro-temporal-db-app; the release's pre-install hook migrates both"}
 {{- end }}
 {{- end }}
-  cassandra.enabled: {fixed: "the persistence is the managed PostgreSQL cluster nro-temporal-db"}
-  mysql.enabled: {fixed: "the persistence is the managed PostgreSQL cluster nro-temporal-db"}
-  elasticsearch.enabled: {fixed: "the persistence is the managed PostgreSQL cluster nro-temporal-db"}
-  elasticsearch.external: {fixed: "the visibility store is the managed PostgreSQL database temporal_visibility, which the bootstrap Jobs prepare"}
-  server.config.tls: {fixed: "NRO and the bootstrap Jobs connect as temporal.auth says, plain gRPC in managed mode; the chart's frontend TLS has no client wiring"}
+  # Two inputs turn on server TLS: the server.tls stanza (volumes, mounts and a generated
+  # config.tls block) and the raw server.config.tls merged on top of it.
+  server.tls: {fixed: "NRO and the bootstrap Jobs connect as temporal.auth says, plain gRPC in managed mode"}
+  server.config.tls: {fixed: "NRO and the bootstrap Jobs connect as temporal.auth says, plain gRPC in managed mode"}
+  server.enabled: {fixed: "nro-temporal runs the Temporal server"}
+  server.config.namespaces.create: {fixed: "the bootstrap Jobs register the NRO namespace and search attributes; the chart's namespace Job would duplicate them"}
+  schema.useHelmHooks: {fixed: "the schema Job runs as the release's pre-install,pre-upgrade hook so both stores are migrated before the servers roll"}
+  schema.enabled: {fixed: "the schema Job always runs as the release's pre-install,pre-upgrade hook"}
+  schema.activeDeadlineSeconds: {from: readiness.timeoutSeconds}
 telemetry.values:
   fullnameOverride: {fixed: "NRO exports to nro-collector.<namespace>.svc:4318"}
   nameOverride: {fixed: "NRO exports to nro-collector.<namespace>.svc:4318"}
@@ -103,6 +109,25 @@ telemetry.values:
 {{- index (index .values (first $parts)) (last $parts) | default dict | toYaml -}}
 {{- end -}}
 
+{{/* Fails on any map key under node that starts with helm.sh/ or meta.helm.sh/, walking maps and
+lists. Strings, such as extraObjects manifests, are not walked. Args: node, path (for messages). */}}
+{{- define "passthrough.reservedKeys" -}}
+{{- $path := .path -}}
+{{- if kindIs "map" .node -}}
+{{- range $key, $value := .node -}}
+{{- $at := printf "%s.%s" $path $key -}}
+{{- if or (hasPrefix "helm.sh/" $key) (hasPrefix "meta.helm.sh/" $key) -}}
+{{- fail (printf "%s sets a Helm lifecycle annotation: the stack owns helm.sh/* and meta.helm.sh/* (hook ordering, delete policies, resource retention and release ownership)" $at) -}}
+{{- end -}}
+{{- include "passthrough.reservedKeys" (dict "node" $value "path" $at) -}}
+{{- end -}}
+{{- else if kindIs "slice" .node -}}
+{{- range $i, $item := .node -}}
+{{- include "passthrough.reservedKeys" (dict "node" $item "path" (printf "%s[%d]" $path $i)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Fail-closed checks of the passthrough keys and upstreamImages. Args: the state. The state
 schema (helmfile/state.schema.json) has checked every kind, key and mode, including that
 remediation-orchestrator.temporal.uiProxy is a map, and validate (helmfile/_validate.tpl) the
@@ -131,6 +156,13 @@ form of every image override. */}}
 {{- fail (printf "telemetry.values is used only with telemetry.collector=managed; with telemetry.collector=%s there is no nro-collector release" $v.telemetry.collector) -}}
 {{- end -}}
 
+{{- /* temporal.values.schema carries the schema hook's ordering, so a schema that is not a map is
+reported against schema.useHelmHooks rather than the first protected schema key in sort order. */ -}}
+{{- $temporal := index $passthrough "temporal.values" -}}
+{{- if and (hasKey $temporal "schema") (not (kindIs "map" (index $temporal "schema"))) -}}
+{{- fail (printf "temporal.values.schema must be a map of chart values (got %s): it holds schema.useHelmHooks, which the stack sets" (include "passthrough.kind" (index $temporal "schema"))) -}}
+{{- end -}}
+
 {{- /* No passthrough may set, or replace a parent of, a value the stack wires. */ -}}
 {{- range $key, $protected := include "passthrough.protected" . | fromYaml -}}
 {{- $values := index $passthrough $key -}}
@@ -154,6 +186,26 @@ form of every image override. */}}
 {{- else -}}
 {{- $present = false -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- /* The stack owns every Helm lifecycle annotation: chart 1.x writes schema.jobAnnotations after
+its own hook annotations, so an operator helm.sh/hook would move the schema Job after the servers. */ -}}
+{{- include "passthrough.reservedKeys" (dict "node" $temporal "path" "temporal.values") -}}
+
+{{- /* Chart 1.x appends admintools.additionalEnv after the SQL_* variables it wires into the schema
+hook's migration containers, and Kubernetes keeps the last duplicate, so these names would point the
+migration at another database. Other names, envFrom (which explicit env overrides) and the SQL_TLS*
+and SQL_CONNECT_ATTRIBUTES tuning stay open. */ -}}
+{{- $admintools := index $temporal "admintools" -}}
+{{- if kindIs "map" $admintools -}}
+{{- $adminEnv := index $admintools "additionalEnv" -}}
+{{- if kindIs "slice" $adminEnv -}}
+{{- range $i, $entry := $adminEnv -}}
+{{- if and (kindIs "map" $entry) (has (toString (index $entry "name")) (list "SQL_PLUGIN" "SQL_HOST" "SQL_PORT" "SQL_DATABASE" "SQL_USER" "SQL_PASSWORD")) -}}
+{{- fail (printf "temporal.values.admintools.additionalEnv[%d] sets %s, which the stack wires: the schema hook's migration containers reach the nro-temporal-db stores with SQL_PLUGIN, SQL_HOST, SQL_PORT, SQL_DATABASE, SQL_USER and SQL_PASSWORD (Secret nro-temporal-db-app), and a later duplicate would override them; remove the entry" $i (toString (index $entry "name"))) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

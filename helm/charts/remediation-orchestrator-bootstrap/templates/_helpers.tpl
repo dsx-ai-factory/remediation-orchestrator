@@ -35,27 +35,6 @@
 {{- printf "%s:%s" .repository .tag -}}
 {{- end -}}
 {{- end -}}
-{{- define "remediation-orchestrator-bootstrap.taskPaths" -}}
-{{- $paths := list -}}
-{{- range $path, $_ := .Files.Glob "files/nro-python/**" -}}
-{{- if hasSuffix ".py" $path -}}
-{{- $paths = append $paths $path -}}
-{{- end -}}
-{{- end -}}
-{{- $paths | sortAlpha | toJson -}}
-{{- end -}}
-{{/* Flat ConfigMap keys also provide a deterministic filename-and-content hash. */}}
-{{- define "remediation-orchestrator-bootstrap.taskData" -}}
-{{- $data := dict -}}
-{{- range $path := include "remediation-orchestrator-bootstrap.taskPaths" . | fromJsonArray -}}
-{{- if hasKey $data (base $path) -}}{{- fail (printf "duplicate Python ConfigMap filename: %s" (base $path)) -}}{{- end -}}
-{{- $_ := set $data (base $path) ($.Files.Get $path) -}}
-{{- end -}}
-{{- $data | toJson -}}
-{{- end -}}
-{{- define "remediation-orchestrator-bootstrap.taskConfigMapName" -}}
-{{- printf "%s-tasks-%s" (include "remediation-orchestrator-bootstrap.fullname" .) (include "remediation-orchestrator-bootstrap.taskData" . | sha256sum | trunc 12) -}}
-{{- end -}}
 {{- define "remediation-orchestrator-bootstrap.validate" -}}
 {{- range $annotations := list .Values.commonAnnotations .Values.podAnnotations .Values.serviceAccount.annotations -}}
 {{- range $key, $_ := $annotations -}}
@@ -95,8 +74,9 @@
 {{- $_ := set $mountPaths $mount true -}}
 {{- end -}}
 {{- /* Temporal settings matter only to the Temporal Job. With it off the schema stops requiring
-temporal.address and temporal.namespace, the auth rules do not apply, and manage modes are
-rejected because nothing would act on them. */ -}}
+temporal.address and temporal.namespace, the auth rules do not apply, and manage is rejected
+because nothing would act on it. The Job's retry budget is readiness.timeoutSeconds whatever
+readiness.enabled says, and its last command may run commandTimeoutSeconds beyond that. */ -}}
 {{- $temporal := .Values.temporal -}}
 {{- if $temporal.job.enabled -}}
 {{- $auth := $temporal.auth -}}
@@ -107,9 +87,14 @@ rejected because nothing would act on them. */ -}}
 {{- else -}}
 {{- if or $auth.apiKey.existingSecret $auth.mtls.existingSecret $auth.mtls.caKey $auth.mtls.serverName -}}{{- fail "temporal.auth.mode=none cannot populate authentication settings" -}}{{- end -}}
 {{- end -}}
-{{- else -}}
-{{- if eq $temporal.namespaceManagement.mode "manage" -}}{{- fail "temporal.namespaceManagement.mode=manage requires temporal.job.enabled=true: with the Temporal Job off nothing would manage the namespace; create it outside this chart and set the mode to verify" -}}{{- end -}}
-{{- if eq $temporal.searchAttributes.mode "manage" -}}{{- fail "temporal.searchAttributes.mode=manage requires temporal.job.enabled=true: with the Temporal Job off nothing would manage the search attributes; register them outside this chart and set the mode to verify" -}}{{- end -}}
+{{- $timeout := int .Values.readiness.timeoutSeconds -}}
+{{- $commandTimeout := int $temporal.commandTimeoutSeconds -}}
+{{- $deadline := int .Values.jobs.activeDeadlineSeconds -}}
+{{- if ge (add $timeout $commandTimeout) $deadline -}}
+{{- fail (printf "readiness.timeoutSeconds plus temporal.commandTimeoutSeconds must be less than jobs.activeDeadlineSeconds (%d + %d >= %d): the Temporal Job's last command may finish that long after its retry budget" $timeout $commandTimeout $deadline) -}}
+{{- end -}}
+{{- else if eq $temporal.management "manage" -}}
+{{- fail "temporal.management=manage requires temporal.job.enabled=true: with the Temporal Job off nothing would create a missing namespace or search attribute; prepare them outside this chart and set temporal.management: verify" -}}
 {{- end -}}
 {{- end -}}
 {{- define "remediation-orchestrator-bootstrap.podCommon" -}}

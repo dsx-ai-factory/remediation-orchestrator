@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */}}
 
-{{- /* Last values layer of a managed upstream release: the state passthrough key that reaches
-it (passthrough.releases in _passthrough.tpl), after the fail-closed checks. Maps merge, lists
-replace, as for every Helm values layer. */ -}}
+{{- /* Passthrough values layer of a managed upstream release, after the stack's values: the
+state passthrough key that reaches it (passthrough.releases in _passthrough.tpl), after the
+fail-closed checks. Maps merge, lists replace, as for every Helm values layer. It is the
+last layer. */ -}}
 {{- $v := .StateValues -}}
 {{- $stateKey := "" -}}
 {{- range $key, $releases := include "passthrough.releases" . | fromYaml -}}
@@ -14,4 +15,5 @@ replace, as for every Helm values layer. */ -}}
 {{- if not $stateKey -}}
 {{- fail (printf "values/passthrough.yaml.gotmpl: no passthrough state key reaches release %s" .Release.Name) -}}
 {{- end -}}
-{{ include "passthrough.get" (dict "values" $v "key" $stateKey) }}
+{{- $values := include "passthrough.get" (dict "values" $v "key" $stateKey) -}}
+{{ $values }}

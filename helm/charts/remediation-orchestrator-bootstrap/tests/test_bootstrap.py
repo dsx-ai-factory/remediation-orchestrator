@@ -4,8 +4,8 @@
 """Run the bootstrap chart's component case modules through the shared test runner.
 
 This command-line entrypoint runs all cases or selects existing test names from
-its arguments. It assembles chart-contract, mounted-code, readiness and Temporal
-reconciliation cases while their implementations and fixtures remain separate.
+its arguments. It assembles chart-contract, packaging, readiness and Temporal
+script cases while their implementations and fixtures remain separate.
 """
 
 from pathlib import Path
@@ -15,11 +15,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
 
 import chart_contracts
-import mounted_code
+import chart_packaging
 import readiness
-import temporal_reconciliation
+import temporal_script
 from nrotest.helpers import run_suite
 
 
 if __name__ == "__main__":
-    run_suite(globals(), modules=(chart_contracts, mounted_code, readiness, temporal_reconciliation))
+    run_suite(globals(), modules=(chart_contracts, chart_packaging, readiness, temporal_script))

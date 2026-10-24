@@ -47,7 +47,7 @@ not show runtime traffic, installation stages or namespace boundaries.
 ```mermaid
 flowchart TB
     accTitle: Helmfile release dependencies with managed backing services
-    accDescr: Upstream charts provide the CNPG operator, two PostgreSQL clusters, Temporal and the collector. The operator precedes both database releases. Temporal waits for its database. Bootstrap waits for both databases and Temporal. NRO waits for bootstrap and the collector. Groups identify chart sources, not installation stages or namespaces.
+    accDescr: Upstream charts provide the CNPG operator, two PostgreSQL clusters, Temporal and the collector. The operator precedes both database releases. Temporal waits for its database. Bootstrap waits for the NRO database and Temporal. NRO waits for bootstrap and the collector. Groups identify chart sources, not installation stages or namespaces.
 
     subgraph upstream["Upstream charts"]
         operator["cnpg"]
@@ -66,7 +66,6 @@ flowchart TB
     operator --> temporalDatabase
     temporalDatabase --> temporal
     database --> bootstrap
-    temporalDatabase --> bootstrap
     temporal --> bootstrap
     bootstrap --> nro
     collector --> nro
@@ -117,10 +116,10 @@ upstream version bump means reviewing that mapping.
 
 The bootstrap chart runs up to two ordinary Kubernetes Jobs, not Helm hooks:
 
-| Job | Init container | Main work |
+| Job | Waits with | Main work |
 | --- | --- | --- |
-| `<fullname>-migrate-<hash>` | `wait-postgres`: authenticated pgx `SELECT 1` through the NRO image | `/bin/maestro migrate` with the NRO image |
-| `<fullname>-temporal-<hash>` | `wait-temporal`: Temporal frontend answers | create or verify the namespace and five Keyword search attributes |
+| `<fullname>-migrate-<hash>` | `wait-postgres` init container: authenticated pgx `SELECT 1` through the NRO image | `/bin/maestro migrate` with the NRO image |
+| `<fullname>-temporal-<hash>` | none; the script retries every Temporal command | an inline POSIX `sh` script in the admin-tools image creates or verifies the namespace and five Keyword search attributes |
 
 The Helmfile sets the chart's fullname to the release name.
 
@@ -136,46 +135,72 @@ Design choices:
   the release, complicate retries and interact poorly with rollback.
 - **`runToken` reruns on demand.** Changing it renames both Jobs, for example
   after a Secret's contents change behind an unchanged name.
-- **Bounded readiness.** By default, each enabled Job starts with a readiness init
-  container (`readiness.enabled: true`). Its deadline is the chart value
+- **Bounded readiness.** By default, the migrate Job starts with a readiness init
+  container (`readiness.enabled: true`), and the Temporal Job retries its commands
+  within the same deadline. That deadline is the chart value
   `readiness.timeoutSeconds`, which Helmfile sets from the state key
-  `bootstrap.readiness.timeoutSeconds` (300 s). When that deadline expires, the init
-  container exits 1 with a clear message. When the migration Job and readiness are both
-  enabled, the chart refuses to render unless the deadline plus the migration headroom
-  stays below the Job's `activeDeadlineSeconds` (600 s). The readiness message therefore
-  appears before a generic `DeadlineExceeded`. These dependency checks also run when the
-  chart is installed without Helmfile.
+  `bootstrap.readiness.timeoutSeconds` (300 s). When it expires, the container exits 1
+  with a clear message. The chart refuses to render unless the deadline plus the
+  migration headroom, and the deadline plus the Temporal command timeout, stay below
+  the Job's `activeDeadlineSeconds` (600 s). The readiness message therefore appears
+  before a generic `DeadlineExceeded`. These dependency checks also run when the chart
+  is installed without Helmfile.
 - **`verify` and `manage` modes.** The chart defaults to `verify`: it only checks
   that the Temporal namespace and attributes exist with the right types, which
   suits a shared Temporal service. Helmfile sets `manage` for the managed server
   because it owns that server, and passes `temporal.management` (default `verify`)
-  for an external one. In `manage` the Job creates what is missing, only after a
-  successful list proves absence, and never changes an existing namespace.
-  Conflicting attribute types fail in both modes. Rerunning is idempotent.
+  for an external one. In `manage` the Job creates what is missing and never changes
+  an existing namespace. Conflicting attribute types fail in both modes. Rerunning is
+  idempotent.
+- **Shell in the server's own admin-tools image.** The Temporal script needs only a
+  POSIX shell, a few base utilities and the Temporal CLI
+  ([image contract](charts/remediation-orchestrator-bootstrap/README.md#images)), so it
+  runs in the admin-tools image from the same Temporal release as the server, which has
+  no Python. Helm passes the script inline, so editing it renames the Job without a
+  ConfigMap or image build.
 
 ## Readiness gating
 
-Four layers order the sync:
+Five layers order the sync:
 
 | Layer | Where | What it checks |
 | --- | --- | --- |
 | Helm `wait` and `waitForJobs` | `helmDefaults`, timeout from the state key `readiness.timeoutSeconds` (900 s) | Each release's workloads are ready and its Jobs complete before dependents start. |
-| `wait-for-cnpg-operator` in `charts/remediation-orchestrator-bootstrap/files/nro-python/nro_helm/gates.py` | presync hook on each database release | The five CNPG CRDs are Established, the operator Deployment has rolled out and runs exactly `cnpg.expectedImage`, and the webhook has an endpoint and injected CA bundles. |
-| `wait-for-postgresql` in `charts/remediation-orchestrator-bootstrap/files/nro-python/nro_helm/gates.py` | presync hook on `nro-temporal` (Temporal database) and `nro-bootstrap` (each managed database) | The CNPG Cluster is Ready, its Secret has `uri`, `username` and `password` with the expected owner, and an authenticated `SELECT 1` succeeds on each database from the primary pod. |
-| Bootstrap init containers | inside each enabled Job, in every mode; plain Helm can disable them with the bootstrap chart value `readiness.enabled: false` | Authenticated PostgreSQL access; a reachable Temporal frontend. |
+| `wait-for-cnpg-operator` in `scripts/nro_helm/gates.py` | presync hook on each database release | The five CNPG CRDs are Established, the operator Deployment has rolled out and runs exactly `cnpg.expectedImage`, and the webhook has an endpoint and injected CA bundles. |
+| `wait-for-postgresql` in `scripts/nro_helm/gates.py` | presync hook on `nro-temporal` (Temporal database) and `nro-bootstrap` (NRO database) | The CNPG Cluster is Ready, its Secret has `uri`, `username` and `password` with the expected owner, and an authenticated `SELECT 1` succeeds on each database from the primary pod. |
+| Temporal schema hook | The `temporal/temporal` chart's schema Job, a `pre-install,pre-upgrade` hook of `nro-temporal` | Both Temporal stores are set up and updated before Helm creates or updates any Temporal server; a failed hook fails `nro-temporal` and stops the releases that need it ([details](docs/configuration/services.md#temporal-schema-migration)). |
+| Bootstrap readiness | the migrate Job's init container and the Temporal Job's retries, in every mode; plain Helm can disable the init container with the bootstrap chart value `readiness.enabled: false` | Authenticated PostgreSQL access; a reachable Temporal frontend. |
 
-The gates use the same Kubernetes context as Helmfile
+The presync gates use the same Kubernetes context as Helmfile
 ([Environments](docs/configuration/environments.md#environments)) and inherit
 `KUBECONFIG`. Native Helmfile's `--kubeconfig` reaches Helm only, so select the
 kubeconfig through `KUBECONFIG`
-([Select the cluster](docs/configuration/environments.md#select-the-cluster)). The
-gates are read-only apart from the `kubectl exec` query. They pass the password on stdin
-rather than in arguments and are bounded by the same deadline.
+([Select the cluster](docs/configuration/environments.md#select-the-cluster)). Unlike
+the schema hook, which writes the Temporal schema, the presync gates are read-only apart
+from the `kubectl exec` query. They pass the password on stdin rather than in arguments
+and are bounded by the same deadline.
 
-The gates fail earlier and more clearly than the init containers, and they check the
-operator, which no chart can see. The init containers keep the charts correct without
-Helmfile. The Helmfile uses presync hooks only; `tests/readiness_gates.py` fails if a
-postsync hook appears.
+The gates fail earlier and more clearly than the bootstrap Jobs, and they check the
+operator, which no chart can see. The Jobs' own waits keep the charts correct without
+Helmfile. The Helmfile's own event hooks are presync only, and it declares no global
+hook; `tests/readiness_gates.py` fails if a postsync or global hook appears. The schema
+hook is a Helm resource hook, not a Helmfile event hook.
+
+### Release graph
+
+With every service managed, the graph is `nro-temporal-db -> nro-temporal ->
+nro-bootstrap -> remediation-orchestrator`, with `nro-db` before `nro-bootstrap` and
+`nro-collector` before the NRO release. An external service's releases and their needs
+drop out.
+
+| Decision | Why |
+| --- | --- |
+| The Temporal schema runs as the upstream chart's own `pre-install,pre-upgrade` hook of `nro-temporal` | The chart orders it before the servers and carries its own schema handling across chart upgrades, so the stack needs no separate release for it ([schema migration](docs/configuration/services.md#temporal-schema-migration)) |
+| Concurrent first starts may race to create the cluster metadata | A restarted loser reads the winner's record. Serializing the first start would need another release or Pod, so a few restarts after the first install are the accepted cost. The bootstrap Temporal Job retries its commands while the frontend restarts |
+| The Temporal ServiceAccount is the chart's own hook account | A stack-owned account would need a copy of the account and a second hook account for the schema Job; a stable UID does not justify that ([the account](docs/configuration/services.md#the-temporal-serviceaccount)) |
+| No `helm.sh/*` or `meta.helm.sh/*` key in `temporal.values` | Chart 1.7.0 writes `schema.jobAnnotations` after its own hook annotations, so an operator key could move the schema Job after the servers or change its deletion and ownership |
+| `nro-bootstrap` stays one release | Its two Jobs are independent, so another release would add no ordering guarantee |
+| `apply` is supported; `sync` recovers a failed release | helm-diff compares against the latest stored revision, including a failed one ([diff and apply](docs/operations/maintenance.md#optional-diff-and-apply)) |
 
 ## Environments and state
 
@@ -189,7 +214,7 @@ below records why these rules exist.
 | --- | --- |
 | `local` pins `kubeContext: kind-remediation-orchestrator` ([overrides](docs/configuration/environments.md#environments)) | `local` installs an unauthenticated NRO and a cluster-wide operator, so it must not follow a shared current kubectl context |
 | Passthroughs cannot set the keys the stack wires; setting one fails and names the owning state key. [Tune the charts through passthroughs](docs/configuration/environments.md#tune-the-charts-through-passthroughs) lists them | The state checks always see those keys, and NRO and the migration Job share one image. NRO cannot point at a database or Temporal namespace other than the one bootstrap prepared. NRO also cannot turn on startup migrations (`database.migrateOnStartup`), so the bootstrap Job stays the only migrator |
-| Each managed upstream chart has its own passthrough (`cnpg.values`, `postgresql.values`, `temporal.values`, `telemetry.values`), merged last | Operators can tune backups, resources and exporters without forking `helmfile/values/` |
+| Each managed upstream chart has its own passthrough (`cnpg.values`, `postgresql.values`, `temporal.values`, `telemetry.values`), merged last, after the stack's values | Operators can tune backups, resources and exporters without forking `helmfile/values/`; the keys the stack wires stay protected |
 | Boolean state keys must be real booleans | Template truthiness would read the string `"false"` as true and, for `cnpg.install`, install an operator |
 | Under `-e dev`, a state string that contains `REPLACE_ME` is rejected | A copied example fails before anything renders, on every Helmfile command, instead of at a presync gate or pod scheduling |
 | The core state is checked against a JSON Schema, `helmfile/state.schema.json`, that closes every map except `auth`, `config` and the passthroughs, whose keys the charts own | Without the schema, a misspelt key would silently leave the defaults in force, and a value of the wrong type would stop a template with a raw error. Helmfile calls a Python launcher that runs Helm's schema validator. Native Helmfile therefore needs Python 3.12 or later alongside Helm and Helmfile, with no host pip packages |
@@ -216,7 +241,7 @@ describes the keys and their usage.
 | --- | --- |
 | Modes are declared in state | Rendering must stay deterministic, and it cannot probe a cluster for existing services |
 | An external service's releases are omitted, never declared with `installed: false` | `installed: false` makes `sync` uninstall the release, so flipping a mode would delete a cluster that holds data. Removing a previously managed store stays a deliberate `helm uninstall` after a backup |
-| Presync gates run only for managed databases | The gates check CNPG objects by name, which an external database may not have. The init containers of the enabled bootstrap Jobs still check connectivity in every mode |
+| Presync gates run only for managed databases | The gates check CNPG objects by name, which an external database may not have. The enabled bootstrap Jobs still wait for connectivity in every mode |
 | External Temporal follows `temporal.management`, default `verify` | A shared server may forbid namespace registration; the managed server is ours, so it always uses `manage` |
 | `temporal.bootstrapJob: false` skips the bootstrap Temporal Job, for externally prepared Temporal in `verify` mode only ([how](docs/configuration/services.md#skip-the-bootstrap-temporal-job)) | A platform team may prepare the namespace and search attributes on a server that gives bootstrap no admin access. The managed server starts empty, and `manage` needs the Job to create what is missing, so skipping the Job is rejected in both cases. The bootstrap chart drops its Temporal requirements along with the Job, so plain Helm gets the same switch. Database migration is unaffected |
 | Keys of the other mode are rejected, as is `temporal.web` with external Temporal | A half-finished switch fails before anything renders, on every Helmfile command, instead of being silently ignored |
@@ -229,8 +254,11 @@ describes the keys and their usage.
 version and archive sha256, the images the stack uses, and the tested Helm and
 Helmfile versions. `//bazel/tests:lock_tools_test` keeps those tool versions equal to
 the binaries Bazel pins. The Helmfile reads release chart versions from the lock, and
-the Temporal and collector value templates read their image tags from it, so bumping
-them is one edit. The CNPG operator and PostgreSQL images are state keys
+the Temporal and collector value templates read their image tags from it. A Temporal
+chart bump also needs a review of the values mapping in `helmfile/values/temporal.yaml.gotmpl`
+and the protected paths
+([procedure](VALIDATION.md#upstream-charts-and-evidence)). The CNPG operator and
+PostgreSQL images are state keys
 (`cnpg.expectedImage`, `postgresql.image`), so a state file can override them;
 `tests/validate.py` checks that their defaults equal the lock.
 

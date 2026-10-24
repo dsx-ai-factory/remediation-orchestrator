@@ -3,17 +3,23 @@
 
 """Run native Helm tasks via ``python3 -I ../scripts TASK``.
 
-Delegate to the bootstrap chart's packaged launcher so host commands and mounted
-bootstrap jobs share the runtime version check and task dispatcher.
+Python puts this directory on sys.path when it executes it, even under -I, so
+the sibling nro_helm package imports without installation. This entrypoint
+requires Python 3.12+, disables bytecode writes and dispatches to
+nro_helm.cli.main.
 """
 
-from pathlib import Path
-import runpy
 import sys
 
-# run_path compiles the target launcher before its own bytecode guard can run.
 sys.dont_write_bytecode = True
-runpy.run_path(
-    str(Path(__file__).parent.parent / "charts/remediation-orchestrator-bootstrap/files/nro-python"),
-    run_name="__main__",
-)
+
+if sys.version_info < (3, 12):
+    sys.exit(
+        "NRO Helm tasks require Python 3.12 or later; found {} at {}. Put Python 3.12+ first on PATH as python3.".format(
+            sys.version.split()[0], sys.executable
+        )
+    )
+
+from nro_helm.cli import main
+
+sys.exit(main())

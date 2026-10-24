@@ -44,6 +44,7 @@ Each release carries a `component` label (`operator`, `database`, `temporal`,
 | --- | --- |
 | `component=remediation-orchestrator` | The remediation-orchestrator release |
 | `name=remediation-orchestrator` | Only that release |
+| `component=bootstrap` | `nro-bootstrap` only; the Temporal servers stay |
 
 A `sync` with a selector installs only the selected releases and uses their dependencies
 as they currently are. Add `--include-transitive-needs` to sync the releases they need
@@ -68,7 +69,7 @@ helmfile -f ./helmfile -e local -l name=remediation-orchestrator sync --include-
 | Telemetry (OTLP/HTTP) | `nro-collector.<ns>.svc:4318`; external: `telemetry.metricsEndpoint`, `telemetry.tracesEndpoint`; `none`: unset |
 | Dex client Secret | `auth.dex.existingSecret`, key `auth.dex.clientSecretKey` (default `client-secret`); you create it |
 | Bootstrap Jobs | `nro-bootstrap-migrate-<hash>` and `nro-bootstrap-temporal-<hash>`; `temporal.bootstrapJob: false` omits the Temporal Job |
-| Install order | Helmfile follows each release's `needs`; independent releases can run in parallel. See the [release graph](../../DESIGN.md#architecture), or run `show-dag` with your environment and state file |
+| Install order | Helmfile follows each release's `needs`; independent releases can run in parallel. `nro-temporal` needs `nro-temporal-db`, and its `pre-install,pre-upgrade` [schema hook](../configuration/services.md#temporal-schema-migration) migrates both Temporal stores before the servers start or update. `nro-bootstrap` needs `nro-db` and `nro-temporal`. See the [release graph](../../DESIGN.md#architecture), or run `show-dag` with your environment and state file |
 
 Keep secret contents in Kubernetes Secrets; state holds their names and keys.
 Managed database Secret names are derived from fixed release names. `nro-bootstrap`
@@ -95,7 +96,7 @@ These terms appear throughout the deployment guides.
 | Managed, external | Backing-service modes: `managed` deploys PostgreSQL, Temporal or the collector with the stack; `external` points NRO at one you already run |
 | CloudNativePG (CNPG) | The Kubernetes operator that runs the managed PostgreSQL clusters. `cnpg` is also its Helm repository and the name of its optional release |
 | Presync gate | A script Helmfile runs before it installs or upgrades a release. This stack uses gates to wait for the CNPG operator and for database access |
-| Init container | A container that must finish before the main container of its Pod starts. By default, each bootstrap Job uses one to wait for its dependency |
+| Init container | A container that must finish before the main container of its Pod starts. By default, the bootstrap migrate Job uses one to wait for PostgreSQL |
 | Dex | An open source OpenID Connect provider. In `dex` mode NRO signs users in through an existing Dex |
 | nvproxy | An authenticating reverse proxy integration for services without their own login. The proxy forwards the user's token in the `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie; `auth.mode: nvproxy` selects this integration |
 | Teleport | Teleport application access; in `teleport` mode NRO verifies the JWT the Teleport agent forwards |
@@ -130,8 +131,8 @@ These terms matter when you configure specific modules, connections or exposure.
 | `helmfile/state-values/dev.example.yaml` | The state file example for `dev` and shared-cluster environments. |
 | `helmfile/values/*.gotmpl` | State mapped to chart values, one file per chart. `postgresql.yaml.gotmpl` serves both databases; `passthrough.yaml.gotmpl` is the last layer of each managed upstream release. `_passthrough.tpl` checks the passthrough keys and `upstreamImages`, and `_images.tpl` defines and parses the image reference forms. |
 | `helmfile/locks/upstream.lock.json` | Pinned upstream chart repositories, versions, archive checksums and image tags. |
-| `charts/` | The two local charts. |
-| `scripts/` | Thin native launcher and runtime tests. Helmfile invokes `python3 -I ../scripts <task>`; the shared implementation lives in `charts/remediation-orchestrator-bootstrap/files/nro-python/`. |
+| `charts/` | The two local charts: the NRO chart and the bootstrap chart. |
+| `scripts/` | The native Helmfile tasks and their tests. Helmfile invokes `python3 -I ../scripts <task>`; `__main__.py` dispatches to the `nro_helm` package, which holds the presync gates and the state schema check. |
 | `tests/` | The cluster-free test suites ([Validation](../../VALIDATION.md)) and, in `tests/nrotest/`, their shared helpers. |
 | `kind/config.yaml` | The kind cluster `local` targets by default. |
 | `README.md` | The Helm overview and installation chooser. |
