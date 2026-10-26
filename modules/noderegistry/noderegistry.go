@@ -239,6 +239,7 @@ type Module struct {
 	setNodeIdentifiersFn                  temporalutil.ExecuteActivityFunc[SetNodeIdentifiersArgs, SetNodeIdentifiersResult]
 	markAllCurrentNodesStale              temporalutil.ExecuteActivityFunc[markAllCurrentNodesStaleArgs, markAllCurrentNodesStaleResult]
 	listNodesWithPaginationFn             temporalutil.ExecuteActivityFunc[listNodesWithPaginationArgs, listNodesWithPaginationResult]
+	listNodeIDsFn                         temporalutil.ExecuteActivityFunc[listNodesWithPaginationArgs, listNodeIDsResult]
 	getNodeByHostnameFn                   temporalutil.ExecuteActivityFunc[getNodeByHostnameArgs, getNodeByHostnameResult]
 	getNodeBySystemNodeIDFn               temporalutil.ExecuteActivityFunc[getNodeBySystemNodeIDArgs, getNodeBySystemNodeIDResult]
 	getNodesWithDuplicateClusterHostname  temporalutil.ExecuteActivityFunc[getConflictingNodesByClusterAndHostnameArgs, getConflictingNodesByClusterAndHostnameResult]
@@ -271,6 +272,7 @@ func NewModule(w worker.Worker, pool *pgxpool.Pool, metrics *metrics.Module, ent
 	nm.setNodeIdentifiersFn = temporalutil.RegisterActivity(w, "noderegistry", "set_node_identifiers", ns.SetNodeIdentifiers, temporalutil.DefaultFastTimeout)
 	nm.markAllCurrentNodesStale = temporalutil.RegisterActivity(w, "noderegistry", "mark_all_current_nodes_stale", ns.markAllCurrentNodesStale, temporalutil.DefaultFastTimeout)
 	nm.listNodesWithPaginationFn = temporalutil.RegisterActivity(w, "noderegistry", "list_nodes", ns.listNodesWithPagination, temporalutil.DefaultFastTimeout)
+	nm.listNodeIDsFn = temporalutil.RegisterActivity(w, "noderegistry", "list_node_ids", ns.listNodeIDs, temporalutil.DefaultFastTimeout)
 	nm.getNodeByHostnameFn = temporalutil.RegisterActivity(w, "noderegistry", "get_node_by_hostname", ns.getNodeByHostname, temporalutil.DefaultFastTimeout, temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
 		MaximumAttempts: 1,
 	}))
@@ -635,6 +637,35 @@ func (n *Module) ListNodesWithFilters(ctx workflow.Context, args ListNodesWithFi
 		Nodes: result.Nodes,
 		Total: result.Total,
 	}, nil
+}
+
+// ListNodeIDsArgs selects the rows of one page of ListNodeIDs: the current
+// rows among the exact hostnames when SyncStatus and ExactHostnamesFilter say so
+type ListNodeIDsArgs struct {
+	// ExactHostnamesFilter restricts results to nodes whose hostname is in this list (exact match). If empty, no hostname filtering is applied.
+	ExactHostnamesFilter []string
+	// SyncStatus filters nodes by their sync status. If empty, no sync status filtering is applied.
+	SyncStatus SyncStatus
+	// Page is the page number (1-based). Must be >= 1.
+	Page int
+	// PageSize is the number of nodes per page. Must be >= 1.
+	PageSize int
+}
+
+// ListNodeIDs is ListNodesWithFilters answering only each node's hostname and
+// datacenter node ID, so a lookup over many hostnames stays small in
+// workflow history
+func (n *Module) ListNodeIDs(ctx workflow.Context, args ListNodeIDsArgs) ([]HostnameNodeID, error) {
+	result, err := n.listNodeIDsFn(ctx, listNodesWithPaginationArgs{
+		Page:                 args.Page,
+		PageSize:             args.PageSize,
+		SyncStatus:           args.SyncStatus,
+		ExactHostnamesFilter: args.ExactHostnamesFilter,
+	}).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return result.Nodes, nil
 }
 
 // ListNodesWithFiltersCtx is like ListNodesWithFilters but takes context.Context for use in activities.

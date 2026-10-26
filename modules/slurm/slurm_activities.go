@@ -664,6 +664,11 @@ type NodeFilters struct {
 	ReasonChangedBeforeFilter time.Time // Filter for nodes whose reason changed before this time
 }
 
+type getNodeSummariesResult struct {
+	Nodes []*NodeSummary `json:"nodes"`
+	Total int            `json:"total"`
+}
+
 type (
 	getNodesWithPaginationArgs struct {
 		PaginationArgs
@@ -688,7 +693,10 @@ var slurmNodeSortableDBColumns = map[string]bool{
 	"n.reason_changed_at": true,
 }
 
-func (sa *slurmActivities) getNodesWithPagination(ctx context.Context, args getNodesWithPaginationArgs) (*getNodesWithPaginationResult, error) {
+// queryNodePage is the one node-table page query: every node read shares the
+// filters, ordering and count, and differs only in the columns it selects and
+// how it scans them
+func queryNodePage[T any](ctx context.Context, sa *slurmActivities, args getNodesWithPaginationArgs, columns string, scan pgx.RowToFunc[T]) ([]T, int, error) {
 	page := args.Page
 	pageSize := args.PageSize
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
@@ -864,7 +872,7 @@ func (sa *slurmActivities) getNodesWithPagination(ctx context.Context, args getN
 		case "lte":
 			operator = "<="
 		default:
-			return nil, fmt.Errorf("invalid reservation count operator: %s", args.ReservationCountOperator)
+			return nil, 0, fmt.Errorf("invalid reservation count operator: %s", args.ReservationCountOperator)
 		}
 
 		// Subquery to count active reservations for each node
@@ -892,13 +900,13 @@ func (sa *slurmActivities) getNodesWithPagination(ctx context.Context, args getN
 	orderByClause := "ORDER BY n.cluster_id, n.node_id"
 	if args.SortBy != "" {
 		if !slurmNodeSortableDBColumns[args.SortBy] {
-			return nil, fmt.Errorf("invalid sort column: %s", args.SortBy)
+			return nil, 0, fmt.Errorf("invalid sort column: %s", args.SortBy)
 		}
 		sortDirection := "ASC"
 		if strings.EqualFold(args.SortOrder, "DESC") {
 			sortDirection = "DESC"
 		} else if args.SortOrder != "" && !strings.EqualFold(args.SortOrder, "ASC") {
-			return nil, fmt.Errorf("invalid sort order: %s", args.SortOrder)
+			return nil, 0, fmt.Errorf("invalid sort order: %s", args.SortOrder)
 		}
 		orderByClause = fmt.Sprintf("ORDER BY %s %s, n.cluster_id, n.node_id", args.SortBy, sortDirection)
 	}
@@ -915,7 +923,7 @@ func (sa *slurmActivities) getNodesWithPagination(ctx context.Context, args getN
 	var totalCount int
 	err := sa.pool.QueryRow(ctx, countQuery, namedArgs).Scan(&totalCount)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get total count: %w", err)
+		return nil, 0, fmt.Errorf("failed to get total count: %w", err)
 	}
 
 	// Query nodes with pagination and filters
@@ -941,7 +949,34 @@ func (sa *slurmActivities) getNodesWithPagination(ctx context.Context, args getN
 			GROUP BY tenant_uuid, cluster_id, node_id
 		)
 		SELECT
-			n.cluster_id,
+			%s
+		FROM slurm_nodes n
+		LEFT JOIN active_node_reservations nr ON n.tenant_uuid = nr.tenant_uuid AND n.cluster_id = nr.cluster_id AND n.node_id = nr.node_id
+		LEFT JOIN inactive_node_reservations inr ON n.tenant_uuid = inr.tenant_uuid AND n.cluster_id = inr.cluster_id AND n.node_id = inr.node_id
+		LEFT JOIN node_partitions np ON n.tenant_uuid = np.tenant_uuid AND n.cluster_id = np.cluster_id AND n.node_id = np.node_id
+		%s
+		%s
+		LIMIT @page_size OFFSET @offset`,
+		columns, whereClause, orderByClause)
+
+	rows, err := sa.pool.Query(ctx, query, namedArgs)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to query nodes: %w", err)
+	}
+	defer rows.Close()
+
+	nodes, err := pgx.CollectRows(rows, scan)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to collect nodes: %w", err)
+	}
+
+	return nodes, totalCount, nil
+}
+
+// nodeColumns is the full node row; nodeSummaryColumns is the slice the
+// touchless engine reads, so a population read does not carry the rest
+const (
+	nodeColumns = `n.cluster_id,
 			n.node_id,
 			n.scontrol_state,
 			n.reason,
@@ -954,25 +989,18 @@ func (sa *slurmActivities) getNodesWithPagination(ctx context.Context, args getN
 			COALESCE(np.partitions, ARRAY[]::text[]) as partitions,
 			n.stale,
 			n.updated_at AT TIME ZONE 'UTC' as updated_at,
-			n.last_busy_at AT TIME ZONE 'UTC' as last_busy_at
-		FROM slurm_nodes n
-		LEFT JOIN active_node_reservations nr ON n.tenant_uuid = nr.tenant_uuid AND n.cluster_id = nr.cluster_id AND n.node_id = nr.node_id
-		LEFT JOIN inactive_node_reservations inr ON n.tenant_uuid = inr.tenant_uuid AND n.cluster_id = inr.cluster_id AND n.node_id = inr.node_id
-		LEFT JOIN node_partitions np ON n.tenant_uuid = np.tenant_uuid AND n.cluster_id = np.cluster_id AND n.node_id = np.node_id
-		%s
-		%s
-		LIMIT @page_size OFFSET @offset`,
-		whereClause, orderByClause)
+			n.last_busy_at AT TIME ZONE 'UTC' as last_busy_at`
+	nodeSummaryColumns = `n.node_id,
+			n.scontrol_state,
+			n.reason,
+			COALESCE(nr.active_reservations, ARRAY[]::text[]) as active_reservations,
+			COALESCE(inr.inactive_reservations, ARRAY[]::text[]) as inactive_reservations`
+)
 
-	rows, err := sa.pool.Query(ctx, query, namedArgs)
-	if err != nil {
-		return nil, fmt.Errorf("failed to query nodes: %w", err)
-	}
-	defer rows.Close()
-
-	nodes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Node, error) {
+func (sa *slurmActivities) getNodesWithPagination(ctx context.Context, args getNodesWithPaginationArgs) (*getNodesWithPaginationResult, error) {
+	nodes, total, err := queryNodePage(ctx, sa, args, nodeColumns, func(row pgx.CollectableRow) (*Node, error) {
 		var node Node
-		err = row.Scan(
+		err := row.Scan(
 			&node.ClusterID,
 			&node.NodeID,
 			&node.ScontrolState,
@@ -989,10 +1017,21 @@ func (sa *slurmActivities) getNodesWithPagination(ctx context.Context, args getN
 		return &node, err
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to collect nodes: %w", err)
+		return nil, err
 	}
+	return &getNodesWithPaginationResult{Nodes: &PaginatedNodes{Nodes: nodes, Total: total}}, nil
+}
 
-	return &getNodesWithPaginationResult{Nodes: &PaginatedNodes{Nodes: nodes, Total: totalCount}}, nil
+func (sa *slurmActivities) getNodeSummariesWithPagination(ctx context.Context, args getNodesWithPaginationArgs) (*getNodeSummariesResult, error) {
+	nodes, total, err := queryNodePage(ctx, sa, args, nodeSummaryColumns, func(row pgx.CollectableRow) (*NodeSummary, error) {
+		var node NodeSummary
+		err := row.Scan(&node.NodeID, &node.ScontrolState, &node.Reason, &node.ActiveReservations, &node.InactiveReservations)
+		return &node, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &getNodeSummariesResult{Nodes: nodes, Total: total}, nil
 }
 
 type (

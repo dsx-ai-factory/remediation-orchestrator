@@ -3484,6 +3484,72 @@ func TestGetRecentDrainEventsViaRejectsUnresolvedSetup(t *testing.T) {
 	}
 }
 
+// the summary read pages and syncs like the full read, and carries the
+// projected fields through the activity boundary
+func TestGetAllNodeSummariesPaged(t *testing.T) {
+	t.Parallel()
+	var testSuite testsuite.WorkflowTestSuite
+	env := testSuite.NewTestWorkflowEnvironment()
+	const total = 2592
+	var pageCalls []getNodesWithPaginationArgs
+	sm := &Module{
+		getNodeSummariesFn: temporalutil.NewExecuteActivityFunc[getNodesWithPaginationArgs, getNodeSummariesResult](
+			"slurm", "get_node_summaries_with_pagination", nil, temporalutil.DefaultFastTimeout),
+		getLastUpdateTimeFn: temporalutil.NewExecuteActivityFunc[getLastUpdateTimeArgs, getLastUpdateTimeResult](
+			"slurm", "get_last_update_time", nil, temporalutil.DefaultFastTimeout),
+		pollUntilLastUpdateAfterFn: temporalutil.NewExecuteActivityFunc[checkIfLastUpdateAfterArgs, checkIfLastUpdateAfterResult](
+			"slurm", "poll_until_last_update_after", nil, temporalutil.DefaultFastTimeout),
+	}
+	env.RegisterActivityWithOptions(
+		func(_ context.Context, args getNodesWithPaginationArgs) (*getNodeSummariesResult, error) {
+			pageCalls = append(pageCalls, args)
+			start := min((args.Page-1)*args.PageSize, total)
+			end := min(start+args.PageSize, total)
+			nodes := make([]*NodeSummary, 0, end-start)
+			for i := start; i < end; i++ {
+				nodes = append(nodes, &NodeSummary{NodeID: fmt.Sprintf("node%05d", i), ScontrolState: []string{"IDLE"}, ActiveReservations: []string{"r"}, Reason: "why"})
+			}
+			return &getNodeSummariesResult{Nodes: nodes, Total: total}, nil
+		},
+		activity.RegisterOptions{Name: "slurm/get_node_summaries_with_pagination"},
+	)
+	env.RegisterActivityWithOptions(
+		func(_ context.Context, _ getLastUpdateTimeArgs) (*getLastUpdateTimeResult, error) {
+			return &getLastUpdateTimeResult{}, nil
+		},
+		activity.RegisterOptions{Name: "slurm/get_last_update_time"},
+	)
+	syncs := 0
+	env.RegisterActivityWithOptions(
+		func(_ context.Context, _ checkIfLastUpdateAfterArgs) (*checkIfLastUpdateAfterResult, error) {
+			syncs++
+			return &checkIfLastUpdateAfterResult{}, nil
+		},
+		activity.RegisterOptions{Name: "slurm/poll_until_last_update_after"},
+	)
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) ([]*NodeSummary, error) {
+		return sm.GetAllNodeSummariesPaged(ctx, NodeFilters{}, true, 1000)
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("GetAllNodeSummariesPaged: %v", err)
+	}
+	var got []*NodeSummary
+	if err := env.GetWorkflowResult(&got); err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	if len(got) != total || len(pageCalls) != 3 {
+		t.Fatalf("summaries = %d in %d pages, want %d in 3", len(got), len(pageCalls), total)
+	}
+	if syncs != 1 {
+		t.Errorf("sync waits = %d, want one before the first page", syncs)
+	}
+	node := got[7].AsNode()
+	if node.NodeID != "node00007" || node.Reason != "why" || len(node.ScontrolState) != 1 || len(node.ActiveReservations) != 1 {
+		t.Errorf("widened node = %+v, want the summary's fields", node)
+	}
+}
+
 func TestGetAllNodes(t *testing.T) {
 	makeNodes := func(count int) []*Node {
 		nodes := make([]*Node, 0, count)

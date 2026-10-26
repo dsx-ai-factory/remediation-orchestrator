@@ -152,6 +152,7 @@ type Module struct {
 	getDrainedNodesFn                   temporalutil.ExecuteActivityFunc[getDrainedNodesArgs, getDrainedNodesResult]
 	getActiveReservationsFn             temporalutil.ExecuteActivityFunc[getActiveReservationsArgs, getActiveReservationsResult]
 	getNodesWithPaginationFn            temporalutil.ExecuteActivityFunc[getNodesWithPaginationArgs, getNodesWithPaginationResult]
+	getNodeSummariesFn                  temporalutil.ExecuteActivityFunc[getNodesWithPaginationArgs, getNodeSummariesResult]
 	recordSeenNodesFromSyncFn           temporalutil.ExecuteActivityFunc[recordSeenNodesFromSyncArgs, recordSeenNodesFromSyncResult]
 	markNodeAsStaleFn                   temporalutil.ExecuteActivityFunc[markNodeAsStaleArgs, markNodeAsStaleResult]
 	markNodesAsStaleFn                  temporalutil.ExecuteActivityFunc[markNodesAsStaleArgs, markNodesAsStaleResult]
@@ -197,6 +198,28 @@ type Node struct {
 	ReasonChangedAt      time.Time `json:"reason_changed_at"`
 	UpdatedAt            time.Time `json:"updated_at"`
 	LastBusyAt           time.Time `json:"last_busy_at"`
+}
+
+// NodeSummary is the slice of a node row a population read needs, so a read
+// of many nodes stays small in workflow history
+type NodeSummary struct {
+	NodeID               string   `json:"node_id"`
+	ScontrolState        []string `json:"scontrol_state"`
+	ActiveReservations   []string `json:"active_reservations"`
+	InactiveReservations []string `json:"inactive_reservations"`
+	Reason               string   `json:"reason"`
+}
+
+// AsNode widens the summary for callers written against Node; every field the
+// summary does not carry stays zero
+func (s *NodeSummary) AsNode() *Node {
+	return &Node{
+		NodeID:               s.NodeID,
+		ScontrolState:        s.ScontrolState,
+		ActiveReservations:   s.ActiveReservations,
+		InactiveReservations: s.InactiveReservations,
+		Reason:               s.Reason,
+	}
 }
 
 type BulkSetSlurmStateSummary struct {
@@ -419,6 +442,10 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 		ScheduleToClose: 15 * time.Minute,
 	})
 	sm.getNodesWithPaginationFn = temporalutil.RegisterActivity(w, "slurm", "get_nodes_with_pagination", sa.getNodesWithPagination, temporalutil.Timeout{
+		StartToClose:    1 * time.Minute,
+		ScheduleToClose: 15 * time.Minute,
+	})
+	sm.getNodeSummariesFn = temporalutil.RegisterActivity(w, "slurm", "get_node_summaries_with_pagination", sa.getNodeSummariesWithPagination, temporalutil.Timeout{
 		StartToClose:    1 * time.Minute,
 		ScheduleToClose: 15 * time.Minute,
 	})
@@ -2197,12 +2224,18 @@ func (sm *Module) BulkSetSlurmState(ctx workflow.Context, nodeIDs []string, stat
 	return result, nil
 }
 
-func (sm *Module) GetNodes(ctx workflow.Context, paginationArgs PaginationArgs, nodeFilters NodeFilters, waitForSync bool) (*PaginatedNodes, error) {
+func (sm *Module) waitForSyncBeforeNodeRead(ctx workflow.Context, waitForSync bool) error {
 	if waitForSync && workflow.GetVersion(ctx, "slurm_ForceSyncBeforeGettingNodes", workflow.DefaultVersion, 2) == 2 {
-		err := sm.WaitForSlurmUpdates(ctx, 1)
-		if err != nil {
-			return nil, fmt.Errorf("failed to wait for slurm updates: %w", err)
+		if err := sm.WaitForSlurmUpdates(ctx, 1); err != nil {
+			return fmt.Errorf("failed to wait for slurm updates: %w", err)
 		}
+	}
+	return nil
+}
+
+func (sm *Module) GetNodes(ctx workflow.Context, paginationArgs PaginationArgs, nodeFilters NodeFilters, waitForSync bool) (*PaginatedNodes, error) {
+	if err := sm.waitForSyncBeforeNodeRead(ctx, waitForSync); err != nil {
+		return nil, err
 	}
 
 	result, err := sm.getNodesWithPaginationFn(ctx, getNodesWithPaginationArgs{
@@ -2330,16 +2363,46 @@ func (sm *Module) GetAllNodes(ctx workflow.Context, nodeFilters NodeFilters, wai
 // GetAllNodesPaged is GetAllNodes with the caller's page size, for readers
 // whose payload limit needs smaller pages than the shared default
 func (sm *Module) GetAllNodesPaged(ctx workflow.Context, nodeFilters NodeFilters, waitForSync bool, pageSize int) ([]*Node, error) {
-	var nodes []*Node
-	for page := 1; ; page++ {
+	return readAllPages(func(page int) ([]*Node, int, error) {
 		// sync once, before the first page; later pages read the same table
 		result, err := sm.GetNodes(ctx, PaginationArgs{Page: page, PageSize: pageSize}, nodeFilters, waitForSync && page == 1)
 		if err != nil {
+			return nil, 0, err
+		}
+		return result.Nodes, result.Total, nil
+	})
+}
+
+// GetAllNodeSummariesPaged is GetAllNodesPaged returning only the NodeSummary
+// fields, for population reads whose history size matters
+func (sm *Module) GetAllNodeSummariesPaged(ctx workflow.Context, nodeFilters NodeFilters, waitForSync bool, pageSize int) ([]*NodeSummary, error) {
+	return readAllPages(func(page int) ([]*NodeSummary, int, error) {
+		if err := sm.waitForSyncBeforeNodeRead(ctx, waitForSync && page == 1); err != nil {
+			return nil, 0, err
+		}
+		result, err := sm.getNodeSummariesFn(ctx, getNodesWithPaginationArgs{
+			PaginationArgs: PaginationArgs{Page: page, PageSize: pageSize},
+			NodeFilters:    nodeFilters,
+		}).Get(ctx)
+		if err != nil {
+			return nil, 0, fmt.Errorf("failed to get node summaries from table: %w", err)
+		}
+		return result.Nodes, result.Total, nil
+	})
+}
+
+// readAllPages accumulates pages from 1 until the reported total is reached
+// or a page comes back empty
+func readAllPages[T any](readPage func(page int) (rows []T, total int, err error)) ([]T, error) {
+	var all []T
+	for page := 1; ; page++ {
+		rows, total, err := readPage(page)
+		if err != nil {
 			return nil, err
 		}
-		nodes = append(nodes, result.Nodes...)
-		if len(nodes) >= result.Total || len(result.Nodes) == 0 {
-			return nodes, nil
+		all = append(all, rows...)
+		if len(all) >= total || len(rows) == 0 {
+			return all, nil
 		}
 	}
 }

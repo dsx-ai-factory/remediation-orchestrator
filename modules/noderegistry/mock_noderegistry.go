@@ -69,6 +69,25 @@ func (m *MockNodeRegistry) GetNodeByHostname(ctx workflow.Context, clusterID str
 	return nil, fmt.Errorf("node not found in noderegistry for hostname %s with cluster ID %s", hostname, clusterID)
 }
 
+// ListNodeIDs answers ListNodeIDs from the same rows and filters
+// ListNodesWithFilters does
+func (m *MockNodeRegistry) ListNodeIDs(ctx workflow.Context, args ListNodeIDsArgs) ([]HostnameNodeID, error) {
+	result, err := m.ListNodesWithFilters(ctx, ListNodesWithFiltersArgs{
+		SyncStatus:           args.SyncStatus,
+		ExactHostnamesFilter: args.ExactHostnamesFilter,
+		Page:                 args.Page,
+		PageSize:             args.PageSize,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]HostnameNodeID, 0, len(result.Nodes))
+	for _, node := range result.Nodes {
+		out = append(out, HostnameNodeID{Hostname: node.Hostname, DatacenterNodeID: node.DatacenterNodeID})
+	}
+	return out, nil
+}
+
 func (m *MockNodeRegistry) ListNodesWithFilters(ctx workflow.Context, args ListNodesWithFiltersArgs) (*ListNodesWithFiltersResult, error) {
 	if m.ListNodesWithFiltersErr != nil {
 		return nil, m.ListNodesWithFiltersErr

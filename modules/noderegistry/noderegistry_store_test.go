@@ -7,6 +7,8 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -1871,6 +1873,57 @@ func TestListNodesWithPaginationDefaultSortCurrentFirst(t *testing.T) {
 	}
 	if result.Nodes[0].Sync.Status != SyncStatusCurrent {
 		t.Errorf("expected sync status current, got %s", result.Nodes[0].Sync.Status)
+	}
+}
+
+// the id listing answers the rows the full listing does under the same
+// filters, as hostname and datacenter node ID alone
+func TestListNodeIDsMatchesTheFullListing(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	pool := dbtest.NewMaestroTestDB(t)
+	store := NewNodeRegistryStore(pool, nil)
+
+	nodes := make([]*DatacenterNode, 0, 5)
+	for i := 1; i <= 5; i++ {
+		nodes = append(nodes, &DatacenterNode{
+			DatacenterNodeID: fmt.Sprintf("node%d", i),
+			Hostname:         fmt.Sprintf("host%d", i),
+			ClusterID:        "test-cluster",
+			Identifiers:      map[string]*SystemNodeIdentifier{"slurm": {DatacenterNodeID: fmt.Sprintf("node%d", i), SystemName: "slurm", SystemNodeID: fmt.Sprintf("s%d", i)}},
+		})
+	}
+	if _, err := store.SetNodeIdentifiers(ctx, SetNodeIdentifiersArgs{Nodes: nodes}); err != nil {
+		t.Fatalf("set node identifiers: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE datacenter_nodes SET sync_status = @status WHERE datacenter_node_id = 'node2'`, pgx.NamedArgs{"status": SyncStatusStale.String()}); err != nil {
+		t.Fatalf("mark node stale: %v", err)
+	}
+
+	for _, args := range []listNodesWithPaginationArgs{
+		{Page: 1, PageSize: 10, ExactHostnamesFilter: []string{"host1", "host2", "host4", "absent"}, SyncStatus: SyncStatusCurrent},
+		{Page: 1, PageSize: 10, ExactHostnamesFilter: []string{"host1", "host2"}},
+		{Page: 2, PageSize: 2, SyncStatus: SyncStatusCurrent},
+	} {
+		full, err := store.listNodesWithPagination(ctx, args)
+		if err != nil {
+			t.Fatalf("listNodesWithPagination: %v", err)
+		}
+		got, err := store.listNodeIDs(ctx, args)
+		if err != nil {
+			t.Fatalf("listNodeIDs: %v", err)
+		}
+		want := make([]HostnameNodeID, 0, len(full.Nodes))
+		for _, node := range full.Nodes {
+			want = append(want, HostnameNodeID{Hostname: node.Hostname, DatacenterNodeID: node.DatacenterNodeID})
+		}
+		slices.SortFunc(want, func(a, b HostnameNodeID) int { return strings.Compare(a.DatacenterNodeID, b.DatacenterNodeID) })
+		if !reflect.DeepEqual(got.Nodes, want) {
+			t.Errorf("listNodeIDs(%+v) = %v, want %v", args, got.Nodes, want)
+		}
+	}
+	if _, err := store.listNodeIDs(ctx, listNodesWithPaginationArgs{Page: 0, PageSize: 1}); err == nil {
+		t.Error("page 0 was accepted")
 	}
 }
 

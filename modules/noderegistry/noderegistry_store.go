@@ -699,15 +699,9 @@ type listNodesWithPaginationResult struct {
 	Total int
 }
 
-func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args listNodesWithPaginationArgs) (*listNodesWithPaginationResult, error) {
-	if args.Page < 1 {
-		return nil, fmt.Errorf("page must be greater or equal to 1, got %d", args.Page)
-	}
-
-	if args.PageSize < 1 {
-		return nil, fmt.Errorf("page size must be greater or equal to 1, got %d", args.PageSize)
-	}
-
+// nodeListFilterClause builds the WHERE clause every node listing shares, over
+// a relation aliased n that exposes the filtered columns
+func nodeListFilterClause(ctx context.Context, args listNodesWithPaginationArgs) (string, pgx.NamedArgs, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	whereConditions := []string{"n.tenant_uuid = @tenant_uuid"}
 	namedArgs := pgx.NamedArgs{"tenant_uuid": tenantUUID}
@@ -721,7 +715,7 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 	if args.PartialDatacenterNodeIDFilter != "" {
 		nodeIDFilter, err := slurmutil.NewNodeListFilter(args.PartialDatacenterNodeIDFilter)
 		if err != nil {
-			return nil, fmt.Errorf("invalid datacenter node ID filter: %w", err)
+			return "", nil, fmt.Errorf("invalid datacenter node ID filter: %w", err)
 		}
 		cond, sqlArgs := nodeIDFilter.SQLCondition("n.datacenter_node_id", "dcnid_filter")
 		whereConditions = append(whereConditions, cond)
@@ -731,7 +725,7 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 	if args.PartialHostnameFilter != "" {
 		hostnameFilter, err := slurmutil.NewNodeListFilter(args.PartialHostnameFilter)
 		if err != nil {
-			return nil, fmt.Errorf("invalid hostname filter: %w", err)
+			return "", nil, fmt.Errorf("invalid hostname filter: %w", err)
 		}
 		cond, sqlArgs := hostnameFilter.SQLCondition("n.hostname", "hostname_filter")
 		whereConditions = append(whereConditions, cond)
@@ -791,6 +785,22 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 	}
 
 	whereClause := "WHERE " + strings.Join(whereConditions, " AND ")
+	return whereClause, namedArgs, nil
+}
+
+func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args listNodesWithPaginationArgs) (*listNodesWithPaginationResult, error) {
+	if args.Page < 1 {
+		return nil, fmt.Errorf("page must be greater or equal to 1, got %d", args.Page)
+	}
+
+	if args.PageSize < 1 {
+		return nil, fmt.Errorf("page size must be greater or equal to 1, got %d", args.PageSize)
+	}
+
+	whereClause, namedArgs, err := nodeListFilterClause(ctx, args)
+	if err != nil {
+		return nil, err
+	}
 
 	// First get total count with filters, restricted to the latest version of each node.
 	countQuery := fmt.Sprintf(`
@@ -804,7 +814,7 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 		%s AND row_num = 1`, whereClause)
 
 	var totalCount int
-	err := nrs.pool.QueryRow(ctx, countQuery, namedArgs).Scan(&totalCount)
+	err = nrs.pool.QueryRow(ctx, countQuery, namedArgs).Scan(&totalCount)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get total count: %w", err)
 	}
@@ -923,6 +933,55 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 		Nodes: nodes,
 		Total: totalCount,
 	}, nil
+}
+
+// HostnameNodeID is a node's hostname beside its datacenter node ID: the two
+// columns a hostname-to-identity lookup reads
+type HostnameNodeID struct {
+	Hostname         string `json:"hostname"`
+	DatacenterNodeID string `json:"datacenter_node_id"`
+}
+
+type listNodeIDsResult struct {
+	Nodes []HostnameNodeID `json:"nodes"`
+}
+
+// listNodeIDs is listNodesWithPagination reading only the hostname and
+// datacenter node ID, for lookups that would otherwise haul every row's
+// identifiers back; it takes the same filters and the same latest-version rule
+func (nrs *NodeRegistryStore) listNodeIDs(ctx context.Context, args listNodesWithPaginationArgs) (*listNodeIDsResult, error) {
+	if args.Page < 1 {
+		return nil, fmt.Errorf("page must be greater or equal to 1, got %d", args.Page)
+	}
+	if args.PageSize < 1 {
+		return nil, fmt.Errorf("page size must be greater or equal to 1, got %d", args.PageSize)
+	}
+	whereClause, namedArgs, err := nodeListFilterClause(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	namedArgs["page_size"] = args.PageSize
+	namedArgs["offset"] = (args.Page - 1) * args.PageSize
+	rows, err := nrs.pool.Query(ctx, fmt.Sprintf(`
+		SELECT n.hostname, n.datacenter_node_id
+		FROM (
+			SELECT *,
+				ROW_NUMBER() OVER (PARTITION BY datacenter_node_id ORDER BY version DESC) AS row_num
+			FROM datacenter_nodes
+			WHERE tenant_uuid = @tenant_uuid
+		) n
+		%s AND row_num = 1
+		ORDER BY n.datacenter_node_id
+		LIMIT @page_size OFFSET @offset`, whereClause), namedArgs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query node ids: %w", err)
+	}
+	defer rows.Close()
+	nodes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[HostnameNodeID])
+	if err != nil {
+		return nil, fmt.Errorf("failed to collect node ids: %w", err)
+	}
+	return &listNodeIDsResult{Nodes: nodes}, nil
 }
 
 type getNodeByHostnameArgs struct {

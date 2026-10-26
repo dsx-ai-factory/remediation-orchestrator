@@ -2228,6 +2228,22 @@ func TestGetNodesWithPagination(t *testing.T) {
 				actualNodeIDs[i] = node.NodeID
 			}
 			require.ElementsMatch(t, tt.expectedNodeIDs, actualNodeIDs)
+
+			// the summary read answers the same page of the same rows, in the
+			// same order, carrying only the projected fields
+			summaries, err := sa.getNodeSummariesWithPagination(ctx, tt.args)
+			if err != nil {
+				t.Fatalf("getNodeSummariesWithPagination: %v", err)
+			}
+			if summaries.Total != result.Nodes.Total || len(summaries.Nodes) != len(result.Nodes.Nodes) {
+				t.Fatalf("summaries = %d of %d, want %d of %d", len(summaries.Nodes), summaries.Total, len(result.Nodes.Nodes), result.Nodes.Total)
+			}
+			for i, full := range result.Nodes.Nodes {
+				want := &NodeSummary{NodeID: full.NodeID, ScontrolState: full.ScontrolState, ActiveReservations: full.ActiveReservations, InactiveReservations: full.InactiveReservations, Reason: full.Reason}
+				if !reflect.DeepEqual(summaries.Nodes[i], want) {
+					t.Errorf("summary %d = %+v, want %+v", i, summaries.Nodes[i], want)
+				}
+			}
 		})
 	}
 }
