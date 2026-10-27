@@ -341,11 +341,13 @@ func templateToSource(template string) (string, error) {
 	switch template {
 	case "host-update":
 		return "overrides.host-update", nil
+	case "dpu-preserving-repair":
+		return "overrides.dpu-preserving-repair", nil
 	case "request-repair":
 		// NICo clears this source on a repair-tenant release labeled repair_status=Completed.
 		return "repair-request", nil
 	default:
-		return "", fmt.Errorf("unknown health override template: %q (supported: host-update, request-repair)", template)
+		return "", fmt.Errorf("unknown health override template: %q (supported: host-update, request-repair, dpu-preserving-repair)", template)
 	}
 }
 
@@ -356,14 +358,18 @@ func buildHealthOverride(template string) (*nicopb.HealthReportEntry, error) {
 		return nil, err
 	}
 	switch template {
-	case "host-update":
+	case "host-update", "dpu-preserving-repair":
+		classifications := []string{"PreventAllocations"}
+		if template == "dpu-preserving-repair" {
+			classifications = append(classifications, "PreventInstanceDeletion")
+		}
 		return &nicopb.HealthReportEntry{
 			Report: &nicopb.HealthReport{
 				Source: source,
 				Alerts: []*nicopb.HealthProbeAlert{{
 					Id:              "HostUpdateInProgress",
 					Message:         "Host update in progress (set by Maestro automation)",
-					Classifications: []string{"PreventAllocations"},
+					Classifications: classifications,
 				}},
 			},
 			Mode: nicopb.HealthReportApplyMode_Merge,

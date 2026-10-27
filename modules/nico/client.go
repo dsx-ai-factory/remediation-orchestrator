@@ -299,14 +299,18 @@ func buildHealthOverrideREST(template string) (MachineHealthReportEntryRequest, 
 		return MachineHealthReportEntryRequest{}, err
 	}
 	switch template {
-	case "host-update":
+	case "host-update", "dpu-preserving-repair":
+		classifications := []string{"PreventAllocations"}
+		if template == "dpu-preserving-repair" {
+			classifications = append(classifications, "PreventInstanceDeletion")
+		}
 		return MachineHealthReportEntryRequest{
 			Source: source,
 			Mode:   "Merge",
 			Alerts: []MachineHealthProbeAlert{{
 				ID:              "HostUpdateInProgress",
 				Message:         "Host update in progress (set by Maestro automation)",
-				Classifications: []string{"PreventAllocations"},
+				Classifications: classifications,
 			}},
 		}, nil
 	case "request-repair":

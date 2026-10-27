@@ -23,9 +23,10 @@ import (
 type Module struct {
 	tenantWorkflowExecutor *workflowexec.TenantExecutor
 
-	readDpuRecoveryActFn temporalutil.ExecuteActivityFunc[DpuRecoveryArgs, DpuRecoverySample]
-	config               *ModuleConfig
-	activities           *activities
+	readDpuRecoveryActFn  temporalutil.ExecuteActivityFunc[DpuRecoveryArgs, DpuRecoverySample]
+	dpuPreservingRepairFn temporalutil.ExecuteActivityFunc[dpuPreservingRepairArgs, DpuReprovisionResult]
+	config                *ModuleConfig
+	activities            *activities
 	// screeningReconcile is the reconciler's schedule arguments, resolved from
 	// config in NewModule; nil when no screening image is configured.
 	screeningReconcile *screeningOSReconcileArgs
@@ -216,6 +217,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.registerDpuSafetyActivities(w, moduleName)
 	m.registerDpuRecoveryActivity(w, moduleName)
 	m.registerDpuPowerActivity(w, moduleName)
+	m.registerDpuPreservingRepair(w, moduleName)
 	m.healthOverrideAddRESTActFn = temporalutil.RegisterActivity(
 		w, moduleName, "health_override_add",
 		m.activities.HealthOverrideAddRESTActivity, temporalutil.DefaultFastTimeout,
@@ -309,6 +311,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Result of nico.set_repair_outcome_labels()", &UpdateMachineResult{}),
 		scriptrt.MakeStarType("Result of nico.release_repair_instance()", &ReleaseRepairInstanceResult{}),
 		scriptrt.MakeStarType("Accepted NICo DPU reprovisioning request", &DpuReprovisionResult{}),
+		scriptrt.MakeStarType("Reviewed assigned-Instance preservation contract", &DpuPreservationContract{}),
 	}
 	types = append(types, dpuSafetyStarTypes()...)
 	types = append(types, scriptrt.MakeStarType("Explicit DPU recovery policy", &DpuRecoveryPolicy{}), scriptrt.MakeStarType("Verified DPU recovery or escalation", &dpurecovery.Result{}))
@@ -666,6 +669,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	m.addDpuSafetyBindings(dict)
 	m.addDpuRecoveryBindings(dict)
 	m.addDpuPowerBinding(dict)
+	m.addDpuPreservingRepairBindings(dict)
 	m.addRackBindings(dict)
 	m.addTrayBindings(dict)
 	m.addTaskRunBindings(dict)

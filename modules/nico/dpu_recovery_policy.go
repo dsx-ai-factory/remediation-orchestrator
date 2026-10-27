@@ -99,6 +99,7 @@ type DpuRecoveryDpu struct {
 	ObservedAt         time.Time
 	Pending            bool
 	PendingRequestedAt time.Time
+	PendingInitiatedAt time.Time
 	PendingFirmware    bool
 	HealthReports      []*MachineHealthReport
 	Versions           map[string]string
@@ -152,12 +153,23 @@ func (t *dpuRecoveryTracker) observe(sample *DpuRecoverySample, args DpuRecovery
 		}
 		if args.Action == "firmware" && dpu.Pending {
 			r := args.FirmwareRequest
-			if !dpu.PendingFirmware || dpu.PendingRequestedAt.IsZero() || dpu.PendingRequestedAt.Before(r.SubmittedAt) ||
+			if r.Preservation != nil {
+				original, ok := r.RepairPending[dpu.ID]
+				if !ok || !dpu.PendingRequestedAt.Equal(original.RequestedAt) || dpu.PendingInitiatedAt.After(now) {
+					t.resetHealth(now)
+					return false, "unmatched_reprovision_request"
+				}
+				// A parked old request is not evidence that this Restart ran.
+				if dpu.PendingInitiatedAt.After(original.InitiatedAt) && !dpu.PendingInitiatedAt.Before(r.SubmittedAt) {
+					t.pending[dpu.ID] = true
+				}
+			} else if !dpu.PendingFirmware || dpu.PendingRequestedAt.IsZero() || dpu.PendingRequestedAt.Before(r.SubmittedAt) ||
 				dpu.PendingRequestedAt.After(r.AcceptedAt) || dpu.PendingRequestedAt.After(now) {
 				t.resetHealth(now)
 				return false, "unmatched_reprovision_request"
+			} else {
+				t.pending[dpu.ID] = true
 			}
-			t.pending[dpu.ID] = true
 		}
 		if !slices.Contains(p.DpuReadyStates, dpu.State) {
 			ready = false

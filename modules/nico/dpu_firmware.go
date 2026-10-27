@@ -37,16 +37,18 @@ type DpuReprovisionArgs struct {
 // reprovisioning and firmware verification have finished. Its submission window
 // and workflow/incident identity bind recovery to this accepted Set operation.
 type DpuReprovisionResult struct {
-	Cluster       string    `json:"cluster"`
-	HostMachineID string    `json:"host_machine_id"`
-	DpuMachineID  string    `json:"dpu_machine_id"`
-	Mode          string    `json:"mode"`
-	SiteID        string    `json:"site_id"`
-	IncidentKey   string    `json:"incident_key"`
-	WorkflowID    string    `json:"workflow_id"`
-	RunID         string    `json:"run_id"`
-	SubmittedAt   time.Time `json:"submitted_at"`
-	AcceptedAt    time.Time `json:"accepted_at"`
+	Cluster       string                      `json:"cluster"`
+	HostMachineID string                      `json:"host_machine_id"`
+	DpuMachineID  string                      `json:"dpu_machine_id"`
+	Mode          string                      `json:"mode"`
+	SiteID        string                      `json:"site_id"`
+	IncidentKey   string                      `json:"incident_key"`
+	WorkflowID    string                      `json:"workflow_id"`
+	RunID         string                      `json:"run_id"`
+	SubmittedAt   time.Time                   `json:"submitted_at"`
+	AcceptedAt    time.Time                   `json:"accepted_at"`
+	Preservation  *DpuPreservationContract    `json:"preservation,omitempty"`
+	RepairPending map[string]dpuRepairPending `json:"repair_pending,omitempty"`
 }
 
 // Attrs exposes the accepted request to Starlark without implying that NICo

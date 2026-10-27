@@ -22,6 +22,8 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 	tests := []struct {
 		name, action, wantError                                                                                        string
 		assigned, unprotected, extraDpu, badRelation, badSite, pending, topOnly, both, missingRelation, conflictingTop bool
+		preserving, lostPreservingOwner                                                                                bool
+		lostRestTenant                                                                                                 bool
 	}{
 		{name: "restart snapshot", action: "restart"},
 		{name: "top-level association", action: "restart", topOnly: true},
@@ -35,15 +37,26 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 		{name: "changed association", action: "restart", badRelation: true, wantError: "host relation"},
 		{name: "changed site", action: "restart", badSite: true, wantError: "host identity or site"},
 		{name: "restart overlaps firmware", action: "restart", pending: true, wantError: "pending firmware work"},
+		{name: "preserving recovery reads Core health", action: "firmware", pending: true, preserving: true},
+		{name: "preserving recovery rejects changed owner", action: "firmware", preserving: true, lostPreservingOwner: true, wantError: "ownership changed"},
+		{name: "preserving recovery rejects changed REST tenant", action: "firmware", preserving: true, lostRestTenant: true, wantError: "expected REST/Core"},
+		{name: "preserving recovery rejects lost hold", action: "firmware", preserving: true, unprotected: true, wantError: "deletion protection"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			now := time.Now()
+			pendingTime := now
+			if tt.preserving {
+				pendingTime = now.Add(-time.Minute)
+			}
 			conn, err := grpc.NewClient("passthrough:///unused", grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})),
 				grpc.WithUnaryInterceptor(func(_ context.Context, method string, _ any, response any, _ *grpc.ClientConn, _ grpc.UnaryInvoker, _ ...grpc.CallOption) error {
 					switch method {
 					case nicopb.Forge_FindMachinesByIds_FullMethodName:
 						host := &nicopb.Machine{Id: &nicopb.MachineId{Id: "host-1"}, MachineType: nicopb.MachineType_HOST, State: "Ready", Status: &nicopb.MachineStatus{AssociatedDpuMachineIds: []*nicopb.MachineId{{Id: "dpu-1"}}}}
+						if tt.preserving {
+							host.State = "Assigned/Ready"
+						}
 						dpu := &nicopb.Machine{Id: &nicopb.MachineId{Id: "dpu-1"}, MachineType: nicopb.MachineType_DPU, State: "Ready", Status: &nicopb.MachineStatus{AssociatedHostMachineId: &nicopb.MachineId{Id: "host-1"}, LastObservationTime: timestamppb.New(now)}}
 						if tt.topOnly || tt.both {
 							dpu.AssociatedHostMachineId = &nicopb.MachineId{Id: "host-1"}
@@ -62,9 +75,20 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 						}
 						response.(*nicopb.MachineList).Machines = []*nicopb.Machine{host, dpu}
 					case nicopb.Forge_FindInstanceByMachineID_FullMethodName:
+						if tt.preserving {
+							tenant := "tenant-org-1"
+							if tt.lostPreservingOwner {
+								tenant = "other-tenant"
+							}
+							response.(*nicopb.InstanceList).Instances = []*nicopb.Instance{{Id: &nicopb.InstanceId{Value: "instance-1"}, MachineId: &nicopb.MachineId{Id: "host-1"}, Config: &nicopb.InstanceConfig{Tenant: &nicopb.TenantConfig{TenantOrganizationId: tenant}}, Status: &nicopb.InstanceStatus{Tenant: &nicopb.InstanceTenantStatus{State: nicopb.TenantState_READY}}}}
+						}
+					case nicopb.Forge_Version_FullMethodName:
+						response.(*nicopb.BuildInfo).BuildVersion = "qualified-core"
+					case nicopb.Forge_ListMachineHealthReports_FullMethodName:
+						response.(*nicopb.ListHealthReportResponse).HealthReportEntries = []*nicopb.HealthReportEntry{{Report: &nicopb.HealthReport{Source: "dpu-health", ObservedAt: timestamppb.New(now), Successes: []*nicopb.HealthProbeSuccess{{Id: "network-ready"}}}}}
 					case nicopb.Forge_ListDpuWaitingForReprovisioning_FullMethodName:
 						if tt.pending {
-							response.(*nicopb.DpuReprovisioningListResponse).Dpus = []*nicopb.DpuReprovisioningListResponse_DpuReprovisioningListItem{{Id: &nicopb.MachineId{Id: "dpu-1"}, RequestedAt: timestamppb.New(now), UpdateFirmware: true}}
+							response.(*nicopb.DpuReprovisioningListResponse).Dpus = []*nicopb.DpuReprovisioningListResponse_DpuReprovisioningListItem{{Id: &nicopb.MachineId{Id: "dpu-1"}, RequestedAt: timestamppb.New(pendingTime), InitiatedAt: timestamppb.New(now), UpdateFirmware: true}}
 						}
 					default:
 						t.Errorf("unexpected or mutating RPC %s", method)
@@ -84,6 +108,15 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 				switch r.URL.Path {
 				case "/v2/org/test/nico/machine/host-1":
 					host := &Machine{ID: "host-1", SiteID: "site-1", Status: "Ready", Health: &Health{Alerts: []*Alert{{ID: "HostUpdateInProgress", Classifications: []string{"PreventAllocations"}}}}}
+					if tt.preserving {
+						host.InstanceID = "instance-1"
+						host.TenantID = "11111111-1111-4111-8111-111111111111"
+						host.Tenant = &TenantSummary{Org: "tenant-org-1"}
+						if tt.lostRestTenant {
+							host.TenantID = "22222222-2222-4222-8222-222222222222"
+						}
+						host.Health.Alerts[0].Classifications = append(host.Health.Alerts[0].Classifications, "PreventInstanceDeletion")
+					}
 					if tt.assigned {
 						host.InstanceID = "instance-1"
 					}
@@ -100,6 +133,9 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 					}
 					value = &DpuMachine{ID: "dpu-1", SiteID: "site-1", HostMachineID: "host-1", SoftwareComponents: []DpuMachineSoftwareComponent{{Name: "nic", Version: "approved-version"}}}
 				case "/v2/org/test/nico/machine/dpu-1/health-report":
+					if tt.preserving {
+						t.Fatal("preserving recovery used host REST health route for a DPU")
+					}
 					value = recoveryTestSample(now).Dpus[0].HealthReports
 				default:
 					t.Errorf("unexpected HTTP read %s", r.URL.Path)
@@ -115,6 +151,11 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 			if args.FirmwareRequest != nil {
 				args.FirmwareRequest.SubmittedAt = now.Add(-time.Second)
 				args.FirmwareRequest.AcceptedAt = now
+				if tt.preserving {
+					args.FirmwareRequest.Mode = "Restart"
+					args.FirmwareRequest.Preservation = preservationTestContract(now)
+					args.FirmwareRequest.RepairPending = map[string]dpuRepairPending{"dpu-1": {RequestedAt: pendingTime, InitiatedAt: now.Add(-time.Minute)}}
+				}
 			}
 			sample, err := acts.ReadDpuRecoveryActivity(t.Context(), args)
 			if tt.wantError != "" {
@@ -126,7 +167,11 @@ func TestReadDpuRecoveryVerifiesHostScopeAndOnlyReads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if sample.HostState != "Ready" || len(sample.Dpus) != 1 || sample.Dpus[0].Pending != tt.pending || sample.Dpus[0].Versions["nic"] != "approved-version" || (tt.pending && (!sample.Dpus[0].PendingRequestedAt.Equal(now) || !sample.Dpus[0].PendingFirmware)) {
+			wantHostState := "Ready"
+			if tt.preserving {
+				wantHostState = "Assigned/Ready"
+			}
+			if sample.HostState != wantHostState || len(sample.Dpus) != 1 || sample.Dpus[0].Pending != tt.pending || sample.Dpus[0].Versions["nic"] != "approved-version" || (tt.pending && (!sample.Dpus[0].PendingRequestedAt.Equal(pendingTime) || !sample.Dpus[0].PendingFirmware)) {
 				t.Fatalf("snapshot=%+v", sample)
 			}
 		})
