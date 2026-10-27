@@ -158,8 +158,8 @@ type Config struct {
 
 	// Context timeout (0 = use default of 120 seconds)
 	Timeout time.Duration
-	// SkipSleep makes every workflow sleep return at once and move the
-	// workflow's time forward by its duration. Timers stay real.
+	// SkipSleep advances sleeps in branches that execute script calls.
+	// Background branches and timers keep their normal waits.
 	SkipSleep bool
 	// ActivityHook runs before every activity attempt when set.
 	ActivityHook ActivityHook

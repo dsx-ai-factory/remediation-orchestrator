@@ -446,12 +446,16 @@ func (env *Environment) RegisterExecuteFunctionWorkflow(clusterID, datacenterID 
 // recordCall records module function calls, which the runtime names
 // module.function. Replayed calls were recorded when they first ran.
 func (env *Environment) recordCall(name string, thread *starlark.Thread, args starlark.Tuple, kwargs []starlark.Tuple, _ string) error {
+	ctx, inWorkflow := scriptrt.TemporalWorkflowContextFromThread(thread)
+	if inWorkflow {
+		// Mark before filtering calls or replay so builtin sleeps use the same branch.
+		markScriptSleepBranch(ctx)
+	}
 	module, _, ok := strings.Cut(name, ".")
 	if !ok || !env.Runtime.ModuleLoaded(module) {
 		return nil
 	}
-	ctx, ok := scriptrt.TemporalWorkflowContextFromThread(thread)
-	if !ok || workflow.IsReplaying(ctx) {
+	if !inWorkflow || workflow.IsReplaying(ctx) {
 		return nil
 	}
 	call := Call{

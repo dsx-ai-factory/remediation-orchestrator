@@ -10,9 +10,8 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// skipSleep makes every workflow sleep return at once and move the
-// execution's time forward by its duration, recording each sleep as a "sleep"
-// call. Nothing else in the workflow runs during a sleep, and timers stay real.
+// skipSleep advances script-call branches without advancing background deadline
+// branches. Skipping a background sleep could cancel a request before it runs.
 type skipSleep struct {
 	interceptor.WorkerInterceptorBase
 	env *Environment
@@ -29,16 +28,38 @@ type skipSleepInbound struct {
 	env *Environment
 }
 
+func (i *skipSleepInbound) ExecuteWorkflow(ctx workflow.Context, in *interceptor.ExecuteWorkflowInput) (any, error) {
+	return i.Next.ExecuteWorkflow(workflow.WithValue(ctx, skipSleepBranchKey{}, &skipSleepBranch{}), in)
+}
+
 func (i *skipSleepInbound) Init(outbound interceptor.WorkflowOutboundInterceptor) error {
 	o := &skipSleepOutbound{env: i.env}
 	o.Next = outbound
 	return i.Next.Init(o)
 }
 
+type skipSleepBranchKey struct{}
+
+type skipSleepBranch struct {
+	script bool
+}
+
 type skipSleepOutbound struct {
 	interceptor.WorkflowOutboundInterceptorBase
 	env     *Environment
 	skipped time.Duration
+}
+
+func (o *skipSleepOutbound) Go(ctx workflow.Context, name string, f func(workflow.Context)) workflow.Context {
+	return o.Next.Go(ctx, name, func(ctx workflow.Context) {
+		f(workflow.WithValue(ctx, skipSleepBranchKey{}, &skipSleepBranch{}))
+	})
+}
+
+func markScriptSleepBranch(ctx workflow.Context) {
+	if branch, ok := ctx.Value(skipSleepBranchKey{}).(*skipSleepBranch); ok {
+		branch.script = true
+	}
 }
 
 func (o *skipSleepOutbound) Now(ctx workflow.Context) time.Time {
@@ -48,6 +69,10 @@ func (o *skipSleepOutbound) Now(ctx workflow.Context) time.Time {
 // Sleep records no duration that is not positive, since workflow.Sleep
 // returns at once for it.
 func (o *skipSleepOutbound) Sleep(ctx workflow.Context, d time.Duration) error {
+	branch, _ := ctx.Value(skipSleepBranchKey{}).(*skipSleepBranch)
+	if branch == nil || !branch.script {
+		return o.Next.Sleep(ctx, d)
+	}
 	if d <= 0 {
 		return nil
 	}

@@ -78,17 +78,20 @@ thousandth as long, and the activity stops after as many attempts as the real
 waits would fit into its schedule-to-close timeout. A test of a module error
 sees the error after the attempts production would make, within seconds.
 
-`skip_sleep=True` makes every sleep in the environment's workflows, from a
-script's `sleep()` or from module code, return at once and move that workflow's
-time forward by the duration, so polling loops with a deadline run to their end
-without waiting. Each skipped sleep appears in `env.calls("sleep")` with the
-duration as its argument, such as `"30s"` or `"1m0s"`. A skipped sleep does not
-pause the workflow: other branches and signals do not run during it, so a loop
-that sleeps while it waits for another branch or a signal never ends. Sleeps in
-parallel branches add up. Each workflow keeps its own time, so child workflows
-and a workflow that continues as new start from real time. Timers, such as those
-behind `patterns.wait` and `patterns.timeout`, still wait in real time, and so
-do activities and PostgreSQL.
+`skip_sleep=True` makes sleeps in branches that execute Starlark calls return
+at once and move that workflow's time forward by the duration. This includes
+script `sleep()` calls and module sleeps in the same branch, so polling loops
+with a deadline run to their end without waiting. Background branches created
+by module code keep their normal waits until they execute a Starlark call.
+This preserves request deadlines implemented with a background sleep.
+Each skipped sleep appears in `env.calls("sleep")` with the duration as its
+argument, such as `"30s"` or `"1m0s"`. A skipped sleep does not pause the
+workflow: other branches and signals do not run during it, so a loop
+that sleeps while it waits for another branch or a signal never ends. Skipped
+sleeps in parallel script branches add up. Each workflow keeps its own time, so
+child workflows and a workflow that continues as new start from real time.
+Timers, such as those behind `patterns.wait` and `patterns.timeout`, still wait
+in real time, and so do activities and PostgreSQL.
 
 For real bundles, use `test.environment(manifest="deployments/example/tenants/team/maestro.yaml")`
 instead of `scripts`. The manifest is the tenant path you would pass to
