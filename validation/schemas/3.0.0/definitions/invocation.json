@@ -1,0 +1,66 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/dispatch-contract/3.0.0/definitions/invocation.json",
+    "title": "Invocation",
+    "description": "One test to run, over its own units, under its own criteria. Each test decision record echoes the invocation_id back, so a requester can match many returned results to the many tests the requester asked for.",
+    "type": "object",
+    "required": ["invocation_id", "test_entry_point", "targets"],
+    "properties": {
+        "invocation_id": {
+            "description": "Durable id for this one requested test, echoed back on the record answering the request. Minted by the requester, so the value means something to the requester.",
+            "type": "string",
+            "examples": ["inv-3f8a12c4-0001", "inv-8b2e05d7-0001"]
+        },
+        "test_entry_point": {
+            "description": "What to run, and which category the test belongs to.",
+            "type": "object",
+            "required": ["reference", "test_type"],
+            "properties": {
+                "reference": {
+                    "description": "The test to run, spelled as the addressed test framework names the test.",
+                    "type": "string",
+                    "examples": [
+                        "fast-nccl:single_node",
+                        "tests/storage/test_mounts::test_mount"
+                    ]
+                },
+                "test_type": {
+                    "description": "Category of the test. An open string rather than a fixed enum, because the categories a test framework offers belong to that test framework, and a requester should be able to ask for a category the dispatch contract has never heard of.",
+                    "type": "string",
+                    "examples": ["SNST", "MNST", "MRST", "WLST"]
+                }
+            }
+        },
+        "targets": {
+            "description": "The units this one invocation runs over. Declared per invocation rather than once per message, because a single dispatch commonly runs a single-node test across every node and a collective test across a subset, and one shared node set cannot express both arrangements at once.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/target.json"
+            }
+        },
+        "criteria": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "allOf": [
+                    {
+                        "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/criterion.json"
+                    },
+                    {
+                        "description": "resolved_from is the test framework's acknowledgement of which layer's bar actually applied, stamped on the record travelling back up. A requester never sets resolved_from on a dispatch, because a requester declaring which layer won would be answering the requester's own question.",
+                        "not": { "required": ["resolved_from"] }
+                    },
+                    {
+                        "description": "A criterion going down names its metric and cannot carry one. Nothing has been measured at dispatch time, and a requester supplying the measurement would be answering the question it is asking.",
+                        "not": { "required": ["metric"] }
+                    }
+                ]
+            }
+        },
+        "framework_options": {
+            "description": "Per-invocation test framework options, overriding the run-global framework_config. Opaque: the dispatch contract carries the object and never inspects the contents, so a test framework can expose its own knobs without a change to this schema. How to arrange the targets is one such knob, for instance whether a pairwise test pairs every target or only targets in different domains. A per-test deadline is another. The object validates against the addressed test framework's own published capability schema.",
+            "type": "object"
+        }
+    }
+}

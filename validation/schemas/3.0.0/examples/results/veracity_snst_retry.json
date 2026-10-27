@@ -1,0 +1,92 @@
+{
+    "schema_version": "3.0.0",
+    "record_id": "v-20260904T100000-781702-a5c9",
+    "correlation_id": "9f2c14e3-aa11",
+    "run_id": "v-20260904T100000-781702-a5c9",
+    "retry_record_ids": ["v-20260904T081600-775120-d2e1"],
+    "framework": {
+        "name": "veracity",
+        "version": "0.2.0"
+    },
+    "environment": "PRODUCTION",
+    "hardware": "GB300",
+    "location": {
+        "site": "site-a",
+        "datacenter": "dc-3"
+    },
+    "execution": {
+        "host": "login-01",
+        "method": "SLURM"
+    },
+    "started_at": "2026-09-04T10:00:00Z",
+    "ended_at": "2026-09-04T10:04:58Z",
+    "results": [
+        {
+            "result_id": "fast-nccl:single_node/n-04",
+            "test_name": "fast-nccl:single_node",
+            "test_entry_point": {
+                "reference": "fast-nccl:single_node",
+                "test_type": "SNST"
+            },
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-04",
+                            "target_id_type": "HOSTNAME"
+                        },
+                        {
+                            "target_id": "SN0004",
+                            "target_id_type": "SERIAL_NUMBER"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "test_execution_parameters": {
+                "topology": "RING",
+                "message_size_bytes": 268435456
+            },
+            "tags": ["nccl", "single_node", "snst"],
+            "metrics": [
+                {
+                    "name": "algbw",
+                    "value": 270.6,
+                    "unit": "GB/s"
+                },
+                {
+                    "name": "exit_code",
+                    "value": 0,
+                    "unit": "1"
+                }
+            ],
+            "started_at": "2026-09-04T10:00:05Z",
+            "ended_at": "2026-09-04T10:04:50Z",
+            "is_complete": true,
+            "verdict": {
+                "status": "PASS",
+                "execution_state": "COMPLETED",
+                "decided_at": "2026-09-04T10:04:55Z",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "nccl.algbw.floor.v1",
+                            "metric": {
+                                "name": "algbw",
+                                "value": 270.6,
+                                "unit": "GB/s"
+                            },
+                            "operation": "GE",
+                            "limit": 240,
+                            "level": "BLOCKING",
+                            "source": "hardware_owner",
+                            "version": "v1.3.0",
+                            "resolved_from": "TEST_DEFINITION"
+                        },
+                        "outcome": "PASS"
+                    }
+                ]
+            }
+        }
+    ]
+}

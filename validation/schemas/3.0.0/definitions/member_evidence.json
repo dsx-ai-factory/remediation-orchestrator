@@ -1,0 +1,79 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/fitness-decision-record/3.0.0/definitions/member_evidence.json",
+    "title": "Member Evidence",
+    "description": "One member of the unit judged, under a member requirement: its assessments against the requirements written in that member requirement, and what the member counts as.",
+    "type": "object",
+    "required": ["member", "assessments", "counted_as"],
+    "properties": {
+        "member": {
+            "description": "The member this entry is about.",
+            "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/target.json"
+        },
+        "assessments": {
+            "description": "The member's assessments: each requirement written in the member requirement, applied to this member, as a decision's own assessments are applied to its subject.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "https://nvidia.com/schemas/fitness-decision-record/3.0.0/definitions/assessment.json"
+            }
+        },
+        "counted_as": {
+            "description": "What this member counts as in the vocabulary every rule reads: the verdict its assessments give under the same precedence as a decision's fitness_verdict, with FIT as PASS, NOT_FIT as FAIL and UNKNOWN as INCONCLUSIVE.",
+            "type": "string",
+            "enum": ["PASS", "FAIL", "INCONCLUSIVE"]
+        }
+    },
+    "allOf": [
+        {
+            "description": "A member counts as FAIL only when one of its requirements was not met.",
+            "if": {
+                "required": ["counted_as"],
+                "properties": {
+                    "counted_as": {
+                        "const": "FAIL"
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "assessments": {
+                        "contains": {
+                            "required": ["requirement_outcome"],
+                            "properties": {
+                                "requirement_outcome": {
+                                    "const": "NOT_MET"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "description": "A member counts as INCONCLUSIVE only when one of its requirements is short of evidence.",
+            "if": {
+                "required": ["counted_as"],
+                "properties": {
+                    "counted_as": {
+                        "const": "INCONCLUSIVE"
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "assessments": {
+                        "contains": {
+                            "required": ["requirement_outcome"],
+                            "properties": {
+                                "requirement_outcome": {
+                                    "const": "INSUFFICIENT"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ]
+}

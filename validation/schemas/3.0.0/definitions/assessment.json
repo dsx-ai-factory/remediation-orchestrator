@@ -1,0 +1,96 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/fitness-decision-record/3.0.0/definitions/assessment.json",
+    "title": "Assessment",
+    "description": "One requirement of the policy, applied to the unit judged. The unit judged is the subject, or a member under a member requirement. The assessment names the requirement by id, and the requirement itself is read from the policy the decision names. It lists the evidence the requirement selected, with what each entry counted as, and gives the outcome of the requirement's rule. Evidence from test results goes in result_evidence. Evidence from members goes in member_evidence.",
+    "type": "object",
+    "required": ["requirement_id", "requirement_outcome"],
+    "properties": {
+        "requirement_id": {
+            "description": "The requirement_id of the requirement applied, in the policy the decision names.",
+            "type": "string"
+        },
+        "requirement_outcome": {
+            "description": "What the requirement's rule made of the evidence. MET means the rule held. NOT_MET means it did not, on results that ran and missed. INSUFFICIENT means the evidence will not settle the question: results errored, were skipped, or never existed. INSUFFICIENT is kept apart from NOT_MET because a test that could not run says nothing against the unit judged.",
+            "type": "string",
+            "enum": ["MET", "NOT_MET", "INSUFFICIENT"]
+        },
+        "result_evidence": {
+            "description": "Under a test requirement, every result it selected, each with what it counted as. A retried result gives way to its retry; the record holding the retry names the one it replaced in its own retry_record_ids. Empty when nothing matched, which is meaningful: under most rules it is why the outcome is INSUFFICIENT.",
+            "type": "array",
+            "items": {
+                "$ref": "https://nvidia.com/schemas/fitness-decision-record/3.0.0/definitions/result_evidence.json"
+            }
+        },
+        "member_evidence": {
+            "description": "Under a member requirement, one entry per member of the unit judged, each holding that member's own assessments.",
+            "type": "array",
+            "items": {
+                "$ref": "https://nvidia.com/schemas/fitness-decision-record/3.0.0/definitions/member_evidence.json"
+            }
+        }
+    },
+    "oneOf": [
+        {
+            "description": "Test results.",
+            "required": ["result_evidence"],
+            "not": {
+                "required": ["member_evidence"]
+            }
+        },
+        {
+            "description": "Members' assessments.",
+            "required": ["member_evidence"],
+            "not": {
+                "required": ["result_evidence"]
+            }
+        }
+    ],
+    "allOf": [
+        {
+            "description": "Every rule kind misses only on a failure, so NOT_MET always has a FAIL entry. What each outcome demands under each rule kind is checked where decisions are stored, against the requirement in the policy.",
+            "if": {
+                "required": ["requirement_outcome"],
+                "properties": {
+                    "requirement_outcome": {
+                        "const": "NOT_MET"
+                    }
+                }
+            },
+            "then": {
+                "anyOf": [
+                    {
+                        "required": ["result_evidence"],
+                        "properties": {
+                            "result_evidence": {
+                                "contains": {
+                                    "required": ["counted_as"],
+                                    "properties": {
+                                        "counted_as": {
+                                            "const": "FAIL"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "required": ["member_evidence"],
+                        "properties": {
+                            "member_evidence": {
+                                "contains": {
+                                    "required": ["counted_as"],
+                                    "properties": {
+                                        "counted_as": {
+                                            "const": "FAIL"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

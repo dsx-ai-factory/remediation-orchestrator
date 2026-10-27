@@ -148,6 +148,7 @@ use_repo(
     "com_github_tidwall_gjson",
     "com_github_urfave_cli_v2",
     "com_github_vgarvardt_pgx_google_uuid_v5",
+    "com_github_xeipuuv_gojsonschema",
     "com_github_xi2_xz",
     "com_github_yuin_goldmark",
     "com_google_cloud_go_compute",

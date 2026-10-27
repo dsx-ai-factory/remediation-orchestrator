@@ -1,0 +1,74 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/error.json",
+    "title": "Error",
+    "description": "An execution error, described in as much detail as the test framework is willing to give. Carried over from 2.x. It says how the infrastructure broke, which is a different question from whether it ran at all: that is what the verdict's execution_state answers. An error may accompany a run that otherwise completed, when something went wrong that is worth reporting but did not stop the test.",
+    "type": "object",
+    "required": ["category", "message"],
+    "properties": {
+        "category": {
+            "description": "Broad error class, closed so that routing and aggregation stay possible. This is the field that answers how the run broke, now that execution_state only answers whether it ran.",
+            "type": "string",
+            "enum": [
+                "SETUP_ERROR",
+                "EXECUTION_ERROR",
+                "INFRASTRUCTURE_ERROR",
+                "TIMEOUT_ERROR",
+                "CONFIGURATION_ERROR",
+                "RESOURCE_ERROR",
+                "NETWORK_ERROR",
+                "PERMISSION_ERROR",
+                "UNKNOWN_ERROR",
+                "OTHER_ERROR"
+            ]
+        },
+        "subcategory": {
+            "description": "More specific classification within the category. Open, because the useful distinctions here are test-framework-specific and change faster than a closed list could follow.",
+            "type": "string",
+            "examples": [
+                "insufficient_memory",
+                "connection_refused",
+                "driver_mismatch",
+                "gpu_not_found",
+                "network_timeout",
+                "authentication_failed"
+            ]
+        },
+        "severity": {
+            "description": "How serious this error is, so that a reported but survivable problem is not treated like a fatal one.",
+            "type": "string",
+            "enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+            "default": "ERROR"
+        },
+        "message": {
+            "description": "Human-readable description of what went wrong, and the only free text an error carries. Output too long to read inline, such as a traceback, belongs in an artifact referenced from the enclosing result, and structured context belongs in extension.",
+            "type": "string"
+        },
+        "code": {
+            "description": "Test-framework-specific error code.",
+            "type": "string"
+        },
+        "exit_code": {
+            "description": "Process exit code, when the failure came from a process that exited.",
+            "type": "integer"
+        },
+        "is_retryable": {
+            "description": "Whether this specific error could resolve on a re-run.",
+            "type": "boolean",
+            "default": false
+        },
+        "remediation": {
+            "description": "Suggested next step, when the test framework knows one. Present so expertise the test framework already has does not have to be rediscovered by whoever reads the failure.",
+            "type": "string"
+        },
+        "occurred_at": {
+            "description": "When the error occurred.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "extension": {
+            "description": "Free-form data about where and when the error happened.",
+            "type": "object"
+        }
+    }
+}

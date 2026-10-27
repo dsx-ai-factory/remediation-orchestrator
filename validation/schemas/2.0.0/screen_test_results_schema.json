@@ -1,0 +1,178 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.0.0",
+    "title": "Screen Test Results Schema",
+    "description": "Schema for screen test results",
+    "type": "object",
+    "required": [
+        "schema_version",
+        "test_id",
+        "cluster_id",
+        "test_type",
+        "result_summary",
+        "timestamp",
+        "execution_summary",
+        "environment",
+        "results"
+    ],
+    "additionalProperties": false,
+    "properties": {
+        "schema_version": {
+            "description": "Version of this schema",
+            "type": "string",
+            "const": "2.0.0"
+        },
+        "test_id": {
+            "description": "Unique identifier for this test execution",
+            "type": "string",
+            "format": "uuid"
+        },
+        "cluster_id": {
+            "description": "Cluster identifier for multi-cluster aggregation and reporting",
+            "type": "string",
+            "examples": [
+                "example-cluster-v1",
+                "example-cluster-v2",
+                "example-cluster-v3",
+                "example-cluster-v4"
+            ]
+        },
+        "test_type": {
+            "description": "Type of screen test",
+            "type": "string",
+            "enum": ["SNST", "MNST", "MRST", "WLST"]
+        },
+        "orchestration": {
+            "$ref": "https://nvidia.com/schemas/screen-test-results/2.0.0/definitions/orchestration.json"
+        },
+        "result_summary": {
+            "description": "High-level summary for orchestration decisions",
+            "type": "object",
+            "required": [
+                "overall_status",
+                "should_retry",
+                "hosts_passed",
+                "hosts_failed",
+                "hosts_excluded"
+            ],
+            "additionalProperties": false,
+            "properties": {
+                "overall_status": {
+                    "description": "Overall test execution status",
+                    "type": "string",
+                    "enum": [
+                        "PASS",
+                        "FAIL",
+                        "ERROR",
+                        "TIMEOUT",
+                        "SKIPPED",
+                        "ABORTED"
+                    ]
+                },
+                "should_retry": {
+                    "description": "Whether the orchestrator should retry this test",
+                    "type": "boolean"
+                },
+                "hosts_passed": {
+                    "description": "Number of hosts that passed all tests",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "hosts_failed": {
+                    "description": "Number of hosts that failed any test",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "hosts_excluded": {
+                    "description": "Number of hosts excluded during execution",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "bad_nodes": {
+                    "description": "List of hostnames that failed",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "examples": [
+                        ["node-003", "node-007", "node-012"],
+                        ["dgx-rack1-005"]
+                    ]
+                }
+            }
+        },
+        "timestamp": {
+            "description": "ISO 8601 timestamp when the test was initiated",
+            "type": "string",
+            "format": "date-time"
+        },
+        "duration_seconds": {
+            "description": "Total test execution duration in seconds",
+            "type": "number",
+            "minimum": 0
+        },
+        "end_time": {
+            "description": "ISO 8601 timestamp when the test completed",
+            "type": "string",
+            "format": "date-time"
+        },
+        "test_definition": {
+            "$ref": "https://nvidia.com/schemas/screen-test-results/2.0.0/definitions/test_definition.json"
+        },
+        "execution_summary": {
+            "$ref": "https://nvidia.com/schemas/screen-test-results/2.0.0/definitions/execution_summary.json"
+        },
+        "environment": {
+            "$ref": "https://nvidia.com/schemas/screen-test-results/2.0.0/definitions/environment.json"
+        },
+        "results": {
+            "$ref": "https://nvidia.com/schemas/screen-test-results/2.0.0/definitions/results.json"
+        },
+        "artifacts": {
+            "description": "Test execution artifacts and related files",
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["id", "name", "location"],
+                "additionalProperties": false,
+                "properties": {
+                    "id": {
+                        "description": "Unique identifier for this artifact",
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "name": {
+                        "description": "Name or identifier of the artifact",
+                        "type": "string"
+                    },
+                    "location": {
+                        "description": "URI or path to the artifact",
+                        "type": "string",
+                        "format": "uri-reference"
+                    },
+                    "type": {
+                        "description": "Type of artifact (optional)",
+                        "type": "string",
+                        "enum": [
+                            "log",
+                            "test_output",
+                            "metrics_file",
+                            "data_file",
+                            "trace",
+                            "profile",
+                            "checkpoint",
+                            "debug",
+                            "configuration",
+                            "environment_snapshot",
+                            "other"
+                        ]
+                    }
+                }
+            }
+        },
+        "extensions": {
+            "description": "Extension point for team-specific or future fields",
+            "type": "object"
+        }
+    }
+}

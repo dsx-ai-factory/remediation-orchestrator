@@ -1,0 +1,160 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+
+# gazelle:ignore
+
+# Bundled schemas (generated at build time; not committed). Outputs use version in filename to avoid subpackage-like paths.
+genrule(
+    name = "screen_test_results_schema_bundled_1_0_1",
+    srcs = ["//validation/schemas/1.0.1:screen_test_results_schema"],
+    outs = ["1.0.1_bundled.json"],
+    cmd = "cp $(location //validation/schemas/1.0.1:screen_test_results_schema) $@",
+)
+
+genrule(
+    name = "screen_test_results_schema_bundled_1_0_2",
+    srcs = ["//validation/schemas/1.0.2:screen_test_results_schema"],
+    outs = ["1.0.2_bundled.json"],
+    cmd = "cp $(location //validation/schemas/1.0.2:screen_test_results_schema) $@",
+)
+
+genrule(
+    name = "screen_test_results_schema_bundled_2_0_0",
+    srcs = [
+        "//validation/schemas/2.0.0:screen_test_results_schema",
+        "//validation/schemas/2.0.0:definitions",
+    ],
+    outs = ["2.0.0_bundled.json"],
+    cmd = "DEFS=$$(dirname $$(echo $(locations //validation/schemas/2.0.0:definitions) | (read f _; echo $$f))); $(location //validation/schemas/tools/bundle_schema:bundle_schema) $(location //validation/schemas/2.0.0:screen_test_results_schema) \"$$DEFS\" \"$@\"",
+    tools = ["//validation/schemas/tools/bundle_schema"],
+)
+
+genrule(
+    name = "screen_test_results_schema_bundled_2_1_0",
+    srcs = [
+        "//validation/schemas/2.1.0:screen_test_results_schema",
+        "//validation/schemas/2.1.0:definitions",
+    ],
+    outs = ["2.1.0_bundled.json"],
+    cmd = "DEFS=$$(dirname $$(echo $(locations //validation/schemas/2.1.0:definitions) | (read f _; echo $$f))); $(location //validation/schemas/tools/bundle_schema:bundle_schema) $(location //validation/schemas/2.1.0:screen_test_results_schema) \"$$DEFS\" \"$@\"",
+    tools = ["//validation/schemas/tools/bundle_schema"],
+)
+
+genrule(
+    name = "screen_test_results_schema_bundled_3_0_0",
+    srcs = [
+        "//validation/schemas/3.0.0:screen_test_results_schema",
+        "//validation/schemas/3.0.0:definitions",
+    ],
+    outs = ["3.0.0_bundled.json"],
+    cmd = "DEFS=$$(dirname $$(echo $(locations //validation/schemas/3.0.0:definitions) | (read f _; echo $$f))); $(location //validation/schemas/tools/bundle_schema:bundle_schema) $(location //validation/schemas/3.0.0:screen_test_results_schema) \"$$DEFS\" \"$@\"",
+    tools = ["//validation/schemas/tools/bundle_schema"],
+)
+
+genrule(
+    name = "dispatch_message_schema_bundled_3_0_0",
+    srcs = [
+        "//validation/schemas/3.0.0:dispatch_message_schema",
+        "//validation/schemas/3.0.0:definitions",
+    ],
+    outs = ["dispatch_3.0.0_bundled.json"],
+    cmd = "DEFS=$$(dirname $$(echo $(locations //validation/schemas/3.0.0:definitions) | (read f _; echo $$f))); $(location //validation/schemas/tools/bundle_schema:bundle_schema) $(location //validation/schemas/3.0.0:dispatch_message_schema) \"$$DEFS\" \"$@\"",
+    tools = ["//validation/schemas/tools/bundle_schema"],
+)
+
+genrule(
+    name = "fitness_policy_schema_bundled_3_0_0",
+    srcs = [
+        "//validation/schemas/3.0.0:fitness_policy_schema",
+        "//validation/schemas/3.0.0:definitions",
+    ],
+    outs = ["fitness_policy_3.0.0_bundled.json"],
+    cmd = "DEFS=$$(dirname $$(echo $(locations //validation/schemas/3.0.0:definitions) | (read f _; echo $$f))); $(location //validation/schemas/tools/bundle_schema:bundle_schema) $(location //validation/schemas/3.0.0:fitness_policy_schema) \"$$DEFS\" \"$@\"",
+    tools = ["//validation/schemas/tools/bundle_schema"],
+)
+
+genrule(
+    name = "fitness_decision_record_schema_bundled_3_0_0",
+    srcs = [
+        "//validation/schemas/3.0.0:fitness_decision_record_schema",
+        "//validation/schemas/3.0.0:definitions",
+    ],
+    outs = ["fitness_decision_record_3.0.0_bundled.json"],
+    cmd = "DEFS=$$(dirname $$(echo $(locations //validation/schemas/3.0.0:definitions) | (read f _; echo $$f))); $(location //validation/schemas/tools/bundle_schema:bundle_schema) $(location //validation/schemas/3.0.0:fitness_decision_record_schema) \"$$DEFS\" \"$@\"",
+    tools = ["//validation/schemas/tools/bundle_schema"],
+)
+
+"""
+JSON Schema validation and testing for all schema versions.
+"""
+
+# Test suite that validates all schema versions (schema + examples).
+test_suite(
+    name = "validate_all_schemas",
+    tags = ["schema_validation"],
+    tests = [
+        "//validation/schemas/1.0.1:validate_examples",
+        "//validation/schemas/1.0.2:validate_examples",
+        "//validation/schemas/2.0.0:validate_examples",
+        "//validation/schemas/2.1.0:validate_examples",
+        "//validation/schemas/3.0.0:validate_dispatch_examples",
+        "//validation/schemas/3.0.0:validate_fitness_examples",
+        "//validation/schemas/3.0.0:validate_policy_examples",
+        "//validation/schemas/3.0.0:validate_results_examples",
+    ],
+)
+
+# Export all schema files for visibility
+filegroup(
+    name = "all_schema_files",
+    srcs = [
+        "//validation/schemas/1.0.1:examples",
+        "//validation/schemas/1.0.1:screen_test_results_schema",
+        "//validation/schemas/1.0.2:examples",
+        "//validation/schemas/1.0.2:screen_test_results_schema",
+        "//validation/schemas/2.0.0:definitions",
+        "//validation/schemas/2.0.0:examples",
+        "//validation/schemas/2.0.0:screen_test_results_schema",
+        "//validation/schemas/2.0.0:vocabularies",
+        "//validation/schemas/2.1.0:definitions",
+        "//validation/schemas/2.1.0:examples",
+        "//validation/schemas/2.1.0:screen_test_results_schema",
+        "//validation/schemas/2.1.0:vocabularies",
+        "//validation/schemas/3.0.0:definitions",
+        "//validation/schemas/3.0.0:dispatch_examples",
+        "//validation/schemas/3.0.0:dispatch_message_schema",
+        "//validation/schemas/3.0.0:fitness_decision_record_schema",
+        "//validation/schemas/3.0.0:fitness_examples",
+        "//validation/schemas/3.0.0:fitness_policy_schema",
+        "//validation/schemas/3.0.0:policy_examples",
+        "//validation/schemas/3.0.0:results_examples",
+        "//validation/schemas/3.0.0:screen_test_results_schema",
+        "//validation/schemas/3.0.0:vocabularies",
+    ],
+    visibility = ["//tools/format:__pkg__"],
+)
+
+# Export validation tools
+exports_files(
+    ["schema_validation_test.bzl"],
+    visibility = ["//visibility:public"],
+)
+
+go_library(
+    name = "schemas",
+    srcs = ["embedded_schema.go"],
+    embedsrcs = [
+        ":screen_test_results_schema_bundled_1_0_1",
+        ":screen_test_results_schema_bundled_1_0_2",
+        ":screen_test_results_schema_bundled_2_0_0",
+        ":screen_test_results_schema_bundled_2_1_0",
+        ":screen_test_results_schema_bundled_3_0_0",
+        ":dispatch_message_schema_bundled_3_0_0",
+        ":fitness_policy_schema_bundled_3_0_0",
+        ":fitness_decision_record_schema_bundled_3_0_0",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas",
+    visibility = ["//visibility:public"],
+)

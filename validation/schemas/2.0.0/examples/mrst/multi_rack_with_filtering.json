@@ -1,0 +1,187 @@
+{
+    "schema_version": "2.0.0",
+    "test_id": "10000000-0000-4000-8000-000000000022",
+    "cluster_id": "example-cluster",
+    "test_type": "MRST",
+    "orchestration": {
+        "workflow_id": "screen-test-example-mrst",
+        "run_id": "10000000-0000-4000-8000-000000000023"
+    },
+    "result_summary": {
+        "overall_status": "PASS",
+        "should_retry": false,
+        "hosts_passed": 1,
+        "hosts_failed": 0,
+        "hosts_excluded": 0
+    },
+    "timestamp": "2000-01-01T00:00:00Z",
+    "duration_seconds": 60,
+    "end_time": "2000-01-01T00:01:00Z",
+    "test_definition": {
+        "uri": "maestro://tests/mrst/scale_bandwidth/v3.1.0",
+        "version": "1.0.0",
+        "name": "multi_rack_scale_test",
+        "description": "Tests bandwidth and latency across multiple racks with host qualification",
+        "parameters": {
+            "target_hosts": 64,
+            "racks": 4,
+            "qualification_threshold_gbps": 100,
+            "production_threshold_gbps": 100,
+            "message_sizes": ["100MB", "1GB", "10GB"],
+            "max_iterations": 3
+        }
+    },
+    "execution_summary": {
+        "hosts_targeted": 64,
+        "hosts_tested": 64,
+        "iterations_completed": 2
+    },
+    "environment": {
+        "cluster": {
+            "platform": "OTHER",
+            "region": "example-region"
+        },
+        "hosts": [
+            {
+                "hostname": "node-01",
+                "resource_id": "example-instance-001"
+            }
+        ]
+    },
+    "results": {
+        "host_results": [
+            {
+                "hostname": "node-02",
+                "status": "SKIPPED",
+                "message": "Excluded: Host excluded from testing"
+            },
+            {
+                "hostname": "node-03",
+                "status": "SKIPPED",
+                "message": "Excluded: Host excluded from testing"
+            },
+            {
+                "hostname": "node-01",
+                "status": "PASS"
+            }
+        ],
+        "tests": [
+            {
+                "test_name": "Cross-Rack Bandwidth Test Suite",
+                "test_type": "suite",
+                "status": "PASS",
+                "subtests": [
+                    {
+                        "test_name": "Qualification Phase",
+                        "test_type": "test",
+                        "status": "PASS",
+                        "message": "61 of 64 hosts qualified",
+                        "orchestration": {
+                            "jobs": [
+                                {
+                                    "id": 102,
+                                    "status": "COMPLETED"
+                                }
+                            ]
+                        },
+                        "metrics": [
+                            {
+                                "name": "qualification_rate",
+                                "value": 50.5,
+                                "unit": "%",
+                                "pass_criteria": {
+                                    "expected": 100,
+                                    "tolerance": 25,
+                                    "tolerance_type": "absolute"
+                                },
+                                "actual_vs_expected": -24.5
+                            }
+                        ]
+                    },
+                    {
+                        "test_name": "Production Bandwidth Test",
+                        "test_type": "test",
+                        "status": "PASS",
+                        "orchestration": {
+                            "jobs": [
+                                {
+                                    "id": 100,
+                                    "status": "COMPLETED"
+                                }
+                            ]
+                        },
+                        "metrics": [
+                            {
+                                "name": "cross_rack_bandwidth",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "expected": 100,
+                                    "tolerance": 25,
+                                    "tolerance_type": "percentage"
+                                },
+                                "actual_vs_expected": 15.5
+                            }
+                        ]
+                    },
+                    {
+                        "test_name": "Rack-to-Rack Latency Test",
+                        "test_type": "test",
+                        "status": "PASS",
+                        "orchestration": {
+                            "jobs": [
+                                {
+                                    "id": 101,
+                                    "status": "COMPLETED"
+                                }
+                            ]
+                        },
+                        "metrics": [
+                            {
+                                "name": "rack_to_rack_latency_p99",
+                                "value": 90.5,
+                                "unit": "us",
+                                "pass_criteria": {
+                                    "expected": 100,
+                                    "tolerance": 25,
+                                    "tolerance_type": "percentage"
+                                },
+                                "actual_vs_expected": 15.5
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    },
+    "extensions": {
+        "rack_distribution": {
+            "rack1": {
+                "total": 16,
+                "qualified": 15,
+                "excluded": 1
+            },
+            "rack2": {
+                "total": 16,
+                "qualified": 15,
+                "excluded": 1
+            },
+            "rack3": {
+                "total": 16,
+                "qualified": 15,
+                "excluded": 1
+            },
+            "rack4": {
+                "total": 16,
+                "qualified": 16,
+                "excluded": 0
+            }
+        },
+        "topology_validation": {
+            "expected_hops": 3,
+            "measured_hops": 3,
+            "spine_switches": 4,
+            "leaf_switches": 16
+        }
+    }
+}

@@ -1,0 +1,70 @@
+{
+    "schema_version": "3.0.0",
+    "policy_id": "domain.screen",
+    "policy_version": "v1.0.0",
+    "purpose": "return_to_service",
+    "subject_type": "DOMAIN",
+    "source": "platform_baseline",
+    "description": "An 18-node domain is fit when at least 16 of its nodes are fit and the domain check found all 18.",
+    "requirements": [
+        {
+            "requirement_id": "nodes.quorum",
+            "description": "At least 16 of the domain's nodes are fit under the requirements below. Two can be out without holding the domain back.",
+            "members": {
+                "member_type": "NODE",
+                "requirements": [
+                    {
+                        "requirement_id": "nccl.single_node",
+                        "description": "The node's most recent single-node screen passed.",
+                        "test": {
+                            "test_name": "fast-nccl:single_node"
+                        },
+                        "target_match": "SUBJECT_ALONE",
+                        "rule": {
+                            "kind": "ALL_PASS"
+                        }
+                    },
+                    {
+                        "requirement_id": "nccl.multi_node",
+                        "description": "The most recent multi-node screen the node ran in, over at least 16 nodes, passed. A failed group fails every node in it until a rerun the node is part of passes.",
+                        "test": {
+                            "test_name": "multinccl"
+                        },
+                        "target_match": "SUBJECT_INCLUDED",
+                        "min_targets": 16,
+                        "rule": {
+                            "kind": "ALL_PASS"
+                        }
+                    },
+                    {
+                        "requirement_id": "workload.training",
+                        "description": "The most recent workload screen the node ran in, over at least 16 nodes, passed.",
+                        "test": {
+                            "test_name": "workload"
+                        },
+                        "target_match": "SUBJECT_INCLUDED",
+                        "min_targets": 16,
+                        "rule": {
+                            "kind": "ALL_PASS"
+                        }
+                    }
+                ]
+            },
+            "rule": {
+                "kind": "AT_LEAST",
+                "min_pass": 16
+            }
+        },
+        {
+            "requirement_id": "domain.node_count",
+            "description": "The domain check found the 18 nodes the domain should have. It says nothing about whether they are fit.",
+            "test": {
+                "test_name": "domain_node_count"
+            },
+            "target_match": "SUBJECT_ALONE",
+            "rule": {
+                "kind": "ALL_PASS"
+            }
+        }
+    ]
+}

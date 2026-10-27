@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_binary", "go_test")
+
+go_binary(
+    name = "validate_schema",
+    embed = [":validate_schema_lib"],
+    visibility = ["//visibility:public"],
+)
+
+go_library(
+    name = "validate_schema_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/tools/validate_schema",
+    visibility = ["//visibility:private"],
+    deps = [
+        "@com_github_xeipuuv_gojsonschema//:gojsonschema",
+    ],
+)
+
+go_test(
+    name = "validate_schema_test",
+    srcs = ["main_test.go"],
+    embed = [":validate_schema_lib"],
+    deps = ["@com_github_xeipuuv_gojsonschema//:gojsonschema"],
+)

@@ -14,3 +14,6 @@ scripts/*
 
 # Amplitude Analytics tool generated code
 ui/ampli/wrapper/index.ts
+
+# Editable ontology exports are generated locally.
+validation/schemas/*/ontology_*.excalidraw

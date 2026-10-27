@@ -1,0 +1,30 @@
+{
+    "schema_version": "3.0.0",
+    "record_id": "b3c8f1d2-0001",
+    "correlation_id": "9f2c14e3-aa11",
+    "framework": {
+        "name": "valid8",
+        "version": "1.4.2"
+    },
+    "started_at": "2026-09-04T08:00:00Z",
+    "results": [
+        {
+            "result_id": "gpu_thermal_check/n-01",
+            "test_name": "gpu_thermal_check",
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-01",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "metrics": [],
+            "started_at": "2026-09-04T08:00:00Z",
+            "is_complete": false
+        }
+    ]
+}

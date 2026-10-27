@@ -1,0 +1,69 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/fitness-policy/3.0.0",
+    "title": "Fitness Policy Schema",
+    "description": "A fitness policy: the rules applied to test decision records to decide whether a subject is fit for a purpose. It is written by whoever has the authority to set the bar, such as a customer, a hardware owner or an operations team, and it is versioned and applied as written. Each requirement either selects test results about the subject or judges the subject's members, and says how that evidence adds up. The criteria a requirement carries are the same objects a dispatch carries down, so the bar a policy sets is the bar a framework can be asked to apply.",
+    "type": "object",
+    "required": [
+        "schema_version",
+        "policy_id",
+        "policy_version",
+        "purpose",
+        "subject_type",
+        "requirements"
+    ],
+    "properties": {
+        "schema_version": {
+            "description": "Version of this schema.",
+            "type": "string",
+            "const": "3.0.0"
+        },
+        "policy_id": {
+            "description": "Stable identifier of the policy, the same across its versions. A fitness decision cites it as fitness_policy_schema_policy_id, which is how decisions under one policy are found and compared.",
+            "type": "string",
+            "examples": ["node.return_to_service", "node.acceptance.customer_a"]
+        },
+        "policy_version": {
+            "description": "Version of the policy, as distinct from schema_version, the version of this schema. A published version is never edited: a change to a requirement, a rule or a bar is a new version, so a past decision can always be read against the policy as it stood when it was taken.",
+            "type": "string",
+            "examples": ["v1.0.0", "2026-q3"]
+        },
+        "purpose": {
+            "description": "What the subject is being judged fit for. Fitness is always fitness for something: the same node, judged from the same records, can be fit to return to service and not fit for a customer's acceptance. Open, because purposes are defined by whoever runs the gate.",
+            "type": "string",
+            "examples": ["return_to_service", "acceptance"]
+        },
+        "subject_type": {
+            "description": "What kind of unit the policy judges, in the target vocabulary. A requirement's target_match is read against a subject of this type, so a policy written for nodes says nothing about a rack.",
+            "type": "string",
+            "enum": ["NODE", "RACK", "DOMAIN"]
+        },
+        "source": {
+            "description": "Who owns the policy. Recorded because the right response to a failed gate depends on who set it.",
+            "type": "string",
+            "examples": [
+                "customer_requirements",
+                "hardware_owner",
+                "workload_team",
+                "platform_baseline"
+            ]
+        },
+        "description": {
+            "description": "What the policy is for, for humans.",
+            "type": "string"
+        },
+        "requirements": {
+            "description": "What a subject must show, one requirement each. At least one has to gate. A policy whose every requirement is WARNING or INFO would find everything fit, which is a policy that decides nothing.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "https://nvidia.com/schemas/fitness-policy/3.0.0/definitions/requirement.json"
+            },
+            "contains": {
+                "properties": {
+                    "level": { "const": "BLOCKING" }
+                }
+            }
+        }
+    }
+}

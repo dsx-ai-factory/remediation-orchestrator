@@ -1,0 +1,140 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/fitness-policy/3.0.0/definitions/requirement.json",
+    "title": "Requirement",
+    "description": "One rule of a fitness policy. A test requirement picks the test results that count as evidence about the subject; a member requirement judges each of the subject's members instead. Its rule says how that evidence adds up, and its level says whether a miss gates the verdict. A fitness decision has one assessment per requirement, named by requirement_id.",
+    "type": "object",
+    "required": ["requirement_id", "rule"],
+    "properties": {
+        "requirement_id": {
+            "description": "Stable identifier of the requirement within its policy, kept across policy versions for as long as the requirement means the same thing. A fitness decision names the requirement it applied by this id, and it is how decisions under one policy are compared requirement by requirement over time. Unique across the whole policy, requirements written inside member requirements included, so an id names exactly one requirement.",
+            "type": "string",
+            "examples": ["nccl.single_node", "nccl.multi_node.isolation"]
+        },
+        "description": {
+            "description": "What the requirement asks for, for humans.",
+            "type": "string"
+        },
+        "level": {
+            "description": "How much a miss matters. A BLOCKING requirement decides the fitness verdict. WARNING and INFO requirements are assessed and recorded without gating, which is what lets a policy carry a test or a bar it is still trialling. Absent means BLOCKING, so a requirement cannot stop gating by omission.",
+            "type": "string",
+            "enum": ["BLOCKING", "WARNING", "INFO"],
+            "default": "BLOCKING"
+        },
+        "test": {
+            "description": "Which results count, named by the test that produced them. Matched against each result's test_name and test_case, the identifiers the record contract keeps stable across runs.",
+            "type": "object",
+            "required": ["test_name"],
+            "properties": {
+                "catalog_id": {
+                    "description": "The test catalog the test_name is drawn from, so a reader knows where the test is defined. Absent when the test is named only by the framework that runs it.",
+                    "type": "string"
+                },
+                "test_name": {
+                    "description": "The result's test_name.",
+                    "type": "string",
+                    "examples": ["fast-nccl:single_node", "multinccl"]
+                },
+                "test_case": {
+                    "description": "The result's test_case. Absent matches every case of the test.",
+                    "type": "string"
+                }
+            }
+        },
+        "members": {
+            "description": "The subject's members, used as evidence in place of test results. Each member is assessed against the requirements written here, and its assessments make up one evidence entry. The rule decides how many members have to be fit.",
+            "type": "object",
+            "required": ["member_type", "requirements"],
+            "properties": {
+                "member_type": {
+                    "description": "What kind of unit each member is.",
+                    "type": "string",
+                    "enum": ["NODE", "RACK", "DOMAIN"]
+                },
+                "requirements": {
+                    "description": "The requirements each member is judged by, applied to each member as a policy's requirements are applied to its subject. One of them can be a member requirement in turn, also written inline here.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "$ref": "https://nvidia.com/schemas/fitness-policy/3.0.0/definitions/requirement.json"
+                    }
+                }
+            }
+        },
+        "target_match": {
+            "description": "How a result's targets must relate to the unit judged for the result to count. The unit judged is the subject, or the member under a member requirement. SUBJECT_INCLUDED counts every result whose targets include the unit, alone or with others, such as each multi-node run it took part in. SUBJECT_ALONE counts only results whose one target is the unit, such as a framework's conclusion about the node a bisection isolated. A target is the unit when it has the same target_type, agrees with it on at least one identifier type the two share, and disagrees on none. Required, because the two read group results differently and the choice belongs to whoever writes the policy.",
+            "type": "string",
+            "enum": ["SUBJECT_INCLUDED", "SUBJECT_ALONE"]
+        },
+        "select": {
+            "description": "Which of the selected results count. LATEST counts only the most recent one for the subject, by when it ended: a rerun that passes clears a failure before it, and a newer failure undoes an older pass. ALL counts every one, for a requirement that every run must have held. Absent means LATEST, because a subject is judged by what it shows now.",
+            "type": "string",
+            "enum": ["LATEST", "ALL"],
+            "default": "LATEST"
+        },
+        "min_targets": {
+            "description": "A result counts only if it ran over at least this many targets. It is how a policy tells a run over the whole subject from a bisection sub-group inside it.",
+            "type": "integer",
+            "minimum": 1
+        },
+        "rule": {
+            "$ref": "https://nvidia.com/schemas/fitness-policy/3.0.0/definitions/rule.json"
+        },
+        "criteria": {
+            "description": "Bars of the policy's own, in the form a dispatch carries down. The deciding layer sends them to the framework with the tests it dispatches and judges results by the verdict that comes back; it does not apply them itself. A framework that applied them stamps resolved_from on its evaluations, which is how a reader confirms the policy's bar was the one used.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "allOf": [
+                    {
+                        "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/criterion.json"
+                    },
+                    {
+                        "description": "resolved_from is a framework's acknowledgement of which layer's bar it applied, stamped on a record. A policy is the bar, not the acknowledgement.",
+                        "not": {
+                            "required": ["resolved_from"]
+                        }
+                    },
+                    {
+                        "description": "A policy criterion names the metric it will read. Nothing has been measured when a policy is written.",
+                        "not": {
+                            "required": ["metric"]
+                        }
+                    }
+                ]
+            }
+        }
+    },
+    "oneOf": [
+        {
+            "description": "A test requirement reads test results.",
+            "required": ["test", "target_match"],
+            "not": {
+                "required": ["members"]
+            }
+        },
+        {
+            "description": "A member requirement judges members rather than reading test results, so it has none of the fields that select or bar results: test, target_match, select, min_targets or criteria.",
+            "required": ["members"],
+            "not": {
+                "anyOf": [
+                    {
+                        "required": ["test"]
+                    },
+                    {
+                        "required": ["target_match"]
+                    },
+                    {
+                        "required": ["min_targets"]
+                    },
+                    {
+                        "required": ["criteria"]
+                    },
+                    {
+                        "required": ["select"]
+                    }
+                ]
+            }
+        }
+    ]
+}

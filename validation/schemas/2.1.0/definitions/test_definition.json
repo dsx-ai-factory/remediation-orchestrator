@@ -1,0 +1,63 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.1.0/definitions/test_definition.json",
+    "title": "Test Definition",
+    "description": "Reference to the test definition and parameters used",
+    "type": "object",
+    "required": ["uri", "version"],
+    "additionalProperties": false,
+    "properties": {
+        "uri": {
+            "description": "URI or reference to the test definition",
+            "type": "string",
+            "format": "uri-reference",
+            "examples": [
+                "https://maestro.example.com/tests/snst/nccl_loopback/v1.2.0",
+                "file:///opt/tests/definitions/bandwidth_test.yaml",
+                "maestro://tests/dcgm/diagnostics/v2.1.0"
+            ]
+        },
+        "version": {
+            "description": "Version of the test definition",
+            "type": "string",
+            "pattern": "^v?\\d+\\.\\d+\\.\\d+(-[a-zA-Z0-9]+)?$",
+            "examples": ["1.0.0", "v1.2.3", "2.0.0-beta1"]
+        },
+        "name": {
+            "description": "Name of the test from definition",
+            "type": "string"
+        },
+        "description": {
+            "description": "Description of what the test validates",
+            "type": "string"
+        },
+        "container_uri": {
+            "description": "Container image URI for test execution",
+            "type": "string",
+            "examples": [
+                "nvcr.io/nvidia/pytorch:25.06-py3",
+                "docker.io/nvidia/cuda:12.0-base"
+            ]
+        },
+        "command": {
+            "description": "Command to execute within the container",
+            "type": "string",
+            "examples": [
+                "python /tests/nccl_bandwidth.py",
+                "/usr/local/bin/run_test.sh --mode=single",
+                "horovodrun -np 8 python train.py"
+            ]
+        },
+        "parameters": {
+            "description": "Parameters passed to the test command",
+            "type": "object",
+            "examples": [
+                {
+                    "message_size": "1GB",
+                    "iterations": 100,
+                    "timeout_seconds": 3600
+                }
+            ]
+        }
+    }
+}

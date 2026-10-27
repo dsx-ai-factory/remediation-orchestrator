@@ -1,0 +1,138 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+load("//validation/schemas:schema_validation_test.bzl", "schema_validation_test")
+
+go_library(
+    name = "schema_go",
+    srcs = ["types.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0",
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "screen_test_results_schema",
+    srcs = ["screen_test_results_schema.json"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "dispatch_message_schema",
+    srcs = ["dispatch_message_schema.json"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "fitness_policy_schema",
+    srcs = ["fitness_policy_schema.json"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "fitness_decision_record_schema",
+    srcs = ["fitness_decision_record_schema.json"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "definitions",
+    srcs = glob(["definitions/*.json"]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "vocabularies",
+    srcs = glob(["vocabularies/*.json"]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "results_examples",
+    srcs = glob(
+        ["examples/results/*.json"],
+        allow_empty = True,
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "dispatch_examples",
+    srcs = glob(
+        ["examples/dispatch/*.json"],
+        allow_empty = True,
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "policy_examples",
+    srcs = glob(
+        ["examples/policy/*.json"],
+        allow_empty = True,
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "fitness_examples",
+    srcs = glob(
+        ["examples/fitness/*.json"],
+        allow_empty = True,
+    ),
+    visibility = ["//visibility:public"],
+)
+
+schema_validation_test(
+    name = "validate_results_examples",
+    definitions = ":definitions",
+    examples = glob(
+        ["examples/results/*.json"],
+        allow_empty = True,
+    ),
+    schema = ":screen_test_results_schema",
+    vocabularies = ":vocabularies",
+)
+
+schema_validation_test(
+    name = "validate_dispatch_examples",
+    definitions = ":definitions",
+    examples = glob(
+        ["examples/dispatch/*.json"],
+        allow_empty = True,
+    ),
+    schema = ":dispatch_message_schema",
+    vocabularies = ":vocabularies",
+)
+
+schema_validation_test(
+    name = "validate_policy_examples",
+    definitions = ":definitions",
+    examples = glob(
+        ["examples/policy/*.json"],
+        allow_empty = True,
+    ),
+    schema = ":fitness_policy_schema",
+    vocabularies = ":vocabularies",
+)
+
+schema_validation_test(
+    name = "validate_fitness_examples",
+    definitions = ":definitions",
+    examples = glob(
+        ["examples/fitness/*.json"],
+        allow_empty = True,
+    ),
+    schema = ":fitness_decision_record_schema",
+    vocabularies = ":vocabularies",
+)
+
+go_test(
+    name = "3_0_0_test",
+    srcs = ["dispatch_test.go"],
+    deps = [
+        ":schema_go",
+        "//validation/schemas/validator",
+    ],
+)

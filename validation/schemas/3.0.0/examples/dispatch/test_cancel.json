@@ -1,0 +1,16 @@
+{
+    "schema_version": "3.0.0",
+    "message_id": "b7c1a2d3-0003",
+    "correlation_id": "9f2c14e3-aa11",
+    "framework": {
+        "name": "veracity",
+        "version": "0.2.0"
+    },
+    "kind": "TEST_CANCEL",
+    "sender": "maestro/screentest",
+    "sent_at": "2026-09-04T08:30:00Z",
+    "test_cancel": {
+        "invocation_ids": ["inv-3f8a12c4-0002"],
+        "mode": "GRACEFUL"
+    }
+}

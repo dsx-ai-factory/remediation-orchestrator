@@ -1,0 +1,58 @@
+{
+    "schema_version": "3.0.0",
+    "policy_id": "domain.screen.racks",
+    "policy_version": "v1.0.0",
+    "purpose": "return_to_service",
+    "subject_type": "DOMAIN",
+    "source": "platform_baseline",
+    "description": "A domain of two racks, two nodes each, judged rack by rack: every rack has to be fit, and a rack is fit when at least one of its nodes is fit and the rack check found both nodes. The rack and node requirements are written inline, one inside the other.",
+    "requirements": [
+        {
+            "requirement_id": "racks.all",
+            "description": "Every rack in the domain is fit under the requirements below.",
+            "members": {
+                "member_type": "RACK",
+                "requirements": [
+                    {
+                        "requirement_id": "nodes.quorum",
+                        "description": "At least one of the rack's nodes is fit under the requirements below.",
+                        "members": {
+                            "member_type": "NODE",
+                            "requirements": [
+                                {
+                                    "requirement_id": "nccl.single_node",
+                                    "description": "The node's most recent single-node screen passed.",
+                                    "test": {
+                                        "test_name": "fast-nccl:single_node"
+                                    },
+                                    "target_match": "SUBJECT_ALONE",
+                                    "rule": {
+                                        "kind": "ALL_PASS"
+                                    }
+                                }
+                            ]
+                        },
+                        "rule": {
+                            "kind": "AT_LEAST",
+                            "min_pass": 1
+                        }
+                    },
+                    {
+                        "requirement_id": "rack.node_count",
+                        "description": "The rack check found both of the rack's nodes.",
+                        "test": {
+                            "test_name": "rack_node_count"
+                        },
+                        "target_match": "SUBJECT_ALONE",
+                        "rule": {
+                            "kind": "ALL_PASS"
+                        }
+                    }
+                ]
+            },
+            "rule": {
+                "kind": "ALL_PASS"
+            }
+        }
+    ]
+}

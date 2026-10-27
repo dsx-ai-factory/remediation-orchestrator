@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "validator",
+    srcs = [
+        "embedded_loader.go",
+        "validator.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/validator",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//validation/schemas",
+        "@com_github_xeipuuv_gojsonschema//:gojsonschema",
+    ],
+)
+
+go_test(
+    name = "validator_test",
+    srcs = ["validator_test.go"],
+    data = [
+        "//validation/schemas/1.0.1:examples",
+        "//validation/schemas/1.0.2:examples",
+        "//validation/schemas/2.0.0:examples",
+        "//validation/schemas/2.1.0:examples",
+        "//validation/schemas/3.0.0:dispatch_examples",
+        "//validation/schemas/3.0.0:fitness_examples",
+        "//validation/schemas/3.0.0:policy_examples",
+        "//validation/schemas/3.0.0:results_examples",
+    ],
+    embed = [":validator"],
+    deps = ["@rules_go//go/runfiles"],
+)

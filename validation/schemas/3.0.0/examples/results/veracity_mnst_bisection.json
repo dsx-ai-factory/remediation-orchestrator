@@ -1,0 +1,735 @@
+{
+    "schema_version": "3.0.0",
+    "record_id": "v-20260904T090012-118834-9ab2",
+    "correlation_id": "9f2c14e3-aa11",
+    "run_id": "v-20260904T090012-118834-9ab2",
+    "framework": {
+        "name": "veracity",
+        "version": "0.2.0"
+    },
+    "environment": "PRODUCTION",
+    "hardware": "GB300",
+    "topology": "ALL_TO_ALL",
+    "location": {
+        "site": "site-a",
+        "datacenter": "dc-3"
+    },
+    "execution": {
+        "host": "login-01",
+        "method": "SLURM"
+    },
+    "started_at": "2026-09-04T09:00:12Z",
+    "ended_at": "2026-09-04T09:41:55Z",
+    "results": [
+        {
+            "result_id": "multinccl/full_group",
+            "test_name": "multinccl",
+            "test_entry_point": {
+                "reference": "multinccl",
+                "test_type": "MNST"
+            },
+            "test_case": "full_group",
+            "invocation_id": "inv-3f8a12c4-0002",
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-01",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-02",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-03",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-04",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-05",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-06",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-07",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-08",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "test_execution_parameters": {
+                "topology": "ALL_TO_ALL",
+                "message_size_bytes": 1073741824,
+                "iterations": 20
+            },
+            "tags": ["nccl", "in_domain", "full_group", "mnst"],
+            "metrics": [
+                {
+                    "name": "algbw",
+                    "value": 142.6,
+                    "unit": "GB/s",
+                    "stats": {
+                        "count": 20
+                    }
+                }
+            ],
+            "started_at": "2026-09-04T09:00:20Z",
+            "ended_at": "2026-09-04T09:19:40Z",
+            "is_complete": true,
+            "verdict": {
+                "status": "FAIL",
+                "execution_state": "COMPLETED",
+                "decided_at": "2026-09-04T09:20:00Z",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "nccl.algbw.floor.mnst.v1",
+                            "metric": {
+                                "name": "algbw",
+                                "value": 142.6,
+                                "unit": "GB/s",
+                                "stats": {
+                                    "count": 20
+                                }
+                            },
+                            "operation": "GE",
+                            "limit": 240,
+                            "level": "BLOCKING",
+                            "source": "hardware_owner",
+                            "version": "v1.3.0",
+                            "resolved_from": "DISPATCH"
+                        },
+                        "outcome": "FAIL"
+                    }
+                ],
+                "reason_code": "nccl_algbw_below_floor",
+                "is_retryable": false
+            }
+        },
+        {
+            "result_id": "multinccl/bisect_r1_lower",
+            "test_name": "multinccl",
+            "test_entry_point": {
+                "reference": "multinccl",
+                "test_type": "MNST"
+            },
+            "test_case": "bisect_r1_lower",
+            "invocation_id": "inv-3f8a12c4-0002",
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-01",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-02",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-03",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-04",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "test_execution_parameters": {
+                "topology": "ALL_TO_ALL",
+                "message_size_bytes": 1073741824,
+                "iterations": 20
+            },
+            "tags": ["nccl", "in_domain", "bisection", "mnst"],
+            "metrics": [
+                {
+                    "name": "algbw",
+                    "value": 268.1,
+                    "unit": "GB/s",
+                    "stats": {
+                        "count": 20
+                    }
+                }
+            ],
+            "started_at": "2026-09-04T09:20:10Z",
+            "ended_at": "2026-09-04T09:24:50Z",
+            "is_complete": true,
+            "verdict": {
+                "status": "PASS",
+                "execution_state": "COMPLETED",
+                "decided_at": "2026-09-04T09:25:00Z",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "nccl.algbw.floor.mnst.v1",
+                            "metric": {
+                                "name": "algbw",
+                                "value": 268.1,
+                                "unit": "GB/s",
+                                "stats": {
+                                    "count": 20
+                                }
+                            },
+                            "operation": "GE",
+                            "limit": 240,
+                            "level": "BLOCKING",
+                            "source": "hardware_owner",
+                            "version": "v1.3.0",
+                            "resolved_from": "DISPATCH"
+                        },
+                        "outcome": "PASS"
+                    }
+                ]
+            }
+        },
+        {
+            "result_id": "multinccl/bisect_r1_upper",
+            "test_name": "multinccl",
+            "test_entry_point": {
+                "reference": "multinccl",
+                "test_type": "MNST"
+            },
+            "test_case": "bisect_r1_upper",
+            "invocation_id": "inv-3f8a12c4-0002",
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-05",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-06",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-07",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-08",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "test_execution_parameters": {
+                "topology": "ALL_TO_ALL",
+                "message_size_bytes": 1073741824,
+                "iterations": 20
+            },
+            "tags": ["nccl", "in_domain", "bisection", "mnst"],
+            "metrics": [
+                {
+                    "name": "algbw",
+                    "value": 139.8,
+                    "unit": "GB/s",
+                    "stats": {
+                        "count": 20
+                    }
+                }
+            ],
+            "started_at": "2026-09-04T09:25:10Z",
+            "ended_at": "2026-09-04T09:29:50Z",
+            "is_complete": true,
+            "verdict": {
+                "status": "FAIL",
+                "execution_state": "COMPLETED",
+                "decided_at": "2026-09-04T09:30:00Z",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "nccl.algbw.floor.mnst.v1",
+                            "metric": {
+                                "name": "algbw",
+                                "value": 139.8,
+                                "unit": "GB/s",
+                                "stats": {
+                                    "count": 20
+                                }
+                            },
+                            "operation": "GE",
+                            "limit": 240,
+                            "level": "BLOCKING",
+                            "source": "hardware_owner",
+                            "version": "v1.3.0",
+                            "resolved_from": "DISPATCH"
+                        },
+                        "outcome": "FAIL"
+                    }
+                ],
+                "reason_code": "nccl_algbw_below_floor",
+                "is_retryable": false
+            }
+        },
+        {
+            "result_id": "multinccl/bisect_r2_lower",
+            "test_name": "multinccl",
+            "test_entry_point": {
+                "reference": "multinccl",
+                "test_type": "MNST"
+            },
+            "test_case": "bisect_r2_lower",
+            "invocation_id": "inv-3f8a12c4-0002",
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-05",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-06",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "test_execution_parameters": {
+                "topology": "ALL_TO_ALL",
+                "message_size_bytes": 1073741824,
+                "iterations": 20
+            },
+            "tags": ["nccl", "in_domain", "bisection", "mnst"],
+            "metrics": [
+                {
+                    "name": "algbw",
+                    "value": 271.2,
+                    "unit": "GB/s",
+                    "stats": {
+                        "count": 20
+                    }
+                }
+            ],
+            "started_at": "2026-09-04T09:30:10Z",
+            "ended_at": "2026-09-04T09:32:50Z",
+            "is_complete": true,
+            "verdict": {
+                "status": "PASS",
+                "execution_state": "COMPLETED",
+                "decided_at": "2026-09-04T09:33:00Z",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "nccl.algbw.floor.mnst.v1",
+                            "metric": {
+                                "name": "algbw",
+                                "value": 271.2,
+                                "unit": "GB/s",
+                                "stats": {
+                                    "count": 20
+                                }
+                            },
+                            "operation": "GE",
+                            "limit": 240,
+                            "level": "BLOCKING",
+                            "source": "hardware_owner",
+                            "version": "v1.3.0",
+                            "resolved_from": "DISPATCH"
+                        },
+                        "outcome": "PASS"
+                    }
+                ]
+            }
+        },
+        {
+            "result_id": "multinccl/bisect_r2_upper",
+            "test_name": "multinccl",
+            "test_entry_point": {
+                "reference": "multinccl",
+                "test_type": "MNST"
+            },
+            "test_case": "bisect_r2_upper",
+            "invocation_id": "inv-3f8a12c4-0002",
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-07",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-08",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "test_execution_parameters": {
+                "topology": "ALL_TO_ALL",
+                "message_size_bytes": 1073741824,
+                "iterations": 20
+            },
+            "tags": ["nccl", "in_domain", "bisection", "mnst"],
+            "metrics": [
+                {
+                    "name": "algbw",
+                    "value": 141.1,
+                    "unit": "GB/s",
+                    "stats": {
+                        "count": 20
+                    }
+                }
+            ],
+            "started_at": "2026-09-04T09:33:10Z",
+            "ended_at": "2026-09-04T09:35:50Z",
+            "is_complete": true,
+            "verdict": {
+                "status": "FAIL",
+                "execution_state": "COMPLETED",
+                "decided_at": "2026-09-04T09:36:00Z",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "nccl.algbw.floor.mnst.v1",
+                            "metric": {
+                                "name": "algbw",
+                                "value": 141.1,
+                                "unit": "GB/s",
+                                "stats": {
+                                    "count": 20
+                                }
+                            },
+                            "operation": "GE",
+                            "limit": 240,
+                            "level": "BLOCKING",
+                            "source": "hardware_owner",
+                            "version": "v1.3.0",
+                            "resolved_from": "DISPATCH"
+                        },
+                        "outcome": "FAIL"
+                    }
+                ],
+                "reason_code": "nccl_algbw_below_floor",
+                "is_retryable": false
+            }
+        },
+        {
+            "result_id": "multinccl/bisect_r3_n07",
+            "test_name": "multinccl",
+            "test_entry_point": {
+                "reference": "multinccl",
+                "test_type": "MNST"
+            },
+            "test_case": "bisect_r3_n07",
+            "invocation_id": "inv-3f8a12c4-0002",
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-01",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-07",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "test_execution_parameters": {
+                "topology": "ALL_TO_ALL",
+                "message_size_bytes": 1073741824,
+                "iterations": 20
+            },
+            "tags": ["nccl", "in_domain", "bisection", "mnst"],
+            "metrics": [
+                {
+                    "name": "algbw",
+                    "value": 140.5,
+                    "unit": "GB/s",
+                    "stats": {
+                        "count": 20
+                    }
+                }
+            ],
+            "started_at": "2026-09-04T09:36:10Z",
+            "ended_at": "2026-09-04T09:38:50Z",
+            "is_complete": true,
+            "verdict": {
+                "status": "FAIL",
+                "execution_state": "COMPLETED",
+                "decided_at": "2026-09-04T09:39:00Z",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "nccl.algbw.floor.mnst.v1",
+                            "metric": {
+                                "name": "algbw",
+                                "value": 140.5,
+                                "unit": "GB/s",
+                                "stats": {
+                                    "count": 20
+                                }
+                            },
+                            "operation": "GE",
+                            "limit": 240,
+                            "level": "BLOCKING",
+                            "source": "hardware_owner",
+                            "version": "v1.3.0",
+                            "resolved_from": "DISPATCH"
+                        },
+                        "outcome": "FAIL"
+                    }
+                ],
+                "reason_code": "nccl_algbw_below_floor",
+                "is_retryable": false
+            }
+        },
+        {
+            "result_id": "multinccl/bisect_r3_n08",
+            "test_name": "multinccl",
+            "test_entry_point": {
+                "reference": "multinccl",
+                "test_type": "MNST"
+            },
+            "test_case": "bisect_r3_n08",
+            "invocation_id": "inv-3f8a12c4-0002",
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-01",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                },
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-08",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "test_execution_parameters": {
+                "topology": "ALL_TO_ALL",
+                "message_size_bytes": 1073741824,
+                "iterations": 20
+            },
+            "tags": ["nccl", "in_domain", "bisection", "mnst"],
+            "metrics": [
+                {
+                    "name": "algbw",
+                    "value": 269.9,
+                    "unit": "GB/s",
+                    "stats": {
+                        "count": 20
+                    }
+                }
+            ],
+            "started_at": "2026-09-04T09:39:10Z",
+            "ended_at": "2026-09-04T09:41:45Z",
+            "is_complete": true,
+            "verdict": {
+                "status": "PASS",
+                "execution_state": "COMPLETED",
+                "decided_at": "2026-09-04T09:41:50Z",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "nccl.algbw.floor.mnst.v1",
+                            "metric": {
+                                "name": "algbw",
+                                "value": 269.9,
+                                "unit": "GB/s",
+                                "stats": {
+                                    "count": 20
+                                }
+                            },
+                            "operation": "GE",
+                            "limit": 240,
+                            "level": "BLOCKING",
+                            "source": "hardware_owner",
+                            "version": "v1.3.0",
+                            "resolved_from": "DISPATCH"
+                        },
+                        "outcome": "PASS"
+                    }
+                ]
+            }
+        },
+        {
+            "result_id": "multinccl/bisection_conclusion_n07",
+            "test_name": "multinccl",
+            "test_entry_point": {
+                "reference": "multinccl",
+                "test_type": "MNST"
+            },
+            "test_case": "bisection_conclusion_n07",
+            "invocation_id": "inv-3f8a12c4-0002",
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-07",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "tags": ["nccl", "bisection", "mnst", "conclusion"],
+            "metrics": [
+                {
+                    "name": "health",
+                    "value": "BAD"
+                }
+            ],
+            "started_at": "2026-09-04T09:41:45Z",
+            "ended_at": "2026-09-04T09:41:50Z",
+            "is_complete": true,
+            "verdict": {
+                "status": "FAIL",
+                "execution_state": "COMPLETED",
+                "decided_at": "2026-09-04T09:41:52Z",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "node.health.bisection.v1",
+                            "metric": {
+                                "name": "health",
+                                "value": "BAD"
+                            },
+                            "operation": "EQ",
+                            "limit": "GOOD",
+                            "level": "BLOCKING",
+                            "source": "test_framework",
+                            "version": "v0.2.0",
+                            "resolved_from": "TEST_DEFINITION"
+                        },
+                        "outcome": "FAIL"
+                    }
+                ],
+                "reason_code": "node_isolated_by_bisection",
+                "note": "present in every failing group and absent from every passing one; paired against a node already shown good it still missed the floor, while n-08 paired the same way passed",
+                "is_retryable": false
+            }
+        }
+    ],
+    "extension": {
+        "veracity": {
+            "version": "0.2.0",
+            "verdict_schema": "veracity-verdict/1.2.0",
+            "strategy": "adaptive_bisection",
+            "rounds": 4,
+            "node_ledger": {
+                "n-01": "GOOD",
+                "n-02": "GOOD",
+                "n-03": "GOOD",
+                "n-04": "GOOD",
+                "n-05": "GOOD",
+                "n-06": "GOOD",
+                "n-07": "BAD",
+                "n-08": "GOOD"
+            },
+            "bad_nodes": ["n-07"],
+            "classification": {
+                "bucket": "NETWORK",
+                "node_hardware_fault": true
+            }
+        }
+    }
+}

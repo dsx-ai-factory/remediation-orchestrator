@@ -1,0 +1,34 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.1.0/definitions/orchestration.json",
+    "title": "Orchestration Context",
+    "description": "Orchestration context linking test execution to workflow and job systems. Can be populated at root level, test level, or both.",
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+        "workflow_id": {
+            "description": "Temporal workflow ID",
+            "type": "string",
+            "examples": [
+                "single-node-test-001",
+                "screen_test.star_single_node-001",
+                "screentest-validation-xyz"
+            ]
+        },
+        "run_id": {
+            "description": "Temporal run ID",
+            "type": "string",
+            "examples": [
+                "temporal-run-456",
+                "20000000-0000-4000-8000-000000000001"
+            ]
+        },
+        "jobs": {
+            "description": "Slurm jobs associated with this execution",
+            "type": "array",
+            "items": {
+                "$ref": "job.json"
+            }
+        }
+    }
+}

@@ -1,0 +1,39 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/fitness-decision-record/3.0.0/definitions/result_evidence.json",
+    "title": "Result Evidence",
+    "description": "One test result a requirement selected, named by its record and its result_id and pinned by that record's content hash, with what it counted as.",
+    "type": "object",
+    "required": [
+        "test_results_record_id",
+        "test_results_content_hash",
+        "test_results_result_id",
+        "counted_as"
+    ],
+    "properties": {
+        "test_results_record_id": {
+            "description": "The record_id of the test decision record holding the result.",
+            "type": "string"
+        },
+        "test_results_content_hash": {
+            "description": "The content_hash the store computed for that record, so a record changed after the decision is detected rather than silently re-read. Every entry citing one record carries the same hash.",
+            "type": "string"
+        },
+        "test_results_result_id": {
+            "description": "The result_id of the result within that test decision record. A result_id is unique only within its record, so it names a result together with test_results_record_id.",
+            "type": "string"
+        },
+        "counted_as": {
+            "description": "What this result counts as in the vocabulary every rule reads: its verdict, normalized. PASS and FAIL are its status, and INCONCLUSIVE is a result that counts neither way because it errored, was skipped or cancelled, completed with no bar to judge it, or comes from a record that does not match its schema. It adds no judgment of the deciding layer's own; that it matches the verdict is checked where decisions are stored.",
+            "type": "string",
+            "enum": ["PASS", "FAIL", "INCONCLUSIVE"]
+        },
+        "targets": {
+            "description": "The result's targets as the decision matched them, in the order the result lists them. Each target the result's invocation also named carries the identifiers the invocation gave that unit. A test framework often names a unit only by hostname, and a hostname can move between units over time. Within one invocation, the hostname and the invocation's durable identifiers name the same unit. The invocation is found by the result's invocation_id, which is optional; a result without one, or whose invocation was not kept, is matched only as it was written. Absent when every target was matched as the result wrote it.",
+            "type": "array",
+            "items": {
+                "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/target.json"
+            }
+        }
+    }
+}

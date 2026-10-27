@@ -1,0 +1,59 @@
+{
+    "schema_version": "3.0.0",
+    "policy_id": "node.acceptance.customer_a",
+    "policy_version": "2026-q3",
+    "purpose": "acceptance",
+    "subject_type": "NODE",
+    "source": "customer_requirements",
+    "description": "A customer's acceptance bar for one node. It asks more of single-node NCCL than the hardware owner's floor, trials a stricter reading of multi-node NCCL without gating on it, and adds a GPU thermal check from a second framework.",
+    "requirements": [
+        {
+            "requirement_id": "nccl.single_node.customer",
+            "description": "Single-node NCCL held both its own bar and the customer's higher bandwidth floor.",
+            "test": {
+                "test_name": "fast-nccl:single_node"
+            },
+            "target_match": "SUBJECT_INCLUDED",
+            "select": "ALL",
+            "rule": {
+                "kind": "ALL_PASS"
+            },
+            "criteria": [
+                {
+                    "criterion_id": "nccl.algbw.floor.customer.v1",
+                    "metric_name": "algbw",
+                    "operation": "GE",
+                    "limit": 270,
+                    "level": "BLOCKING",
+                    "source": "customer_requirements",
+                    "version": "2026-q3"
+                }
+            ]
+        },
+        {
+            "requirement_id": "nccl.multi_node.strict",
+            "description": "Every multi-node NCCL group the node took part in held its bar. Trialled at WARNING, so it is recorded and does not gate.",
+            "level": "WARNING",
+            "test": {
+                "test_name": "multinccl"
+            },
+            "target_match": "SUBJECT_INCLUDED",
+            "select": "ALL",
+            "rule": {
+                "kind": "ALL_PASS"
+            }
+        },
+        {
+            "requirement_id": "gpu.thermal",
+            "description": "The GPU thermal check passed on this node.",
+            "test": {
+                "test_name": "gpu_thermal_check"
+            },
+            "target_match": "SUBJECT_INCLUDED",
+            "select": "ALL",
+            "rule": {
+                "kind": "ALL_PASS"
+            }
+        }
+    ]
+}

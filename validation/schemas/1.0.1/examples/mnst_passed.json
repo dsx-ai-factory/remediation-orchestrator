@@ -1,0 +1,1128 @@
+{
+    "id": "10000000-0000-4000-8000-000000000004",
+    "schema_version": "1.0.1",
+    "workflow": "https://maestro.example.com/temporal/namespaces/default/workflows/screen-test-example-validation/10000000-0000-4000-8000-000000000004/history",
+    "name": "10000000-0000-4000-8000-000000000004",
+    "members": [
+        "node-01.example.com",
+        "node-02.example.com",
+        "node-03.example.com",
+        "node-04.example.com",
+        "node-05.example.com",
+        "node-06.example.com",
+        "node-07.example.com",
+        "node-08.example.com",
+        "node-09.example.com",
+        "node-10.example.com",
+        "node-11.example.com",
+        "node-12.example.com",
+        "node-13.example.com",
+        "node-14.example.com",
+        "node-15.example.com",
+        "node-16.example.com"
+    ],
+    "member_names": [
+        "node-01.example.com",
+        "node-02.example.com",
+        "node-03.example.com",
+        "node-04.example.com",
+        "node-05.example.com",
+        "node-06.example.com",
+        "node-07.example.com",
+        "node-08.example.com",
+        "node-09.example.com",
+        "node-10.example.com",
+        "node-11.example.com",
+        "node-12.example.com",
+        "node-13.example.com",
+        "node-14.example.com",
+        "node-15.example.com",
+        "node-16.example.com"
+    ],
+    "date_time": 946684800,
+    "passed": true,
+    "results_file": null,
+    "messages": null,
+    "results": {
+        "artifacts/runs/10000000-0000-4000-8000-000000000004/946684800000-screen_tests_multinode_network_nvl/logs-multinode_network_nvl/results.json": {
+            "result": "PASS",
+            "category": "",
+            "message": "",
+            "shoreline": {
+                "node_id": "",
+                "cluster_name": "",
+                "notebook_id": "",
+                "notebook_run_id": ""
+            },
+            "wfrun": {
+                "name": "multinode_network_nvl",
+                "image": "registry.example.com/validation:example",
+                "command": "multinccl --config /etc/example/validation.yaml --output-file /tmp/example/results.json",
+                "version": "1.0.0",
+                "start": "2000-01-01T00:00:00Z",
+                "end": "2000-01-01T00:01:00Z",
+                "timings": [
+                    {
+                        "name": "exec",
+                        "duration": "1s"
+                    },
+                    {
+                        "name": "doExec",
+                        "duration": "1s"
+                    },
+                    {
+                        "name": "import image (with retries)",
+                        "duration": "1s"
+                    },
+                    {
+                        "name": "enroot/create",
+                        "duration": "1s"
+                    },
+                    {
+                        "name": "enroot/start",
+                        "duration": "1s"
+                    }
+                ],
+                "trace": "11111111111111111111111111111111"
+            },
+            "raw_result": {
+                "result": "PASS",
+                "retryable": false,
+                "attempts": [
+                    {
+                        "attempt": 0,
+                        "result": "PASS",
+                        "retryable": false
+                    }
+                ],
+                "wfrun": {
+                    "name": "multinode_network_nvl",
+                    "image": "registry.example.com/validation:example",
+                    "command": "multinccl --config /etc/example/validation.yaml --output-file /tmp/example/results.json",
+                    "version": "1.0.0",
+                    "start": "2000-01-01T00:00:00Z",
+                    "end": "2000-01-01T00:01:00Z",
+                    "timings": [
+                        {
+                            "name": "exec",
+                            "duration": "1s"
+                        },
+                        {
+                            "name": "doExec",
+                            "duration": "1s"
+                        },
+                        {
+                            "name": "import image (with retries)",
+                            "duration": "1s"
+                        },
+                        {
+                            "name": "enroot/create",
+                            "duration": "1s"
+                        },
+                        {
+                            "name": "enroot/start",
+                            "duration": "1s"
+                        }
+                    ],
+                    "trace": "11111111111111111111111111111111"
+                },
+                "shoreline": {},
+                "temporal": {
+                    "workflow_id": "screen-test-example-validation",
+                    "run_id": "10000000-0000-4000-8000-000000000005"
+                },
+                "schema": "v1.5.0"
+            }
+        }
+    },
+    "extended_results": {
+        "artifacts/runs/10000000-0000-4000-8000-000000000004/946684800000-screen_tests_multinode_network_nvl/logs-multinode_network_nvl/extended_results.json": {
+            "nodes": "node-01,node-02,node-03,node-04,node-05,node-06,node-07,node-08,node-09,node-10,node-11,node-12,node-13,node-14,node-15,node-16",
+            "name": "Network | E/W | multinccl",
+            "description": "[nccl-tests](https://github.com/NVIDIA/nccl-tests) verify NVLink or IB throughput between GPUs, as selected by the NCCL library.",
+            "command": [
+                "/usr/local/bin/multinccl",
+                "--env-var=SLURM_CONF=/etc/example/slurm.conf",
+                "--command-prefix=srun --nodes=2 --account=example",
+                "--nodes=node-01,node-02,node-03,node-04,node-05,node-06,node-07,node-08,node-09,node-10,node-11,node-12,node-13,node-14,node-15,node-16",
+                "--nccl-tests=all_reduce_perf_mpi,all_gather_perf_mpi,alltoall_perf_mpi",
+                "--nccl-tests-args={\"*\":\"--ngpus 1 --minbytes 1K --maxbytes 1M\"}",
+                "--constraints={\"all_reduce_perf_mpi\":{\"oop_busbw\":{\"1024\":\">=100Gb/s\"}}}",
+                "--output-file=/logs/extended_results.json",
+                "--loglevel=DEBUG",
+                "--json"
+            ],
+            "tests": [],
+            "test_suites": [
+                {
+                    "nodes": ["*"],
+                    "name": "all_reduce_perf_mpi",
+                    "description": null,
+                    "command": "all_reduce_perf --config /etc/example/validation.yaml --output-file /tmp/example/results.json",
+                    "tests": [],
+                    "test_suites": [
+                        {
+                            "nodes": ["*"],
+                            "name": "1,073,741,824b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 1073741824,
+                                "count": 268435456,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "2,147,483,648b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 2147483648,
+                                "count": 536870912,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "4,294,967,296b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 4294967296,
+                                "count": 1073741824,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "8,589,934,592b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 8589934592,
+                                "count": 2147483648,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "17,179,869,184b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 17179869184,
+                                "count": 4294967296,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        }
+                    ],
+                    "raw_data": null,
+                    "values": {},
+                    "passed": true
+                },
+                {
+                    "nodes": ["*"],
+                    "name": "all_gather_perf_mpi",
+                    "description": null,
+                    "command": "validation --config /etc/example/validation.yaml --output-file /tmp/example/results.json",
+                    "tests": [],
+                    "test_suites": [
+                        {
+                            "nodes": ["*"],
+                            "name": "1,073,741,824b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 1073741824,
+                                "count": 4194304,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "2,147,483,648b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 2147483648,
+                                "count": 8388608,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "4,294,967,296b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 4294967296,
+                                "count": 16777216,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "8,589,934,592b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 8589934592,
+                                "count": 33554432,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "17,179,869,184b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 17179869184,
+                                "count": 67108864,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        }
+                    ],
+                    "raw_data": null,
+                    "values": {},
+                    "passed": true
+                },
+                {
+                    "nodes": ["*"],
+                    "name": "alltoall_perf_mpi",
+                    "description": null,
+                    "command": "validation --config /etc/example/validation.yaml --output-file /tmp/example/results.json",
+                    "tests": [],
+                    "test_suites": [
+                        {
+                            "nodes": ["*"],
+                            "name": "1,073,741,824b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 1073741824,
+                                "count": 4194304,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "2,147,483,648b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 2147483648,
+                                "count": 8388608,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "4,294,967,296b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 4294967296,
+                                "count": 16777216,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "8,589,934,592b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 8589934592,
+                                "count": 33554432,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "17,179,869,184b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 17179869184,
+                                "count": 67108864,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        }
+                    ],
+                    "raw_data": null,
+                    "values": {},
+                    "passed": true
+                }
+            ],
+            "raw_data": null,
+            "values": {},
+            "passed": true
+        },
+        "artifacts/runs/10000000-0000-4000-8000-000000000004/946684800000-screen_tests_multinode_network_nvl/logs-multinode_network_nvl/wfrun-start.stdout.log": {
+            "nodes": "node-01,node-02,node-03,node-04,node-05,node-06,node-07,node-08,node-09,node-10,node-11,node-12,node-13,node-14,node-15,node-16",
+            "name": "Network | E/W | multinccl",
+            "description": "[nccl-tests](https://github.com/NVIDIA/nccl-tests) verify NVLink or IB throughput between GPUs, as selected by the NCCL library.",
+            "command": [
+                "/usr/local/bin/multinccl",
+                "--env-var=SLURM_CONF=/etc/example/slurm.conf",
+                "--command-prefix=srun --nodes=2 --account=example",
+                "--nodes=node-01,node-02,node-03,node-04,node-05,node-06,node-07,node-08,node-09,node-10,node-11,node-12,node-13,node-14,node-15,node-16",
+                "--nccl-tests=all_reduce_perf_mpi,all_gather_perf_mpi,alltoall_perf_mpi",
+                "--nccl-tests-args={\"*\":\"--ngpus 1 --minbytes 1K --maxbytes 1M\"}",
+                "--constraints={\"all_reduce_perf_mpi\":{\"oop_busbw\":{\"1024\":\">=100Gb/s\"}}}",
+                "--output-file=/logs/extended_results.json",
+                "--loglevel=DEBUG",
+                "--json"
+            ],
+            "tests": [],
+            "test_suites": [
+                {
+                    "nodes": ["*"],
+                    "name": "all_reduce_perf_mpi",
+                    "description": null,
+                    "command": "all_reduce_perf --config /etc/example/validation.yaml --output-file /tmp/example/results.json",
+                    "tests": [],
+                    "test_suites": [
+                        {
+                            "nodes": ["*"],
+                            "name": "1,073,741,824b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 1073741824,
+                                "count": 268435456,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "2,147,483,648b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 2147483648,
+                                "count": 536870912,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "4,294,967,296b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 4294967296,
+                                "count": 1073741824,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "8,589,934,592b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 8589934592,
+                                "count": 2147483648,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "17,179,869,184b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [
+                                {
+                                    "name": "oop_busbw",
+                                    "description": null,
+                                    "constraint": {
+                                        "comparison": "10%",
+                                        "value": 100,
+                                        "unit": "Gb/s"
+                                    },
+                                    "passed": true,
+                                    "reason": "110Gb/s >= 100Gb/s"
+                                }
+                            ],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 17179869184,
+                                "count": 4294967296,
+                                "type": "float",
+                                "redop": "sum",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        }
+                    ],
+                    "raw_data": null,
+                    "values": {},
+                    "passed": true
+                },
+                {
+                    "nodes": ["*"],
+                    "name": "all_gather_perf_mpi",
+                    "description": null,
+                    "command": "validation --config /etc/example/validation.yaml --output-file /tmp/example/results.json",
+                    "tests": [],
+                    "test_suites": [
+                        {
+                            "nodes": ["*"],
+                            "name": "1,073,741,824b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 1073741824,
+                                "count": 4194304,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "2,147,483,648b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 2147483648,
+                                "count": 8388608,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "4,294,967,296b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 4294967296,
+                                "count": 16777216,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "8,589,934,592b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 8589934592,
+                                "count": 33554432,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "17,179,869,184b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 17179869184,
+                                "count": 67108864,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": 0
+                            },
+                            "passed": true
+                        }
+                    ],
+                    "raw_data": null,
+                    "values": {},
+                    "passed": true
+                },
+                {
+                    "nodes": ["*"],
+                    "name": "alltoall_perf_mpi",
+                    "description": null,
+                    "command": "validation --config /etc/example/validation.yaml --output-file /tmp/example/results.json",
+                    "tests": [],
+                    "test_suites": [
+                        {
+                            "nodes": ["*"],
+                            "name": "1,073,741,824b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 1073741824,
+                                "count": 4194304,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "2,147,483,648b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 2147483648,
+                                "count": 8388608,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "4,294,967,296b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 4294967296,
+                                "count": 16777216,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "8,589,934,592b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 8589934592,
+                                "count": 33554432,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        },
+                        {
+                            "nodes": ["*"],
+                            "name": "17,179,869,184b buffer size",
+                            "description": null,
+                            "command": null,
+                            "tests": [],
+                            "test_suites": [],
+                            "raw_data": null,
+                            "values": {
+                                "size": 17179869184,
+                                "count": 67108864,
+                                "type": "float",
+                                "redop": "none",
+                                "root": -1,
+                                "oop_time": 1.25,
+                                "oop_algbw": 110.5,
+                                "oop_busbw": 110.5,
+                                "oop_wrong": 0,
+                                "ip_time": 1.25,
+                                "ip_algbw": 110.5,
+                                "ip_busbw": 110.5,
+                                "ip_wrong": "N/A"
+                            },
+                            "passed": true
+                        }
+                    ],
+                    "raw_data": null,
+                    "values": {},
+                    "passed": true
+                }
+            ],
+            "raw_data": null,
+            "values": {},
+            "passed": true
+        }
+    }
+}

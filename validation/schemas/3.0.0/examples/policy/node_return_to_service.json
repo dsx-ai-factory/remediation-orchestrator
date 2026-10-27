@@ -1,0 +1,48 @@
+{
+    "schema_version": "3.0.0",
+    "policy_id": "node.return_to_service",
+    "policy_version": "v1.0.0",
+    "purpose": "return_to_service",
+    "subject_type": "NODE",
+    "source": "platform_baseline",
+    "description": "What a GB300 node has to show before it goes back into production: single-node NCCL at its bar, at least one passing multi-node NCCL group, and no multi-node conclusion against the node itself.",
+    "requirements": [
+        {
+            "requirement_id": "nccl.single_node",
+            "description": "Single-node NCCL held its bar on this node, every time it ran.",
+            "test": {
+                "test_name": "fast-nccl:single_node"
+            },
+            "target_match": "SUBJECT_INCLUDED",
+            "select": "ALL",
+            "rule": {
+                "kind": "ALL_PASS"
+            }
+        },
+        {
+            "requirement_id": "nccl.multi_node",
+            "description": "The node took part in at least one multi-node NCCL group that held its bar. A failing group does not hold a node back on its own: it says the group missed, not which node did.",
+            "test": {
+                "test_name": "multinccl"
+            },
+            "target_match": "SUBJECT_INCLUDED",
+            "select": "ALL",
+            "rule": {
+                "kind": "ANY_PASS"
+            }
+        },
+        {
+            "requirement_id": "nccl.multi_node.isolation",
+            "description": "No multi-node result over this node alone failed, such as a bisection isolating it. Nodes the framework found nothing against have no result of that kind, which is why none is enough.",
+            "test": {
+                "test_name": "multinccl"
+            },
+            "target_match": "SUBJECT_ALONE",
+            "select": "ALL",
+            "rule": {
+                "kind": "ALL_PASS",
+                "min_results": 0
+            }
+        }
+    ]
+}

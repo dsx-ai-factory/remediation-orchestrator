@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("//validation/schemas:schema_validation_test.bzl", "schema_validation_test")
+
+filegroup(
+    name = "screen_test_results_schema",
+    srcs = ["screen_test_results_schema.json"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "examples",
+    srcs = glob(["examples/*.json"]),
+    visibility = ["//visibility:public"],
+)
+
+schema_validation_test(
+    name = "validate_examples",
+    examples = glob(["examples/*.json"]),
+    schema = ":screen_test_results_schema",
+)

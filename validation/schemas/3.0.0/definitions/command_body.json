@@ -1,0 +1,26 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/dispatch-contract/3.0.0/definitions/command_body.json",
+    "title": "Command Body",
+    "description": "A test-framework-specific operation that is not a test. For example, node discovery, state reconciliation, an escalation diagnostic after a failed run, extra artifact collection, a harness reset. COMMAND exists so a requester can ask for such operations through the same contract rather than through a side channel, and COMMAND is the one kind expecting no test decision record back.",
+    "type": "object",
+    "required": ["name", "arguments"],
+    "properties": {
+        "name": {
+            "description": "The operation to invoke, declared in the addressed test framework's own published capability schema. The dispatch contract deliberately does not define the set of operation names, leaving COMMAND a test framework extension point rather than a fixed vocabulary.",
+            "type": "string"
+        },
+        "targets": {
+            "description": "The units the operation applies to, for an operation scoped to units at all. A harness reset is scoped to no units and omits the field; a discovery over a rack names the rack.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/target.json"
+            }
+        },
+        "arguments": {
+            "description": "The operation's arguments. Opaque: the arguments validate against the addressed test framework's capability schema, never against the dispatch contract.",
+            "type": "object"
+        }
+    }
+}

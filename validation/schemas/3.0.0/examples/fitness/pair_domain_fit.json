@@ -1,0 +1,149 @@
+{
+    "schema_version": "3.0.0",
+    "record_id": "fd-7a31c0de-pa-screen-0001",
+    "subject": {
+        "target_identifiers": [
+            {
+                "target_id": "pa",
+                "target_id_type": "NAME"
+            }
+        ],
+        "target_type": "DOMAIN"
+    },
+    "fitness_policy_schema_policy_id": "domain.screen.pair",
+    "fitness_policy_schema_policy_version": "v1.0.0",
+    "decided_by": {
+        "name": "maestro/screentest",
+        "version": "0.1.0"
+    },
+    "decided_at": "2026-09-10T09:35:00Z",
+    "fitness_verdict": "FIT",
+    "assessments": [
+        {
+            "requirement_id": "nodes.quorum",
+            "requirement_outcome": "MET",
+            "member_evidence": [
+                {
+                    "member": {
+                        "target_identifiers": [
+                            {
+                                "target_id": "pa-01",
+                                "target_id_type": "HOSTNAME"
+                            },
+                            {
+                                "target_id": "SN2001",
+                                "target_id_type": "SERIAL_NUMBER"
+                            }
+                        ],
+                        "target_type": "NODE"
+                    },
+                    "assessments": [
+                        {
+                            "requirement_id": "nccl.single_node",
+                            "requirement_outcome": "MET",
+                            "result_evidence": [
+                                {
+                                    "test_results_record_id": "v-20260910T070000-300101-p1a0",
+                                    "test_results_content_hash": "sha256:3c23e343075c1a31573cf62d9a887466af8916a25b4630845cb1c1125bb61147",
+                                    "test_results_result_id": "fast-nccl:single_node/pa-01",
+                                    "counted_as": "PASS"
+                                }
+                            ]
+                        },
+                        {
+                            "requirement_id": "nccl.multi_node",
+                            "requirement_outcome": "MET",
+                            "result_evidence": [
+                                {
+                                    "test_results_record_id": "v-20260910T080000-300102-p1b0",
+                                    "test_results_content_hash": "sha256:93b92e71030988dd44e56b67b29b281bc5edc2c170920b66523d4a904ab8503a",
+                                    "test_results_result_id": "multinccl/group",
+                                    "counted_as": "PASS"
+                                }
+                            ]
+                        },
+                        {
+                            "requirement_id": "workload.training",
+                            "requirement_outcome": "MET",
+                            "result_evidence": [
+                                {
+                                    "test_results_record_id": "v-20260910T090000-300103-p1c0",
+                                    "test_results_content_hash": "sha256:0f2aa23069438305bb636d2a541f24125c50fc1c30e763d289ab68d7dfa8676c",
+                                    "test_results_result_id": "workload/group",
+                                    "counted_as": "PASS"
+                                }
+                            ]
+                        }
+                    ],
+                    "counted_as": "PASS"
+                },
+                {
+                    "member": {
+                        "target_identifiers": [
+                            {
+                                "target_id": "pa-02",
+                                "target_id_type": "HOSTNAME"
+                            },
+                            {
+                                "target_id": "SN2002",
+                                "target_id_type": "SERIAL_NUMBER"
+                            }
+                        ],
+                        "target_type": "NODE"
+                    },
+                    "assessments": [
+                        {
+                            "requirement_id": "nccl.single_node",
+                            "requirement_outcome": "NOT_MET",
+                            "result_evidence": [
+                                {
+                                    "test_results_record_id": "v-20260910T070000-300101-p1a0",
+                                    "test_results_content_hash": "sha256:3c23e343075c1a31573cf62d9a887466af8916a25b4630845cb1c1125bb61147",
+                                    "test_results_result_id": "fast-nccl:single_node/pa-02",
+                                    "counted_as": "FAIL"
+                                }
+                            ]
+                        },
+                        {
+                            "requirement_id": "nccl.multi_node",
+                            "requirement_outcome": "MET",
+                            "result_evidence": [
+                                {
+                                    "test_results_record_id": "v-20260910T080000-300102-p1b0",
+                                    "test_results_content_hash": "sha256:93b92e71030988dd44e56b67b29b281bc5edc2c170920b66523d4a904ab8503a",
+                                    "test_results_result_id": "multinccl/group",
+                                    "counted_as": "PASS"
+                                }
+                            ]
+                        },
+                        {
+                            "requirement_id": "workload.training",
+                            "requirement_outcome": "MET",
+                            "result_evidence": [
+                                {
+                                    "test_results_record_id": "v-20260910T090000-300103-p1c0",
+                                    "test_results_content_hash": "sha256:0f2aa23069438305bb636d2a541f24125c50fc1c30e763d289ab68d7dfa8676c",
+                                    "test_results_result_id": "workload/group",
+                                    "counted_as": "PASS"
+                                }
+                            ]
+                        }
+                    ],
+                    "counted_as": "FAIL"
+                }
+            ]
+        },
+        {
+            "requirement_id": "domain.node_count",
+            "requirement_outcome": "MET",
+            "result_evidence": [
+                {
+                    "test_results_record_id": "v-20260910T065500-300100-p190",
+                    "test_results_content_hash": "sha256:ccebb9eed1099eaad9a81da12ab84b8d06c7f3f7ab7693f38a892985117a5340",
+                    "test_results_result_id": "domain_node_count/pa",
+                    "counted_as": "PASS"
+                }
+            ]
+        }
+    ]
+}

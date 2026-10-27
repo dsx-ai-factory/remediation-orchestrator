@@ -1,0 +1,250 @@
+{
+    "schema_version": "3.0.0",
+    "record_id": "56268106",
+    "correlation_id": "56268106",
+    "run_id": "9911223",
+    "framework": {
+        "name": "valid8",
+        "version": "ccb12927"
+    },
+    "environment": "PRODUCTION",
+    "test_definition": {
+        "reference": "cluster-validation",
+        "version": "ccb12927",
+        "test_name": "validation-tests"
+    },
+    "started_at": "2026-08-31T16:00:00Z",
+    "ended_at": "2026-08-31T16:00:03Z",
+    "results": [
+        {
+            "result_id": "tests/storage/test_mounts::test_mount[node-a]",
+            "test_name": "tests/storage/test_mounts::test_mount",
+            "test_entry_point": {
+                "reference": "tests/storage/test_mounts::test_mount",
+                "test_type": "validation-tests"
+            },
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "node-a",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "tags": ["storage", "req_1_2_3", "validation_tests"],
+            "metrics": [
+                {
+                    "name": "mount",
+                    "value": false,
+                    "unit": "1"
+                }
+            ],
+            "started_at": "2026-08-31T16:00:00Z",
+            "ended_at": "2026-08-31T16:00:01Z",
+            "is_complete": true,
+            "verdict": {
+                "decided_at": "2026-08-31T16:00:01Z",
+                "execution_state": "COMPLETED",
+                "status": "FAIL",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "storage.mount.v1",
+                            "metric": {
+                                "name": "mount",
+                                "value": false,
+                                "unit": "1"
+                            },
+                            "operation": "EQ",
+                            "limit": true,
+                            "level": "BLOCKING",
+                            "source": "platform_baseline",
+                            "resolved_from": "TEST_DEFINITION"
+                        },
+                        "outcome": "FAIL"
+                    }
+                ],
+                "note": "E   AssertionError: mount /lustre missing"
+            }
+        },
+        {
+            "result_id": "tests/storage/test_mounts::test_mount[node-b]",
+            "test_name": "tests/storage/test_mounts::test_mount",
+            "test_entry_point": {
+                "reference": "tests/storage/test_mounts::test_mount",
+                "test_type": "validation-tests"
+            },
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "node-b",
+                            "target_id_type": "HOSTNAME"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "tags": ["storage", "req_1_2_3", "validation_tests"],
+            "metrics": [
+                {
+                    "name": "mount",
+                    "value": false,
+                    "unit": "1"
+                }
+            ],
+            "started_at": "2026-08-31T16:00:01Z",
+            "ended_at": "2026-08-31T16:00:02Z",
+            "is_complete": true,
+            "verdict": {
+                "decided_at": "2026-08-31T16:00:02Z",
+                "execution_state": "COMPLETED",
+                "status": "FAIL",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "storage.mount.v1",
+                            "metric": {
+                                "name": "mount",
+                                "value": false,
+                                "unit": "1"
+                            },
+                            "operation": "EQ",
+                            "limit": true,
+                            "level": "BLOCKING",
+                            "source": "platform_baseline",
+                            "resolved_from": "TEST_DEFINITION"
+                        },
+                        "outcome": "FAIL"
+                    }
+                ],
+                "note": "E   AssertionError: mount /lustre missing"
+            }
+        },
+        {
+            "result_id": "tests/slurm/config/test_slurm::test_partition_exists[example-cluster-002]",
+            "test_name": "tests/slurm/config/test_slurm::test_partition_exists",
+            "test_entry_point": {
+                "reference": "tests/slurm/config/test_slurm::test_partition_exists",
+                "test_type": "validation-tests"
+            },
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "example-cluster-002",
+                            "target_id_type": "NAME"
+                        }
+                    ],
+                    "target_type": "CLUSTER"
+                }
+            ],
+            "tags": ["slurm", "validation_tests"],
+            "metrics": [
+                {
+                    "name": "partition_exists",
+                    "value": true,
+                    "unit": "1"
+                }
+            ],
+            "started_at": "2026-08-31T16:00:02Z",
+            "ended_at": "2026-08-31T16:00:03Z",
+            "is_complete": true,
+            "verdict": {
+                "decided_at": "2026-08-31T16:00:03Z",
+                "execution_state": "COMPLETED",
+                "status": "PASS",
+                "evaluations": [
+                    {
+                        "criterion": {
+                            "criterion_id": "slurm.partition_exists.v1",
+                            "metric": {
+                                "name": "partition_exists",
+                                "value": true,
+                                "unit": "1"
+                            },
+                            "operation": "EQ",
+                            "limit": true,
+                            "level": "BLOCKING",
+                            "source": "platform_baseline",
+                            "resolved_from": "TEST_DEFINITION"
+                        },
+                        "outcome": "PASS"
+                    }
+                ]
+            }
+        },
+        {
+            "result_id": "tests/bcm/test_roles::test_role_data[example-cluster-002]",
+            "test_name": "tests/bcm/test_roles::test_role_data",
+            "test_entry_point": {
+                "reference": "tests/bcm/test_roles::test_role_data",
+                "test_type": "validation-tests"
+            },
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "example-cluster-002",
+                            "target_id_type": "NAME"
+                        }
+                    ],
+                    "target_type": "CLUSTER"
+                }
+            ],
+            "tags": ["bcm", "validation_tests"],
+            "metrics": [],
+            "is_complete": true,
+            "verdict": {
+                "decided_at": "2026-08-31T16:00:03Z",
+                "execution_state": "SKIPPED",
+                "note": "Skipped: No role data available (non-BCM cluster)"
+            }
+        }
+    ],
+    "extension": {
+        "valid8": {
+            "ci": {
+                "job_id": "9911223",
+                "commit_ref": "main",
+                "commit_sha": "ccb12927"
+            },
+            "status": "failed",
+            "summary": {
+                "total": 4,
+                "passed": 1,
+                "failed": 2,
+                "skipped": 1
+            },
+            "milestone": {
+                "m2": {
+                    "failed": 2,
+                    "skipped": 1
+                }
+            },
+            "readiness_by_component": [
+                {
+                    "component": "storage",
+                    "blocking_issues": 1,
+                    "failed_test_ids": 1
+                },
+                {
+                    "component": "slurm",
+                    "blocking_issues": 0,
+                    "failed_test_ids": 0
+                },
+                {
+                    "component": "bcm",
+                    "blocking_issues": 0,
+                    "skipped_only_test_ids": 1
+                }
+            ],
+            "test_scope": {
+                "tests/storage/test_mounts::test_mount": "run_once_per_node"
+            }
+        }
+    }
+}

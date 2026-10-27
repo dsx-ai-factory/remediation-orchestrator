@@ -1,0 +1,213 @@
+{
+    "schema_version": "2.1.0",
+    "test_id": "10000000-0000-4000-8000-000000000024",
+    "producer": {
+        "name": "veracity",
+        "version": "1.0.0"
+    },
+    "test_type": "WLST",
+    "result_summary": {
+        "overall_status": "FAIL",
+        "should_retry": false,
+        "hosts_passed": 0,
+        "hosts_failed": 0,
+        "hosts_excluded": 0
+    },
+    "timestamp": "2000-01-01T00:00:00Z",
+    "end_time": "2000-01-01T00:01:00Z",
+    "duration_seconds": 60,
+    "test_definition": {
+        "uri": "https://example.com/tests/workload",
+        "version": "1.0.0"
+    },
+    "execution_summary": {
+        "hosts_targeted": 2,
+        "hosts_tested": 2
+    },
+    "environment": {
+        "hosts": [
+            {
+                "hostname": "node-01"
+            },
+            {
+                "hostname": "node-02"
+            }
+        ]
+    },
+    "results": {
+        "host_results": [],
+        "tests": [
+            {
+                "test_name": "Node_Scheduling_Validation",
+                "status": "PASS",
+                "artifact_ids": [
+                    "10000000-0000-4000-8000-000000000025",
+                    "10000000-0000-4000-8000-000000000026",
+                    "10000000-0000-4000-8000-000000000027",
+                    "10000000-0000-4000-8000-000000000028",
+                    "10000000-0000-4000-8000-000000000029",
+                    "10000000-0000-4000-8000-000000000030"
+                ]
+            },
+            {
+                "test_name": "Multi-Node_NCCL",
+                "status": "FAIL",
+                "artifact_ids": [
+                    "10000000-0000-4000-8000-000000000031",
+                    "10000000-0000-4000-8000-000000000032",
+                    "10000000-0000-4000-8000-000000000033",
+                    "10000000-0000-4000-8000-000000000034",
+                    "10000000-0000-4000-8000-000000000035",
+                    "10000000-0000-4000-8000-000000000036",
+                    "10000000-0000-4000-8000-000000000037",
+                    "10000000-0000-4000-8000-000000000038",
+                    "10000000-0000-4000-8000-000000000039",
+                    "10000000-0000-4000-8000-000000000040",
+                    "10000000-0000-4000-8000-000000000041",
+                    "10000000-0000-4000-8000-000000000042",
+                    "10000000-0000-4000-8000-000000000043",
+                    "10000000-0000-4000-8000-000000000044",
+                    "10000000-0000-4000-8000-000000000045",
+                    "10000000-0000-4000-8000-000000000046",
+                    "10000000-0000-4000-8000-000000000047"
+                ],
+                "message": "Test case failed: see logs for details."
+            },
+            {
+                "test_name": "NodeGroupValidator",
+                "status": "FAIL",
+                "artifact_ids": [
+                    "10000000-0000-4000-8000-000000000048",
+                    "10000000-0000-4000-8000-000000000049"
+                ]
+            }
+        ]
+    },
+    "artifacts": [
+        {
+            "id": "10000000-0000-4000-8000-000000000025",
+            "name": "slurm_health_test_20000101T000000Z.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Node_Scheduling_Validation.PASS/slurm_health_test_20000101T000000Z.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000026",
+            "name": "SlurmHealthTest-test_slurm_health.html",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Node_Scheduling_Validation.PASS/SlurmHealthTest-test_slurm_health.html"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000027",
+            "name": "result.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Node_Scheduling_Validation.PASS/result.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000028",
+            "name": "SlurmHealthTest-test_slurm_health.json",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Node_Scheduling_Validation.PASS/SlurmHealthTest-test_slurm_health.json"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000029",
+            "name": "node_node-02_exit_code",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Node_Scheduling_Validation.PASS/slurm-logs/node_node-02_exit_code"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000030",
+            "name": "node_node-01_exit_code",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Node_Scheduling_Validation.PASS/slurm-logs/node_node-01_exit_code"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000031",
+            "name": "NcclMultinodeTest-test_nccl_multinode.json",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/NcclMultinodeTest-test_nccl_multinode.json"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000032",
+            "name": "NcclMultinodeTest-test_nccl_multinode.html",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/NcclMultinodeTest-test_nccl_multinode.html"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000033",
+            "name": "nccl_multinode_test_20000101T000001Z.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/nccl_multinode_test_20000101T000001Z.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000034",
+            "name": "result.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/result.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000035",
+            "name": "slurm_err.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/slurm-logs/slurm_err.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000036",
+            "name": "slurm_out.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/slurm-logs/slurm_out.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000037",
+            "name": "test-nccl-multinode.2N.4ppn.combined.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/slurm-logs/test-nccl-multinode.2N.4ppn.combined.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000038",
+            "name": "hostnames.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/slurm-logs/hostnames.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000039",
+            "name": "example-cluster",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/generated-slurm/example-cluster"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000040",
+            "name": "multi_rack_config.sh",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/generated-slurm/multi_rack_config.sh"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000041",
+            "name": "example-gpu_config.sh",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/generated-slurm/example-gpu_config.sh"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000042",
+            "name": "example-cluster-2",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/generated-slurm/example-cluster-2"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000043",
+            "name": "nccl_multinode.sh",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/generated-slurm/nccl_multinode.sh"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000044",
+            "name": "example-gpu_config-2.sh",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/generated-slurm/example-gpu_config-2.sh"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000045",
+            "name": "all_reduce.sh",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/generated-slurm/all_reduce.sh"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000046",
+            "name": "100_0.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/json-error-recorder/100_0.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000047",
+            "name": "100_0.json",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/Multi-Node_NCCL.FAIL/json-error-recorder/100_0.json"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000048",
+            "name": "node_group_validator_20000101T000002Z.txt",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/node_group_validator_20000101T000002Z.txt"
+        },
+        {
+            "id": "10000000-0000-4000-8000-000000000049",
+            "name": "results_v2.json",
+            "location": "/tmp/example/10000000-0000-4000-8000-000000000050/results_v2.json"
+        }
+    ]
+}

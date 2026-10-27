@@ -1,0 +1,145 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/criterion.json",
+    "title": "Criterion",
+    "description": "One pass/fail check applied to one metric: a comparison, its threshold or thresholds, how much a failure matters, and where the rule came from. It does not name the test it applies to: inside an evaluation the enclosing result already settles that.",
+    "type": "object",
+    "required": ["criterion_id", "operation"],
+    "properties": {
+        "criterion_id": {
+            "description": "Stable identifier of the logical check, the same in every copy of it. This is how a consumer groups the many places one rule was applied, and how it recognises the same bar across runs.",
+            "type": "string",
+            "examples": ["nccl.algbw.floor.v1", "dgemm.gflops.tol.gb200.v1"]
+        },
+        "metric_name": {
+            "description": "Name of the metric this check will read, for a criterion travelling down in a dispatch, where naming it is all that can be done: nothing has been measured yet. A criterion coming back in a record carries the metric itself instead, and exactly one of the two is present.",
+            "type": "string",
+            "examples": ["algbw", "fabric_latency_p99"]
+        },
+        "metric": {
+            "description": "The measurement this check read, restated in full rather than named, for a criterion coming back in a record. Restated because a name pointing into the enclosing result's metrics is a reference nothing in JSON Schema can confirm, and a check whose metric has gone missing is worse than useless: it reads as evidence. This does duplicate an entry in the enclosing result's metrics, and that is the accepted cost of a rule that carries the number it judged.",
+            "$ref": "metric.json"
+        },
+        "operation": {
+            "description": "The comparison to apply. The ordered and equality operators read limit; the range operators read min and max. Which fields are required follows from this choice and is enforced below, so a criterion cannot describe a comparison it has no thresholds for.",
+            "type": "string",
+            "enum": ["GE", "LE", "GT", "LT", "EQ", "NE", "IN", "OUT"]
+        },
+        "limit": {
+            "description": "The single threshold, for every operator except in and out. Numeric for the ordered operators; for EQ and NE it may be a number, string or boolean, matching the type of the value being compared, so that a check against a boolean health flag is expressible without inventing a numeric encoding for it.",
+            "type": ["number", "string", "boolean"]
+        },
+        "min": {
+            "description": "Lower bound, for IN and OUT.",
+            "type": "number"
+        },
+        "max": {
+            "description": "Upper bound, for IN and OUT.",
+            "type": "number"
+        },
+        "level": {
+            "description": "How much a failure of this check matters. BLOCKING means it decides the verdict. WARNING and INFO record the comparison without gating, which is what makes it possible to measure a run against a stricter future bar, or against a policy still being trialled, without failing anything. Absent means BLOCKING, so a criterion cannot become non-gating by omission.",
+            "type": "string",
+            "enum": ["BLOCKING", "WARNING", "INFO"],
+            "default": "BLOCKING"
+        },
+        "source": {
+            "description": "Who defined this check. Recorded because the right response to a missed bar depends on who set it: a hardware owner's floor and a workload team's target are not the same kind of failure.",
+            "type": "string",
+            "examples": [
+                "customer_requirements",
+                "hardware_owner",
+                "workload_team",
+                "platform_baseline"
+            ]
+        },
+        "version": {
+            "description": "Version of the policy this check came from, so a past verdict can be re-read against the bar that actually applied at the time rather than today's.",
+            "type": "string",
+            "examples": ["v2.1.0", "2026-q2"]
+        },
+        "resolved_from": {
+            "description": "Which bar actually applied: the test's own default, or one supplied with the request. This is the test framework's acknowledgement that it used the bar it was handed rather than its own, which is the only way the requester can confirm its instruction took effect.",
+            "type": "string",
+            "enum": ["TEST_DEFINITION", "DISPATCH"]
+        }
+    },
+    "oneOf": [
+        {
+            "description": "A criterion going down names its metric; one coming back carries it. Exactly one, so there is never a second copy of the name free to disagree with the first.",
+            "required": ["metric_name"]
+        },
+        {
+            "required": ["metric"]
+        }
+    ],
+    "allOf": [
+        {
+            "description": "Ordered comparisons need a numeric threshold and no range bounds.",
+            "if": {
+                "properties": {
+                    "operation": {
+                        "enum": ["GE", "LE", "GT", "LT"]
+                    }
+                }
+            },
+            "then": {
+                "required": ["limit"],
+                "properties": {
+                    "limit": {
+                        "type": "number"
+                    }
+                },
+                "not": {
+                    "anyOf": [
+                        {
+                            "required": ["min"]
+                        },
+                        {
+                            "required": ["max"]
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "description": "Equality comparisons need a threshold and no range bounds.",
+            "if": {
+                "properties": {
+                    "operation": {
+                        "enum": ["EQ", "NE"]
+                    }
+                }
+            },
+            "then": {
+                "required": ["limit"],
+                "not": {
+                    "anyOf": [
+                        {
+                            "required": ["min"]
+                        },
+                        {
+                            "required": ["max"]
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "description": "Range comparisons need both bounds and no single threshold.",
+            "if": {
+                "properties": {
+                    "operation": {
+                        "enum": ["IN", "OUT"]
+                    }
+                }
+            },
+            "then": {
+                "required": ["min", "max"],
+                "not": {
+                    "required": ["limit"]
+                }
+            }
+        }
+    ]
+}

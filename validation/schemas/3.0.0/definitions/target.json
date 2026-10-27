@@ -1,0 +1,39 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/target.json",
+    "title": "Target",
+    "description": "A unit and every identifier it goes by. In a record or a dispatch it is a target, a unit a test ran over. Purely declarative: it records that this unit took part, and says nothing on its own about what a failure implies about it. That separation is the point, because a test measuring five nodes together produces one measurement, not five verdicts. A fitness decision reuses the shape for its subject and the subject's members.",
+    "type": "object",
+    "required": ["target_identifiers", "target_type"],
+    "properties": {
+        "target_identifiers": {
+            "description": "Every identifier this unit goes by, each typed with its namespace. A list because one unit has several names, and the one a test framework finds natural is often not the one a consumer keys on: a framework may know a node by hostname while an inventory knows it by serial number. With each name typed, a consumer matches on whichever one it already holds. A test framework reporting on a unit it was dispatched against should include the identifiers it was dispatched with, so the requester can match on them without a lookup, and may add any others it knows. Order carries no meaning.",
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+                "$ref": "target_identifier.json"
+            }
+        },
+        "target_type": {
+            "description": "What kind of unit this is. Not fixed to nodes, because a test framework may measure a single GPU, a DPU, a link, an NVLink domain, or an entire fabric, and forcing all of those to present as nodes would lose exactly the information a consumer needs to act.",
+            "type": "string",
+            "enum": [
+                "NODE",
+                "GPU",
+                "DPU",
+                "LINK",
+                "RACK",
+                "DOMAIN",
+                "CLUSTER",
+                "SITE",
+                "FABRIC",
+                "OTHER"
+            ]
+        },
+        "parent_target_identifier": {
+            "description": "One identifier of the unit this one belongs to, such as the node a GPU sits in. Present so failures can be rolled up without the consumer needing its own map of the hardware hierarchy. One identifier is enough to find the parent, and its type says where to look it up. The parent need not be among the targets itself.",
+            "$ref": "target_identifier.json"
+        }
+    }
+}

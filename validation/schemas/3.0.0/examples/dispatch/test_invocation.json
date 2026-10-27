@@ -1,0 +1,152 @@
+{
+    "schema_version": "3.0.0",
+    "message_id": "b7c1a2d3-0001",
+    "correlation_id": "9f2c14e3-aa11",
+    "framework": {
+        "name": "veracity",
+        "version": "0.2.0"
+    },
+    "kind": "TEST_INVOCATION",
+    "sender": "maestro/screentest",
+    "sent_at": "2026-09-04T08:00:00Z",
+    "test_invocation": {
+        "framework_config": {
+            "scheduler": {
+                "driver": "slurm",
+                "exec_mode": "host"
+            }
+        },
+        "invocations": [
+            {
+                "invocation_id": "inv-3f8a12c4-0001",
+                "test_entry_point": {
+                    "reference": "fast-nccl:single_node",
+                    "test_type": "SNST"
+                },
+                "targets": [
+                    {
+                        "target_identifiers": [
+                            {
+                                "target_id": "n-01",
+                                "target_id_type": "HOSTNAME"
+                            },
+                            {
+                                "target_id": "SN0001",
+                                "target_id_type": "SERIAL_NUMBER"
+                            }
+                        ],
+                        "target_type": "NODE"
+                    },
+                    {
+                        "target_identifiers": [
+                            {
+                                "target_id": "n-02",
+                                "target_id_type": "HOSTNAME"
+                            },
+                            {
+                                "target_id": "SN0002",
+                                "target_id_type": "SERIAL_NUMBER"
+                            }
+                        ],
+                        "target_type": "NODE"
+                    },
+                    {
+                        "target_identifiers": [
+                            {
+                                "target_id": "n-03",
+                                "target_id_type": "HOSTNAME"
+                            },
+                            {
+                                "target_id": "SN0003",
+                                "target_id_type": "SERIAL_NUMBER"
+                            }
+                        ],
+                        "target_type": "NODE"
+                    }
+                ],
+                "criteria": [
+                    {
+                        "criterion_id": "nccl.algbw.floor.v1",
+                        "metric_name": "algbw",
+                        "operation": "GE",
+                        "limit": 240,
+                        "level": "BLOCKING",
+                        "source": "hardware_owner",
+                        "version": "v1.3.0"
+                    }
+                ]
+            },
+            {
+                "invocation_id": "inv-3f8a12c4-0002",
+                "test_entry_point": {
+                    "reference": "fast-nccl:in_domain",
+                    "test_type": "MNST"
+                },
+                "targets": [
+                    {
+                        "target_identifiers": [
+                            {
+                                "target_id": "n-01",
+                                "target_id_type": "HOSTNAME"
+                            },
+                            {
+                                "target_id": "SN0001",
+                                "target_id_type": "SERIAL_NUMBER"
+                            }
+                        ],
+                        "target_type": "NODE"
+                    },
+                    {
+                        "target_identifiers": [
+                            {
+                                "target_id": "n-02",
+                                "target_id_type": "HOSTNAME"
+                            },
+                            {
+                                "target_id": "SN0002",
+                                "target_id_type": "SERIAL_NUMBER"
+                            }
+                        ],
+                        "target_type": "NODE"
+                    },
+                    {
+                        "target_identifiers": [
+                            {
+                                "target_id": "n-03",
+                                "target_id_type": "HOSTNAME"
+                            },
+                            {
+                                "target_id": "SN0003",
+                                "target_id_type": "SERIAL_NUMBER"
+                            }
+                        ],
+                        "target_type": "NODE"
+                    }
+                ],
+                "criteria": [
+                    {
+                        "criterion_id": "nccl.busbw.floor.v1",
+                        "metric_name": "busbw",
+                        "operation": "GE",
+                        "limit": 340,
+                        "level": "BLOCKING"
+                    },
+                    {
+                        "criterion_id": "nccl.busbw.target.v1",
+                        "metric_name": "busbw",
+                        "operation": "GE",
+                        "limit": 400,
+                        "level": "INFO"
+                    }
+                ],
+                "framework_options": {
+                    "retry": "retryable_only"
+                }
+            }
+        ],
+        "capture": {
+            "output_sink": "s3://screentest-results/2026-09/9f2c14e3-aa11/",
+            "delivery": "DETACH"
+        }
+    }
+}

@@ -1,0 +1,213 @@
+{
+    "schema_version": "3.0.0",
+    "record_id": "fd-5e0b2a91-dr-screen-0001",
+    "subject": {
+        "target_identifiers": [
+            {
+                "target_id": "dr",
+                "target_id_type": "NAME"
+            }
+        ],
+        "target_type": "DOMAIN"
+    },
+    "fitness_policy_schema_policy_id": "domain.screen.racks",
+    "fitness_policy_schema_policy_version": "v1.0.0",
+    "decided_by": {
+        "name": "maestro/screentest",
+        "version": "0.1.0"
+    },
+    "decided_at": "2026-09-11T09:00:00Z",
+    "fitness_verdict": "FIT",
+    "assessments": [
+        {
+            "requirement_id": "racks.all",
+            "requirement_outcome": "MET",
+            "member_evidence": [
+                {
+                    "member": {
+                        "target_identifiers": [
+                            {
+                                "target_id": "dr-r1",
+                                "target_id_type": "NAME"
+                            }
+                        ],
+                        "target_type": "RACK"
+                    },
+                    "assessments": [
+                        {
+                            "requirement_id": "nodes.quorum",
+                            "requirement_outcome": "MET",
+                            "member_evidence": [
+                                {
+                                    "member": {
+                                        "target_identifiers": [
+                                            {
+                                                "target_id": "dr-r1-n1",
+                                                "target_id_type": "HOSTNAME"
+                                            },
+                                            {
+                                                "target_id": "SN4001",
+                                                "target_id_type": "SERIAL_NUMBER"
+                                            }
+                                        ],
+                                        "target_type": "NODE"
+                                    },
+                                    "assessments": [
+                                        {
+                                            "requirement_id": "nccl.single_node",
+                                            "requirement_outcome": "MET",
+                                            "result_evidence": [
+                                                {
+                                                    "test_results_record_id": "v-20260911T080001-400101-e010",
+                                                    "test_results_content_hash": "sha256:ee4517809b4a0a279f4d8ebcdccc96d5d87d6a45d350a45123fe557568c0a882",
+                                                    "test_results_result_id": "fast-nccl:single_node/dr-r1-n1",
+                                                    "counted_as": "PASS"
+                                                }
+                                            ]
+                                        }
+                                    ],
+                                    "counted_as": "PASS"
+                                },
+                                {
+                                    "member": {
+                                        "target_identifiers": [
+                                            {
+                                                "target_id": "dr-r1-n2",
+                                                "target_id_type": "HOSTNAME"
+                                            },
+                                            {
+                                                "target_id": "SN4002",
+                                                "target_id_type": "SERIAL_NUMBER"
+                                            }
+                                        ],
+                                        "target_type": "NODE"
+                                    },
+                                    "assessments": [
+                                        {
+                                            "requirement_id": "nccl.single_node",
+                                            "requirement_outcome": "NOT_MET",
+                                            "result_evidence": [
+                                                {
+                                                    "test_results_record_id": "v-20260911T080002-400102-e020",
+                                                    "test_results_content_hash": "sha256:69479231f05d133e1e8c5e955f2f537be1a3e549669544586ad68a8f3b866011",
+                                                    "test_results_result_id": "fast-nccl:single_node/dr-r1-n2",
+                                                    "counted_as": "FAIL"
+                                                }
+                                            ]
+                                        }
+                                    ],
+                                    "counted_as": "FAIL"
+                                }
+                            ]
+                        },
+                        {
+                            "requirement_id": "rack.node_count",
+                            "requirement_outcome": "MET",
+                            "result_evidence": [
+                                {
+                                    "test_results_record_id": "v-20260911T075500-400100-e000",
+                                    "test_results_content_hash": "sha256:bfe636d568b35756d603b8e3b9e35173824ef91903fd5d1c8d7aa5f8f6cadb09",
+                                    "test_results_result_id": "rack_node_count/dr-r1",
+                                    "counted_as": "PASS"
+                                }
+                            ]
+                        }
+                    ],
+                    "counted_as": "PASS"
+                },
+                {
+                    "member": {
+                        "target_identifiers": [
+                            {
+                                "target_id": "dr-r2",
+                                "target_id_type": "NAME"
+                            }
+                        ],
+                        "target_type": "RACK"
+                    },
+                    "assessments": [
+                        {
+                            "requirement_id": "nodes.quorum",
+                            "requirement_outcome": "MET",
+                            "member_evidence": [
+                                {
+                                    "member": {
+                                        "target_identifiers": [
+                                            {
+                                                "target_id": "dr-r2-n1",
+                                                "target_id_type": "HOSTNAME"
+                                            },
+                                            {
+                                                "target_id": "SN4003",
+                                                "target_id_type": "SERIAL_NUMBER"
+                                            }
+                                        ],
+                                        "target_type": "NODE"
+                                    },
+                                    "assessments": [
+                                        {
+                                            "requirement_id": "nccl.single_node",
+                                            "requirement_outcome": "MET",
+                                            "result_evidence": [
+                                                {
+                                                    "test_results_record_id": "v-20260911T080003-400103-e030",
+                                                    "test_results_content_hash": "sha256:73786c447a3574ff543195fdaf7ff0ac4c6d8a93270b88ee04ff68efdbffaa3f",
+                                                    "test_results_result_id": "fast-nccl:single_node/dr-r2-n1",
+                                                    "counted_as": "PASS"
+                                                }
+                                            ]
+                                        }
+                                    ],
+                                    "counted_as": "PASS"
+                                },
+                                {
+                                    "member": {
+                                        "target_identifiers": [
+                                            {
+                                                "target_id": "dr-r2-n2",
+                                                "target_id_type": "HOSTNAME"
+                                            },
+                                            {
+                                                "target_id": "SN4004",
+                                                "target_id_type": "SERIAL_NUMBER"
+                                            }
+                                        ],
+                                        "target_type": "NODE"
+                                    },
+                                    "assessments": [
+                                        {
+                                            "requirement_id": "nccl.single_node",
+                                            "requirement_outcome": "MET",
+                                            "result_evidence": [
+                                                {
+                                                    "test_results_record_id": "v-20260911T080004-400104-e040",
+                                                    "test_results_content_hash": "sha256:eea99454641cc15e8d7f1023917bdda2217a7318fbd276532342ceba8586d580",
+                                                    "test_results_result_id": "fast-nccl:single_node/dr-r2-n2",
+                                                    "counted_as": "PASS"
+                                                }
+                                            ]
+                                        }
+                                    ],
+                                    "counted_as": "PASS"
+                                }
+                            ]
+                        },
+                        {
+                            "requirement_id": "rack.node_count",
+                            "requirement_outcome": "MET",
+                            "result_evidence": [
+                                {
+                                    "test_results_record_id": "v-20260911T075500-400100-e000",
+                                    "test_results_content_hash": "sha256:bfe636d568b35756d603b8e3b9e35173824ef91903fd5d1c8d7aa5f8f6cadb09",
+                                    "test_results_result_id": "rack_node_count/dr-r2",
+                                    "counted_as": "PASS"
+                                }
+                            ]
+                        }
+                    ],
+                    "counted_as": "PASS"
+                }
+            ]
+        }
+    ]
+}

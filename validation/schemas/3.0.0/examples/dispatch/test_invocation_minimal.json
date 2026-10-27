@@ -1,0 +1,30 @@
+{
+    "schema_version": "3.0.0",
+    "message_id": "b7c1a2d3-0002",
+    "correlation_id": "9f2c14e3-aa12",
+    "kind": "TEST_INVOCATION",
+    "sender": "maestro/screentest",
+    "sent_at": "2026-09-04T08:05:00Z",
+    "test_invocation": {
+        "invocations": [
+            {
+                "invocation_id": "inv-8b2e05d7-0001",
+                "test_entry_point": {
+                    "reference": "smoke",
+                    "test_type": "SNST"
+                },
+                "targets": [
+                    {
+                        "target_identifiers": [
+                            {
+                                "target_id": "n-01",
+                                "target_id_type": "HOSTNAME"
+                            }
+                        ],
+                        "target_type": "NODE"
+                    }
+                ]
+            }
+        ]
+    }
+}

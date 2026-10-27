@@ -1,0 +1,81 @@
+{
+    "schema_version": "3.0.0",
+    "record_id": "v-20260904T081600-775120-d2e1",
+    "correlation_id": "9f2c14e3-aa11",
+    "run_id": "v-20260904T081600-775120-d2e1",
+    "framework": {
+        "name": "veracity",
+        "version": "0.2.0"
+    },
+    "environment": "PRODUCTION",
+    "hardware": "GB300",
+    "location": {
+        "site": "site-a",
+        "datacenter": "dc-3",
+        "pool": {
+            "type": "SLURM_CLUSTER",
+            "name": "cluster-a"
+        }
+    },
+    "execution": {
+        "host": "login-01",
+        "method": "SLURM"
+    },
+    "started_at": "2026-09-04T08:16:00Z",
+    "ended_at": "2026-09-04T08:21:05Z",
+    "results": [
+        {
+            "result_id": "fast-nccl:single_node/n-04",
+            "test_name": "fast-nccl:single_node",
+            "test_entry_point": {
+                "reference": "fast-nccl:single_node",
+                "test_type": "SNST"
+            },
+            "targets": [
+                {
+                    "target_identifiers": [
+                        {
+                            "target_id": "n-04",
+                            "target_id_type": "HOSTNAME"
+                        },
+                        {
+                            "target_id": "SN0004",
+                            "target_id_type": "SERIAL_NUMBER"
+                        }
+                    ],
+                    "target_type": "NODE"
+                }
+            ],
+            "tags": ["nccl", "single_node", "snst"],
+            "metrics": [],
+            "started_at": "2026-09-04T08:16:05Z",
+            "ended_at": "2026-09-04T08:21:00Z",
+            "is_complete": true,
+            "verdict": {
+                "execution_state": "ERRORED",
+                "decided_at": "2026-09-04T08:21:02Z",
+                "reason_code": "scheduler_launch_timeout",
+                "note": "the job was never placed on n-04, so nothing was measured",
+                "is_retryable": true,
+                "error": {
+                    "category": "INFRASTRUCTURE_ERROR",
+                    "subcategory": "launch_timeout",
+                    "message": "Slurm did not start the job on n-04 within 300 seconds",
+                    "is_retryable": true,
+                    "occurred_at": "2026-09-04T08:21:00Z"
+                }
+            },
+            "artifact_ids": ["logs/fast-nccl-n-04-launch.log"]
+        }
+    ],
+    "artifacts": [
+        {
+            "artifact_id": "logs/fast-nccl-n-04-launch.log",
+            "name": "fast-nccl-n-04-launch.log",
+            "location_uri": "s3://screentest-artifacts/9f2c14e3-aa11/fast-nccl-n-04-launch.log",
+            "artifact_type": "log",
+            "media_type": "text/plain",
+            "size_bytes": 2311
+        }
+    ]
+}

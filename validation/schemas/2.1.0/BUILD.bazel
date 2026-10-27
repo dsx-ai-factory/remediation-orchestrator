@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("//validation/schemas:schema_validation_test.bzl", "schema_validation_test")
+
+# No types.go here: the Go types in //validation/schemas/2.0.0 are canonical
+# for the whole 2.x family (the package is version-agnostic; only the
+# schema documents are versioned).
+
+filegroup(
+    name = "screen_test_results_schema",
+    srcs = ["screen_test_results_schema.json"],
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "definitions",
+    srcs = glob(["definitions/*.json"]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "vocabularies",
+    srcs = glob(["vocabularies/*.json"]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "examples",
+    srcs = glob(["examples/**/*.json"]),
+    visibility = ["//visibility:public"],
+)
+
+schema_validation_test(
+    name = "validate_examples",
+    definitions = ":definitions",
+    examples = glob(["examples/**/*.json"]),
+    schema = ":screen_test_results_schema",
+    vocabularies = ":vocabularies",
+)

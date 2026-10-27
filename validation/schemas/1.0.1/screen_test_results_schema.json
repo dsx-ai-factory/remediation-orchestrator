@@ -1,0 +1,481 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/1.0.1",
+    "title": "Screen Test Results Schema",
+    "description": "Format for combined_results.json aggregated by Remediation Orchestrator from workflow run and test outputs",
+    "type": "object",
+    "required": ["id", "date_time", "name", "passed", "workflow"],
+    "additionalProperties": false,
+    "properties": {
+        "id": {
+            "description": "Remediation Orchestrator run ID",
+            "type": "string",
+            "format": "uuid"
+        },
+        "schema_version": {
+            "description": "Schema version",
+            "type": "string",
+            "const": "1.0.1"
+        },
+        "workflow": {
+            "description": "Temporal workflow URL or identifier",
+            "type": "string"
+        },
+        "name": {
+            "description": "Run ID UUID",
+            "type": "string"
+        },
+        "members": {
+            "description": "Array of member hostnames for multi-node tests",
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "member_names": {
+            "description": "Array of hostnames tested",
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "date_time": {
+            "description": "Unix timestamp of initial test execution start time",
+            "type": "integer"
+        },
+        "passed": {
+            "description": "Overall pass/fail status",
+            "type": "boolean"
+        },
+        "results_file": {
+            "description": "Path to results file",
+            "type": ["string", "null"]
+        },
+        "messages": {
+            "description": "Array of messages",
+            "type": ["array", "null"],
+            "items": {
+                "type": "string"
+            }
+        },
+        "results": {
+            "description": "Test results organized by artifact path",
+            "type": "object",
+            "additionalProperties": {
+                "$ref": "#/definitions/result_entry"
+            }
+        },
+        "extended_results": {
+            "description": "Test-specific output data organized by artifact path. Values must match one of the defined test result structures.",
+            "type": "object",
+            "additionalProperties": {
+                "anyOf": [
+                    { "$ref": "#/definitions/healthcheck_result" },
+                    { "$ref": "#/definitions/snst_test_result" },
+                    { "$ref": "#/definitions/snst_performance_result" },
+                    { "$ref": "#/definitions/dcgm_result" },
+                    { "$ref": "#/definitions/nvssvt_results" },
+                    { "$ref": "#/definitions/nvssvt_microbenchmark" },
+                    { "$ref": "#/definitions/mnst_test_suite" }
+                ]
+            }
+        }
+    },
+    "definitions": {
+        "result_entry": {
+            "description": "Test result entry with execution metadata",
+            "type": "object",
+            "required": ["result", "category", "message"],
+            "additionalProperties": false,
+            "properties": {
+                "result": {
+                    "description": "Test result status",
+                    "type": "string",
+                    "enum": ["PASS", "FAIL"]
+                },
+                "category": {
+                    "description": "Test category",
+                    "type": "string",
+                    "examples": ["HEALTH", "EUD", "SCREEN_TEST"]
+                },
+                "message": {
+                    "description": "Human-readable result message",
+                    "type": "string"
+                },
+                "shoreline": {
+                    "$ref": "#/definitions/shoreline_context"
+                },
+                "wfrun": {
+                    "$ref": "#/definitions/wfrun_report"
+                },
+                "raw_result": {
+                    "description": "Raw result data from test",
+                    "type": "object"
+                }
+            }
+        },
+        "shoreline_context": {
+            "description": "Execution context for Shoreline or Remediation Orchestrator",
+            "type": "object",
+            "properties": {
+                "node_id": {
+                    "type": "string",
+                    "description": "Node identifier"
+                },
+                "cluster_name": {
+                    "type": "string",
+                    "description": "Cluster name"
+                },
+                "notebook_id": {
+                    "type": "string",
+                    "description": "Notebook identifier"
+                },
+                "notebook_run_id": {
+                    "type": "string",
+                    "description": "Notebook run identifier"
+                }
+            }
+        },
+        "wfrun_report": {
+            "description": "Workflow run execution details",
+            "type": "object",
+            "required": [
+                "name",
+                "image",
+                "command",
+                "version",
+                "start",
+                "end",
+                "timings"
+            ],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Test name"
+                },
+                "image": {
+                    "type": "string",
+                    "description": "Container image used"
+                },
+                "command": {
+                    "type": "string",
+                    "description": "Command executed"
+                },
+                "version": {
+                    "type": "string",
+                    "description": "Test version"
+                },
+                "start": {
+                    "type": "string",
+                    "description": "ISO 8601 start timestamp"
+                },
+                "end": {
+                    "type": "string",
+                    "description": "ISO 8601 end timestamp"
+                },
+                "timings": {
+                    "type": ["array", "null"],
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "duration": { "type": "string" }
+                        }
+                    },
+                    "description": "Execution timing breakdown"
+                },
+                "trace": {
+                    "type": "string",
+                    "description": "Trace identifier"
+                }
+            }
+        },
+        "snst_test_result": {
+            "description": "SNST test result from screen_test_framework (models.py TestResult)",
+            "type": "object",
+            "required": [
+                "name",
+                "passed",
+                "category",
+                "test_type",
+                "start_time",
+                "end_time"
+            ],
+            "properties": {
+                "name": { "type": "string" },
+                "passed": { "type": "boolean" },
+                "category": { "type": "string", "default": "SCREEN_TEST" },
+                "test_type": { "type": "string", "default": "PERFORMANCE" },
+                "message": { "type": "string" },
+                "start_time": { "type": "string", "format": "date-time" },
+                "end_time": { "type": "string", "format": "date-time" },
+                "error": { "type": ["string", "null"] },
+                "output": { "type": ["string", "null"] },
+                "version": { "type": ["string", "null"] },
+                "image": { "type": ["string", "null"] },
+                "duration": { "type": ["number", "null"], "minimum": 0 },
+                "metrics": {
+                    "type": "object",
+                    "additionalProperties": true
+                },
+                "commands": {
+                    "type": "array",
+                    "items": { "$ref": "#/definitions/command_result" }
+                }
+            }
+        },
+        "snst_performance_result": {
+            "description": "SNST performance test result (models.py PerformanceTestResult)",
+            "allOf": [
+                { "$ref": "#/definitions/snst_test_result" },
+                {
+                    "required": [
+                        "result",
+                        "unit_of_measure",
+                        "baseline",
+                        "margin"
+                    ],
+                    "properties": {
+                        "result": {
+                            "type": "number",
+                            "description": "Measured result value"
+                        },
+                        "unit_of_measure": {
+                            "type": "string",
+                            "description": "Unit (GB/s, TFLOP/s/GPU, ms, etc.)"
+                        },
+                        "baseline": {
+                            "type": "number",
+                            "description": "Expected baseline value"
+                        },
+                        "margin": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 100,
+                            "description": "Acceptable margin as percentage"
+                        },
+                        "comparison": {
+                            "type": ["number", "null"],
+                            "description": "Percentage difference from baseline (auto-calculated)"
+                        }
+                    }
+                }
+            ]
+        },
+        "command_result": {
+            "description": "Result from executing a shell command",
+            "type": "object",
+            "required": ["command", "exitcode", "duration"],
+            "properties": {
+                "command": { "type": "string" },
+                "exitcode": { "type": "integer" },
+                "stdout": { "type": "string" },
+                "stderr": { "type": "string" },
+                "duration": {
+                    "type": "number",
+                    "minimum": 0,
+                    "description": "Duration in seconds"
+                }
+            }
+        },
+        "healthcheck_result": {
+            "description": "Healthcheck validation result",
+            "type": "object",
+            "required": [
+                "run_id",
+                "hostname",
+                "summary",
+                "checks_count",
+                "fail_count",
+                "pass_count"
+            ],
+            "properties": {
+                "run_id": { "type": "string" },
+                "hostname": { "type": "string" },
+                "host_state": { "type": ["string", "null"] },
+                "cluster_name": { "type": "string" },
+                "summary": {
+                    "type": "string",
+                    "description": "Summary message (e.g., 'All checks passed (75/75)')"
+                },
+                "checks_count": { "type": "integer" },
+                "fail_count": { "type": "integer" },
+                "pass_count": { "type": "integer" },
+                "action": { "type": ["string", "null"] },
+                "failed_checks": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "failed_detail": {
+                    "type": "array",
+                    "items": { "type": "object" }
+                },
+                "passed_checks": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                }
+            }
+        },
+        "dcgm_result": {
+            "description": "DCGM diagnostic result (dcgmdiag.py RunbookResult)",
+            "type": "object",
+            "required": ["name", "result", "message", "category", "retryable"],
+            "properties": {
+                "name": { "type": "string" },
+                "result": { "type": "string", "enum": ["PASS", "FAIL"] },
+                "message": { "type": "string" },
+                "category": { "type": "string", "default": "EUD" },
+                "retryable": { "type": "boolean" }
+            }
+        },
+        "nvssvt_results": {
+            "description": "NVSSVT results structure from NVSSVTSummaryReport.json",
+            "type": "object",
+            "properties": {
+                "RuntimeDetails": {
+                    "type": "object",
+                    "properties": {
+                        "NVSSVT": { "type": "string" },
+                        "Target Server Platform": { "type": "string" },
+                        "Target NVIDIA Baseboard": { "type": "string" },
+                        "Total Execution Time": { "type": "string" }
+                    }
+                },
+                "TestSuites": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "Pass": { "type": "integer" },
+                            "Total": { "type": "integer" },
+                            "Subcategory": { "type": "string" },
+                            "Logs": { "type": "string" }
+                        }
+                    }
+                }
+            }
+        },
+        "nvssvt_microbenchmark": {
+            "description": "NVSSVT microbenchmark result (processed by ext.py)",
+            "type": "object",
+            "properties": {
+                "TestName": { "type": "string" },
+                "Result": { "type": "number" },
+                "Baseline": { "type": "number" },
+                "Margin": { "type": "number" },
+                "Comparison": { "type": "number" },
+                "Passed": { "type": "boolean" },
+                "MetricName": { "type": "string" },
+                "NVSSVT_Version": { "type": "string" },
+                "TargetServerPlatform": { "type": "string" },
+                "TargetNVIDIABaseboard": { "type": "string" },
+                "NVSSVT_TotalExecutionTime_sec": { "type": ["number", "null"] },
+                "Microbenchmark_ManagementSuite": { "type": "string" },
+                "Microbenchmark_Subcategory": { "type": "string" },
+                "Microbenchmark_ExecutionSummary_ExecutionTime_sec": {
+                    "type": ["number", "null"]
+                },
+                "TestCase_ExecutionTime_sec": { "type": ["number", "null"] }
+            }
+        },
+        "mnst_test_suite": {
+            "description": "Multi-node test suite hierarchy (test.py TestSuite)",
+            "type": "object",
+            "required": ["nodes", "name", "passed"],
+            "properties": {
+                "nodes": {
+                    "description": "Nodes involved in this test suite",
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "name": {
+                    "type": "string",
+                    "description": "Test suite name (e.g., 'Network | N/S | iperf3', metric name, or test parameters)"
+                },
+                "description": {
+                    "type": ["string", "null"]
+                },
+                "command": {
+                    "type": ["string", "array", "null"],
+                    "description": "Command executed (string or array)"
+                },
+                "raw_data": {
+                    "description": "Raw test data for debugging",
+                    "type": ["string", "object", "array", "null"]
+                },
+                "tests": {
+                    "description": "Tests with constraints at this level",
+                    "type": "array",
+                    "items": { "$ref": "#/definitions/mnst_test" }
+                },
+                "test_suites": {
+                    "description": "Nested test suites (recursive)",
+                    "type": "array",
+                    "items": { "$ref": "#/definitions/mnst_test_suite" }
+                },
+                "values": {
+                    "description": "Measured values from test execution",
+                    "type": "object",
+                    "additionalProperties": true,
+                    "examples": [
+                        {
+                            "rx_bits_per_second": 189416600306,
+                            "tx_bits_per_second": 185620825604
+                        },
+                        { "oop_busbw": 850.5 }
+                    ]
+                },
+                "passed": {
+                    "type": "boolean",
+                    "description": "True if all tests in this suite and recursively below passed"
+                }
+            }
+        },
+        "mnst_test": {
+            "description": "Individual test with constraint (test.py Test)",
+            "type": "object",
+            "required": ["name", "constraint", "passed", "reason"],
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "description": "Metric name (e.g., 'rx_bits_per_second', 'oop_busbw')"
+                },
+                "description": {
+                    "type": ["string", "null"]
+                },
+                "constraint": {
+                    "$ref": "#/definitions/mnst_constraint"
+                },
+                "passed": {
+                    "type": "boolean"
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "Human-readable pass/fail reason",
+                    "examples": ["189416600306b/s >= 170000000000b/s"]
+                }
+            }
+        },
+        "mnst_constraint": {
+            "description": "Test constraint (test.py TestConstraint)",
+            "type": "object",
+            "required": ["comparison", "value", "unit"],
+            "properties": {
+                "comparison": {
+                    "type": "string",
+                    "enum": [">=", "<=", ">", "<", "=="],
+                    "description": "Comparison operator"
+                },
+                "value": {
+                    "type": "number",
+                    "description": "Threshold value"
+                },
+                "unit": {
+                    "type": "string",
+                    "description": "Unit of measurement",
+                    "examples": ["b/s", "Gb/s", "MB/s", "ms"]
+                }
+            }
+        }
+    }
+}

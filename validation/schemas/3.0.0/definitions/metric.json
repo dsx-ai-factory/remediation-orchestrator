@@ -1,0 +1,153 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/metric.json",
+    "title": "Metric",
+    "description": "One measured signal: a single comparable value, its unit, and optionally the statistics and raw data behind it. The value is what criteria are compared against, which is why it is always exactly one scalar; everything supporting it lives in stats and evidence so that comparison never has to guess which number was meant. A signal need not be a raw measurement. A test framework that has formed a view about the unit it ran over, from local expertise the orchestration layer does not have, reports that view here as a value like any other: a criterion can then read it and a verdict can carry it, rather than the view arriving through a side channel this contract does not model. Such a metric belongs to a result whose targets are the unit it is about, which is how it stays true that metrics describe the set a result ran over. A test that ran over eight units and wants to say something about each of them reports eight results, each with its own targets and its own verdict.",
+    "type": "object",
+    "required": ["name", "value"],
+    "properties": {
+        "name": {
+            "description": "Stable identifier for the signal, unique within its result. Unique because a criterion addresses a metric by this name, and a duplicate would make the check ambiguous. Stable across runs because the point of naming a metric is to watch it move over time. A signal measured at several message sizes is one metric per size, named <metric>@<message_size_bytes>, so each point keeps a name of its own that a criterion can address.",
+            "type": "string",
+            "examples": [
+                "algbw",
+                "fabric_latency_p99",
+                "mount",
+                "busbw@268435456"
+            ]
+        },
+        "value": {
+            "description": "The single comparable value. Booleans and strings are allowed so that a functional check with no natural number, such as whether a mount is present, can be a metric like any other rather than being smuggled through a message field where no criterion can reach it.",
+            "type": ["number", "boolean", "string"]
+        },
+        "unit": {
+            "description": "Unit symbol for the value.",
+            "type": "string",
+            "minLength": 1,
+            "examples": ["GB/s", "us", "TFLOPS"]
+        },
+        "stats": {
+            "description": "Descriptive statistics for a numeric value sampled many times. Present so that a consumer can tell a stable measurement from a noisy one that happened to land in the right place, which is often the difference between healthy hardware and hardware about to fail. Record only what was actually measured, and omit any field that just repeats value.",
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "min": {
+                    "type": "number"
+                },
+                "max": {
+                    "type": "number"
+                },
+                "mean": {
+                    "type": "number"
+                },
+                "stddev": {
+                    "type": "number",
+                    "minimum": 0
+                },
+                "p50": {
+                    "type": "number"
+                },
+                "p95": {
+                    "type": "number"
+                },
+                "p99": {
+                    "type": "number"
+                }
+            }
+        },
+        "evidence": {
+            "description": "The raw data behind a numeric value, in exactly one of three forms. It is kept separate from value so that the number a criterion compares against is never in doubt, and offered at all so a result can be examined rather than merely disbelieved. A time series for something that changed during the run, histogram buckets for a distribution, or artifact ids when the raw data is too large to inline.",
+            "type": "object",
+            "oneOf": [
+                {
+                    "required": ["series"]
+                },
+                {
+                    "required": ["buckets"]
+                },
+                {
+                    "required": ["artifact_ids"]
+                }
+            ],
+            "properties": {
+                "series": {
+                    "description": "Timestamped samples, for a signal whose shape over time matters.",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["occurred_at", "value"],
+                        "properties": {
+                            "occurred_at": {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            "value": {
+                                "type": "number"
+                            }
+                        }
+                    }
+                },
+                "buckets": {
+                    "description": "Self-contained histogram buckets, for a distribution. Each bucket is the half-open interval [ge, lt) with a count; omit lt on the final unbounded bucket. Self-contained so the distribution can be read without knowing the bucketing scheme that produced it.",
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "required": ["ge", "count"],
+                        "properties": {
+                            "ge": {
+                                "description": "Inclusive lower bound.",
+                                "type": "number"
+                            },
+                            "lt": {
+                                "description": "Exclusive upper bound. Omitted on the final unbounded bucket.",
+                                "type": "number"
+                            },
+                            "count": {
+                                "type": "integer",
+                                "minimum": 0
+                            }
+                        }
+                    }
+                },
+                "artifact_ids": {
+                    "description": "Ids of artifacts holding the raw data, for evidence too large to carry inline. Each must resolve to a descriptor in the record's artifacts.",
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        }
+    },
+    "allOf": [
+        {
+            "description": "A boolean or string value is a single observation, not a sample, so it carries neither statistics nor raw evidence.",
+            "if": {
+                "required": ["value"],
+                "properties": {
+                    "value": {
+                        "type": ["boolean", "string"]
+                    }
+                }
+            },
+            "then": {
+                "not": {
+                    "anyOf": [
+                        {
+                            "required": ["stats"]
+                        },
+                        {
+                            "required": ["evidence"]
+                        }
+                    ]
+                }
+            }
+        }
+    ]
+}

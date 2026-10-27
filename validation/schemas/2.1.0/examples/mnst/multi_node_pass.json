@@ -1,0 +1,692 @@
+{
+    "schema_version": "2.1.0",
+    "test_id": "10000000-0000-4000-8000-000000000004",
+    "producer": {
+        "name": "veracity",
+        "version": "1.0.0"
+    },
+    "test_type": "MNST",
+    "orchestration": {
+        "workflow_id": "screen-test-example-mnst",
+        "run_id": "10000000-0000-4000-8000-000000000004",
+        "jobs": [
+            {
+                "id": 100,
+                "status": "COMPLETED"
+            }
+        ]
+    },
+    "result_summary": {
+        "overall_status": "PASS",
+        "should_retry": false,
+        "hosts_passed": 16,
+        "hosts_failed": 0,
+        "hosts_excluded": 0
+    },
+    "timestamp": "2000-01-01T00:00:00Z",
+    "test_definition": {
+        "uri": "https://maestro.example.com/temporal/namespaces/default/workflows/screen-test-example-mnst/10000000-0000-4000-8000-000000000004/history",
+        "version": "1.0.0",
+        "name": "Multi-Node Screen Test",
+        "description": "MNST validation",
+        "container_uri": "registry.example.com/validation:example",
+        "command": "multinccl --config /etc/example/validation.yaml --output-file /tmp/example/results.json"
+    },
+    "execution_summary": {
+        "hosts_targeted": 16,
+        "hosts_tested": 16
+    },
+    "environment": {
+        "cluster": {
+            "platform": "OTHER",
+            "region": "example-region"
+        },
+        "hosts": [
+            {
+                "hostname": "node-01.example.com"
+            },
+            {
+                "hostname": "node-02.example.com"
+            },
+            {
+                "hostname": "node-03.example.com"
+            },
+            {
+                "hostname": "node-04.example.com"
+            },
+            {
+                "hostname": "node-05.example.com"
+            },
+            {
+                "hostname": "node-06.example.com"
+            },
+            {
+                "hostname": "node-07.example.com"
+            },
+            {
+                "hostname": "node-08.example.com"
+            },
+            {
+                "hostname": "node-09.example.com"
+            },
+            {
+                "hostname": "node-10.example.com"
+            },
+            {
+                "hostname": "node-11.example.com"
+            },
+            {
+                "hostname": "node-12.example.com"
+            },
+            {
+                "hostname": "node-13.example.com"
+            },
+            {
+                "hostname": "node-14.example.com"
+            },
+            {
+                "hostname": "node-15.example.com"
+            },
+            {
+                "hostname": "node-16.example.com"
+            }
+        ]
+    },
+    "duration_seconds": 60,
+    "end_time": "2000-01-01T00:01:00Z",
+    "results": {
+        "tests": [
+            {
+                "test_name": "multinode_network_nvl",
+                "test_type": "test",
+                "status": "PASS",
+                "start_time": "2000-01-01T00:00:00Z",
+                "end_time": "2000-01-01T00:01:00Z",
+                "raw_output": {
+                    "structured_output": {
+                        "attempts": [
+                            {
+                                "attempt": 0,
+                                "result": "PASS",
+                                "retryable": false
+                            }
+                        ],
+                        "result": "PASS",
+                        "retryable": false,
+                        "schema": "v1.5.0",
+                        "shoreline": {},
+                        "temporal": {
+                            "run_id": "10000000-0000-4000-8000-000000000005",
+                            "workflow_id": "screen-test-example-mnst"
+                        },
+                        "wfrun": {
+                            "command": "multinccl --config /etc/example/validation.yaml --output-file /tmp/example/results.json",
+                            "end": "2000-01-01T00:01:00Z",
+                            "image": "registry.example.com/validation:example",
+                            "name": "multinode_network_nvl",
+                            "start": "2000-01-01T00:00:00Z",
+                            "timings": [
+                                {
+                                    "duration": "1s",
+                                    "name": "exec"
+                                },
+                                {
+                                    "duration": "1s",
+                                    "name": "doExec"
+                                },
+                                {
+                                    "duration": "1s",
+                                    "name": "import image (with retries)"
+                                },
+                                {
+                                    "duration": "1s",
+                                    "name": "enroot/create"
+                                },
+                                {
+                                    "duration": "1s",
+                                    "name": "enroot/start"
+                                }
+                            ],
+                            "trace": "11111111111111111111111111111111",
+                            "version": "1.0.0"
+                        }
+                    }
+                },
+                "per_host_results": [
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 1,073,741,824b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "1,073,741,824b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 2,147,483,648b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "2,147,483,648b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 4,294,967,296b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "4,294,967,296b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 8,589,934,592b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "8,589,934,592b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 17,179,869,184b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "17,179,869,184b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 1,073,741,824b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "1,073,741,824b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 2,147,483,648b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "2,147,483,648b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 4,294,967,296b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "4,294,967,296b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 8,589,934,592b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "8,589,934,592b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 17,179,869,184b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "17,179,869,184b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 1,073,741,824b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "1,073,741,824b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 2,147,483,648b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "2,147,483,648b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 4,294,967,296b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "4,294,967,296b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 8,589,934,592b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "8,589,934,592b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 17,179,869,184b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "17,179,869,184b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 1,073,741,824b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "1,073,741,824b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 2,147,483,648b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "2,147,483,648b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 4,294,967,296b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "4,294,967,296b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 8,589,934,592b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "8,589,934,592b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 17,179,869,184b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "17,179,869,184b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 1,073,741,824b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "1,073,741,824b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 2,147,483,648b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "2,147,483,648b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 4,294,967,296b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "4,294,967,296b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 8,589,934,592b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "8,589,934,592b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 17,179,869,184b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "17,179,869,184b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 1,073,741,824b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "1,073,741,824b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 2,147,483,648b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "2,147,483,648b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 4,294,967,296b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "4,294,967,296b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 8,589,934,592b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "8,589,934,592b buffer size"
+                    },
+                    {
+                        "hostname": "*",
+                        "status": "PASS",
+                        "metrics": [
+                            {
+                                "name": "oop_busbw  @ 17,179,869,184b",
+                                "value": 90.5,
+                                "unit": "GB/s",
+                                "pass_criteria": {
+                                    "min": 75
+                                }
+                            }
+                        ],
+                        "message": "17,179,869,184b buffer size"
+                    }
+                ]
+            }
+        ],
+        "host_results": [
+            {
+                "hostname": "node-01.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-02.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-03.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-04.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-05.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-06.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-07.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-08.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-09.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-10.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-11.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-12.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-13.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-14.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-15.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            },
+            {
+                "hostname": "node-16.example.com",
+                "status": "PASS",
+                "message": "All tests passed"
+            }
+        ]
+    }
+}

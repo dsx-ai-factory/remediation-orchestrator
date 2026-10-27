@@ -1,0 +1,230 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/result.json",
+    "title": "Test Result",
+    "description": "What a single test measured, over which units, and what was concluded from it. The measurement and the conclusion are kept in separate places on purpose: metrics record what was seen, and the verdict records how that compared against the criteria it was judged by. Pass or fail lives only in the verdict, never inferred from the metrics by a reader.",
+    "type": "object",
+    "required": ["result_id", "test_name", "targets", "metrics", "is_complete"],
+    "properties": {
+        "result_id": {
+            "description": "Identifier for this result, so a document outside the record can cite this one result: a particular run of a test over particular units, at a particular time. The shape is the producer's: it has to be unique within this record, nested results included, and stable for as long as the record is, and nothing else. It does not have to be unique across records, so a citation names the record_id beside it.",
+            "type": "string",
+            "examples": [
+                "fast-nccl:single_node/n-03",
+                "multinccl/bisect_r2_upper",
+                "tests/storage/test_mounts::test_mount[node-a]",
+                "3d6f0b9e-1c2a-4f57-8e41-9a0c5b7d2e16"
+            ]
+        },
+        "test_name": {
+            "description": "Stable test name, consistent across runs so results correlate over time.",
+            "type": "string",
+            "examples": [
+                "fast-nccl:single_node",
+                "tests/storage/test_mounts::test_mount"
+            ]
+        },
+        "test_entry_point": {
+            "description": "What was actually invoked to produce this result, as opposed to the stable name above. Recorded so a result can be traced back to the exact thing that ran, and so a consumer can group by test category without parsing names.",
+            "type": "object",
+            "required": ["reference", "test_type"],
+            "properties": {
+                "reference": {
+                    "description": "The test that ran, as invoked.",
+                    "type": "string",
+                    "examples": [
+                        "fast-nccl:single_node",
+                        "tests/storage/test_mounts::test_mount"
+                    ]
+                },
+                "test_type": {
+                    "description": "Category of the test. Open rather than a fixed list, because the categories a test framework reports are its own and should be echoed back unchanged rather than forced into a vocabulary defined here. A consumer that needs a closed set folds these itself.",
+                    "type": "string",
+                    "examples": ["SNST", "MNST", "MRST", "WLST", "conformance"]
+                }
+            }
+        },
+        "test_case": {
+            "description": "Sub-case within the test, when one test produces several distinct measurement contexts that would otherwise collide under one name.",
+            "type": "string"
+        },
+        "invocation_id": {
+            "description": "Id of the request this result answers, echoed back unchanged. Present so a requester can match each result to the specific thing it asked for, rather than inferring it from names and timing. Opaque here: it was minted by the requester and means something there, so it is carried and never parsed.",
+            "type": "string",
+            "examples": ["inv-3f8a12c4-0001", "inv-3f8a12c4-0002"]
+        },
+        "metrics": {
+            "description": "What this test measured. May be empty when the harness did not get far enough to measure anything, which is why emptiness here is meaningful rather than a malformed record.",
+            "type": "array",
+            "items": {
+                "$ref": "metric.json"
+            }
+        },
+        "started_at": {
+            "description": "When this test began. Recorded per result rather than only for the record as a whole, because a record carries many tests and the duration of the one that failed is what a consumer needs.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "ended_at": {
+            "description": "When this test finished. Absent while it is still in flight.",
+            "type": "string",
+            "format": "date-time"
+        },
+        "is_complete": {
+            "description": "Whether this run has finished. false means it is still in flight, which is the expected state when a record is produced in answer to a status query rather than at the end of a run. Required, because it is what says whether a verdict is owed: a finished run carries one, a run still going has none, and a consumer never has to guess whether a missing verdict means unfinished or unreported.",
+            "type": "boolean"
+        },
+        "targets": {
+            "description": "The units this test measured. The metrics are a property of the whole set, not of any one member: a bandwidth figure from five nodes tested together belongs to those five together, and which target a failure implicates cannot be read off it. A test framework that does want to say something about one member gives that member a result of its own, with that unit as its targets and its own metrics and verdict. That is the only way a statement about one unit is made here, and it keeps every metric a description of the set its result ran over.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "target.json"
+            }
+        },
+        "test_execution_parameters": {
+            "description": "How this specific test was parameterized. Closed and enumerated on purpose: these are the parameters consumers group and compare results by, and letting the vocabulary drift would quietly break that. Anything a test framework wants to record beyond this belongs in framework_options, which is opaque.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "topology": {
+                    "description": "How the targets were arranged for this test.",
+                    "type": "string",
+                    "enum": ["ALL_TO_ALL", "RING", "TREE", "POINT_TO_POINT"]
+                },
+                "message_size_bytes": {
+                    "description": "Transfer size, for tests where throughput depends on it.",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "iterations": {
+                    "description": "How many times the measurement was repeated.",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "precision": {
+                    "description": "Numeric precision, for tests where it changes what the numbers mean.",
+                    "type": "string",
+                    "enum": ["FP32", "TF32", "FP16", "BF16", "FP8", "INT8"]
+                },
+                "tensor_parallel": {
+                    "description": "Tensor-parallel degree, for workload tests.",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "tags": {
+            "description": "Free-form lowercase labels for filtering. Deliberately unconstrained beyond their character set, so that grouping schemes can be tried out without a schema change.",
+            "type": "array",
+            "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9_]+$",
+                "maxLength": 64
+            }
+        },
+        "framework_options": {
+            "description": "Test framework parameters for this one test, as applied, working alongside the record-level framework_config. Opaque: this contract carries it and never inspects it, and it validates against the test framework's own published capability schema.",
+            "type": "object"
+        },
+        "note": {
+            "description": "Free text explaining an anomaly or a partial result. For humans; nothing routes on it.",
+            "type": "string"
+        },
+        "nested_test_results": {
+            "description": "Nested test results, for a test that groups related tests underneath it. Grouping only: a parent's verdict follows from the parent's own evaluations and never from its children's, so that a parent cannot be made to pass or fail by arithmetic on results it did not itself evaluate.",
+            "type": "array",
+            "items": {
+                "$ref": "result.json"
+            }
+        },
+        "artifact_ids": {
+            "description": "Artifacts this test produced, by id. Each must resolve to a descriptor in the record's artifacts, so that evidence is described once and merely pointed at here.",
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "verdict": {
+            "$ref": "verdict.json"
+        },
+        "extension": {
+            "description": "Producer-specific payload for this test, carried and never interpreted. The per-test counterpart of the record-level extension.",
+            "type": "object"
+        }
+    },
+    "allOf": [
+        {
+            "description": "A status is a conclusion drawn from measurements, so a result claiming one has to show what it was drawn from: at least one metric, and the evaluations that read them.",
+            "if": {
+                "required": ["verdict"],
+                "properties": {
+                    "verdict": {
+                        "required": ["status"]
+                    }
+                }
+            },
+            "then": {
+                "required": ["metrics", "verdict"],
+                "properties": {
+                    "metrics": {
+                        "minItems": 1
+                    },
+                    "verdict": {
+                        "required": ["evaluations"]
+                    }
+                }
+            }
+        },
+        {
+            "description": "A test that has no metrics has nothing to evaluate, so it cannot carry evaluations.",
+            "if": {
+                "required": ["metrics"],
+                "properties": {
+                    "metrics": {
+                        "maxItems": 0
+                    }
+                }
+            },
+            "then": {
+                "properties": {
+                    "verdict": {
+                        "not": {
+                            "required": ["evaluations"]
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "description": "A run still in flight has nothing to conclude, so it carries no verdict. A verdict says how a run ended and when that was settled, and a run that has not ended can answer neither; an empty verdict in its place would be indistinguishable from one that was never reached.",
+            "if": {
+                "required": ["is_complete"],
+                "properties": {
+                    "is_complete": {
+                        "const": false
+                    }
+                }
+            },
+            "then": {
+                "not": {
+                    "required": ["verdict"]
+                }
+            }
+        },
+        {
+            "description": "A run that has finished owes a verdict. Without this the absence would be ambiguous again, meaning either still running or finished and unreported.",
+            "if": {
+                "required": ["is_complete"],
+                "properties": {
+                    "is_complete": {
+                        "const": true
+                    }
+                }
+            },
+            "then": {
+                "required": ["verdict"]
+            }
+        }
+    ]
+}

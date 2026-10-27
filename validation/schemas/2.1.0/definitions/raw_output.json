@@ -1,0 +1,231 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "$id": "https://nvidia.com/schemas/screen-test-results/2.1.0/definitions/raw_output.json",
+    "title": "Raw Output",
+    "description": "Test output captured using exactly one of three strategies: 1) separate stdout/stderr streams, 2) combined interleaved output, or 3) structured output with optional stderr",
+    "type": "object",
+    "oneOf": [
+        {
+            "description": "Separate stdout/stderr streams",
+            "required": ["stdout"],
+            "additionalProperties": false,
+            "properties": {
+                "stdout": {
+                    "description": "Standard output stream",
+                    "type": "string"
+                },
+                "stderr": {
+                    "description": "Standard error stream (optional)",
+                    "type": "string"
+                },
+                "truncated": {
+                    "$ref": "#/definitions/common/properties/truncated"
+                },
+                "size_bytes": {
+                    "$ref": "#/definitions/common/properties/size_bytes"
+                },
+                "exit_code": {
+                    "$ref": "#/definitions/common/properties/exit_code"
+                },
+                "signal": { "$ref": "#/definitions/common/properties/signal" },
+                "command": {
+                    "$ref": "#/definitions/common/properties/command"
+                },
+                "arguments": {
+                    "$ref": "#/definitions/common/properties/arguments"
+                },
+                "working_directory": {
+                    "$ref": "#/definitions/common/properties/working_directory"
+                },
+                "environment": {
+                    "$ref": "#/definitions/common/properties/environment"
+                },
+                "logs": { "$ref": "#/definitions/common/properties/logs" }
+            },
+            "not": {
+                "anyOf": [
+                    { "required": ["combined"] },
+                    { "required": ["structured_output"] }
+                ]
+            }
+        },
+        {
+            "description": "Combined stdout/stderr stream",
+            "required": ["combined"],
+            "additionalProperties": false,
+            "properties": {
+                "combined": {
+                    "description": "Interleaved stdout and stderr in chronological order",
+                    "type": "string"
+                },
+                "truncated": {
+                    "$ref": "#/definitions/common/properties/truncated"
+                },
+                "size_bytes": {
+                    "$ref": "#/definitions/common/properties/size_bytes"
+                },
+                "exit_code": {
+                    "$ref": "#/definitions/common/properties/exit_code"
+                },
+                "signal": { "$ref": "#/definitions/common/properties/signal" },
+                "command": {
+                    "$ref": "#/definitions/common/properties/command"
+                },
+                "arguments": {
+                    "$ref": "#/definitions/common/properties/arguments"
+                },
+                "working_directory": {
+                    "$ref": "#/definitions/common/properties/working_directory"
+                },
+                "environment": {
+                    "$ref": "#/definitions/common/properties/environment"
+                },
+                "logs": { "$ref": "#/definitions/common/properties/logs" }
+            },
+            "not": {
+                "anyOf": [
+                    { "required": ["stdout"] },
+                    { "required": ["stderr"] },
+                    { "required": ["structured_output"] }
+                ]
+            }
+        },
+        {
+            "description": "Structured output (parsed JSON) with optional stderr",
+            "required": ["structured_output"],
+            "additionalProperties": false,
+            "properties": {
+                "structured_output": {
+                    "description": "Test output parsed into structured format (JSON)",
+                    "type": "object"
+                },
+                "stderr": {
+                    "description": "Standard error stream (warnings, diagnostics, etc)",
+                    "type": "string"
+                },
+                "exit_code": {
+                    "$ref": "#/definitions/common/properties/exit_code"
+                },
+                "signal": { "$ref": "#/definitions/common/properties/signal" },
+                "command": {
+                    "$ref": "#/definitions/common/properties/command"
+                },
+                "arguments": {
+                    "$ref": "#/definitions/common/properties/arguments"
+                },
+                "working_directory": {
+                    "$ref": "#/definitions/common/properties/working_directory"
+                },
+                "environment": {
+                    "$ref": "#/definitions/common/properties/environment"
+                },
+                "logs": { "$ref": "#/definitions/common/properties/logs" }
+            },
+            "not": {
+                "anyOf": [
+                    { "required": ["stdout"] },
+                    { "required": ["combined"] }
+                ]
+            }
+        }
+    ],
+    "definitions": {
+        "common": {
+            "properties": {
+                "truncated": {
+                    "description": "Whether output was truncated due to size limits",
+                    "type": "boolean",
+                    "default": false
+                },
+                "size_bytes": {
+                    "description": "Total size of output before any truncation",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "exit_code": {
+                    "description": "Process exit code",
+                    "type": "integer"
+                },
+                "signal": {
+                    "description": "Signal that terminated the process if any",
+                    "type": "string"
+                },
+                "command": {
+                    "description": "Exact command that was executed",
+                    "type": "string"
+                },
+                "arguments": {
+                    "description": "Command arguments as array",
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "working_directory": {
+                    "description": "Working directory where command was executed",
+                    "type": "string"
+                },
+                "environment": {
+                    "description": "Environment variables set for execution",
+                    "type": "object",
+                    "additionalProperties": { "type": "string" }
+                },
+                "start_time": {
+                    "description": "Command execution start time",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "end_time": {
+                    "description": "Command execution end time",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "duration_seconds": {
+                    "description": "Execution duration in seconds",
+                    "type": "number",
+                    "minimum": 0
+                },
+                "logs": {
+                    "description": "Additional log files captured during execution",
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["name"],
+                        "properties": {
+                            "name": {
+                                "description": "Log identifier",
+                                "type": "string",
+                                "examples": [
+                                    "kernel.log",
+                                    "dmesg",
+                                    "gpu_0.log",
+                                    "nccl_trace.log"
+                                ]
+                            },
+                            "path": {
+                                "description": "Original path of the log file",
+                                "type": "string"
+                            },
+                            "content": {
+                                "description": "Inline log content (for small logs)",
+                                "type": "string"
+                            },
+                            "location": {
+                                "description": "External storage location (for large logs)",
+                                "type": "string",
+                                "format": "uri-reference"
+                            },
+                            "size_bytes": {
+                                "type": "integer",
+                                "minimum": 0
+                            },
+                            "encoding": {
+                                "type": "string",
+                                "default": "utf-8",
+                                "examples": ["utf-8", "base64", "gzip+base64"]
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

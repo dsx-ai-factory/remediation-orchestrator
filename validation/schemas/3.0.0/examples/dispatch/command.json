@@ -1,0 +1,27 @@
+{
+    "schema_version": "3.0.0",
+    "message_id": "b7c1a2d3-0005",
+    "correlation_id": "disc-7c12",
+    "framework": {
+        "name": "veracity",
+        "version": "0.2.0"
+    },
+    "kind": "COMMAND",
+    "sender": "maestro/screentest",
+    "sent_at": "2026-09-04T09:10:00Z",
+    "command": {
+        "name": "discover",
+        "targets": [
+            {
+                "target_identifiers": [
+                    {
+                        "target_id": "rack-03",
+                        "target_id_type": "NAME"
+                    }
+                ],
+                "target_type": "RACK"
+            }
+        ],
+        "arguments": {}
+    }
+}
