@@ -21,7 +21,9 @@ Pausing does not stop runs that are already in progress.
 4. Optionally select **Enable maintenance mode for running workflows** to also enable maintenance mode while workflows are paused. Maintenance mode blocks SSH commands on breakfix nodes for running workflows.
 5. Select **Pause** to confirm.
 
-The affected workflows stop launching new runs. The page updates to show a **Resume** button.
+The affected workflows stop launching new runs. When at least one workflow is paused for maintenance, the page updates to show a **Resume** button.
+
+If the **Workflows** table is empty and **Enable maintenance mode for running workflows** is left unchecked, confirming **Pause** changes no state. The button remains **Pause**. Configure a workflow's **Pause on Maintenance** setting before pausing workflows.
 
 ## Resume workflows
 

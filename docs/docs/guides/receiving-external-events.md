@@ -88,7 +88,8 @@ carry the contract:
   (`name: type, description`). Remediation Orchestrator uses it to coerce the JSON body and reject
   mismatched types.
 - The function returns a dict describing what it did. That dict is recorded with
-  the workflow and shown to operators inspecting the run.
+  the workflow and shown to operators inspecting the run. Declare the return type
+  in the docstring as `dict: description` so workflow queries can validate the result.
 
 A minimal receiver:
 
@@ -101,7 +102,7 @@ def handle_event(entity_id, signal_name, event_id):
         event_id: string, unique occurrence id from the source.
 
     Returns:
-        result: dict, what the workflow did.
+        dict: what the workflow did.
     """
     if entity_id.strip() == "":
         fail("entity_id must be set")
@@ -169,7 +170,7 @@ def drain_from_monitor(node_id, signal_name, event_id, severity = "", observed_a
         event_url: string, Link to the monitor event.
 
     Returns:
-        result: dict, drain action and reason details.
+        dict: drain action and reason details.
     """
     _require_non_empty("node_id", node_id)
     _require_non_empty("signal_name", signal_name)

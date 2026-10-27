@@ -17,9 +17,11 @@ The Workflow Management table shows each workflow's **Breaker Threshold** and **
 
 | Status | Meaning |
 | --- | --- |
-| No Breaker | No circuit breaker is configured for the workflow. |
+| — | No circuit breaker is configured for the workflow. |
 | Closed | A circuit breaker is configured and new workflow starts are allowed. |
 | Tripped | The configured limit was reached; new workflow starts are blocked. |
+
+To find workflows without a circuit breaker, select **No Breaker** in the **Breaker Status** filter.
 
 ## Configure a circuit breaker
 
