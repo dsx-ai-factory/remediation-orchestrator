@@ -45,6 +45,7 @@
         "noderegistry": "noderegistry",
         "objectstore": "objectstore",
         "patterns": "patterns",
+        "runbooks": "runbooks",
         "signalstore": "signalstore",
         "slack": "slack",
         "slurm": "slurm",

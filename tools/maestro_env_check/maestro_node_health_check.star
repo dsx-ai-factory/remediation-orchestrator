@@ -3,8 +3,8 @@
 
 # Remediation Orchestrator node health check -- copy this block and paste it into the REPL at
 #   /debug/repl on your deployment.
-# Set HOSTNAME, then submit. runbooks.cluster_config takes the deployment's
-# Slurm cluster ID from slurm.get_cluster_id(); no need to hardcode it here.
+# Set HOSTNAME. This example uses the public runbooks module. The operator must
+# configure its healthcheck_script_path and install the supported health-check tool first.
 
 HOSTNAME = "<hostname>"
 ALLOW_ALLOCATED = False
@@ -28,12 +28,8 @@ def assert_safe_to_check(hostname):
 def run_node_health_check(hostname):
     assert_safe_to_check(hostname)
     node_id = node_id_for_hostname(hostname)
-    cfg = runbooks.cluster_config(
-        slurm.get_cluster_id(),
-        healthcheck_script_path = "/cm/shared/healthcheck/healthcheck.py",
-    )
-
-    res = runbooks.health_check(cfg, node_id, direct_ssh = True, maestro = {"use_result": True})
+    config = runbooks.cluster_config("")
+    res = runbooks.health_check(config, node_id, maestro = {"use_result": True})
     if res.is_err():
         print("healthcheck failed to run:", res.error)
         return False
@@ -41,9 +37,6 @@ def run_node_health_check(hostname):
     hc = res.unwrap()
     print("result:", hc.result)
     print("message:", hc.message)
-    if hc.test_output:
-        print("checks:", hc.test_output.checks_count, "failed:", hc.test_output.fail_count)
-        print("failed_detail:", hc.test_output.failed_detail)
     return hc.result == "PASS"
 
 run_node_health_check(HOSTNAME)

@@ -14,6 +14,7 @@ go_library(
         "//modules/firebird",
         "//modules/metrics",
         "//modules/nebius",
+        "//modules/runbooks",
         "//modules/ssh",
         "//modules/validation",
         "//modules/workflows",

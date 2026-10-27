@@ -163,10 +163,23 @@ NON_SOURCE_NAMES = {
     "MANIFEST.sha256": "Projection content hashes",
 }
 
-# Preserve the official binary artwork.
+# Exact data assets whose bytes cannot carry a source header.
 NON_SOURCE_PATHS = {
+    # Preserve the official binary artwork.
     "docs/static/img/nvidia-favicon.ico",
     "sdk/htmlutil/templates/nvidia-favicon.ico",
+    # DCGM parser vectors include malformed JSON and exact diagnostic output.
+    # Stamping a comment would change the parser inputs; other .tst files still
+    # require an explicit reviewed disposition.
+    "modules/runbooks/testdata/dcgm_diag/dcgmi_bad_json.tst",
+    "modules/runbooks/testdata/dcgm_diag/dcgmi_eud_skip.tst",
+    "modules/runbooks/testdata/dcgm_diag/dcgmi_memtest_fail.tst",
+    "modules/runbooks/testdata/dcgm_diag/dcgmi_mult_dep_fail.tst",
+    "modules/runbooks/testdata/dcgm_diag/dcgmi_mult_diag_fail.tst",
+    "modules/runbooks/testdata/dcgm_diag/dcgmi_mult_diag_warn.tst",
+    "modules/runbooks/testdata/dcgm_diag/dcgmi_mult_run.tst",
+    "modules/runbooks/testdata/dcgm_diag/dcgmi_pass.tst",
+    "modules/runbooks/testdata/dcgm_diag/dcgmi_small_json.tst",
 }
 
 

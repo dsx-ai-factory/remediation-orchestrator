@@ -1,0 +1,629 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package runbooks
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"text/template"
+	"time"
+
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	report "github.com/dsx-ai-factory/remediation-orchestrator/sdk/testreport"
+)
+
+const defaultPlaceholder string = "default_placeholder"
+
+// Single quotes suppress expansion, so the exit code is spliced out of them and
+// back in — '"$_mnst_ec"' once the \$ escaping is consumed. Written inside, the
+// message records the variable name.
+const mnstResultsFromExtended = `; _mnst_ec=\$?; if [ \$_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"'"}' > /logs/results.json; fi; exit \$_mnst_ec`
+
+type MNSTConfig struct {
+	Iperf    MNSTIperfConfig    `toml:"iperf"`
+	Nvlink   MNSTNVLinkConfig   `toml:"nvlink"`
+	Megatron MNSTMegatronConfig `toml:"megatron"`
+}
+
+func syslog(ctx workflow.Context, m *Module, node *noderegistry.DatacenterNode, message string) error {
+	_, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+		NodeID:  node.DatacenterNodeID,
+		Command: fmt.Sprintf(`echo "Maestro %s \| %s" |systemd-cat --priority=info`, workflow.GetInfo(ctx).WorkflowExecution.RunID, message),
+		Timeout: 15 * time.Second,
+	})
+	return err
+}
+
+func syslog_slice(ctx workflow.Context, m *Module, nodes []*noderegistry.DatacenterNode, message string) error {
+	for _, node := range nodes {
+		err := syslog(ctx, m, node, message)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deployImageSqfs(ctx workflow.Context, m *Module, hosts []*noderegistry.DatacenterNode, imageUrl string) (string, error) {
+	if m.registryCredentialsTemplate == "" {
+		return "", fmt.Errorf("registry credentials template is not configured")
+	}
+	tmpDir := "/tmp/breakfix-image-sqfs"
+	sqfsFilename := filepath.Base(imageUrl) + ".sqfs"
+	sqfsPath := filepath.Join(tmpDir, sqfsFilename)
+
+	for _, host := range hosts {
+		_, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+			NodeID: host.DatacenterNodeID,
+			Command: fmt.Sprintf(`mkdir -p %s &&install --mode=600 <(printf "%s") %s/.credentials`,
+				tmpDir,
+				m.registryCredentialsTemplate,
+				tmpDir),
+			Environment: map[string]string{
+				"ARTIFACTORY_TOKEN": "{secret:RUNBOOKS_ARTIFACTORY_TOKEN}",
+				"NVCR_TOKEN":        "{secret:RUNBOOKS_NVCR_TOKEN}",
+			},
+			Timeout: 1 * time.Minute,
+		})
+		if err != nil {
+			return "", fmt.Errorf("failed to execute command: %w", err)
+		}
+
+		_, err = m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+			NodeID: host.DatacenterNodeID,
+			Environment: map[string]string{
+				"ENROOT_CONFIG_PATH": tmpDir,
+			},
+			Command: fmt.Sprintf(`rm -f %s &&enroot import --output %s %s`, sqfsPath, sqfsPath, imageUrl),
+			Timeout: 15 * time.Minute,
+		})
+		if err != nil {
+			return "", fmt.Errorf("failed to execute command: %w", err)
+		}
+	}
+
+	return sqfsPath, nil
+}
+
+func getSlurmConfigPath(ctx workflow.Context, m *Module, node noderegistry.DatacenterNode) (string, error) {
+	slurmConfResult, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+		NodeID:  node.DatacenterNodeID,
+		Command: "echo $SLURM_CONF",
+		Timeout: 1 * time.Minute,
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to read SLURM_CONF environment variable from '%s': %w", node.Hostname, err)
+	}
+	return strings.TrimSpace(slurmConfResult.Stdout), nil
+}
+
+func datacenterNodesToCommaSeparated(hosts []*noderegistry.DatacenterNode) string {
+	hostnames := make([]string, 0, len(hosts))
+	for _, host := range hosts {
+		hostnames = append(hostnames, host.Hostname)
+	}
+	return strings.Join(hostnames, ",")
+}
+
+func renderTemplate(templateString string, vars any) (string, error) {
+	tmpl, err := template.New("command").Parse(templateString)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse template: %w", err)
+	}
+	var buf bytes.Buffer
+	err = tmpl.Execute(&buf, vars)
+	if err != nil {
+		return "", fmt.Errorf("failed to execute template: %w", err)
+	}
+	return buf.String(), nil
+}
+
+func getOrchestratorNode(ctx workflow.Context, m *Module, clusterID string, fallbackHostname string) (*noderegistry.DatacenterNode, error) {
+	orchestratorNodes, err := m.nodeRegistry.ListNodesWithFilters(ctx, noderegistry.ListNodesWithFiltersArgs{
+		Tags:       []string{"management-host"},
+		SyncStatus: noderegistry.SyncStatusCurrent,
+		ClusterIDs: []string{clusterID},
+		Randomize:  true,
+		Page:       1,
+		PageSize:   50,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to retrieve management node from node registry: %w", err)
+	}
+
+	var orchestratorNode *noderegistry.DatacenterNode
+	if len(orchestratorNodes.Nodes) > 0 {
+		orchestratorNode = orchestratorNodes.Nodes[0]
+	} else {
+		orchestratorNode, err = m.nodeRegistry.GetNodeByHostname(ctx, clusterID, fallbackHostname)
+		if err != nil || orchestratorNode.Sync.Status != noderegistry.SyncStatusCurrent {
+			return nil, fmt.Errorf("failed to retrieve node %s from node registry: %w", fallbackHostname, err)
+		}
+	}
+
+	return orchestratorNode, nil
+}
+
+type MNSTIperfArgs struct {
+	ClusterConfig *ClusterConfig
+	Hosts         []*noderegistry.DatacenterNode
+}
+
+type MNSTIperfConfig struct {
+	OrchestratorNode  string `toml:"orchestrator_node"`
+	OrchestratorImage string `toml:"orchestrator_image"`
+	IperfImage        string `toml:"iperf_image"`
+	Tests             string `toml:"tests"`
+	WfrunTimeout      string `toml:"wfrun_timeout"`
+}
+
+func MNSTIperfConfigDefault(ctx workflow.Context, m *Module, config *MNSTIperfConfig) (*MNSTIperfConfig, error) {
+	if m.mnstConfig == nil {
+		return nil, errors.New("No MNST configuration found in ModuleConfig.")
+	}
+	if config == nil {
+		copy := m.mnstConfig.Iperf
+		return &copy, nil
+	} else {
+		if config.OrchestratorNode == "" || config.OrchestratorNode == defaultPlaceholder {
+			config.OrchestratorNode = m.mnstConfig.Iperf.OrchestratorNode
+		}
+		if config.OrchestratorImage == "" || config.OrchestratorImage == defaultPlaceholder {
+			config.OrchestratorImage = m.mnstConfig.Iperf.OrchestratorImage
+		}
+		if config.IperfImage == "" || config.IperfImage == defaultPlaceholder {
+			config.IperfImage = m.mnstConfig.Iperf.IperfImage
+		}
+		if config.Tests == "" || config.Tests == defaultPlaceholder {
+			config.Tests = m.mnstConfig.Iperf.Tests
+		}
+		if config.WfrunTimeout == "" || config.WfrunTimeout == defaultPlaceholder {
+			config.WfrunTimeout = m.mnstConfig.Iperf.WfrunTimeout
+		}
+		return config, nil
+	}
+}
+
+func MNSTIperfTestImpl(
+	ctx workflow.Context,
+	m *Module,
+	args *MNSTIperfArgs,
+	config *MNSTIperfConfig,
+) (*report.Report, error) {
+	config, err := MNSTIperfConfigDefault(ctx, m, config)
+	if err != nil {
+		return nil, err
+	}
+
+	orchestratorNode, err := getOrchestratorNode(ctx, m, args.ClusterConfig.ClusterID, config.OrchestratorNode)
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse wfrun timeout - default to 30 minutes if not configured
+	var wfrunTimeout time.Duration
+	if config.WfrunTimeout != "" {
+		wfrunTimeout, err = time.ParseDuration(config.WfrunTimeout)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse config.WfrunTimeout: %w", err)
+		}
+	} else {
+		wfrunTimeout = 30 * time.Minute
+	}
+
+	syslog_slice(ctx, m, args.Hosts, "MNST | Iperf Start")
+
+	// Write a static SQFS out to each of the test hosts containing iperf so we don't hit the registry for every test call
+	imageSqfs, err := deployImageSqfs(ctx, m, args.Hosts, config.IperfImage)
+	if err != nil {
+		syslog_slice(ctx, m, args.Hosts, "MNST | Iperf End")
+		return nil, fmt.Errorf("failed to deploy image sqfs: %w", err)
+	}
+
+	syslog(ctx, m, orchestratorNode, "MNST | Iperf Start")
+
+	mountCheck, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+		NodeID:  orchestratorNode.DatacenterNodeID,
+		Command: "ls /automation",
+		Timeout: 15 * time.Second,
+	})
+	if err != nil {
+		syslog_slice(ctx, m, args.Hosts, "MNST | Iperf End")
+		syslog(ctx, m, orchestratorNode, "MNST | Iperf End")
+		return nil, fmt.Errorf("failed to check for /automation mount: %w", err)
+	}
+
+	mounts := []string{}
+	if mountCheck.ExitCode == 0 {
+		mounts = append(mounts, "/automation")
+	}
+
+	result, err := m.wfrunExecImpl(ctx, m, &wfrunExecArgs{
+		nodeID: NodeID(orchestratorNode.DatacenterNodeID),
+		config: args.ClusterConfig,
+		options: WfrunOptions{
+			Image: config.OrchestratorImage,
+			EnvironmentVars: map[string]string{
+				"ENROOT_REMAP_ROOT":        "no",
+				"NVIDIA_VISIBLE_DEVICES":   "",
+				"MELLANOX_VISIBLE_DEVICES": "",
+			},
+			Name:    "multinode_network_ns",
+			Mounts:  mounts,
+			Timeout: wfrunTimeout,
+			Command: fmt.Sprintf(`multiperf \
+				--targets='%s' \
+				--tests='%s' \
+				--output-file='/logs/extended_results.json' \
+				--startup-command='numactl --cpunodebind=0 --localalloc enroot start --mount="/tmp:/tmp" %s' \
+				--json`, datacenterNodesToCommaSeparated(args.Hosts), config.Tests, imageSqfs) + mnstResultsFromExtended,
+			IgnoreOutput: true,
+		},
+	})
+
+	syslog(ctx, m, orchestratorNode, "MNST | Iperf End")
+	syslog_slice(ctx, m, args.Hosts, "MNST | Iperf End")
+
+	if err != nil {
+		return nil, err
+	} else {
+		return result.resultsReport, err
+	}
+}
+
+type MNSTNVLinkArgs struct {
+	ClusterConfig *ClusterConfig
+	Hosts         []*noderegistry.DatacenterNode
+}
+
+type MNSTNVLinkConfig struct {
+	OrchestratorNode  string `toml:"orchestrator_node"`
+	OrchestratorImage string `toml:"orchestrator_image"`
+	PytorchImage      string `toml:"pytorch_image"`
+
+	NCCLTests     string `toml:"nccl_tests"`
+	NCCLTestsArgs string `toml:"nccl_tests_args"`
+	Constraints   string `toml:"constraints"`
+
+	SlurmReservation string `toml:"slurm_reservation"`
+	SlurmTimeout     string `toml:"slurm_timeout"`
+
+	WfrunTimeout string `toml:"wfrun_timeout"`
+}
+
+func MNSTNVLinkConfigDefault(ctx workflow.Context, m *Module, config *MNSTNVLinkConfig) (*MNSTNVLinkConfig, error) {
+	if m.mnstConfig == nil {
+		return nil, errors.New("No MNST configuration found in ModuleConfig.")
+	}
+	if config == nil {
+		copy := m.mnstConfig.Nvlink
+		return &copy, nil
+	} else {
+		if config.OrchestratorNode == "" || config.OrchestratorNode == defaultPlaceholder {
+			config.OrchestratorNode = m.mnstConfig.Nvlink.OrchestratorNode
+		}
+		if config.OrchestratorImage == "" || config.OrchestratorImage == defaultPlaceholder {
+			config.OrchestratorImage = m.mnstConfig.Nvlink.OrchestratorImage
+		}
+		if config.PytorchImage == "" || config.PytorchImage == defaultPlaceholder {
+			config.PytorchImage = m.mnstConfig.Nvlink.PytorchImage
+		}
+		if config.NCCLTests == "" || config.NCCLTests == defaultPlaceholder {
+			config.NCCLTests = m.mnstConfig.Nvlink.NCCLTests
+		}
+		if config.NCCLTestsArgs == "" || config.NCCLTestsArgs == defaultPlaceholder {
+			config.NCCLTestsArgs = m.mnstConfig.Nvlink.NCCLTestsArgs
+		}
+		if config.Constraints == "" || config.Constraints == defaultPlaceholder {
+			config.Constraints = m.mnstConfig.Nvlink.Constraints
+		}
+		if config.SlurmReservation == "" || config.SlurmReservation == defaultPlaceholder {
+			config.SlurmReservation = m.mnstConfig.Nvlink.SlurmReservation
+		}
+		if config.SlurmTimeout == "" || config.SlurmTimeout == defaultPlaceholder {
+			config.SlurmTimeout = m.mnstConfig.Nvlink.SlurmTimeout
+		}
+		if config.WfrunTimeout == "" || config.WfrunTimeout == defaultPlaceholder {
+			config.WfrunTimeout = m.mnstConfig.Nvlink.WfrunTimeout
+		}
+		return config, nil
+	}
+}
+
+func MNSTNVLinkTestImpl(
+	ctx workflow.Context,
+	m *Module,
+	args *MNSTNVLinkArgs,
+	config *MNSTNVLinkConfig,
+) (*report.Report, error) {
+	config, err := MNSTNVLinkConfigDefault(ctx, m, config)
+	if err != nil {
+		return nil, err
+	}
+
+	orchestratorNode, err := getOrchestratorNode(ctx, m, args.ClusterConfig.ClusterID, config.OrchestratorNode)
+	if err != nil {
+		return nil, err
+	}
+
+	wfrunTimeout, err := time.ParseDuration(config.WfrunTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse config.wfrunTimeout: %w", err)
+	}
+
+	slurmConfigPath, err := getSlurmConfigPath(ctx, m, *orchestratorNode)
+	if err != nil {
+		return nil, fmt.Errorf("failed to retrieve cluster slurm configuration file path: %w", err)
+	}
+
+	const commandTempate = `multinccl \
+	--env-var='SLURM_CONF={{.SlurmConf}}' \
+	--command-prefix='/cm/local/apps/slurm/current/bin/srun \
+	--job-name=mnst_nccl-tests_nvl \
+	--disable-status \
+	--input=none \
+	--immediate=600 \
+	--exclusive \
+	--gres=gpu:4 \
+	--time="{{.SlurmTimeout}}" \
+	--account="{{.SlurmAccount}}" \
+	--reservation="{{.SlurmReservation}}" \
+	--nodelist="{{.NodeList}}" \
+	--container-image="{{.PytorchImage}}" \
+	--no-container-mount-home \
+	--no-container-remap-root \
+	--container-entrypoint-log' \
+	--nodes='{{.NodeList}}' \
+	--nccl-tests='{{.NcclTests}}' \
+	--nccl-tests-args='{{.NcclTestsArgs}}' \
+	--constraints='{{.Constraints}}' \
+	--output-file='/logs/extended_results.json' \
+	--loglevel=DEBUG \
+	--json`
+
+	type CommandVars struct {
+		SlurmConf        string
+		SlurmTimeout     string
+		SlurmAccount     string
+		SlurmReservation string
+		NodeList         string
+		PytorchImage     string
+		NcclTests        string
+		NcclTestsArgs    string
+		Constraints      string
+	}
+
+	cmd, err := renderTemplate(commandTempate, &CommandVars{
+		SlurmConf:        slurmConfigPath,
+		SlurmTimeout:     config.SlurmTimeout,
+		SlurmAccount:     "root",
+		SlurmReservation: config.SlurmReservation,
+		NodeList:         datacenterNodesToCommaSeparated(args.Hosts),
+		PytorchImage:     config.PytorchImage,
+		NcclTests:        config.NCCLTests,
+		NcclTestsArgs:    config.NCCLTestsArgs,
+		Constraints:      config.Constraints,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to render command template: %w", err)
+	}
+
+	syslog(ctx, m, orchestratorNode, "MNST | NVLink Test Start")
+	syslog_slice(ctx, m, args.Hosts, "MNST | NVLink Test Start")
+	result, err := m.wfrunExecImpl(ctx, m, &wfrunExecArgs{
+		nodeID: NodeID(orchestratorNode.DatacenterNodeID),
+		config: args.ClusterConfig,
+		options: WfrunOptions{
+			Name:     "multinode_network_nvl",
+			Image:    config.OrchestratorImage,
+			WithSudo: true,
+			Timeout:  wfrunTimeout,
+			Mounts: []string{
+				"/var/run/munge",
+				"/cm",
+				"/etc/passwd",
+				"/etc/group",
+				"/usr/lib/aarch64-linux-gnu/",
+			},
+			Command: cmd + mnstResultsFromExtended,
+			EnvironmentVars: map[string]string{
+				"ENROOT_REMAP_ROOT":        "no",
+				"NVIDIA_VISIBLE_DEVICES":   "",
+				"MELLANOX_VISIBLE_DEVICES": "",
+			},
+		},
+	})
+
+	syslog(ctx, m, orchestratorNode, "MNST | NVLink Test End")
+	syslog_slice(ctx, m, args.Hosts, "MNST | NVLink Test End")
+
+	if err != nil {
+		return nil, err
+	} else {
+		return result.resultsReport, err
+	}
+}
+
+type MNSTMegatronArgs struct {
+	ClusterConfig *ClusterConfig
+	Hosts         []*noderegistry.DatacenterNode
+}
+
+type MNSTMegatronConfig struct {
+	OrchestratorNode  string `toml:"orchestrator_node"`
+	OrchestratorImage string `toml:"orchestrator_image"`
+	PytorchImage      string `toml:"pytorch_image"`
+
+	EnvVars      string `toml:"env_vars"`
+	MegatronArgs string `toml:"megatron_args"`
+	PretrainGPT  string `toml:"pretrain_gpt"`
+	Throughput   string `toml:"throughput"`
+
+	SlurmReservation string `toml:"slurm_reservation"`
+	SlurmTimeout     string `toml:"slurm_timeout"`
+
+	WfrunTimeout string `toml:"wfrun_timeout"`
+}
+
+func MNSTMegatronConfigDefault(ctx workflow.Context, m *Module, config *MNSTMegatronConfig) (*MNSTMegatronConfig, error) {
+	if m.mnstConfig == nil {
+		return nil, errors.New("No MNST configuration found in ModuleConfig.")
+	}
+	if config == nil {
+		copy := m.mnstConfig.Megatron
+		return &copy, nil
+	} else {
+		if config.OrchestratorNode == "" || config.OrchestratorNode == defaultPlaceholder {
+			config.OrchestratorNode = m.mnstConfig.Megatron.OrchestratorNode
+		}
+		if config.OrchestratorImage == "" || config.OrchestratorImage == defaultPlaceholder {
+			config.OrchestratorImage = m.mnstConfig.Megatron.OrchestratorImage
+		}
+		if config.PytorchImage == "" || config.PytorchImage == defaultPlaceholder {
+			config.PytorchImage = m.mnstConfig.Megatron.PytorchImage
+		}
+		if config.EnvVars == "" || config.EnvVars == defaultPlaceholder {
+			config.EnvVars = m.mnstConfig.Megatron.EnvVars
+		}
+		if config.MegatronArgs == "" || config.MegatronArgs == defaultPlaceholder {
+			config.MegatronArgs = m.mnstConfig.Megatron.MegatronArgs
+		}
+		if config.PretrainGPT == "" || config.PretrainGPT == defaultPlaceholder {
+			config.PretrainGPT = m.mnstConfig.Megatron.PretrainGPT
+		}
+		if config.Throughput == "" || config.Throughput == defaultPlaceholder {
+			config.Throughput = m.mnstConfig.Megatron.Throughput
+		}
+		if config.SlurmReservation == "" || config.SlurmReservation == defaultPlaceholder {
+			config.SlurmReservation = m.mnstConfig.Megatron.SlurmReservation
+		}
+		if config.SlurmTimeout == "" || config.SlurmTimeout == defaultPlaceholder {
+			config.SlurmTimeout = m.mnstConfig.Megatron.SlurmTimeout
+		}
+		if config.WfrunTimeout == "" || config.WfrunTimeout == defaultPlaceholder {
+			config.WfrunTimeout = m.mnstConfig.Megatron.WfrunTimeout
+		}
+		return config, nil
+	}
+}
+
+func MNSTMegatronTestImpl(
+	ctx workflow.Context,
+	m *Module,
+	args *MNSTMegatronArgs,
+	config *MNSTMegatronConfig,
+) (*report.Report, error) {
+	config, err := MNSTMegatronConfigDefault(ctx, m, config)
+	if err != nil {
+		return nil, err
+	}
+
+	orchestratorNode, err := getOrchestratorNode(ctx, m, args.ClusterConfig.ClusterID, config.OrchestratorNode)
+	if err != nil {
+		return nil, err
+	}
+
+	wfrunTimeout, err := time.ParseDuration(config.WfrunTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse config.wfrunTimeout: %w", err)
+	}
+
+	slurmConfigPath, err := getSlurmConfigPath(ctx, m, *orchestratorNode)
+	if err != nil {
+		return nil, fmt.Errorf("failed to retrieve cluster slurm configuration file path: %w", err)
+	}
+
+	const commandTempate = `multimegatron \
+	--env-var='SLURM_CONF={{.SlurmConf}}' \
+	--command-prefix='/cm/local/apps/slurm/current/bin/srun \
+	--job-name=mnst_megatron \
+	--disable-status \
+	--input=none \
+	--immediate=120 \
+	--exclusive \
+	--gres=gpu:4 \
+	--time="{{.SlurmTimeout}}" \
+	--account="{{.SlurmAccount}}" \
+	--reservation="{{.SlurmReservation}}" \
+	--nodelist="{{.NodeList}}" \
+	--container-image="{{.PytorchImage}}" \
+	--no-container-mount-home \
+	--no-container-remap-root \
+	--container-entrypoint-log' \
+	--nodes='{{.NodeList}}' \
+	--test-args='{{.MegatronArgs}}' \
+	--pretrain-gpt='{{.PretrainGPT}}' \
+	--throughput_per_gpu='{{.Throughput}}' \
+	--output-file='/logs/extended_results.json' \
+	--loglevel=DEBUG \
+	--json`
+
+	type CommandVars struct {
+		SlurmConf        string
+		SlurmTimeout     string
+		SlurmAccount     string
+		SlurmReservation string
+		NodeList         string
+		PytorchImage     string
+		MegatronArgs     string
+		PretrainGPT      string
+		Throughput       string
+	}
+
+	cmd, err := renderTemplate(commandTempate, &CommandVars{
+		SlurmConf:        slurmConfigPath,
+		SlurmTimeout:     config.SlurmTimeout,
+		SlurmAccount:     "root",
+		SlurmReservation: config.SlurmReservation,
+		NodeList:         datacenterNodesToCommaSeparated(args.Hosts),
+		PytorchImage:     config.PytorchImage,
+		MegatronArgs:     config.MegatronArgs,
+		PretrainGPT:      config.PretrainGPT,
+		Throughput:       config.Throughput,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to render command template: %w", err)
+	}
+
+	syslog(ctx, m, orchestratorNode, "MNST | Megatron Test Start")
+	syslog_slice(ctx, m, args.Hosts, "MNST | Megatron Test Start")
+	result, err := m.wfrunExecImpl(ctx, m, &wfrunExecArgs{
+		nodeID: NodeID(orchestratorNode.DatacenterNodeID),
+		config: args.ClusterConfig,
+		options: WfrunOptions{
+			Name:     "multinode_megatron",
+			Image:    config.OrchestratorImage,
+			WithSudo: true,
+			Timeout:  wfrunTimeout,
+			Mounts: []string{
+				"/var/run/munge",
+				"/cm",
+				"/etc/passwd",
+				"/etc/group",
+				"/usr/lib/aarch64-linux-gnu/",
+			},
+			Command: cmd + mnstResultsFromExtended,
+			EnvironmentVars: map[string]string{
+				"ENROOT_REMAP_ROOT":        "no",
+				"NVIDIA_VISIBLE_DEVICES":   "",
+				"MELLANOX_VISIBLE_DEVICES": "",
+			},
+		},
+	})
+
+	syslog(ctx, m, orchestratorNode, "MNST | Megatron Test End")
+	syslog_slice(ctx, m, args.Hosts, "MNST | Megatron Test End")
+
+	if err != nil {
+		return nil, err
+	} else {
+		return result.resultsReport, err
+	}
+}

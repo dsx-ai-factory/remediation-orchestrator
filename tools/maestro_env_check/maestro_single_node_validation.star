@@ -3,19 +3,16 @@
 
 # Remediation Orchestrator single node validation -- copy this block and paste it into the REPL at
 #   /debug/repl on your deployment.
-# Set HOSTNAME. For real validation, fill CONFIG from the env's breakfix
-# cluster_config; do not load the whole breakfix script into the REPL.
+# Set HOSTNAME and FEATURES. This example uses the public runbooks module.
+# Each selected feature requires operator configuration and its runtime tools.
 
 HOSTNAME = "<hostname>"
 ALLOW_ALLOCATED = False
 FAIL_FAST = True
 PERFORM_SNST = True
 
-# Replace this with the environment's real runbooks.cluster_config(...) from
-# workflow_scripts/<env>/breakfix.star. single_node_validation runs the tests
-# listed in CONFIG.feature_flags; an empty feature_flags list only proves the
-# node is reachable.
-CONFIG = runbooks.cluster_config(slurm.get_cluster_id())
+# Replace with configured test names or supported built-in features.
+FEATURES = ["healthcheck"]
 
 def node_id_for_hostname(hostname):
     node = noderegistry.get_node_by_hostname(hostname)
@@ -34,13 +31,14 @@ def assert_safe_to_validate(hostname):
         fail("node is ALLOCATED; set ALLOW_ALLOCATED = True to override")
 
 def run_single_node_validation(hostname):
-    if len(CONFIG.feature_flags) == 0:
-        fail("CONFIG.feature_flags is empty; paste the env's real cluster_config before running SNV")
+    if len(FEATURES) == 0:
+        fail("FEATURES must include at least one configured validation feature")
 
     assert_safe_to_validate(hostname)
     node_id = node_id_for_hostname(hostname)
+    config = runbooks.cluster_config("", feature_flags = FEATURES)
     res = runbooks.single_node_validation(
-        CONFIG,
+        config,
         node_id,
         fail_fast = FAIL_FAST,
         perform_snst = PERFORM_SNST,

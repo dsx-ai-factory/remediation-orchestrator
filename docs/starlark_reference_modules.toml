@@ -50,6 +50,8 @@ default_model = "gpt-4.1"
 backend = "gcs"
 bucket_name = "docs-bucket"
 
+[modules.runbooks]
+
 [modules.signalstore]
 
 [modules.slack]

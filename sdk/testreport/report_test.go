@@ -93,7 +93,7 @@ func TestReportRawPassThrough(t *testing.T) {
 	}
 }
 
-func TestNewReport(t *testing.T) {
+func TestReportLiteral(t *testing.T) {
 	report := Report{Result: "FAIL", ExitCode: 7, Retryable: true, Schema: "v1.5.0", Attempts: []Attempt{{Attempt: 0, Result: "FAIL", Retryable: true}}}
 	data, err := json.Marshal(report)
 	if err != nil {
@@ -329,5 +329,50 @@ func TestRepeatedAttemptsWithEmptyObjects(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestNewReportMetadataDefaults(t *testing.T) {
+	for name, fields := range map[string]Report{
+		"zero":           {},
+		"success":        {Result: "PASS", Schema: "v1.5.0"},
+		"failure":        {Result: "FAIL", Category: "test", Message: "synthetic failure", ExitCode: 7, Retryable: true},
+		"attempts":       {Result: "PASS", Attempts: []Attempt{{Attempt: 1, Result: "FAIL", Retryable: true}, {Attempt: 2, Result: "PASS"}}},
+		"empty_attempts": {Attempts: []Attempt{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plain, err := fields.JSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := decodeJSON(t, plain).(map[string]any)
+			for _, key := range []string{"wfrun", "shoreline", "temporal"} {
+				if _, ok := want[key]; ok {
+					t.Fatalf("ordinary Report unexpectedly includes %s", key)
+				}
+				want[key] = map[string]any{}
+			}
+			report := NewReport(fields)
+			data, err := report.JSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := decodeJSON(t, data); !reflect.DeepEqual(got, want) {
+				t.Errorf("new report = %s, want %#v", data, want)
+			}
+			report.Message = "updated"
+			report.Result = ""
+			report.Retryable = false
+			want["message"] = "updated"
+			delete(want, "result")
+			want["retryable"] = false
+			data, err = json.Marshal(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := decodeJSON(t, data); !reflect.DeepEqual(got, want) {
+				t.Errorf("edited fresh report = %s, want %#v", data, want)
+			}
+		})
 	}
 }
