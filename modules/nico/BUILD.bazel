@@ -27,6 +27,7 @@ go_library(
         "dpu_recovery_policy.go",
         "dpu_safety.go",
         "healthreport.go",
+        "machinevalidation.go",
         "module.go",
         "network_activities.go",
         "network_module.go",

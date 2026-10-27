@@ -105,6 +105,9 @@ type Module struct {
 	// health report functions
 	machineHealthReportsActFn temporalutil.ExecuteActivityFunc[MachineHealthReportsArgs, MachineHealthReportsResult]
 
+	startMachineValidationActFn    temporalutil.ExecuteActivityFunc[machineValidationArgs, map[string]any]
+	listMachineValidationRunsActFn temporalutil.ExecuteActivityFunc[machineValidationArgs, []map[string]any]
+
 	// ssh functions; registerSSHActivities says why the CA-key activity has no
 	// Starlark binding.
 	fetchSSHUserCAPublicKeyActFn temporalutil.ExecuteActivityFunc[FetchSSHUserCAPublicKeyArgs, FetchSSHUserCAPublicKeyResult]
@@ -242,6 +245,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.registerTrayActivities(w, moduleName)
 	m.registerTaskRunActivities(w, moduleName)
 	m.registerHealthReportActivities(w, moduleName)
+	m.registerMachineValidationActivities(w, moduleName)
 	m.registerSSHActivities(w, moduleName)
 	m.registerClaimedNodeActivities(w, moduleName)
 	m.registerOperatingSystemActivities(w, moduleName)
@@ -640,6 +644,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	m.addTrayBindings(dict)
 	m.addTaskRunBindings(dict)
 	m.addHealthReportBindings(dict)
+	m.addMachineValidationBindings(dict)
 	m.addClaimedNodeBindings(dict)
 	m.addOperatingSystemBindings(dict)
 	m.addDpuFirmwareBindings(dict)

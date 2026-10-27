@@ -637,8 +637,8 @@ func TestEveryNICoBindingLeadsWithRequiredDataHall(t *testing.T) {
 			t.Fatalf("%s closure = %s, want (workflow.Context, dataHall string, ...)", name, closure)
 		}
 	}
-	if routed != 73 {
-		t.Fatalf("routed bindings = %d, want 73", routed)
+	if routed != 75 {
+		t.Fatalf("routed bindings = %d, want 75", routed)
 	}
 }
 
