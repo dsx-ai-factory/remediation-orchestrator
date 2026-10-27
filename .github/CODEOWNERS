@@ -1,0 +1,5 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# The maintainers route reviews to the area owners described in MAINTAINERS.md.
+* @dsx-ai-factory/remediation-orchestrator-maintainers

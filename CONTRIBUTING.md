@@ -46,6 +46,19 @@ the pinned Bazel version, and Bazel downloads the build toolchains. The local
 service stack also needs Docker with Compose and Buildx. See
 [LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md) for setup and frontend tooling.
 
+On macOS with Homebrew, install the command-line prerequisites and verify them:
+
+```sh
+brew install git bazelisk
+git --version
+bazelisk version
+```
+
+For Linux, use the Bazelisk installation instructions linked above. Docker is
+needed for the local service stack and container-based integration tests; verify
+that `docker compose version` and `docker buildx version` succeed before running
+those examples.
+
 Fork the repository into your GitHub account, then:
 
 ```sh
@@ -192,7 +205,7 @@ signatures or sign-offs before requesting review.
 
 ## Review process
 
-Maintainers and code owners review PRs. Address review comments and keep required
+[Maintainers](MAINTAINERS.md) and code owners review PRs. Address review comments and keep required
 checks passing. A maintainer can merge through the merge queue once the PR has
 the required approvals and checks. Authors do not approve their own changes.
 

@@ -134,6 +134,7 @@ HASH_COMMENT_FILE_NAMES = {
     "WORKSPACE",
     "Dockerfile",
     "Containerfile",
+    "CODEOWNERS",
 }
 BLOCK_COMMENT_FILE_NAMES = {"go.mod", "go.work"}
 

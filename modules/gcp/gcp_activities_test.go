@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -225,8 +226,17 @@ func TestReportFaultySubBlock(t *testing.T) {
 			if result.AlreadyInProgress != tc.wantAlreadyInProgress {
 				t.Errorf("AlreadyInProgress = %v, want %v", result.AlreadyInProgress, tc.wantAlreadyInProgress)
 			}
-			if gotPath != "/compute/v1/projects/reservation-project/zones/test-zone/reservations/reservation-1/reservationBlocks/block-0001/reservationSubBlocks/subblock-0001/reportFaulty" { // oss-allow: private-surface public Google Compute API path
-				t.Errorf("request path = %q", gotPath)
+			wantPath := []string{
+				"", "compute", "v1",
+				"projects", "reservation-project",
+				"zones", testZone,
+				"reservations", "reservation-1",
+				"reservationBlocks", "block-0001",
+				"reservationSubBlocks", "subblock-0001",
+				"reportFaulty",
+			}
+			if got := strings.Split(gotPath, "/"); !slices.Equal(got, wantPath) {
+				t.Errorf("request path components = %q, want %q", got, wantPath)
 			}
 			if gotRequestID != "00000000-0000-4000-8000-000000000001" {
 				t.Errorf("requestId = %q", gotRequestID)

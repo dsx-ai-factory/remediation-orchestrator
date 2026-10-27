@@ -13,6 +13,9 @@ infrastructure. It runs the automation that starts when a node is marked faulty
 or flagged for maintenance: diagnose the issue, take a remediation step, and
 either return the node to service or hand it off through a ticket.
 
+NRO is intended for platform engineers, infrastructure operators, and cluster
+administrators who automate GPU node diagnostics, repairs, and maintenance.
+
 Commands and configuration retain the historical `maestro` name, including
 `//cmd/maestro` and `MAESTRO_*` environment variables.
 
