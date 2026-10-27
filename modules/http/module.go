@@ -426,33 +426,6 @@ func (m *Module) Post(ctx workflow.Context, url, body string, headers map[string
 	return m.postRequest(ctx, url, body, headers, auth, contentType, retryPolicy)
 }
 
-// PostFile streams a File as the entire POST body using the existing HTTP
-// activity. Only the file reference enters workflow history; the activity opens
-// it for each attempt and uses the named OAuth2 profile (or no auth for "").
-// When retry is false, activity retries are disabled. HTTP error statuses are
-// returned as responses, so callers must inspect StatusCode.
-//
-// For example:
-//
-//	response, err := httpModule.PostFile(ctx, endpoint, file, nil, "intake", "application/json", false)
-func (m *Module) PostFile(ctx workflow.Context, url string, file *scriptrt.File, headers map[string]string, auth, contentType string, retry bool) (*Response, error) {
-	if file == nil {
-		return nil, fmt.Errorf("http: POST file is required")
-	}
-	var retryPolicy *RetryPolicy
-	if !retry {
-		retryPolicy = &RetryPolicy{MaximumAttempts: 1}
-	}
-	return m.request(ctx, m.postFn, requestActivityArgs{
-		URL:         url,
-		BodyFile:    file,
-		Headers:     headers,
-		AuthProfile: auth,
-		ContentType: contentType,
-		retryPolicy: retryPolicy,
-	})
-}
-
 // HasAuthProfile lets Go consumers reject missing profiles before scheduling
 // authenticated requests. It does not mint tokens or expose credentials.
 func (m *Module) HasAuthProfile(name string) bool {

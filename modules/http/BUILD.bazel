@@ -13,6 +13,7 @@ go_library(
         "config.go",
         "module.go",
         "poll_json.go",
+        "post_file.go",
         "retry_policy.go",
         "secrets.go",
     ],

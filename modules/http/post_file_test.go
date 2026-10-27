@@ -16,7 +16,6 @@ import (
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -42,7 +41,37 @@ func (r *postFileReader) Close() error {
 	return nil
 }
 
-func TestPostFileStreamsReferenceAndReopensOnRetry(t *testing.T) {
+func TestPostFileReturnsHTTPStatusWithoutRetrying(t *testing.T) {
+	const body = `{"record":"activity-owned-retry"}`
+	attempts := 0
+	server := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+		attempts++
+		got, err := io.ReadAll(r.Body)
+		if err != nil || string(got) != body || r.Method != stdhttp.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("POST body=%q, error=%v, method=%s, content type=%q", got, err, r.Method, r.Header.Get("Content-Type"))
+		}
+		w.Header().Set("Retry-After", "2")
+		w.WriteHeader(stdhttp.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+	reader := &postFileReader{Reader: strings.NewReader(body)}
+	registry := scriptrt.NewFileSourceRegistry()
+	registry.Register("test-files", postFileSource{open: func(context.Context) (io.ReadCloser, error) { return reader, nil }})
+	m := &Module{sa: &activities{client: server.Client(), timeout: time.Second}}
+	ctx := scriptrt.WithFileSourceRegistry(t.Context(), registry)
+	response, err := m.PostFile(ctx, server.URL, scriptrt.NewFile("record.json", "test-files", "record"), nil, "", "application/json")
+	if err != nil || response == nil || response.StatusCode != stdhttp.StatusServiceUnavailable || response.RetryAfter != 2*time.Second || attempts != 1 || !reader.closed {
+		t.Fatalf("response=%+v, error=%v, attempts=%d, file closed=%t, want one streamed attempt and unchanged 503", response, err, attempts, reader.closed)
+	}
+}
+
+func TestPostFileRejectsMissingFile(t *testing.T) {
+	if _, err := (&Module{}).PostFile(t.Context(), "https://intake.example.com", nil, nil, "", "application/json"); err == nil {
+		t.Fatal("missing file was accepted")
+	}
+}
+
+func TestFilePOSTActivityStreamsReferenceAndReopensOnRetry(t *testing.T) {
 	const body = `{"synthetic_record":"streamed-only-inside-activity"}`
 	var tokenRequests, posts int
 	server := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
@@ -88,6 +117,7 @@ func TestPostFileStreamsReferenceAndReopensOnRetry(t *testing.T) {
 		}},
 	}
 	a.client.CheckRedirect = a.checkRedirect
+	sender := &Module{sa: a}
 	attempts := 0
 	post := func(ctx context.Context, args requestActivityArgs) (*Response, error) {
 		attempts++
@@ -98,7 +128,7 @@ func TestPostFileStreamsReferenceAndReopensOnRetry(t *testing.T) {
 		if strings.Contains(string(payload.Data), "streamed-only-inside-activity") || args.Body != "" || args.BodyFile == nil {
 			t.Error("activity input must contain a file reference, not file bytes")
 		}
-		response, err := a.Post(scriptrt.WithFileSourceRegistry(ctx, registry), args)
+		response, err := sender.PostFile(scriptrt.WithFileSourceRegistry(ctx, registry), args.URL, args.BodyFile, args.Headers, args.AuthProfile, args.ContentType)
 		if err == nil && attempts == 1 {
 			return nil, errors.New("synthetic delivery uncertainty")
 		}
@@ -109,8 +139,13 @@ func TestPostFileStreamsReferenceAndReopensOnRetry(t *testing.T) {
 	m := &Module{postFn: temporalutil.NewExecuteActivityFunc("http", "post", post,
 		temporalutil.Timeout{StartToClose: time.Minute, ScheduleToClose: time.Minute})}
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		response, err := m.PostFile(ctx, server.URL+"/records", scriptrt.NewFile("record.json", "test-files", "record-1"),
-			map[string]string{"X-Test": "file-upload"}, "intake", "application/json", true)
+		response, err := m.request(ctx, m.postFn, requestActivityArgs{
+			URL:         server.URL + "/records",
+			BodyFile:    scriptrt.NewFile("record.json", "test-files", "record-1"),
+			Headers:     map[string]string{"X-Test": "file-upload"},
+			AuthProfile: "intake",
+			ContentType: "application/json",
+		})
 		if err == nil && response.StatusCode != stdhttp.StatusCreated {
 			t.Errorf("status = %d, want 201", response.StatusCode)
 		}
@@ -129,50 +164,45 @@ func TestPostFileStreamsReferenceAndReopensOnRetry(t *testing.T) {
 	}
 }
 
-func TestPostFilePreservesErrorsAndHTTPResponses(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		err    error
-		status int
-	}{
-		{name: "HTTP failure is a response", status: stdhttp.StatusBadRequest},
-		{name: "retry disabled", err: errors.New("synthetic transport failure")},
-		{name: "cancellation propagates", err: temporal.NewCanceledError()},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			attempts := 0
-			post := func(context.Context, requestActivityArgs) (*Response, error) {
-				attempts++
-				if tc.err != nil {
-					return nil, tc.err
-				}
-				return &Response{StatusCode: tc.status}, nil
-			}
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.RegisterActivityWithOptions(post, activity.RegisterOptions{Name: "http/post"})
-			m := &Module{postFn: temporalutil.NewExecuteActivityFunc("http", "post", post,
-				temporalutil.Timeout{StartToClose: time.Minute, ScheduleToClose: time.Minute})}
-			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				response, err := m.PostFile(ctx, "https://intake.example.com/records", scriptrt.NewFile("record.json", "unused", "record-1"), nil, "", "application/json", false)
-				if tc.err == nil && (response == nil || response.StatusCode != tc.status) {
-					t.Errorf("response = %+v, want status %d", response, tc.status)
-				}
-				return err
-			})
-			err := env.GetWorkflowError()
-			if (err != nil) != (tc.err != nil) || (temporal.IsCanceledError(tc.err) && !temporal.IsCanceledError(err)) {
-				t.Errorf("workflow error = %v, want %v", err, tc.err)
-			}
-			if attempts != 1 {
-				t.Errorf("attempts = %d, want 1", attempts)
-			}
-		})
-	}
+type postFileTransport func(*stdhttp.Request) (*stdhttp.Response, error)
+
+func (f postFileTransport) RoundTrip(req *stdhttp.Request) (*stdhttp.Response, error) {
+	return f(req)
 }
 
-func TestPostFileRequiresFile(t *testing.T) {
-	if _, err := (&Module{}).PostFile(nil, "https://intake.example.com/records", nil, nil, "", "application/json", false); err == nil {
-		t.Fatal("PostFile accepted a nil File")
+func TestPostFilePreservesTransportErrorsAndCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+	}{
+		{name: "transport failure"},
+		{name: "cancellation propagates", cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			attempts := 0
+			transport := postFileTransport(func(req *stdhttp.Request) (*stdhttp.Response, error) {
+				attempts++
+				if tc.cancel {
+					cancel()
+					return nil, req.Context().Err()
+				}
+				return nil, errors.New("synthetic transport failure")
+			})
+			reader := &postFileReader{Reader: strings.NewReader("synthetic file")}
+			registry := scriptrt.NewFileSourceRegistry()
+			registry.Register("test-files", postFileSource{open: func(context.Context) (io.ReadCloser, error) { return reader, nil }})
+			m := &Module{sa: &activities{client: &stdhttp.Client{Transport: transport}, timeout: time.Second}}
+			response, err := m.PostFile(scriptrt.WithFileSourceRegistry(ctx, registry), "https://intake.example.com/records",
+				scriptrt.NewFile("record.json", "test-files", "record-1"), nil, "", "application/json")
+			if err == nil || response != nil || errors.Is(err, context.Canceled) != tc.cancel {
+				t.Errorf("response=%+v error=%v, want request failure and canceled=%t", response, err, tc.cancel)
+			}
+			if attempts != 1 || !reader.closed {
+				t.Errorf("attempts=%d file closed=%t, want one attempt and closed source", attempts, reader.closed)
+			}
+		})
 	}
 }
 
@@ -180,24 +210,22 @@ func TestPostFileClosesSourceOnRequestSetupFailure(t *testing.T) {
 	reader := &postFileReader{Reader: strings.NewReader("synthetic-body")}
 	registry := scriptrt.NewFileSourceRegistry()
 	registry.Register("test-files", postFileSource{open: func(context.Context) (io.ReadCloser, error) { return reader, nil }})
-	a := &activities{timeout: time.Second}
-	_, err := a.Post(scriptrt.WithFileSourceRegistry(t.Context(), registry), requestActivityArgs{
-		URL: "https://intake.example.com/records", BodyFile: scriptrt.NewFile("record.json", "test-files", "record-1"), AuthProfile: "missing",
-	})
+	m := &Module{sa: &activities{timeout: time.Second}}
+	_, err := m.PostFile(scriptrt.WithFileSourceRegistry(t.Context(), registry), "https://intake.example.com/records",
+		scriptrt.NewFile("record.json", "test-files", "record-1"), nil, "missing", "")
 	if err == nil || !reader.closed {
 		t.Fatalf("error=%v closed=%t, want setup error and closed source", err, reader.closed)
 	}
 }
 
-func TestPostFileActivityPropagatesSourceOpenFailure(t *testing.T) {
+func TestPostFilePropagatesSourceOpenFailure(t *testing.T) {
 	registry := scriptrt.NewFileSourceRegistry()
 	registry.Register("test-files", postFileSource{open: func(context.Context) (io.ReadCloser, error) {
 		return nil, errors.New("synthetic source unavailable")
 	}})
-	a := &activities{timeout: time.Second}
-	_, err := a.Post(scriptrt.WithFileSourceRegistry(t.Context(), registry), requestActivityArgs{
-		URL: "https://intake.example.com/records", BodyFile: scriptrt.NewFile("record.json", "test-files", "record-1"),
-	})
+	m := &Module{sa: &activities{timeout: time.Second}}
+	_, err := m.PostFile(scriptrt.WithFileSourceRegistry(t.Context(), registry), "https://intake.example.com/records",
+		scriptrt.NewFile("record.json", "test-files", "record-1"), nil, "", "")
 	if err == nil || !strings.Contains(err.Error(), "synthetic source unavailable") {
 		t.Fatalf("error=%v, want source open failure", err)
 	}
@@ -226,7 +254,7 @@ func TestHasAuthProfile(t *testing.T) {
 	}
 }
 
-func TestPostFileActivityUsesExistingRedirectPolicy(t *testing.T) {
+func TestPostFileUsesExistingRedirectPolicy(t *testing.T) {
 	for _, status := range []int{stdhttp.StatusFound, stdhttp.StatusSeeOther} {
 		t.Run(stdhttp.StatusText(status), func(t *testing.T) {
 			server := httptest.NewServer(stdhttp.HandlerFunc(func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
@@ -246,9 +274,9 @@ func TestPostFileActivityUsesExistingRedirectPolicy(t *testing.T) {
 			}})
 			a := &activities{client: server.Client(), timeout: time.Second}
 			a.client.CheckRedirect = a.checkRedirect
-			response, err := a.Post(scriptrt.WithFileSourceRegistry(t.Context(), registry), requestActivityArgs{
-				URL: server.URL + "/records", BodyFile: scriptrt.NewFile("record.json", "test-files", "record-1"),
-			})
+			m := &Module{sa: a}
+			response, err := m.PostFile(scriptrt.WithFileSourceRegistry(t.Context(), registry), server.URL+"/records",
+				scriptrt.NewFile("record.json", "test-files", "record-1"), nil, "", "")
 			if err != nil || response.StatusCode != stdhttp.StatusOK || response.Body != "synthetic redirect response" {
 				t.Fatalf("file POST response=%+v error=%v, want standard redirect response", response, err)
 			}
@@ -279,9 +307,9 @@ func TestPostFileAuthErrorExcludesEndpointContent(t *testing.T) {
 			a := &activities{client: server.Client(), timeout: time.Second, auth: map[string]OAuthClientCredentials{
 				"intake": {TokenURL: server.URL, ClientID: "synthetic-client", ClientSecret: dummySecret},
 			}}
-			_, err := a.Post(scriptrt.WithFileSourceRegistry(t.Context(), registry), requestActivityArgs{
-				URL: server.URL + "/records", AuthProfile: "intake", BodyFile: scriptrt.NewFile("record.json", "test-files", "record-1"),
-			})
+			m := &Module{sa: a}
+			_, err := m.PostFile(scriptrt.WithFileSourceRegistry(t.Context(), registry), server.URL+"/records",
+				scriptrt.NewFile("record.json", "test-files", "record-1"), nil, "intake", "")
 			if err == nil || !strings.Contains(err.Error(), "request failed") {
 				t.Fatalf("error = %v, want safe request failure", err)
 			}
