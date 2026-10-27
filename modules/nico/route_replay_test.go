@@ -81,6 +81,68 @@ func TestNICoBindingReplaysWaitingWorkflowAfterRouteChanges(t *testing.T) {
 	}
 }
 
+func TestNICoRESTBindingReplaysOmittedDataHallAfterRouteChanges(t *testing.T) {
+	for _, change := range []string{"rename", "remove"} {
+		t.Run(change, func(t *testing.T) {
+			const workflowName = "nico-rest-route-replay"
+			mod := newRoutingModule(t)
+			if change == "rename" {
+				mod.activities.halls[0].cluster = "dh-renamed"
+			} else {
+				mod.activities.halls = mod.activities.halls[1:]
+			}
+			rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", mod)))
+			replayer := worker.NewWorkflowReplayer()
+			called := false
+			replayer.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
+				session, err := rt.LoadScript(&scriptrt.Script{Name: "rest-route.star", Contents: `def main():
+    return nico.rest.update_machine(request=nico.rest.UpdateMachineRequest(
+        machineId="machine-1",
+        body=nico.rest.MachineUpdateRequest(maintenanceMessage="maintenance"),
+    ))
+`}, scriptrt.WithWorkflowContext(ctx))
+				if err != nil {
+					return err
+				}
+				main, err := session.GetGlobal("main")
+				if err != nil {
+					return err
+				}
+				if _, err := session.Execute(main, &scriptrt.Args{}, scriptrt.WithTemporalThreadModifier(ctx)); err != nil {
+					return err
+				}
+				called = true
+				return workflow.Sleep(ctx, time.Minute)
+			}, workflow.RegisterOptions{Name: workflowName})
+
+			history := nicoWaitingHistory(t, workflowName)
+			for _, event := range history.Events {
+				if scheduled := event.GetActivityTaskScheduledEventAttributes(); scheduled != nil {
+					scheduled.ActivityType.Name = "nico/rest/update_machine"
+					scheduled.Input = nicoPayloads(t, map[string]any{
+						"data_hall": "dh-direct",
+						"request": map[string]any{
+							"machineId": "machine-1",
+							"body":      map[string]any{"maintenanceMessage": "maintenance"},
+						},
+					})
+				}
+				if completed := event.GetActivityTaskCompletedEventAttributes(); completed != nil {
+					completed.Result = nicoPayloads(t, map[string]any{
+						"data": map[string]any{"id": "machine-1"}, "status_code": 200,
+					})
+				}
+			}
+			if err := replayer.ReplayWorkflowHistory(temporallog.NewStructuredLogger(slogt.New(t)), history); err != nil {
+				t.Fatalf("REST replay after %s: %v", change, err)
+			}
+			if !called {
+				t.Fatal("replay did not complete the REST binding")
+			}
+		})
+	}
+}
+
 func TestNICoUnknownRouteReplaysOriginalRejection(t *testing.T) {
 	const workflowName = "nico-unknown-route-replay"
 	mod := newRoutingModule(t)
@@ -113,6 +175,41 @@ func TestNICoUnknownRouteReplaysOriginalRejection(t *testing.T) {
 	}
 	if !observedRejection {
 		t.Fatal("replay did not execute the rejected Starlark binding")
+	}
+}
+
+func TestGetAllDataHallsReplaysOriginalConfiguration(t *testing.T) {
+	const workflowName = "nico-data-halls-replay"
+	mod := newRoutingModule(t)
+	mod.activities.halls = nil
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", mod)))
+	replayer := worker.NewWorkflowReplayer()
+	observed := false
+	replayer.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
+		repl := scriptrt.NewREPLSession(rt, nil, scriptrt.WithTemporalThreadModifier(ctx))
+		value, _, err := repl.Execute(`nico.get_all_data_halls() == ["dh-direct", "dh2-agent"]`)
+		if err != nil {
+			return err
+		}
+		if value.String() != "True" {
+			return fmt.Errorf("replay lost the original data-hall names")
+		}
+		observed = true
+		return nil
+	}, workflow.RegisterOptions{Name: workflowName})
+
+	events := []*historypb.HistoryEvent{nicoReplayStart(workflowName)}
+	events = append(events, nicoWorkflowTask(2, 3, 4)...)
+	events = append(events, nicoSideEffectMarker(t, 4, []string{"dh-direct", "dh2-agent"}),
+		&historypb.HistoryEvent{
+			EventId: 6, EventType: enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED,
+			Attributes: &historypb.HistoryEvent_WorkflowExecutionCompletedEventAttributes{WorkflowExecutionCompletedEventAttributes: &historypb.WorkflowExecutionCompletedEventAttributes{WorkflowTaskCompletedEventId: 4}},
+		})
+	if err := replayer.ReplayWorkflowHistory(temporallog.NewStructuredLogger(slogt.New(t)), &historypb.History{Events: events}); err != nil {
+		t.Fatalf("replay after removing connections: %v", err)
+	}
+	if !observed {
+		t.Fatal("replay did not execute data-hall discovery")
 	}
 }
 
@@ -150,14 +247,14 @@ func nicoWorkflowTask(scheduled, started, completed int64) []*historypb.HistoryE
 	}
 }
 
-func nicoRouteMarker(t *testing.T, completed int64, decision dataHallDecision) *historypb.HistoryEvent {
+func nicoSideEffectMarker(t *testing.T, completed int64, value any) *historypb.HistoryEvent {
 	t.Helper()
 	return &historypb.HistoryEvent{
 		EventId: completed + 1, EventType: enumspb.EVENT_TYPE_MARKER_RECORDED,
 		Attributes: &historypb.HistoryEvent_MarkerRecordedEventAttributes{MarkerRecordedEventAttributes: &historypb.MarkerRecordedEventAttributes{
 			MarkerName: "SideEffect", WorkflowTaskCompletedEventId: completed,
 			Details: map[string]*commonpb.Payloads{
-				"side-effect-id": nicoPayloads(t, int64(1)), "data": nicoPayloads(t, decision),
+				"side-effect-id": nicoPayloads(t, int64(1)), "data": nicoPayloads(t, value),
 			},
 		}},
 	}
@@ -167,7 +264,7 @@ func nicoWaitingHistory(t *testing.T, name string) *historypb.History {
 	t.Helper()
 	events := []*historypb.HistoryEvent{nicoReplayStart(name)}
 	events = append(events, nicoWorkflowTask(2, 3, 4)...)
-	events = append(events, nicoRouteMarker(t, 4, dataHallDecision{Cluster: "dh-direct"}))
+	events = append(events, nicoSideEffectMarker(t, 4, dataHallDecision{Cluster: "dh-direct"}))
 	events = append(events, &historypb.HistoryEvent{
 		EventId: 6, EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
 		Attributes: &historypb.HistoryEvent_ActivityTaskScheduledEventAttributes{ActivityTaskScheduledEventAttributes: &historypb.ActivityTaskScheduledEventAttributes{
@@ -201,7 +298,7 @@ func nicoUnknownHistory(t *testing.T, name string) *historypb.History {
 	t.Helper()
 	events := []*historypb.HistoryEvent{nicoReplayStart(name)}
 	events = append(events, nicoWorkflowTask(2, 3, 4)...)
-	events = append(events, nicoRouteMarker(t, 4, dataHallDecision{Error: `unknown data hall "dh99" (configured: dh-direct, dh2-agent)`}),
+	events = append(events, nicoSideEffectMarker(t, 4, dataHallDecision{Error: `unknown data hall "dh99" (configured: dh-direct, dh2-agent)`}),
 		&historypb.HistoryEvent{
 			EventId: 6, EventType: enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED,
 			Attributes: &historypb.HistoryEvent_WorkflowExecutionCompletedEventAttributes{WorkflowExecutionCompletedEventAttributes: &historypb.WorkflowExecutionCompletedEventAttributes{WorkflowTaskCompletedEventId: 4}},

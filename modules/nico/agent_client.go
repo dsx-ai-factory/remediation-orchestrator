@@ -49,9 +49,10 @@ type relayRequest struct {
 }
 
 type relayResponse struct {
-	RequestID  string          `json:"request_id"`
-	StatusCode int             `json:"status_code"`
-	BodyJSON   json.RawMessage `json:"body_json"`
+	PaginationHeader string          `json:"pagination_header,omitempty"`
+	RequestID        string          `json:"request_id"`
+	StatusCode       int             `json:"status_code"`
+	BodyJSON         json.RawMessage `json:"body_json"`
 }
 
 func newAgentRESTClient(cfg resolvedAgentRESTConfig, timeout time.Duration) *agentRESTClient {

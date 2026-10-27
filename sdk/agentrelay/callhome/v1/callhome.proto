@@ -255,6 +255,8 @@ message RelayResponse {
 message RestResponse {
     int32 status_code = 1;
     bytes body_json = 2;
+    // X-Pagination metadata from the local NICo response.
+    string pagination_header = 3;
 }
 
 // GrpcResponse contains the serialized unary response, returned metadata, and

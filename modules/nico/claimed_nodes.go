@@ -98,11 +98,7 @@ func (r *ListClaimedNodesResult) Attrs() scriptrt.StarDict {
 // DataHalls returns the configured data hall labels in configuration order,
 // so selection UIs can offer them without reaching into module config.
 func (m *Module) DataHalls() []string {
-	halls := make([]string, len(m.activities.halls))
-	for i := range m.activities.halls {
-		halls[i] = m.activities.halls[i].cluster
-	}
-	return halls
+	return m.activities.dataHallNames()
 }
 
 // ListClaimedNodesCtx lists the instances claimed into dataHall's

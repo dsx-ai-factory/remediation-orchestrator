@@ -64,6 +64,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//modules/nico/grpc",
+        "//modules/nico/rest",
         "//sdk/agentrelay/callhome",
         "//sdk/agentrelay/callhome/v1:callhome",
         "//sdk/dpurecovery",
@@ -127,6 +128,7 @@ go_test(
         "nico_test.go",
         "operating_system_test.go",
         "rack_test.go",
+        "rest_routing_test.go",
         "route_replay_test.go",
         "route_test.go",
         "screening_os_create_test.go",

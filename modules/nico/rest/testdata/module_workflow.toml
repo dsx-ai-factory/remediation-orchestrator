@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+csp = "test"
+datacenter = "workflow-test"
+env_color = "#76b900"
+temporal_ui_base_url = "/"
+workflow_logs_base_url = "{{SIMULATOR_URL}}"
+
+[modules.nico]
+org = "test-org"
+ssa_token_url = "{env:NICOREST_TEST_TOKEN_URL}"
+client_id = "test-client"
+client_secret_path = "{env:NICOREST_TEST_CLIENT_SECRET}"
+[[modules.nico.data_halls]]
+cluster = "test-hall"
+rest_base_url = "{env:NICOREST_TEST_BASE_URL}"
+
+[[modules.nico.data_halls]]
+cluster = "other-hall"
+rest_base_url = "{env:NICOREST_TEST_OTHER_BASE_URL}"

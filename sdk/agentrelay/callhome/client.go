@@ -394,8 +394,9 @@ func (c *Client) executeRelayRequest(parent context.Context, request *callhomev1
 			response.Result = relayErrorResult(executeErr)
 		} else {
 			response.Result = &callhomev1.RelayResponse_Rest{Rest: &callhomev1.RestResponse{
-				StatusCode: int32(result.StatusCode),
-				BodyJson:   result.BodyJSON,
+				StatusCode:       int32(result.StatusCode),
+				BodyJson:         result.BodyJSON,
+				PaginationHeader: result.PaginationHeader,
 			}}
 		}
 	case *callhomev1.RelayRequest_Grpc:

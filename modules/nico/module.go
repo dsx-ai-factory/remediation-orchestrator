@@ -12,6 +12,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	nicogrpc "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
+	nicorest "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dpurecovery"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -29,6 +30,7 @@ type Module struct {
 	// config in NewModule; nil when no screening image is configured.
 	screeningReconcile *screeningOSReconcileArgs
 	grpc               *nicogrpc.Module
+	rest               *nicorest.Module
 
 	// nico rest functions
 	listMachinesActFn              temporalutil.ExecuteActivityFunc[ListMachinesArgs, ListMachinesResult]
@@ -170,19 +172,27 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 		return nil, fmt.Errorf("nico module: Agent call-home dispatcher is required")
 	}
 
-	acts, err := newActivities(cfg, options.callHomeDispatcher)
-	if err != nil {
-		return nil, fmt.Errorf("nico module: %w", err)
-	}
+	var err error
 	m := &Module{
 		config:                 cfg,
 		tenantWorkflowExecutor: options.tenantWorkflowExecutor,
-		activities:             acts,
 		screeningReconcile:     cfg.screeningReconcileArgs(),
 	}
 
 	if w == nil {
 		return nil, fmt.Errorf("nico module: nil worker")
+	}
+
+	m.activities, err = newActivities(cfg, options.callHomeDispatcher)
+	if err != nil {
+		return nil, fmt.Errorf("nico module: %w", err)
+	}
+
+	if !cfg.DisableNICoREST {
+		m.rest, err = nicorest.NewModule(w, m.activities.resolveRESTClient, m.routeDataHall)
+		if err != nil {
+			return nil, fmt.Errorf("nico module: rest: %w", err)
+		}
 	}
 
 	if m.activities.hasGRPCClient() {
@@ -255,6 +265,9 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 
 func (m *Module) Close() error {
 	var errs []error
+	if m.activities == nil {
+		return errors.Join(errs...)
+	}
 	for i := range m.activities.halls {
 		if err := m.activities.halls[i].admin.Close(); err != nil {
 			errs = append(errs, err)
@@ -273,6 +286,9 @@ func (m *Module) Doc() string {
 		strings.Join(clusters, ", "))
 	if m.grpc != nil {
 		doc += " Generated gRPC bindings are available under nico.grpc."
+	}
+	if m.rest != nil {
+		doc += " Generated REST bindings are available under nico.rest."
 	}
 	return doc
 }
@@ -310,11 +326,21 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		types = append(types, scriptrt.MakeStarType(m.grpc.Doc(), m.grpc))
 		types = append(types, m.grpc.StarTypes()...)
 	}
+	if m.rest != nil {
+		types = append(types, scriptrt.MakeStarTypeWithName(m.rest.Doc(), m.rest, "nico.rest"))
+		types = append(types, m.rest.StarTypes()...)
+	}
 	return types
 }
 
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	dict := scriptrt.StarDict{
+		"get_all_data_halls": scriptrt.MakeStarFn(
+			"Return configured NICo connection names in configuration order. No NICo request is made; names can be passed as data_hall to REST and gRPC calls.",
+			nil,
+			[]scriptrt.Return{{Name: "data_halls", Doc: "List of configured data-hall names."}},
+			m.getAllDataHalls,
+		),
 		"list_machines": scriptrt.MakeStarFn(
 			"List the machines of one data hall, optionally filtered to one NICo site. "+
 				"Each machine includes a .data_hall field identifying its source.",
@@ -652,5 +678,22 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	if m.grpc != nil {
 		dict["grpc"] = scriptrt.MakeStarValue(m.grpc.Doc(), m.grpc)
 	}
+	if m.rest != nil {
+		dict["rest"] = scriptrt.MakeStarValue(m.rest.Doc(), m.rest)
+	}
 	return dict
+}
+
+// getAllDataHalls records the configured names so replay preserves the original
+// list if connections are added, removed, or renamed after a worker restart.
+func (m *Module) getAllDataHalls(ctx workflow.Context) ([]string, error) {
+	var names []string
+	err := workflow.SideEffect(ctx, func(workflow.Context) interface{} {
+		return m.DataHalls()
+	}).Get(&names)
+	if err != nil {
+		return nil, fmt.Errorf("decode data hall names: %w", err)
+	}
+
+	return names, nil
 }

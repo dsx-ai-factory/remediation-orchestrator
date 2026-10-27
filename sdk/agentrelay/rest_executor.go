@@ -58,9 +58,10 @@ func (r RESTRequest) validate() error {
 
 // RESTResponse contains the local NICo response returned across a relay transport.
 type RESTResponse struct {
-	RequestID  string          `json:"request_id"`
-	StatusCode int             `json:"status_code"`
-	BodyJSON   json.RawMessage `json:"body_json"`
+	PaginationHeader string          `json:"pagination_header,omitempty"`
+	RequestID        string          `json:"request_id"`
+	StatusCode       int             `json:"status_code"`
+	BodyJSON         json.RawMessage `json:"body_json"`
 }
 
 // RESTConfig identifies the fixed local NICo service and the credentials the
@@ -157,8 +158,9 @@ func (e *RESTExecutor) Execute(ctx context.Context, relay RESTRequest) (RESTResp
 	defer upstreamResponse.Body.Close()
 	e.metrics.observeUpstreamRequest(ctx, protocolREST, restOperation(relay.Method), strconv.Itoa(upstreamResponse.StatusCode))
 	response := RESTResponse{
-		RequestID:  relay.RequestID,
-		StatusCode: upstreamResponse.StatusCode,
+		RequestID:        relay.RequestID,
+		StatusCode:       upstreamResponse.StatusCode,
+		PaginationHeader: upstreamResponse.Header.Get("X-Pagination"),
 	}
 	body, err := io.ReadAll(io.LimitReader(upstreamResponse.Body, maxRelayResponseBytes+1))
 	if err != nil {

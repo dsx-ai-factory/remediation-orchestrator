@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+load("//workflowtest:defs.bzl", "maestro_workflow_test")
+
+# These fixtures run against the production Maestro process.
+# gazelle:exclude module_workflow_test.go
+# gazelle:exclude testdata
+
+maestro_workflow_test(
+    name = "module_workflow_test",
+    srcs = ["module_workflow_test.go"],
+    config = "testdata/module_workflow.toml",
+    embed = [],
+    script = "testdata/module_workflow.star",
+    deps = ["//workflowtest"],
+)
+
+go_library(
+    name = "rest",
+    srcs = [
+        "client.go",
+        "module.go",
+        "pagination.go",
+        "secrets.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/nico/rest/bindings",
+        "//sdk/scriptrt",
+        "//sdk/secrets",
+        "//sdk/temporalutil",
+        "//sdk/worker",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "rest_test",
+    srcs = [
+        "client_test.go",
+        "module_test.go",
+        "pagination_test.go",
+    ],
+    embed = [":rest"],
+    deps = [
+        "//modules/nico",
+        "//modules/nico/rest/bindings",
+        "//sdk/scriptrt",
+        "//sdk/secrets",
+        "//sdk/worker/workertest",
+        "//third_party/starlark-go/starlark",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

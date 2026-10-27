@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	nicogrpc "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
+	nicorest "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ssaauth"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sshexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/vaultssh"
@@ -259,6 +260,15 @@ func (a *activities) resolveGRPCClient(dataHall string) (nicogrpc.RPCClient, err
 	return entry.admin, nil
 }
 
+// resolveRESTClient selects the REST connection without changing native site scope.
+func (a *activities) resolveRESTClient(dataHall string) (nicorest.RESTClient, error) {
+	entry, err := a.routeEntry(dataHall)
+	if err != nil {
+		return nil, err
+	}
+	return entry.Client()
+}
+
 // routeMachine routes exactly like routeEntry and then reads the machine from
 // that one connection.
 func (a *activities) routeMachine(ctx context.Context, dataHall, machineID string) (*dataHallEntry, *Machine, error) {
@@ -307,11 +317,15 @@ func (m *Module) routeDataHall(ctx workflow.Context, dataHall string) (string, e
 }
 
 func (a *activities) hallNames() string {
+	return strings.Join(a.dataHallNames(), ", ")
+}
+
+func (a *activities) dataHallNames() []string {
 	names := make([]string, len(a.halls))
 	for i, h := range a.halls {
 		names[i] = h.cluster
 	}
-	return strings.Join(names, ", ")
+	return names
 }
 
 // nonRetryableIfForbidden marks a 403 as non-retryable (no permission) but leaves a 401 retryable (transient token refresh).

@@ -95,6 +95,59 @@ func newClient(cfg *resolvedConfig, tokens *ssaauth.TokenSource) *client {
 	return &client{cfg: cfg, httpClient: httpClient, tokens: tokens}
 }
 
+// Do executes one NICo request through this connection and preserves pagination.
+// apiPath is relative to /v2/org/<org>/; callers own the response body.
+func (c *client) Do(ctx context.Context, method, apiPath string, query url.Values, requestBody any) (*http.Response, error) {
+	if relay := c.agentRelay(); relay != nil {
+		response, err := relay.relay(ctx, method, c.scopedAPIPath(apiPath), query, requestBody)
+		if err != nil {
+			return nil, err
+		}
+
+		headers := http.Header{}
+		if response.PaginationHeader != "" {
+			headers.Set("X-Pagination", response.PaginationHeader)
+		}
+
+		return &http.Response{
+			StatusCode: response.StatusCode,
+			Header:     headers,
+			Body:       io.NopCloser(bytes.NewReader(response.BodyJSON)),
+		}, nil
+	}
+
+	tok, err := c.tokens.Token(ctx)
+	if err != nil {
+		return nil, &notSubmittedError{err: fmt.Errorf("auth: %w", err)}
+	}
+
+	var body io.Reader
+	if requestBody != nil {
+		encoded, marshalErr := json.Marshal(requestBody)
+		if marshalErr != nil {
+			return nil, fmt.Errorf("encode request: %w", marshalErr)
+		}
+		body = bytes.NewReader(encoded)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, c.apiURL(apiPath, query), body)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Accept", "application/json")
+	if requestBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("do request: %w", err)
+	}
+
+	return resp, nil
+}
+
 // ListMachines pages through GET /v2/org/<org>/nico/machine with pageSize=100
 // until a short page signals the end. siteID is the caller's optional NICo
 // filter, forwarded only when supplied; the connection's configured site is
@@ -385,33 +438,9 @@ func (c *client) doJSON(ctx context.Context, method, apiPath string, query url.V
 	if relay := c.agentRelay(); relay != nil {
 		return relay.doJSON(ctx, method, c.scopedAPIPath(apiPath), query, requestBody, responseBody, expectedStatus)
 	}
-	tok, err := c.tokens.Token(ctx)
+	resp, err := c.Do(ctx, method, apiPath, query, requestBody)
 	if err != nil {
-		return &notSubmittedError{err: fmt.Errorf("auth: %w", err)}
-	}
-
-	var body io.Reader
-	if requestBody != nil {
-		encoded, marshalErr := json.Marshal(requestBody)
-		if marshalErr != nil {
-			return fmt.Errorf("encode request: %w", marshalErr)
-		}
-		body = bytes.NewReader(encoded)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, method, c.apiURL(apiPath, query), body)
-	if err != nil {
-		return fmt.Errorf("build request: %w", err)
-	}
-	req.Header.Set("Authorization", "Bearer "+tok)
-	req.Header.Set("Accept", "application/json")
-	if requestBody != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("do request: %w", err)
+		return err
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(resp.Body)

@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "bindings",
+    srcs = [
+        "constructors.go",
+        "records.go",
+        "schema.go",
+        "values.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest/bindings",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/nico/rest/gen",
+        "//sdk/scriptrt",
+        "//third_party/starlark-go/starlark",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

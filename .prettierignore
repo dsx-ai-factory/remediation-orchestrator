@@ -13,3 +13,6 @@ pnpm-lock.yaml
 # into broken multi-line versions with quoted function names. prettier-ignore comments
 # don't help because the template syntax is embedded in HTML attributes.
 sdk/htmlutil/templates/table.html
+
+# The NICo REST generator owns this catalog's deterministic JSON formatting.
+modules/nico/rest/gen/catalog_generated.json

@@ -28,7 +28,7 @@ import (
 type fakeRESTExecutor struct{}
 
 func (fakeRESTExecutor) Execute(_ context.Context, request agentrelay.RESTRequest) (agentrelay.RESTResponse, error) {
-	return agentrelay.RESTResponse{RequestID: request.RequestID, StatusCode: 201, BodyJSON: []byte(`{"created":true}`)}, nil
+	return agentrelay.RESTResponse{RequestID: request.RequestID, StatusCode: 201, BodyJSON: []byte(`{"created":true}`), PaginationHeader: `{"pageNumber":1,"pageSize":1,"total":2}`}, nil
 }
 
 type fakeGRPCExecutor struct{}
@@ -110,7 +110,7 @@ func (s *clientTestServer) Connect(stream callhomev1.AgentCallHome_ConnectServer
 	if err != nil {
 		return err
 	}
-	if response := restResponse.GetResponse().GetRest(); response.GetStatusCode() != 201 || string(response.GetBodyJson()) != `{"created":true}` {
+	if response := restResponse.GetResponse().GetRest(); response.GetPaginationHeader() != `{"pageNumber":1,"pageSize":1,"total":2}` || response.GetStatusCode() != 201 || string(response.GetBodyJson()) != `{"created":true}` {
 		return errors.New("Agent returned the wrong REST response")
 	}
 

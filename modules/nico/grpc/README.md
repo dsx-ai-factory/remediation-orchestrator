@@ -120,14 +120,14 @@ fit the activity call/result model.
 
 ## Regeneration
 
-Build `tools/protoc-gen-maestro-grpc` with Bazel, then run it through Buf
+Build `tools/nico/nico-grpc-gen` with Bazel, then run it through Buf
 against the matching `rest-api/proto/core/src/v1` directory from
 `infra-controller`:
 
 ```shell
-bazel build //tools/protoc-gen-maestro-grpc:protoc-gen-maestro-grpc
+bazel build //tools/nico/nico-grpc-gen:protoc-gen-maestro-grpc
 EXECUTION_ROOT="$(bazel info execution_root)"
-GENERATOR_OUTPUT="$(bazel cquery --output=files //tools/protoc-gen-maestro-grpc:protoc-gen-maestro-grpc)"
+GENERATOR_OUTPUT="$(bazel cquery --output=files //tools/nico/nico-grpc-gen:protoc-gen-maestro-grpc)"
 GENERATOR="${EXECUTION_ROOT}/${GENERATOR_OUTPUT}"
 buf generate /path/to/infra-controller/rest-api/proto/core/src/v1 --template \
   "{\"version\":\"v2\",\"plugins\":[{\"local\":\"${GENERATOR}\",\"out\":\"modules/nico/grpc\",\"opt\":[\"package=nicogrpc\",\"output_import_path=MODULE_IMPORT_PATH/modules/nico/grpc\",\"client_import_path=github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1\",\"service=forge.Forge\",\"source_revision=REVISION\",\"filename=methods_generated.go\",\"documentation_overrides=modules/nico/grpc/documentation_overrides.json\"]}]}"

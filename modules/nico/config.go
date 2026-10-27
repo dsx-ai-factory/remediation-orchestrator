@@ -15,7 +15,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/vaultssh"
 )
 
-// ModuleConfig configures the nico module and its per-data-hall connections.
+// ModuleConfig configures NICo data-hall connections and bindings.
 type ModuleConfig struct {
 	// EnableDPURemediation permits DPU-changing operations after their target
 	// and attached-instance checks pass. It defaults to false.
@@ -313,7 +313,6 @@ func (c ModuleConfig) Validate() error {
 		}
 	}
 
-	// At least one data hall is required for REST or gRPC routing.
 	if len(c.DataHalls) == 0 {
 		return errors.New("at least one data_halls entry is required")
 	}

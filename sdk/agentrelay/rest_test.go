@@ -23,12 +23,14 @@ type staticTokenSource string
 func (s staticTokenSource) Token(context.Context) (string, error) { return string(s), nil }
 
 func TestHandlerRelaysNICoRequest(t *testing.T) {
+	const pagination = `{"pageNumber":1,"pageSize":1,"total":2}`
 	var gotRequest *http.Request
 	var gotBody []byte
 	nico := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotRequest = r
 		gotBody, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Pagination", pagination)
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"machine-1"}`))
 	}))
@@ -74,6 +76,9 @@ func TestHandlerRelaysNICoRequest(t *testing.T) {
 	var response RESTResponse
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatalf("decode relay response: %v", err)
+	}
+	if response.PaginationHeader != pagination {
+		t.Errorf("pagination header=%q, want %q", response.PaginationHeader, pagination)
 	}
 	if response.RequestID != "request-1" || response.StatusCode != http.StatusCreated || string(response.BodyJSON) != `{"id":"machine-1"}` {
 		t.Errorf("relay response = %#v", response)

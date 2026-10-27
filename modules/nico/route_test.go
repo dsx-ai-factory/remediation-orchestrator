@@ -591,9 +591,9 @@ func runRoutingScript(t *testing.T, mod *Module, env *testsuite.TestWorkflowEnvi
 	return env.GetWorkflowError()
 }
 
-// nonRoutedBindings are pure value constructors registered alongside the
-// NICo-backed functions; they perform no I/O and take no route.
+// nonRoutedBindings perform no NICo I/O and take no route.
 var nonRoutedBindings = map[string]bool{
+	"get_all_data_halls":      true,
 	"firmware_operation":      true,
 	"phase_policy_percentage": true,
 	"phase_policy_count":      true,
@@ -618,7 +618,7 @@ func TestEveryNICoBindingLeadsWithRequiredDataHall(t *testing.T) {
 		if nonRoutedBindings[name] {
 			for _, p := range params {
 				if p.Name == "data_hall" {
-					t.Fatalf("%s is a pure value constructor but takes data_hall", name)
+					t.Fatalf("%s performs no NICo I/O but takes data_hall", name)
 				}
 			}
 			continue

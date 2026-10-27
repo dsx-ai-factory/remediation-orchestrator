@@ -115,6 +115,37 @@ func TestNewModuleDirectModeDoesNotRequireCallHomeDispatcher(t *testing.T) {
 	})
 }
 
+func TestGetAllDataHallsWorkflowAndREPL(t *testing.T) {
+	mod := newRoutingModule(t)
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", mod)))
+	const expression = `nico.get_all_data_halls() == ["dh-direct", "dh2-agent"] or fail("unexpected data halls")`
+
+	for _, mode := range []string{"workflow", "REPL"} {
+		t.Run(mode, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			// No activities are registered: discovery must only read configuration.
+			if mode == "workflow" {
+				if err := runRoutingScript(t, mod, env, expression); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				repl := scriptrt.NewREPLSession(rt, nil, scriptrt.WithTemporalThreadModifier(ctx))
+				if _, _, err := repl.Execute("halls = nico.get_all_data_halls()\nhalls.append(\"local-only\")"); err != nil {
+					return err
+				}
+				_, _, err := repl.Execute(expression)
+				return err
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestPowerREPLUsesRegisteredActivity(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

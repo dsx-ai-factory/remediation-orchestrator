@@ -151,7 +151,11 @@ func (c *callHomeRESTClient) relay(ctx context.Context, method, apiPath string, 
 		}
 		return nil, err
 	}
-	return &relayResponse{StatusCode: int(response.GetStatusCode()), BodyJSON: response.GetBodyJson()}, nil
+	return &relayResponse{
+		StatusCode:       int(response.GetStatusCode()),
+		BodyJSON:         response.GetBodyJson(),
+		PaginationHeader: response.GetPaginationHeader(),
+	}, nil
 }
 
 type callHomeGRPCClient struct {
