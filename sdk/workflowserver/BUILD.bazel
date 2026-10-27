@@ -47,6 +47,7 @@ go_test(
         "//sdk/scriptrt",
         "//sdk/store",
         "//sdk/store/mockstore",
+        "//sdk/tenant",
         "//sdk/tenantfetchtest",
         "@com_github_google_uuid//:uuid",
         "@com_github_neilotoole_slogt//:slogt",

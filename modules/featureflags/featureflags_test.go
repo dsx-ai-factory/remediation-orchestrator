@@ -5,6 +5,7 @@ package featureflags
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1011,6 +1012,43 @@ func TestSystemFlagIsReturnedInDetails(t *testing.T) {
 		}
 		if found.Description == "" {
 			t.Error("maintenance_mode Description is empty, want non-empty")
+		}
+	})
+}
+
+func TestGetAllFeatureFlagsWithDetailsFiltersSystemFlagsBeforePagination(t *testing.T) {
+	ctx := context.Background()
+
+	runWithBothStores(t, func(t *testing.T, s store.Store) {
+		for i := 0; i < 30; i++ {
+			if err := s.SetFeatureFlag(ctx, "aaa_user_flag_"+strconv.Itoa(i), true); err != nil {
+				t.Fatalf("set user feature flag: %v", err)
+			}
+		}
+
+		if ms, ok := s.(*mockstore.MockStore); ok {
+			if err := ms.SetFeatureFlag(ctx, "maintenance_mode", false); err != nil {
+				t.Fatalf("set mock system feature flag: %v", err)
+			}
+			ms.SetIsSystem(ctx, "maintenance_mode", true)
+		}
+
+		isSystem := true
+		result, err := s.GetAllFeatureFlagsWithDetails(ctx, &store.FeatureFlagsWithDetailsArgs{
+			PageSize: 25,
+			Page:     1,
+			IsSystem: &isSystem,
+		})
+		if err != nil {
+			t.Fatalf("GetAllFeatureFlagsWithDetails: %v", err)
+		}
+		if result.Total == 0 || len(result.Flags) == 0 {
+			t.Fatal("system feature flags are empty")
+		}
+		for _, flag := range result.Flags {
+			if !flag.IsSystem {
+				t.Errorf("returned non-system feature flag %q", flag.FlagName)
+			}
 		}
 	})
 }

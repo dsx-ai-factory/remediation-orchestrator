@@ -1157,6 +1157,9 @@ func (ms *MockStore) GetAllFeatureFlagsWithDetails(ctx context.Context, args *st
 		if args.PartialUpdatedByFilter != "" && !strings.Contains(strings.ToLower(flag.UpdatedBy), strings.ToLower(args.PartialUpdatedByFilter)) {
 			continue
 		}
+		if args.IsSystem != nil && flag.IsSystem != *args.IsSystem {
+			continue
+		}
 		filteredFlags = append(filteredFlags, flag)
 	}
 

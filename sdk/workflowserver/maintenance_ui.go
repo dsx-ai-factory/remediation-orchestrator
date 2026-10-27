@@ -206,22 +206,27 @@ func (s *Server) createSiteConfigSystemFlagsTable(ctx context.Context) (*htmluti
 	}
 
 	storeRef := s.store
-	provider := htmlutil.FuncDataProvider(func(ctx context.Context, req htmlutil.TableRequest) (htmlutil.TableData, error) {
-		res, err := storeRef.GetAllFeatureFlagsWithDetails(ctx, &store.FeatureFlagsWithDetailsArgs{
-			PageSize: req.PageSize,
-			Page:     req.Page,
-		})
-		if err != nil {
-			return htmlutil.TableData{}, fmt.Errorf("failed to get feature flags: %w", err)
-		}
-		var systemFlags []*store.FeatureFlag
-		for _, f := range res.Flags {
-			if f.IsSystem {
-				systemFlags = append(systemFlags, f)
+	provider := htmlutil.FuncDataProvider(func(ctx context.Context, _ htmlutil.TableRequest) (htmlutil.TableData, error) {
+		const pageSize = 25
+
+		isSystem := true
+		var flags []*store.FeatureFlag
+		for page := 1; ; page++ {
+			res, err := storeRef.GetAllFeatureFlagsWithDetails(ctx, &store.FeatureFlagsWithDetailsArgs{
+				PageSize: pageSize,
+				Page:     page,
+				IsSystem: &isSystem,
+			})
+			if err != nil {
+				return htmlutil.TableData{}, fmt.Errorf("failed to get feature flags: %w", err)
+			}
+			flags = append(flags, res.Flags...)
+			if len(flags) >= res.Total || len(res.Flags) == 0 {
+				break
 			}
 		}
-		rows := make([]any, len(systemFlags))
-		for i, f := range systemFlags {
+		rows := make([]any, len(flags))
+		for i, f := range flags {
 			r := flagRow{FlagName: f.FlagName, Enabled: f.FlagValue, UpdatedBy: f.UpdatedBy, UpdatedAt: f.UpdatedAt}
 			rows[i] = map[string]any{
 				"flag_name":  template.HTML(template.HTMLEscapeString(f.FlagName)),
@@ -230,7 +235,7 @@ func (s *Server) createSiteConfigSystemFlagsTable(ctx context.Context) (*htmluti
 				"updated_at": f.UpdatedAt,
 			}
 		}
-		return htmlutil.TableData{TotalItems: len(systemFlags), Rows: rows}, nil
+		return htmlutil.TableData{TotalItems: len(rows), Rows: rows}, nil
 	})
 
 	return htmlutil.NewTable(htmlutil.TableOptions{

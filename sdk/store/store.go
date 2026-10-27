@@ -42,6 +42,7 @@ type FeatureFlagsWithDetailsArgs struct {
 
 	PartialFlagNameFilter  string
 	PartialUpdatedByFilter string
+	IsSystem               *bool
 }
 
 // FeatureFlagsWithDetailsResult is the result of the GetAllFeatureFlagsWithDetails method

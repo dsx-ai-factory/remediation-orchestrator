@@ -20,6 +20,13 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 )
 
+type featureFlagRow struct {
+	FlagValue   bool   `db:"flag_value"`
+	UpdatedBy   string `db:"updated_by"`
+	IsSystem    bool   `db:"is_system"`
+	Description string `db:"description"`
+}
+
 func TestTenantStore(t *testing.T) {
 	pg := dbtest.NewTestPostgres(t)
 	t.Cleanup(func() {
@@ -77,6 +84,34 @@ func TestTenantStore(t *testing.T) {
 			}
 			if got.CSP == nil || *got.CSP != "on-prem" {
 				t.Errorf("got CSP %v, want %q", got.CSP, "on-prem")
+			}
+
+			rows, err := pool.Query(t.Context(), `
+				SELECT flag_value, updated_by, is_system, description
+				FROM boolean_feature_flags
+				WHERE tenant_uuid = @tenant_uuid
+				  AND flag_name = 'maintenance_mode'
+				  AND deleted_at IS NULL`,
+				pgx.NamedArgs{"tenant_uuid": created.UUID},
+			)
+			if err != nil {
+				t.Fatalf("query maintenance_mode feature flag: %v", err)
+			}
+			flag, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByName[featureFlagRow])
+			if err != nil {
+				t.Fatalf("get maintenance_mode feature flag: %v", err)
+			}
+			if flag.FlagValue {
+				t.Error("maintenance_mode should be disabled by default")
+			}
+			if flag.UpdatedBy != "system" {
+				t.Errorf("got updated_by %q, want %q", flag.UpdatedBy, "system")
+			}
+			if !flag.IsSystem {
+				t.Error("maintenance_mode should be a system flag")
+			}
+			if flag.Description != "Pauses SSH commands on all nodes in the system." {
+				t.Errorf("got description %q", flag.Description)
 			}
 		})
 

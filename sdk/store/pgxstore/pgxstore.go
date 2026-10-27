@@ -527,6 +527,11 @@ func (p *PGXStore) GetAllFeatureFlagsWithDetails(ctx context.Context, args *stor
 		namedArgs["partial_updated_by"] = args.PartialUpdatedByFilter
 	}
 
+	if args.IsSystem != nil {
+		whereConditions = append(whereConditions, "is_system = @is_system")
+		namedArgs["is_system"] = *args.IsSystem
+	}
+
 	// Build the WHERE clause
 	whereClause := "WHERE " + strings.Join(whereConditions, " AND ")
 

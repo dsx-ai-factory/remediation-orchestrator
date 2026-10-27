@@ -4,12 +4,21 @@
 package workflowserver
 
 import (
+	"fmt"
+	"net/http/httptest"
 	"reflect"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"golang.org/x/net/html"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func TestFormatStatusReadOnly_Enabled(t *testing.T) {
@@ -142,4 +151,85 @@ func TestSiteConfigPageData_IsPaused(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSiteConfigSystemFlagsTableUsesSelectedTenantAndFetchesAllSystemFlagPages(t *testing.T) {
+	tenantUUID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantUUID}})
+	ms := mockstore.NewMockStore(mockstore.MockStoreData{})
+
+	for i := 0; i < 30; i++ {
+		if err := ms.SetFeatureFlag(ctx, "aaa_user_flag_"+strconv.Itoa(i), true); err != nil {
+			t.Fatalf("set user feature flag: %v", err)
+		}
+	}
+	// Zero-padded names sort numerically, so the last five flags land on the
+	// second page of the provider's 25-row fetches.
+	want := []string{"maintenance_mode"}
+	for i := 0; i < 30; i++ {
+		want = append(want, fmt.Sprintf("system_flag_%02d", i))
+	}
+	for _, name := range want {
+		if err := ms.SetFeatureFlag(ctx, name, false); err != nil {
+			t.Fatalf("set system feature flag: %v", err)
+		}
+		ms.SetIsSystem(ctx, name, true)
+	}
+
+	server := &Server{store: ms}
+	table, err := server.createSiteConfigSystemFlagsTable(ctx)
+	if err != nil {
+		t.Fatalf("create system flags table: %v", err)
+	}
+	request := httptest.NewRequest("GET", "/workflows/maintenance", nil).WithContext(ctx)
+	rendered, err := table.RenderWithRequest(request)
+	if err != nil {
+		t.Fatalf("render system flags table: %v", err)
+	}
+
+	got := flagNameCells(t, string(rendered))
+	if !slices.Equal(got, want) {
+		t.Fatalf("got flag name cells %v, want %v", got, want)
+	}
+}
+
+func flagNameCells(t *testing.T, markup string) []string {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(markup))
+	if err != nil {
+		t.Fatalf("parse rendered table: %v", err)
+	}
+	var names []string
+	var visit func(*html.Node)
+	visit = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "nve-grid-cell" && hasAttr(n, "data-col-id", "flag_name") {
+			names = append(names, strings.TrimSpace(nodeText(n)))
+			return
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			visit(c)
+		}
+	}
+	visit(doc)
+	return names
+}
+
+func hasAttr(n *html.Node, key, value string) bool {
+	for _, a := range n.Attr {
+		if a.Key == key && a.Val == value {
+			return true
+		}
+	}
+	return false
+}
+
+func nodeText(n *html.Node) string {
+	if n.Type == html.TextNode {
+		return n.Data
+	}
+	var b strings.Builder
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		b.WriteString(nodeText(c))
+	}
+	return b.String()
 }
