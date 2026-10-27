@@ -57,37 +57,24 @@ func (m *Module) registerActivities(w worker.Worker) {
 }
 
 func (m *Module) registerActivity(ctx context.Context, args registerArgs) (*registerResult, error) {
-	if err := m.ensureConnected(ctx); err != nil {
-		return nil, err
-	}
-	if err := m.registry.register(args.Topic, args.WorkflowID, args.RunID, args.SignalName); err != nil {
+	if err := m.runtime.register(ctx, args.Topic, args.WorkflowID, args.RunID, args.SignalName); err != nil {
 		return nil, err
 	}
 	return &registerResult{}, nil
 }
 
 func (m *Module) deregisterWorkflowActivity(_ context.Context, args deregisterWorkflowArgs) (*deregisterWorkflowResult, error) {
-	registry := m.initializedRegistry()
-	if registry == nil {
-		return &deregisterWorkflowResult{}, nil
-	}
-	registry.deregisterWorkflow(args.WorkflowID, args.RunID)
+	m.runtime.deregisterWorkflow(args.WorkflowID, args.RunID)
 	return &deregisterWorkflowResult{}, nil
 }
 
 func (m *Module) ensureConnectedActivity(ctx context.Context, _ ensureConnectedArgs) (*ensureConnectedResult, error) {
-	err := m.ensureConnected(ctx)
+	err := m.runtime.ensureConnected(ctx)
 	m.recordConsumerHealth(ctx, err)
 	if err != nil {
 		return nil, err
 	}
 	return &ensureConnectedResult{}, nil
-}
-
-func (m *Module) initializedRegistry() *topicRegistry {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.registry
 }
 
 func (m *Module) recordConsumerHealth(ctx context.Context, checkErr error) {
@@ -97,7 +84,7 @@ func (m *Module) recordConsumerHealth(ctx context.Context, checkErr error) {
 	outcome := "disconnected"
 	if checkErr != nil {
 		outcome = "error"
-	} else if registry := m.initializedRegistry(); registry != nil {
+	} else if registry := m.runtime.initializedRegistry(); registry != nil {
 		registry.mu.RLock()
 		mqttClient := registry.client
 		registry.mu.RUnlock()

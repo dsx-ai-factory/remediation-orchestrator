@@ -31,13 +31,13 @@ func TestConsumerHealthMeasuresTransportWithoutIncidents(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m := &Module{cfg: &ModuleConfig{}, logger: slogt.New(t), consumerHealthChecks: counter}
+			m := &Module{runtime: newRuntime(&ModuleConfig{}, nil, slogt.New(t)), consumerHealthChecks: counter}
 			if outcome != "error" {
 				registry := newTestRegistry(t, newMockMQTTClient(), &mockTemporalClient{}, nil)
 				if outcome == "disconnected" {
 					registry.setClient(&disconnectedMQTTClient{newMockMQTTClient()})
 				}
-				m.registry = registry
+				m.runtime.registry = registry
 			}
 			_, checkErr := m.ensureConnectedActivity(context.Background(), ensureConnectedArgs{})
 			if (checkErr != nil) != (outcome == "error") {

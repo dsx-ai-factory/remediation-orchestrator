@@ -1,9 +1,11 @@
 # MQTT Module
 
 Provides MQTT event sources for `patterns.select()` via `mqtt.on_topic(topic)`.
-The module holds one MQTT broker connection and keeps topic subscriptions in
-memory while persisting signal metadata in signalstore so subscriptions can be
-rebuilt after a Remediation Orchestrator restart.
+Each module instance owns a `Runtime` that holds one MQTT broker connection and
+keeps topic subscriptions in memory. Signal metadata is persisted in signalstore
+so subscriptions can be rebuilt after a Remediation Orchestrator restart.
+Creating a module does not connect to the broker; the first MQTT activity that
+needs a connection opens it.
 
 ## Requirements
 

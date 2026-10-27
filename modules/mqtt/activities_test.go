@@ -19,9 +19,11 @@ import (
 func newModuleWithRegistry(t *testing.T, r *topicRegistry) *Module {
 	t.Helper()
 	return &Module{
-		cfg:      &ModuleConfig{},
-		logger:   slogt.New(t),
-		registry: r,
+		runtime: &Runtime{
+			cfg:      &ModuleConfig{},
+			logger:   slogt.New(t),
+			registry: r,
+		},
 	}
 }
 
@@ -49,11 +51,13 @@ func TestRegisterActivity(t *testing.T) {
 func TestRegisterActivityEnsureConnected(t *testing.T) {
 	mockMQTT := newMockMQTTClient()
 	m := &Module{
-		cfg:    &ModuleConfig{BrokerURL: "tcp://test:1883"},
-		sc:     &mockSignalstoreClient{},
-		logger: slogt.New(t),
-		connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, _ pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
-			return mockMQTT, nil
+		runtime: &Runtime{
+			cfg:    &ModuleConfig{BrokerURL: "tcp://test:1883"},
+			sc:     &mockSignalstoreClient{},
+			logger: slogt.New(t),
+			connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, _ pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
+				return mockMQTT, nil
+			},
 		},
 	}
 
@@ -68,21 +72,23 @@ func TestRegisterActivityEnsureConnected(t *testing.T) {
 		t.Fatalf("registerActivity failed: %v", err)
 	}
 
-	if m.registry == nil {
+	if m.runtime.registry == nil {
 		t.Fatal("expected registry to be initialized via ensureConnected")
 	}
-	if m.registry.subscriberCount("/test/lazy") != 1 {
+	if m.runtime.registry.subscriberCount("/test/lazy") != 1 {
 		t.Error("expected subscription to be added after lazy connect")
 	}
 }
 
 func TestRegisterActivityConnectError(t *testing.T) {
 	m := &Module{
-		cfg:    &ModuleConfig{BrokerURL: "tcp://unreachable:1883"},
-		sc:     &mockSignalstoreClient{},
-		logger: slogt.New(t),
-		connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, _ pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
-			return nil, fmt.Errorf("connection refused")
+		runtime: &Runtime{
+			cfg:    &ModuleConfig{BrokerURL: "tcp://unreachable:1883"},
+			sc:     &mockSignalstoreClient{},
+			logger: slogt.New(t),
+			connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, _ pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
+				return nil, fmt.Errorf("connection refused")
+			},
 		},
 	}
 
@@ -96,7 +102,7 @@ func TestRegisterActivityConnectError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error from registerActivity when connection fails")
 	}
-	if m.registry != nil {
+	if m.runtime.registry != nil {
 		t.Error("registry should remain nil after failed connection")
 	}
 }
@@ -104,12 +110,14 @@ func TestRegisterActivityConnectError(t *testing.T) {
 func TestDeregisterWorkflowActivityNoRegistryNoConnect(t *testing.T) {
 	var connectCalled bool
 	m := &Module{
-		cfg:    &ModuleConfig{BrokerURL: "tcp://unreachable:1883"},
-		sc:     &mockSignalstoreClient{},
-		logger: slogt.New(t),
-		connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, _ pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
-			connectCalled = true
-			return nil, fmt.Errorf("connection refused")
+		runtime: &Runtime{
+			cfg:    &ModuleConfig{BrokerURL: "tcp://unreachable:1883"},
+			sc:     &mockSignalstoreClient{},
+			logger: slogt.New(t),
+			connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, _ pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
+				connectCalled = true
+				return nil, fmt.Errorf("connection refused")
+			},
 		},
 	}
 
@@ -124,7 +132,7 @@ func TestDeregisterWorkflowActivityNoRegistryNoConnect(t *testing.T) {
 	if connectCalled {
 		t.Error("deregisterWorkflowActivity should not connect when registry is nil")
 	}
-	if m.registry != nil {
+	if m.runtime.registry != nil {
 		t.Error("registry should remain nil after deregister no-op")
 	}
 }

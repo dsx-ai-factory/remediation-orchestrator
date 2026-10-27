@@ -4,13 +4,10 @@
 package mqtt
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
-	pahomqtt "github.com/eclipse/paho.mqtt.golang"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	"go.temporal.io/sdk/client"
@@ -19,8 +16,6 @@ import (
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ssaauth"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
@@ -28,26 +23,14 @@ import (
 const (
 	ensureConnectedScheduleID   = "schedule_mqtt_ensure_connected"
 	ensureConnectedWorkflowName = "ensure_connected"
-
-	connectTimeout = 8 * time.Second
 )
 
 var _ core.ScheduleProvider = (*Module)(nil)
 
 // Module exposes MQTT event sources to Starlark workflows.
 type Module struct {
+	runtime              *Runtime
 	consumerHealthChecks metric.Int64Counter
-	cfg                  *ModuleConfig
-	sc                   signalstore.Client
-	logger               *slog.Logger
-
-	machineStateEntrypoints machineStateEntrypointProvider
-	taskQueue               string
-	executeWorkflow         executeWorkflowFunc
-
-	mu          sync.Mutex
-	registry    *topicRegistry
-	connectFunc func(cfg *ModuleConfig, onConnect pahomqtt.OnConnectHandler, defaultHandler pahomqtt.MessageHandler, logger *slog.Logger) (pahomqtt.Client, error)
 
 	registerFn           temporalutil.ExecuteActivityFunc[registerArgs, registerResult]
 	deregisterWorkflowFn temporalutil.ExecuteActivityFunc[deregisterWorkflowArgs, deregisterWorkflowResult]
@@ -67,9 +50,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, ss *signalstoremod.Module, lo
 	}
 	m := &Module{
 		consumerHealthChecks: healthChecks,
-		cfg:                  cfg,
-		sc:                   ss.Client,
-		logger:               logger,
+		runtime:              newRuntime(cfg, ss.Client, logger),
 	}
 	for _, opt := range opts {
 		opt(m)
@@ -110,126 +91,6 @@ func (m *Module) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {
 			TaskQueue: taskQueue,
 		},
 	}}
-}
-
-func (m *Module) ensureConnected(ctx context.Context) error {
-	registry, err := m.ensureRegistry(ctx)
-	if err != nil {
-		return err
-	}
-	if err := m.refreshMachineStateEntrypoints(ctx, registry); err != nil {
-		return fmt.Errorf("mqtt: refresh machine-state entrypoints: %w", err)
-	}
-	return nil
-}
-
-func (m *Module) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if m.registry != nil {
-		return m.registry, nil
-	}
-
-	cfg, err := m.cfg.connectionConfig(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	tc := temporalutil.ClientFromContext(ctx)
-	if tc == nil {
-		return nil, fmt.Errorf("mqtt: no temporal client available in context")
-	}
-
-	registry, err := newTopicRegistry(nil, tc, m.sc, m.logger)
-	if err != nil {
-		return nil, fmt.Errorf("mqtt: create topic registry: %w", err)
-	}
-	m.registry = registry
-	m.registry.configureMachineStateStarter(m.taskQueue, m.executeWorkflow)
-	if rebuildErr := m.registry.rebuildFromStore(ctx); rebuildErr != nil {
-		m.registry = nil
-		return nil, fmt.Errorf("mqtt: rebuild subscriptions from signalstore: %w", rebuildErr)
-	}
-
-	onConnect := func(_ pahomqtt.Client) {
-		m.registry.resubscribeAll()
-	}
-	defaultHandler := func(c pahomqtt.Client, msg pahomqtt.Message) {
-		m.registry.messageHandler(c, msg)
-	}
-
-	connect := m.connectFunc
-	if connect == nil {
-		connect = defaultConnect
-	}
-	mqttClient, err := connect(&cfg, onConnect, defaultHandler, m.logger)
-	if err != nil {
-		m.registry = nil
-		return nil, err
-	}
-
-	m.logger.Info("connected to MQTT broker", "broker_url", m.cfg.BrokerURL)
-
-	m.registry.setClient(mqttClient)
-	m.registry.resubscribeAll()
-	return m.registry, nil
-}
-
-func defaultConnect(cfg *ModuleConfig, onConnect pahomqtt.OnConnectHandler, defaultHandler pahomqtt.MessageHandler, logger *slog.Logger) (pahomqtt.Client, error) {
-	opts := pahomqtt.NewClientOptions().
-		SetProtocolVersion(4).
-		AddBroker(cfg.BrokerURL).
-		SetClientID(cfg.MQTTClientID).
-		SetAutoReconnect(true).
-		SetAutoAckDisabled(true).
-		SetCleanSession(false).
-		SetOnConnectHandler(onConnect).
-		SetConnectTimeout(connectTimeout).
-		SetDefaultPublishHandler(defaultHandler)
-
-	if cfg.usesTLS() {
-		tlsCfg, err := tlsConfigFromCAPath(cfg.RootCAPath)
-		if err != nil {
-			return nil, err
-		}
-		opts.SetTLSConfig(tlsCfg)
-	}
-
-	if cfg.usesOAuth2() {
-		tokenSource, err := ssaauth.NewTokenSource(ssaauth.Config{
-			TokenURL:         cfg.SSATokenURL,
-			ClientID:         cfg.ClientID,
-			ClientSecretPath: cfg.ClientSecretPath,
-			Scope:            cfg.scope(),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("mqtt: %w", err)
-		}
-		warmCtx, cancel := context.WithTimeout(context.Background(), connectTimeout)
-		if _, err := tokenSource.Token(warmCtx); err != nil {
-			cancel()
-			return nil, fmt.Errorf("mqtt: initial SSA token mint: %w", err)
-		}
-		cancel()
-		opts.SetCredentialsProvider(func() (string, string) {
-			ctx, cancel := context.WithTimeout(context.Background(), connectTimeout)
-			defer cancel()
-			token, err := tokenSource.Token(ctx)
-			if err != nil {
-				logger.Error("mqtt: failed to mint SSA OAuth2 token",
-					"token_url", cfg.SSATokenURL, "error", err)
-				return "oauthtoken", ""
-			}
-			return "oauthtoken", token
-		})
-	}
-
-	mqttClient := pahomqtt.NewClient(opts)
-	if token := mqttClient.Connect(); token.Wait() && token.Error() != nil {
-		return nil, fmt.Errorf("mqtt connect to %s: %w", cfg.BrokerURL, token.Error())
-	}
-	return mqttClient, nil
 }
 
 func (m *Module) Doc() string {

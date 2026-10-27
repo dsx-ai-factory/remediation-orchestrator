@@ -1105,17 +1105,19 @@ func TestEnsureRegistryPrunesMissingWorkflowAndDelivers(t *testing.T) {
 	mqttClient := newMockMQTTClient()
 	connectCalls := 0
 	m := &Module{
-		cfg:    &ModuleConfig{BrokerURL: "tcp://test:1883"},
-		sc:     sc,
-		logger: slogt.New(t),
-		connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, handler pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
-			connectCalls++
-			mqttClient.defaultHandler = handler
-			return mqttClient, nil
+		runtime: &Runtime{
+			cfg:    &ModuleConfig{BrokerURL: "tcp://test:1883"},
+			sc:     sc,
+			logger: slogt.New(t),
+			connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, handler pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
+				connectCalls++
+				mqttClient.defaultHandler = handler
+				return mqttClient, nil
+			},
 		},
 	}
 	ctx := temporalutil.WithClient(context.Background(), tc)
-	if err := m.ensureConnected(ctx); err != nil {
+	if err := m.runtime.ensureConnected(ctx); err != nil {
 		t.Fatalf("ensureConnected failed: %v", err)
 	}
 	if len(sc.removed) != 1 || sc.removed[0] != orphanID.String() {
@@ -1124,7 +1126,7 @@ func TestEnsureRegistryPrunesMissingWorkflowAndDelivers(t *testing.T) {
 	if _, err := m.registerActivity(ctx, registerArgs{Topic: topic, WorkflowID: "new", RunID: "active-run", SignalName: "new-signal"}); err != nil {
 		t.Fatalf("registerActivity failed: %v", err)
 	}
-	if err := m.ensureConnected(ctx); err != nil {
+	if err := m.runtime.ensureConnected(ctx); err != nil {
 		t.Fatalf("subsequent ensureConnected failed: %v", err)
 	}
 	if connectCalls != 1 {

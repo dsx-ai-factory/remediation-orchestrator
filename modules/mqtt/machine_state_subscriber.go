@@ -71,9 +71,9 @@ type Option func(*Module)
 // WithMachineStateWorkflowStarter enables machine-state events to start registered workflows.
 func WithMachineStateWorkflowStarter(entrypoints machineStateEntrypointProvider, taskQueue string, executeWorkflow executeWorkflowFunc) Option {
 	return func(m *Module) {
-		m.machineStateEntrypoints = entrypoints
-		m.taskQueue = taskQueue
-		m.executeWorkflow = executeWorkflow
+		m.runtime.machineStateEntrypoints = entrypoints
+		m.runtime.taskQueue = taskQueue
+		m.runtime.executeWorkflow = executeWorkflow
 	}
 }
 
@@ -112,11 +112,11 @@ func (m *Module) onMachineStateStarFn(s *scriptrt.Session) scriptrt.StarFn {
 	)
 }
 
-func (m *Module) refreshMachineStateEntrypoints(ctx context.Context, registry *topicRegistry) error {
-	if m.machineStateEntrypoints == nil {
+func (r *Runtime) refreshMachineStateEntrypoints(ctx context.Context, registry *topicRegistry) error {
+	if r.machineStateEntrypoints == nil {
 		return nil
 	}
-	entrypoints, err := m.machineStateEntrypoints.GetLatestEntrypoints(ctx, EntrypointTypeOnMachineState)
+	entrypoints, err := r.machineStateEntrypoints.GetLatestEntrypoints(ctx, EntrypointTypeOnMachineState)
 	if err != nil {
 		return err
 	}
