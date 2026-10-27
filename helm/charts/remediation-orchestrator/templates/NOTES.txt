@@ -26,7 +26,7 @@ The service answers users only through {{ ternary "Teleport" "the proxy" (eq .Va
 helm test {{ .Release.Name }} --namespace {{ .Release.Namespace }} --logs
 
 /healthz and /readyz are shallow process checks. /status tests dependencies.
-Existing Secret/ConfigMap updates require an explicit Deployment rollout.
+Existing Secret/ConfigMap updates require an explicit {{ .Values.workload.kind }} rollout.
 {{- if and (not .Values.telemetry.metricsEndpoint) (not .Values.telemetry.tracesEndpoint) }}
 
 No OpenTelemetry endpoint is set. The binary then uses its own default

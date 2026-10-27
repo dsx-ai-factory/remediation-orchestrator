@@ -37,9 +37,17 @@ and the security contexts read below are present and well typed. */ -}}
 {{- /* Shared resource names must meet Service naming requirements. */ -}}
 {{- $fullname := include "remediation-orchestrator.fullname" . -}}
 {{- if not (regexMatch "^[a-z]" $fullname) }}{{ fail (printf "the generated resource name %q must start with a lowercase letter to be a valid Kubernetes Service name; set fullnameOverride to a letter-leading name or use a letter-leading release name" $fullname) }}{{ end }}
+{{- if and (eq $v.workload.kind "StatefulSet") (not (deepEqual $v.deploymentStrategy (dict "type" "Recreate"))) }}{{ fail "deploymentStrategy applies only to workload.kind=Deployment; keep the default when using StatefulSet" }}{{ end }}
+{{- with $v.workload.selectorLabels }}
+{{- if or (ne (index . "app.kubernetes.io/name") (include "remediation-orchestrator.name" $)) (ne (index . "app.kubernetes.io/instance") $.Release.Name) }}{{ fail "workload.selectorLabels must include the chart's app.kubernetes.io/name and app.kubernetes.io/instance labels" }}{{ end }}
+{{- if and (hasKey . "app.kubernetes.io/component") (ne (index . "app.kubernetes.io/component") "remediation-orchestrator") }}{{ fail "workload.selectorLabels app.kubernetes.io/component must be remediation-orchestrator when present" }}{{ end }}
+{{- range $key, $value := . }}
+{{- if or (gt (len $value) 63) (not (regexMatch "^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$" $value)) }}{{ fail (printf "workload.selectorLabels value for %q must be an empty string or a Kubernetes label value of at most 63 characters, starting and ending with a letter or digit" $key) }}{{ end }}
+{{- end }}
+{{- end }}
 
 {{- /* Label and annotation keys. The schema cannot report a map key at the right location, so this check names the map. */ -}}
-{{- $keyMaps := dict "commonLabels" $v.commonLabels "commonAnnotations" $v.commonAnnotations "podLabels" $v.podLabels "podAnnotations" $v.podAnnotations "nodeSelector" $v.nodeSelector "service.annotations" $v.service.annotations "ingress.annotations" $v.ingress.annotations "serviceAccount.annotations" $v.serviceAccount.annotations "httpRoute.annotations" $v.httpRoute.annotations "metrics.serviceMonitor.labels" $v.metrics.serviceMonitor.labels "temporal.uiProxy.networkPolicy.webPodSelector" $v.temporal.uiProxy.networkPolicy.webPodSelector "auth.teleport.serviceLabels" $teleport.serviceLabels "auth.teleport.serviceAnnotations" $teleport.serviceAnnotations }}
+{{- $keyMaps := dict "commonLabels" $v.commonLabels "commonAnnotations" $v.commonAnnotations "podLabels" $v.podLabels "workload.selectorLabels" $v.workload.selectorLabels "podAnnotations" $v.podAnnotations "nodeSelector" $v.nodeSelector "service.annotations" $v.service.annotations "ingress.annotations" $v.ingress.annotations "serviceAccount.annotations" $v.serviceAccount.annotations "httpRoute.annotations" $v.httpRoute.annotations "metrics.serviceMonitor.labels" $v.metrics.serviceMonitor.labels "temporal.uiProxy.networkPolicy.webPodSelector" $v.temporal.uiProxy.networkPolicy.webPodSelector "auth.teleport.serviceLabels" $teleport.serviceLabels "auth.teleport.serviceAnnotations" $teleport.serviceAnnotations }}
 {{- range $owner, $map := $keyMaps }}
 {{- range $key, $_ := $map }}
 {{- $parts := splitn "/" 2 $key }}

@@ -10,6 +10,7 @@
         "publicUrl",
         "environmentId",
         "replicaCount",
+        "workload",
         "deploymentStrategy",
         "revisionHistoryLimit",
         "resources",
@@ -108,6 +109,23 @@
         "replicaCount": {
             "type": "integer",
             "minimum": 1
+        },
+        "workload": {
+            "type": "object",
+            "required": ["kind", "selectorLabels"],
+            "additionalProperties": false,
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["Deployment", "StatefulSet"]
+                },
+                "selectorLabels": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                }
+            }
         },
         "environmentId": {
             "type": "string"

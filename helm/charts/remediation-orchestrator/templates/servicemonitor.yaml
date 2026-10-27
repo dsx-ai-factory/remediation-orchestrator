@@ -22,7 +22,7 @@ spec:
       - {{ .Release.Namespace | quote }}
   selector:
     matchLabels:
-      {{- include "remediation-orchestrator.selectorLabels" . | nindent 6 }}
+      {{- include "remediation-orchestrator.componentSelectorLabels" (dict "root" . "component" "remediation-orchestrator") | nindent 6 }}
   endpoints:
     - port: http
       path: /metrics

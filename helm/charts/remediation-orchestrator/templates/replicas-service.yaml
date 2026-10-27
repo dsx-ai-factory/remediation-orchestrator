@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+{{- if eq .Values.workload.kind "StatefulSet" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-replicas" (include "remediation-orchestrator.fullname" .) | quote }}
+  labels:
+    {{- include "remediation-orchestrator.componentLabels" (dict "root" . "component" "replicas") | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - name: http
+      port: 6787
+      targetPort: http
+      protocol: TCP
+    {{- range $name, $extRaw := .Values.extensions }}
+    {{- $ext := $extRaw | default dict }}
+    {{- range $ext.ports }}
+    - name: {{ .name | quote }}
+      port: {{ .containerPort }}
+      targetPort: {{ .name | quote }}
+      protocol: {{ .protocol | default "TCP" }}
+    {{- end }}
+    {{- end }}
+  selector:
+    {{- include "remediation-orchestrator.selectorLabels" . | nindent 4 }}
+{{- end }}
