@@ -35,6 +35,7 @@ go_swag(
     tags = ["no-remote"],
     visibility = ["//visibility:public"],
     deps = [
+        "//modules/screentest",
         "//modules/slurm",
         "//sdk/scriptindexer",
         "//sdk/scriptserver",

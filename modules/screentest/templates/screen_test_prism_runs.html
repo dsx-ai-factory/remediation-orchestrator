@@ -1,0 +1,101 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+{{if .Table}}
+<style>
+    /* The table wraps every cell body in a shrink-to-fit flex row, so the strip
+       reaches the column edges only if that wrapper is stretched too. Keyed on
+       the class because "timeline" is also a column id on other tables. */
+    .prism-timeline-col > div {
+        width: 100%;
+    }
+
+    .prism-timeline-cell {
+        display: block;
+        width: 100%;
+        min-width: 0;
+    }
+
+    /* border-box keeps the padding inside the column; content-box spilled the
+       end dots into the next one. */
+    .prism-timeline {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        box-sizing: border-box;
+        width: 100%;
+        padding: 0 4px;
+    }
+
+    /* Rail behind the dots, so the five read as one sequence. */
+    .prism-timeline::before {
+        content: '';
+        position: absolute;
+        left: 4px;
+        right: 4px;
+        top: 50%;
+        height: 2px;
+        transform: translateY(-50%);
+        background: var(--nve-ref-border-color-muted);
+    }
+
+    /* Ring in the row background makes the rail pass behind each dot rather
+       than through it. */
+    .prism-timeline-stage {
+        position: relative;
+        display: inline-flex;
+        border-radius: 50%;
+        box-shadow: 0 0 0 3px var(--prism-rail-mask, var(--nve-sys-layer-container-background));
+    }
+
+    /* Even rows carry the accent stripe, so the ring must match it or it paints
+       a pale halo. Mirrors the shared table template's striping selector. */
+    #table-prism-runs-table nve-grid[stripe] > nve-grid-row:nth-of-type(even) .prism-timeline-stage {
+        --prism-rail-mask: var(--nve-sys-layer-container-accent-background);
+    }
+
+    /* A bare dot is a hard pointer target; this grows the hover area without
+       moving the dot or changing the row height. */
+    .prism-timeline-stage::after {
+        content: '';
+        position: absolute;
+        inset: -6px;
+        border-radius: 50%;
+    }
+
+    .prism-legend td {
+        padding: 2px 0;
+    }
+
+    .prism-legend td:first-child {
+        padding-right: 8px;
+        white-space: nowrap;
+    }
+</style>
+<p nve-text="body sm muted">One row per run summary. Select a workflow to open its screen test report.</p>
+{{if or .NoAnalyses .PrismDisabled}}
+<nve-alert status="muted">
+    {{if .PrismDisabled}} Failure classification is turned off for this cluster, so runs from now on read <em>NOT ANALYZED</em> under Choice with a blank PRISM
+    status. Earlier verdicts are unaffected. {{else}} No run has been classified yet, so Choice reads <em>NOT ANALYZED</em> and PRISM status is blank on every
+    row. Verdicts appear as classification catches up. {{end}} Runs are still listed.
+</nve-alert>
+{{end}} {{.Legend}} {{.Table}}
+<script type="module">
+    // The call, not a static <nve-tooltip>, is what installs the pointerenter
+    // delegation. showOnlyWhenTruncated must stay off: the trigger is a dot, so
+    // scrollWidth never exceeds clientWidth and the tooltip would never open.
+    window.maestro.useSharedTooltip({ id: 'prism-timeline-tooltip' })
+</script>
+{{else}}
+<p nve-text="body">
+    No screen test run summaries on this cluster yet. Rows appear here once screen tests have run, whether or not PRISM has classified them. To browse workflows
+    directly, see
+    <a
+        href="/screen-test"
+        nve-text="link"
+        >Search Runs</a
+    >.
+</p>
+{{end}}{{end}}

@@ -1,0 +1,119 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package screentest
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+)
+
+// runFailureResponse is one recorded failure within an orchestration. The
+// analysis fields are nullable: regex and agent classifiers fill different ones.
+type runFailureResponse struct {
+	FailureID                 int64     `json:"failure_id"`
+	SummaryID                 int64     `json:"summary_id"`
+	ResultID                  int64     `json:"result_id"`
+	ChildRunID                string    `json:"child_run_id"`
+	TestName                  string    `json:"test_name"`
+	TestStep                  *string   `json:"test_step" extensions:"x-nullable"`
+	ErrorMessage              string    `json:"error_message"`
+	NormalizedReason          *string   `json:"normalized_reason" extensions:"x-nullable"`
+	FailureCategory           *string   `json:"failure_category" extensions:"x-nullable"`
+	OperatorCategory          *string   `json:"operator_category" extensions:"x-nullable"`
+	FailureSeverity           *string   `json:"failure_severity" extensions:"x-nullable"`
+	LikelyRootCause           *string   `json:"likely_root_cause" extensions:"x-nullable"`
+	ClassificationState       string    `json:"classification_state"`
+	ClassifierSource          *string   `json:"classifier_source" extensions:"x-nullable"`
+	ClassificationDescription *string   `json:"classification_description" extensions:"x-nullable"`
+	Overridden                bool      `json:"overridden"`
+	CreatedAt                 time.Time `json:"created_at"`
+}
+
+type runFailuresResponse = pageResponse[runFailureResponse]
+
+// @Summary List failures for a screen test orchestration
+// @Description Returns the failures recorded across one orchestration's runs, each with its classification state. classification_state is always present; pending means no classifier has processed the failure. The remaining analysis fields are nullable, since classifiers produce different evidence. When operator_category is set it supersedes failure_category, which is the precedence the report page applies; both are returned so a caller can see the original classifier output. overridden is the flag on the failure's parent result, matching /test-results; the same key on /summaries is the run-level flag and the two can disagree. A dismissed failure is still listed here, and its result may report PASSED on /test-results. Rows are ordered oldest run first, and unlike /summaries this endpoint also lists failures from an orchestration that is still running.
+// @Tags screen-test
+// @Produce json
+// @Param workflowID path string true "Orchestration workflow ID"
+// @Param page query int false "1-based page number" default(1)
+// @Param page_size query int false "Failures per page (1-200)" default(100)
+// @Success 200 {object} runFailuresResponse
+// @Failure 400 {string} string "Bad Request"
+// @Failure 404 {string} string "Not Found"
+// @Failure 500 {string} string "Internal Server Error"
+// @Router /api/v1/screen-test/runs/{workflowID}/failures [get]
+func (m *Module) apiRunFailures(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	workflowID := strings.TrimSpace(r.PathValue("workflowID"))
+	if workflowID == "" {
+		http.Error(w, "workflowID path segment is required", http.StatusBadRequest)
+		return
+	}
+
+	query := r.URL.Query()
+
+	if err := validateQueryParams(query, "page", "page_size"); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	page, err := parsePositiveIntParam(query, "page", 1, results.MaxPage)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	pageSize, err := parsePositiveIntParam(query, "page_size", apiScreenTestDefaultPageSize, results.MaxPageSize)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	if !m.ensureOrchestrationExists(w, r, workflowID) {
+		return
+	}
+
+	result, err := m.resultsStore.GetFailuresForWorkflow(ctx, workflowID, page, pageSize)
+	if err != nil {
+		m.logger.Error("failed to query screen test failures", "error", err, "workflow_id", workflowID)
+		http.Error(w, "failed to query screen test failures", http.StatusInternalServerError)
+		return
+	}
+
+	rows := make([]runFailureResponse, 0, len(result.Rows))
+	for _, f := range result.Rows {
+		rows = append(rows, runFailureResponse{
+			FailureID:                 f.FailureID,
+			SummaryID:                 f.SummaryID,
+			ResultID:                  f.ResultID,
+			ChildRunID:                f.ChildRunID,
+			TestName:                  f.TestName,
+			TestStep:                  f.TestStep,
+			ErrorMessage:              f.ErrorMessage,
+			NormalizedReason:          f.NormalizedReason,
+			FailureCategory:           f.FailureCategory,
+			OperatorCategory:          f.OperatorCategory,
+			FailureSeverity:           f.FailureSeverity,
+			LikelyRootCause:           f.LikelyRootCause,
+			ClassificationState:       f.ClassificationState,
+			ClassifierSource:          f.ClassifierSource,
+			ClassificationDescription: f.ClassificationDescription,
+			Overridden:                f.Overridden,
+			CreatedAt:                 f.CreatedAt,
+		})
+	}
+
+	m.writeJSON(w, r, runFailuresResponse{
+		Data:       rows,
+		TotalCount: result.TotalCount,
+		Page:       page,
+		PageSize:   pageSize,
+		HasMore:    hasMorePages(page, pageSize, len(rows), result.TotalCount, results.MaxPage),
+	})
+}

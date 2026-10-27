@@ -1,0 +1,229 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package screentest
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+)
+
+func TestSplitTouchlessLogHostnameFilter(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  []string
+	}{
+		{"single", "host-a", []string{"host-a"}},
+		{"multiple", "host-a,host-b,host-c", []string{"host-a", "host-b", "host-c"}},
+		{"whitespace and empty entries collapse", " host-a ,, host-b ,", []string{"host-a", "host-b"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := splitTouchlessLogHostnameFilter(tc.value)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("splitTouchlessLogHostnameFilter(%q) = %v, want %v", tc.value, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestTouchlessLogSQL_HostnameFilterMatchesAny proves a comma-separated hostname filter (as
+// built by the missing-badge link) becomes an ANY() match over all hostnames, not just the
+// first -- the same query path a single-hostname link already exercises.
+func TestTouchlessLogSQL_HostnameFilterMatchesAny(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.New().String())
+
+	parts, err := touchlessLogSQL(ctx, htmlutil.TableRequest{
+		Filters: map[string]string{"hostname": "host-a, host-b"},
+	}, &Module{pool: pool})
+	if err != nil {
+		t.Fatalf("touchlessLogSQL: %v", err)
+	}
+
+	wantHostnames := []string{"host-a", "host-b"}
+	gotHostnames, ok := parts.args["filter_hostname"].([]string)
+	if !ok || !reflect.DeepEqual(gotHostnames, wantHostnames) {
+		t.Fatalf("args[filter_hostname] = %v, want %v", parts.args["filter_hostname"], wantHostnames)
+	}
+	if !strings.Contains(parts.whereSQL, "= ANY(@filter_hostname)") {
+		t.Fatalf("whereSQL = %q, want it to contain an ANY(@filter_hostname) match", parts.whereSQL)
+	}
+}
+
+// TestTouchlessLogSQL_LatestOnlyOverridesOrder proves latest_only forces the fixed
+// (hostname, created_at DESC) order DISTINCT ON requires, regardless of any sort/group the
+// request also asked for.
+func TestTouchlessLogSQL_LatestOnlyOverridesOrder(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := withTouchlessLogLatestOnly(tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.New().String()), true)
+
+	parts, err := touchlessLogSQL(ctx, htmlutil.TableRequest{
+		SortColumn: "phase",
+		GroupBy:    "domain_name",
+	}, &Module{pool: pool})
+	if err != nil {
+		t.Fatalf("touchlessLogSQL: %v", err)
+	}
+	if !parts.latestOnly {
+		t.Fatal("parts.latestOnly = false, want true")
+	}
+	wantOrder := "ORDER BY t.hostname ASC, t.created_at DESC"
+	if parts.orderSQL != wantOrder {
+		t.Fatalf("orderSQL = %q, want %q", parts.orderSQL, wantOrder)
+	}
+}
+
+// TestTouchlessLogGetData_LatestOnlyCollapsesToOneRowPerHostname proves latest_only mode
+// returns exactly one row per hostname -- the most recent transition -- instead of every
+// matching row, since a hostname can accumulate hundreds of them over its history.
+func TestTouchlessLogGetData_LatestOnlyCollapsesToOneRowPerHostname(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
+
+	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-many", "many-transitions-host",
+		pipeline.NodeTransitionPhaseStarted, pipeline.PhaseSNST, pipeline.PhaseStatusInProgress, pipeline.PhaseSNST)
+	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-many", "many-transitions-host",
+		pipeline.NodeTransitionPhasePassed, pipeline.PhaseSNST, pipeline.PhaseStatusPassed, pipeline.PhaseMNST)
+	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-many", "many-transitions-host",
+		pipeline.NodeTransitionMovedToNextPhaseReservation, pipeline.PhaseMNST, pipeline.PhaseStatusDiscovered, pipeline.PhaseMNST)
+	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-other", "other-host",
+		pipeline.NodeTransitionPhaseStarted, pipeline.PhaseSNST, pipeline.PhaseStatusInProgress, pipeline.PhaseSNST)
+
+	provider := &touchlessLogProvider{module: &Module{pool: pool}}
+	data, err := provider.GetData(withTouchlessLogLatestOnly(ctx, true), htmlutil.TableRequest{
+		Page:     1,
+		PageSize: 50,
+		Filters:  map[string]string{"hostname": "many-transitions-host,other-host"},
+	})
+	if err != nil {
+		t.Fatalf("GetData: %v", err)
+	}
+	if data.TotalItems != 2 {
+		t.Fatalf("TotalItems = %d, want 2 (one per hostname)", data.TotalItems)
+	}
+	if len(data.Rows) != 2 {
+		t.Fatalf("len(Rows) = %d, want 2", len(data.Rows))
+	}
+
+	rowByHostname := map[string]map[string]any{}
+	for _, row := range data.Rows {
+		m, ok := row.(map[string]any)
+		if !ok {
+			t.Fatalf("row = %#v, want map[string]any", row)
+		}
+		rowByHostname[m["hostname"].(string)] = m
+	}
+	many, ok := rowByHostname["many-transitions-host"]
+	if !ok {
+		t.Fatal("missing row for many-transitions-host")
+	}
+	wantTransitionType := string(pipeline.NodeTransitionMovedToNextPhaseReservation)
+	if many["transition_type"] != wantTransitionType {
+		t.Fatalf("many-transitions-host transition_type = %v, want %q (the last transition applied)", many["transition_type"], wantTransitionType)
+	}
+}
+
+// TestTouchlessLogGetData_IsMissingColumnAndFilter proves is_missing is computed live per row
+// (not from a caller-supplied snapshot) and that filter_is_missing=true restricts the result
+// set to exactly that set -- the behavior the MISSING tile's link now depends on instead of
+// enumerating a capped hostname list itself.
+func TestTouchlessLogGetData_IsMissingColumnAndFilter(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantUUID.String())
+	pipelineRun := createTouchlessPipelineRunForUITest(t, ctx, pool, tenantUUID)
+
+	registerNode := func(datacenterNodeID, hostname string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `
+			INSERT INTO datacenter_nodes (tenant_uuid, datacenter_node_id, cluster_id, hostname, version, sync_status, last_synced_at)
+			VALUES ($1, $2, 'test-cluster', $3, 0, 'current'::sync_status_enum, now())
+		`, tenantUUID, datacenterNodeID, hostname); err != nil {
+			t.Fatalf("register node %s: %v", hostname, err)
+		}
+	}
+
+	// Live-placed in the SNST/MNST reservation -> not missing.
+	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-live", "live-host",
+		pipeline.NodeTransitionMovedToNextPhaseReservation, pipeline.PhaseSNST, pipeline.PhaseStatusDiscovered, pipeline.PhaseSNST)
+	placeTouchlessNodesInSlurmReservation(t, ctx, pool, touchlessPipelineSNSTMNSTReservation, "live-host")
+	registerNode("dcn-live", "live-host")
+
+	// Registered (node-live) but never placed -> missing.
+	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-stale", "stale-host",
+		pipeline.NodeTransitionMovedToNextPhaseReservation, pipeline.PhaseSNST, pipeline.PhaseStatusDiscovered, pipeline.PhaseSNST)
+	registerNode("dcn-stale", "stale-host")
+
+	// Registered (node-live) but never placed, in a different phase -> missing, proving the
+	// column reflects the flattened set across every tracked phase, not just SNST.
+	applyTouchlessTransitionForUITestWithHostname(t, ctx, pool, pipelineRun.ID, "dcn-mrst-stale", "mrst-stale-host",
+		pipeline.NodeTransitionPhaseStarted, pipeline.PhaseMRST, pipeline.PhaseStatusInProgress, pipeline.PhaseMRST)
+	registerNode("dcn-mrst-stale", "mrst-stale-host")
+
+	module := &Module{pool: pool, slurmProvider: &mockSlurmProvider{}}
+	provider := &touchlessLogProvider{module: module}
+
+	t.Run("unfiltered rows carry a per-row is_missing value", func(t *testing.T) {
+		data, err := provider.GetData(ctx, htmlutil.TableRequest{
+			Page:     1,
+			PageSize: 50,
+			Filters:  map[string]string{"hostname": "live-host,stale-host,mrst-stale-host"},
+		})
+		if err != nil {
+			t.Fatalf("GetData: %v", err)
+		}
+		isMissingByHostname := map[string]bool{}
+		for _, row := range data.Rows {
+			m, ok := row.(map[string]any)
+			if !ok {
+				t.Fatalf("row = %#v, want map[string]any", row)
+			}
+			isMissingByHostname[m["hostname"].(string)] = m["is_missing"].(bool)
+		}
+		if isMissingByHostname["live-host"] {
+			t.Error("live-host is_missing = true, want false (placed in its live reservation)")
+		}
+		if !isMissingByHostname["stale-host"] {
+			t.Error("stale-host is_missing = false, want true (never placed)")
+		}
+		if !isMissingByHostname["mrst-stale-host"] {
+			t.Error("mrst-stale-host is_missing = false, want true (never placed, different phase)")
+		}
+	})
+
+	t.Run("filter_is_missing=true restricts to the missing set", func(t *testing.T) {
+		data, err := provider.GetData(ctx, htmlutil.TableRequest{
+			Page:     1,
+			PageSize: 50,
+			Filters:  map[string]string{"hostname": "live-host,stale-host", "is_missing": "true"},
+		})
+		if err != nil {
+			t.Fatalf("GetData: %v", err)
+		}
+		if data.TotalItems != 1 {
+			t.Fatalf("TotalItems = %d, want 1", data.TotalItems)
+		}
+		if len(data.Rows) != 1 {
+			t.Fatalf("len(Rows) = %d, want 1", len(data.Rows))
+		}
+		row, ok := data.Rows[0].(map[string]any)
+		if !ok {
+			t.Fatalf("row = %#v, want map[string]any", data.Rows[0])
+		}
+		if row["hostname"] != "stale-host" {
+			t.Fatalf("hostname = %v, want stale-host", row["hostname"])
+		}
+	})
+}

@@ -1,0 +1,86 @@
+classDiagram
+    direction TB
+
+    class FitnessDecisionRecord {
+        +string schema_version
+        +string record_id
+        -string content_hash
+        +target subject
+        +string fitness_policy_schema_policy_id
+        +string fitness_policy_schema_policy_version
+        +decided_by decided_by
+        +datetime decided_at
+        +enum fitness_verdict
+        +assessment[] assessments
+        -artifact[] artifacts
+    }
+
+    class artifact {
+        +string artifact_id
+        +string name
+        +string location_uri
+        -string artifact_type
+        -string media_type
+        -string encoding
+        -integer size_bytes
+        -checksum checksum
+        -datetime expires_at
+        -string[] access_roles
+    }
+
+    class assessment {
+        +string requirement_id
+        +enum requirement_outcome
+        -result_evidence[] result_evidence
+        -member_evidence[] member_evidence
+    }
+
+    class member_evidence {
+        +target member
+        +assessment[] assessments
+        +enum counted_as
+    }
+
+    class result_evidence {
+        +string test_results_record_id
+        +string test_results_content_hash
+        +string test_results_result_id
+        +enum counted_as
+        -target[] targets
+    }
+
+    class target {
+        +target_identifier[] target_identifiers
+        +enum target_type
+        -target_identifier parent_target_identifier
+    }
+
+    class target_identifier {
+        +string target_id
+        +enum target_id_type
+    }
+
+    class decided_by {
+        <<inline>>
+        +string name
+        +string version
+    }
+
+    class checksum {
+        <<inline>>
+        +string algorithm
+        +string value
+    }
+
+    FitnessDecisionRecord "1" *-- "*" artifact : artifacts
+    FitnessDecisionRecord "1" *-- "*" assessment : assessments
+    FitnessDecisionRecord "1" *-- "1" decided_by : decided_by
+    FitnessDecisionRecord "1" *-- "1" target : subject
+    artifact "1" *-- "1" checksum : checksum
+    assessment "1" *-- "*" member_evidence : member_evidence
+    assessment "1" *-- "*" result_evidence : result_evidence
+    member_evidence "1" *-- "*" assessment : assessments
+    member_evidence "1" *-- "1" target : member
+    result_evidence "1" *-- "*" target : targets
+    target "1" *-- "*" target_identifier : target_identifiers, parent_target_identifier
+

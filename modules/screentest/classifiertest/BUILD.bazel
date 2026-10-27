@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "classifiertest",
+    srcs = [
+        "accuracy.go",
+        "doc.go",
+        "golden.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/classifiertest",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "classifiertest_test",
+    srcs = [
+        "golden_test.go",
+        "regex_accuracy_test.go",
+    ],
+    data = glob(["testdata/**"]),
+    embed = [":classifiertest"],
+    deps = [
+        "//modules/screentest",
+        "//modules/screentest/results",
+        "//modules/screentest/results/parser",
+    ],
+)

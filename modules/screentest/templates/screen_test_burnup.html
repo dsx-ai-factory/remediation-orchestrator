@@ -1,0 +1,51 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<section nve-layout="column gap:md align:horizontal-stretch">
+    {{if .SiblingHref}}
+    <div nve-layout="row">
+        <nve-button container="flat">
+            <a href="{{.SiblingHref}}">{{.SiblingLabel}}</a>
+        </nve-button>
+    </div>
+    {{end}}
+
+    <section
+        nve-layout="row gap:md"
+        style="flex-wrap: wrap"
+    >
+        <nve-card style="flex: 0 1 220px; min-width: 220px">
+            <div nve-layout="column gap:sm pad:md">
+                <span nve-text="muted uppercase">{{.KnownLabel}}</span>
+                <span
+                    nve-text="heading"
+                    style="font-size: 2.5rem; font-weight: 700"
+                    >{{.Series.TotalKnown}}</span
+                >
+            </div>
+        </nve-card>
+        <nve-card style="flex: 0 1 220px; min-width: 220px">
+            <div nve-layout="column gap:sm pad:md">
+                <span nve-text="muted uppercase">In Progress</span>
+                <span
+                    nve-text="heading"
+                    style="font-size: 2.5rem; font-weight: 700"
+                    >{{.Series.InProgress}}</span
+                >
+            </div>
+        </nve-card>
+    </section>
+
+    <div id="{{.MountID}}"></div>
+    <script
+        id="{{.DataID}}"
+        type="application/json"
+    >
+        {{marshalJS .Series}}
+    </script>
+
+    {{.Table}}
+</section>
+
+{{staticEntry .BundleName}} {{end}}

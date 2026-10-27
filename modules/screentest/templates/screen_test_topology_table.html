@@ -1,0 +1,26 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+{{if .TopologyAvailable}} {{.Table}} {{else}}
+<nve-card nve-layout="">
+    <nve-card-header>
+        <h2 nve-text="heading">No Topology Available</h2>
+    </nve-card-header>
+    <nve-card-content>
+        <p nve-text="body">NVLink topology is not available for this tenant. Please ask your administrator to configure a topology provider.</p>
+        <p nve-text="body"
+            >Refer to {{if .TenantConfigHref}}<a
+                nve-text="link"
+                href="{{.TenantConfigHref}}"
+                >{{end}}your configuration{{if .TenantConfigHref}}</a
+            >{{end}} for more details.</p
+        >
+    </nve-card-content>
+</nve-card>
+{{end}}
+
+<script type="module">
+    maestro.useSharedTooltip({ id: 'nodes-tooltip' })
+</script>
+{{end}}

@@ -1,0 +1,12 @@
+graph TD
+    ST[Screen Test v3<br/>orchestration completes] --> DP[Dispatch one run analysis<br/>per non-passing summary]
+    DP --> RX["Step 1: Fixed rules<br/>first matching rule sets the category"]
+    RX -->|no rule matched| AG["Step 2: Per-failure agent<br/>up to 20 failures per summary,<br/>shared 500k-token budget"]
+    RX -->|rule matched| SH["Shadow mode (optional)<br/>agent verdict stored for comparison,<br/>live category unchanged"]
+    RX --> REC
+    AG --> REC["Step 3: Recommendation agent<br/>suggests a next action"]
+    REC --> OUT[Saved analysis<br/>status, recommendation, reason]
+    OUT --> UI[Screen Test report<br/>and PRISM pages]
+    UI --> OP[Operator reviews and<br/>decides the next action]
+    OP -->|Confirm or Edit category| LBL[Operator label stored<br/>with correction history]
+    LBL -.->|context for later analyses only,<br/>no rerun| AG

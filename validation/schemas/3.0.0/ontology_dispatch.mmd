@@ -1,0 +1,93 @@
+classDiagram
+    direction TB
+
+    class DispatchMessage {
+        +string schema_version
+        +string message_id
+        +string correlation_id
+        -framework framework
+        +enum kind
+        +string sender
+        +datetime sent_at
+        -test_invocation_body test_invocation
+        -test_cancel_body test_cancel
+        -command_body command
+    }
+
+    class capture {
+        +string output_sink
+        -enum delivery
+    }
+
+    class command_body {
+        +string name
+        -target[] targets
+        +object arguments
+    }
+
+    class criterion {
+        +string criterion_id
+        +string metric_name
+        +enum operation
+        -number/string/boolean limit
+        -number min
+        -number max
+        -enum level
+        -string source
+        -string version
+    }
+
+    class framework {
+        +string name
+        +string version
+    }
+
+    class invocation {
+        +string invocation_id
+        +test_entry_point test_entry_point
+        +target[] targets
+        -criterion[] criteria
+        -object framework_options
+    }
+
+    class target {
+        +target_identifier[] target_identifiers
+        +enum target_type
+        -target_identifier parent_target_identifier
+    }
+
+    class target_identifier {
+        +string target_id
+        +enum target_id_type
+    }
+
+    class test_cancel_body {
+        +string[] invocation_ids
+        +enum mode
+    }
+
+    class test_invocation_body {
+        +invocation[] invocations
+        -capture capture
+        -object framework_config
+    }
+
+    class test_entry_point {
+        <<inline>>
+        +string reference
+        +string test_type
+    }
+
+    DispatchMessage "1" *-- "1" command_body : command
+    DispatchMessage "1" *-- "1" framework : framework
+    DispatchMessage "1" *-- "1" test_cancel_body : test_cancel
+    DispatchMessage "1" *-- "1" test_invocation_body : test_invocation
+    command_body "1" *-- "*" target : targets
+    invocation "1" *-- "*" criterion : criteria
+    invocation "1" *-- "*" target : targets
+    invocation "1" *-- "1" test_entry_point : test_entry_point
+    target "1" *-- "*" target_identifier : target_identifiers, parent_target_identifier
+    test_invocation_body "1" *-- "1" capture : capture
+    test_invocation_body "1" *-- "*" invocation : invocations
+
+    test_cancel_body ..> invocation : invocation_ids

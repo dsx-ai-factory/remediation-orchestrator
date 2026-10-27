@@ -1,0 +1,299 @@
+[
+    {
+        "error_message": "DCGMI failed tests:[TestResult(category='Deployment', name='software', status='Fail', entity_group='GPU', entity_id=0, info='', warnings=''), TestResult(category='Deployment', name='software', status='Fail', entity_group='GPU', entity_id=1, info='', warnings=''), TestResult(category='Deployment', name='software', status='Fail', entity_group='GPU', entity_id=2, info='', warnings=''), TestResult(category='Deployment', name='software', status='Fail', entity_group='GPU', entity_id=3, info='', warnin",
+        "test_name": "dcgmi",
+        "hostname": "node-001",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "DCGMI generic failure; domain GPU; rule output depends on specific test that failed",
+        "pass_criteria": {
+            "confidence_min": 0.55
+        }
+    },
+    {
+        "error_message": "DCGMI failed tests:[TestResult(category='Hardware', name='memory', status='Fail', entity_group='GPU', entity_id=0, info=['Allocated 1024 bytes (25.0%)'], warnings=''), TestResult(category='Hardware', name='memory', status='Fail', entity_group='GPU', entity_id=1, info=['Allocated 1024 bytes (25.0%)'], warnings=''), TestResult(category='Hardware', name='memory', status='Fail', entity_group='GPU', entity_id=2, info=['Allocated 1024 bytes (25.0%)'], warnings=''), TestResult(c",
+        "test_name": "dcgmi",
+        "hostname": "node-002",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "DCGMI memory test failure; domain GPU (memory subsystem on GPU); no rule fires (DCGMI tokens absent from classifier rules) — dcgmi-rule-coverage-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "DCGMI failed tests:[TestResult(category='Hardware', name='eud', status='Fail', entity_group='GPU', entity_id=0, info='', warnings=[{'error_category': 7, 'error_id': 95, 'error_severity': 2, 'warning': '[[EUD]] test Memory:1 failed with code 1 Error : cannot allocate memory'}]), TestResult(category='Hardware', name='eud', status='Fail', entity_group='GPU', entity_id=1, info='', warnings=[{'error_category': 7, 'error_id': 95, 'error_severity': 2, 'warning': '[[EUD]] test Memory:1 failed with c",
+        "test_name": "dcgmi",
+        "hostname": "node-003",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "DCGMI EUD memory-allocation failure; domain GPU (memory subsystem on GPU); no rule fires (DCGMI tokens absent from classifier rules) — dcgmi-rule-coverage-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "DCGMI failed tests:[TestResult(category='Stress', name='targeted_power', status='Fail', entity_group='GPU', entity_id=0, info='', warnings=[{'error_category': 14, 'error_id': 63, 'error_severity': 4, 'warning': 'Max power of 10.0 did not reach desired power minimum target_power_min_ratio of 20.0 for GPU 0 Verify that the clock speeds and GPU utilization are high.'}]), TestResult(category='Stress', name='targeted_power', status='Fail', entity_group='GPU', entity_id=3, info='', warnings=[{'error",
+        "test_name": "dcgmi",
+        "hostname": "node-004",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "DCGMI targeted_power stress failure; domain GPU (power-management subsystem on GPU); no rule fires (DCGMI tokens absent from classifier rules) — dcgmi-rule-coverage-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "DCGMI failed tests:[TestResult(category='Stress', name='targeted_power', status='Fail', entity_group='GPU', entity_id=0, info='', warnings=[{'error_category': 14, 'error_id': 63, 'error_severity': 4, 'warning': 'Max power of 10.0 did not reach desired power minimum target_power_min_ratio of 20.0 for GPU 0 Verify that the clock speeds and GPU utilization are high.'}]), TestResult(category='Stress', name='targeted_power', status='Fail', entity_group='GPU', entity_id=3, info='', warnings=[{'error",
+        "test_name": "dcgmi",
+        "hostname": "node-005",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "DCGMI targeted_power stress failure; domain GPU (power-management subsystem on GPU); no rule fires (DCGMI tokens absent from classifier rules) — dcgmi-rule-coverage-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "DCGMI failed tests:[TestResult(category='Stress', name='targeted_power', status='Fail', entity_group='GPU', entity_id=3, info='', warnings=[{'error_category': 14, 'error_id': 63, 'error_severity': 4, 'warning': 'Max power of 10.0 did not reach desired power minimum target_power_min_ratio of 20.0 for GPU 3 Verify that the clock speeds and GPU utilization are high.'}])]",
+        "test_name": "dcgmi",
+        "hostname": "node-006",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "DCGMI targeted_power stress failure; domain GPU (power-management subsystem on GPU); no rule fires (DCGMI tokens absent from classifier rules) — dcgmi-rule-coverage-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual cublasMatmulBench_FP8 result: 12.00 does not meet baseline (20.00)  -  margin (5.00): 15.00. Delta is: -3.00.",
+        "test_name": "nvssvt",
+        "hostname": "node-007",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "NVSSVT cublasMatmulBench (GPU matrix-multiply benchmark) failure or below-baseline; domain GPU (cublas exercises GPU compute); no rule fires (cublas tokens absent from classifier rules) - nvssvt-cublas-rule-coverage-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual cublasMatmulBench_INT8 result: 12.00 does not meet baseline (20.00)  -  margin (5.00): 15.00. Delta is: -3.00.",
+        "test_name": "nvssvt",
+        "hostname": "node-008",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "NVSSVT cublasMatmulBench (GPU matrix-multiply benchmark) failure or below-baseline; domain GPU (cublas exercises GPU compute); no rule fires (cublas tokens absent from classifier rules) - nvssvt-cublas-rule-coverage-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual cublasMatmulBench_NVFP4 result: 12.00 does not meet baseline (20.00)  -  margin (5.00): 15.00. Delta is: -3.00.",
+        "test_name": "nvssvt",
+        "hostname": "node-009",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "NVSSVT cublasMatmulBench (GPU matrix-multiply benchmark) failure or below-baseline; domain GPU (cublas exercises GPU compute); no rule fires (cublas tokens absent from classifier rules) - nvssvt-cublas-rule-coverage-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Error: Command '['./benchmarks/cublasMatmulBench', '-P=sss', '-m=64', '-n=32', '-k=16', '-ta=0', '-tb=1', '-A=1', '-B=0', '-T=2', '-W=1', '-p=t']' timed out after 10 seconds",
+        "test_name": "nvssvt",
+        "hostname": "node-010",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "NVSSVT cublasMatmulBench (GPU matrix-multiply benchmark) failure or below-baseline; domain GPU (cublas exercises GPU compute); no rule fires (cublas tokens absent from classifier rules) - nvssvt-cublas-rule-coverage-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "NVSSVT FAIL, Test: [dgemm] Profile: [synthetic-profile]",
+        "test_name": "nvssvt",
+        "hostname": "node-011",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "NVSSVT subtest [dgemm] failed — double-precision matrix multiply; domain GPU (dgemm exercises GPU compute); no rule fires (rule 5 numerical accuracy / rule 17 output mismatch tokens absent) — nvssvt-subtest-token-gap",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "CUDA runtime sanity check failed: cudaSetDevice(3) returned CUDA-capable device(s) is/are busy or unavailable",
+        "test_name": "nvssvt",
+        "hostname": "node-012",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "CUDA runtime sanity check failed because device is/are busy or unavailable; rule 10 fires infrastructure 0.90 — clean match against both errorPatterns (\"cuda-capable device(s) is/are busy\" AND \"cuda runtime sanity check failed\"). Domain INFRASTRUCTURE reflects process contention (another process holds the GPU), not hardware damage — per rule 10 rootCause field.",
+        "pass_criteria": {
+            "confidence_min": 0.85
+        }
+    },
+    {
+        "error_message": "NVSSVT FAIL, Test: [nvbandwidth] Profile: [synthetic-profile]",
+        "test_name": "nvssvt",
+        "hostname": "node-013",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "NVSSVT subtest [nvbandwidth] failed — bandwidth measurement test; domain MEMORY (nvbandwidth measures GPU memory bandwidth); rule 8 (memory bandwidth) needs literal \"memory bandwidth\" token, classifier mirror confirms no rule fires — nvssvt-subtest-token-gap",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multinccl",
+        "hostname": "node-014",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "$_mnst_ec template-substitution bug — error_message is a literal unexpanded variable with no real signal; domain network from the multi-node NCCL test. Covered by the NCCL test-name fallback (rule 18) as network 0.75; no error-content signal exists to match.",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "failed with exit code: -1",
+        "test_name": "nccl",
+        "hostname": "node-015",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "nccl test failure via generic exit-code; the NCCL test-name fallback fires NETWORK 0.75 before the generic SOFTWARE exit-code rule; domain NETWORK based on test_name (nccl test)",
+        "pass_criteria": {
+            "confidence_min": 0.55
+        }
+    },
+    {
+        "error_message": "# nThread 1 nGpus 2 minBytes 8 maxBytes 32 step: 2(factor) warmup iters: 1 iters: 2 agg iters: 1 validation: 1 graph: 0\n#\n# Using devices\n#  Rank  0 Group  0 pid 123 on node-016 device  0 [0000:01:00] Example GPU\n#  Rank  1 Group  0 pid 124 on node-016 device  1 [0000:02:00] Example",
+        "test_name": "nvssvt",
+        "hostname": "node-016",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NVSSVT NCCL test debug header dump (failure mode unclear from header alone); domain NETWORK based on NCCL test signature; rule output depends on whether nccl/nvlink token also appears in errorMsg - nvssvt-nccl-debug-header-coverage",
+        "pass_criteria": {
+            "confidence_min": 0.6
+        }
+    },
+    {
+        "error_message": "# nThread 1 nGpus 2 minBytes 8 maxBytes 64 step: 2(factor) warmup iters: 1 iters: 4 agg iters: 1 validation: 1 graph: 0\n#\n# Using devices\n#  Rank  0 Group  0 pid 123 on node-017 device  0 [0000:01:00] Example GPU\n#  Rank  1 Group  0 pid 124 on node-017 device  1 [0000:02:00] Example",
+        "test_name": "nvssvt",
+        "hostname": "node-017",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NVSSVT NCCL test debug header dump (failure mode unclear from header alone); domain NETWORK based on NCCL test signature; rule output depends on whether nccl/nvlink token also appears in errorMsg - nvssvt-nccl-debug-header-coverage",
+        "pass_criteria": {
+            "confidence_min": 0.6
+        }
+    },
+    {
+        "error_message": "Actual NCCL_all_reduce_perf result: 12.00 does not meet baseline (20.00)  -  margin (5.00): 15.00. Delta is: -3.00.",
+        "test_name": "nvssvt",
+        "hostname": "node-018",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NVSSVT subtest [NCCL_all_reduce_perf] performance below baseline; rule 6 fires network 0.85 (nccl + allreduce tokens in error_message) — clean match. Domain NETWORK reflects the actual subtest signal (NCCL collective-communication bandwidth degradation), not the NVSSVT umbrella purpose.",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL test failed",
+        "test_name": "single_node_nccl",
+        "hostname": "node-019",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL test failure (bandwidth or generic); rule 6 fires network 0.85 — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL test failed bandwidth threshold - 12.00 GB/s < 15.00 GB/s",
+        "test_name": "single_node_nccl",
+        "hostname": "node-020",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL test failure (bandwidth or generic); rule 6 fires network 0.85 — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL loopback test failed",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-021",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL loopback failure; rule 6 fires network 0.85 (nccl token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL test failed bandwidth threshold - 12.00 GB/s < 15.00 GB/s",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-022",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL loopback failure; rule 6 fires network 0.85 (nccl token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL test failed bandwidth threshold - 12.00 GB/s < 15.00 GB/s",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-023",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL loopback failure; rule 6 fires network 0.85 (nccl token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL test failed bandwidth threshold - 12.00 GB/s < 15.00 GB/s",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-024",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL loopback failure; rule 6 fires network 0.85 (nccl token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "Nemotron test failed with return code 1 - Python error detected (see details)",
+        "test_name": "nemotron",
+        "hostname": "node-025",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "Nemotron Python error (return code 1); domain SOFTWARE (Python-level error in benchmark); rule 16 needs literal \"exit code: 1\" or \"failed with exit code\" — \"return code 1\" not in patterns — nemotron-return-code-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "execution timed out",
+        "test_name": "nemotron",
+        "hostname": "node-026",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "Nemotron LLM benchmark generic failure; domain SOFTWARE; rule output depends on error content",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "failed with exit code: 1",
+        "test_name": "nemotron",
+        "hostname": "node-027",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "Nemotron LLM benchmark generic failure; domain SOFTWARE; rule output depends on error content",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    }
+]

@@ -1,0 +1,39 @@
+{{define "pageActions"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+{{if hasPermission `site:admin`}} {{if .Links.TemporalUIBasePath}}
+<nve-button
+    container="flat"
+    size="sm"
+>
+    <a href="{{.Links.TemporalUIBasePath}}">View Temporal Workflows</a>
+</nve-button>
+{{end}} {{end}} {{end}} {{define "content"}}
+<div
+    id="screen-test-form-root"
+    class="h-full bg-gray-50 dark:bg-gray-900"
+    data-disabled-grouping-strategies="{{json .ModuleConfig.GroupingStrategiesDisabled}}"
+    data-available-entrypoints="{{json .AvailableEntrypoints}}"
+    data-default-max-parallel="{{.DefaultMaxParallel}}"
+    data-max-parallel-cap="{{.MaxParallelTestsCap}}"
+    data-default-retries="{{.DefaultRetries}}"
+    data-clone-config="{{json .CloneConfig}}"
+    data-available-reservations="{{json .AvailableReservations}}"
+    data-slurm-available="{{.SlurmAvailable}}"
+    data-available-categories="{{json .AvailableCategories}}"
+    data-category-selection-enabled="{{.ModuleConfig.CategorySelectionEnabled}}"
+    data-max-tags="{{.MaxTagsPerRun}}"
+>
+    <!-- React app will render here -->
+    <div class="flex items-center justify-center h-full">
+        <div class="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-blue-500"></div>
+        <span class="ml-4 text-gray-600 dark:text-gray-300">Loading Screen Test Form...</span>
+    </div>
+</div>
+
+<script
+    type="module"
+    src="{{staticBundle `screen_test_form.jsx`}}"
+></script>
+{{end}}

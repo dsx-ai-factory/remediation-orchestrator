@@ -1,0 +1,268 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<style>
+    /* Single-node report and table fill available width, without this, it doesn't fill empty space */
+    #single-node-report-root {
+        width: 100%;
+        max-width: 100%;
+    }
+
+    /* nve-layout should stretch to fill available width */
+    #single-node-report-root > div[nve-layout] {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+    }
+    .single-node-table-scroll {
+        min-width: 0;
+    }
+    .single-node-table-scroll .table-component {
+        width: 100%;
+        max-width: 100%;
+        min-width: min-content;
+    }
+    /* fill the table and not overflow it */
+    .single-node-table-scroll .table-component nve-card {
+        width: 100%;
+        max-width: 100%;
+    }
+    /* nve-grid should stretch to fill available width */
+    .single-node-table-scroll .table-component nve-grid {
+        width: 100%;
+    }
+    /* Columns size to content when no fixed width is set */
+    .single-node-table-scroll nve-grid-column:not([width]),
+    .single-node-table-scroll nve-grid-cell {
+        min-width: max-content;
+    }
+    /* Padding only — overriding more would disturb the framework's contain/overflow
+       defaults and with them the grid row layout. */
+    .single-node-table-scroll nve-grid-cell.subrow-content {
+        --padding: var(--nve-ref-size-300) var(--nve-ref-size-400) !important;
+    }
+    /* Failures/Metrics subtables: fit subrow width; columns share space; long text wraps */
+    .single-node-detail-table-scroll {
+        overflow-x: hidden;
+    }
+    .single-node-detail-table-scroll nve-grid {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+    }
+    .single-node-detail-table-scroll nve-grid-column {
+        min-width: 0;
+        flex: 1 1 0%;
+    }
+    .single-node-detail-table-scroll nve-grid-cell.single-node-detail-text-cell {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        white-space: normal;
+    }
+    .single-node-table-scroll nve-grid-row:hover > nve-grid-cell:first-child,
+    .single-node-table-scroll nve-grid-row:has(nve-grid-cell.subrow-content[data-expanded]) > nve-grid-cell:first-child {
+        --border-left: 2px solid #ffffff !important;
+    }
+</style>
+<div
+    id="single-node-report-root"
+    data-table-id="{{.TableID}}"
+    nve-layout="column gap:lg align:horizontal-stretch"
+    style="width: 100%; max-width: 100%"
+>
+    <nav
+        nve-layout="row gap:sm align:vertical-center"
+        style="margin-bottom: var(--nve-ref-space-md)"
+    >
+        <a
+            href="/screen-test"
+            nve-text="link body sm"
+            >Workflows</a
+        >
+        <nve-icon
+            name="chevron"
+            direction="right"
+            size="xs"
+        ></nve-icon>
+        <a
+            href="/screen-test/status/{{.WorkflowID}}"
+            nve-text="link body sm truncate"
+            style="max-width: 200px"
+            >{{.WorkflowID}}</a
+        >
+        <nve-icon
+            name="chevron"
+            direction="right"
+            size="xs"
+        ></nve-icon>
+        <a
+            href="/screen-test/report/{{.WorkflowID}}"
+            nve-text="link body sm"
+            >Report</a
+        >
+        <nve-icon
+            name="chevron"
+            direction="right"
+            size="xs"
+        ></nve-icon>
+        <span nve-text="body sm medium">{{.Hostname}}</span>
+    </nav>
+    <div nve-layout="column gap:lg">
+        <div
+            nve-layout="row gap:sm align:vertical-center"
+            style="margin-bottom: var(--nve-ref-space-sm)"
+        >
+            <nve-input style="--min-width: 220px">
+                <nve-icon-button
+                    icon-name="search"
+                    container="flat"
+                    readonly
+                ></nve-icon-button>
+                <input
+                    type="text"
+                    id="single-node-test-name-filter"
+                    placeholder="Filter by test name..."
+                    aria-label="Filter by test name"
+                />
+            </nve-input>
+        </div>
+        <div
+            class="single-node-table-scroll"
+            style="width: 100%"
+        >
+            {{.TableHTML}}
+        </div>
+        <div
+            style="
+                display: flex;
+                flex-direction: row;
+                align-items: center;
+                justify-content: center;
+                width: 100%;
+                padding: var(--nve-ref-size-200) var(--nve-ref-size-400);
+                gap: var(--nve-ref-size-200);
+            "
+        >
+            <!-- Placed after the table so infinite-scroll rows are in the DOM before the user can click download. -->
+            <nve-button
+                interaction="emphasis"
+                size="lg"
+                data-download-full-json
+                data-table-id="{{.TableID}}"
+                data-hostname="{{.Hostname}}"
+                >Download JSON</nve-button
+            >
+        </div>
+    </div>
+</div>
+<script>
+    ;(function () {
+        var testNameFilterDebounce = null
+
+        /* filter by typing the test name, not just clicking the filter button, so that for e.g. if user wants NCCL tests, they can still see all of them */
+        function applyTestNameFilter() {
+            var root = document.getElementById('single-node-report-root')
+            var tableId = root && root.getAttribute('data-table-id')
+            var topInput = document.getElementById('single-node-test-name-filter')
+            if (!tableId || !topInput) return
+            var tableFilterInput = document.getElementById('filter_dropdown_text_' + tableId + '_test_name')
+            if (!tableFilterInput) return
+            if (tableFilterInput.value !== topInput.value) {
+                tableFilterInput.value = topInput.value
+            }
+            if (typeof htmx !== 'undefined') {
+                htmx.trigger(tableFilterInput, 'filter-apply')
+            }
+        }
+        function scheduleTestNameFilter() {
+            if (testNameFilterDebounce) clearTimeout(testNameFilterDebounce)
+            testNameFilterDebounce = setTimeout(applyTestNameFilter, 400)
+        }
+        document.addEventListener('DOMContentLoaded', function () {
+            var topInput = document.getElementById('single-node-test-name-filter')
+            if (!topInput) return
+            topInput.addEventListener('input', scheduleTestNameFilter)
+            topInput.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault()
+                    if (testNameFilterDebounce) clearTimeout(testNameFilterDebounce)
+                    applyTestNameFilter()
+                }
+            })
+        })
+        document.body.addEventListener('htmx:afterSwap', function (e) {
+            var root = document.getElementById('single-node-report-root')
+            var tableId = root && root.getAttribute('data-table-id')
+            var topInput = document.getElementById('single-node-test-name-filter')
+            if (!tableId || !topInput) return
+            var tableFilterInput = document.getElementById('filter_dropdown_text_' + tableId + '_test_name')
+            if (tableFilterInput && tableFilterInput.value !== topInput.value) {
+                topInput.value = tableFilterInput.value
+            }
+        })
+
+        function getGrid() {
+            var root = document.getElementById('single-node-report-root')
+            var tableId = root && root.getAttribute('data-table-id')
+            if (!tableId) return null
+            var tableContent = document.getElementById('table-content-' + tableId)
+            return tableContent ? tableContent.querySelector('nve-grid') : null
+        }
+
+        function getAllData() {
+            var grid = getGrid()
+            if (!grid) return []
+            // Export closed rows without connecting their grids or initializing controls.
+            return Array.from(grid.querySelectorAll(':scope > nve-grid-row[data-row-index]')).reduce(function collectRowData(acc, row) {
+                var details = row.querySelector(':scope > .subrow-content')
+                if (!details) return acc
+                var deferred = details.querySelector(':scope > template[data-role="subrow-template"]')
+                var content = deferred ? deferred.content : details
+                var el = content.querySelector('[data-panel-data]')
+                if (!el) return acc
+                try {
+                    acc.push(JSON.parse(el.getAttribute('data-panel-data')))
+                } catch (e) {
+                    /* skip */
+                }
+                return acc
+            }, [])
+        }
+
+        function onDownloadFullJsonClick(e) {
+            var btn = e.currentTarget
+            if (!btn) return
+            var allData = getAllData()
+            var hostname = btn.getAttribute('data-hostname') || (allData.length > 0 ? allData[0].hostname : 'unknown')
+            var output = JSON.stringify({ hostname: hostname, tests: allData }, null, 2)
+            var blob = new Blob([output], { type: 'application/json;charset=utf-8' })
+            var url = URL.createObjectURL(blob)
+            var a = document.createElement('a')
+            a.href = url
+            a.download = hostname + '-single_node_tests.json'
+            document.body.appendChild(a)
+            a.dispatchEvent(new MouseEvent('click', { bubbles: false, cancelable: true, view: window }))
+            document.body.removeChild(a)
+            setTimeout(function () {
+                URL.revokeObjectURL(url)
+            }, 5000)
+        }
+
+        function bindDownloadButton() {
+            var root = document.getElementById('single-node-report-root')
+            var btn = root && root.querySelector('nve-button[data-download-full-json]')
+            if (!btn || btn.hasAttribute('data-download-bound')) return
+            btn.setAttribute('data-download-bound', '')
+            btn.addEventListener('click', onDownloadFullJsonClick)
+        }
+
+        document.addEventListener('DOMContentLoaded', bindDownloadButton)
+        document.body.addEventListener('htmx:afterSwap', bindDownloadButton)
+    })()
+</script>
+{{end}}

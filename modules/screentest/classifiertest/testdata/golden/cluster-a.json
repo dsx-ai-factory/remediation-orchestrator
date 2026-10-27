@@ -1,0 +1,563 @@
+[
+    {
+        "error_message": "1/2 checks failed. (sw_sys_logs_nvidia_xid)",
+        "test_name": "healthcheck",
+        "hostname": "node-001",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "nvidia_xid is a GPU driver Xid error code — domain gpu. The nvidia_xid healthcheck carve-out (rule 3) routes it gpu 0.85 before the sw_sys catch-all; without the carve-out it would fall through and mislabel infrastructure, so this row guards it.",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "[test_step: hw_drv_gpu_clock_idle]\ngpu 00 gpu util: 10% >= 0%\ngpu 01 gpu util: 20% >= 0%",
+        "test_name": "healthcheck",
+        "hostname": "node-002",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "GPU sub-check via test_step hw_drv_gpu_*; rule 18 fires GPU 0.80 — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.75
+        }
+    },
+    {
+        "error_message": "[test_step: hw_drv_gpu_compute_apps]\nfound process /tmp/example-worker with pid 0 on gpu @00\nexample-user  123  100 10 12:00 ?        00:00:02 /tmp/example-worker --config /tmp/example-config.yaml\nfound process /tmp/example-worker with pid 0 on gpu @00\nexample-user  124  100 20 12:00 ?        00:00:01 /tmp/example-worker --config /tmp/example-config.yaml\nfound process /tmp/example-worker with pid 0 on gpu @00\nexample-user  125  100 20 12:00 ?        00:00:01 /tmp/example-worker --config /tmp/example-config.yaml\nfound process /tmp/example-worker with pid 0 on gpu @00\nexample-user  126  100 10 12:00 ?        00:00:01 /tmp/example-worker --config /tmp/example-config.yaml",
+        "test_name": "healthcheck",
+        "hostname": "node-003",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "GPU sub-check via test_step hw_drv_gpu_*; rule 18 fires GPU 0.80 — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.75
+        }
+    },
+    {
+        "error_message": "SlurmJobFinishedUnexpectedly: Slurm job finished with unexpected status: got NODE_FAIL vs. expected TIMEOUT",
+        "test_name": "synthetic-workload",
+        "hostname": "node-004",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "Slurm NODE_FAIL; rule 12 fires infrastructure 0.90 (slurmjobfinishedunexpectedly token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "SlurmJobTimeoutError: The slurm job with job ID 123 did not start within 10 seconds (state: CANCELLED).",
+        "test_name": "Multi-Node_NCCL",
+        "hostname": "node-005",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "SlurmJobTimeoutError, job never dispatched (CANCELLED); rule 12 fires infrastructure 0.90 (slurmjobtimeouterror token) — clean match; ordering guard vs NCCL test-name rule",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "SlurmJobFinishedUnexpectedly: Slurm job finished with unexpected status: got NODE_FAIL vs. expected TIMEOUT",
+        "test_name": "synthetic-workload",
+        "hostname": "node-006",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "Slurm NODE_FAIL; rule 12 fires infrastructure 0.90 (slurmjobfinishedunexpectedly token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "SlurmJobFinishedUnexpectedly: Slurm job finished with unexpected status: got NODE_FAIL vs. expected TIMEOUT",
+        "test_name": "synthetic-workload",
+        "hostname": "node-007",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "Slurm NODE_FAIL; rule 12 fires infrastructure 0.90 (slurmjobfinishedunexpectedly token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "SlurmJobFinishedUnexpectedly: Slurm job finished with unexpected status: got NODE_FAIL vs. expected TIMEOUT",
+        "test_name": "synthetic-workload",
+        "hostname": "node-008",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "Slurm NODE_FAIL; rule 12 fires infrastructure 0.90 (slurmjobfinishedunexpectedly token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "SlurmJobFinishedUnexpectedly: Slurm job finished with unexpected status: got NODE_FAIL vs. expected TIMEOUT",
+        "test_name": "synthetic-workload",
+        "hostname": "node-009",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "Slurm NODE_FAIL; rule 12 fires infrastructure 0.90 (slurmjobfinishedunexpectedly token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "SlurmJobFinishedUnexpectedly: Slurm job finished with unexpected status: got NODE_FAIL vs. expected TIMEOUT",
+        "test_name": "synthetic-workload",
+        "hostname": "node-010",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "Slurm NODE_FAIL; rule 12 fires infrastructure 0.90 (slurmjobfinishedunexpectedly token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "SlurmJobFinishedUnexpectedly: Slurm job finished with unexpected status: got NODE_FAIL vs. expected TIMEOUT",
+        "test_name": "synthetic-workload",
+        "hostname": "node-011",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "Slurm NODE_FAIL; rule 12 fires infrastructure 0.90 (slurmjobfinishedunexpectedly token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "SlurmJobFinishedUnexpectedly: Slurm job finished with unexpected status: got NODE_FAIL vs. expected TIMEOUT",
+        "test_name": "synthetic-workload",
+        "hostname": "node-012",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "Slurm NODE_FAIL; rule 12 fires infrastructure 0.90 (slurmjobfinishedunexpectedly token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "SlurmJobFinishedUnexpectedly: Slurm job finished with unexpected status: got NODE_FAIL vs. expected TIMEOUT",
+        "test_name": "synthetic-workload",
+        "hostname": "node-013",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "Slurm NODE_FAIL; rule 12 fires infrastructure 0.90 (slurmjobfinishedunexpectedly token) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "DCGMI failed tests:[TestResult(category='Stress', name='memory_bandwidth', status='Fail', entity_group='GPU', entity_id=0, info='', warnings=[{'error_category': 8, 'error_id': 65, 'error_severity': 4, 'warning': API call cuCtxCreate_v2 failed for GPU 0: 'unspecified launch failure' Check DCGM and system logs for errors. Reset GPU. Restart DCGM. Rerun diagnostics.}, {'error_category': 8, 'error_id': 65, 'error_severity': 4, 'warning': API call cuCtxDestroy failed for GPU 0: 'invalid argument' Che",
+        "test_name": "dcgmi",
+        "hostname": "node-014",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "DCGMI memory_bandwidth stress test failed. No rule fires: rule 9's literal pattern 'memory bandwidth' (with space) does not match DCGMI's 'memory_bandwidth' (with underscore); rule 4's 'gpu memory error' / 'memtest' tokens absent in DCGMI output; rule 8 patterns also absent. Domain memory based on the failing subtest (memory_bandwidth stress). dcgmi-rule-coverage-gap: classifier needs DCGMI-specific tokens (e.g., \"memory_bandwidth\", \"DCGMI failed tests\").",
+        "pass_criteria": {
+            "confidence_min": 0.75
+        }
+    },
+    {
+        "error_message": "[test_step: L1L3Latency]\nError: Command '['lat_mem_rd', '-N', '2', '-W', '1', '16', '32']' timed out after 10 seconds",
+        "test_name": "nvssvt",
+        "hostname": "node-015",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "lat_mem_rd is the lmbench memory-latency benchmark; 10-second timeout may indicate memory subsystem degradation (CPU memory, not GPU memory). No rule fires — rule 8 (memory bandwidth/stream/pcie) lacks lat_mem_rd token; rule 9 (memory latency + stream_* test patterns) testPatterns include lat_mem_rd but require it in test_name (nvssvt umbrella, not lat_mem_rd directly) — see hyphen-tokenization-mismatch + memory-latency-grain-mismatch",
+        "pass_criteria": {
+            "confidence_min": 0.7
+        }
+    },
+    {
+        "error_message": "AssertionError: False is not true : Bad busbw for size=1024, count=256: Got 12.00, expected 20.00...-25% -> 15.00 <= x",
+        "test_name": "Multi-Node_NCCL",
+        "hostname": "node-016",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL bus-bandwidth below threshold — network/fabric signal. Covered by the NCCL test-name fallback (rule 18) as network 0.75. The error-content path (rule 10) still misses this shape: 'Bad busbw' is not a matched token and Multi-Node_NCCL does not tokenize to multinccl, so coverage rests on the test name alone.",
+        "pass_criteria": {
+            "confidence_min": 0.75
+        }
+    },
+    {
+        "error_message": "AssertionError: False is not true : Bad busbw for size=1024, count=256: Got 12.00, expected 20.00...-25% -> 15.00 <= x",
+        "test_name": "Multi-Node_NCCL",
+        "hostname": "node-017",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL bus-bandwidth below threshold — network/fabric signal. Covered by the NCCL test-name fallback (rule 18) as network 0.75. The error-content path (rule 10) still misses this shape: 'Bad busbw' is not a matched token and Multi-Node_NCCL does not tokenize to multinccl, so coverage rests on the test name alone.",
+        "pass_criteria": {
+            "confidence_min": 0.75
+        }
+    },
+    {
+        "error_message": "AssertionError: False is not true : Bad busbw for size=1024, count=256: Got 12.00, expected 20.00...-25% -> 15.00 <= x",
+        "test_name": "Multi-Node_NCCL",
+        "hostname": "node-018",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL bus-bandwidth below threshold — network/fabric signal. Covered by the NCCL test-name fallback (rule 18) as network 0.75. The error-content path (rule 10) still misses this shape: 'Bad busbw' is not a matched token and Multi-Node_NCCL does not tokenize to multinccl, so coverage rests on the test name alone.",
+        "pass_criteria": {
+            "confidence_min": 0.75
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multinccl",
+        "hostname": "node-019",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "$_mnst_ec template-substitution bug — error_message is a literal unexpanded variable with no real signal; domain network from the multi-node NCCL test. Covered by the NCCL test-name fallback (rule 18) as network 0.75; no error-content signal exists to match.",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multinccl",
+        "hostname": "node-020",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "$_mnst_ec template-substitution bug — error_message is a literal unexpanded variable with no real signal; domain network from the multi-node NCCL test. Covered by the NCCL test-name fallback (rule 18) as network 0.75; no error-content signal exists to match.",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multinccl",
+        "hostname": "node-021",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "$_mnst_ec template-substitution bug — error_message is a literal unexpanded variable with no real signal; domain network from the multi-node NCCL test. Covered by the NCCL test-name fallback (rule 18) as network 0.75; no error-content signal exists to match.",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-022",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-023",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-024",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-025",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-026",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-027",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-028",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-029",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-030",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-031",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-032",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multiperf",
+        "hostname": "node-033",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "upstream-template-substitution-bug — error_message is literal $_mnst_ec template variable, not real failure content; multi-node test_name signals NETWORK domain; rule 7 (cross-rack+multinccl) needs error-pattern match it does not have here",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "NCCL loopback test failed",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-034",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL transport failure; rule 6 fires NETWORK 0.85 — clean match, regression-coverage row",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL loopback test failed - transport configuration issue - Couldn't resolve host name",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-035",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL transport failure; rule 6 fires NETWORK 0.85 — clean match, regression-coverage row",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL loopback test failed - transport configuration issue - Couldn't resolve host name",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-036",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL transport failure; rule 6 fires NETWORK 0.85 — clean match, regression-coverage row",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-037",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-038",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-039",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-040",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-041",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-042",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-043",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-044",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-045",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-046",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-047",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-048",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-049",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-050",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "ShellCommandError: Shell command 'bash -c \"source /tmp/example-venv/bin/activate && example-worker --input /tmp/example-input\"' returned unexpected exit status 2 (expected 0).",
+        "test_name": "synthetic-workload",
+        "hostname": "node-051",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "wrapper-only ShellCommandError; root cause not visible in error text; benchmark venv setup or upstream issue; low-confidence domain call — shell-wrapper-error-rule-gap",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    }
+]

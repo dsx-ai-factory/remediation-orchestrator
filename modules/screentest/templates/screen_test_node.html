@@ -1,0 +1,99 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<div nve-layout="column gap:md pad-x:xl">
+    <nve-card>
+        <nve-card-header>
+            <h2 nve-text="heading lg medium">Node Properties</h2>
+        </nve-card-header>
+        <nve-card-content nve-layout="column gap:md">
+            <dl style="display: grid; grid-template-columns: 16ch 1fr; gap: var(--nve-ref-size-100) var(--nve-ref-size-300); align-items: start">
+                <dt nve-text="body sm muted medium">Latest Screen Test Run</dt>
+                <dd
+                    nve-text="body sm"
+                    style="margin: 0"
+                >
+                    {{if .LatestRunWorkflowID}}<a
+                        href="/screen-test/status/{{.LatestRunWorkflowID}}"
+                        nve-text="link"
+                        >{{.LatestRunWorkflowID}}</a
+                    >{{else}}Never{{end}}
+                </dd>
+                <dt nve-text="body sm muted medium">Latest Screen Test Time</dt>
+                <dd
+                    nve-text="body sm"
+                    style="margin: 0"
+                    data-testid="latest-run-time"
+                >
+                    {{if .LatestRunTime}}<time-renderer timestamp="{{.LatestRunTime}}" />{{else}}Never{{end}}
+                </dd>
+                <dt nve-text="body sm muted medium">Status</dt>
+                <dd
+                    nve-text="body sm"
+                    style="margin: 0"
+                    ><nve-badge status="{{.Status.BadgeStatus}}">{{.Status.Name}}</nve-badge></dd
+                >
+                <dt nve-text="body sm muted medium">DatacenterNodeID</dt>
+                <dd
+                    nve-text="body sm"
+                    style="margin: 0"
+                    >{{.Node.DatacenterNodeID}}</dd
+                >
+                <dt nve-text="body sm muted medium">Cluster</dt>
+                <dd
+                    nve-text="body sm"
+                    style="margin: 0"
+                    >{{.Node.ClusterID}}</dd
+                >
+                <dt nve-text="body sm muted medium">Hostname</dt>
+                <dd
+                    nve-text="body sm"
+                    style="margin: 0"
+                    nve-layout="row gap:xs"
+                    >{{.Node.Hostname}} (<a
+                        href="/monitor/node?nodeId={{.Node.Hostname | urlquery}}"
+                        nve-text="link"
+                        >monitor</a
+                    >)</dd
+                >
+                <dt nve-text="body sm muted medium">IP</dt>
+                <dd
+                    nve-text="body sm"
+                    style="margin: 0"
+                    >{{if .Node.IP.IsValid }}{{.Node.IP}}{{else}}<i>unknown</i>{{end}}</dd
+                >
+            </dl>
+        </nve-card-content>
+    </nve-card>
+
+    <h2 nve-text="heading lg">Test Results</h2>
+    <nve-checkbox>
+        <label>Deduplicate Results (show only the most recent of each type)</label>
+        <input
+            id="deduplicate"
+            type="checkbox"
+            {{if
+            .DedupeIsChecked}}checked{{end}}
+        />
+    </nve-checkbox>
+    {{.ResultsTable}}
+</div>
+
+<script type="text/javascript">
+    const dedupeCheckbox = document.querySelector('#deduplicate')
+    dedupeCheckbox.addEventListener('change', () => {
+        url = new URL(window.location)
+        if (dedupeCheckbox.checked) {
+            url.searchParams.set('dedupe', 'true')
+        } else {
+            url.searchParams.delete('dedupe')
+        }
+        window.history.replaceState({}, '', url)
+
+        // refresh all the tables to use the new filter state
+        Object.values(window.maestroTables || {}).forEach((table) => table.refresh())
+    })
+</script>
+
+{{end}}

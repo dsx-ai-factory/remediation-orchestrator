@@ -1,0 +1,185 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<section
+    id="screen-test-results-page"
+    nve-layout="column gap:sm align:horizontal-stretch"
+>
+    <section
+        data-testid="screen-test-results-view"
+        nve-layout="row gap:md align:top align:space-between align:wrap"
+    >
+        <div nve-layout="column gap:xs">
+            <h2 nve-text="heading sm medium">Results view</h2>
+            <p nve-text="body sm muted">{{.ResultsView.Description}}</p>
+        </div>
+        <div nve-layout="column gap:sm align:right">
+            {{.ResultsView.Render}} {{if .ResultsView.SupportsResetHistory}}
+            <div nve-layout="row gap:xs align:vertical-center">
+                <nve-checkbox prominence="muted">
+                    <label for="show-pre-reset-runs">Show pre-reset runs</label>
+                    <input
+                        id="show-pre-reset-runs"
+                        class="filter-input"
+                        type="checkbox"
+                        name="show_pre_reset_runs"
+                        value="true"
+                        data-history-table-id="screentest-domains-summary-table"
+                        disabled
+                        {{if
+                        .ShowPreResetRuns}}checked{{end}}
+                    />
+                </nve-checkbox>
+                <nve-icon-button
+                    aria-label="About pre-reset runs"
+                    container="inline"
+                    icon-name="question-mark-circle"
+                    popovertarget="pre-reset-runs-help"
+                ></nve-icon-button>
+                <nve-toggletip
+                    id="pre-reset-runs-help"
+                    position="bottom"
+                    alignment="end"
+                    closable
+                    arrow
+                    style="--width: 380px; --padding: var(--nve-ref-space-md)"
+                >
+                    <div nve-layout="column gap:sm">
+                        <h3 nve-text="heading sm medium">Pre-reset runs</h3>
+                        <p nve-text="body sm">
+                            By default, phase results recorded before the selected pipeline's latest applicable full or targeted reset are hidden.
+                        </p>
+                        <p nve-text="body sm">
+                            Enable Show pre-reset runs to include results from before and after the selected pipeline's resets. Run selection, Pipeline Status,
+                            and Cleared Nodes remain unchanged.
+                        </p>
+                    </div>
+                </nve-toggletip>
+            </div>
+            {{end}}
+        </div>
+    </section>
+    {{.Table}}
+    <script>
+        document.currentScript.closest('#screen-test-results-page').addEventListener('click', function openTopologyIndicator(event) {
+            const button = event.target.closest('[data-topology-indicator-url]')
+            if (button) {
+                window.location.href = window.maestro.navigate(button.dataset.topologyIndicatorUrl)
+            }
+        })
+    </script>
+    <script type="module">
+        // Run after the table's module script, including when the results view is replaced.
+        const showPreResetRunsCheckbox = document.getElementById('show-pre-reset-runs')
+        if (showPreResetRunsCheckbox) {
+            const table = window.maestro.Table.get(showPreResetRunsCheckbox.dataset.historyTableId)
+            showPreResetRunsCheckbox.addEventListener('change', async function updatePreResetHistoryVisibility() {
+                const url = new URL(window.location.href)
+                if (showPreResetRunsCheckbox.checked) {
+                    url.searchParams.set('show_pre_reset_runs', 'true')
+                } else {
+                    url.searchParams.delete('show_pre_reset_runs')
+                }
+                url.searchParams.delete('page')
+                window.history.replaceState({}, '', url)
+                const pageScrollContainer = showPreResetRunsCheckbox.closest('nve-page > main') || document.scrollingElement
+                const scrollTop = pageScrollContainer?.scrollTop ?? 0
+                const scrollLeft = pageScrollContainer?.scrollLeft ?? 0
+                try {
+                    await table.refresh()
+                } finally {
+                    if (pageScrollContainer) {
+                        pageScrollContainer.scrollTop = scrollTop
+                        pageScrollContainer.scrollLeft = scrollLeft
+                    }
+                }
+            })
+            showPreResetRunsCheckbox.disabled = false
+        }
+    </script>
+</section>
+<script>
+    // editDomainNote opens the shared-note editor for one domain. The Notes
+    // column cell and the row's "Edit note" overflow action both call it.
+    window.editDomainNote = async function editDomainNote(domain) {
+        const escapeHtml = function escapeHtml(value) {
+            return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+        }
+
+        // Load the current note first. If it can't be read, do not open the
+        // editor: a blank textarea over an unknown note lets a Save silently
+        // erase an existing note after a transient backend failure.
+        let currentNote = ''
+        let lastEditedBy = ''
+        let lastEditedAt = ''
+        try {
+            const getResponse = await window.maestro.fetch('/api/v1/screen-test/domain-notes?domain=' + encodeURIComponent(domain))
+            if (!getResponse.ok) {
+                const message = await getResponse.text()
+                window.maestro.displayNotification({
+                    title: 'Could not load note',
+                    description: message,
+                    type: 'error',
+                })
+                return
+            }
+            const data = await getResponse.json()
+            currentNote = (data && data.note) || ''
+            lastEditedBy = (data && data.updated_by) || ''
+            lastEditedAt = (data && data.updated_at) || ''
+        } catch (error) {
+            window.maestro.displayNotification({
+                title: 'Could not load note',
+                description: error && error.message,
+                type: 'error',
+            })
+            return
+        }
+
+        const editedLine = lastEditedBy
+            ? '<p nve-text="body sm" style="opacity: 0.7">Last edited by ' +
+              escapeHtml(lastEditedBy) +
+              ' · ' +
+              escapeHtml(new Date(lastEditedAt).toLocaleString()) +
+              '</p>'
+            : undefined
+
+        const result = await window.maestro.displayModal({
+            title: 'Note: ' + domain,
+            content: editedLine,
+            formContent:
+                '<nve-textarea>' +
+                '<label slot="label">Shared note for ' +
+                escapeHtml(domain) +
+                '</label>' +
+                '<textarea name="note" rows="6" placeholder="Add a note for this domain...">' +
+                escapeHtml(currentNote) +
+                '</textarea>' +
+                '</nve-textarea>',
+            buttons: [{ label: 'Save', color: 'brand', value: 'save' }],
+        })
+        if (!result.confirmed) {
+            return
+        }
+
+        const postResponse = await window.maestro.fetch('/api/v1/screen-test/domain-notes', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ domain: domain, note: result.form.note || '' }),
+        })
+        if (!postResponse.ok) {
+            const message = await postResponse.text()
+            window.maestro.displayNotification({
+                title: 'Failed to save note',
+                description: message,
+                type: 'error',
+            })
+            return
+        }
+
+        window.maestro.displayNotification({ title: 'Note saved', type: 'success' })
+        location.reload()
+    }
+</script>
+{{end}}

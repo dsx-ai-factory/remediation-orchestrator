@@ -1,0 +1,53 @@
+{{- define "metricsSubRow" -}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--nve-ref-size-300); padding: var(--nve-ref-size-100) 0">
+    <span
+        data-panel-data="{{.PanelData}}"
+        hidden
+    ></span>
+    {{if .HasRows}}
+    <h3 nve-text="heading semibold">Metrics</h3>
+    <div
+        class="metrics-table-scroll"
+        style="width: 100%; max-width: 100%; min-width: 0"
+    >
+        <nve-grid
+            container="flat"
+            stripe
+            style="width: 100%; max-width: 100%; min-width: 0"
+        >
+            <nve-grid-header>
+                <nve-grid-column style="min-width: 0; flex: 1 1 0%">Metric Name</nve-grid-column>
+                <nve-grid-column style="min-width: 0; flex: 1 1 0%">Metric Value</nve-grid-column>
+                <nve-grid-column style="min-width: 0; flex: 1 1 0%">Metric Unit</nve-grid-column>
+                <nve-grid-column style="min-width: 0; flex: 1 1 0%">Metric Passed</nve-grid-column>
+                <nve-grid-column style="min-width: 0; flex: 1 1 0%">Metric Expected Value</nve-grid-column>
+                <nve-grid-column style="min-width: 0; flex: 1 1 0%">Metric Threshold Min</nve-grid-column>
+                <nve-grid-column style="min-width: 0; flex: 1 1 0%">Metric Threshold Max</nve-grid-column>
+                <nve-grid-column style="min-width: 0; flex: 1 1 0%">Metric Value Delta</nve-grid-column>
+            </nve-grid-header>
+            {{range .Rows}}
+            <nve-grid-row>
+                <nve-grid-cell class="detailed-metrics">{{.Name}}</nve-grid-cell>
+                <nve-grid-cell class="detailed-metrics">{{.Value}}</nve-grid-cell>
+                <nve-grid-cell class="detailed-metrics">{{.Unit}}</nve-grid-cell>
+                <nve-grid-cell class="detailed-metrics">{{.PassedHTML}}</nve-grid-cell>
+                <nve-grid-cell class="detailed-metrics">{{.Expected}}</nve-grid-cell>
+                <nve-grid-cell class="detailed-metrics">{{.ThresholdMin}}</nve-grid-cell>
+                <nve-grid-cell class="detailed-metrics">{{.ThresholdMax}}</nve-grid-cell>
+                <nve-grid-cell class="detailed-metrics">{{.Delta}}</nve-grid-cell>
+            </nve-grid-row>
+            {{end}}
+        </nve-grid>
+    </div>
+    {{else}}
+    <p
+        nve-text="body muted"
+        style="margin: 0"
+        >No Data Found</p
+    >
+    {{end}}
+</div>
+{{- end -}}

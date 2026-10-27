@@ -1,0 +1,277 @@
+[
+    {
+        "error_message": "DCGMI diag already running?",
+        "test_name": "dcgmi",
+        "hostname": "node-001",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "DCGMI diag lock contention — another diag invocation holds the lock; the dcgmi contention rule fires infrastructure 0.90. Infrastructure per the dataset's contention precedent (the CUDA device-busy row: process contention is orchestration state, not hardware damage). Unlike the other dcgmi fixtures (the diag ran and reported a fault), the diag never ran here — clean match.",
+        "pass_criteria": {
+            "confidence_min": 0.6
+        }
+    },
+    {
+        "error_message": "16/20 checks failed. (sw_sys_logs_nvidia_xid,sw_sys_logs_rminit_adapter,sw_sys_logs_bmc_health,sw_sys_logs_nvlink,sw_sys_logs_nvrm_nvlink_status,sw_sys_logs_general_error,sw_sys_logs_mce_errors,sw_sys_logs_io_error,sw_sys_logs_lustre_error,sw_sys_logs_nvidia_persistenced,sw_sys_logs_gpu_missing,sw_sys_logs_hca_fw_error,sw_sys_logs_nvidia_fabricmanager,sw_sys_logs_fabric_mngr_not_present,sw_sys_logs_rdma_linkflap_fatal,sw_sys_logs_numa_oom)",
+        "test_name": "healthcheck",
+        "hostname": "node-002",
+        "expected_category": "GPU",
+        "source": "synthetic",
+        "notes": "Healthcheck row contains 16 sub-check failures including sw_sys_logs_nvidia_persistenced. Rule 1 (nvidia_persistenced + healthcheck) fires first per first-match-wins, emitting GPU/0.85. Domain GPU agrees with rule 1 output — clean match. The sw_sys_logs_nvidia_xid token (a separate GPU-driver error code) is also present but rule 1 takes precedence; rule 20 sw_sys catch-all is unreachable for this row.",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "could not validate required directory (/tmp/example-input is present",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-003",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "could not validate required directory — a directory-precondition failure; true category infrastructure per the classification taxonomy (filesystem/environment), since the test never reached the NCCL portion. At runtime the NCCL test-name fallback (rule 18) commits network 0.75 on the test name alone, and because a regex match commits regardless of confidence this is a known misclassification the agent never sees. confidence_min 0.85 excludes this low-confidence match from the gate high-confidence covered subset — a measurement choice, not a runtime deferral. The agent single_node_nccl_loopback->NETWORK fast-path shares the over-match.",
+        "pass_criteria": {
+            "confidence_min": 0.85
+        }
+    },
+    {
+        "error_message": "1/2 checks failed. (sw_sys_fs_part_free)",
+        "test_name": "healthcheck",
+        "hostname": "node-004",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "filesystem-partition healthcheck sub-check; rule 20 fires INFRASTRUCTURE 0.80 (fs_ token + healthcheck) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.75
+        }
+    },
+    {
+        "error_message": "8/10 checks failed. (sw_sys_logs_bmc_health,sw_sys_logs_nvrm_nvlink_status,sw_sys_logs_lustre_error,sw_sys_logs_hca_fw_error,sw_sys_logs_nvidia_fabricmanager,sw_sys_logs_fabric_mngr_not_present,sw_sys_logs_rdma_linkflap_fatal,sw_sys_logs_numa_oom)",
+        "test_name": "healthcheck",
+        "hostname": "node-005",
+        "expected_category": "INFRASTRUCTURE",
+        "source": "synthetic",
+        "notes": "healthcheck with 8 sub-checks dominated by infrastructure signals (bmc_health, lustre, hca_fw_error, fabricmanager, rdma_linkflap, numa_oom) — domain infrastructure. The sw_sys_logs_nvlink healthcheck carve-out (rule 4) routes it infrastructure 0.80, firing before the bare-nvlink network rule that would otherwise over-absorb the nvlink substring in sw_sys_logs_nvrm_nvlink_status.",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "3/4 checks failed. (hw_drv_gpu_ecc_error,hw_drv_gpu_ecc_remapped_rows,sw_sys_logs_nvidia_xid)",
+        "test_name": "healthcheck",
+        "hostname": "node-006",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "GPU ECC remapped_rows healthcheck sub-check; rule 0 fires MEMORY 0.85 — clean match (first-match-wins; rule 0 declared before rule 18 hw_drv_gpu and rule 20 sw_sys catch-all)",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0,",
+        "test_name": "nvssvt",
+        "hostname": "node-007",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0,",
+        "test_name": "nvssvt",
+        "hostname": "node-008",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0",
+        "test_name": "nvssvt",
+        "hostname": "node-009",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0,",
+        "test_name": "nvssvt",
+        "hostname": "node-010",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, ",
+        "test_name": "nvssvt",
+        "hostname": "node-011",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0,",
+        "test_name": "nvssvt",
+        "hostname": "node-012",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0,",
+        "test_name": "nvssvt",
+        "hostname": "node-013",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, ",
+        "test_name": "nvssvt",
+        "hostname": "node-014",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, ",
+        "test_name": "nvssvt",
+        "hostname": "node-015",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "Actual L1-L3 Latency result: [30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0, 30.0, 40.0, 50.0] does not meet baseline ([20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0, 25.0, 20.0",
+        "test_name": "nvssvt",
+        "hostname": "node-016",
+        "expected_category": "MEMORY",
+        "source": "synthetic",
+        "notes": "L1-L3 Latency benchmark result-out-of-spec; rule 9 testPatterns require l1l3latency in test_name (nvssvt umbrella, not l1l3latency directly) — same memory-latency-grain-mismatch as cluster-a nvssvt/lat_mem_rd row",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "MNST exit code $_mnst_ec",
+        "test_name": "multinccl",
+        "hostname": "node-017",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "$_mnst_ec template-substitution bug — error_message is a literal unexpanded variable with no real signal; domain network from the multi-node NCCL test. Covered by the NCCL test-name fallback (rule 18) as network 0.75; no error-content signal exists to match.",
+        "pass_criteria": {
+            "confidence_min": 0.65
+        }
+    },
+    {
+        "error_message": "NCCL test failed bandwidth threshold - 12.00 GB/s < 15.00 GB/s - Couldn't resolve host name",
+        "test_name": "single_node_nccl",
+        "hostname": "node-018",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL bandwidth-below-threshold; rule 6 fires NETWORK 0.85 (nccl token in error_message) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL test failed bandwidth threshold - 12.00 GB/s < 15.00 GB/s - Couldn't resolve host name",
+        "test_name": "single_node_nccl",
+        "hostname": "node-019",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL bandwidth-below-threshold; rule 6 fires NETWORK 0.85 (nccl token in error_message) — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL loopback test failed",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-020",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL loopback failure; rule 6 fires NETWORK 0.85 — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL loopback test failed",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-021",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL loopback failure; rule 6 fires NETWORK 0.85 — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "NCCL loopback test failed",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-022",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL loopback failure; rule 6 fires NETWORK 0.85 — clean match",
+        "pass_criteria": {
+            "confidence_min": 0.8
+        }
+    },
+    {
+        "error_message": "failed with exit code: 1",
+        "test_name": "single_node_nccl_loopback",
+        "hostname": "node-023",
+        "expected_category": "NETWORK",
+        "source": "synthetic",
+        "notes": "NCCL test failed via generic exit-code-1; the NCCL test-name fallback fires NETWORK 0.75 before the generic SOFTWARE exit-code rule (rule 6 NCCL needs token in error_message which is missing)",
+        "pass_criteria": {
+            "confidence_min": 0.55
+        }
+    },
+    {
+        "error_message": "failed with exit code: 1",
+        "test_name": "nemotron",
+        "hostname": "node-024",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "nemotron LLM benchmark exit-code-1; rule 16 fires SOFTWARE 0.60 — agreement on visible signal; root cause not visible (could be GPU/network/software upstream)",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    },
+    {
+        "error_message": "failed with exit code: 1",
+        "test_name": "nvssvt",
+        "hostname": "node-025",
+        "expected_category": "SOFTWARE",
+        "source": "synthetic",
+        "notes": "nvssvt umbrella reports overall pass/fail via exit code; rule 16 (exit code: 1) fires SOFTWARE 0.60 — clean agreement on visible signal; subtest root cause not visible — nvssvt-umbrella-rule-coverage",
+        "pass_criteria": {
+            "confidence_min": 0.5
+        }
+    }
+]

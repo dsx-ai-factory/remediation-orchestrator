@@ -1,0 +1,251 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package screentest
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+
+	"github.com/google/uuid"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
+)
+
+// init registers the screentest module with the platform module registry so a
+// tenant admin can enable and configure it through the onboarding form rather
+// than hand-editing TOML. The same descriptor backs the day-2 config-edit UI.
+//
+// No field is required at onboarding: execution parameters are pre-filled with
+// the module's runtime defaults (kept in sync with applyRuntimeDefaults via the
+// shared default* consts, asserted in init_test.go), and the sync, threshold,
+// and notification features are opt-in and left blank. Operators retain full
+// configurability of every ModuleConfig field via TOML.
+//
+// It also registers the results and screentest constructors that both loaders
+// build from.
+func init() {
+	// results registers here because it cannot import the screentest metrics
+	// bundle it reads.
+	modules.RegisterConstruct(results.ModuleName, func(_ *results.ModuleConfig, _ *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
+		metricsBundle, err := InitMetrics(infra.Config.Datacenter)
+		if err != nil {
+			return nil, err
+		}
+		return results.NewModule(results.ModuleConfig{}, infra.Pool, infra.Logger, w, metricsBundle.Parser, metricsBundle.Store)
+	})
+	modules.RegisterConstruct(ModuleName, newModuleFromConfig)
+	modules.RegisterModuleDescriptor(ModuleName, modules.ModuleRegistration{
+		ParseConfig: func(raw json.RawMessage) (modules.ModuleConfig, error) {
+			// ModuleConfig.UnmarshalJSON bridges the two time.Duration fields.
+			var c ModuleConfig
+			if err := json.Unmarshal(raw, &c); err != nil {
+				return nil, err
+			}
+			return &c, nil
+		},
+		ConfigDescriptor: &modules.ModuleConfigDescriptor{
+			DisplayName: "Screen Test Module",
+			Description: "Screen testing execution, node-health-history sync, threshold generation, and completion notifications. Default values are shown as placeholder hints; leave a field blank to keep the default.",
+			FieldGroups: []modules.FormFieldGroup{
+				{
+					Label: "Execution",
+					Rows: []modules.FormRow{
+						{Fields: []modules.FormField{
+							{ID: "screentest-max-parallel-tests", JSONPath: "max_parallel_tests", Label: "Max Parallel Tests", Type: "number", Placeholder: "50", HelpText: "Default maximum number of parallel test executions."},
+							{ID: "screentest-max-parallel-tests-cap", JSONPath: "max_parallel_tests_cap", Label: "Max Parallel Tests Cap", Type: "number", Placeholder: "5000", HelpText: "Upper bound a user may set for parallel test executions."},
+						}},
+						{Fields: []modules.FormField{
+							{ID: "screentest-retry-attempts", JSONPath: "retry_attempts", Label: "Retry Attempts", Type: "number", Placeholder: "3", HelpText: "Default number of retry attempts for failed tests."},
+							{ID: "screentest-node-lock-cleanup-interval", JSONPath: "node_lock_cleanup_interval", Label: "Node Lock Cleanup Interval", Type: "duration", Placeholder: "10m", HelpText: "How often to clean up stale node locks (Go duration)."},
+						}},
+					},
+				},
+				{
+					Label: "Shared Result Store Publisher",
+					Rows: []modules.FormRow{
+						{Fields: []modules.FormField{
+							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Destination Base URL", Type: "text", Placeholder: "e.g. https://results.example.com?tenant=test-results", HelpText: "HTTPS publishing destination including a tenant query parameter. Leave the shared-store publisher section unset to disable uploads. When configured, both publisher fields and the HTTP module are required."},
+						}},
+						{Fields: []modules.FormField{
+							{ID: "screentest-shared-store-auth-profile", JSONPath: "shared_result_store_publisher.auth_profile", Label: "HTTP Auth Profile", Type: "text", Placeholder: "e.g. shared_result_store", HelpText: "Existing modules.http.auth profile name. Credentials stay in the HTTP module; this field is not a secret or access token."},
+						}},
+					},
+				},
+				// Node-history sync authentication belongs together in the full configuration.
+				// Onboarding has no authentication enablement, credential, or scope fields,
+				// so exposing only the provider tenant would imply authentication can be
+				// configured here.
+				{
+					Label: "Node Health History Sync",
+					Rows: []modules.FormRow{
+						{Fields: []modules.FormField{
+							{ID: "screentest-sync-node-health-history-enabled", JSONPath: "sync_node_health_history_enabled", Label: "Enable Node Health History Sync", Type: "checkbox", HelpText: "Periodically sync node health history from another Remediation Orchestrator instance."},
+						}},
+						{Fields: []modules.FormField{
+							{ID: "screentest-sync-node-health-history-interval", JSONPath: "sync_node_health_history_interval", Label: "Sync Interval", Type: "duration", Placeholder: "30m", HelpText: "How often to sync node health history (Go duration). Only used when sync is enabled."},
+							{ID: "screentest-sync-node-health-history-base-url", JSONPath: "sync_node_health_history_base_url", Label: "Source Base URL", Type: "text", Placeholder: "e.g. http://maestro:8080", HelpText: "Base URL of the Remediation Orchestrator instance serving node health history. Required when sync is enabled."},
+						}},
+					},
+				},
+				{
+					Label: "Thresholds",
+					Rows: []modules.FormRow{
+						{Fields: []modules.FormField{
+							{ID: "screentest-min-samples-for-threshold", JSONPath: "min_samples_for_threshold", Label: "Min Samples For Threshold", Type: "number", Placeholder: "50", HelpText: "Minimum sample count for an aggregate to be eligible for threshold generation."},
+							{ID: "screentest-threshold-generation-cron", JSONPath: "threshold_generation_cron", Label: "Threshold Generation Cron", Type: "text", Placeholder: "e.g. 0 2 * * *", HelpText: "Cron expression driving daily threshold regeneration. Leave blank to disable the schedule."},
+						}},
+					},
+				},
+				{
+					Label: "Notifications",
+					Rows: []modules.FormRow{
+						{Fields: []modules.FormField{
+							{ID: "screentest-notification-slack-channel-v2", JSONPath: "notification_slack_channel_v2", Label: "Slack Notification Channel", Type: "text", Placeholder: "e.g. #dca-screentest-alerts", HelpText: "Slack channel for run-completion notifications. Only set this on an instance whose Slack integration supports direct sends; setting it otherwise fails this module's load for the tenant. Leave blank to disable."},
+						}},
+					},
+				},
+			},
+		},
+	})
+}
+
+func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
+	slurmMod, _, err := modules.LoadOptionalDependency[*slurm.Module](l, "slurm")
+	if err != nil {
+		return nil, err
+	}
+	nautobotMod, _, err := modules.LoadOptionalDependency[*nautobot.Module](l, "nautobot")
+	if err != nil {
+		return nil, err
+	}
+	topologyProvider, slurmProvider := pickTopologyProvider(infra.Logger, infra.Config.Datacenter, slurmMod, nautobotMod)
+	if topologyProvider == nil {
+		// No topology provider is configured. Surface the not-configured
+		// sentinel so LoadAll skips screentest instead of failing the whole
+		// tenant runtime, the contract ModuleConfig.Dependencies documents.
+		return nil, fmt.Errorf("screentest needs a topology provider: %w: %q or %q", modules.ErrDependencyNotConfigured, "slurm", "nautobot.topology")
+	}
+	nrMod, err := modules.LoadDependency[*noderegistry.Module](l, "noderegistry")
+	if err != nil {
+		return nil, err
+	}
+	resultsMod, err := modules.LoadDependency[*results.Module](l, results.ModuleName)
+	if err != nil {
+		return nil, err
+	}
+	// Optional: only the burnup chart reads the node census, and that page
+	// 404s without it rather than blocking the whole module.
+	historyMod, _, err := modules.LoadOptionalDependency[*history.Module](l, "history")
+	if err != nil {
+		return nil, err
+	}
+	// Assign only when history is configured: a nil *history.Module stored
+	// in the interface would be non-nil at the interface level.
+	var nodePresenceProvider NodePresenceProvider
+	if historyMod != nil {
+		nodePresenceProvider = historyMod
+	}
+
+	objectstoreMod, _, err := modules.LoadOptionalDependency[*objectstore.Module](l, "objectstore")
+	if err != nil {
+		return nil, err
+	}
+	// Retain an available HTTP module when publishing is disabled, because
+	// in-flight workflows may replay a previously enabled configuration.
+	httpMod, _, err := modules.LoadOptionalDependency[*httpmodule.Module](l, "http")
+	if err != nil {
+		return nil, fmt.Errorf("load shared result-store HTTP dependency: %w", err)
+	}
+	if cfg.SharedResultStorePublisher != nil && httpMod == nil {
+		// Do not use the loader's optional-dependency sentinel: a configured
+		// uploader must fail visibly instead of silently skipping ScreenTest.
+		return nil, fmt.Errorf("shared_result_store_publisher requires the http module")
+	}
+	slackModule, slackConfigured, err := modules.LoadOptionalDependency[*slack.Module](l, "slack")
+	if err != nil {
+		return nil, err
+	}
+	// Assign only when slack is configured: a nil *slack.Module stored in the
+	// interface would be a non-nil SlackSender wrapping a nil pointer, which
+	// screentest's nil checks must not see.
+	var slackSender SlackSender
+	if slackConfigured {
+		slackSender = slackModule
+	}
+
+	metricsBundle, err := InitMetrics(infra.Config.Datacenter)
+	if err != nil {
+		return nil, err
+	}
+
+	// Workflow-context ops dispatch via core.Maestro; the workflow-flavored
+	// constructor is enough because all five take workflow.Context.
+	m := infra.Maestro(w)
+	wfOps := WorkflowOps{
+		GetLatestScriptFn:          m.GetLatestScript,
+		ExecuteChildWorkflowFn:     m.ExecuteChildWorkflow,
+		QueryWorkflowResultFn:      m.QueryWorkflowResult,
+		HasEntrypointFn:            m.HasEntrypoint,
+		GetEntrypointsFn:           m.GetEntrypoints,
+		GetEntrypointFn:            m.GetEntrypoint,
+		GetEntrypointsByScriptIDFn: m.GetEntrypointsByScriptID,
+		// context.Context ops cannot bind to the workflow-bound core instance;
+		// they go through core.NewMinimal at call time, mirroring slurm.
+		ExecuteFnForScriptFn: func(ctx context.Context, id uuid.UUID, fn *starlark.Function, args map[string]any) (*scriptrt.ExecuteHandle, error) {
+			return infra.MaestroCtx(ctx, w).ExecuteFnForScript(ctx, id, fn, args)
+		},
+		GetWorkflowArgsFn: infra.GetWorkflowArgs,
+	}
+
+	return NewModule(
+		cfg,
+		w,
+		infra.Runtime,
+		infra.Logger,
+		topologyProvider,
+		slurmProvider,
+		infra.Config.TemporalUIBaseURL,
+		infra.Config.WorkflowLogsBaseURL,
+		infra.Pool,
+		infra.Store,
+		nrMod,
+		nodePresenceProvider,
+		infra.Config.Datacenter,
+		infra.Config.MaestroHostname,
+		objectstoreMod,
+		httpMod,
+		resultsMod,
+		wfOps,
+		slackSender,
+		metricsBundle,
+		infra.TenantWorkflowExecutor,
+	)
+}
+
+// pickTopologyProvider selects screentest's topology provider from whichever
+// candidate modules loaded, slurm first by decision.
+func pickTopologyProvider(logger *slog.Logger, datacenter string, slurmModule *slurm.Module, nautobotModule *nautobot.Module) (TopologyProvider, SlurmProvider) {
+	if slurmModule != nil {
+		logger.Info("screentest topology provider selected", "provider", "slurm", "datacenter", datacenter)
+		return slurmModule, slurmModule
+	}
+	if nautobotModule != nil && nautobotModule.HasTopology() {
+		logger.Info("screentest topology provider selected", "provider", "nautobot", "datacenter", datacenter)
+		return nautobotModule, nil
+	}
+	return nil, nil
+}

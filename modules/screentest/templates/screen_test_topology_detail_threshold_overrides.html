@@ -1,0 +1,299 @@
+{{define "topology-threshold-overrides-panel"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<style>
+    [data-threshold-overrides-panel] nve-grid-row.threshold-override-terminal {
+        opacity: 0.65;
+    }
+</style>
+<section
+    data-threshold-overrides-panel
+    aria-label="Threshold override management"
+    data-domain="{{.DomainName}}"
+    data-pipeline="{{.PipelineID}}"
+    data-pipeline-label="{{.PipelineLabel}}"
+    data-domain-node-count="{{.NodeCount}}"
+    data-threshold-override-phases="{{.PhasesJSON}}"
+    nve-layout="column gap:md"
+>
+    <template data-domain-node-list>
+        <div nve-layout="column gap:xs">
+            <nve-accordion-group behavior-expand>
+                <nve-accordion container="inset">
+                    <nve-accordion-header>
+                        <h4
+                            nve-text="heading xs medium"
+                            slot="prefix"
+                            >Topology nodes in this domain ({{len .Hostnames}})</h4
+                        >
+                    </nve-accordion-header>
+                    <nve-accordion-content>
+                        <ul
+                            role="list"
+                            nve-layout="row gap:xs align:wrap"
+                            style="list-style: none; margin: 0; padding: 0"
+                        >
+                            {{range .Hostnames}}
+                            <li><code nve-text="code sm">{{.}}</code></li>
+                            {{end}}
+                        </ul>
+                    </nve-accordion-content>
+                </nve-accordion>
+            </nve-accordion-group>
+        </div>
+    </template>
+    <div nve-layout="row gap:md align:vertical-center align:space-between align:wrap">
+        <div nve-layout="column gap:xs">
+            <h2 nve-text="heading sm medium">Threshold overrides</h2>
+            <p nve-text="body sm">Latest override status for {{.PipelineLabel}} phases.</p>
+        </div>
+        {{if hasPermission `screentest:manage`}}
+        <div nve-layout="row gap:sm align:vertical-center">
+            <nve-button
+                data-create-threshold-override
+                interaction="emphasis"
+                >Add override</nve-button
+            >
+        </div>
+        {{end}}
+    </div>
+    {{.OverridesTable}}
+</section>
+<script>
+    async function createDomainThresholdOverride() {
+        const panel = document.querySelector('[data-threshold-overrides-panel]')
+        if (!panel) {
+            throw new Error('Threshold overrides panel not found')
+        }
+        const domain = panel.dataset.domain
+        const pipelineID = panel.dataset.pipeline
+        const domainNodeCount = Number(panel.dataset.domainNodeCount)
+        const overridePhases = JSON.parse(panel.dataset.thresholdOverridePhases)
+        const domainNodeListTemplate = panel.querySelector('[data-domain-node-list]')
+        if (
+            !domain ||
+            !pipelineID ||
+            !Number.isInteger(domainNodeCount) ||
+            domainNodeCount < 1 ||
+            !Array.isArray(overridePhases) ||
+            overridePhases.length === 0 ||
+            !(domainNodeListTemplate instanceof HTMLTemplateElement)
+        ) {
+            throw new Error('Invalid threshold override domain context')
+        }
+
+        const result = await window.maestro.displayModal({
+            title: 'Add threshold override: ' + domain + ' (' + panel.dataset.pipelineLabel + ')',
+            content: '<p nve-text="body sm">A new override replaces any active override for the selected phase(s).</p>',
+            formContent:
+                '<div nve-layout="column gap:sm">' +
+                '<span nve-text="label sm">Phases</span>' +
+                '<div nve-layout="row gap:md align:wrap">' +
+                overridePhases
+                    .map(function phaseCheckbox(phase) {
+                        return (
+                            '<nve-checkbox><input type="checkbox" name="phase_' +
+                            phase.toLowerCase() +
+                            '" value="' +
+                            phase +
+                            '"><label>' +
+                            phase +
+                            '</label></nve-checkbox>'
+                        )
+                    })
+                    .join('') +
+                '</div>' +
+                '</div>' +
+                '<nve-input><label>Minimum nodes</label><input name="min_nodes" type="number" min="1" max="' +
+                domainNodeCount +
+                '" step="1" required></nve-input>' +
+                domainNodeListTemplate.innerHTML +
+                '<nve-textarea><label>Reason (optional)</label><textarea name="override_reason" rows="3" placeholder="Why is a lower threshold approved?"></textarea></nve-textarea>',
+            buttons: [{ label: 'Add override', color: 'brand', value: 'save' }],
+            onSubmit: async function submitDomainThresholdOverride(form) {
+                const phases = overridePhases.filter(function selectedPhase(phase) {
+                    return form['phase_' + phase.toLowerCase()] === phase
+                })
+                const minNodes = Number(form.min_nodes)
+                if (phases.length === 0) {
+                    window.maestro.displayNotification({ title: 'Select at least one phase', type: 'error' })
+                    throw new Error('No phase selected')
+                }
+                if (!Number.isInteger(minNodes) || minNodes < 1 || minNodes > domainNodeCount) {
+                    window.maestro.displayNotification({
+                        title: 'Enter a valid minimum node count',
+                        description: 'Use a whole number from 1 to ' + domainNodeCount + '.',
+                        type: 'error',
+                    })
+                    throw new Error('Invalid minimum node count')
+                }
+
+                try {
+                    const response = await window.maestro.fetch('/api/v1/screen-test/domain-threshold-overrides?pipeline=' + encodeURIComponent(pipelineID), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            domain: domain,
+                            phases: phases,
+                            min_nodes: minNodes,
+                            override_reason: form.override_reason || '',
+                        }),
+                    })
+                    if (!response.ok) {
+                        throw new Error(await response.text())
+                    }
+                } catch (error) {
+                    window.maestro.displayError({
+                        title: 'Failed to add threshold override',
+                        error: error instanceof Error ? error : new Error(String(error)),
+                    })
+                    throw error
+                }
+                return refreshDomainThresholdOverrides()
+            },
+        })
+        if (!result.confirmed || !result.result) {
+            return
+        }
+
+        window.maestro.displayNotification({ title: 'Threshold override added', type: 'success' })
+    }
+
+    async function refreshDomainThresholdOverrides() {
+        try {
+            const response = await window.maestro.Table.get('screentest-domain-threshold-overrides-table').refresh()
+            syncDomainThresholdOverrideCount(response.headers.get('X-Active-Threshold-Override-Count'))
+            return true
+        } catch {
+            window.location.reload()
+            return false
+        }
+    }
+
+    function syncDomainThresholdOverrideCount(activeCountHeader) {
+        const badge = document.querySelector('[data-threshold-overrides-count]')
+        if (!badge) {
+            throw new Error('Threshold override count display not found')
+        }
+        if (activeCountHeader === null || activeCountHeader.trim() === '') {
+            throw new Error('Threshold override count response not found')
+        }
+        const activeCount = Number(activeCountHeader)
+        if (!Number.isInteger(activeCount) || activeCount < 0) {
+            throw new Error('Invalid threshold override count response')
+        }
+
+        badge.textContent = activeCount + ' active'
+        badge.setAttribute('status', activeCount > 0 ? 'success' : 'ignored')
+        if (activeCount > 0) {
+            badge.setAttribute('prominence', 'emphasis')
+        } else {
+            badge.removeAttribute('prominence')
+        }
+    }
+
+    async function revokeDomainThresholdOverride(button) {
+        const overrideID = button.dataset.overrideId
+        const phase = button.dataset.overridePhase
+        const pipelineID = button.dataset.overridePipeline
+        const pipelineLabel = button.dataset.overridePipelineLabel
+        if (!overrideID || !/^\d+$/.test(overrideID) || !phase || !pipelineID) {
+            throw new Error('Invalid threshold override revoke context')
+        }
+        const endpoint =
+            '/api/v1/screen-test/domain-threshold-overrides/' + encodeURIComponent(overrideID) + '/revoke?pipeline=' + encodeURIComponent(pipelineID)
+
+        const result = await window.maestro.displayModal({
+            title: 'Revoke ' + phase + ' threshold override (' + pipelineLabel + ')?',
+            content:
+                '<p nve-text="body">Future pipeline ticks will no longer use this override. A tick that already loaded it is unchanged, and its audit history is kept.</p>',
+            buttons: [{ label: 'Revoke override', color: 'danger', value: 'revoke' }],
+            onSubmit: async function submitThresholdOverrideRevoke() {
+                let outcome
+                let invalidatedReason = ''
+                try {
+                    const response = await window.maestro.fetch(endpoint, { method: 'POST' })
+                    if (response.status === 409) {
+                        const conflict = await response.json()
+                        if (!conflict || (conflict.state !== 'used' && conflict.state !== 'invalidated')) {
+                            throw new Error('Invalid threshold override revoke conflict response')
+                        }
+                        outcome = conflict.state
+                        if (typeof conflict.invalidated_reason === 'string') {
+                            invalidatedReason = conflict.invalidated_reason
+                        }
+                    } else if (response.status === 404) {
+                        outcome = 'not-found'
+                    } else if (!response.ok) {
+                        throw new Error(await response.text())
+                    } else {
+                        outcome = 'revoked'
+                    }
+                } catch (error) {
+                    window.maestro.displayError({
+                        title: 'Failed to revoke threshold override',
+                        error: error instanceof Error ? error : new Error(String(error)),
+                    })
+                    throw error
+                }
+                return {
+                    outcome: outcome,
+                    invalidatedReason: invalidatedReason,
+                    refreshed: await refreshDomainThresholdOverrides(),
+                }
+            },
+        })
+        if (!result.confirmed || !result.result || !result.result.refreshed) {
+            return
+        }
+
+        let notification
+        switch (result.result.outcome) {
+            case 'revoked':
+                notification = { title: phase + ' threshold override revoked', type: 'success' }
+                break
+            case 'used':
+                notification = {
+                    title: phase + ' threshold override was already used',
+                    description: 'The pipeline consumed this override before it could be revoked.',
+                    type: 'info',
+                }
+                break
+            case 'invalidated':
+                notification = {
+                    title: phase + ' threshold override is already inactive',
+                    description: result.result.invalidatedReason || 'It was revoked, replaced, or reset before this request completed.',
+                    type: 'info',
+                }
+                break
+            case 'not-found':
+                notification = { title: phase + ' threshold override was not found', type: 'info' }
+                break
+            default:
+                throw new Error('Invalid threshold override revoke outcome')
+        }
+        window.maestro.displayNotification(notification)
+    }
+
+    function handleDomainThresholdOverrideClick(event) {
+        if (!(event.target instanceof Element)) {
+            return
+        }
+        if (event.target.closest('[data-create-threshold-override]')) {
+            void createDomainThresholdOverride()
+            return
+        }
+        const revokeButton = event.target.closest('[data-revoke-threshold-override]')
+        if (revokeButton) {
+            void revokeDomainThresholdOverride(revokeButton)
+        }
+    }
+
+    // Pipeline switches replace this panel; keep one delegated click handler.
+    if (!window.domainThresholdOverrideClickBound) {
+        document.addEventListener('click', handleDomainThresholdOverrideClick)
+        window.domainThresholdOverrideClickBound = true
+    }
+</script>
+{{end}}

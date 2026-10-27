@@ -51,6 +51,7 @@ backend = "gcs"
 bucket_name = "docs-bucket"
 
 [modules.runbooks]
+[modules.screentest]
 
 [modules.signalstore]
 

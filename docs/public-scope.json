@@ -46,6 +46,8 @@
         "objectstore": "objectstore",
         "patterns": "patterns",
         "runbooks": "runbooks",
+        "screentest": "screentest",
+        "screentest_results": "screentest",
         "signalstore": "signalstore",
         "slack": "slack",
         "slurm": "slurm",

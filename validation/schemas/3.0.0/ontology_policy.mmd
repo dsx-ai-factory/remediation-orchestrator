@@ -1,0 +1,65 @@
+classDiagram
+    direction TB
+
+    class FitnessPolicy {
+        +string schema_version
+        +string policy_id
+        +string policy_version
+        +string purpose
+        +enum subject_type
+        -string source
+        -string description
+        +requirement[] requirements
+    }
+
+    class criterion {
+        +string criterion_id
+        +string metric_name
+        +enum operation
+        -number/string/boolean limit
+        -number min
+        -number max
+        -enum level
+        -string source
+        -string version
+    }
+
+    class requirement {
+        +string requirement_id
+        -string description
+        -enum level
+        -test test
+        -members members
+        -enum target_match
+        -enum select
+        -integer min_targets
+        +rule rule
+        -criterion[] criteria
+    }
+
+    class rule {
+        +enum kind
+        -integer min_results
+        -integer min_pass
+    }
+
+    class test {
+        <<inline>>
+        -string catalog_id
+        +string test_name
+        -string test_case
+    }
+
+    class members {
+        <<inline>>
+        +enum member_type
+        +requirement[] requirements
+    }
+
+    FitnessPolicy "1" *-- "*" requirement : requirements
+    members "1" *-- "*" requirement : requirements
+    requirement "1" *-- "*" criterion : criteria
+    requirement "1" *-- "1" members : members
+    requirement "1" *-- "1" rule : rule
+    requirement "1" *-- "1" test : test
+

@@ -1,0 +1,826 @@
+{{define "pageActions"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+{{if and (hasPermission `site:admin`) .Links.TemporalUIBasePath}}<temporal-button
+    workflow-id="{{.WorkflowID}}"
+    run-id="{{.RunID}}"
+    temporal-ui-base-path="{{.Links.TemporalUIBasePath}}"
+    grafana-base-path="{{.Links.GrafanaBasePath}}"
+    {{if
+    and
+    .PhaseTiming
+    (not
+    .PhaseTiming.StartTime.IsZero)}}start-time="{{.PhaseTiming.StartTime.UnixMilli}}"
+    {{end}}
+    {{if
+    and
+    .PhaseTiming
+    (not
+    .PhaseTiming.EndTime.IsZero)}}end-time="{{.PhaseTiming.EndTime.UnixMilli}}"
+    {{end}}
+    not-script-workflow
+/>{{end}} {{end}} {{define "content"}}
+<style>
+    .phase-detail-validator-section {
+        background: var(--nve-sys-layer-canvas-background);
+        border-radius: var(--nve-ref-border-radius-md);
+        border: 1px solid var(--nve-ref-border-color-muted);
+    }
+
+    .phase-detail-accent-lede--success {
+        margin: var(--nve-ref-space-sm) 0 0;
+        color: var(--nve-ref-color-green-grass-700, var(--nve-sys-support-success-color));
+    }
+
+    .phase-detail-accent-lede--neutral {
+        margin: var(--nve-ref-space-sm) 0 0;
+        color: var(--nve-ref-color-yellow-amber-800, var(--nve-sys-text-color));
+    }
+
+    .phase-detail-text-danger {
+        color: var(--nve-sys-support-danger-color);
+    }
+
+    .phase-detail-icon--muted {
+        --color: var(--nve-sys-text-muted-color);
+    }
+
+    .phase-detail-icon--success {
+        --color: var(--nve-sys-support-success-color);
+    }
+
+    .phase-detail-icon--danger {
+        --color: var(--nve-sys-support-danger-color);
+    }
+
+    .phase-detail-icon--warning {
+        --color: var(--nve-ref-color-yellow-amber-600);
+    }
+
+    .phase-detail-icon--running {
+        --color: var(--nve-sys-status-running-color);
+    }
+
+    .phase-detail-icon--queued {
+        --color: var(--nve-sys-status-pending-color);
+    }
+
+    .phase-detail-skipped-node-row {
+        padding: var(--nve-ref-space-xs) var(--nve-ref-space-sm);
+        border-radius: var(--nve-ref-border-radius-sm);
+        background: color-mix(in srgb, var(--nve-ref-color-blue-cobalt-500) 12%, transparent);
+    }
+
+    .phase-detail-nonfatal-error {
+        display: block;
+        padding: var(--nve-ref-space-xs) var(--nve-ref-space-sm);
+        border-radius: var(--nve-ref-border-radius-sm);
+        background: color-mix(in srgb, var(--nve-ref-color-yellow-amber-600) 15%, transparent);
+    }
+
+    .phase-detail-accent-card--success {
+        --background: color-mix(in srgb, var(--nve-sys-support-success-color) 8%, var(--nve-sys-layer-canvas-background));
+        --border: 1px solid color-mix(in srgb, var(--nve-sys-support-success-color) 35%, transparent);
+    }
+
+    .phase-detail-accent-card-header--success {
+        background: linear-gradient(to right, color-mix(in srgb, var(--nve-sys-support-success-color) 12%, transparent), transparent);
+    }
+
+    .phase-detail-accent-card--warning {
+        --background: color-mix(in srgb, var(--nve-ref-color-yellow-amber-500) 8%, var(--nve-sys-layer-canvas-background));
+        --border: 1px solid color-mix(in srgb, var(--nve-ref-color-yellow-amber-500) 35%, transparent);
+    }
+
+    .phase-detail-accent-card-header--warning {
+        background: linear-gradient(to right, color-mix(in srgb, var(--nve-ref-color-yellow-amber-500) 12%, transparent), transparent);
+    }
+
+    .phase-detail-accent-card--danger {
+        --background: color-mix(in srgb, var(--nve-sys-support-danger-color) 8%, var(--nve-sys-layer-canvas-background));
+        --border: 1px solid color-mix(in srgb, var(--nve-sys-support-danger-color) 35%, transparent);
+    }
+
+    .phase-detail-accent-card-header--danger {
+        background: linear-gradient(to right, color-mix(in srgb, var(--nve-sys-support-danger-color) 12%, transparent), transparent);
+    }
+
+    .phase-detail-accent-card--running {
+        --background: color-mix(in srgb, var(--nve-sys-status-running-color) 8%, var(--nve-sys-layer-canvas-background));
+        --border: 1px solid color-mix(in srgb, var(--nve-sys-status-running-color) 35%, transparent);
+    }
+
+    .phase-detail-accent-card-header--running {
+        background: linear-gradient(to right, color-mix(in srgb, var(--nve-sys-status-running-color) 12%, transparent), transparent);
+    }
+
+    .phase-detail-accent-card--queued {
+        --background: color-mix(in srgb, var(--nve-sys-status-pending-color) 8%, var(--nve-sys-layer-canvas-background));
+        --border: 1px solid color-mix(in srgb, var(--nve-sys-status-pending-color) 35%, transparent);
+    }
+
+    .phase-detail-accent-card-header--queued {
+        background: linear-gradient(to right, color-mix(in srgb, var(--nve-sys-status-pending-color) 12%, transparent), transparent);
+    }
+
+    .phase-detail-accent-card--muted {
+        --background: var(--nve-sys-layer-canvas-background);
+        --border: 1px solid var(--nve-ref-border-color-muted);
+    }
+
+    .phase-detail-passed-code-wrap {
+        width: 100%;
+        box-sizing: border-box;
+        padding: var(--nve-ref-space-md);
+        border-radius: var(--nve-ref-border-radius-md);
+        border: 1px solid color-mix(in srgb, var(--nve-sys-support-success-color) 35%, var(--nve-ref-border-color-muted));
+        background: color-mix(in srgb, var(--nve-sys-support-success-color) 10%, var(--nve-sys-layer-canvas-background));
+    }
+
+    .phase-detail-code-with-copy,
+    .phase-detail-group-toolbar,
+    .phase-detail-validator-callout,
+    .phase-detail-list-line {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+    }
+
+    .phase-detail-code-with-copy > nve-codeblock,
+    .phase-detail-group-toolbar-main,
+    .phase-detail-list-line > span:last-child,
+    .phase-detail-validator-callout-body {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+    .phase-detail-validator-callout-body {
+        width: 100%;
+    }
+
+    .phase-detail-group-meta {
+        flex: 0 1 auto;
+        width: max-content;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+    }
+
+    .phase-detail-group-id-wrap {
+        flex: 0 0 auto;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+
+    .phase-detail-group-id-wrap code {
+        display: inline-block;
+        width: auto;
+        max-width: 100%;
+        box-sizing: border-box;
+        word-break: break-all;
+    }
+
+    .phase-detail-group-id-code {
+        padding: var(--nve-ref-space-xs) var(--nve-ref-space-sm);
+        border-radius: var(--nve-ref-border-radius-sm);
+        border: 1px solid var(--nve-ref-border-color-muted);
+    }
+
+    .phase-detail-validator-callout {
+        border-radius: var(--nve-ref-border-radius-md);
+    }
+
+    .phase-detail-validator-callout--muted {
+        border: 1px solid var(--nve-ref-border-color-muted);
+        background: color-mix(in srgb, var(--nve-sys-text-color) 5%, var(--nve-sys-layer-canvas-background));
+        color: var(--nve-sys-text-color);
+    }
+
+    .phase-detail-validator-callout--warning {
+        border: 1px solid color-mix(in srgb, var(--nve-ref-color-yellow-amber-600) 45%, var(--nve-ref-border-color-muted));
+        background: color-mix(in srgb, var(--nve-ref-color-yellow-amber-500) 12%, var(--nve-sys-layer-canvas-background));
+        color: var(--nve-sys-text-color);
+    }
+
+    .phase-detail-validator-callout--danger {
+        border: 1px solid color-mix(in srgb, var(--nve-sys-support-danger-color) 40%, var(--nve-ref-border-color-muted));
+        background: color-mix(in srgb, var(--nve-sys-support-danger-color) 8%, var(--nve-sys-layer-canvas-background));
+        color: var(--nve-sys-text-color);
+    }
+
+    .phase-detail-validator-callout--bad-nodes {
+        border: 2px solid var(--nve-sys-support-danger-color);
+        background: transparent;
+        color: var(--nve-sys-text-color);
+    }
+
+    .phase-detail-known-bad-row {
+        padding: var(--nve-ref-space-xs) var(--nve-ref-space-sm);
+        border-radius: var(--nve-ref-border-radius-sm);
+        border-bottom: 1px solid var(--nve-ref-border-color-muted);
+        background: transparent;
+    }
+
+    .phase-detail-validator-callout--queued {
+        border: 1px solid color-mix(in srgb, var(--nve-sys-status-pending-color) 40%, var(--nve-ref-border-color-muted));
+        background: color-mix(in srgb, var(--nve-sys-status-pending-color) 8%, var(--nve-sys-layer-canvas-background));
+        color: var(--nve-sys-text-color);
+    }
+</style>
+
+<main
+    class="screen-test-phase-detail"
+    nve-layout="column gap:lg align:horizontal-stretch"
+>
+    <!-- Navigation Breadcrumb -->
+    <nve-breadcrumb>
+        <nve-button container="flat"><a href="/screen-test">Screen Test Workflows</a></nve-button>
+        <nve-button container="flat"><a href="/screen-test/status/{{.ParentWorkflowID}}">{{.ParentWorkflowID}}</a></nve-button>
+        <span nve-text="body sm">Phase {{.PhaseNum}}</span>
+    </nve-breadcrumb>
+
+    <!-- Phase Timing Information -->
+    {{if .PhaseTiming}}
+    <nve-card nve-layout="align:horizontal-stretch">
+        <nve-card-header nve-layout="column align:left align:horizontal-stretch">
+            <h2
+                nve-text="heading sm medium"
+                nve-layout="row gap:md align:vertical-center"
+                style="margin: 0"
+            >
+                <nve-icon
+                    name="clock"
+                    size="md"
+                    class="phase-detail-icon--muted"
+                ></nve-icon>
+                <span>Execution Timing</span>
+            </h2>
+        </nve-card-header>
+        <nve-card-content>
+            <div nve-layout="grid span-items:12 @md|span-items:6 @lg|span-items:3 gap:lg">
+                {{if not .PhaseTiming.StartTime.IsZero}}
+                <div nve-layout="column gap:xs">
+                    <span nve-text="label sm muted">Start Time</span>
+                    <span nve-text="body sm">{{renderTime .PhaseTiming.StartTime}}</span>
+                </div>
+                {{end}} {{if not .PhaseTiming.EndTime.IsZero}}
+                <div nve-layout="column gap:xs">
+                    <span nve-text="label sm muted">End Time</span>
+                    <span nve-text="body sm">{{renderTime .PhaseTiming.EndTime}}</span>
+                </div>
+                {{end}} {{if .PhaseTiming.Duration}}
+                <div nve-layout="column gap:xs">
+                    <span nve-text="label sm muted">Duration</span>
+                    <span nve-text="body sm">{{formatDuration .PhaseTiming.Duration}}</span>
+                </div>
+                {{end}} {{if .PhaseTiming.Status}}
+                <div nve-layout="column gap:xs">
+                    <span nve-text="label sm muted">Status</span>
+                    <div>
+                        {{if eq .PhaseTiming.Status "completed"}}
+                        <nve-badge status="finished">Completed</nve-badge>
+                        {{else if eq .PhaseTiming.Status "running"}}
+                        <nve-badge status="running">Running</nve-badge>
+                        {{else if eq .PhaseTiming.Status "failed"}}
+                        <nve-badge status="failed">Failed</nve-badge>
+                        {{else}}
+                        <nve-badge>{{.PhaseTiming.Status}}</nve-badge>
+                        {{end}}
+                    </div>
+                </div>
+                {{end}}
+            </div>
+        </nve-card-content>
+    </nve-card>
+    {{end}}
+
+    <!-- Passed Nodes Section -->
+    {{if .PassedNodes}}
+    <nve-card
+        class="phase-detail-accent-card--success"
+        nve-layout="align:horizontal-stretch"
+    >
+        <nve-card-header class="phase-detail-accent-card-header--success">
+            <div nve-layout="row align:space-between align:center gap:md align:wrap">
+                <div nve-layout="row gap:md align:center">
+                    <nve-icon
+                        name="checkmark-circle"
+                        appearance="solid"
+                        size="md"
+                        class="phase-detail-icon--success"
+                    ></nve-icon>
+                    <h2 nve-text="heading sm medium">Passed Nodes</h2>
+                </div>
+                <span nve-text="body sm muted">{{.PassedNodesCount}} node{{if ne .PassedNodesCount 1}}s{{end}}</span>
+            </div>
+            <p
+                nve-text="body sm"
+                class="phase-detail-accent-lede--success"
+            >
+                These nodes were successfully tested in this phase.
+            </p>
+        </nve-card-header>
+        <nve-card-content>
+            <!-- prettier-ignore -->
+            <div class="phase-detail-passed-code-wrap">
+                <div class="phase-detail-code-with-copy" nve-layout="row gap:sm align:left">
+                    <nve-codeblock style="--white-space: pre-wrap">{{.PassedNodes}}</nve-codeblock>
+                    <nve-copy-button
+                        container="flat"
+                        value="{{.PassedNodes}}"
+                        onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                        aria-label="Copy node list"
+                        title="Copy node list"
+                    ></nve-copy-button>
+                </div>
+            </div>
+        </nve-card-content>
+    </nve-card>
+    {{end}}
+
+    <!-- Unknown Nodes Section -->
+    {{if .UnknownSummary.HasUnknownNodes}}
+    <nve-card
+        class="phase-detail-accent-card--warning"
+        nve-layout="align:horizontal-stretch"
+    >
+        <nve-card-header class="phase-detail-accent-card-header--warning">
+            <div nve-layout="row align:space-between align:center gap:md align:wrap">
+                <div nve-layout="row gap:md align:center">
+                    <nve-icon
+                        name="exclamation-triangle"
+                        appearance="solid"
+                        size="md"
+                        class="phase-detail-icon--warning"
+                    ></nve-icon>
+                    <h2 nve-text="heading sm medium">Unknown Nodes</h2>
+                </div>
+                <span nve-text="body sm muted"> {{.UnknownSummary.TotalUnknown}} node{{if ne .UnknownSummary.TotalUnknown 1}}s{{end}} </span>
+            </div>
+            <p
+                nve-text="body sm"
+                class="phase-detail-accent-lede--neutral"
+            >
+                These nodes could not be included in any test group for this phase.
+            </p>
+        </nve-card-header>
+        <nve-card-content>
+            <div nve-layout="column gap:lg">
+                {{range $i, $unknownGroup := .UnknownSummary.UnknownGroups}} {{if ne $i 0}}<nve-divider></nve-divider>{{end}}
+                <div nve-layout="column gap:md">
+                    <div nve-layout="row align:space-between align:center align:wrap gap:md">
+                        <div nve-layout="row gap:md align:center align:wrap">
+                            {{if $unknownGroup.IsPermanent}}
+                            <nve-icon
+                                name="x-circle"
+                                appearance="solid"
+                                size="md"
+                                class="phase-detail-icon--danger"
+                            ></nve-icon>
+                            {{else}}
+                            <nve-icon
+                                name="exclamation-circle"
+                                appearance="solid"
+                                size="md"
+                                class="phase-detail-icon--warning"
+                            ></nve-icon>
+                            {{end}}
+                            <h3 nve-text="label sm medium">{{$unknownGroup.Reason}}</h3>
+                            {{if $unknownGroup.IsPermanent}}
+                            <nve-badge status="failed">Permanent</nve-badge>
+                            {{else}}
+                            <nve-badge status="warning">Temporary</nve-badge>
+                            {{end}}
+                        </div>
+                        <span nve-text="body sm muted"> {{$unknownGroup.Count}} node{{if ne $unknownGroup.Count 1}}s{{end}} </span>
+                    </div>
+
+                    <!-- prettier-ignore -->
+                    <div class="phase-detail-code-with-copy" nve-layout="row gap:sm align:left">
+                        <nve-codeblock style="--white-space: pre-wrap">{{$unknownGroup.NodeList}}</nve-codeblock>
+                        <nve-copy-button
+                            container="flat"
+                            value="{{$unknownGroup.NodeList}}"
+                            onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                            aria-label="Copy node list"
+                            title="Copy node list"
+                        ></nve-copy-button>
+                    </div>
+
+                    {{if not $unknownGroup.IsPermanent}}
+                    <p nve-text="body xs muted">These nodes may be retested in future phases if grouping conditions change.</p>
+                    {{else}}
+                    <p
+                        nve-text="body xs"
+                        class="phase-detail-text-danger"
+                    >
+                        These nodes have been permanently excluded from testing in this phase due to failures.
+                    </p>
+                    {{end}}
+                </div>
+                {{end}}
+            </div>
+        </nve-card-content>
+    </nve-card>
+    {{end}}
+
+    <!-- Groups Section -->
+    {{if .Groups}}
+    <section nve-layout="column gap:md">
+        <h2
+            nve-text="heading sm medium"
+            nve-layout="pad-x:lg"
+            >Validation Groups</h2
+        >
+
+        <div nve-layout="column gap:lg">
+            {{range $reasonGroup := .Groups}}
+            <nve-card
+                class='{{if eq $reasonGroup.Reason "passed"}}phase-detail-accent-card--success{{else if or (eq $reasonGroup.Reason "failed") $reasonGroup.IsFailure}}phase-detail-accent-card--danger{{else if eq $reasonGroup.Reason "running"}}phase-detail-accent-card--running{{else if eq $reasonGroup.Reason "queuing"}}phase-detail-accent-card--queued{{else}}phase-detail-accent-card--muted{{end}}'
+                nve-layout="align:horizontal-stretch"
+                style="box-shadow: 0 0 0 1px var(--nve-ref-border-color-muted)"
+            >
+                <nve-card-header
+                    class='{{if eq $reasonGroup.Reason "passed"}}phase-detail-accent-card-header--success{{else if or (eq $reasonGroup.Reason "failed") $reasonGroup.IsFailure}}phase-detail-accent-card-header--danger{{else if eq $reasonGroup.Reason "running"}}phase-detail-accent-card-header--running{{else if eq $reasonGroup.Reason "queuing"}}phase-detail-accent-card-header--queued{{else}}phase-detail-accent-card-header--muted{{end}}'
+                >
+                    <div nve-layout="row align:space-between align:center gap:md align:wrap">
+                        <div nve-layout="row gap:md align:center align:wrap">
+                            {{if eq $reasonGroup.Reason "passed"}}
+                            <nve-icon
+                                name="checkmark-circle"
+                                appearance="solid"
+                                size="md"
+                                class="phase-detail-icon--success"
+                            ></nve-icon>
+                            {{else if or (eq $reasonGroup.Reason "failed") $reasonGroup.IsFailure}}
+                            <nve-icon
+                                name="x-circle"
+                                appearance="solid"
+                                size="md"
+                                class="phase-detail-icon--danger"
+                            ></nve-icon>
+                            {{else if eq $reasonGroup.Reason "running"}}
+                            <nve-icon
+                                name="running"
+                                size="md"
+                                class="phase-detail-icon--running"
+                            ></nve-icon>
+                            {{else if eq $reasonGroup.Reason "queuing"}}
+                            <nve-icon
+                                name="circle-half"
+                                size="md"
+                                class="phase-detail-icon--queued"
+                            ></nve-icon>
+                            {{else}}
+                            <nve-icon
+                                name="circle"
+                                size="md"
+                                class="phase-detail-icon--muted"
+                            ></nve-icon>
+                            {{end}}
+                            <h2
+                                nve-text="heading sm medium"
+                                style="text-transform: capitalize"
+                            >
+                                {{if $reasonGroup.IsFailure}}Validator failed{{else}}{{$reasonGroup.Reason}}{{end}}
+                            </h2>
+                        </div>
+                        <span nve-text="body sm muted"> {{len $reasonGroup.Groups}} group{{if ne (len $reasonGroup.Groups) 1}}s{{end}} </span>
+                    </div>
+                </nve-card-header>
+
+                <nve-card-content>
+                    <div nve-layout="column gap:lg">
+                        {{range $gi, $group := $reasonGroup.Groups}} {{if ne $gi 0}}<nve-divider></nve-divider>{{end}}
+                        <div nve-layout="column gap:md">
+                            <div
+                                class="phase-detail-group-toolbar"
+                                nve-layout="row gap:md align:left"
+                            >
+                                <div
+                                    class="phase-detail-group-toolbar-main"
+                                    nve-layout="row gap:md align:left"
+                                >
+                                    {{if eq $group.Status "passed"}}
+                                    <nve-icon
+                                        name="checkmark-circle"
+                                        appearance="solid"
+                                        size="sm"
+                                        class="phase-detail-icon--success"
+                                    ></nve-icon>
+                                    {{else if eq $group.Status "failed"}}
+                                    <nve-icon
+                                        name="x-circle"
+                                        appearance="solid"
+                                        size="sm"
+                                        class="phase-detail-icon--danger"
+                                    ></nve-icon>
+                                    {{else if eq $group.Status "running"}}
+                                    <nve-icon
+                                        name="running"
+                                        size="sm"
+                                        class="phase-detail-icon--running"
+                                    ></nve-icon>
+                                    {{else if eq $group.Status "queuing"}}
+                                    <nve-icon
+                                        name="circle-half"
+                                        size="sm"
+                                        class="phase-detail-icon--queued"
+                                    ></nve-icon>
+                                    {{else}}
+                                    <nve-icon
+                                        name="circle"
+                                        size="sm"
+                                        class="phase-detail-icon--muted"
+                                    ></nve-icon>
+                                    {{end}}
+
+                                    <div
+                                        class="phase-detail-group-meta"
+                                        nve-layout="row gap:sm align:center align:wrap"
+                                    >
+                                        <div class="phase-detail-group-id-wrap">
+                                            <!-- prettier-ignore -->
+                                            <code class="phase-detail-group-id-code" nve-text="code sm trim:none">{{$group.ID}}</code>
+                                        </div>
+                                        <!-- prettier-ignore -->
+                                        <nve-tag color="blue-cobalt" readonly>{{$group.Type}}</nve-tag>
+                                        <span nve-text="body sm muted">{{$group.Size}} nodes</span>
+                                    </div>
+                                </div>
+                                {{if and $group.WorkflowID $group.RunID (hasPermission `site:admin`) $.Links.TemporalUIBasePath}}
+                                <div>
+                                    <temporal-button
+                                        workflow-id="{{$group.WorkflowID}}"
+                                        run-id="{{$group.RunID}}"
+                                        temporal-ui-base-path="{{$.Links.TemporalUIBasePath}}"
+                                        grafana-base-path="{{$.Links.GrafanaBasePath}}"
+                                    ></temporal-button>
+                                </div>
+                                {{end}}
+                            </div>
+
+                            <!-- prettier-ignore -->
+                            <div class="phase-detail-code-with-copy" nve-layout="row gap:sm align:left">
+                                <nve-codeblock style="--white-space: pre-wrap">{{$group.NodeList}}</nve-codeblock>
+                                <nve-copy-button
+                                    container="flat"
+                                    value="{{$group.NodeList}}"
+                                    onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                                    aria-label="Copy node list"
+                                    title="Copy node list"
+                                ></nve-copy-button>
+                            </div>
+
+                            {{if $group.ValidatorResult}}
+                            <div
+                                class="phase-detail-validator-section"
+                                nve-layout="column gap:md pad:md align:horizontal-stretch"
+                            >
+                                <h3 style="margin: 0">
+                                    <div nve-layout="row gap:sm align:left">
+                                        <nve-icon
+                                            name="information-circle-stroke"
+                                            size="sm"
+                                            class="phase-detail-icon--muted"
+                                        ></nve-icon>
+                                        <span nve-text="label sm medium">Validator Result</span>
+                                    </div>
+                                </h3>
+                                <div nve-layout="column gap:md">
+                                    {{if $group.ValidatorResult.FailureReason}}
+                                    <div
+                                        class="phase-detail-validator-callout phase-detail-validator-callout--danger"
+                                        nve-layout="row gap:sm align:left pad:md"
+                                        role="status"
+                                    >
+                                        <nve-icon
+                                            class="phase-detail-validator-callout-icon phase-detail-icon--danger"
+                                            name="exclamation-circle"
+                                            appearance="solid"
+                                            size="sm"
+                                        ></nve-icon>
+                                        <div class="phase-detail-validator-callout-body">
+                                            <div nve-layout="row gap:xs align:wrap align:horizontal-stretch">
+                                                <strong>Failure Reason:</strong>
+                                                <div
+                                                    class="phase-detail-code-with-copy"
+                                                    nve-layout="row gap:sm align:left"
+                                                >
+                                                    <!-- prettier-ignore -->
+                                                    <nve-codeblock style="--white-space: pre-wrap">{{$group.ValidatorResult.FailureReason}}</nve-codeblock>
+                                                    <nve-copy-button
+                                                        container="flat"
+                                                        value="{{$group.ValidatorResult.FailureReason}}"
+                                                        onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                                                        aria-label="Copy failure reason"
+                                                        title="Copy failure reason"
+                                                    ></nve-copy-button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {{end}} {{if $group.ValidatorResult.FailedTest}}
+                                    <div
+                                        class="phase-detail-validator-callout phase-detail-validator-callout--danger"
+                                        nve-layout="row gap:sm align:left pad:md"
+                                        role="status"
+                                    >
+                                        <nve-icon
+                                            class="phase-detail-validator-callout-icon phase-detail-icon--danger"
+                                            name="exclamation-circle"
+                                            appearance="solid"
+                                            size="sm"
+                                        ></nve-icon>
+                                        <div class="phase-detail-validator-callout-body">
+                                            <div nve-layout="row gap:xs align:wrap align:horizontal-stretch">
+                                                <strong>Failed Test:</strong>
+                                                <div
+                                                    class="phase-detail-code-with-copy"
+                                                    nve-layout="row gap:sm align:left"
+                                                >
+                                                    <!-- prettier-ignore -->
+                                                    <nve-codeblock style="--white-space: pre-wrap">{{$group.ValidatorResult.FailedTest}}</nve-codeblock>
+                                                    <nve-copy-button
+                                                        container="flat"
+                                                        value="{{$group.ValidatorResult.FailedTest}}"
+                                                        onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                                                        aria-label="Copy failed test"
+                                                        title="Copy failed test"
+                                                    ></nve-copy-button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {{end}} {{if $group.ValidatorResult.LogPath}}
+                                    <div
+                                        class="phase-detail-validator-callout phase-detail-validator-callout--muted"
+                                        nve-layout="row gap:sm align:left pad:md"
+                                        role="status"
+                                    >
+                                        <nve-icon
+                                            class="phase-detail-validator-callout-icon phase-detail-icon--muted"
+                                            name="information-circle-stroke"
+                                            size="sm"
+                                        ></nve-icon>
+                                        <div class="phase-detail-validator-callout-body">
+                                            <div nve-layout="column gap:sm">
+                                                <strong>Log Path:</strong>
+                                                <!-- prettier-ignore -->
+                                                <div class="phase-detail-code-with-copy" nve-layout="row gap:sm align:left">
+                                                    <nve-codeblock style="--white-space: pre-wrap">{{$group.ValidatorResult.LogPath}}</nve-codeblock>
+                                                    <nve-copy-button
+                                                        container="flat"
+                                                        value="{{$group.ValidatorResult.LogPath}}"
+                                                        onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                                                        aria-label="Copy log path"
+                                                        title="Copy log path"
+                                                    ></nve-copy-button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {{end}} {{if $group.ValidatorResult.ReproCmd}}
+                                    <div
+                                        class="phase-detail-validator-callout phase-detail-validator-callout--muted"
+                                        nve-layout="row gap:sm align:left pad:md"
+                                        role="status"
+                                    >
+                                        <nve-icon
+                                            class="phase-detail-validator-callout-icon phase-detail-icon--muted"
+                                            name="information-circle-stroke"
+                                            size="sm"
+                                        ></nve-icon>
+                                        <div class="phase-detail-validator-callout-body">
+                                            <div nve-layout="column gap:sm">
+                                                <strong>Repro Cmd:</strong>
+                                                <!-- prettier-ignore -->
+                                                <div class="phase-detail-code-with-copy" nve-layout="row gap:sm align:left">
+                                                    <nve-codeblock language="bash" style="--white-space: pre-wrap">{{$group.ValidatorResult.ReproCmd}}</nve-codeblock>
+                                                    <nve-copy-button
+                                                        container="flat"
+                                                        value="{{$group.ValidatorResult.ReproCmd}}"
+                                                        onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                                                        aria-label="Copy repro command"
+                                                        title="Copy repro command"
+                                                    ></nve-copy-button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {{end}} {{if $group.ValidatorResult.KnownBadNodes}}
+                                    <div
+                                        class="phase-detail-validator-callout phase-detail-validator-callout--bad-nodes"
+                                        nve-layout="row gap:sm align:left pad:md"
+                                        role="status"
+                                    >
+                                        <nve-icon
+                                            class="phase-detail-validator-callout-icon phase-detail-icon--danger"
+                                            name="exclamation-circle"
+                                            appearance="solid"
+                                            size="sm"
+                                        ></nve-icon>
+                                        <div class="phase-detail-validator-callout-body">
+                                            <div nve-layout="column gap:sm">
+                                                <strong>Detected Bad Nodes:</strong>
+                                                <div nve-layout="column gap:xs">
+                                                    {{range $node, $reason := $group.ValidatorResult.KnownBadNodes}}
+                                                    <div
+                                                        class="phase-detail-list-line phase-detail-known-bad-row"
+                                                        nve-layout="row gap:sm align:left"
+                                                    >
+                                                        <!-- prettier-ignore -->
+                                                        <span nve-text="code xs">{{$node}}:</span>
+                                                        <span nve-text="body xs">{{$reason}}</span>
+                                                    </div>
+                                                    {{end}}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {{end}} {{if $group.ValidatorResult.SkippedNodes}}
+                                    <div
+                                        class="phase-detail-validator-callout phase-detail-validator-callout--queued"
+                                        nve-layout="row gap:sm align:left pad:md"
+                                        role="status"
+                                    >
+                                        <nve-icon
+                                            class="phase-detail-validator-callout-icon phase-detail-icon--queued"
+                                            name="bar-pill-stack"
+                                            size="sm"
+                                        ></nve-icon>
+                                        <div class="phase-detail-validator-callout-body">
+                                            <div nve-layout="column gap:sm">
+                                                <strong>Skipped Nodes:</strong>
+                                                <div nve-layout="column gap:xs">
+                                                    {{range $node, $reason := $group.ValidatorResult.SkippedNodes}}
+                                                    <div
+                                                        class="phase-detail-list-line phase-detail-skipped-node-row"
+                                                        nve-layout="row gap:sm align:left"
+                                                    >
+                                                        <!-- prettier-ignore -->
+                                                        <span nve-text="code xs">{{$node}}:</span>
+                                                        <span nve-text="body xs">{{$reason}}</span>
+                                                    </div>
+                                                    {{end}}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {{end}} {{if $group.ValidatorResult.NonFatalErrors}}
+                                    <div
+                                        class="phase-detail-validator-callout phase-detail-validator-callout--warning"
+                                        nve-layout="row gap:sm align:left pad:md"
+                                        role="status"
+                                    >
+                                        <nve-icon
+                                            class="phase-detail-validator-callout-icon phase-detail-icon--warning"
+                                            name="exclamation-triangle"
+                                            appearance="solid"
+                                            size="sm"
+                                        ></nve-icon>
+                                        <div class="phase-detail-validator-callout-body">
+                                            <div nve-layout="column gap:sm">
+                                                <strong>Non-Fatal Errors:</strong>
+                                                <div nve-layout="column gap:xs">
+                                                    {{range $error := $group.ValidatorResult.NonFatalErrors}}
+                                                    <div
+                                                        class="phase-detail-list-line phase-detail-nonfatal-error"
+                                                        nve-text="code xs"
+                                                    >
+                                                        {{$error}}
+                                                    </div>
+                                                    {{end}}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    {{end}}
+                                </div>
+                            </div>
+                            {{end}}
+                        </div>
+                        {{end}}
+                    </div>
+                </nve-card-content>
+            </nve-card>
+            {{end}}
+        </div>
+    </section>
+    {{else}}
+    <nve-card nve-layout="align:horizontal-stretch">
+        <nve-card-content nve-layout="column gap:md align:center pad:xl">
+            <nve-icon
+                name="rectangle-stack-horizontal"
+                size="lg"
+                class="phase-detail-icon--muted"
+            ></nve-icon>
+            <p nve-text="body sm muted">No groups found in this phase</p>
+        </nve-card-content>
+    </nve-card>
+    {{end}}
+</main>
+{{end}}

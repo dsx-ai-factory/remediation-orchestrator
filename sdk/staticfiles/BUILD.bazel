@@ -330,6 +330,7 @@ filegroup(
         "//modules/healthmonitor:templates_copy_to_bin",
         "//modules/history:templates_copy_to_bin",
         "//modules/insights:templates_copy_to_bin",
+        "//modules/screentest:templates_copy_to_bin",
         "//modules/slurm:templates_copy_to_bin",
         "//modules/temporal:templates_copy_to_bin",
         "//sdk/docserver:templates_copy_to_bin",

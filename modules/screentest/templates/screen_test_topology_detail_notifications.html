@@ -1,0 +1,293 @@
+{{define "topology-notifications-panel"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<section
+    data-topology-notifications-panel
+    data-notifications-endpoint="{{.Endpoint}}"
+    nve-layout="column gap:md"
+>
+    <div
+        data-topology-notifications-content
+        nve-layout="column gap:md"
+    >
+        <p nve-text="body">Loading notifications…</p>
+    </div>
+</section>
+<script>
+    function topologyNotificationsPanel() {
+        const panel = document.querySelector('[data-topology-notifications-panel]')
+        if (!panel) {
+            throw new Error('Topology notifications panel not found')
+        }
+        return panel
+    }
+
+    async function loadTopologyNotifications() {
+        const panel = topologyNotificationsPanel()
+        const content = panel.querySelector('[data-topology-notifications-content]')
+        if (!content) {
+            throw new Error('Topology notification content not found')
+        }
+
+        try {
+            const endpoint = panel.dataset.notificationsEndpoint
+            if (!endpoint) {
+                throw new Error('Notification endpoint not found')
+            }
+            const response = await window.maestro.fetch(endpoint)
+            if (!response.ok) {
+                throw new Error(await response.text())
+            }
+            const openCount = response.headers.get('X-Open-Notification-Count')
+            if (openCount === null || !/^\d+$/.test(openCount)) {
+                throw new Error('Invalid open notification count')
+            }
+            const html = await response.text()
+            // A results-view switch can replace this panel while the request is in flight.
+            if (!panel.isConnected) {
+                return
+            }
+            updateOpenNotificationCount(Number(openCount))
+            content.innerHTML = html
+        } catch (error) {
+            if (!panel.isConnected) {
+                return
+            }
+            content.innerHTML = '<p nve-text="body">Could not load notifications.</p>'
+            window.maestro.displayNotification({
+                title: 'Could not load notifications',
+                description: error && error.message,
+                type: 'error',
+            })
+        }
+    }
+
+    function updateOpenNotificationCount(openCount) {
+        const badge = document.querySelector('[data-open-notifications-count]')
+        if (!badge) {
+            throw new Error('Open notification count badge not found')
+        }
+        badge.textContent = openCount + ' open'
+        badge.setAttribute('status', openCount > 0 ? 'warning' : 'ignored')
+        if (openCount > 0) {
+            badge.setAttribute('prominence', 'emphasis')
+        } else {
+            badge.removeAttribute('prominence')
+        }
+    }
+
+    async function handleTopologyNotificationAction(event) {
+        if (!(event.target instanceof Element)) {
+            return
+        }
+        const button = event.target.closest('[data-notification-action]')
+        if (!button) {
+            return
+        }
+
+        const action = button.dataset.notificationAction
+        const identity = {
+            channel: button.dataset.notificationChannel,
+            script_name: button.dataset.notificationScriptName,
+            entrypoint_name: button.dataset.notificationEntrypointName,
+            notification_key: button.dataset.notificationKey,
+        }
+        if (
+            (action !== 'dismiss' && action !== 'reopen') ||
+            Object.values(identity).some(function identityFieldMissing(value) {
+                return !value
+            })
+        ) {
+            throw new Error('Invalid notification action')
+        }
+
+        button.disabled = true
+        try {
+            const response = await window.maestro.fetch('/api/v1/screen-test/pipeline-notifications/' + encodeURIComponent(action), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(identity),
+            })
+            if (!response.ok) {
+                throw new Error(await response.text())
+            }
+            window.maestro.displayNotification({
+                title: action === 'dismiss' ? 'Notification dismissed' : 'Notification reopened',
+                type: 'success',
+            })
+            await loadTopologyNotifications()
+        } catch (error) {
+            button.disabled = false
+            window.maestro.displayNotification({
+                title: action === 'dismiss' ? 'Failed to dismiss notification' : 'Failed to reopen notification',
+                description: error && error.message,
+                type: 'error',
+            })
+        }
+    }
+
+    topologyNotificationsPanel().addEventListener('click', function handleTopologyNotificationClick(event) {
+        void handleTopologyNotificationAction(event)
+    })
+    if (document.readyState === 'complete') {
+        void loadTopologyNotifications()
+    } else {
+        window.addEventListener(
+            'load',
+            function loadTopologyDetailNotifications() {
+                void loadTopologyNotifications()
+            },
+            { once: true }
+        )
+    }
+</script>
+{{end}} {{define "topology-notifications"}}
+<div nve-layout="row align:right">
+    <span
+        nve-text="body sm muted"
+        title="Notifications for this {{.ScopeLabel}}, for {{.PipelineLabel}}"
+        >{{.PipelineLabel}}</span
+    >
+</div>
+<section
+    aria-label="Open notifications"
+    nve-layout="column gap:sm"
+>
+    {{if not .Open}}
+    <nve-card style="--background: var(--nve-sys-layer-container-background)">
+        <nve-card-content>
+            <p nve-text="body sm muted">
+                {{if .IncludesPipelineState}}No open actions for this {{.ScopeLabel}}.{{else}}Notifications are only available for registered pipelines.{{end}}
+            </p>
+        </nve-card-content>
+    </nve-card>
+    {{else}} {{range .Open}}{{template "topology-notification-card" .}}{{end}} {{end}}
+</section>
+{{if .Recent}}
+<section
+    aria-label="Notification history"
+    nve-layout="column"
+>
+    <nve-card style="--background: var(--nve-sys-layer-container-background)">
+        <nve-card-content>
+            <nve-accordion-group
+                behavior-expand
+                container="flat"
+            >
+                <nve-accordion
+                    data-testid="notification-history"
+                    container="flat"
+                >
+                    <nve-accordion-header>
+                        <div
+                            slot="prefix"
+                            nve-layout="row gap:sm align:vertical-center"
+                        >
+                            <h2 nve-text="heading xs medium">History</h2>
+                            <span nve-text="body sm muted">{{len .Recent}} recent</span>
+                        </div>
+                    </nve-accordion-header>
+                    <nve-accordion-content>
+                        <div nve-layout="column gap:lg">
+                            {{range $index, $notification := .Recent}} {{if $index}}<nve-divider></nve-divider>{{end}}
+                            <article
+                                data-testid="notification-history-item"
+                                nve-layout="column gap:sm"
+                            >
+                                <div
+                                    nve-layout="row gap:sm align:vertical-center align:wrap"
+                                    style="min-width: 0"
+                                >
+                                    <nve-badge status="{{.BadgeStatus}}">{{.BadgeText}}</nve-badge>
+                                    <h3
+                                        nve-text="body medium"
+                                        style="overflow-wrap: anywhere"
+                                        >{{.Title}}</h3
+                                    >
+                                    <span nve-text="body sm muted">{{renderTime .StateChangedAt}}</span>
+                                </div>
+                                <div nve-layout="column @lg|row gap:lg align:space-between">
+                                    <div
+                                        nve-layout="column gap:sm full"
+                                        style="min-width: 0; overflow-wrap: anywhere"
+                                    >
+                                        {{template "topology-notification-details" .}} {{if .HasDismissed}}<p nve-text="body sm muted"
+                                            >{{if .HasCleared}}Previously dismissed by{{else}}Dismissed by{{end}} {{.DismissedBy}} · {{renderTime
+                                            .DismissedAt}}</p
+                                        >{{end}} {{if .HasCleared}}<p nve-text="body sm muted">Cleared automatically · {{renderTime .ClearedAt}}</p>{{end}}
+                                    </div>
+                                    <div nve-layout="row align:right align:top">{{template "topology-notification-actions" .}}</div>
+                                </div>
+                            </article>
+                            {{end}}
+                        </div>
+                    </nve-accordion-content>
+                </nve-accordion>
+            </nve-accordion-group>
+        </nve-card-content>
+    </nve-card>
+</section>
+{{end}} {{end}} {{define "topology-notification-card"}}
+<nve-card
+    data-testid="open-notification"
+    style="--background: var(--nve-sys-layer-container-background)"
+>
+    <nve-card-content>
+        <div nve-layout="column @lg|row gap:lg align:space-between">
+            <div
+                nve-layout="column gap:sm full"
+                style="min-width: 0; overflow-wrap: anywhere"
+            >
+                <h3 nve-text="body medium">{{.Title}}</h3>
+                {{template "topology-notification-details" .}}
+            </div>
+            <div
+                nve-layout="column gap:lg align:right"
+                style="width: auto; flex-shrink: 0; align-self: stretch"
+            >
+                <span nve-text="body sm muted">Updated {{renderTime .StateChangedAt}}</span>
+                {{template "topology-notification-actions" .}}
+            </div>
+        </div>
+    </nve-card-content>
+</nve-card>
+{{end}} {{define "topology-notification-details"}} {{if .Reason}}<p nve-text="body">{{.Reason}}</p>{{end}} {{if .Action}}<p nve-text="body"
+    ><span nve-text="medium">Action:</span> {{.Action}}</p
+>{{end}}
+<div
+    nve-layout="row gap:lg align:wrap"
+    nve-text="body sm muted"
+>
+    <span>{{if .HasCleared}}Previously affected nodes{{else}}Affected nodes{{end}}: {{.NodeCount}}</span>
+    {{if .Hosts}}<span
+        nve-text="truncate"
+        title="{{.Hosts}}"
+        style="max-width: 48ch"
+        >Hosts: {{.Hosts}}</span
+    >{{end}}
+    <span>Pipeline run {{.PipelineRunID}}</span>
+</div>
+{{end}} {{define "topology-notification-actions"}} {{if .CanDismiss}}
+<nve-button
+    type="button"
+    size="sm"
+    data-notification-action="dismiss"
+    data-notification-channel="{{.Channel}}"
+    data-notification-script-name="{{.ScriptName}}"
+    data-notification-entrypoint-name="{{.EntrypointName}}"
+    data-notification-key="{{.NotificationKey}}"
+    >Dismiss</nve-button
+>
+{{else if .CanReopen}}
+<nve-button
+    type="button"
+    size="sm"
+    data-notification-action="reopen"
+    data-notification-channel="{{.Channel}}"
+    data-notification-script-name="{{.ScriptName}}"
+    data-notification-entrypoint-name="{{.EntrypointName}}"
+    data-notification-key="{{.NotificationKey}}"
+    >Reopen</nve-button
+>
+{{end}} {{end}}

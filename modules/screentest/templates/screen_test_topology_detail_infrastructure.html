@@ -1,0 +1,41 @@
+{{define "topology-infrastructure-panel"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<section nve-layout="column gap:sm">
+    <h2 nve-text="heading sm medium">Capacity and node inventory</h2>
+    <dl nve-layout="row gap:xl align:wrap">
+        {{range .Stats}}
+        <div nve-layout="column gap:xxs">
+            <dt nve-text="body sm muted medium">{{.Label}}</dt>
+            <dd
+                data-domain-infrastructure-stat="{{.Key}}"
+                nve-text="code sm"
+            >
+                {{.Value}}
+            </dd>
+        </div>
+        {{end}} {{if .ResourceID}}
+        <div
+            nve-layout="column gap:xxs"
+            style="min-width: 0"
+        >
+            <dt nve-text="body sm muted medium">{{.ResourceLabel}}</dt>
+            <dd
+                nve-text="code sm"
+                style="overflow-wrap: anywhere"
+                >{{.ResourceID}}</dd
+            >
+        </div>
+        {{end}} {{if not .ObservedAt.IsZero}}
+        <div nve-layout="column gap:xxs">
+            <dt nve-text="body sm muted medium">{{.ObservedLabel}}</dt>
+            <dd nve-text="body sm">{{renderTime .ObservedAt}}</dd>
+        </div>
+        {{end}}
+    </dl>
+    {{if .Note}}
+    <p nve-text="body sm muted">{{.Note}}</p>
+    {{end}}
+</section>
+{{end}}

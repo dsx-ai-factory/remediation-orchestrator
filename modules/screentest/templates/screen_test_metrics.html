@@ -1,0 +1,60 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<style>
+    .metric-stats-table {
+        width: 100%;
+        border-collapse: collapse;
+    }
+    .metric-stats-table th,
+    .metric-stats-table td {
+        padding: var(--nve-ref-space-xs) var(--nve-ref-space-sm);
+        text-align: left;
+    }
+    .metric-stats-table th {
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .metric-stats-table td {
+        font-variant-numeric: tabular-nums;
+    }
+    time-range-picker .time-range-picker {
+        margin-bottom: 0;
+        padding: 0;
+        background: none;
+        border-radius: 0;
+    }
+    @keyframes attention-pulse {
+        0%,
+        100% {
+            outline-color: transparent;
+        }
+        50% {
+            outline-color: var(--nve-sys-support-accent-emphasis-color);
+        }
+    }
+    .needs-attention {
+        outline: 2px solid transparent;
+        outline-offset: 2px;
+        border-radius: var(--nve-ref-border-radius-sm);
+        animation: attention-pulse 3s ease-in-out infinite;
+    }
+    #metrics-empty-state {
+        padding: var(--nve-ref-space-xxl);
+        text-align: center;
+        opacity: 0.6;
+    }
+</style>
+
+<main id="screen-test-metrics-page">
+    <div id="screen-test-metrics-root"></div>
+</main>
+
+<script
+    id="test-metric-map"
+    type="application/json"
+>
+    {{marshalJS .TestMetricMap}}
+</script>
+{{staticEntry `screen_test_metrics.tsx`}} {{end}}

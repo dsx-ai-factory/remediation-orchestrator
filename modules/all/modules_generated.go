@@ -13,6 +13,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nebius"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/runbooks"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/validation"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"

@@ -1,0 +1,1353 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<style>
+    /* ============================================
+       SCREEN TEST REPORT - NV Elements Best Practices
+       Using data attributes, CSS variables, nve-layout
+       ============================================ */
+
+    /* Card spacing via CSS custom properties */
+    [data-report] nve-card-content {
+        --padding: var(--nve-ref-space-lg) var(--nve-ref-space-xl);
+    }
+    [data-report] nve-card-header {
+        --padding: var(--nve-ref-space-md) var(--nve-ref-space-xl);
+    }
+
+    /* Failure accordion */
+    [data-failure-accordion] nve-accordion-content {
+        --padding: var(--nve-ref-space-lg);
+    }
+    /* Indent per-test artifact groups under the per-node accordion header. */
+    [data-artifacts-accordion] {
+        padding-left: var(--nve-ref-space-lg);
+    }
+    /* Error box (terminal style) */
+    [data-error-box] {
+        background: var(--nve-ref-color-gray-slate-1200, #1e293b);
+        color: var(--nve-ref-color-gray-slate-100, #e2e8f0);
+        padding: var(--nve-ref-space-lg);
+        border-radius: var(--nve-ref-border-radius-md);
+        font-family: 'SF Mono', 'Consolas', 'Monaco', monospace;
+        font-size: 13px;
+        line-height: 1.7;
+        white-space: pre-wrap;
+        word-break: break-word;
+        margin: var(--nve-ref-space-md) 0;
+    }
+
+    /* Print styles */
+    @media print {
+        [data-report] > header {
+            display: none;
+        }
+        nve-card {
+            break-inside: avoid;
+        }
+        nve-accordion {
+            break-inside: avoid;
+        }
+        nve-copy-button,
+        nve-icon-button {
+            display: none;
+        }
+        nve-codeblock,
+        [data-actions-bar] {
+            display: none;
+        }
+    }
+</style>
+<div data-report>
+    <!-- Page Header (plain header — no nested nve-page; outer app shell handles scroll) -->
+    <header
+        nve-layout="row align:center align:space-between gap:md"
+        style="
+            padding: var(--nve-ref-space-sm) var(--nve-ref-space-lg);
+            border-bottom: 1px solid var(--nve-ref-border-color-muted);
+            margin-bottom: var(--nve-ref-space-lg);
+            background: var(--nve-sys-layer-canvas-background);
+            position: sticky;
+            top: 0;
+            z-index: 10;
+        "
+    >
+        <div nve-layout="row align:center gap:md">
+            <h2 nve-text="heading sm">Screen Test Report</h2>
+            <nve-breadcrumb>
+                <nve-button container="flat"><a href="/screen-test">Screen Test Workflows</a></nve-button>
+                <nve-button container="flat"><a href="/screen-test/status/{{.WorkflowID}}">{{.WorkflowID}}</a></nve-button>
+                <span nve-text="body sm">Report</span>
+            </nve-breadcrumb>
+        </div>
+        <div nve-layout="row gap:sm">
+            {{if and (hasPermission `site:admin`) .Links.TemporalUIBasePath}}
+            <temporal-button
+                workflow-id="{{.WorkflowID}}"
+                run-id="{{.RunID}}"
+                temporal-ui-base-path="{{.Links.TemporalUIBasePath}}"
+                grafana-base-path="{{.Links.GrafanaBasePath}}"
+                {{if
+                not
+                .OrchStartTime.IsZero}}start-time="{{.OrchStartTime.UnixMilli}}"
+                {{end}}
+                {{if
+                .OrchCompletedAt}}end-time="{{.OrchCompletedAt.UnixMilli}}"
+                {{end}}
+                small
+            ></temporal-button>
+            {{end}}
+            <nve-button
+                container="flat"
+                size="sm"
+                onclick="copyReportSummary(event)"
+            >
+                <nve-icon
+                    name="copy"
+                    size="sm"
+                ></nve-icon>
+                Copy Summary
+            </nve-button>
+            <nve-icon-button
+                icon-name="download"
+                container="flat"
+                size="sm"
+                onclick="window.print()"
+                aria-label="Print report"
+            ></nve-icon-button>
+            <nve-copy-button
+                value="{{.WorkflowID}}"
+                container="flat"
+                size="sm"
+                onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                aria-label="Copy workflow ID"
+            ></nve-copy-button>
+        </div>
+    </header>
+
+    <!-- Copy Summary Script - uses maestro.copyToClipboard for consistency -->
+    <script>
+        function copyReportSummary(e) {
+            const summary = `Screen Test Report Summary
+
+Workflow: {{.WorkflowID}}
+Workflow Status: {{.OrchStatus}}
+{{range .ReportSections}}
+{{.TestType}}: {{.Aggregate.PassedTests}}/{{.Aggregate.TotalTests}} tests passed across {{.Aggregate.TotalGroups}} groups ({{.Aggregate.NodeCount}} nodes) — {{if .Aggregate.OverallPassed}}PASS{{else}}FAIL{{end}}{{if .Aggregate.FailedTestNames}}
+Failed Tests:{{range .Aggregate.FailedTestNames}}
+- {{.}}{{end}}{{end}}{{if gt .Aggregate.FailedNodeCount 0}}
+Affected Nodes ({{.Aggregate.FailedNodeCount}}): {{.Aggregate.FailedNodeList}}{{end}}
+{{end}}
+Started: {{.OrchStartTime.Format "2006-01-02 15:04:05 MST"}}
+Report: ${window.location.href}`
+
+            maestro.copyToClipboard(summary, { tooltipTrigger: e.currentTarget })
+        }
+
+        async function downloadArtifactArchive(btn, prepareURL) {
+            btn.disabled = true
+            try {
+                const resp = await maestro.fetch(prepareURL, { method: 'POST' })
+                if (!resp.ok) {
+                    throw new Error('preparation failed: ' + resp.status)
+                }
+                const { id } = await resp.json()
+                const a = document.createElement('a')
+                a.href = prepareURL.split('?')[0] + '/' + id
+                document.body.appendChild(a)
+                a.click()
+                document.body.removeChild(a)
+            } catch (e) {
+                maestro.displayNotification({ title: 'Download failed', description: e.message, type: 'error' })
+            } finally {
+                btn.disabled = false
+            }
+        }
+
+        // Filter matrix/table rows by status. Click a filter button to filter,
+        // click again to reset. State is stored per-section on the element.
+        function filterRows(status, el) {
+            const section = el.closest('[data-filterable]')
+            if (!section) return
+            const rows = section.querySelectorAll('nve-grid-row[data-node-status]')
+            const current = section.dataset.activeFilter
+            if (current === status) {
+                rows.forEach((r) => (r.style.display = ''))
+                section.querySelectorAll('[data-filter-btn]').forEach((b) => b.removeAttribute('active'))
+                delete section.dataset.activeFilter
+            } else {
+                rows.forEach((r) => {
+                    r.style.display = r.dataset.nodeStatus === status ? '' : 'none'
+                })
+                section.querySelectorAll('[data-filter-btn]').forEach((b) => b.removeAttribute('active'))
+                el.setAttribute('active', '')
+                section.dataset.activeFilter = status
+            }
+        }
+    </script>
+
+    <!-- Main Content -->
+    <main
+        nve-layout="column gap:lg align:horizontal-stretch"
+        style="max-width: 100%; padding: var(--nve-ref-space-xl) var(--nve-ref-space-xxl); margin: 0"
+    >
+        <!-- ========== HEADER SECTION ========== -->
+        <div style="margin-bottom: var(--nve-ref-space-xl)">
+            <nve-card>
+                <nve-card-content>
+                    <div nve-layout="row align:space-between align:wrap gap:lg">
+                        <!-- Title & Workflow ID -->
+                        <div
+                            nve-layout="column gap:xs"
+                            style="flex: 1; min-width: 300px"
+                        >
+                            <div nve-layout="row gap:md align:center">
+                                <maestro-temporal-status-tag status="{{.OrchStatus}}"></maestro-temporal-status-tag>
+                            </div>
+                            <code
+                                nve-text="code sm muted"
+                                style="word-break: break-all"
+                                >{{.WorkflowID}}</code
+                            >
+                        </div>
+                        <!-- Quick Info -->
+                        <div nve-layout="row gap:xl align:wrap">
+                            <div nve-layout="column gap:xxs align:center">
+                                <span nve-text="body md medium">{{if .TestResults}}{{.TestResults.TestType}}{{else}}—{{end}}</span>
+                                <span nve-text="label xs muted uppercase">Type</span>
+                            </div>
+                            <div nve-layout="column gap:xxs align:center">
+                                <span nve-text="body md medium">{{renderTime .OrchStartTime}}</span>
+                                <span nve-text="label xs muted uppercase">Started</span>
+                            </div>
+                        </div>
+                    </div>
+                </nve-card-content>
+            </nve-card>
+        </div>
+
+        {{if .SummariesTruncatedCount}}
+        <div style="margin-bottom: var(--nve-ref-space-lg)">
+            <nve-alert status="warning">
+                <strong>Partial Results:</strong>
+                Showing first {{.FetchedSummaryCount}} of {{.TotalSummaryCount}} summaries.
+            </nve-alert>
+        </div>
+        {{end}} {{if .HasResultsData}} {{if .ResultsDataLoadError}}
+        <!-- Partial data warning -->
+        <div style="margin-bottom: var(--nve-ref-space-lg)">
+            <nve-alert status="warning">
+                <strong>Partial Data:</strong>
+                Some test result details could not be loaded from the database. The displayed information may be incomplete.
+            </nve-alert>
+        </div>
+        {{end}}
+        <!-- ========== FILTER BAR ========== -->
+        {{if .AvailableTestTypes}}
+        <form
+            method="get"
+            style="display: flex; gap: var(--nve-ref-space-sm); flex-wrap: wrap; margin-bottom: var(--nve-ref-space-md); align-items: center"
+        >
+            <div nve-layout="row gap:xs">
+                <a
+                    href="?{{if .ActiveTestNameFilter}}testName={{.ActiveTestNameFilter | urlquery}}{{end}}"
+                    style="text-decoration: none"
+                >
+                    <nve-button
+                        size="sm"
+                        container="flat"
+                        {{if
+                        not
+                        .ActiveTestTypeFilter}}selected{{end}}
+                        >All</nve-button
+                    >
+                </a>
+                {{range .AvailableTestTypes}}
+                <a
+                    href="?testType={{. | urlquery}}{{if $.ActiveTestNameFilter}}&testName={{$.ActiveTestNameFilter | urlquery}}{{end}}"
+                    style="text-decoration: none"
+                >
+                    <nve-button
+                        size="sm"
+                        container="flat"
+                        {{if
+                        eq
+                        .
+                        $.ActiveTestTypeFilter}}selected{{end}}
+                        >{{.}}</nve-button
+                    >
+                </a>
+                {{end}}
+            </div>
+            {{if .ActiveTestTypeFilter}}
+            <input
+                type="hidden"
+                name="testType"
+                value="{{.ActiveTestTypeFilter | html}}"
+            />
+            {{end}}
+            <nve-input style="min-width: 200px">
+                <input
+                    type="text"
+                    name="testName"
+                    value="{{.ActiveTestNameFilter | html}}"
+                    placeholder="Filter by test name"
+                    aria-label="Filter by test name"
+                />
+            </nve-input>
+            <nve-button
+                type="submit"
+                size="sm"
+                >Apply</nve-button
+            >
+            {{if .ActiveTestNameFilter}}
+            <a
+                href="?{{if .ActiveTestTypeFilter}}testType={{.ActiveTestTypeFilter | urlquery}}{{end}}"
+                style="text-decoration: none"
+            >
+                <nve-button
+                    size="sm"
+                    container="flat"
+                    >Clear</nve-button
+                >
+            </a>
+            {{end}}
+        </form>
+        {{end}}
+        <!-- ========== PER-TYPE REPORT SECTIONS ========== -->
+        {{range $secIdx, $sec := .ReportSections}}
+        <!-- Section Header: Aggregate view for this test type -->
+        <div
+            id="section-{{$sec.TestType}}"
+            style="margin-bottom: var(--nve-ref-space-md)"
+        >
+            <nve-card>
+                <nve-card-content>
+                    <div nve-layout="row gap:lg align:center align:space-between align:wrap">
+                        <div nve-layout="row gap:md align:center">
+                            {{if $sec.Aggregate.OverallPassed}}
+                            <nve-badge
+                                status="finished"
+                                prominence="emphasis"
+                            >
+                                <nve-icon
+                                    name="checkmark-circle"
+                                    appearance="solid"
+                                    slot="prefix-icon"
+                                    size="sm"
+                                ></nve-icon>
+                                {{$sec.TestType}} — ALL PASSED
+                            </nve-badge>
+                            {{else}}
+                            <nve-badge
+                                status="failed"
+                                prominence="emphasis"
+                            >
+                                <nve-icon
+                                    name="x-circle"
+                                    appearance="solid"
+                                    slot="prefix-icon"
+                                    size="sm"
+                                ></nve-icon>
+                                {{$sec.TestType}} — FAILED
+                            </nve-badge>
+                            {{end}}
+                        </div>
+                        <div nve-layout="row gap:lg align:wrap">
+                            <span nve-text="body sm"><strong>{{$sec.Aggregate.PassedTests}}/{{$sec.Aggregate.TotalTests}}</strong> tests passed</span>
+                            <span nve-text="body sm"><strong>{{$sec.Aggregate.PassedGroups}}/{{$sec.Aggregate.TotalGroups}}</strong> groups</span>
+                            <span nve-text="body sm"><strong>{{$sec.Aggregate.NodeCount}}</strong> nodes</span>
+                        </div>
+                    </div>
+                    {{if $sec.Aggregate.FailedTestNames}}
+                    <div
+                        nve-layout="row gap:sm align:wrap"
+                        style="margin-top: var(--nve-ref-space-sm)"
+                    >
+                        <span nve-text="label sm medium">Failed tests:</span>
+                        {{range $sec.Aggregate.FailedTestNames}}
+                        <nve-badge status="failed">{{.}}</nve-badge>
+                        {{end}}
+                    </div>
+                    {{end}} {{if and (gt $sec.Aggregate.FailedNodeCount 0) (ne $sec.Aggregate.FailedNodeList "")}}
+                    <div
+                        nve-layout="column gap:xs"
+                        style="margin-top: var(--nve-ref-space-sm)"
+                    >
+                        <span nve-text="label sm medium">Affected nodes ({{$sec.Aggregate.FailedNodeCount}}):</span>
+                        <span
+                            nve-text="body xs"
+                            style="font-family: monospace; word-break: break-all"
+                            >{{$sec.Aggregate.FailedNodeList}}</span
+                        >
+                    </div>
+                    {{end}} {{if ne $sec.Aggregate.NodeListSyntax ""}}
+                    <div
+                        nve-layout="column gap:xs"
+                        style="margin-top: var(--nve-ref-space-sm)"
+                    >
+                        <span nve-text="label sm medium">All nodes tested:</span>
+                        <span
+                            nve-text="body xs muted"
+                            style="font-family: monospace; word-break: break-all"
+                            >{{$sec.Aggregate.NodeListSyntax}}</span
+                        >
+                    </div>
+                    {{end}}
+                    <!-- Metadata + View JSON -->
+                    <div
+                        nve-layout="row gap:md align:center align:space-between align:wrap"
+                        style="margin-top: var(--nve-ref-space-sm)"
+                    >
+                        <div nve-layout="row gap:md align:wrap">
+                            {{if $sec.Aggregate.SchemaVersion}}
+                            <span nve-text="body xs muted">Schema: {{$sec.Aggregate.SchemaVersion}}</span>
+                            {{end}} {{if not $sec.Aggregate.TestTimestamp.IsZero}}
+                            <span nve-text="body xs muted">Executed: {{renderTime $sec.Aggregate.TestTimestamp}}</span>
+                            {{end}}
+                        </div>
+                        <div nve-layout="row gap:sm align:wrap">
+                            {{range $block := $sec.Blocks}}{{if $block.Summary.ResultPath}}
+                            <nve-button size="sm">
+                                <a href="/screen-test/results/{{$block.Summary.ID}}/json">
+                                    View JSON{{if gt (len $sec.Blocks) 1}} ({{if $block.Nodes}}{{(index $block.Nodes 0).Hostname |
+                                    shortHostname}}{{else}}{{$block.Summary.RunID}}{{end}}){{end}}
+                                </a>
+                            </nve-button>
+                            {{end}}{{end}}
+                        </div>
+                    </div>
+                    {{range $block := $sec.Blocks}}{{if $block.ExtensionsJSON}}
+                    <nve-accordion
+                        container="flat"
+                        behavior-expand
+                        data-testid="extensions-section"
+                        style="margin-top: var(--nve-ref-space-sm)"
+                    >
+                        <nve-accordion-header>
+                            <div
+                                slot="prefix"
+                                nve-layout="row gap:sm align:center align:wrap"
+                            >
+                                <span nve-text="label sm medium"
+                                    >Extensions{{if gt (len $sec.Blocks) 1}} — {{if $block.Nodes}}{{(index $block.Nodes 0).Hostname |
+                                    shortHostname}}{{else}}{{$block.Summary.RunID}}{{end}}{{end}}</span
+                                >
+                            </div>
+                        </nve-accordion-header>
+                        <nve-accordion-content>
+                            <div nve-layout="row gap:sm align:left">
+                                <!-- prettier-ignore -->
+                                <nve-codeblock style="--white-space: pre-wrap">{{$block.ExtensionsJSON}}</nve-codeblock>
+                                <nve-copy-button
+                                    container="flat"
+                                    value="{{$block.ExtensionsJSON}}"
+                                    onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                                    aria-label="Copy extensions JSON"
+                                    title="Copy extensions JSON"
+                                ></nve-copy-button>
+                            </div>
+                        </nve-accordion-content>
+                    </nve-accordion>
+                    {{end}}{{end}} {{range $block := $sec.Blocks}}{{if $block.ArtifactGroups}}
+                    <nve-accordion
+                        container="flat"
+                        behavior-expand
+                        data-testid="artifacts-section"
+                        style="margin-top: var(--nve-ref-space-sm)"
+                    >
+                        <nve-accordion-header>
+                            <div
+                                slot="prefix"
+                                nve-layout="row gap:sm align:center align:wrap"
+                            >
+                                <span nve-text="label sm medium"
+                                    >Artifacts ({{$block.TotalArtifactCount}}){{if gt (len $sec.Blocks) 1}} — {{if $block.Nodes}}{{(index $block.Nodes
+                                    0).Hostname | shortHostname}}{{else}}{{$block.Summary.RunID}}{{end}}{{end}}</span
+                                >
+                            </div>
+                            <nve-button
+                                slot="suffix"
+                                container="flat"
+                                size="sm"
+                                aria-label="Download all artifacts"
+                                onclick="event.stopPropagation(); downloadArtifactArchive(this, '/screen-test/results/{{$block.Summary.ID}}/run-artifacts/archive')"
+                            >
+                                <nve-icon
+                                    name="download"
+                                    size="sm"
+                                ></nve-icon>
+                                Download all artifacts
+                            </nve-button>
+                        </nve-accordion-header>
+                        <nve-accordion-content>
+                            <nve-accordion-group
+                                container="flat"
+                                data-artifacts-accordion
+                                behavior-expand
+                            >
+                                {{range $group := $block.ArtifactGroups}}
+                                <nve-accordion
+                                    container="flat"
+                                    behavior-expand
+                                >
+                                    <nve-accordion-header>
+                                        <div
+                                            slot="prefix"
+                                            nve-layout="row gap:sm align:center align:wrap"
+                                        >
+                                            <span nve-text="body md medium">{{$group.Label}}</span>
+                                            {{if $group.BadgeStatus}}<nve-badge
+                                                status="{{$group.BadgeStatus}}"
+                                                size="sm"
+                                                >{{$group.Status}}</nve-badge
+                                            >{{end}}
+                                            <span nve-text="body xs muted">{{$group.TotalCount}} {{if eq $group.TotalCount 1}}file{{else}}files{{end}}</span>
+                                        </div>
+                                        {{if $group.Artifacts}}<nve-button
+                                            slot="suffix"
+                                            container="flat"
+                                            size="sm"
+                                            aria-label="Download {{$group.Label}} artifacts"
+                                            onclick="event.stopPropagation(); downloadArtifactArchive(this, '/screen-test/results/{{$block.Summary.ID}}/run-artifacts/archive{{if $group.ResultID}}?resultID={{$group.ResultID}}{{else}}?runLevel=1{{end}}')"
+                                        >
+                                            <nve-icon
+                                                name="download"
+                                                size="sm"
+                                            ></nve-icon>
+                                            Download {{$group.Label}} artifacts </nve-button
+                                        >{{end}}
+                                    </nve-accordion-header>
+                                    <nve-accordion-content>
+                                        {{if $group.Artifacts}}<div
+                                            data-artifact-grid
+                                            nve-layout="grid gap:sm span-items:12"
+                                            style="padding-left: var(--nve-ref-space-md)"
+                                        >
+                                            {{range $group.Artifacts}}{{template "artifactChip" .}}{{end}} </div
+                                        >{{end}} {{if $group.UnavailableArtifacts}}<div
+                                            style="padding-top: var(--nve-ref-space-sm); padding-bottom: var(--nve-ref-space-xs)"
+                                        >
+                                            <span nve-text="body xs muted">Unavailable ({{len $group.UnavailableArtifacts}})</span>
+                                        </div>
+                                        <div
+                                            nve-layout="grid gap:sm span-items:12"
+                                            style="padding-left: var(--nve-ref-space-md)"
+                                        >
+                                            {{range $group.UnavailableArtifacts}}{{template "unavailableArtifactChip" .}}{{end}} </div
+                                        >{{end}}
+                                    </nve-accordion-content>
+                                </nve-accordion>
+                                {{end}}
+                            </nve-accordion-group>
+                        </nve-accordion-content>
+                    </nve-accordion>
+                    {{end}}{{end}}
+                </nve-card-content>
+            </nve-card>
+        </div>
+
+        {{if $sec.Matrix}} {{$sec.RunRec}}
+        <!-- SNST Node Health Matrix (lazy-loaded) -->
+        <style>
+            .snst-matrix-scroll {
+                contain: layout style paint;
+                /* Query container for the analysis subrow. This box does not scroll
+                   horizontally, so cqw inside it measures the visible width the
+                   matrix scrolls within. */
+                container-type: inline-size;
+                margin-bottom: var(--nve-ref-space-xl);
+            }
+            .snst-matrix-scroll nve-grid {
+                min-width: max-content;
+            }
+            /* The rule above is meant for the matrix, which must stay at its natural
+               width and scroll. It also matches the analysis subrow's nested grid,
+               where max-content beats that grid's max-width and reopens the overflow
+               the cap exists to prevent. */
+            .snst-matrix-scroll nve-grid-cell.subrow-content nve-grid {
+                min-width: 0;
+            }
+            .snst-matrix-node-col {
+                min-width: 200px !important;
+                flex: 2 !important;
+            }
+            .snst-matrix-test-col {
+                min-width: 90px !important;
+                flex: 0 0 90px !important;
+                text-align: center !important;
+            }
+            .snst-matrix-scroll nve-grid-row {
+                content-visibility: auto;
+                contain-intrinsic-size: auto 40px;
+            }
+        </style>
+        <div class="snst-matrix-scroll">
+            <div id="snst-matrix-lazy-{{$.WorkflowID}}">
+                <nve-card
+                    ><nve-card-content>
+                        <div
+                            nve-layout="row align:center gap:sm"
+                            style="padding: var(--nve-ref-space-xl) 0"
+                        >
+                            <nve-progress-ring
+                                status="accent"
+                                size="sm"
+                            ></nve-progress-ring>
+                            <span nve-text="body sm muted">Loading Node Health Matrix...</span>
+                        </div>
+                    </nve-card-content></nve-card
+                >
+            </div>
+            <script type="module">
+                const el = document.getElementById('snst-matrix-lazy-{{$.WorkflowID}}')
+                async function loadSNSTMatrix() {
+                    try {
+                        const resp = await window.maestro.fetch('/screen-test/report/snst-matrix/{{$.WorkflowID}}?tenant={{tenantID}}')
+                        if (!resp.ok) throw new Error(resp.statusText)
+                        const html = await resp.text()
+                        const table = el.querySelector('.table-component')
+                        if (table) window.maestro.Table.get(table.id.slice('table-'.length)).destroy()
+                        el.innerHTML = html
+                        htmx.process(el)
+                        el.querySelectorAll('script').forEach((old) => {
+                            const s = document.createElement('script')
+                            if (old.type) s.type = old.type
+                            s.textContent = old.textContent
+                            old.replaceWith(s)
+                        })
+                    } catch (e) {
+                        console.error('Failed to load Node Health Matrix:', e)
+                        if (el.querySelector('.table-component')) {
+                            maestro.displayError({ title: 'Could not refresh Node Health Matrix', error: e })
+                        } else {
+                            el.innerHTML = '<span nve-text="body sm muted">Failed to load Node Health Matrix.</span>'
+                        }
+                    }
+                }
+                el.addEventListener('prism-refresh', loadSNSTMatrix)
+                loadSNSTMatrix()
+            </script>
+        </div>
+        {{else}}
+        <!-- ========== MNST/MRST/WLST: PER-GROUP BLOCKS ========== -->
+        {{range $blockIdx, $block := $sec.Blocks}} {{if or $block.TestResultsList $block.TestDetailsTableHTML}} {{if $block.Summary.OverallPassed}}
+        <!-- ========== COMPACT TEST LIST (all passed) ========== -->
+        <div style="margin-bottom: var(--nve-ref-space-xl)">
+            <nve-card>
+                <nve-card-header>
+                    <div nve-layout="row align:space-between align:center">
+                        <div nve-layout="row gap:sm align:center">
+                            <h2 nve-text="heading sm">Tests ({{$block.Summary.TestType}})</h2>
+                            {{if $block.NodeLabel}}<span
+                                data-role="report-block-hosts"
+                                nve-text="body sm muted monospace"
+                                >{{$block.NodeLabel}}</span
+                            >{{end}}
+                        </div>
+                        <nve-badge status="finished">{{len $block.TestResultsList}} passed</nve-badge>
+                    </div>
+                </nve-card-header>
+                <nve-card-content>
+                    <div nve-layout="row gap:sm align:wrap">
+                        {{range $block.TestResultsList}}
+                        <nve-badge
+                            status="finished"
+                            size="sm"
+                        >
+                            <nve-icon
+                                name="checkmark-circle"
+                                appearance="solid"
+                                slot="prefix-icon"
+                                size="xs"
+                            ></nve-icon>
+                            {{.TestName}}
+                        </nve-badge>
+                        {{end}}
+                    </div>
+                </nve-card-content>
+            </nve-card>
+        </div>
+        {{else}}
+        <!-- ========== TEST DETAILS TABLE (has failures — show full detail via htmlutil.Table) ========== -->
+        <div
+            nve-layout="column gap:sm align:horizontal-stretch"
+            style="margin-bottom: var(--nve-ref-space-xl)"
+        >
+            {{if $block.NodeLabel}}<span
+                data-role="report-block-hosts"
+                nve-text="body sm muted monospace"
+                >{{$block.NodeLabel}}</span
+            >{{end}} {{$block.TestDetailsTableHTML}}
+        </div>
+        {{end}}{{/* end if/else OverallPassed */}} {{end}}{{/* end if TestResultsList or TestDetailsTableHTML */}} {{if $block.AllFailures}}
+        <!-- ========== FAILURE ANALYSIS ========== -->
+        <div style="margin-bottom: var(--nve-ref-space-xl)">
+            <nve-card>
+                <nve-card-header>
+                    <div nve-layout="row align:space-between align:center align:wrap gap:md">
+                        <div nve-layout="row gap:sm align:center">
+                            <nve-icon
+                                name="exclamation-triangle"
+                                appearance="solid"
+                                size="md"
+                                style="color: var(--nve-sys-status-failed-color)"
+                            ></nve-icon>
+                            <h2 nve-text="heading sm">Failure Analysis ({{$block.Summary.TestType}})</h2>
+                            <nve-badge status="failed">{{len $block.AllFailures}} issue{{if ne (len $block.AllFailures) 1}}s{{end}}</nve-badge>
+                            {{$block.RunRecChip}} {{if $block.NodeLabel}}<span
+                                data-role="report-block-hosts"
+                                nve-text="body sm muted monospace"
+                                >{{$block.NodeLabel}}</span
+                            >{{end}}
+                            <a
+                                href="/screen-test/prism-runs/{{$block.Summary.ID}}"
+                                nve-text="body sm link"
+                                style="white-space: nowrap"
+                                >open in PRISM debug</a
+                            >
+                        </div>
+                        {{if $block.FailureCategories}} {{categoryCounts $block.Summary.ID $block.FailureCategories}} {{end}}
+                    </div>
+                    {{if $block.RunRecReasoning}}
+                    <div style="margin-top: var(--nve-ref-space-xs)">{{$block.RunRecReasoning}}</div>
+                    {{end}}
+                </nve-card-header>
+                <nve-card-content>
+                    <nve-accordion-group
+                        container="flat"
+                        data-failure-accordion
+                        behavior-expand
+                    >
+                        {{range $failure := $block.AllFailures}}
+                        <nve-accordion
+                            container="flat"
+                            behavior-expand
+                            data-testid="prism-failure-accordion-{{$failure.ID}}"
+                            {{if
+                            eq
+                            $failure.ID
+                            $block.ExpandedFailureID}}expanded{{end}}
+                        >
+                            <nve-accordion-header>
+                                <div
+                                    slot="prefix"
+                                    nve-layout="row gap:sm align:center align:wrap"
+                                >
+                                    <nve-badge status="failed">
+                                        <nve-icon
+                                            name="x-circle"
+                                            appearance="solid"
+                                            slot="prefix-icon"
+                                        ></nve-icon>
+                                        {{$failure.TestName}}
+                                    </nve-badge>
+                                    {{$fa := index $block.FailureAnalysis $failure.ID}} {{failureCategorySlotForAnalysis $fa "accordion" $fa.Pending}} {{if
+                                    $fa.Source}}
+                                    <span nve-text="body sm muted">{{$fa.Source}}</span>
+                                    {{end}} {{correctionControls $fa $.CorrectionCaptureEnabled}}
+                                </div>
+                            </nve-accordion-header>
+                            <nve-accordion-content>
+                                <div
+                                    nve-layout="column gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    {{if $fa.Why}}
+                                    <div nve-layout="column gap:xs">
+                                        <span nve-text="label sm medium muted">Why PRISM classified this</span>
+                                        <span nve-text="body sm">{{$fa.Why}}</span>
+                                    </div>
+                                    {{end}} {{if hasValue $failure.ErrorMessage}}
+                                    <!-- Error Message -->
+                                    <div nve-layout="column gap:xs">
+                                        <span nve-text="label sm medium muted">Error Message</span>
+                                        <div data-error-box>{{$failure.ErrorMessage}}</div>
+                                    </div>
+                                    {{end}} {{if hasValue $failure.TestStep}}
+                                    <!-- Test Step -->
+                                    <div nve-layout="row gap:md align:center">
+                                        <span
+                                            nve-text="body sm medium muted"
+                                            style="flex: 0 0 120px"
+                                            >Test Step</span
+                                        >
+                                        <code
+                                            nve-text="code sm"
+                                            style="word-break: break-word"
+                                            >{{derefString $failure.TestStep}}</code
+                                        >
+                                    </div>
+                                    {{end}}
+                                </div>
+                            </nve-accordion-content>
+                        </nve-accordion>
+                        {{end}}
+                    </nve-accordion-group>
+                </nve-card-content>
+            </nve-card>
+        </div>
+        {{end}}{{/* end if $block.AllFailures */}} {{end}}{{/* end range $sec.Blocks */}} {{end}}{{/* end if $sec.Matrix (SNST) / else (MNST/MRST/WLST) */}}
+        {{end}}{{/* end range .ReportSections */}} {{else}}
+        <!-- ========== NO RESULTS STATE ========== -->
+        <div style="margin-bottom: var(--nve-ref-space-xl)">
+            <nve-card>
+                <nve-card-header>
+                    <h2 nve-text="heading sm">Test Results</h2>
+                </nve-card-header>
+                <nve-card-content>
+                    {{if eq .OrchStatus "RUNNING"}}
+                    <!-- Running state -->
+                    <div
+                        nve-layout="column gap:md align:center"
+                        style="text-align: center; padding: var(--nve-ref-space-xxl)"
+                    >
+                        <nve-progress-ring
+                            status="accent"
+                            size="xl"
+                        ></nve-progress-ring>
+                        <h3
+                            nve-text="heading sm"
+                            style="margin-top: var(--nve-ref-space-lg)"
+                            >Test In Progress</h3
+                        >
+                        <p
+                            nve-text="body sm muted"
+                            style="max-width: 500px; margin: 0 auto var(--nve-ref-space-lg)"
+                        >
+                            Test is currently running. Results will appear here once the workflow completes.
+                        </p>
+                    </div>
+                    {{else}}
+                    <!-- Empty state -->
+                    <div
+                        nve-layout="column gap:md align:center"
+                        style="text-align: center; padding: var(--nve-ref-space-xxl)"
+                    >
+                        <nve-icon
+                            name="chart-bar"
+                            size="xl"
+                            nve-text="body sm muted"
+                        ></nve-icon>
+                        <h3 nve-text="heading sm">Test Results Not Yet Available</h3>
+                        <p
+                            nve-text="body sm muted"
+                            style="max-width: 500px; margin: 0 auto var(--nve-ref-space-lg)"
+                        >
+                            Test results are parsed and stored after workflow completion. Please check back once the workflow has finished, or the results may
+                            still be processing.
+                        </p>
+                        <nve-button>
+                            <a
+                                href="/screen-test/status/{{.WorkflowID}}"
+                                nve-layout="row gap:xs align:center"
+                            >
+                                <nve-icon
+                                    name="arrow"
+                                    direction="left"
+                                    size="sm"
+                                ></nve-icon>
+                                Back to Workflow Status
+                            </a>
+                        </nve-button>
+                    </div>
+                    {{end}}
+                </nve-card-content>
+            </nve-card>
+        </div>
+        {{end}}
+
+        <!-- ========== WORKFLOW CONFIGURATION ========== -->
+        <div style="margin-bottom: var(--nve-ref-space-xl)">
+            <nve-card>
+                <nve-card-content>
+                    <nve-accordion-group
+                        container="flat"
+                        behavior-expand
+                    >
+                        <nve-accordion
+                            container="flat"
+                            behavior-expand
+                        >
+                            <nve-accordion-header>
+                                <div
+                                    slot="prefix"
+                                    nve-layout="row gap:sm align:center"
+                                >
+                                    <nve-icon
+                                        name="gear"
+                                        size="sm"
+                                    ></nve-icon>
+                                    <span nve-text="body medium">Workflow Configuration</span>
+                                </div>
+                            </nve-accordion-header>
+                            <nve-accordion-content>
+                                {{if or .WfArgs.ScriptName .WfArgs.EntrypointName .RunID .WfArgs.NodeSelection}}
+                                <!-- Config Grid -->
+                                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--nve-ref-space-lg)">
+                                    {{if .WfArgs.ScriptName}}
+                                    <div>
+                                        <div nve-text="label xs muted uppercase">Script</div>
+                                        <code
+                                            nve-text="code sm"
+                                            style="word-break: break-all"
+                                            >{{.WfArgs.ScriptName}}</code
+                                        >
+                                    </div>
+                                    {{end}} {{if .WfArgs.EntrypointName}}
+                                    <div>
+                                        <div nve-text="label xs muted uppercase">Entrypoint</div>
+                                        <code
+                                            nve-text="code sm"
+                                            style="word-break: break-all"
+                                            >{{.WfArgs.EntrypointName}}</code
+                                        >
+                                    </div>
+                                    {{end}}
+                                    <div>
+                                        <div nve-text="label xs muted uppercase">Run ID</div>
+                                        <code
+                                            nve-text="code sm"
+                                            style="word-break: break-all"
+                                            >{{.RunID}}</code
+                                        >
+                                    </div>
+                                    {{if .WfArgs.MaxParallelTests}}
+                                    <div>
+                                        <div nve-text="label xs muted uppercase">Max Parallel</div>
+                                        <span
+                                            nve-text="code sm"
+                                            style="word-break: break-all"
+                                            >{{.WfArgs.MaxParallelTests}}</span
+                                        >
+                                    </div>
+                                    {{end}}
+                                </div>
+
+                                {{if .WfArgs.NodeSelection}}
+                                <div
+                                    nve-layout="column gap:xs"
+                                    style="padding-top: var(--nve-ref-space-md); border-top: 1px solid var(--nve-ref-border-color-muted)"
+                                >
+                                    <span nve-text="label xs muted uppercase">Node Selection</span>
+                                    <div nve-layout="row gap:sm align:wrap">
+                                        {{if .WfArgs.NodeSelection.SlurmReservation}}
+                                        <nve-badge status="accent">Reservation: {{.WfArgs.NodeSelection.SlurmReservation}}</nve-badge>
+                                        {{end}} {{if .WfArgs.NodeSelection.ExplicitNodes}}
+                                        <nve-badge status="accent">{{len .WfArgs.NodeSelection.ExplicitNodes}} explicit nodes</nve-badge>
+                                        {{end}}
+                                    </div>
+                                </div>
+                                {{end}} {{if .WfArgs.Tags}}
+                                <div
+                                    nve-layout="column gap:xs"
+                                    style="
+                                        padding-top: var(--nve-ref-space-md);
+                                        margin-top: var(--nve-ref-space-md);
+                                        border-top: 1px solid var(--nve-ref-border-color-muted);
+                                    "
+                                >
+                                    <span nve-text="label xs muted uppercase">Tags</span>
+                                    <div nve-layout="row gap:xs align:wrap">
+                                        {{range .WfArgs.Tags}}
+                                        <nve-tag>{{.}}</nve-tag>
+                                        {{end}}
+                                    </div>
+                                </div>
+                                {{end}} {{else}}
+                                <!-- Empty config state -->
+                                <nve-alert status="unknown">
+                                    <strong>Configuration Unavailable:</strong>
+                                    Workflow configuration data not available. This may occur if the workflow is still initializing or if there was an error
+                                    retrieving arguments from Temporal.
+                                </nve-alert>
+                                {{end}}
+                            </nve-accordion-content>
+                        </nve-accordion>
+                    </nve-accordion-group>
+                </nve-card-content>
+            </nve-card>
+        </div>
+
+        <!-- ========== QUICK ACTIONS BAR ========== -->
+        {{if .TestResults}} {{if not .TestResults.OverallPassed}}
+        <div
+            data-actions-bar
+            nve-layout="row align:space-between align:wrap gap:md"
+            style="
+                padding: var(--nve-ref-space-lg);
+                background: var(--nve-sys-layer-canvas-background);
+                border-radius: var(--nve-ref-border-radius-lg);
+                margin-top: var(--nve-ref-space-xl);
+            "
+        >
+            <div nve-layout="column gap:xxs">
+                <span nve-text="body medium">Next Steps</span>
+                <span nve-text="body sm muted">Review failures above, run diagnostics on affected nodes, then retry or escalate.</span>
+            </div>
+            <div nve-layout="row gap:sm align:wrap">
+                <nve-button>
+                    <a
+                        href="/screen-test/status/{{$.WorkflowID}}"
+                        nve-layout="row gap:xs align:center"
+                    >
+                        <nve-icon
+                            name="arrow"
+                            direction="left"
+                            size="sm"
+                        ></nve-icon>
+                        Back to Status
+                    </a>
+                </nve-button>
+                <nve-button
+                    container="flat"
+                    disabled
+                    title="Retry functionality requires backend integration"
+                >
+                    <nve-icon
+                        name="running"
+                        size="sm"
+                    ></nve-icon>
+                    Retry Test
+                </nve-button>
+                <nve-button
+                    container="flat"
+                    disabled
+                    title="Create Ticket requires JIRA integration"
+                >
+                    <nve-icon
+                        name="document-clipboard"
+                        size="sm"
+                    ></nve-icon>
+                    Create Ticket
+                </nve-button>
+            </div>
+        </div>
+        {{end}} {{end}}
+
+        <!-- ========== FOOTER ========== -->
+        <footer
+            nve-layout="row align:center"
+            style="justify-content: center; padding: var(--nve-ref-space-xl) 0"
+        >
+            <span nve-text="body sm muted">Report generated: {{renderTime .ReportGenerated}}</span>
+        </footer>
+    </main>
+    <script>
+        var correctionUI = {{correctionClientConfig}}
+
+        function correctionTargets(role, failureId) {
+            var selector = '[data-role="' + role + '"][data-failure-id="' + failureId + '"]'
+            return Array.from(document.querySelectorAll(selector))
+        }
+
+        function requiredCorrectionNode(parent, selector) {
+            var node = parent.querySelector(selector)
+            if (!node) throw new Error('Missing correction target: ' + selector)
+            return node
+        }
+
+        function readCategoryCounts(container, failureId, category) {
+            var counts = new Map()
+            var items = Array.from(
+                container.querySelectorAll('[data-category-count]')
+            )
+            var targets = items.map(function readCount(item) {
+                var key = item.getAttribute('data-category-count')
+                if (!key) throw new Error('Missing category count key')
+                counts.set(key, 0)
+                return {
+                    item: item, key: key,
+                    value: requiredCorrectionNode(item, '[data-category-count-value]'),
+                }
+            })
+            if (!counts.has(category)) throw new Error('Missing category count target')
+            var card = container.closest('nve-card')
+            for (var slot of card.querySelectorAll('[data-role="prism-category"]')) {
+                var key = slot.getAttribute('data-category') ||
+                    requiredCorrectionNode(slot, '[data-category-empty]').textContent.trim()
+                if (!counts.has(key)) throw new Error('Failure category has no count target')
+                if (slot.getAttribute('data-failure-id') === failureId) key = category
+                counts.set(key, counts.get(key) + 1)
+            }
+            return targets.map(function countedTarget(target) {
+                return {
+                    item: target.item, value: target.value, count: counts.get(target.key),
+                }
+            })
+        }
+
+        function applyCorrectionToDOM(failureId, category) {
+            var label = correctionUI.categoryLabels[category]
+            if (!label) throw new Error('Unknown correction category')
+            // Validate every target before changing the page.
+            var categorySlots = correctionTargets('prism-category', failureId)
+            // Match the server's selection order when a failure gains a category.
+            for (var slot of document.querySelectorAll('[data-matrix-failure-ids~="' + failureId + '"]')) {
+                var selectedId = slot.getAttribute('data-failure-id')
+                var failureIds = slot.getAttribute('data-matrix-failure-ids').split(' ')
+                var selectedIndex = failureIds.indexOf(selectedId)
+                var editedIndex = failureIds.indexOf(failureId)
+                if (selectedIndex < 0 || editedIndex < 0) {
+                    throw new Error('Missing failure in matrix selection order')
+                }
+                if (selectedId !== failureId &&
+                    (!slot.getAttribute('data-category') || editedIndex > selectedIndex)) {
+                    categorySlots.push(slot)
+                }
+            }
+            var categories = categorySlots.map(function readCategory(slot) {
+                return {
+                    slot: slot,
+                    badge: requiredCorrectionNode(slot, '[data-category-badge]'),
+                    label: requiredCorrectionNode(slot, '[data-category-label]'),
+                    provenance: requiredCorrectionNode(slot, '[data-category-provenance]'),
+                    empty: requiredCorrectionNode(slot, '[data-category-empty]'),
+                }
+            })
+            var reviewSlots = correctionTargets('prism-review', failureId)
+            var reviews = reviewSlots.map(function readReview(review) {
+                return {
+                    recorded: requiredCorrectionNode(review, '[data-role="prism-recorded"]'),
+                    edit: requiredCorrectionNode(review, '[data-role="prism-edit"]'),
+                    confirm: review.querySelector('[data-role="prism-confirm"]'),
+                }
+            })
+            if (!categories.length || !reviews.length) {
+                return false
+            }
+            var containers = new Set()
+            for (var target of categories) {
+                var card = target.slot.closest('nve-card')
+                var container = card && card.querySelector('[data-category-counts]')
+                if (container) containers.add(container)
+            }
+            var counts = Array.from(containers).flatMap(function readCounts(container) {
+                return readCategoryCounts(container, failureId, category)
+            })
+            for (var target of categories) {
+                target.slot.setAttribute('data-failure-id', failureId)
+                for (var node of [target.slot, target.label, target.provenance]) {
+                    node.setAttribute('data-testid', node.getAttribute('data-testid').replace(/-[0-9]+$/, '-' + failureId))
+                }
+                target.slot.setAttribute('data-category', category)
+                target.label.textContent = label
+                target.badge.removeAttribute('hidden')
+                target.provenance.setAttribute('name', 'person')
+                target.empty.setAttribute('hidden', '')
+                if (target.badge.getAttribute('data-role') !== 'subrow-toggle') {
+                    target.badge.setAttribute('title', correctionUI.provenanceTitle)
+                }
+            }
+            for (var target of counts) {
+                target.value.textContent = String(target.count)
+                target.item.toggleAttribute('hidden', target.count === 0)
+            }
+            for (var target of reviews) {
+                target.recorded.removeAttribute('hidden')
+                target.edit.removeAttribute('hidden')
+                if (target.confirm) target.confirm.setAttribute('hidden', '')
+            }
+            return true
+        }
+
+        var correctionWritesInFlight = new Set()
+        var correctionRefreshPending = false
+
+        function setCorrectionControlsDisabled(failureId, disabled) {
+            for (var review of correctionTargets('prism-review', failureId)) {
+                var controls = review.querySelectorAll(
+                    '[data-role="prism-confirm"], [data-role="prism-edit"]'
+                )
+                for (var control of controls) {
+                    control.toggleAttribute('disabled', disabled)
+                }
+            }
+        }
+
+        // Delegated at document level, not bound per button: the SNST matrix is
+        // replaced wholesale on every HTMX sort, filter and page swap, so a
+        // listener attached to a control does not survive the first interaction.
+        document.addEventListener('click', async function onCorrectionClick(e) {
+            var btn = e.target.closest('[data-role="prism-confirm"], [data-role="prism-edit"]')
+            if (!btn) return
+            e.preventDefault()
+            // Set only while a write is in flight, so this rejects a second
+            // submit of the same answer rather than a second click generally.
+            if (btn.hasAttribute('disabled')) return
+
+            var failureId
+            var acquiredWrite = false
+            try {
+                // Kept as a string: the column is a bigint and Number() is exact
+                // only to 2^53-1, so a large id would round silently and record
+                // the correction against a different failure.
+                failureId = btn.getAttribute('data-failure-id')
+                if (!/^[1-9][0-9]*$/.test(failureId || '')) throw new Error('correction control rendered without a usable data-failure-id')
+                var isConfirm = btn.getAttribute('data-role') === 'prism-confirm'
+                var category = btn.getAttribute('data-prism-category')
+                if (!isConfirm) {
+                    var picked = await maestro.displayModal({
+                        title: correctionUI.modalTitle,
+                        formContent:
+                            '<div nve-layout="column gap:md">' +
+                            '<nve-select style="width:100%">' +
+                            '<label>' +
+                            correctionUI.pickerLabel +
+                            '</label>' +
+                            '<select name="operator_category" data-testid="prism-edit-select" required>' +
+                            '<option value="" selected disabled>' +
+                            correctionUI.pickerPlaceholder +
+                            '</option>' +
+                            '{{correctionCategoryOptions}}' +
+                            '</select></nve-select></div>',
+                        buttons: [{ label: correctionUI.submitLabel, value: 'edit', color: 'warning' }],
+                    })
+                    if (!picked.confirmed) return
+                    category = picked.form.operator_category
+                }
+                if (!category) throw new Error('correction control resolved no category to record')
+
+                // Disabling happens here, not on entry: displayModal only settles
+                // on Cancel or submit, so dismissing the picker with Escape, the
+                // backdrop or the X leaves the await pending forever. A disable
+                // taken before it would never be released and the control would
+                // be dead until the next swap.
+                if (correctionWritesInFlight.has(failureId)) return
+                correctionWritesInFlight.add(failureId)
+                acquiredWrite = true
+                setCorrectionControlsDisabled(failureId, true)
+
+                // maestro.fetch, not fetch: it injects X-Tenant-UUID. A bare fetch
+                // resolves to the default tenant and the write 400s on any other
+                // one — fail-closed, but silently broken off the default tenant.
+                var body = '{"failure_ids":[' + failureId + '],"operator_category":' + JSON.stringify(category)
+                if (isConfirm) {
+                    // Confirm is valid only on an uncorrected target. '' means
+                    // "observed uncorrected"; the server 409s with
+                    // error 'stale_correction' if a correction has since landed.
+                    body += ',"expect_operator_category":""'
+                }
+                body += '}'
+                var resp = await maestro.fetch('/api/v1/screen-test/classification-corrections', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    // The id is interpolated as a JSON number literal rather than
+                    // passed through JSON.stringify, which would emit it as a
+                    // string and fail the endpoint's []int64 decode. The regex
+                    // above is what makes that splice safe.
+                    body: body,
+                })
+
+                if (resp.status === 409) {
+                    var conflict = {}
+                    try {
+                        conflict = await resp.json()
+                    } catch {
+                        // Preserve the pre-existing fallback for 409 bodies
+                        // without the stale-conflict discriminator.
+                    }
+                    // Keep this cross-language copy synchronized with
+                    // correctionErrCodeStaleConflict in the Go handler.
+                    if (conflict && conflict.error === 'stale_correction') {
+                        maestro.displayNotification({
+                            title: correctionUI.conflictTitle,
+                            description: correctionUI.conflictDescription,
+                            type: 'warning',
+                        })
+                    } else {
+                        maestro.displayNotification({
+                            title: correctionUI.disabledTitle,
+                            type: 'warning',
+                        })
+                    }
+                    return
+                }
+                if (!resp.ok) {
+                    maestro.displayError({ title: correctionUI.errorTitle, error: new Error(await resp.text()) })
+                    return
+                }
+
+                // Swap in the recorded state when its targets remain: the matrix is
+                // lazy-loaded and the accordion is open, and a reload discards both.
+                // This must render what correctionControls renders for a corrected
+                // row, including the Edit control, or clicking leaves a different
+                // state than reloading.
+                if (!applyCorrectionToDOM(failureId, category)) correctionRefreshPending = true
+                maestro.displayNotification({ title: correctionUI.toastPrefix + category, type: 'success' })
+            } catch (err) {
+                // maestro.fetch rejects on offline or DNS failure rather than
+                // returning a response, and an async listener's rejection has
+                // nowhere to go — without this the button silently does nothing.
+                maestro.displayError({ title: correctionUI.errorTitle, error: err })
+            } finally {
+                if (acquiredWrite) {
+                    correctionWritesInFlight.delete(failureId)
+                    setCorrectionControlsDisabled(failureId, false)
+                    // A table swap can remove the targets. Refresh after all writes
+                    // finish so the new matrix includes every saved correction.
+                    if (correctionRefreshPending && correctionWritesInFlight.size === 0) {
+                        correctionRefreshPending = false
+                        document.getElementById('snst-matrix-lazy-{{$.WorkflowID}}').dispatchEvent(new Event('prism-refresh'))
+                    }
+                }
+            }
+        })
+
+        document.addEventListener('click', function (e) {
+            var a = e.target.closest('a[data-single-node-report]')
+            if (!a) return
+            e.preventDefault()
+            var url = a.getAttribute('data-href')
+            if (!url || !url.startsWith('/')) return
+            if (e.ctrlKey || e.metaKey) window.open(url, '_blank')
+            else window.location.href = url
+        })
+    </script>
+</div>
+{{end}} {{/* artifactChip renders a single artifact as a name badge with view+download links for s3-backed locations. The view/download endpoints stream the
+artifact through Remediation Orchestrator on the same origin (Content-Disposition inline/attachment), so no target="_blank": opening a new tab is the caller's
+choice (middle-click), not ours. The tenant is added to these hrefs by the global injectTenantParam handler on click, like every other internal link. */}}
+{{define "artifactChip"}}
+<div
+    nve-layout="row gap:xs align:center"
+    style="justify-self: start"
+>
+    {{if hasS3Location .Location}}<a
+        href="/screen-test/run-artifacts/{{.ID}}/view"
+        aria-label="View {{.Name}}"
+        title="View {{.Name}}"
+        style="text-decoration: none"
+        ><nve-badge
+            status="accent"
+            size="sm"
+            style="cursor: pointer"
+            >{{.Name}}{{if .Type}} ({{.Type}}){{end}}</nve-badge
+        ></a
+    ><a href="/screen-test/run-artifacts/{{.ID}}/download"
+        ><nve-icon-button
+            icon-name="download"
+            container="flat"
+            size="sm"
+            aria-label="Download {{.Name}}"
+            style="--color: var(--nve-sys-support-warning-color, #b45309)"
+        ></nve-icon-button></a
+    >{{else}}<nve-badge
+        status="accent"
+        size="sm"
+        >{{.Name}}{{if .Type}} ({{.Type}}){{end}}</nve-badge
+    >{{end}}
+</div>
+{{end}} {{define "unavailableArtifactChip"}}
+<div
+    nve-layout="row gap:xs align:center"
+    style="justify-self: start"
+>
+    <nve-badge
+        status="unknown"
+        size="sm"
+        >{{.Name}}{{if .Type}} ({{.Type}}){{end}}</nve-badge
+    >
+</div>
+{{end}}

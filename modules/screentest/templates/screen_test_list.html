@@ -1,0 +1,52 @@
+{{define "pageActions"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<nve-button
+    interaction="emphasis"
+    size="sm"
+    ><a href="/screen-test/new"
+        ><nve-icon
+            name="add"
+            size="sm"
+            style="--color: var(--nve-sys-interaction-emphasis-color)"
+        ></nve-icon>
+        New Workflow</a
+    ></nve-button
+>
+{{end}} {{define "content"}} {{.Table}}
+<script>
+    function toggleListSubscription(event, button) {
+        event.preventDefault()
+        event.stopPropagation()
+        const runID = button.dataset.runId
+        if (!runID) {
+            return
+        }
+        window.maestro
+            .fetch('/screen-test/subscription/' + encodeURIComponent(runID) + '/toggle', {
+                method: 'POST',
+            })
+            .then(function onResponse(res) {
+                if (!res.ok) {
+                    throw new Error('request failed')
+                }
+                return res.json()
+            })
+            .then(function onData(data) {
+                if (data.subscribed) {
+                    button.innerHTML = '<nve-icon name="star" size="sm" status="warning"></nve-icon>'
+                    button.setAttribute('title', 'Unfavorite')
+                    button.setAttribute('aria-label', 'Unfavorite')
+                } else {
+                    button.innerHTML = '<nve-icon name="star-stroke" size="sm"></nve-icon>'
+                    button.setAttribute('title', 'Favorite')
+                    button.setAttribute('aria-label', 'Favorite')
+                }
+            })
+            .catch(function onError() {
+                maestro.displayNotification('Failed to update subscription', 'error')
+            })
+    }
+</script>
+{{end}}

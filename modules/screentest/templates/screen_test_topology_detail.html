@@ -1,0 +1,327 @@
+{{define "topology-history-view-control"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+{{if .ResultsView.SupportsResetHistory}}
+<div nve-layout="row align:right">
+    <div nve-layout="row gap:xs align:vertical-center">
+        <nve-checkbox prominence="muted">
+            <label for="show-pre-reset-runs">Show pre-reset runs</label>
+            <input
+                id="show-pre-reset-runs"
+                class="filter-input"
+                type="checkbox"
+                name="show_pre_reset_runs"
+                value="true"
+                data-history-table-id="{{.HistoryTableID}}"
+                disabled
+                {{if
+                .ShowPreResetRuns}}checked{{end}}
+            />
+        </nve-checkbox>
+        <nve-icon-button
+            aria-label="About pre-reset runs"
+            container="inline"
+            icon-name="question-mark-circle"
+            popovertarget="pre-reset-runs-help"
+        ></nve-icon-button>
+        <nve-toggletip
+            id="pre-reset-runs-help"
+            position="bottom"
+            alignment="end"
+            closable
+            arrow
+            style="--width: 380px; --padding: var(--nve-ref-space-md)"
+        >
+            <div nve-layout="column gap:sm">
+                <h3 nve-text="heading sm medium">Pre-reset runs</h3>
+                <p nve-text="body sm">
+                    By default, phase results recorded before the selected pipeline's latest applicable full or targeted reset are hidden.
+                </p>
+                <p nve-text="body sm">
+                    Enable Show pre-reset runs to include results from before and after the selected pipeline's resets. Run selection, Pipeline Status, and
+                    Cleared Nodes remain unchanged.
+                </p>
+            </div>
+        </nve-toggletip>
+    </div>
+</div>
+{{end}} {{end}} {{define "content"}}
+<main
+    id="screen-test-results-page"
+    nve-layout="column gap:md align:horizontal-stretch"
+>
+    <nve-breadcrumb>
+        {{range .Breadcrumbs}} {{if .Path}}
+        <nve-button container="flat"><a href="{{.Path}}">{{.Label}}</a></nve-button>
+        {{else}}
+        <span nve-text="body sm">{{.Label}}</span>
+        {{end}} {{end}}
+    </nve-breadcrumb>
+    {{if .Description}}<p nve-text="body sm muted">{{.Description}}</p>{{end}}
+    <section
+        data-testid="screen-test-results-view"
+        nve-layout="row gap:md align:vertical-center align:space-between align:wrap"
+    >
+        <div nve-layout="column gap:xs">
+            <h2 nve-text="heading sm medium">Results view</h2>
+            <p nve-text="body sm muted">{{.ResultsView.Description}}</p>
+        </div>
+        {{.ResultsView.Render}}
+    </section>
+    {{if or .Infrastructure .ThresholdOverrides .Notifications}}
+    <div
+        id="topology-detail-tabs"
+        data-topology-detail-tabs
+    >
+        <nve-tabs aria-label="{{.ScopeLabel}} detail sections">
+            <nve-tabs-item
+                id="topology-status-tab"
+                selected
+                aria-controls="topology-status-tab-panel"
+                value="topology-status"
+                >{{.ScopeLabel}} status</nve-tabs-item
+            >
+            {{with .Infrastructure}}
+            <nve-tabs-item
+                id="capacity-inventory-tab"
+                aria-controls="capacity-inventory-tab-panel"
+                value="capacity-inventory"
+                >Capacity and node inventory</nve-tabs-item
+            >
+            {{end}} {{with .ThresholdOverrides}}
+            <nve-tabs-item
+                id="threshold-overrides-tab"
+                aria-controls="threshold-overrides-tab-panel"
+                value="threshold-overrides"
+            >
+                <span nve-layout="row gap:xs align:vertical-center">
+                    <span>Threshold overrides</span>
+                    <nve-badge
+                        data-threshold-overrides-count
+                        status="{{if .ActiveCount}}success{{else}}ignored{{end}}"
+                        {{if
+                        .ActiveCount}}prominence="emphasis"
+                        {{end}}
+                        >{{.ActiveCount}} active</nve-badge
+                    >
+                </span>
+            </nve-tabs-item>
+            {{end}} {{with .Notifications}}
+            <nve-tabs-item
+                id="action-notifications-tab"
+                aria-controls="action-notifications-tab-panel"
+                value="action-notifications"
+            >
+                <span nve-layout="row gap:xs align:vertical-center">
+                    <span>Action notifications</span>
+                    <nve-badge
+                        data-open-notifications-count
+                        status="pending"
+                        >loading</nve-badge
+                    >
+                </span>
+            </nve-tabs-item>
+            {{end}}
+        </nve-tabs>
+        <div data-topology-detail-tab-panels>
+            <div
+                id="topology-status-tab-panel"
+                data-topology-detail-tab-panel="topology-status"
+                data-testid="topology-status-tab-panel"
+                slot="topology-status"
+                role="tabpanel"
+                aria-labelledby="topology-status-tab"
+                nve-layout="column gap:md pad-top:md align:horizontal-stretch"
+            >
+                {{template "topology-history-view-control" .}} {{.Table}}
+            </div>
+            {{with .Infrastructure}}
+            <div
+                id="capacity-inventory-tab-panel"
+                data-topology-detail-tab-panel="capacity-inventory"
+                slot="capacity-inventory"
+                role="tabpanel"
+                aria-labelledby="capacity-inventory-tab"
+                aria-hidden="true"
+                inert
+                nve-layout="column pad-top:md align:horizontal-stretch"
+            >
+                {{template "topology-infrastructure-panel" .}}
+            </div>
+            {{end}} {{with .ThresholdOverrides}}
+            <div
+                id="threshold-overrides-tab-panel"
+                data-topology-detail-tab-panel="threshold-overrides"
+                slot="threshold-overrides"
+                role="tabpanel"
+                aria-labelledby="threshold-overrides-tab"
+                aria-hidden="true"
+                inert
+                nve-layout="column pad-top:md align:horizontal-stretch"
+            >
+                {{template "topology-threshold-overrides-panel" .}}
+            </div>
+            {{end}} {{with .Notifications}}
+            <div
+                id="action-notifications-tab-panel"
+                data-topology-detail-tab-panel="action-notifications"
+                slot="action-notifications"
+                role="tabpanel"
+                aria-labelledby="action-notifications-tab"
+                aria-hidden="true"
+                inert
+                nve-layout="column pad-top:md align:horizontal-stretch"
+            >
+                {{template "topology-notifications-panel" .}}
+            </div>
+            {{end}}
+        </div>
+    </div>
+    <style>
+        [data-topology-detail-tab-panels] {
+            position: relative;
+        }
+
+        [data-topology-detail-tab-panel] {
+            width: 100%;
+        }
+
+        [data-topology-detail-tab-panel][aria-hidden='true'] {
+            position: absolute;
+            inset: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+    </style>
+    <script>
+        ;(() => {
+            const root = document.querySelector('[data-topology-detail-tabs]')
+            const tabs = root?.querySelector('nve-tabs')
+            const tabItems = tabs?.querySelectorAll('nve-tabs-item') ?? []
+            const panels = root?.querySelectorAll('[data-topology-detail-tab-panel]') ?? []
+            const tableQueryStateByTab = new Map()
+            const tableQueryParams = new Set(['dir', 'expand_subrow', 'group_by', 'page', 'page_size', 'sort', 'toggle_all'])
+
+            function isTableQueryParam(name) {
+                return tableQueryParams.has(name) || name.startsWith('filter_')
+            }
+
+            function readTableQueryState(url) {
+                const state = new URLSearchParams()
+                url.searchParams.forEach((value, name) => {
+                    if (isTableQueryParam(name)) state.append(name, value)
+                })
+                return state
+            }
+
+            function replaceTableQueryState(url, state) {
+                Array.from(url.searchParams.keys()).forEach((name) => {
+                    if (isTableQueryParam(name)) url.searchParams.delete(name)
+                })
+                state?.forEach((value, name) => {
+                    url.searchParams.append(name, value)
+                })
+            }
+
+            function selectedTabValue() {
+                return Array.from(tabItems)
+                    .find((item) => item.hasAttribute('selected'))
+                    ?.getAttribute('value')
+            }
+
+            const syncTableTabParams = (value) => {
+                root?.querySelectorAll('.table-component').forEach((table) => {
+                    let input = table.querySelector('input.extra-query-param[name="tab"]')
+                    if (!input) {
+                        input = document.createElement('input')
+                        input.type = 'hidden'
+                        input.className = 'filter-input extra-query-param'
+                        input.name = 'tab'
+                        table.prepend(input)
+                    }
+                    input.value = value
+                })
+            }
+
+            const selectTab = (value) => {
+                const selectedTab = Array.from(tabItems).find((item) => item.getAttribute('value') === value)
+                if (!selectedTab) return false
+
+                tabItems.forEach((item) => {
+                    item.toggleAttribute('selected', item === selectedTab)
+                })
+                panels.forEach((panel) => {
+                    const selected = panel.dataset.topologyDetailTabPanel === value
+                    panel.setAttribute('aria-hidden', String(!selected))
+                    panel.toggleAttribute('inert', !selected)
+                })
+                syncTableTabParams(value)
+                return true
+            }
+
+            tabs?.addEventListener('click', (event) => {
+                const tab = event.composedPath().find((element) => element.localName === 'nve-tabs-item')
+                const value = tab?.getAttribute('value')
+                if (!value) return
+
+                const url = new URL(window.location.href)
+                const previousValue = selectedTabValue()
+                if (previousValue) {
+                    tableQueryStateByTab.set(previousValue, readTableQueryState(url))
+                }
+                if (selectTab(value)) {
+                    replaceTableQueryState(url, tableQueryStateByTab.get(value))
+                    url.searchParams.set('tab', value)
+                    window.history.replaceState(null, '', url)
+                }
+            })
+
+            const initialURL = new URL(window.location.href)
+            const initialTab = initialURL.searchParams.get('tab') ?? selectedTabValue()
+            if (initialTab) {
+                tableQueryStateByTab.set(initialTab, readTableQueryState(initialURL))
+                selectTab(initialTab)
+            }
+        })()
+    </script>
+    {{else}} {{template "topology-history-view-control" .}} {{.Table}} {{end}}
+    <script>
+        document.currentScript.closest('main').addEventListener('click', function openTopologyIndicator(event) {
+            const button = event.target.closest('[data-topology-indicator-url]')
+            if (button) {
+                window.location.href = window.maestro.navigate(button.dataset.topologyIndicatorUrl)
+            }
+        })
+    </script>
+    <script type="module">
+        // Run after the table's module script, including when the results view is replaced.
+        const showPreResetRunsCheckbox = document.getElementById('show-pre-reset-runs')
+        if (showPreResetRunsCheckbox) {
+            const table = window.maestro.Table.get(showPreResetRunsCheckbox.dataset.historyTableId)
+            showPreResetRunsCheckbox.addEventListener('change', async function updatePreResetHistoryVisibility() {
+                const url = new URL(window.location.href)
+                if (showPreResetRunsCheckbox.checked) {
+                    url.searchParams.set('show_pre_reset_runs', 'true')
+                } else {
+                    url.searchParams.delete('show_pre_reset_runs')
+                }
+                url.searchParams.delete('page')
+                window.history.replaceState({}, '', url)
+                const pageScrollContainer = showPreResetRunsCheckbox.closest('nve-page > main') || document.scrollingElement
+                const scrollTop = pageScrollContainer?.scrollTop ?? 0
+                const scrollLeft = pageScrollContainer?.scrollLeft ?? 0
+                try {
+                    await table.refresh()
+                } finally {
+                    if (pageScrollContainer) {
+                        pageScrollContainer.scrollTop = scrollTop
+                        pageScrollContainer.scrollLeft = scrollLeft
+                    }
+                }
+            })
+            showPreResetRunsCheckbox.disabled = false
+        }
+    </script>
+</main>
+{{end}}

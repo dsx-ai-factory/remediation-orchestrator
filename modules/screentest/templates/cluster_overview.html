@@ -1,0 +1,87 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<style>
+    .legend-color-square {
+        width: 1.2em;
+        height: 1.2em;
+    }
+</style>
+
+<section nve-layout="grid">
+    <nve-card style="grid-column: span 10">
+        <nve-card-header>
+            <h2 nve-text="heading emphasis">What does it mean?</h2>
+        </nve-card-header>
+        <nve-card-content nve-layout="column">
+            <p nve-text="body"> This page shows the screen test status of all nodes.</p>
+            <p nve-text="body">The "status" value shown here comes from the most recent screentest_history event per node.</p>
+            <p nve-text="body"
+                >Nodes with no history are shown as status
+                <nve-badge
+                    style="vertical-align: middle"
+                    status="unknown"
+                    >unknown</nve-badge
+                >
+            </p>
+        </nve-card-content>
+    </nve-card>
+</section>
+
+<section
+    id="waffle"
+    nve-layout="grid"
+>
+    <div nve-layout="span:10 column gap:md">
+        {{if .WaffleNodes}}
+        <nve-card>
+            <nve-card-header>
+                <span nve-text="muted">
+                    {{.Summary.Total}} total{{range $status := .AllStatuses}}{{with $count := index $.Summary.Counts $status.Name}}{{if $count}}, {{$count}}
+                    {{$status.Name}}{{end}}{{end}}{{end}}
+                </span>
+            </nve-card-header>
+            <nve-card-content>
+                <waffle-chart
+                    cell-size="1em"
+                    cell-gap="3px"
+                    tooltip-id="waffle-tooltip"
+                >
+                    <script type="application/json">
+                        {{marshalJS .WaffleNodes}}
+                    </script>
+                </waffle-chart>
+            </nve-card-content>
+        </nve-card>
+        {{end}}
+    </div>
+    <div
+        nve-layout="span:2 column gap:md pad-left:lg"
+        class="waffle-container"
+    >
+        <nve-card>
+            <nve-card-header>Legend</nve-card-header>
+            <nve-card-content nve-layout="column gap:sm">
+                {{range .AllStatuses}}
+                <span
+                    nve-layout="row align:center gap:xs"
+                    nve-text="body sm"
+                >
+                    <span
+                        class="legend-color-square"
+                        style="background-color: {{.Color}}"
+                    ></span>
+                    {{title .Name}}
+                </span>
+                {{end}}
+            </nve-card-content>
+        </nve-card>
+    </div>
+</section>
+
+<script type="module">
+    maestro.useSharedTooltip({ id: 'waffle-tooltip', contentMaxWidth: '200px' })
+</script>
+
+{{end}}

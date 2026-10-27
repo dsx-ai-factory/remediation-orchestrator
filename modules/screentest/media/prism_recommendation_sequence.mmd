@@ -1,0 +1,19 @@
+sequenceDiagram
+    autonumber
+    participant RA as Run-analysis<br/>workflow
+    participant AG as Agent<br/>(run_recommendation.star)
+    participant LLM as LLM endpoint
+    participant DB as Screen Test<br/>tables
+
+    Note over RA,AG: All PRISM flags are enabled in this sequence
+    RA->>RA: Compute unclassified_ratio<br/>(rebuilt from stored rows if rules processed nothing)
+    RA->>AG: classify_run(unclassified_ratio)
+    AG->>LLM: Start /chat/completions
+    LLM-->>AG: Request required context
+    AG->>AG: Read workflow totals
+    AG->>DB: Read classified failures<br/>(operator label preferred)
+    AG->>LLM: Return tool results
+    LLM-->>AG: RETEST / ESCALATE_HARDWARE /<br/>HOLD_FOR_INVESTIGATION
+    AG-->>RA: Choice, exempted_from, exemption_reason
+    RA->>DB: Save status, recommendation, and status reason
+    RA->>DB: Save usage metrics (best effort)

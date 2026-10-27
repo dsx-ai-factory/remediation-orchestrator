@@ -1,0 +1,987 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<style>
+    /* NV Elements styling - CSS custom properties for components */
+    nve-accordion-content {
+        --padding: var(--nve-ref-space-xl);
+    }
+
+    nve-accordion-header {
+        --padding: var(--nve-ref-space-lg) var(--nve-ref-space-xl);
+    }
+
+    /* Data table - complex component styling */
+    table[data-table] {
+        width: 100%;
+        border-collapse: collapse;
+    }
+
+    table[data-table] th {
+        padding: var(--nve-ref-space-md) var(--nve-ref-space-lg);
+        text-align: left;
+        font-size: var(--nve-ref-font-size-100);
+        font-weight: 500;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--nve-sys-text-muted-color);
+        background: var(--nve-sys-layer-canvas-background);
+        border-bottom: 1px solid var(--nve-ref-border-color-muted);
+    }
+
+    table[data-table] td {
+        padding: var(--nve-ref-space-md) var(--nve-ref-space-lg);
+        border-bottom: 1px solid var(--nve-ref-border-color-muted);
+        vertical-align: middle;
+    }
+
+    table[data-table] tr:hover {
+        background: var(--nve-sys-layer-canvas-background);
+    }
+
+    /* Ensure proper line heights */
+    [nve-text] {
+        line-height: 1.5;
+    }
+
+    h1[nve-text],
+    h2[nve-text] {
+        line-height: 1.3;
+        margin: 0;
+    }
+</style>
+
+<main
+    id="screen-test-status-main"
+    aria-label="Screen Test Status"
+    nve-layout="column gap:lg align:horizontal-stretch"
+    {{if
+    .AutoRefresh}}
+    hx-get="/screen-test/status/{{.WorkflowID}}"
+    hx-trigger="every 10s"
+    hx-swap="morph:outerHTML"
+    hx-select="#screen-test-status-main"
+    {{end}}
+>
+    <!-- Navigation Breadcrumb -->
+    <nve-breadcrumb style="margin-bottom: var(--nve-ref-space-md)">
+        <nve-button container="flat"><a href="/screen-test">Screen Test Workflows</a></nve-button>
+        <span nve-text="body sm">{{.WorkflowID}}</span>
+    </nve-breadcrumb>
+
+    {{if .SummariesTruncatedCount}}
+    <nve-alert
+        status="warning"
+        style="margin-bottom: var(--nve-ref-space-md)"
+    >
+        <strong>Partial Results:</strong> Showing first {{.FetchedSummaryCount}} of {{.TotalSummaryCount}} test result summaries.
+    </nve-alert>
+    {{end}}
+
+    <!-- Header -->
+    <header style="margin-bottom: var(--nve-ref-space-xl)">
+        <nve-card>
+            <nve-card-content style="padding: var(--nve-ref-space-lg) var(--nve-ref-space-xl)">
+                <div nve-layout="row align:space-between align:wrap gap:lg">
+                    <!-- Left side: Workflow ID -->
+                    <div nve-layout="column gap:sm">
+                        <span nve-text="code sm muted">{{.WorkflowID}}</span>
+                    </div>
+
+                    <!-- Right side: Status info -->
+                    <div nve-layout="column gap:sm align:right">
+                        <!-- Status Badge using maestro-temporal-status-tag for consistency -->
+                        <maestro-temporal-status-tag status="{{.OrchStatus}}"></maestro-temporal-status-tag>
+
+                        <span
+                            nve-text="body sm muted"
+                            style="margin-top: var(--nve-ref-space-xs)"
+                            >Started {{renderTime .OrchStartTime}}</span
+                        >
+
+                        <div
+                            nve-layout="row gap:md"
+                            style="margin-top: var(--nve-ref-space-sm)"
+                        >
+                            {{if and (hasPermission `site:admin`) .Links.TemporalUIBasePath}}
+                            <temporal-button
+                                workflow-id="{{.WorkflowID}}"
+                                run-id="{{.RunID}}"
+                                temporal-ui-base-path="{{.Links.TemporalUIBasePath}}"
+                                grafana-base-path="{{.Links.GrafanaBasePath}}"
+                                {{if
+                                not
+                                .OrchStartTime.IsZero}}start-time="{{.OrchStartTime.UnixMilli}}"
+                                {{end}}
+                                {{if
+                                .OrchCompletedAt}}end-time="{{.OrchCompletedAt.UnixMilli}}"
+                                {{end}}
+                                not-script-workflow
+                            ></temporal-button>
+                            {{end}}
+                            <nve-button
+                                id="clone-run-button"
+                                container="flat"
+                                size="sm"
+                                popovertarget="clone-run-dropdown"
+                            >
+                                <nve-icon
+                                    name="copy"
+                                    size="sm"
+                                ></nve-icon>
+                                Clone
+                            </nve-button>
+                            <nve-button
+                                container="flat"
+                                size="sm"
+                                onclick="copyStatusSummary(event)"
+                            >
+                                <nve-icon
+                                    name="copy"
+                                    size="sm"
+                                ></nve-icon>
+                                Copy Summary
+                            </nve-button>
+                        </div>
+                    </div>
+                </div>
+            </nve-card-content>
+        </nve-card>
+    </header>
+
+    <!-- Anchored to the trigger, so it lives outside the header's flex row -->
+    <nve-dropdown
+        id="clone-run-dropdown"
+        anchor="clone-run-button"
+    >
+        <nve-menu>
+            <nve-menu-item>
+                <a href="/screen-test/new/clone/{{.WorkflowID}}?includeNodes=true"> <nve-icon name="clipboard"></nve-icon>Clone with node configuration </a>
+            </nve-menu-item>
+            <nve-menu-item>
+                <a href="/screen-test/new/clone/{{.WorkflowID}}?includeNodes=false"> <nve-icon name="copy"></nve-icon>Clone without node configuration </a>
+            </nve-menu-item>
+        </nve-menu>
+    </nve-dropdown>
+
+    <!-- Copy Summary Script - uses maestro.copyToClipboard for consistency -->
+    <script>
+        function copyStatusSummary(e) {
+            const summary = `Screen Test Workflow Status
+
+Workflow: {{.WorkflowID}}
+Run ID: {{.RunID}}
+Workflow Status: {{.OrchStatus}}
+Started: {{.OrchStartTime.Format "2006-01-02 15:04:05 MST"}}
+{{range .Phases}}{{if .TestSummary}}
+Phase {{.Number}}{{if .Name}} ({{.Name}}){{end}}: {{.TestSummary.NodeCount}} nodes, {{.TestSummary.PassedTests}}/{{.TestSummary.TotalTests}} tests passed{{if gt .TestSummary.FailedTests 0}}, {{.TestSummary.FailedTests}} failed{{end}}
+{{end}}{{end}}
+URL: ${window.location.href}`
+
+            maestro.copyToClipboard(summary, { tooltipTrigger: e.currentTarget })
+        }
+    </script>
+
+    <!-- Main Content Area -->
+    {{if .WfArgs}}
+    <!-- Workflow Arguments Section using NV Elements Accordion -->
+    <nve-card nve-layout="align:horizontal-stretch">
+        <nve-accordion-group
+            container="flat"
+            behavior-expand
+            nve-layout="pad:md"
+        >
+            <nve-accordion
+                container="flat"
+                behavior-expand
+                data-preserve-expanded
+            >
+                <nve-accordion-header>
+                    <h2
+                        nve-text="heading sm"
+                        slot="prefix"
+                        >Workflow Arguments</h2
+                    >
+                </nve-accordion-header>
+                <nve-accordion-content>
+                    <div nve-layout="column gap:xl full">
+                        <!-- Workflow Configuration Grid - 2 columns (span-items:6 = 12/6 = 2 cols) -->
+                        <div nve-layout="grid span-items:6 @sm|span-items:12 gap:xl">
+                            <div
+                                nve-layout="pad:md"
+                                style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-md)"
+                            >
+                                <h3
+                                    nve-text="label sm medium"
+                                    style="
+                                        margin-bottom: var(--nve-ref-space-md);
+                                        padding-bottom: var(--nve-ref-space-sm);
+                                        border-bottom: 1px solid var(--nve-ref-border-color-muted);
+                                    "
+                                    >Workflow Configuration</h3
+                                >
+                                <div
+                                    nve-layout="row align:space-between gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    <span nve-text="body sm muted">Entrypoint:</span>
+                                    <span nve-text="code sm">{{.WfArgs.EntrypointName}}</span>
+                                </div>
+                                <div
+                                    nve-layout="row align:space-between gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    <span nve-text="body sm muted">Script:</span>
+                                    <span nve-text="code sm">{{.WfArgs.ScriptName}}</span>
+                                </div>
+                                <div
+                                    nve-layout="row align:space-between gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    <span nve-text="body sm muted">Script ID:</span>
+                                    {{if .ScriptID}}
+                                    <a
+                                        nve-text="code sm link"
+                                        href="/script/{{.WfArgs.ScriptName}}/{{.ScriptID.String}}"
+                                        target="_blank"
+                                    >
+                                        {{.ScriptID.String}}
+                                    </a>
+                                    {{else}}
+                                    <span nve-text="code sm">Unknown</span>
+                                    {{end}}
+                                </div>
+                                <div
+                                    nve-layout="row align:space-between gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    <span nve-text="body sm muted">Script created at:</span>
+                                    <span nve-text="code sm">{{if not .ScriptCreatedAt.IsZero}}{{renderTime .ScriptCreatedAt}}{{else}}Unknown{{end}}</span>
+                                </div>
+                                <div
+                                    nve-layout="row align:space-between gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    <span nve-text="body sm muted">Script created by:</span>
+                                    <span nve-text="code sm">{{if .ScriptCreatedBy}}{{.ScriptCreatedBy}}{{else}}Unknown{{end}}</span>
+                                </div>
+                                <div
+                                    nve-layout="row align:space-between gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    <span nve-text="body sm muted">Max Parallel Tests:</span>
+                                    <span nve-text="code sm">{{.WfArgs.MaxParallelTests}}</span>
+                                </div>
+                            </div>
+
+                            <div
+                                nve-layout="pad:md"
+                                style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-md)"
+                            >
+                                <h3
+                                    nve-text="label sm medium"
+                                    style="
+                                        margin-bottom: var(--nve-ref-space-md);
+                                        padding-bottom: var(--nve-ref-space-sm);
+                                        border-bottom: 1px solid var(--nve-ref-border-color-muted);
+                                    "
+                                    >Sieve Configuration</h3
+                                >
+                                {{if .WfArgs.SieveConfig}}
+                                <div
+                                    nve-layout="row align:space-between gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    <span nve-text="body sm muted">Enabled:</span>
+                                    <span>
+                                        {{if .WfArgs.SieveConfig.SieveEnabled}}
+                                        <nve-badge
+                                            status="finished"
+                                            size="sm"
+                                        >
+                                            <nve-icon
+                                                name="checkmark-circle"
+                                                appearance="solid"
+                                                slot="prefix-icon"
+                                                size="xs"
+                                            ></nve-icon>
+                                            Yes
+                                        </nve-badge>
+                                        {{else}}
+                                        <nve-badge
+                                            status="unknown"
+                                            size="sm"
+                                            >No</nve-badge
+                                        >
+                                        {{end}}
+                                    </span>
+                                </div>
+                                {{if .WfArgs.SieveConfig.SieveEnabled}}
+                                <div
+                                    nve-layout="row align:space-between gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    <span nve-text="body sm muted">Min Group Size:</span>
+                                    <span nve-text="code sm">{{.WfArgs.SieveConfig.MinimumGroupSize}}</span>
+                                </div>
+                                <div
+                                    nve-layout="row align:space-between gap:md"
+                                    style="padding: var(--nve-ref-space-sm) 0"
+                                >
+                                    <span nve-text="body sm muted">Max Node Attempts:</span>
+                                    <span nve-text="code sm">{{.WfArgs.SieveConfig.MaxNodeAttempts}}</span>
+                                </div>
+                                {{end}} {{else}}
+                                <span nve-text="body sm muted">Not enabled</span>
+                                {{end}}
+                            </div>
+                        </div>
+
+                        <!-- Node Selection Configuration -->
+                        {{if .WfArgs.NodeSelection}}
+                        <div
+                            nve-layout="pad:md"
+                            style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-md)"
+                        >
+                            <h3
+                                nve-text="label sm medium"
+                                style="margin-bottom: var(--nve-ref-space-sm)"
+                                >Node Selection</h3
+                            >
+
+                            {{if .WfArgs.NodeSelection.ExplicitNodes}}
+                            <!-- Explicit Nodes Mode -->
+                            <div
+                                nve-layout="pad:lg"
+                                style="border: 1px solid var(--nve-ref-border-color-muted); border-radius: var(--nve-ref-border-radius-md)"
+                            >
+                                <div
+                                    nve-layout="row gap:md align:center"
+                                    style="margin-bottom: var(--nve-ref-space-lg)"
+                                >
+                                    <nve-badge status="accent">
+                                        <nve-icon
+                                            name="document"
+                                            slot="prefix-icon"
+                                            size="sm"
+                                        ></nve-icon>
+                                        Explicit Nodes
+                                    </nve-badge>
+                                    <span nve-text="body sm muted">{{len .WfArgs.NodeSelection.ExplicitNodes}} nodes specified</span>
+                                </div>
+                                <div
+                                    nve-layout="row gap:md align:center pad:md"
+                                    style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-sm)"
+                                >
+                                    <code
+                                        nve-text="code sm"
+                                        style="flex: 1; word-break: break-all"
+                                        >{{range $i, $node := .WfArgs.NodeSelection.ExplicitNodes}}{{if $i}}, {{end}}{{$node}}{{end}}</code
+                                    >
+                                </div>
+                            </div>
+                            {{else}}
+                            <!-- SLURM Query Mode -->
+                            <div
+                                nve-layout="pad:lg"
+                                style="border: 1px solid var(--nve-ref-border-color-muted); border-radius: var(--nve-ref-border-radius-md)"
+                            >
+                                <div
+                                    nve-layout="row gap:md align:center"
+                                    style="margin-bottom: var(--nve-ref-space-lg)"
+                                >
+                                    <nve-badge status="finished">
+                                        <nve-icon
+                                            name="search"
+                                            slot="prefix-icon"
+                                            size="sm"
+                                        ></nve-icon>
+                                        SLURM Query
+                                    </nve-badge>
+                                </div>
+                                <div nve-layout="grid span-items:6 @sm|span-items:12 gap:xl">
+                                    {{if .WfArgs.NodeSelection.SlurmReservation}}
+                                    <div>
+                                        <span nve-text="label xs muted uppercase">SLURM Reservation</span>
+                                        <div
+                                            nve-layout="row gap:md align:center pad:md"
+                                            style="
+                                                background: var(--nve-sys-layer-canvas-background);
+                                                border-radius: var(--nve-ref-border-radius-sm);
+                                                margin-top: var(--nve-ref-space-xs);
+                                            "
+                                        >
+                                            <code
+                                                nve-text="code sm"
+                                                style="flex: 1; word-break: break-all"
+                                                >{{.WfArgs.NodeSelection.SlurmReservation}}</code
+                                            >
+                                        </div>
+                                    </div>
+                                    {{end}} {{if .WfArgs.NodeSelection.NodeStates}}
+                                    <div>
+                                        <span nve-text="label xs muted uppercase">Node States</span>
+                                        <div
+                                            nve-layout="row align:wrap gap:xs"
+                                            style="margin-top: var(--nve-ref-space-sm)"
+                                        >
+                                            {{range .WfArgs.NodeSelection.NodeStates}}
+                                            <nve-badge status="accent">{{.}}</nve-badge>
+                                            {{end}}
+                                        </div>
+                                    </div>
+                                    {{end}} {{if .WfArgs.NodeSelection.HostnameRegex}}
+                                    <div>
+                                        <span nve-text="label xs muted uppercase">Hostname Regex</span>
+                                        <div
+                                            nve-layout="row gap:md align:center pad:md"
+                                            style="
+                                                background: var(--nve-sys-layer-canvas-background);
+                                                border-radius: var(--nve-ref-border-radius-sm);
+                                                margin-top: var(--nve-ref-space-sm);
+                                            "
+                                        >
+                                            <code
+                                                nve-text="code sm"
+                                                style="flex: 1; word-break: break-all"
+                                                >{{.WfArgs.NodeSelection.HostnameRegex}}</code
+                                            >
+                                        </div>
+                                        {{if gt .WfArgs.NodeSelection.RegexGroupIndex 0}}
+                                        <span
+                                            nve-text="body xs muted"
+                                            style="margin-top: var(--nve-ref-space-xs)"
+                                            >Group Index: {{.WfArgs.NodeSelection.RegexGroupIndex}}</span
+                                        >
+                                        {{end}}
+                                    </div>
+                                    {{end}} {{if .WfArgs.NodeSelection.TargetGroups}}
+                                    <div>
+                                        <span
+                                            nve-text="label xs muted"
+                                            style="text-transform: uppercase; letter-spacing: 0.05em"
+                                            >Target Groups</span
+                                        >
+                                        <div
+                                            nve-layout="row gap:xs align:wrap"
+                                            style="margin-top: var(--nve-ref-space-sm)"
+                                        >
+                                            {{range .WfArgs.NodeSelection.TargetGroups}}
+                                            <nve-badge status="unknown">{{.}}</nve-badge>
+                                            {{end}}
+                                        </div>
+                                    </div>
+                                    {{end}} {{if not (or .WfArgs.NodeSelection.SlurmReservation .WfArgs.NodeSelection.NodeStates
+                                    .WfArgs.NodeSelection.HostnameRegex .WfArgs.NodeSelection.TargetGroups)}}
+                                    <div style="grid-column: 1 / -1">
+                                        <nve-alert status="muted">
+                                            <span nve-text="body sm">No specific filters applied - using all available nodes</span>
+                                        </nve-alert>
+                                    </div>
+                                    {{end}}
+                                </div>
+                            </div>
+                            {{end}}
+                        </div>
+                        {{end}}
+
+                        <!-- Launch Arguments -->
+                        {{if .WfArgs.LaunchArgs}}
+                        <div
+                            nve-layout="pad:md"
+                            style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-md)"
+                        >
+                            <h3
+                                nve-text="label sm medium"
+                                style="margin-bottom: var(--nve-ref-space-sm)"
+                                >Launch Arguments</h3
+                            >
+                            <div nve-layout="grid span-items:6 @sm|span-items:12 gap:xl">
+                                {{range $key, $value := .WfArgs.LaunchArgs}}
+                                <div>
+                                    <span nve-text="label sm medium">{{$key}}</span>
+                                    <div
+                                        nve-layout="row gap:md align:center pad:md"
+                                        style="
+                                            background: var(--nve-sys-layer-canvas-background);
+                                            border-radius: var(--nve-ref-border-radius-sm);
+                                            margin-top: var(--nve-ref-space-xs);
+                                        "
+                                    >
+                                        <code
+                                            nve-text="code sm"
+                                            style="flex: 1; word-break: break-all"
+                                            >{{$value}}</code
+                                        >
+                                    </div>
+                                </div>
+                                {{end}}
+                            </div>
+                        </div>
+                        {{end}}
+
+                        <!-- Fixed Phase Configurations -->
+                        {{if .WfArgs.FixedPhaseConfigs}}
+                        <div
+                            nve-layout="pad:md"
+                            style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-md)"
+                        >
+                            <h3
+                                nve-text="label sm medium"
+                                style="margin-bottom: var(--nve-ref-space-sm)"
+                                >Fixed Phase Configurations</h3
+                            >
+                            <div nve-layout="grid span-items:4 @sm|span-items:12 gap:lg">
+                                {{range $i, $phase := .WfArgs.FixedPhaseConfigs}}
+                                <div
+                                    nve-layout="pad:lg"
+                                    style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-md)"
+                                >
+                                    <div
+                                        nve-layout="row align:space-between align:center"
+                                        style="margin-bottom: var(--nve-ref-space-md)"
+                                    >
+                                        <span nve-text="body medium">{{if $phase.PhaseName}}{{$phase.PhaseName}}{{else}}Phase {{add $i 1}}{{end}}</span>
+                                        <nve-badge status="unknown">{{$phase.PhaseType}}</nve-badge>
+                                    </div>
+                                    {{if $phase.PhaseSettings}} {{range $key, $value := $phase.PhaseSettings}}
+                                    <div
+                                        nve-layout="row align:space-between gap:md"
+                                        style="padding: var(--nve-ref-space-sm) 0"
+                                    >
+                                        <span nve-text="body sm muted">{{$key}}:</span>
+                                        <span nve-text="code sm">{{$value}}</span>
+                                    </div>
+                                    {{end}} {{end}}
+                                </div>
+                                {{end}}
+                            </div>
+                        </div>
+                        {{end}}
+                    </div>
+                </nve-accordion-content>
+            </nve-accordion>
+        </nve-accordion-group>
+    </nve-card>
+    {{end}}
+
+    <!-- Tags Section -->
+    <nve-card nve-layout="align:horizontal-stretch">
+        <nve-card-header>
+            <h2 nve-text="heading sm">Tags</h2>
+        </nve-card-header>
+        <nve-card-content>
+            <div
+                id="tags-form-root"
+                hx-preserve="true"
+                data-tags="{{.TagsJson}}"
+                data-run-id="{{.RunID}}"
+                data-max-tags="{{.MaxTagsPerRun}}"
+            >
+                <span nve-text="body sm muted">Tags will render here</span>
+            </div>
+        </nve-card-content>
+    </nve-card>
+
+    <!-- Phases Summary (NV Elements) -->
+    <div>
+        <div
+            nve-layout="row gap:md align:center align:space-between"
+            style="margin-bottom: var(--nve-ref-space-md)"
+        >
+            <h2 nve-text="heading sm">Phases</h2>
+            {{if .Phases}}
+            <span nve-text="body sm muted">{{len .Phases}} phase{{if ne (len .Phases) 1}}s{{end}}</span>
+            {{end}}
+        </div>
+
+        {{if .Phases}}
+        <div nve-layout="column gap:md align:horizontal-stretch">
+            {{range $phase := .Phases}}
+            <nve-card nve-layout="align:horizontal-stretch">
+                <nve-card-content style="padding: var(--nve-ref-space-lg)">
+                    <div nve-layout="row gap:md align:center align:space-between align:wrap">
+                        <!-- Left side: Phase info and timing -->
+                        <div nve-layout="row gap:md align:center align:wrap">
+                            <!-- Phase Status Indicator -->
+                            {{if $phase.IsComplete}}
+                            <nve-progress-ring
+                                value="100"
+                                max="100"
+                                status="success"
+                                size="sm"
+                            ></nve-progress-ring>
+                            {{else if eq $phase.Status "running"}}
+                            <nve-icon
+                                name="circle-half"
+                                size="xl"
+                                style="--color: var(--nve-sys-status-running-color)"
+                            ></nve-icon>
+                            {{else}}
+                            <nve-progress-ring
+                                value="0"
+                                max="100"
+                                status="neutral"
+                                size="sm"
+                            ></nve-progress-ring>
+                            {{end}}
+
+                            <!-- Phase Title -->
+                            <div nve-layout="column gap:xs">
+                                <a
+                                    href="/screen-test/status/{{$.WorkflowID}}/phase/{{$phase.Number}}"
+                                    nve-text="link body medium"
+                                >
+                                    Phase {{$phase.Number}}{{if $phase.Name}} ({{$phase.Name}}){{end}}
+                                </a>
+                                <span nve-text="body xs muted">{{len $phase.Groups}} group{{if ne (len $phase.Groups) 1}}s{{end}}</span>
+                            </div>
+
+                            <!-- Timing Information -->
+                            {{if $phase.HasTiming}} {{if not $phase.StartTime.IsZero}}
+                            <span
+                                nve-text="body sm muted"
+                                style="margin-left: var(--nve-ref-space-sm)"
+                                >Started: {{renderTime $phase.StartTime}}</span
+                            >
+                            {{end}} {{if eq $phase.Status "running"}}
+                            <nve-badge status="running">Running</nve-badge>
+                            {{if $phase.ElapsedTime}}
+                            <span nve-text="body sm muted">{{$phase.ElapsedTime}}</span>
+                            {{end}} {{else if eq $phase.Status "completed"}}
+                            <nve-badge status="finished">Completed</nve-badge>
+                            {{if $phase.Duration}}
+                            <span nve-text="body sm muted">{{$phase.Duration}}</span>
+                            {{end}} {{end}} {{end}}
+                        </div>
+
+                        <!-- Summarize test results within their phase. -->
+                        {{if $phase.TestSummary}}
+                        <div
+                            nve-layout="row gap:md align:center align:wrap"
+                            style="flex: 1; justify-content: center"
+                        >
+                            <nve-badge size="sm"><strong>{{$phase.TestSummary.NodeCount}}</strong> Nodes</nve-badge>
+                            <nve-badge size="sm"><strong>{{$phase.TestSummary.TotalTests}}</strong> Tests</nve-badge>
+                            <nve-badge
+                                status="finished"
+                                size="sm"
+                                ><strong>{{$phase.TestSummary.PassedTests}}</strong> Passed</nve-badge
+                            >
+                            {{if gt $phase.TestSummary.FailedTests 0}}
+                            <nve-badge
+                                status="failed"
+                                size="sm"
+                                ><strong>{{$phase.TestSummary.FailedTests}}</strong> Failed</nve-badge
+                            >
+                            {{else}}
+                            <nve-badge size="sm"><strong>0</strong> Failed</nve-badge>
+                            {{end}} {{if gt $phase.TestSummary.SkippedTests 0}}
+                            <nve-badge
+                                status="pending"
+                                size="sm"
+                                ><strong>{{$phase.TestSummary.SkippedTests}}</strong> Skipped</nve-badge
+                            >
+                            {{end}}
+                            <nve-button
+                                container="flat"
+                                size="sm"
+                            >
+                                <a
+                                    href="/screen-test/report/{{$.WorkflowID}}#section-{{if $phase.Name}}{{$phase.Name}}{{else}}phase-{{$phase.Number}}{{end}}"
+                                    nve-layout="row gap:xs align:center"
+                                >
+                                    <nve-icon
+                                        name="chart-bar"
+                                        size="sm"
+                                    ></nve-icon>
+                                    View Report
+                                </a>
+                            </nve-button>
+                        </div>
+                        {{else if and $phase.IsComplete (gt (len $phase.Groups) 0) $.IsOrchRunning}}
+                        <!-- only show while orch is running; a nil TestSummary after termination means parse_results was never called -->
+                        <div
+                            nve-layout="row gap:sm align:center"
+                            style="flex: 1; justify-content: center"
+                        >
+                            <nve-icon
+                                name="running"
+                                size="sm"
+                                style="color: var(--nve-sys-status-pending-color)"
+                            ></nve-icon>
+                            <span nve-text="body sm muted">Test results processing...</span>
+                        </div>
+                        {{end}}
+
+                        <!-- Right side: Actions -->
+                        <div nve-layout="row gap:md align:center">
+                            <nve-button
+                                container="flat"
+                                size="sm"
+                            >
+                                <a
+                                    href="/screen-test/status/{{$.WorkflowID}}/phase/{{$phase.Number}}"
+                                    nve-layout="row gap:xs align:center"
+                                    aria-label="View phase details"
+                                >
+                                    Details
+                                    <nve-icon
+                                        name="chevron"
+                                        direction="right"
+                                        size="xs"
+                                    ></nve-icon>
+                                </a>
+                            </nve-button>
+                        </div>
+                    </div>
+
+                    <!-- Phase Results Summary -->
+                    {{if $phase.Groups}}
+                    <div
+                        nve-layout="row gap:lg align:wrap pad-top:md"
+                        style="margin-top: var(--nve-ref-space-md); border-top: 1px solid var(--nve-ref-border-color-muted)"
+                    >
+                        {{$statusCounts := dict "pending" 0 "running" 0 "passed" 0 "failed" 0}} {{range $group := $phase.Groups}} {{$_ := set $statusCounts
+                        $group.Status (add (index $statusCounts $group.Status) 1)}} {{end}} {{if gt (index $statusCounts "passed") 0}}
+                        <div nve-layout="row gap:xs align:center">
+                            <span
+                                nve-text="body sm"
+                                style="color: var(--nve-sys-status-finished-color)"
+                                >{{index $statusCounts "passed"}}</span
+                            >
+                            <span nve-text="body sm muted">Passed</span>
+                        </div>
+                        {{end}} {{if gt (index $statusCounts "failed") 0}}
+                        <div nve-layout="row gap:xs align:center">
+                            <span
+                                nve-text="body sm"
+                                style="color: var(--nve-sys-status-failed-color)"
+                                >{{index $statusCounts "failed"}}</span
+                            >
+                            <span nve-text="body sm muted">Failed</span>
+                        </div>
+                        {{end}} {{if gt (index $statusCounts "running") 0}}
+                        <div nve-layout="row gap:xs align:center">
+                            <span
+                                nve-text="body sm"
+                                style="color: var(--nve-sys-status-running-color)"
+                                >{{index $statusCounts "running"}}</span
+                            >
+                            <span nve-text="body sm muted">Running</span>
+                        </div>
+                        {{end}} {{if gt (index $statusCounts "pending") 0}}
+                        <div nve-layout="row gap:xs align:center">
+                            <span
+                                nve-text="body sm"
+                                style="color: var(--nve-sys-status-pending-color)"
+                                >{{index $statusCounts "pending"}}</span
+                            >
+                            <span nve-text="body sm muted">Pending</span>
+                        </div>
+                        {{end}}
+                    </div>
+                    {{end}}
+                </nve-card-content>
+            </nve-card>
+            {{end}}
+        </div>
+        {{else}}
+        <!-- Empty state for no phases -->
+        <nve-card nve-layout="align:horizontal-stretch">
+            <nve-card-content>
+                <div
+                    nve-layout="column gap:md align:center"
+                    style="text-align: center; padding: var(--nve-ref-space-xxl)"
+                >
+                    <nve-progress-ring
+                        status="accent"
+                        size="lg"
+                    ></nve-progress-ring>
+                    <p nve-text="body sm muted">No phases have started yet</p>
+                </div>
+            </nve-card-content>
+        </nve-card>
+        {{end}}
+    </div>
+
+    {{/* Keep test results within their phase cards instead of duplicating them in a standalone section. */}}
+
+    <!-- Permanently Failed Nodes -->
+    <nve-card nve-layout="align:horizontal-stretch">
+        <nve-card-header>
+            <div nve-layout="column gap:xs">
+                <h2 nve-text="heading sm">Permanently Failed Nodes</h2>
+                <p nve-text="body sm muted">Nodes that have been permanently excluded from testing due to repeated failures</p>
+            </div>
+        </nve-card-header>
+        <nve-card-content>
+            {{if .FailSummaries}}
+            <nve-grid
+                stripe
+                container="flat"
+            >
+                <nve-grid-header>
+                    <nve-grid-column style="min-width: 200px; flex: 1">Failure Reason</nve-grid-column>
+                    <nve-grid-column style="min-width: 80px; flex: 0 0 80px; text-align: center">Count</nve-grid-column>
+                    <nve-grid-column style="min-width: 300px; flex: 2">Nodes</nve-grid-column>
+                </nve-grid-header>
+                {{range $fs := .FailSummaries}}
+                <nve-grid-row>
+                    <nve-grid-cell style="min-width: 200px">
+                        <nve-badge
+                            container="flat"
+                            status="failed"
+                        >
+                            <nve-icon
+                                name="x-circle"
+                                appearance="solid"
+                                slot="prefix-icon"
+                                size="sm"
+                            ></nve-icon>
+                            {{$fs.Reason}}
+                        </nve-badge>
+                    </nve-grid-cell>
+                    <nve-grid-cell style="min-width: 80px; text-align: center">
+                        <span nve-text="body medium">{{len $fs.Nodes}}</span>
+                    </nve-grid-cell>
+                    <nve-grid-cell style="min-width: 300px">
+                        <div
+                            nve-layout="row gap:md align:center pad:md"
+                            style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-sm)"
+                        >
+                            <code
+                                nve-text="code sm"
+                                style="flex: 1; word-break: break-all"
+                                >{{$fs.NodeRange}}</code
+                            >
+                            <nve-copy-button
+                                value="{{$fs.NodeRange}}"
+                                size="sm"
+                                container="flat"
+                                onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                                aria-label="Copy node list"
+                            ></nve-copy-button>
+                        </div>
+                    </nve-grid-cell>
+                </nve-grid-row>
+                {{end}}
+            </nve-grid>
+            {{else}}
+            <div
+                nve-layout="column gap:md align:center"
+                style="text-align: center; padding: var(--nve-ref-space-xxl)"
+            >
+                <nve-icon
+                    name="checkmark-circle"
+                    appearance="solid"
+                    size="xl"
+                    style="color: var(--nve-sys-status-finished-color); margin-bottom: var(--nve-ref-space-sm)"
+                ></nve-icon>
+                <p nve-text="body sm muted">No permanently failed nodes</p>
+            </div>
+            {{end}}
+        </nve-card-content>
+    </nve-card>
+
+    <!-- Unconverged Nodes (only show when workflow is completed) -->
+    {{if .IsCompleted}} {{if .UnconvergedNodes}}
+    <nve-card nve-layout="align:horizontal-stretch">
+        <nve-card-header style="background: linear-gradient(to right, rgba(245, 158, 11, 0.1), transparent)">
+            <div nve-layout="column gap:xs">
+                <h2 nve-text="heading sm">Unconverged Nodes</h2>
+                <p
+                    nve-text="body sm"
+                    style="color: var(--nve-sys-support-warning-color, #b45309)"
+                >
+                    Nodes that could not be included in any converged group configuration
+                </p>
+            </div>
+        </nve-card-header>
+        <nve-card-content>
+            <div nve-layout="column gap:lg">
+                <span nve-text="body sm muted"> {{len .UnconvergedNodes}} node{{if ne (len .UnconvergedNodes) 1}}s{{end}} could not form viable groups </span>
+
+                <div
+                    nve-layout="row gap:md align:center pad:md"
+                    style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-sm)"
+                >
+                    <code
+                        nve-text="code sm"
+                        style="flex: 1; word-break: break-all"
+                        >{{.UnconvergedNodeList}}</code
+                    >
+                    <nve-copy-button
+                        value="{{.UnconvergedNodeList}}"
+                        size="sm"
+                        container="flat"
+                        onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                        aria-label="Copy unconverged node list"
+                    ></nve-copy-button>
+                </div>
+
+                <nve-alert status="warning">
+                    <span nve-text="body xs"
+                        >These nodes failed validation when grouped with other nodes but did not exceed the permanent failure threshold.</span
+                    >
+                </nve-alert>
+            </div>
+        </nve-card-content>
+    </nve-card>
+    {{end}} {{end}}
+
+    <!-- Resulting Groups (only show when workflow is completed and groups exist) -->
+    {{if .IsCompleted}} {{if .ResultGroups}}
+    <nve-card nve-layout="align:horizontal-stretch">
+        <nve-card-header>
+            <div nve-layout="column gap:xs">
+                <h2 nve-text="heading sm">Resulting Groups</h2>
+                <p nve-text="body sm muted">Groups of nodes with convergent and passing behavior</p>
+            </div>
+        </nve-card-header>
+        <nve-card-content>
+            <div nve-layout="grid span-items:4 @sm|span-items:12 gap:lg">
+                {{range $i, $group := .ResultGroups}}
+                <div
+                    nve-layout="pad:lg"
+                    style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-md)"
+                >
+                    <div
+                        nve-layout="row align:space-between align:center"
+                        style="margin-bottom: var(--nve-ref-space-md)"
+                    >
+                        <span nve-text="body medium">Group {{add $i 1}}</span>
+                        <nve-badge status="finished">{{len $group.Nodes}} nodes</nve-badge>
+                    </div>
+                    <div
+                        nve-layout="row gap:md align:center pad:md"
+                        style="background: var(--nve-sys-layer-canvas-background); border-radius: var(--nve-ref-border-radius-sm)"
+                    >
+                        <code
+                            nve-text="code sm"
+                            style="flex: 1; word-break: break-all"
+                            >{{$group.NodeList}}</code
+                        >
+                        <nve-copy-button
+                            value="{{$group.NodeList}}"
+                            size="sm"
+                            container="flat"
+                            onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                            aria-label="Copy node list"
+                        ></nve-copy-button>
+                    </div>
+                </div>
+                {{end}}
+            </div>
+        </nve-card-content>
+    </nve-card>
+    {{end}} {{end}}
+</main>
+
+<!-- Tags form script -->
+<script
+    type="module"
+    src="{{staticBundle `screen_test_status.tsx`}}"
+></script>
+{{end}}

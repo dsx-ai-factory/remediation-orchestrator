@@ -1,0 +1,192 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<time-range-picker
+    quick-filters="1d,3d,7d,14d,30d,90d"
+    value="{{.TimeFilter}}"
+></time-range-picker>
+
+{{.Table}}
+
+<style>
+    .muted {
+        color: var(--nve-sys-text-muted-color);
+    }
+    .overridden-row {
+        opacity: 0.7;
+    }
+</style>
+
+<script>
+    document.querySelector('time-range-picker')?.addEventListener('change', function (e) {
+        var detail = e.detail
+        var url = new URL(window.location.href)
+        var params = url.searchParams
+
+        if (detail.type === 'quick') {
+            params.set('filter_test_timestamp', detail.value)
+        } else if (detail.type === 'custom') {
+            params.set('filter_test_timestamp', detail.from + '_' + detail.to)
+        }
+
+        params.set('page', '1')
+        window.location.href = url.toString()
+    })
+
+    async function showOverrideModal(presetCategory, selectedRows) {
+        // getSelectedRows() returns { id, secondary, status? } — status comes from
+        // MultiSelectConfig.RowStatusField (= result_status). Partition client-side so
+        // the user sees a per-row eligibility breakdown in the modal instead of having
+        // to track down which selections aren't FAILED. Matches the bulk-action UX on
+        // /slurm/nodes (resolveAndBulkOperate in slurm_overview.html).
+        var eligible = selectedRows.filter(function (r) {
+            return r.status === 'FAILED'
+        })
+        var skipped = selectedRows.filter(function (r) {
+            return r.status !== 'FAILED'
+        })
+        var total = selectedRows.length
+
+        if (eligible.length === 0) {
+            await maestro.displayModal({
+                title: 'No FAILED rows selected',
+                content:
+                    '<p nve-text="body">Classification applies to FAILED rows only. None of the ' +
+                    total +
+                    ' selected ' +
+                    (total === 1 ? 'row is' : 'rows are') +
+                    ' FAILED.</p>',
+                buttons: [],
+            })
+            return
+        }
+
+        var resultIds = eligible.map(function (r) {
+            return Number(r.id)
+        })
+        var count = resultIds.length
+
+        // Banner shown only when some rows are eligible and some aren't. Counts only —
+        // result_id is the IDField but isn't a visible column on this page, so showing
+        // it would be opaque to the operator. Slurm's precedent shows node_id because
+        // node_id is its primary visible column; we don't have an equivalent here.
+        var banner = ''
+        if (skipped.length > 0) {
+            banner =
+                '<p nve-text="body" style="margin-bottom:var(--nve-ref-space-sm)"><strong>' +
+                count +
+                '</strong> of <strong>' +
+                total +
+                '</strong> selected ' +
+                (total === 1 ? 'row' : 'rows') +
+                ' will be classified.</p>' +
+                '<p nve-text="body muted" style="margin-bottom:var(--nve-ref-space-sm)">' +
+                skipped.length +
+                ' skipped (not FAILED).</p>'
+        }
+
+        // Set up the reactive hint after a microtask (modal DOM exists before await resolves)
+        setTimeout(function () {
+            var hintEl = document.getElementById('classify-status-hint')
+            var selectEl = document.getElementById('classify-category-select')
+            if (hintEl && selectEl) {
+                function updateHint() {
+                    var val = selectEl.value
+                    // Mirrors IsFalsePositiveCategory() in models.go — *_error categories cascade to PASSED
+                    var isErrorCategory = val.endsWith('_error')
+                    hintEl.textContent = isErrorCategory
+                        ? 'Status will change from FAILED to PASSED (hardware is fine).'
+                        : 'Status stays FAILED (annotated only).'
+                    hintEl.style.background = isErrorCategory ? 'var(--nve-ref-color-yellow-sunglow-100)' : 'var(--nve-ref-color-green-jade-100)'
+                    hintEl.style.color = isErrorCategory ? 'var(--nve-ref-color-yellow-sunglow-900)' : 'var(--nve-ref-color-green-jade-900)'
+                }
+                selectEl.addEventListener('change', updateHint)
+                updateHint()
+            }
+        }, 0)
+
+        var result = await maestro.displayModal({
+            title: 'Classify ' + count + ' Test Result' + (count > 1 ? 's' : ''),
+            formContent:
+                '<div nve-layout="column gap:8">' +
+                banner +
+                '\
+                    <nve-select style="width:100%">\
+                        <label>Category</label>\
+                        <select name="override_category" id="classify-category-select">\
+                            <option value="transient_failure"' +
+                (presetCategory === 'transient_failure' ? ' selected' : '') +
+                '>Transient Failure</option>\
+                            <option value="infrastructure_error"' +
+                (presetCategory === 'infrastructure_error' ? ' selected' : '') +
+                '>Infrastructure Error</option>\
+                            <option value="test_config_error">Test Config Error</option>\
+                            <option value="environment_error">Environment Error</option>\
+                            <option value="threshold_error">Threshold Error</option>\
+                            <option value="other">Other</option>\
+                        </select>\
+                    </nve-select>\
+                    <p id="classify-status-hint" nve-text="body-small" style="padding:var(--nve-ref-space-sm) var(--nve-ref-space-md); border-radius:var(--nve-ref-border-radius-md)"></p>\
+                    <nve-textarea style="width:100%">\
+                        <label>Reason</label>\
+                        <textarea name="override_reason" rows="3" placeholder="Why is this classification necessary?" required></textarea>\
+                    </nve-textarea>\
+                    <nve-select style="width:100%">\
+                        <label>Failure Category (optional)</label>\
+                        <select name="operator_category" id="operator-category-select" data-testid="operator-category-select">\
+                            <option value="" selected>— No correction —</option>\
+                            <option value="GPU">GPU</option>\
+                            <option value="NETWORK">Network</option>\
+                            <option value="MEMORY">Memory</option>\
+                            <option value="HEALTH">Health</option>\
+                            <option value="INFRASTRUCTURE">Infrastructure</option>\
+                            <option value="SOFTWARE">Software</option>\
+                            <option value="UNKNOWN">Unknown</option>\
+                        </select>\
+                    </nve-select>\
+                </div>',
+            buttons: [{ label: 'Apply', value: 'override', color: 'warning' }],
+        })
+
+        if (!result.confirmed) return
+
+        try {
+            var body = {
+                result_ids: resultIds,
+                override_category: result.form.override_category,
+                override_reason: result.form.override_reason,
+            }
+            // operator_category is optional and decoupled from the disposition: send it
+            // only when the operator actually picked one, so advancing a node without a
+            // classification persists NULL (no label) rather than a fabricated one.
+            if (result.form.operator_category) {
+                body.operator_category = result.form.operator_category
+            }
+            var resp = await window.maestro.fetch('/api/v1/screen-test/overrides', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            })
+
+            if (resp.ok) {
+                var data = await resp.json()
+                var actualCount = data.overrides ? data.overrides.length : count
+                var category = result.form.override_category
+                var action =
+                    data.new_status === 'PASSED' ? 'classified as false positive' : category === 'transient_failure' ? 'marked as transient' : 'classified'
+                // Clear multiselect state before reload so the bulk action bar doesn't persist
+                var table = maestro.Table.get('screentest-test-results-table')
+                if (table) table.clearSelections()
+                maestro.displayNotification({ title: actualCount + ' result' + (actualCount > 1 ? 's' : '') + ' ' + action, type: 'success' })
+                window.location.reload()
+            } else {
+                var text = await resp.text()
+                maestro.displayError({ title: 'Classification failed', error: new Error(text) })
+            }
+        } catch (err) {
+            maestro.displayError({ title: 'Classification failed', error: err })
+        }
+    }
+</script>
+{{end}}

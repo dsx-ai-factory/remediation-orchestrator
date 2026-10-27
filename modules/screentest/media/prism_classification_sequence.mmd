@@ -1,0 +1,47 @@
+sequenceDiagram
+    autonumber
+    participant ST as Screen Test v3<br/>orchestration
+    participant D as Run-analysis<br/>dispatcher
+    participant RA as Run-analysis<br/>workflow
+    participant RX as Rule classifier
+    participant AW as Agent workflows<br/>and classification script
+    participant LLM as LLM endpoint
+    participant DB as Screen Test<br/>tables
+
+    ST->>ST: Completion handler<br/>(analysis dispatch skipped if canceled)
+    ST->>D: Dispatch using orchestration workflow ID
+    D->>DB: List summaries for workflow
+    DB-->>D: Summaries
+    loop each non-passing summary
+        D->>RA: Start prism-run-analysis-summaryID without waiting
+    end
+    D-->>ST: Result<br/>Errors are logged and do not fail the orchestration
+
+    RA->>RA: Snapshot flags<br/>(master, regex, agent, recommendation)
+    Note over RA,AW: All PRISM flags are enabled in this sequence
+    RA->>DB: Upsert analysis status = running
+
+    RA->>RX: Classify failures without a classification row
+    RX->>DB: Write regex_matched / regex_unmatched
+    RX-->>RA: Counts
+
+    RA->>AW: Start screentest-fanout-summary-summaryID
+    AW->>DB: Read regex_unmatched failures
+    AW->>DB: Keep first 20<br/>Mark the remainder agent_capped
+    AW->>DB: Seed cumulative classification-token usage
+    loop selected failures, with bounded concurrency
+        AW->>AW: Start agent-classification-failureID
+        AW->>DB: Claim agent_running and load failure details
+        AW->>LLM: classify_failure via /chat/completions
+        LLM-->>AW: Category + reasoning
+        AW->>DB: Write terminal state and usage metrics<br/>(metrics are best effort)
+        AW->>DB: Refresh recorded usage as children finish
+    end
+    opt shadow mode enabled
+        AW->>DB: Read regex_matched failures
+        AW->>AW: Start agent-classification-shadow-failureID
+        AW->>LLM: classify_failure in shadow mode
+        LLM-->>AW: Category + reasoning
+        AW->>DB: Save shadow verdict, live category unchanged
+    end
+    AW-->>RA: Fan-out summary

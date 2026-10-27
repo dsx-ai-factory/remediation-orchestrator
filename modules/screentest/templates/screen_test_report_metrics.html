@@ -1,0 +1,1033 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<style>
+    [id^='table-metrics-table-'] nve-grid-column.screentest-metrics-permalink-col,
+    [id^='table-metrics-table-'] nve-grid-cell.screentest-metrics-permalink-col {
+        flex-grow: 0;
+        flex-shrink: 0;
+        width: 3rem;
+        min-width: 3rem;
+        max-width: 3rem;
+        box-sizing: border-box;
+    }
+    [id^='table-metrics-table-'] nve-grid-cell.screentest-metrics-permalink-col > div {
+        min-width: 0;
+        justify-content: center;
+    }
+    [data-metrics-copy-row-link] {
+        display: inline-flex;
+        align-items: center;
+        scroll-margin-top: var(--nve-ref-size-400, 2rem);
+    }
+    [data-metrics-copy-row-link]:focus-visible {
+        outline: 2px solid var(--nve-ref-color-blue-cobalt-600);
+        outline-offset: 2px;
+        border-radius: var(--nve-ref-border-radius-sm, 4px);
+    }
+    #screentest-metrics-report-page-root > div[nve-layout] {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+    }
+    .screentest-metrics-table-scroll {
+        min-width: 0;
+        width: 100%;
+    }
+    .screentest-metrics-table-scroll .table-component {
+        width: 100%;
+        max-width: 100%;
+        min-width: min-content;
+    }
+    .screentest-metrics-table-scroll .table-component nve-card {
+        width: 100%;
+        max-width: 100%;
+    }
+    .screentest-metrics-table-scroll .table-component nve-grid {
+        width: 100%;
+    }
+    .screentest-metrics-table-scroll nve-grid-column:not([width]):not(.screentest-metrics-permalink-col),
+    .screentest-metrics-table-scroll nve-grid-cell:not(.screentest-metrics-permalink-col):not(.subrow-content) {
+        min-width: max-content;
+    }
+    .screentest-metrics-table-scroll nve-grid-cell.subrow-content {
+        --padding: var(--nve-ref-size-300) var(--nve-ref-size-400) !important;
+    }
+    /* Nested detail grid inside accordion (formatSubRow metrics-table-scroll). */
+    #screentest-metrics-report-page-root .metrics-table-scroll {
+        overflow-x: hidden;
+    }
+    #screentest-metrics-report-page-root .metrics-table-scroll nve-grid {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        box-sizing: border-box;
+    }
+    #screentest-metrics-report-page-root .metrics-table-scroll nve-grid-column {
+        min-width: 0;
+        flex: 1 1 0%;
+    }
+    #screentest-metrics-report-page-root .metrics-table-scroll nve-grid-cell.detailed-metrics {
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        white-space: normal;
+    }
+</style>
+{{if .ShowThroughputMatrix}}
+<style>
+    .mnst-throughput-matrix-section {
+        min-width: 0;
+        max-width: 100%;
+        width: 100%;
+    }
+    .mnst-throughput-matrix-hscroll {
+        min-width: 0;
+        max-width: 100%;
+        width: 100%;
+        overflow-x: auto;
+        overflow-y: visible;
+    }
+
+    #multi-node-throughput-matrix {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        --mnst-matrix-gridline: var(--nve-ref-border-color-muted);
+        --mnst-matrix-gridline: color-mix(in oklab, var(--nve-ref-border-color-muted) 28%, var(--nve-sys-text-emphasis-color));
+        --mnst-matrix-vline: 2px;
+        --mnst-matrix-hline: 1px;
+    }
+
+    #multi-node-throughput-matrix nve-grid-header {
+        position: sticky;
+        top: 0;
+        z-index: 100;
+        --border-bottom: 0;
+        --padding: 0;
+        --background: var(--nve-sys-layer-canvas-background);
+    }
+
+    #multi-node-throughput-matrix nve-grid-row {
+        --border-bottom: 0;
+        content-visibility: visible;
+    }
+
+    #multi-node-throughput-matrix nve-grid-column.mnst-matrix-corner-header,
+    #multi-node-throughput-matrix nve-grid-column.mnst-matrix-header-col {
+        --height: 100%;
+        min-height: var(--row-height, var(--nve-ref-size-900));
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    #multi-node-throughput-matrix .mnst-matrix-corner-header-inner,
+    #multi-node-throughput-matrix .mnst-matrix-header-col-inner {
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: var(--row-height, var(--nve-ref-size-900));
+        padding: var(--nve-ref-space-xs) var(--nve-ref-space-sm);
+        background-color: var(--nve-sys-layer-canvas-background);
+        width: 100%;
+        flex: 1 1 auto;
+        align-self: stretch;
+    }
+
+    #multi-node-throughput-matrix nve-grid-column.mnst-matrix-corner-header {
+        position: sticky;
+        left: 0;
+        z-index: 102;
+        min-width: 11rem;
+        --padding: 0;
+        --background: var(--nve-sys-layer-canvas-background);
+    }
+
+    #multi-node-throughput-matrix .mnst-matrix-corner-header-inner {
+        border: none;
+        border-bottom: var(--mnst-matrix-hline) solid transparent;
+    }
+
+    #multi-node-throughput-matrix nve-grid-column.mnst-matrix-header-col {
+        position: relative;
+        --padding: 0;
+        --background: var(--nve-sys-layer-canvas-background);
+    }
+
+    #multi-node-throughput-matrix .mnst-matrix-header-col-inner {
+        font-weight: var(--nve-ref-font-weight-semibold);
+        border: none;
+        border-bottom: var(--mnst-matrix-hline) solid transparent;
+    }
+
+    #multi-node-throughput-matrix nve-grid-cell.mnst-matrix-row-label-cell {
+        position: sticky;
+        left: 0;
+        z-index: 3;
+        min-width: 11rem;
+        --padding: 0;
+        --height: 100%;
+        --min-height: var(--row-height, var(--nve-ref-size-900));
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    #multi-node-throughput-matrix nve-grid-cell.mnst-matrix-data-cell {
+        position: relative;
+        --padding: 0;
+        --height: 100%;
+        --min-height: var(--row-height, var(--nve-ref-size-900));
+    }
+
+    #multi-node-throughput-matrix .mnst-matrix-row-label-inner,
+    #multi-node-throughput-matrix nve-grid-cell.mnst-matrix-data-cell .mnst-matrix-cell-inner {
+        box-sizing: border-box;
+        min-height: var(--row-height, var(--nve-ref-size-900));
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: var(--nve-ref-space-xs) var(--nve-ref-space-sm);
+    }
+
+    #multi-node-throughput-matrix .mnst-matrix-row-label-inner {
+        width: 100%;
+        flex: 1 1 auto;
+        align-self: stretch;
+        white-space: nowrap;
+        background-color: var(--nve-sys-layer-canvas-background);
+        border-style: solid;
+        border-color: transparent;
+        border-width: 0 0 var(--mnst-matrix-hline) 0;
+    }
+    #multi-node-throughput-matrix nve-grid-cell.mnst-matrix-data-cell .mnst-matrix-cell-inner {
+        width: 100%;
+        align-self: stretch;
+        flex: 1 1 auto;
+        white-space: pre-line;
+        text-align: center;
+        border-radius: 0;
+        border-style: solid;
+        border-color: var(--mnst-matrix-gridline);
+        border-width: 0 var(--mnst-matrix-vline) var(--mnst-matrix-hline) 0;
+        cursor: default;
+        color: inherit;
+    }
+
+    #multi-node-throughput-matrix nve-grid-cell.mnst-matrix-data-cell:not([data-matrix-empty]) .mnst-matrix-cell-inner {
+        cursor: pointer;
+    }
+
+    #multi-node-throughput-matrix nve-grid-cell.mnst-matrix-data-cell[data-status='PASS'] .mnst-matrix-cell-inner {
+        background-color: var(--nve-sys-visualization-sequential-diverging-red-green-900);
+        background-color: oklch(from var(--nve-sys-visualization-sequential-diverging-red-green-900) l c h / 70%);
+        color: rgb(0, 0, 0);
+        border-style: solid;
+        border-color: var(--mnst-matrix-gridline);
+        border-width: 0 var(--mnst-matrix-vline) var(--mnst-matrix-hline) 0;
+    }
+    #multi-node-throughput-matrix nve-grid-cell.mnst-matrix-data-cell[data-status='FAIL'] .mnst-matrix-cell-inner {
+        background-color: var(--nve-sys-visualization-trend-negative-color);
+        background-color: oklch(from var(--nve-sys-visualization-trend-negative-color) l c h / 70%);
+        color: rgb(0, 0, 0);
+        border-style: solid;
+        border-color: var(--mnst-matrix-gridline);
+        border-width: 0 var(--mnst-matrix-vline) var(--mnst-matrix-hline) 0;
+    }
+    #multi-node-throughput-matrix nve-grid-cell.mnst-matrix-data-cell[data-status='N/A'] .mnst-matrix-cell-inner {
+        background-color: var(--nve-sys-visualization-categorical-slate);
+        background-color: oklch(from var(--nve-sys-visualization-categorical-slate) l c h / 70%);
+        color: rgb(0, 0, 0);
+        border-style: solid;
+        border-color: var(--mnst-matrix-gridline);
+        border-width: 0 var(--mnst-matrix-vline) var(--mnst-matrix-hline) 0;
+    }
+
+    .mnst-matrix-tooltip {
+        position: fixed;
+        z-index: 9999;
+        pointer-events: none;
+        min-width: 18rem;
+        max-width: min(32rem, calc(100vw - 1rem));
+        padding: var(--nve-ref-space-sm);
+        border-radius: var(--nve-ref-border-radius-md);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(0, 0, 0, 0.95);
+        color: white;
+        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+    }
+    .mnst-matrix-tooltip-pair {
+        font-weight: var(--nve-ref-font-weight-semibold);
+        font-size: var(--nve-ref-font-size-200);
+        margin-bottom: var(--nve-ref-space-sm);
+        padding-bottom: var(--nve-ref-space-xs);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .mnst-matrix-tooltip-row {
+        display: flex;
+        align-items: center;
+        gap: var(--nve-ref-space-xs);
+        margin-bottom: var(--nve-ref-space-xs);
+        white-space: nowrap;
+    }
+    .mnst-matrix-tooltip-row:last-child {
+        margin-bottom: 0;
+    }
+    .mnst-matrix-tooltip-label {
+        font-weight: var(--nve-ref-font-weight-semibold);
+    }
+    .mnst-matrix-tooltip nve-badge {
+        --text-transform: lowercase;
+    }
+    .mnst-matrix-tooltip-constraint {
+        margin-top: var(--nve-ref-space-sm);
+        color: rgba(255, 255, 255, 0.95);
+        font-size: var(--nve-ref-font-size-200);
+    }
+    .mnst-matrix-info-text .mnst-matrix-info-emphasis {
+        text-decoration: underline;
+        text-underline-offset: 0.12em;
+    }
+</style>
+{{end}}
+<div
+    id="screentest-metrics-report-page-root"
+    style="width: 100%; max-width: 100%"
+>
+    <nav
+        nve-layout="row gap:sm align:vertical-center"
+        style="margin-bottom: var(--nve-ref-space-md)"
+    >
+        <a
+            href="/screen-test"
+            nve-text="link body sm"
+            >Workflows</a
+        >
+        <nve-icon
+            name="chevron"
+            direction="right"
+            size="xs"
+        ></nve-icon>
+        <a
+            href="/screen-test/status/{{.WorkflowID}}"
+            nve-text="link body sm truncate"
+            style="max-width: 200px"
+            >{{.WorkflowID}}</a
+        >
+        <nve-icon
+            name="chevron"
+            direction="right"
+            size="xs"
+        ></nve-icon>
+        <a
+            href="/screen-test/report/{{.WorkflowID}}"
+            nve-text="link body sm"
+            >Report</a
+        >
+        <nve-icon
+            name="chevron"
+            direction="right"
+            size="xs"
+        ></nve-icon>
+        <span nve-text="body sm medium">{{.TestName}}</span>
+    </nav>
+    <div nve-layout="column gap:lg">
+        <div
+            nve-layout="row gap:sm align:vertical-center"
+            style="margin-bottom: var(--nve-ref-space-sm)"
+        >
+            <h2 nve-text="heading lg medium">{{.TestName}}</h2>
+        </div>
+
+        {{if .ShowThroughputMatrix}}
+        <div class="mnst-throughput-matrix-section">
+            <div class="mnst-throughput-matrix-hscroll">
+                <nve-grid
+                    id="multi-node-throughput-matrix"
+                    container="flat"
+                    aria-label="Throughput matrix"
+                >
+                    <nve-grid-header></nve-grid-header>
+                </nve-grid>
+            </div>
+        </div>
+        {{end}}
+
+        <div class="screentest-metrics-table-scroll">{{.TableHTML}}</div>
+    </div>
+</div>
+<script>
+    function initScreentestMetricsReportPageInteractions() {
+        const root = document.getElementById('screentest-metrics-report-page-root')
+        if (!root) {
+            return
+        }
+
+        /** Find nve-grid-row for per-host metrics table by hostname cell */
+        /** Resolves the row whose hostname cell matches (light DOM under container only). */
+        function findMetricsTableRowByHostname(container, wantHostname) {
+            const cells = container.getElementsByTagName('nve-grid-cell')
+            for (let i = 0; i < cells.length; i++) {
+                const el = cells[i]
+                if (el.getAttribute('data-col-id') !== 'hostname') {
+                    continue
+                }
+                if (el.textContent?.trim() === wantHostname) {
+                    return el.closest('nve-grid-row')
+                }
+            }
+            return null
+        }
+
+        function scrollMetricsTableToExpandedSubrowFromQuery() {
+            const params = new URLSearchParams(window.location.search)
+            const raw = params.get('expand_subrow')
+            if (!raw) {
+                return
+            }
+            let ids
+            try {
+                ids = JSON.parse(raw)
+            } catch {
+                return
+            }
+            if (!Array.isArray(ids) || ids.length === 0) {
+                return
+            }
+            const wrap = root.querySelector('.screentest-metrics-table-scroll')
+            if (!wrap) {
+                return
+            }
+            const seen = new Set()
+            for (let i = 0; i < ids.length; i++) {
+                const hostname = String(ids[i]).trim()
+                if (!hostname || seen.has(hostname)) {
+                    continue
+                }
+                seen.add(hostname)
+                const row = findMetricsTableRowByHostname(wrap, hostname)
+                if (row && root.contains(row)) {
+                    row.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+                    return
+                }
+            }
+        }
+
+        function applyMetricsHashScroll() {
+            const raw = location.hash?.slice(1)
+            if (raw) {
+                let id
+                try {
+                    id = decodeURIComponent(raw)
+                    if (id) {
+                        const el = document.getElementById(id)
+                        if (el) {
+                            const row = el.closest('nve-grid-row')
+                            if (row && root.contains(row)) {
+                                row.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+                                return
+                            }
+                        }
+                    }
+                } catch {
+                    console.error('failed to apply metrics hash scroll', raw)
+                }
+            }
+            scrollMetricsTableToExpandedSubrowFromQuery()
+        }
+
+        applyMetricsHashScroll()
+        requestAnimationFrame(function rafApplyMetricsHashScroll() {
+            applyMetricsHashScroll()
+        })
+        setTimeout(function timeoutApplyMetricsHashScroll() {
+            applyMetricsHashScroll()
+        }, 100)
+        window.addEventListener('hashchange', applyMetricsHashScroll)
+        document.addEventListener('htmx:afterSettle', applyMetricsHashScroll)
+
+        function metricsTablePaginationFromDom(scopeRoot) {
+            const wrap = scopeRoot.querySelector('.screentest-metrics-table-scroll')
+            const tc = wrap?.querySelector('.table-component[id^="table-metrics-table-"]')
+            if (!tc?.id) {
+                return null
+            }
+            const selectedPageBtn = tc.querySelector('nve-toolbar nve-button[selected]')
+            const page = selectedPageBtn?.textContent?.trim()
+            const pageSizeSelect = tc.querySelector('select[name="page_size"]')
+            const pageSize = pageSizeSelect?.value?.trim?.() ?? ''
+            if (!page || !pageSize) {
+                return null
+            }
+            const p = parseInt(page, 10)
+            const ps = parseInt(pageSize, 10)
+            if (!Number.isFinite(p) || p < 1 || !Number.isFinite(ps) || ps < 1) {
+                return null
+            }
+            return { page: String(p), pageSize: String(ps) }
+        }
+
+        function metricsRowHostnameAndExpanded(el) {
+            const row = el.closest('nve-grid-row')
+            if (!row || !row.querySelector('[data-role="subrow-toggle"]')) {
+                return { hostname: '', expanded: false, row: null }
+            }
+            const cell = row.querySelector('nve-grid-cell[data-col-id="hostname"]')
+            const hostname = cell?.textContent?.trim() ?? ''
+            const expanded = row.querySelector('.subrow-content[data-expanded]') != null
+            return { hostname, expanded, row }
+        }
+
+        function copyMetricsRowLink(id, el) {
+            const m = window.maestro
+            if (!m || typeof m.copyToClipboard !== 'function') {
+                return
+            }
+            const u = new URL(window.location.href)
+            u.hash = id
+
+            if (!u.searchParams.get('page') || !u.searchParams.get('page_size')) {
+                const fb = metricsTablePaginationFromDom(root)
+                if (fb) {
+                    u.searchParams.set('page', fb.page)
+                    u.searchParams.set('page_size', fb.pageSize)
+                }
+            }
+
+            const { hostname, expanded, row } = metricsRowHostnameAndExpanded(el)
+            if (!row) {
+                u.searchParams.delete('toggle_all')
+                u.searchParams.delete('expand_subrow')
+                void m.copyToClipboard(u.href, { tooltipTrigger: el })
+                return
+            }
+
+            if (u.searchParams.get('toggle_all')?.toLowerCase() === 'true') {
+                u.searchParams.delete('expand_subrow')
+                void m.copyToClipboard(u.href, { tooltipTrigger: el })
+                return
+            }
+
+            const ids = m.Table.parseExpandSubrow(u.search)
+            const rest = new Set(ids)
+            if (hostname) {
+                if (expanded) {
+                    rest.add(hostname)
+                } else {
+                    rest.delete(hostname)
+                }
+            }
+            const merged = Array.from(rest)
+            merged.sort()
+            u.searchParams.delete('toggle_all')
+            u.searchParams.delete('expand_subrow')
+            if (merged.length > 0) {
+                u.searchParams.set('expand_subrow', JSON.stringify(merged))
+            }
+            void m.copyToClipboard(u.href, { tooltipTrigger: el })
+        }
+        // Capture phase: inner NV buttons often stopPropagation, so bubble never reaches this root.
+        function onMetricsReportRootClickCapture(ev) {
+            for (const n of ev.composedPath()) {
+                if (!(n instanceof Element)) {
+                    continue
+                }
+                if (!n.hasAttribute('data-metrics-copy-row-link')) {
+                    continue
+                }
+                const id = n.getAttribute('data-metrics-row-anchor')
+                if (!id) {
+                    return
+                }
+                ev.preventDefault()
+                ev.stopPropagation()
+                copyMetricsRowLink(id, n)
+                return
+            }
+        }
+        root.addEventListener('click', onMetricsReportRootClickCapture, true)
+
+        function onMetricsReportRootKeydown(ev) {
+            if (ev.key !== 'Enter' && ev.key !== ' ') {
+                return
+            }
+            const t = ev.target
+            if (!(t instanceof Element) || !t.hasAttribute('data-metrics-copy-row-link')) {
+                return
+            }
+            const id = t.getAttribute('data-metrics-row-anchor')
+            if (!id) {
+                return
+            }
+            ev.preventDefault()
+            copyMetricsRowLink(id, t)
+        }
+        root.addEventListener('keydown', onMetricsReportRootKeydown)
+    }
+    initScreentestMetricsReportPageInteractions()
+</script>
+{{if .ShowThroughputMatrix}}
+<script
+    type="application/json"
+    id="multi-node-throughput-data"
+>
+    {{.ThroughputMatrixJSON}}
+</script>
+<script>
+    function initScreentestThroughputMatrix() {
+        const throughputData = JSON.parse(document.getElementById('multi-node-throughput-data').textContent.trim())
+        const nodes = throughputData.nodes ?? []
+        const matrix = throughputData.matrix ?? {}
+        if (nodes.length === 0 || Object.keys(matrix).length === 0) {
+            return
+        }
+
+        function throughputMatrixStatusInfoFromPassed(passed) {
+            if (passed === true) {
+                return {
+                    dataStatus: 'PASS',
+                    text: 'passed',
+                    badgeStatus: 'finished',
+                }
+            }
+            if (passed === false) {
+                return {
+                    dataStatus: 'FAIL',
+                    text: 'failed',
+                    badgeStatus: 'failed',
+                }
+            }
+            return {
+                dataStatus: 'N/A',
+                text: 'n/a',
+                badgeStatus: 'neutral',
+            }
+        }
+
+        function throughputMatrixIsBitsPerSecondUnit(unit) {
+            const u = (unit ?? '').trim().toLowerCase()
+            return u === 'bits/s' || u === 'bit/s' || u === 'b/s'
+        }
+
+        function throughputMatrixFormatRate(v, unit) {
+            if (v == null || !Number.isFinite(Number(v))) {
+                return null
+            }
+            const num = Number(v)
+
+            // validate unit is bits per second
+            // then convert to Gb/s
+            if (throughputMatrixIsBitsPerSecondUnit(unit)) {
+                return `${(num / 1e9).toFixed(1)} Gb/s`
+            }
+            const u = (unit ?? '').trim()
+            return u ? `${num.toFixed(1)} ${u}` : num.toFixed(1)
+        }
+
+        function throughputMatrixMetricNumeric(m) {
+            if (m == null || m.value_numeric == null) {
+                return null
+            }
+            const n = Number(m.value_numeric)
+            return Number.isFinite(n) ? n : null
+        }
+
+        function throughputMatrixMetricUnitStr(m) {
+            if (m == null || m.unit == null) {
+                return ''
+            }
+            return String(m.unit).trim()
+        }
+
+        function throughputMatrixEmptyCell() {
+            return {
+                status: 'N/A',
+                rx: null,
+                tx: null,
+            }
+        }
+
+        function throughputMatrixFormatConstraint(m, fallbackUnit) {
+            if (m == null) {
+                return null
+            }
+            const thresholdMin = Number(m.threshold_min)
+            if (Number.isFinite(thresholdMin)) {
+                return `>= ${throughputMatrixFormatRate(thresholdMin, throughputMatrixMetricUnitStr(m) || fallbackUnit)}`
+            }
+            const expected = Number(m.expected_value)
+            if (Number.isFinite(expected)) {
+                return `= ${throughputMatrixFormatRate(expected, throughputMatrixMetricUnitStr(m) || fallbackUnit)}`
+            }
+            const thresholdMax = Number(m.threshold_max)
+            if (Number.isFinite(thresholdMax)) {
+                return `<= ${throughputMatrixFormatRate(thresholdMax, throughputMatrixMetricUnitStr(m) || fallbackUnit)}`
+            }
+            return null
+        }
+
+        function throughputMatrixMinRateCellFromChoice(prefix, rateN, passed, unit) {
+            const formatMinRate = throughputMatrixFormatRate(rateN, unit)
+            const cellLabel = formatMinRate != null ? `${prefix}: ${formatMinRate}` : '—'
+            const dataStatus = throughputMatrixStatusInfoFromPassed(passed).dataStatus
+            return { cellLabel, dataStatus }
+        }
+
+        function throughputMatrixBuildCellDescriptor(toHostname, row) {
+            const cell = row[toHostname] ?? throughputMatrixEmptyCell()
+            const rx = cell.rx ?? null
+            const tx = cell.tx ?? null
+            if (rx == null && tx == null) {
+                return {
+                    toHostname,
+                    dataStatus: 'N/A',
+                    cellLabel: '—',
+                    rxValueLabel: '—',
+                    rxPassed: null,
+                    txValueLabel: '—',
+                    txPassed: null,
+                    constraintLabel: '—',
+                    pairHostname: '',
+                    rowAnchorId: '',
+                    tablePage: 0,
+                    tablePageSize: 0,
+                }
+            }
+            const rxN = throughputMatrixMetricNumeric(rx)
+            const txN = throughputMatrixMetricNumeric(tx)
+            const unit = throughputMatrixMetricUnitStr(rx) || throughputMatrixMetricUnitStr(tx)
+            let cellLabel = '—'
+            let dataStatus = 'N/A'
+            let minRateChoice = null
+            if (rxN != null && txN != null) {
+                minRateChoice = rxN < txN ? { prefix: 'rx', n: rxN, passed: rx.passed } : { prefix: 'tx', n: txN, passed: tx.passed }
+            } else if (rxN != null) {
+                minRateChoice = { prefix: 'rx', n: rxN, passed: rx.passed }
+            } else if (txN != null) {
+                minRateChoice = { prefix: 'tx', n: txN, passed: tx.passed }
+            }
+            if (minRateChoice != null) {
+                const minRateCell = throughputMatrixMinRateCellFromChoice(minRateChoice.prefix, minRateChoice.n, minRateChoice.passed, unit)
+                cellLabel = minRateCell.cellLabel
+                dataStatus = minRateCell.dataStatus
+            }
+            const rxValueLabel = throughputMatrixFormatRate(rxN, throughputMatrixMetricUnitStr(rx) || unit) ?? '—'
+            const txValueLabel = throughputMatrixFormatRate(txN, throughputMatrixMetricUnitStr(tx) || unit) ?? '—'
+            const constraintLabel = throughputMatrixFormatConstraint(rx, unit) ?? throughputMatrixFormatConstraint(tx, unit) ?? '—'
+            return {
+                toHostname,
+                dataStatus,
+                cellLabel,
+                rxValueLabel,
+                rxPassed: rx?.passed ?? null,
+                txValueLabel,
+                txPassed: tx?.passed ?? null,
+                constraintLabel,
+                pairHostname: typeof cell.pair_hostname === 'string' ? cell.pair_hostname : '',
+                rowAnchorId: typeof cell.row_anchor_id === 'string' ? cell.row_anchor_id : '',
+                tablePage: typeof cell.table_page === 'number' && cell.table_page > 0 ? cell.table_page : 0,
+                tablePageSize: typeof cell.table_page_size === 'number' && cell.table_page_size > 0 ? cell.table_page_size : 0,
+            }
+        }
+
+        function throughputMatrixBuildRowDescriptor(fromHostname) {
+            const row = matrix[fromHostname] ?? {}
+            return {
+                fromHostname,
+                values: nodes.map(function throughputMatrixMapCellForToHost(toHostname) {
+                    return throughputMatrixBuildCellDescriptor(toHostname, row)
+                }),
+            }
+        }
+
+        const matrixRows = nodes.map(function throughputMatrixMapRowForFromHost(fromHostname) {
+            return throughputMatrixBuildRowDescriptor(fromHostname)
+        })
+
+        const grid = document.getElementById('multi-node-throughput-matrix')
+        const header = grid?.querySelector('nve-grid-header')
+        if (grid == null || header == null) {
+            return
+        }
+        header.replaceChildren()
+        grid.querySelectorAll('nve-grid-row').forEach(function throughputMatrixRemoveExistingRow(r) {
+            r.remove()
+        })
+
+        const matrixInfo = document.createElement('div')
+        matrixInfo.style.width = '100%'
+        matrixInfo.style.marginBottom = 'var(--nve-ref-space-sm)'
+        matrixInfo.className = 'mnst-matrix-info-text'
+        matrixInfo.innerHTML =
+            'Throughput matrix shows the throughput from one node to another. The entry value is the <span class="mnst-matrix-info-emphasis">minimum of the rx and tx</span> values. <span class="mnst-matrix-info-emphasis">Hover</span> for details; <span class="mnst-matrix-info-emphasis">click</span> a cell to open the matching row in the table below and expand it.'
+        matrixInfo.style.fontSize = 'var(--nve-ref-font-size-200)'
+        const hscroll = grid.parentElement
+        const section = hscroll?.parentElement
+        if (section != null && hscroll != null) {
+            section.insertBefore(matrixInfo, hscroll)
+        } else if (hscroll != null) {
+            hscroll.insertBefore(matrixInfo, grid)
+        }
+
+        function throughputMatrixCreateHeaderColumn(colClass, innerClass, label, matrixRow, matrixCol) {
+            const col = document.createElement('nve-grid-column')
+            col.className = colClass
+            col.setAttribute('column-align', 'center')
+            const inner = document.createElement('div')
+            inner.className = innerClass
+            inner.textContent = label
+            inner.setAttribute('data-matrix-row', String(matrixRow))
+            inner.setAttribute('data-matrix-col', String(matrixCol))
+            col.append(inner)
+            return col
+        }
+
+        header.appendChild(throughputMatrixCreateHeaderColumn('mnst-matrix-corner-header', 'mnst-matrix-corner-header-inner', 'From -> To', 0, 0))
+        for (let colIdx = 0; colIdx < nodes.length; colIdx++) {
+            header.appendChild(throughputMatrixCreateHeaderColumn('mnst-matrix-header-col', 'mnst-matrix-header-col-inner', nodes[colIdx], 0, colIdx + 1))
+        }
+
+        function throughputMatrixCreateDataCell(valueDescriptor, matrixRow, colIdx, fromHostname) {
+            const {
+                dataStatus,
+                cellLabel,
+                rxValueLabel,
+                rxPassed,
+                txValueLabel,
+                txPassed,
+                constraintLabel,
+                toHostname,
+                pairHostname,
+                rowAnchorId,
+                tablePage,
+                tablePageSize,
+            } = valueDescriptor
+            const isEmpty = dataStatus === 'N/A' && cellLabel === '—'
+            const cell = document.createElement('nve-grid-cell')
+            cell.className = 'mnst-matrix-data-cell'
+            cell.setAttribute('column-align', 'center')
+            cell.setAttribute('data-status', dataStatus)
+            cell.setAttribute('data-rx-value', rxValueLabel)
+            cell.setAttribute('data-matrix-from-host', fromHostname)
+            cell.setAttribute('data-matrix-to-host', toHostname)
+            const rxStatus = throughputMatrixStatusInfoFromPassed(rxPassed)
+            const txStatus = throughputMatrixStatusInfoFromPassed(txPassed)
+            cell.setAttribute('data-rx-passed', rxStatus.text)
+            cell.setAttribute('data-rx-badge-status', rxStatus.badgeStatus)
+            cell.setAttribute('data-tx-value', txValueLabel)
+            cell.setAttribute('data-tx-passed', txStatus.text)
+            cell.setAttribute('data-tx-badge-status', txStatus.badgeStatus)
+            cell.setAttribute('data-constraint', constraintLabel)
+            if (isEmpty) {
+                cell.setAttribute('data-matrix-empty', 'true')
+            }
+            const ph = (pairHostname ?? '').trim()
+            const ra = (rowAnchorId ?? '').trim()
+            if (ph) {
+                cell.setAttribute('data-matrix-expand-id', ph)
+            }
+            if (ra) {
+                cell.setAttribute('data-matrix-row-anchor', ra)
+            }
+            if (tablePage > 0 && tablePageSize > 0) {
+                cell.setAttribute('data-matrix-table-page', String(tablePage))
+                cell.setAttribute('data-matrix-table-page-size', String(tablePageSize))
+            }
+            const inner = document.createElement('span')
+            inner.className = 'mnst-matrix-cell-inner'
+            inner.textContent = cellLabel
+            inner.setAttribute('data-matrix-row', matrixRow)
+            inner.setAttribute('data-matrix-col', String(colIdx + 1))
+            cell.append(inner)
+            return cell
+        }
+
+        function throughputMatrixCreateGridRow(rowDescriptor, rowIdx) {
+            const { fromHostname, values } = rowDescriptor
+            const row = document.createElement('nve-grid-row')
+            const matrixRow = String(rowIdx + 1)
+
+            const fromCell = document.createElement('nve-grid-cell')
+            fromCell.className = 'mnst-matrix-row-label-cell'
+            fromCell.setAttribute('column-align', 'center')
+            const labelInner = document.createElement('div')
+            labelInner.className = 'mnst-matrix-row-label-inner'
+            labelInner.textContent = fromHostname
+            labelInner.setAttribute('data-matrix-row', matrixRow)
+            labelInner.setAttribute('data-matrix-col', '0')
+            fromCell.append(labelInner)
+
+            const dataCells = values.map(function throughputMatrixMapDescriptorToDataCell(valueDescriptor, colIdx) {
+                return throughputMatrixCreateDataCell(valueDescriptor, matrixRow, colIdx, fromHostname)
+            })
+
+            row.append(fromCell, ...dataCells)
+            return row
+        }
+
+        const rows = matrixRows.map(function throughputMatrixMapRowDescriptorToGridRow(rowDescriptor, rowIdx) {
+            return throughputMatrixCreateGridRow(rowDescriptor, rowIdx)
+        })
+
+        grid.append(...rows)
+
+        /**
+         * Jump to the exact metrics table row for this directed pair (hostname column + permalink hash),
+         * and expand its sub-row via expand_subrow.
+         */
+        function onThroughputMatrixDataCellClick(e) {
+            const cell = e.target.closest('.mnst-matrix-data-cell')
+            if (!cell || !grid.contains(cell) || cell.getAttribute('data-matrix-empty') === 'true') {
+                return
+            }
+            const expandId = (cell.getAttribute('data-matrix-expand-id') ?? '').trim()
+            if (!expandId) {
+                return
+            }
+            e.preventDefault()
+            throughputMatrixRemoveTooltip()
+            const u = new URL(window.location.href)
+            u.searchParams.delete('toggle_all')
+            const tp = (cell.getAttribute('data-matrix-table-page') ?? '').trim()
+            const tps = (cell.getAttribute('data-matrix-table-page-size') ?? '').trim()
+            if (tp && tps) {
+                u.searchParams.set('page', tp)
+                u.searchParams.set('page_size', tps)
+            }
+            u.searchParams.set('expand_subrow', JSON.stringify([expandId]))
+            const anchor = (cell.getAttribute('data-matrix-row-anchor') ?? '').trim()
+            u.hash = anchor ? anchor : ''
+            window.location.assign(u.toString())
+        }
+        grid.addEventListener('click', onThroughputMatrixDataCellClick)
+
+        let throughputMatrixTooltipEl = null
+        function throughputMatrixRemoveTooltip() {
+            if (throughputMatrixTooltipEl != null) {
+                throughputMatrixTooltipEl.remove()
+                throughputMatrixTooltipEl = null
+            }
+        }
+        function throughputMatrixTooltipStatusBadge(text, status) {
+            const b = document.createElement('nve-badge')
+            b.setAttribute('size', 'sm')
+            b.setAttribute('status', status)
+            b.textContent = text
+            return b
+        }
+        function throughputMatrixTooltipLine(label, valueText, passedText, badgeStatus) {
+            const row = document.createElement('div')
+            row.className = 'mnst-matrix-tooltip-row'
+            const lab = document.createElement('span')
+            lab.className = 'mnst-matrix-tooltip-label'
+            lab.textContent = label
+            row.append(lab, document.createTextNode(` ${valueText} — `), throughputMatrixTooltipStatusBadge(passedText, badgeStatus))
+            return row
+        }
+        function throughputMatrixPairLabelForTooltip(fromHost, toHost) {
+            const a = (fromHost ?? '').trim()
+            const b = (toHost ?? '').trim()
+            if (!a && !b) {
+                return ''
+            }
+            return `${a} -> ${b}`
+        }
+
+        function throughputMatrixShowTooltip(cell, posEvent) {
+            if (cell.getAttribute('data-matrix-empty') === 'true') {
+                return
+            }
+            throughputMatrixRemoveTooltip()
+            const fromHost = cell.getAttribute('data-matrix-from-host') ?? ''
+            const toHost = cell.getAttribute('data-matrix-to-host') ?? ''
+            const pairLine = throughputMatrixPairLabelForTooltip(fromHost, toHost)
+            const rxValue = cell.getAttribute('data-rx-value') ?? '—'
+            const txValue = cell.getAttribute('data-tx-value') ?? '—'
+            const rxPassed = cell.getAttribute('data-rx-passed') ?? 'n/a'
+            const txPassed = cell.getAttribute('data-tx-passed') ?? 'n/a'
+            const rxBadgeStatus = cell.getAttribute('data-rx-badge-status') ?? 'neutral'
+            const txBadgeStatus = cell.getAttribute('data-tx-badge-status') ?? 'neutral'
+            const constraint = cell.getAttribute('data-constraint') ?? '—'
+            throughputMatrixTooltipEl = document.createElement('div')
+            throughputMatrixTooltipEl.className = 'mnst-matrix-tooltip'
+            if (pairLine) {
+                const pair = document.createElement('div')
+                pair.className = 'mnst-matrix-tooltip-pair'
+                pair.textContent = pairLine
+                throughputMatrixTooltipEl.append(pair)
+            }
+            throughputMatrixTooltipEl.append(
+                throughputMatrixTooltipLine('rx :', rxValue, rxPassed, rxBadgeStatus),
+                throughputMatrixTooltipLine('tx :', txValue, txPassed, txBadgeStatus)
+            )
+            const con = document.createElement('div')
+            con.className = 'mnst-matrix-tooltip-constraint'
+            const conLab = document.createElement('span')
+            conLab.className = 'mnst-matrix-tooltip-label'
+            conLab.textContent = 'constraint :'
+            con.append(conLab, document.createTextNode(` ${constraint}`))
+            throughputMatrixTooltipEl.append(con)
+            document.body.appendChild(throughputMatrixTooltipEl)
+            const pad = 8
+            const tooltipRect = throughputMatrixTooltipEl.getBoundingClientRect()
+            let top = posEvent.clientY + 12
+            let left = posEvent.clientX + 12
+            if (left + tooltipRect.width > window.innerWidth - pad) {
+                left = window.innerWidth - tooltipRect.width - pad
+            }
+            if (top + tooltipRect.height > window.innerHeight - pad) {
+                top = posEvent.clientY - tooltipRect.height - 12
+            }
+            throughputMatrixTooltipEl.style.left = `${Math.max(pad, left)}px`
+            throughputMatrixTooltipEl.style.top = `${Math.max(pad, top)}px`
+        }
+
+        function throughputMatrixDataCellUnderPoint(clientX, clientY) {
+            const stack = document.elementsFromPoint(clientX, clientY)
+            for (let i = 0; i < stack.length; i++) {
+                const el = stack[i]
+                if (!(el instanceof Element)) {
+                    continue
+                }
+                const cell = el.closest('nve-grid-cell.mnst-matrix-data-cell')
+                if (cell && grid.contains(cell)) {
+                    return cell
+                }
+            }
+            return null
+        }
+
+        if (hscroll) {
+            let throughputMatrixHoverDataCell = null
+            function onThroughputMatrixHScrollMouseMove(e) {
+                const cell = throughputMatrixDataCellUnderPoint(e.clientX, e.clientY)
+                if (cell && cell.getAttribute('data-matrix-empty') !== 'true') {
+                    if (throughputMatrixHoverDataCell !== cell) {
+                        throughputMatrixHoverDataCell = cell
+                        throughputMatrixShowTooltip(cell, e)
+                    }
+                } else if (throughputMatrixHoverDataCell !== null) {
+                    throughputMatrixHoverDataCell = null
+                    throughputMatrixRemoveTooltip()
+                }
+            }
+            function onThroughputMatrixHScrollMouseLeave() {
+                throughputMatrixHoverDataCell = null
+                throughputMatrixRemoveTooltip()
+            }
+            hscroll.addEventListener('mousemove', onThroughputMatrixHScrollMouseMove)
+            hscroll.addEventListener('mouseleave', onThroughputMatrixHScrollMouseLeave)
+        }
+        window.addEventListener('resize', throughputMatrixRemoveTooltip)
+    }
+    initScreentestThroughputMatrix()
+</script>
+{{end}} {{end}}

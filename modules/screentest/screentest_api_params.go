@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package screentest
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/sliceutil"
+)
+
+// Request validation and response helpers shared by the /api/v1/screen-test read endpoints.
+
+const (
+	apiScreenTestDefaultPageSize = 100
+	maxPhaseNumber               = 100
+)
+
+// writeJSON marshals before writing, so an encoding failure yields a 500 rather
+// than a truncated body under a 200 that has already been sent.
+func (m *Module) writeJSON(w http.ResponseWriter, r *http.Request, value any) {
+	body, err := json.Marshal(value)
+	if err != nil {
+		m.logger.Error("failed to encode API response", "error", err, "path", r.URL.Path)
+		http.Error(w, "failed to encode response", http.StatusInternalServerError)
+		return
+	}
+	body = append(body, '\n')
+
+	w.Header().Set("Content-Type", "application/json")
+	if _, err := w.Write(body); err != nil {
+		m.logger.Error("failed to write API response", "error", err, "path", r.URL.Path)
+	}
+}
+
+// pageResponse is the offset-paginated envelope for the screen-test read
+// endpoints. TotalCount is the unpaginated match count.
+type pageResponse[T any] struct {
+	Data       []T  `json:"data"`
+	TotalCount int  `json:"total_count"`
+	Page       int  `json:"page"`
+	PageSize   int  `json:"page_size"`
+	HasMore    bool `json:"has_more"`
+}
+
+// hasMorePages stops at maxPage so clients are never directed to a page the API rejects.
+func hasMorePages(page, pageSize, returned, total, maxPage int) bool {
+	return page < maxPage && (page-1)*pageSize+returned < total
+}
+
+// ensureOrchestrationExists reports whether workflowID names an orchestration
+// this tenant can see, writing the 404 or 500 itself when it does not. Without
+// it an unknown ID reads exactly like one that has produced nothing yet.
+func (m *Module) ensureOrchestrationExists(w http.ResponseWriter, r *http.Request, workflowID string) bool {
+	_, err := GetLatestScreenTestRunIDByWorkflowID(r.Context(), m.pool, workflowID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		http.Error(w, "no such orchestration workflow", http.StatusNotFound)
+		return false
+	case err != nil:
+		m.logger.Error("failed to look up screen test orchestration", "error", err, "workflow_id", workflowID)
+		http.Error(w, "failed to look up screen test orchestration", http.StatusInternalServerError)
+		return false
+	}
+	return true
+}
+
+// validateQueryParams rejects a parameter the endpoint does not read, or one
+// supplied blank. Either way the filter drops out and the caller gets a 200.
+func validateQueryParams(query url.Values, allowed ...string) error {
+	// Middleware resolves ?tenant= on every route and leaves it in the URL.
+	accepted := append(slices.Clone(allowed), router.TenantQueryParam)
+
+	var unknown, empty []string
+	for name := range query {
+		switch {
+		case !slices.Contains(accepted, name):
+			unknown = append(unknown, name)
+		case name == router.TenantQueryParam:
+		case strings.TrimSpace(query.Get(name)) == "":
+			empty = append(empty, name)
+		}
+	}
+
+	// Sorted because map iteration order would otherwise vary between requests.
+	slices.Sort(accepted)
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		return fmt.Errorf("unknown query parameter(s): %s; this endpoint accepts %s",
+			strings.Join(unknown, ", "), strings.Join(accepted, ", "))
+	}
+	if len(empty) > 0 {
+		slices.Sort(empty)
+		return fmt.Errorf("empty query parameter(s): %s; omit a parameter rather than sending it blank",
+			strings.Join(empty, ", "))
+	}
+	return nil
+}
+
+// parseCSVParam splits a comma-separated parameter, rejecting one that is present
+// but yields no entries, such as ",," — the store would read that as no filter.
+func parseCSVParam(query url.Values, name string) ([]string, error) {
+	raw := query.Get(name)
+	values := sliceutil.SplitAndTrim(raw)
+	if raw != "" && len(values) == 0 {
+		return nil, fmt.Errorf("invalid %s: no values", name)
+	}
+	return values, nil
+}
+
+// parsePositiveIntParam reads a 1-or-greater integer query parameter, returning
+// defaultValue when absent and rejecting anything above maxValue.
+func parsePositiveIntParam(query url.Values, name string, defaultValue, maxValue int) (int, error) {
+	raw := strings.TrimSpace(query.Get(name))
+	if raw == "" {
+		return defaultValue, nil
+	}
+
+	parsed, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s: must be an integer between 1 and %d", name, maxValue)
+	}
+	if parsed < 1 {
+		return 0, fmt.Errorf("invalid %s: must be at least 1", name)
+	}
+	if parsed > maxValue {
+		return 0, fmt.Errorf("invalid %s: %d exceeds the maximum of %d", name, parsed, maxValue)
+	}
+	return parsed, nil
+}
+
+// parseSortDirParam reads a sort direction, defaulting to descending when absent.
+func parseSortDirParam(query url.Values) (string, error) {
+	v := strings.TrimSpace(query.Get("sort_dir"))
+	if v == "" {
+		return "desc", nil
+	}
+	if v != "asc" && v != "desc" {
+		return "", fmt.Errorf("invalid sort_dir: %q must be asc or desc", v)
+	}
+	return v, nil
+}
+
+// parseOptionalTimeParam is parseTimeParam with an absent value allowed, which
+// the stores read as an unbounded range end. The format is named in the error
+// because a caller that got it wrong needs to know what to send instead.
+func parseOptionalTimeParam(query url.Values, name string) (time.Time, error) {
+	if strings.TrimSpace(query.Get(name)) == "" {
+		return time.Time{}, nil
+	}
+	parsed, err := parseTimeParam(query, name)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: must be RFC3339", err)
+	}
+	return parsed, nil
+}

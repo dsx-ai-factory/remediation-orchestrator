@@ -1,0 +1,540 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<main nve-layout="column gap:md pad:lg align:horizontal-stretch">
+    <div nve-layout="row gap:sm align:vertical-center align:wrap">
+        <a
+            href="{{.BasePath}}"
+            nve-text="body link"
+            >← PRISM Run Analysis</a
+        >
+        <span nve-text="label muted">PRISM recommendation</span>
+        {{.Pill}}
+    </div>
+
+    <nve-card>
+        <nve-card-content>
+            <div nve-layout="column gap:sm">
+                <div nve-layout="row gap:xl align:wrap">
+                    <div
+                        nve-layout="column gap:xxs"
+                        style="min-width: 0; max-width: 28rem"
+                    >
+                        <div nve-text="label xs muted">Workflow</div>
+                        <div
+                            nve-layout="row gap:xs align:vertical-center"
+                            style="min-width: 0; max-width: 100%"
+                        >
+                            <a
+                                href="/screen-test/report/{{.Detail.WorkflowID}}"
+                                nve-text="code link truncate"
+                                style="min-width: 0"
+                                title="{{.Detail.WorkflowID}}"
+                                >{{.Detail.WorkflowID}}</a
+                            >
+                            <nve-copy-button
+                                container="flat"
+                                onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                                value="{{.Detail.WorkflowID}}"
+                                aria-label="Copy workflow ID"
+                            ></nve-copy-button>
+                        </div>
+                    </div>
+                    <div
+                        nve-layout="column gap:xxs"
+                        style="min-width: 0; max-width: 20rem"
+                    >
+                        <div nve-text="label xs muted">Run ID</div>
+                        <div
+                            nve-layout="row gap:xs align:vertical-center"
+                            style="min-width: 0; max-width: 100%"
+                        >
+                            <span
+                                nve-text="code truncate"
+                                style="min-width: 0"
+                                title="{{.Detail.ParentRunID}}"
+                                >{{.Detail.ParentRunID}}</span
+                            >
+                            <nve-copy-button
+                                container="flat"
+                                onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+                                value="{{.Detail.ParentRunID}}"
+                                aria-label="Copy run ID"
+                            ></nve-copy-button>
+                            {{if and (hasPermission `site:admin`) .Links.TemporalUIBasePath}}
+                            <temporal-button
+                                workflow-id="{{.Detail.WorkflowID}}"
+                                run-id="{{.Detail.ParentRunID}}"
+                                temporal-ui-base-path="{{.Links.TemporalUIBasePath}}"
+                                grafana-base-path="{{.Links.GrafanaBasePath}}"
+                                {{if
+                                .Detail.WorkflowStartedAt}}start-time="{{.Detail.WorkflowStartedAt.UnixMilli}}"
+                                {{end}}
+                                {{if
+                                .Detail.WorkflowCompletedAt}}end-time="{{.Detail.WorkflowCompletedAt.UnixMilli}}"
+                                {{end}}
+                            ></temporal-button>
+                            {{end}}
+                        </div>
+                    </div>
+                    <div nve-layout="column gap:xxs">
+                        <div nve-text="label xs muted">Script / Entrypoint</div>
+                        <span nve-text="code">{{.Detail.ScriptName}} → {{.Detail.EntrypointName}}</span>
+                    </div>
+                    <div nve-layout="column gap:xxs">
+                        <div nve-text="label xs muted">Workflow Status</div>
+                        <span nve-text="body">{{.Detail.WorkflowStatus}}</span>
+                    </div>
+                    <div nve-layout="column gap:xxs">
+                        <div nve-text="label xs muted">Started</div>
+                        {{if .Detail.WorkflowStartedAt}}{{renderTime .Detail.WorkflowStartedAt}}{{else}}<span nve-text="body muted">—</span>{{end}}
+                    </div>
+                    <div nve-layout="column gap:xxs">
+                        <div nve-text="label xs muted">Completed</div>
+                        {{if .Detail.WorkflowCompletedAt}}{{renderTime .Detail.WorkflowCompletedAt}}{{else}}<span nve-text="body muted">—</span>{{end}}
+                    </div>
+                    <div nve-layout="column gap:xxs">
+                        <div nve-text="label xs muted">Hostname</div>
+                        {{if .Detail.Hostnames}}
+                        <maestro-clamp max-height="60">
+                            <div nve-layout="column gap:xxs">
+                                {{range .Detail.Hostnames}}<span
+                                    nve-text="body sm"
+                                    style="white-space: nowrap"
+                                    >{{.}}</span
+                                >{{end}}
+                            </div>
+                        </maestro-clamp>
+                        {{else}}<span nve-text="body muted">—</span>{{end}}
+                    </div>
+                    <div nve-layout="column gap:xxs">
+                        <div nve-text="label xs muted">Nodes</div>
+                        <span nve-text="body">{{if .Detail.Hostnames}}{{len .Detail.Hostnames}}{{else}}—{{end}}</span>
+                    </div>
+                </div>
+
+                <nve-divider></nve-divider>
+
+                <div nve-layout="row gap:xl align:wrap">
+                    <div nve-layout="column gap:xxs">
+                        <div nve-text="label xs muted">Run Summary</div>
+                        <span nve-text="body">#{{.Detail.SummaryID}}</span>
+                    </div>
+                    <div nve-layout="column gap:xxs">
+                        <div nve-text="label xs muted">Test Type</div>
+                        <span nve-text="body">{{.TestTypeLabel}}</span>
+                    </div>
+                    <div nve-layout="column gap:xxs">
+                        <div nve-text="label xs muted">Tested At</div>
+                        {{renderTime .Detail.TestTimestamp}}
+                    </div>
+                    <div
+                        nve-layout="column gap:xxs"
+                        {{if
+                        .AnalysisFailed}}style="color: var(--nve-sys-support-danger-color)"
+                        {{end}}
+                    >
+                        <div nve-text="label xs muted">Analysis Status</div>
+                        {{if .AnalysisFailed}}<span nve-text="body inherit">{{.AnalysisStatusLabel}}</span>{{else}}<span nve-text="body"
+                            >{{.AnalysisStatusLabel}}</span
+                        >{{end}}
+                    </div>
+                </div>
+
+                <div nve-layout="row gap:xs align:wrap">
+                    <span nve-text="label muted">{{.Basis.Label}}:</span>
+                    {{if .Basis.Quoted}}<span nve-text="body">&ldquo;{{.Basis.Text}}&rdquo;</span>{{else if .Basis.Muted}}<span nve-text="body muted"
+                        >{{.Basis.Text}}</span
+                    >{{end}}
+                </div>
+            </div>
+        </nve-card-content>
+    </nve-card>
+
+    <style>
+        /* 2-column rail: fixed rail lane, fluid body; vertical connector between dots */
+        [data-prism-rail] {
+            display: grid;
+            grid-template-columns: minmax(9rem, max-content) 1fr;
+            column-gap: var(--nve-ref-space-xl);
+            row-gap: var(--nve-ref-space-md);
+        }
+        [data-prism-rail] .rail-stage {
+            position: relative;
+        }
+        [data-prism-rail] .rail-stage .rail-meta {
+            white-space: pre;
+        }
+        [data-prism-rail] .rail-stage:not(.last)::before {
+            content: '';
+            position: absolute;
+            left: 7px;
+            top: 20px;
+            bottom: calc(-1 * var(--nve-ref-space-md));
+            width: 2px;
+            background: var(--nve-ref-border-color-muted);
+        }
+        [data-prism-rail] .rail-meta-danger {
+            color: var(--nve-sys-support-danger-color);
+        }
+        [data-prism-rail] .rail-meta-warning {
+            color: var(--nve-sys-support-warning-color);
+        }
+        [data-prism-rail] .stage-note {
+            width: fit-content;
+            border: 1px solid var(--nve-ref-border-color-muted);
+            border-radius: 8px;
+            padding: var(--nve-ref-space-sm) var(--nve-ref-space-md);
+            color: var(--nve-sys-text-muted-color);
+        }
+        .prism-chip-none {
+            border-style: dashed;
+        }
+        /* The built-in trigger is the accordion's only tab stop; move it to
+           the left instead of replacing it. order relies on the shadow header
+           being a flex row — re-verify on nve-elements upgrades. */
+        [data-prism-rail] nve-accordion::part(icon-button) {
+            order: -1;
+            color: var(--nve-sys-text-muted-color);
+        }
+        [data-prism-rail] nve-accordion-header {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        [data-prism-rail] nve-accordion-group {
+            display: flex;
+            flex-direction: column;
+            gap: var(--nve-ref-space-sm);
+        }
+        [data-prism-rail] nve-accordion-group nve-accordion {
+            --header-padding: 0 0 var(--nve-ref-space-sm) 0;
+        }
+        [data-prism-rail] nve-accordion-group nve-accordion-content {
+            padding: 0 0 var(--nve-ref-space-md) var(--nve-ref-space-xl);
+        }
+        [data-prism-rail] .correction-branch {
+            margin-top: var(--nve-ref-space-sm);
+            margin-left: var(--nve-ref-space-sm);
+            border-left: 2px solid var(--nve-ref-border-color-muted);
+            display: flex;
+            flex-direction: column;
+            gap: var(--nve-ref-space-sm);
+        }
+        [data-prism-rail] .correction-limb {
+            position: relative;
+            padding-left: var(--nve-ref-space-lg);
+        }
+        [data-prism-rail] .correction-limb::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 50%;
+            width: 12px;
+            height: 2px;
+            background: var(--nve-ref-border-color-muted);
+        }
+    </style>
+
+    <nve-card>
+        <nve-card-content>
+            <div data-prism-rail>
+                {{range $i, $stage := .Rail}}
+                <div
+                    class="rail-stage{{if eq $i 4}} last{{end}}"
+                    nve-layout="column gap:xxs align:left"
+                >
+                    <div nve-layout="row gap:xs align:vertical-center">
+                        <nve-dot
+                            status="{{$stage.Dot}}"
+                            size="md"
+                        ></nve-dot>
+                        <span nve-text="label">{{$stage.Name}}</span>
+                    </div>
+                    {{if $stage.Meta}}<span
+                        nve-text="label xs muted"
+                        class="rail-meta{{if $stage.MetaTone}} rail-meta-{{$stage.MetaTone}}{{end}}"
+                        style="padding-left: var(--nve-ref-space-lg)"
+                        >{{$stage.Meta}}</span
+                    >{{end}}
+                </div>
+                <div nve-layout="column gap:sm align:horizontal-stretch">
+                    {{if eq $i 0}}
+                    <div nve-layout="column gap:xxs">
+                        <div nve-layout="row gap:sm">
+                            <span
+                                nve-text="label xs muted"
+                                style="min-width: 8rem"
+                                >failed tests</span
+                            >
+                            <span nve-text="body sm">{{$.ParseFailedTests}}</span>
+                        </div>
+                        <div nve-layout="row gap:sm">
+                            <span
+                                nve-text="label xs muted"
+                                style="min-width: 8rem"
+                                >each failure affects</span
+                            >
+                            {{if $.ParseAffectsMuted}}<span nve-text="body sm muted">{{$.ParseAffects}}</span>{{else}}<span nve-text="body sm"
+                                >{{$.ParseAffects}}</span
+                            >{{end}}
+                        </div>
+                    </div>
+                    {{end}} {{if $stage.Note}}
+                    <div
+                        class="stage-note"
+                        nve-text="body sm"
+                        >{{$stage.Note}}</div
+                    >
+                    {{end}} {{if eq $i 3}}{{if $.DeliberationHasAnalysis}} {{if $.DeliberationRuns}}
+                    <nve-accordion-group
+                        container="flat"
+                        behavior-expand
+                    >
+                        {{range $.DeliberationRuns}}
+                        <nve-accordion
+                            container="flat"
+                            behavior-expand
+                        >
+                            <nve-accordion-header>
+                                <div
+                                    slot="prefix"
+                                    nve-layout="row gap:sm align:vertical-center"
+                                    style="min-width: 0"
+                                >
+                                    <span nve-text="code semibold">recommendation run</span>
+                                    <nve-badge
+                                        status="{{.StatusTone}}"
+                                        size="sm"
+                                        container="flat"
+                                        >{{.Status}}</nve-badge
+                                    >
+                                </div>
+                            </nve-accordion-header>
+                            <nve-accordion-content>
+                                <div
+                                    nve-layout="row gap:sm align:vertical-center"
+                                    style="min-width: 0"
+                                >
+                                    <span
+                                        nve-text="label xs muted"
+                                        style="min-width: 8rem"
+                                        >agent workflow id</span
+                                    >
+                                    {{template "prismAgentRunRow" .}}
+                                    <a
+                                        href="{{.Href}}"
+                                        nve-text="body sm link"
+                                        style="white-space: nowrap"
+                                        >open in /system/agents</a
+                                    >
+                                </div>
+                            </nve-accordion-content>
+                        </nve-accordion>
+                        {{end}}
+                    </nve-accordion-group>
+                    {{else}}
+                    <span nve-text="body sm muted">{{$.DeliberationNoRunFallback}}</span>
+                    {{end}} {{end}}{{end}} {{if eq $i 4}}
+                    <div nve-layout="row gap:sm align:vertical-center">
+                        {{$.Pill}} {{if $.VerdictNote}}<span nve-text="body sm muted">{{$.VerdictNote}}</span>{{end}}
+                    </div>
+                    {{end}} {{if lt $i 3}}{{with index $.CardsByStage $i}}
+                    <nve-accordion-group
+                        container="flat"
+                        behavior-expand
+                    >
+                        {{range .}} {{if .SubCards}}
+                        <nve-accordion
+                            container="flat"
+                            behavior-expand
+                            id="{{.AnchorID}}"
+                        >
+                            <nve-accordion-header>
+                                <div
+                                    slot="prefix"
+                                    nve-layout="row gap:sm align:vertical-center align:wrap"
+                                    style="min-width: 0"
+                                >
+                                    <span nve-text="code semibold">{{.TestName}}</span>
+                                    {{.Chip}}
+                                    <nve-badge
+                                        size="sm"
+                                        container="flat"
+                                        >{{.GroupTag}}</nve-badge
+                                    >
+                                    {{.GroupBadge}}
+                                    <span
+                                        nve-text="body sm muted truncate"
+                                        style="min-width: 0"
+                                        >{{.Evidence}}</span
+                                    >
+                                </div>
+                            </nve-accordion-header>
+                            <nve-accordion-content>
+                                <div nve-layout="column gap:xs">
+                                    <span nve-text="body sm muted">{{.Note}}</span>
+                                    <nve-accordion-group
+                                        container="flat"
+                                        behavior-expand
+                                    >
+                                        {{range .SubCards}} {{template "prismFailureCard" .}} {{end}}
+                                    </nve-accordion-group>
+                                </div>
+                            </nve-accordion-content>
+                        </nve-accordion>
+                        {{else}} {{template "prismFailureCard" .}} {{end}} {{end}}
+                    </nve-accordion-group>
+                    {{end}}{{end}}
+                </div>
+                {{end}}
+            </div>
+        </nve-card-content>
+    </nve-card>
+
+    <script>
+        ;(function focusFailureFromHash() {
+            function jump() {
+                try {
+                    const id = decodeURIComponent(location.hash.slice(1))
+                    if (!/^failure-\d+$/.test(id)) return
+                    const card = document.getElementById(id)
+                    if (!card) return
+                    card.setAttribute('expanded', '')
+                    // A grouped sub-card is nested; expand its ancestors too.
+                    let ancestor = card.parentElement && card.parentElement.closest('nve-accordion')
+                    while (ancestor) {
+                        ancestor.setAttribute('expanded', '')
+                        ancestor = ancestor.parentElement && ancestor.parentElement.closest('nve-accordion')
+                    }
+                    card.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                } catch (err) {
+                    console.error('failure deep link failed', err)
+                }
+            }
+            window.addEventListener('hashchange', jump)
+            jump()
+        })()
+    </script>
+</main>
+{{end}} {{define "prismAgentRunRow"}}
+<div
+    nve-layout="row gap:xs align:vertical-center"
+    style="min-width: 0"
+>
+    <span
+        nve-text="code sm truncate"
+        style="min-width: 0"
+        title="{{.WorkflowID}}"
+        >{{.WorkflowID}}</span
+    >
+    <nve-copy-button
+        container="flat"
+        onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })"
+        value="{{.WorkflowID}}"
+        aria-label="Copy agent workflow ID"
+    ></nve-copy-button>
+</div>
+{{end}} {{define "prismFailureCard"}}
+<nve-accordion
+    container="flat"
+    behavior-expand
+    id="{{.AnchorID}}"
+>
+    <nve-accordion-header>
+        <div
+            slot="prefix"
+            nve-layout="row gap:sm align:vertical-center align:wrap"
+            style="min-width: 0"
+        >
+            <span nve-text="code semibold">{{.TestName}}</span>
+            {{.Chip}}{{if .Correction}}{{.Correction.Badge}}{{end}} {{if .Evidence}}
+            <span
+                nve-text="body sm muted truncate"
+                style="min-width: 0"
+                >{{if .EvidenceQuoted}}&ldquo;{{.Evidence}}&rdquo;{{else}}{{.Evidence}}{{end}}</span
+            >
+            {{end}}
+        </div>
+    </nve-accordion-header>
+    <nve-accordion-content>
+        <div nve-layout="column gap:xxs">
+            {{if .Note}}<span nve-text="body sm muted">{{.Note}}</span>{{end}} {{range .Facts}}
+            <div nve-layout="row gap:sm">
+                <span
+                    nve-text="label xs muted"
+                    style="min-width: 8rem"
+                    >{{.Label}}</span
+                >
+                {{if .Clamp}}
+                <maestro-clamp max-height="60"><span nve-text="code sm">{{.Value}}</span></maestro-clamp>
+                {{else if .Muted}}
+                <span nve-text="body sm muted">{{.Value}}</span>
+                {{else if .Mono}}
+                <span nve-text="code sm">{{.Value}}</span>
+                {{else}}
+                <span nve-text="body sm">{{.Value}}</span>
+                {{end}}
+            </div>
+            {{end}} {{if eq .Stage 2}} {{range .AgentRuns}}
+            <div
+                nve-layout="row gap:sm align:vertical-center"
+                style="min-width: 0"
+            >
+                <span
+                    nve-text="label xs muted"
+                    style="min-width: 8rem"
+                    >agent workflow id</span
+                >
+                {{template "prismAgentRunRow" .}}
+                <span nve-text="body sm muted">status {{.Status}}</span>
+                <a
+                    href="{{.Href}}"
+                    nve-text="body sm link"
+                    style="white-space: nowrap"
+                    >open in /system/agents</a
+                >
+            </div>
+            {{else}}
+            <div nve-layout="row gap:sm">
+                <span
+                    nve-text="label xs muted"
+                    style="min-width: 8rem"
+                    >agent workflow id</span
+                >
+                <span nve-text="body sm muted">{{.NoRunFallback}}</span>
+            </div>
+            {{end}} {{end}}
+        </div>
+        {{with .Correction}}
+        <div class="correction-branch">
+            <div
+                class="correction-limb"
+                nve-layout="row gap:sm align:vertical-center"
+            >
+                {{.Badge}}
+                <span nve-text="body sm">{{.Movement}}</span>
+            </div>
+            {{if .EvidenceQuote}}
+            <div
+                class="correction-limb"
+                nve-layout="row gap:xs align:vertical-center"
+            >
+                <span nve-text="body sm muted">{{.Evidence}} —</span>
+                <span nve-text="body sm">{{if .EvidenceQuoted}}&ldquo;{{.EvidenceQuote}}&rdquo;{{else}}{{.EvidenceQuote}}{{end}}</span>
+            </div>
+            {{end}}
+            <div
+                class="correction-limb"
+                nve-layout="row gap:xs align:vertical-center"
+            >
+                <span nve-text="body sm muted">by</span>
+                <span nve-text="code sm">{{.By}}</span>
+                <span nve-text="body sm muted">·</span>
+                {{renderTime .CorrectedAt}} {{if .MappedFrom}}<span nve-text="body sm muted">· from report override &ldquo;{{.MappedFrom}}&rdquo;</span>{{end}}
+            </div>
+        </div>
+        {{end}}
+    </nve-accordion-content>
+</nve-accordion>
+{{end}}

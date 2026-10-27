@@ -1,0 +1,36 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<section nve-layout="column gap:md align:horizontal-stretch">
+    <p nve-text="body sm muted"
+        >Every Slurm node and sniff test as the dispatcher last saw it: why a node is or is not being tested, how fresh its latest result is, and what that
+        result was.</p
+    >
+
+    {{if not .Freshness.HasTick}}
+    <nve-alert status="warning">
+        <strong>No dispatcher tick recorded.</strong>
+        The sniff dispatcher has not written a tick summary for this tenant, so there is no telling how current the rows below are.
+    </nve-alert>
+    {{else if .Freshness.Stale}}
+    <nve-alert status="warning">
+        <strong>Dispatcher silent:</strong>
+        the last tick was {{.Freshness.LastTickAge}} ({{renderTime .Freshness.LastTickAt}}), more than {{.Freshness.StaleAfter}} ago. The rows below show the
+        fleet as of that tick.
+    </nve-alert>
+    {{else}}
+    <p nve-text="body sm muted">Dispatcher last ran {{.Freshness.LastTickAge}} ({{renderTime .Freshness.LastTickAt}}).</p>
+    {{end}} {{if .Cadences}}
+    <p nve-text="body sm muted"> Cadence: {{range $i, $c := .Cadences}}{{if $i}}; {{end}}<strong>{{$c.Test}}</strong> {{$c.Describe}}{{end}}. </p>
+    {{end}} {{.Table}}
+</section>
+
+<style>
+    /* Grid cells set their own weight, so the row class alone is invisible. */
+    .sniff-coverage-attention,
+    .sniff-coverage-attention * {
+        font-weight: 600;
+    }
+</style>
+{{end}}

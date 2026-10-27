@@ -1,0 +1,51 @@
+{{define "screen-test-results-view-selector"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<div nve-layout="row gap:xs align:vertical-center">
+    <nve-select fit-content>
+        <select
+            class="filter-input"
+            aria-label="ScreenTest results view"
+            name="pipeline"
+            hx-get="{{.URL}}"
+            hx-trigger="change"
+            hx-include="this"
+            hx-target="#screen-test-results-page"
+            hx-select="#screen-test-results-page"
+            hx-swap="outerHTML"
+            hx-push-url="true"
+        >
+            {{range .Choices}}
+            <option
+                value="{{.Value}}"
+                {{if
+                .Selected}}selected{{end}}
+                >{{.Label}}</option
+            >
+            {{end}}
+        </select>
+    </nve-select>
+    <nve-icon-button
+        aria-label="About results views"
+        container="inline"
+        icon-name="question-mark-circle"
+        popovertarget="results-view-help"
+    ></nve-icon-button>
+    <nve-toggletip
+        id="results-view-help"
+        position="bottom"
+        alignment="end"
+        closable
+        arrow
+        style="--width: 420px; --padding: var(--nve-ref-space-md)"
+    >
+        <div nve-layout="column gap:sm">
+            <h3 nve-text="heading sm medium">Results views</h3>
+            {{range .Choices}}
+            <p nve-text="body sm"><strong>{{.Label}}:</strong> {{.Help}}</p>
+            {{end}}
+        </div>
+    </nve-toggletip>
+</div>
+{{end}}

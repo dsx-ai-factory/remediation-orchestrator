@@ -1,0 +1,18 @@
+{{define "content"}}
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+<section nve-layout="column gap:lg align:horizontal-stretch">
+    <nve-breadcrumb>
+        <nve-button container="flat"><a href="/screen-test">Screen Tests</a></nve-button>
+        <span>Touchless Pipeline</span>
+    </nve-breadcrumb>
+
+    <div id="screen-test-pipeline-root"></div>
+</section>
+
+<script
+    type="module"
+    src="{{staticBundle `screen_test_touchless_pipeline.tsx`}}"
+></script>
+{{end}}
