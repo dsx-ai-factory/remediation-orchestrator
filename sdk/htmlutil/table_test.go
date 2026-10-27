@@ -2762,6 +2762,7 @@ func TestDeferredSubRowRendering(t *testing.T) {
 			formatCalls := 0
 			table, err := NewTable(TableOptions{
 				ID: "deferred-subrows", BasePath: "/table",
+				FitViewport:      true,
 				Columns:          []Column{{ID: "status", Header: "Status", Field: "status", Groupable: true}},
 				CursorPagination: tc.appendRows,
 				InfiniteScroll:   tc.appendRows,
@@ -2795,6 +2796,9 @@ func TestDeferredSubRowRendering(t *testing.T) {
 						t.Fatal(err)
 					}
 					body = string(rendered)
+				}
+				if (!serveHTTP || !tc.appendRows) && !strings.Contains(body, `--scroll-height: var(--maestro-table-scroll-height, 60dvh)`) {
+					t.Errorf("ServeHTTP=%v: deferred rendering lost the viewport constraint", serveHTTP)
 				}
 				wantCalls := 1
 				if tc.disabled {

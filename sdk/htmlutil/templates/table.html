@@ -8,6 +8,7 @@
     data-testid="table-component"
     id="table-{{.ID}}"
     hx-swap="morph:innerHTML"
+    {{if .FitViewport}}data-fit-viewport{{end}}
     {{if .ResizableColumns}}data-resizable-columns{{end}}
     {{if
     hasMultiSelect
@@ -22,6 +23,33 @@
         class="relative"
         id="table-container-{{.ID}}"
     >
+        <style>
+            #loading-indicator-{{.ID}} {
+                background: color-mix(in oklab, var(--nve-sys-layer-container-background, Canvas) 88%, transparent);
+                opacity: 0;
+                visibility: hidden;
+                pointer-events: none;
+                transition: opacity 100ms ease-in-out, visibility 0s linear 100ms;
+            }
+            #loading-indicator-{{.ID}}.htmx-request,
+            #table-{{.ID}}[data-rendering] #loading-indicator-{{.ID}} {
+                opacity: 1 !important;
+                visibility: visible;
+                pointer-events: auto;
+                transition-delay: 0s;
+            }
+        </style>
+        <div
+            id="loading-indicator-{{.ID}}"
+            class="htmx-indicator absolute inset-0 z-[200] flex justify-center items-start box-border pt-[min(25vh,160px)]"
+            role="status"
+            aria-label="Loading table data"
+        >
+            <div nve-layout="row gap:sm align:vertical-center">
+                <nve-progress-ring data-testid="table-loading-ring" size="sm"></nve-progress-ring>
+                <span nve-text="body">Loading...</span>
+            </div>
+        </div>
         <style id="table-col-style-{{.ID}}"></style>
         {{if hasSubRowAccordion .TableState}}<input type="hidden" class="filter-input" name="toggle_all" value="true" disabled>{{end}}
         {{if hasSubRowAccordion .TableState}}{{if not (isSubRowAccordionToggleAll .TableState)}}{{if subRowAccordionExpandedIDs .TableState}}
@@ -252,21 +280,6 @@
                     {{end}} {{end}}
                 </div>
                 <div nve-layout="row gap:sm align:vertical-center">
-                    <!-- Loading indicator -->
-                    <style>
-                        #loading-indicator-{{.ID}}.htmx-request {
-                            opacity: 1 !important;
-                        }
-                    </style>
-                    <div
-                        id="loading-indicator-{{.ID}}"
-                        class="htmx-indicator"
-                        nve-layout="row gap:xs align:vertical-center"
-                        style="opacity: 0; transition: opacity 100ms ease-in-out"
-                    >
-                        <nve-progress-ring size="xs"></nve-progress-ring>
-                        <span nve-text="label sm muted">Loading...</span>
-                    </div>
                     {{if .HasToggleableColumns}}
                     <nve-button id="columns-button-{{.ID}}" aria-label="Hide columns" container="flat" popovertarget="columns-dropdown-{{.ID}}"><nve-icon name="eye-hidden"></nve-icon><span id="columns-label-{{.ID}}">Hide columns</span></nve-button>
                     <nve-dropdown id="columns-dropdown-{{.ID}}" anchor="columns-button-{{.ID}}" aria-label="Column visibility">
@@ -469,13 +482,13 @@
             data-testid="table-grid"
             stripe
             container="flat"
-            {{if not .Compact}}style="min-height: 300px"{{end}}
+            {{if .FitViewport}}style="--scroll-height: var(--maestro-table-scroll-height, 60dvh)"{{else if not .Compact}}style="min-height: 300px"{{end}}
         >
             <nve-grid-header data-testid="table-header">
                 {{if hasMultiSelect .TableState}}
                 <nve-grid-column
                     data-testid="table-column"
-                    data-col-id="_multiselect"
+                    data-col-id="_multiselect" class="sticky left-0 z-[99]"
                     data-col-pinned
                     width="44px"
                     position="fixed"
@@ -538,7 +551,7 @@
                 {{- $toggleAll := isSubRowAccordionToggleAll .TableState -}}
                 <nve-grid-column
                     data-testid="table-column"
-                    data-col-id="_subrow_accordion"
+                    data-col-id="_subrow_accordion" class="sticky right-[var(--maestro-row-actions-column-width,0px)] z-[99]"
                     data-col-pinned
                     position="fixed"
                     width="max-content"
@@ -559,7 +572,7 @@
                 {{if hasAnyRowActions}}
                 <nve-grid-column
                     data-testid="table-column"
-                    data-col-id="_row_actions"
+                    data-col-id="_row_actions" class="sticky right-0 z-[99]"
                     data-col-pinned
                     position="fixed"
                     width="max-content"
@@ -604,7 +617,7 @@
             <nve-grid-row data-testid="table-row" data-row-index="{{$rowIndex}}"{{if hasRowClassFormatter}}{{$rowClass := getRowClass $rowValue $.Rows}}{{if $rowClass}} class="{{$rowClass}}"{{end}}{{end}}>
                 {{$row := .}} {{$subRowContent := ``}}{{if hasSubRowAccordion $.TableState}}{{$subRowContent = formatSubRow $row}}{{end}} {{if hasMultiSelect $.TableState}} {{$idField := getMultiSelectIDField $.TableState}} {{$secondaryField :=
                 getMultiSelectSecondaryField $.TableState}} {{$rowStatus := getMultiSelectRowStatus $.TableState $row}}
-                <nve-grid-cell data-testid="table-cell" data-col-id="_multiselect">
+                <nve-grid-cell data-testid="table-cell" data-col-id="_multiselect" class="sticky left-0 z-[99]">
                     <nve-checkbox>
                         <input
                             type="checkbox"
@@ -700,7 +713,7 @@
                 {{end}}
                 {{if hasSubRowAccordion $.TableState}}
                 {{- $rowExpanded := isSubRowExpanded $.TableState $row -}}
-                <nve-grid-cell data-testid="table-cell" data-col-id="_subrow_accordion" style="flex-shrink: 0; --border-left: none; --border-bottom: none; --padding: 0">
+                <nve-grid-cell data-testid="table-cell" data-col-id="_subrow_accordion" class="sticky right-[var(--maestro-row-actions-column-width,0px)] z-[99]" style="flex-shrink: 0; --border-left: none; --border-bottom: none; --padding: 0">
                     {{$idField := getSubRowIDField $.TableState}}{{if $subRowContent}}
                     <nve-icon-button
                         data-role="subrow-toggle"
@@ -715,7 +728,7 @@
                 {{if hasAnyRowActions}}
                 <nve-grid-cell
                     data-testid="table-cell"
-                    data-col-id="_row_actions"
+                    data-col-id="_row_actions" class="sticky right-0 z-[99]"
                     style="flex-shrink: 0; --padding: 0 var(--nve-ref-size-100)"
                 >
                     <nve-button-group container="flat">
@@ -776,7 +789,7 @@
                 {{if and (hasAnyRowActions) (not (hasSubRowAccordion $.TableState))}}
                 <nve-grid-cell
                     data-testid="table-cell"
-                    data-col-id="_row_actions"
+                    data-col-id="_row_actions" class="sticky right-0 z-[99]"
                     style="flex-shrink: 0; --padding: 0 var(--nve-ref-size-100)"
                 >
                     <nve-button-group container="flat">
@@ -871,6 +884,7 @@
             <nve-toolbar
                 container="inset"
                 nve-layout="row align:vertical-center align:horizontal-center"
+                data-role="table-pagination"
                 style="--width: inherit; width: 33.333333%"
             >
                 {{if .CursorPagination}}
@@ -1130,7 +1144,7 @@
             <nve-grid-row data-testid="table-row" data-row-index="{{.EffectiveRowIndex}}"{{if hasRowClassFormatter}}{{$rowClass := getRowClass .Row $.Rows}}{{if $rowClass}} class="{{$rowClass}}"{{end}}{{end}}>
                 {{if hasMultiSelect $.TableState}} {{$idField := getMultiSelectIDField $.TableState}} {{$secondaryField :=
                 getMultiSelectSecondaryField $.TableState}} {{$rowStatus := getMultiSelectRowStatus $.TableState $row}}
-                <nve-grid-cell data-testid="table-cell" data-col-id="_multiselect">
+                <nve-grid-cell data-testid="table-cell" data-col-id="_multiselect" class="sticky left-0 z-[99]">
                     <nve-checkbox>
                         <input
                             type="checkbox"
@@ -1226,7 +1240,7 @@
                 {{end}}
                 {{if hasSubRowAccordion $.TableState}}
                 {{- $rowExpanded := isSubRowExpanded $.TableState $row -}}
-                <nve-grid-cell data-testid="table-cell" data-col-id="_subrow_accordion" style="flex-shrink: 0; --border-left: none; --border-bottom: none; --padding: 0">
+                <nve-grid-cell data-testid="table-cell" data-col-id="_subrow_accordion" class="sticky right-[var(--maestro-row-actions-column-width,0px)] z-[99]" style="flex-shrink: 0; --border-left: none; --border-bottom: none; --padding: 0">
                     {{$idField := getSubRowIDField $.TableState}}{{if $subRowContent}}
                     <nve-icon-button
                         data-role="subrow-toggle"
@@ -1242,7 +1256,7 @@
                 {{if hasAnyRowActions}}
                 <nve-grid-cell
                     data-testid="table-cell"
-                    data-col-id="_row_actions"
+                    data-col-id="_row_actions" class="sticky right-0 z-[99]"
                     style="flex-shrink: 0; --padding: 0 var(--nve-ref-size-100)"
                 >
                     <nve-button-group container="flat">

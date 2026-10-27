@@ -126,7 +126,11 @@ describe('Table', () => {
     const tableId = 'jest-table'
     const testWindow = window as unknown as {
         htmx?: { process: (element: Element) => void }
-        maestro?: { refreshSharedTooltips: () => void; fetch: typeof fetch }
+        maestro?: {
+            refreshSharedTooltips: () => void
+            fetch: typeof fetch
+            displayNotification: ReturnType<typeof jest.fn>
+        }
     }
     let processHTMX: ReturnType<typeof jest.fn>
 
@@ -141,6 +145,7 @@ describe('Table', () => {
         testWindow.maestro = {
             refreshSharedTooltips: jest.fn(),
             fetch: jest.fn<typeof fetch>(),
+            displayNotification: jest.fn(),
         }
     })
 
@@ -163,6 +168,123 @@ describe('Table', () => {
         expect(() => {
             Table.get(tableId)
         }).toThrow(/not found/)
+    })
+
+    test('keeps the loading state through nested component updates and painted layout', async () => {
+        jest.useFakeTimers()
+        document.body.innerHTML = `<div id="table-${tableId}"><div id="table-content-${tableId}"><render-parent></render-parent></div></div>`
+        const root = document.getElementById(`table-${tableId}`)!
+        const target = document.getElementById(`table-content-${tableId}`)!
+        const parent = target.querySelector('render-parent')!
+        const shadow = parent.attachShadow({ mode: 'open' })
+        shadow.innerHTML = '<render-child></render-child>'
+        let finishChild!: (value: boolean) => void
+        Object.defineProperty(shadow.firstElementChild, 'updateComplete', {
+            value: new Promise<boolean>((resolve) => {
+                finishChild = resolve
+            }),
+        })
+        const xhr = new XMLHttpRequest()
+        new Table(tableId)
+        try {
+            document.dispatchEvent(
+                new CustomEvent('htmx:afterSwap', { detail: { target, xhr } })
+            )
+            document.dispatchEvent(
+                new CustomEvent('htmx:afterRequest', {
+                    detail: { target, xhr },
+                })
+            )
+            expect(root.getAttribute('aria-busy')).toBe('true')
+            document.dispatchEvent(
+                new CustomEvent('htmx:afterSettle', { detail: { target, xhr } })
+            )
+            await jest.advanceTimersByTimeAsync(100)
+            expect(root.hasAttribute('data-rendering')).toBe(true)
+
+            finishChild(true)
+            await jest.advanceTimersByTimeAsync(100)
+            expect(root.hasAttribute('data-rendering')).toBe(false)
+            expect(root.hasAttribute('aria-busy')).toBe(false)
+        } finally {
+            jest.useRealTimers()
+        }
+    })
+
+    test('an older render cannot clear a newer swap and errors release the loading state', async () => {
+        jest.useFakeTimers()
+        document.body.innerHTML = `<div id="table-${tableId}"><div id="table-content-${tableId}"></div></div>`
+        const root = document.getElementById(`table-${tableId}`)!
+        const target = document.getElementById(`table-content-${tableId}`)!
+        const first = new XMLHttpRequest()
+        const second = new XMLHttpRequest()
+        new Table(tableId)
+        try {
+            document.dispatchEvent(
+                new CustomEvent('htmx:afterSwap', {
+                    detail: { target, xhr: first },
+                })
+            )
+            document.dispatchEvent(
+                new CustomEvent('htmx:afterSettle', {
+                    detail: { target, xhr: first },
+                })
+            )
+            document.dispatchEvent(
+                new CustomEvent('htmx:afterSwap', {
+                    detail: { target, xhr: second },
+                })
+            )
+            await jest.advanceTimersByTimeAsync(100)
+            expect(root.hasAttribute('data-rendering')).toBe(true)
+            document.dispatchEvent(
+                new CustomEvent('htmx:onLoadError', {
+                    detail: { target, xhr: second },
+                })
+            )
+            expect(root.hasAttribute('data-rendering')).toBe(false)
+        } finally {
+            jest.useRealTimers()
+        }
+    })
+
+    test('a changing layout releases loading feedback and reports the render failure', async () => {
+        jest.useFakeTimers()
+        document.body.innerHTML = `<div id="table-${tableId}"><div id="table-content-${tableId}"></div></div>`
+        const root = document.getElementById(`table-${tableId}`)!
+        const target = document.getElementById(`table-content-${tableId}`)!
+        let width = 0
+        jest.spyOn(root, 'getBoundingClientRect').mockImplementation(() => {
+            return { x: 0, y: 0, width: ++width, height: 100 } as DOMRect
+        })
+        const queries = jest.spyOn(root, 'querySelectorAll')
+        const xhr = new XMLHttpRequest()
+        new Table(tableId)
+        try {
+            document.dispatchEvent(
+                new CustomEvent('htmx:afterSwap', { detail: { target, xhr } })
+            )
+            document.dispatchEvent(
+                new CustomEvent('htmx:afterSettle', { detail: { target, xhr } })
+            )
+            await jest.advanceTimersByTimeAsync(1100)
+            expect(root.hasAttribute('data-rendering')).toBe(false)
+            expect(root.hasAttribute('aria-busy')).toBe(false)
+            expect(
+                testWindow.maestro!.displayNotification
+            ).toHaveBeenCalledWith({
+                title: 'Could not finish rendering table',
+                description: 'Error: Table layout did not settle',
+                type: 'error',
+            })
+            expect(
+                queries.mock.calls.filter(([selector]) => {
+                    return selector === '*'
+                })
+            ).toHaveLength(1)
+        } finally {
+            jest.useRealTimers()
+        }
     })
 
     // The select lives inside the htmx swap target, so this covers the listener being bound to
@@ -273,6 +395,76 @@ describe('Table', () => {
         expect(processHTMX).toHaveBeenCalledWith(content)
     })
 
+    test('pagination scrolls the table to the top before requesting another page', () => {
+        document.body.innerHTML = `
+            <div id="table-${tableId}">
+                <div data-role="table-pagination">
+                    <button hx-get="/table?page=2"><span>Next</span></button>
+                </div>
+            </div>
+        `
+        const tableElement = document.getElementById(`table-${tableId}`)!
+        let scrollOptions: ScrollIntoViewOptions | undefined
+        tableElement.scrollIntoView = function recordScroll(
+            options?: boolean | ScrollIntoViewOptions
+        ) {
+            if (typeof options !== 'boolean') {
+                scrollOptions = options
+            }
+        }
+        new Table(tableId)
+
+        document.querySelector<HTMLElement>('button span')!.click()
+
+        expect(scrollOptions).toEqual({ behavior: 'auto', block: 'start' })
+    })
+
+    test.each(['pagination', 'page-size', 'filter'])(
+        'settled viewport renders reset scrolling for page changes: %s',
+        async (sourceType) => {
+            jest.useFakeTimers()
+            document.body.innerHTML = `
+                <div id="table-${tableId}" data-fit-viewport>
+                    <div id="table-content-${tableId}"><nve-grid></nve-grid></div>
+                    <div ${sourceType === 'pagination' ? 'data-role="table-pagination"' : ''}>
+                        ${sourceType === 'page-size' ? '<select name="page_size"></select>' : '<button>Update</button>'}
+                    </div>
+                </div>
+            `
+            const target = document.getElementById(`table-content-${tableId}`)!
+            const grid = target.querySelector('nve-grid')!
+            const scrollTo = jest.fn()
+            grid.scrollTo = scrollTo
+            const source = document.querySelector('button, select')!
+            const xhr = new XMLHttpRequest()
+            new Table(tableId)
+            try {
+                document.dispatchEvent(
+                    new CustomEvent('htmx:afterSwap', {
+                        detail: { target, xhr },
+                    })
+                )
+                document.dispatchEvent(
+                    new CustomEvent('htmx:afterSettle', {
+                        detail: { target, xhr, requestConfig: { elt: source } },
+                    })
+                )
+                expect(scrollTo).not.toHaveBeenCalled()
+                await jest.advanceTimersByTimeAsync(100)
+                if (sourceType !== 'filter') {
+                    expect(scrollTo).toHaveBeenCalledWith({
+                        top: 0,
+                        behavior: 'instant',
+                    })
+                } else {
+                    expect(scrollTo).not.toHaveBeenCalled()
+                }
+            } finally {
+                jest.useRealTimers()
+            }
+        }
+    )
+
     test('getSelectedRows reflects checkbox change', () => {
         document.body.innerHTML = `
             <div id="table-${tableId}">
@@ -360,6 +552,58 @@ describe('Table', () => {
             </div>
         </div>`
     }
+
+    test.each([false, true])(
+        'render settlement waits only for active deferred details (restored=%s)',
+        async (restored) => {
+            jest.useFakeTimers()
+            deferredTable()
+            const root = document.getElementById(`table-${tableId}`)!
+            root.setAttribute('data-fit-viewport', '')
+            const target = document.getElementById(`table-content-${tableId}`)!
+            new Table(tableId)
+            target.innerHTML = deferredRow('row-1')
+            const template = target.querySelector('template')!
+            const component = document.createElement('render-detail')
+            let finishDetail!: (value: boolean) => void
+            Object.defineProperty(component, 'updateComplete', {
+                value: new Promise<boolean>((resolve) => {
+                    finishDetail = resolve
+                }),
+            })
+            template.content.append(component)
+            if (restored) {
+                window.history.replaceState(
+                    {},
+                    '',
+                    '/?expand_subrow=%5B%22row-1%22%5D'
+                )
+            }
+            const xhr = new XMLHttpRequest()
+            try {
+                document.dispatchEvent(
+                    new CustomEvent('htmx:afterSwap', {
+                        detail: { target, xhr },
+                    })
+                )
+                document.dispatchEvent(
+                    new CustomEvent('htmx:afterSettle', {
+                        detail: { target, xhr },
+                    })
+                )
+                await jest.advanceTimersByTimeAsync(100)
+                expect(root.hasAttribute('data-rendering')).toBe(restored)
+                expect(component.isConnected).toBe(restored)
+                expect(processHTMX).toHaveBeenCalledTimes(restored ? 1 : 0)
+                finishDetail(true)
+                await jest.advanceTimersByTimeAsync(100)
+                expect(root.hasAttribute('data-rendering')).toBe(false)
+                expect(root.hasAttribute('aria-busy')).toBe(false)
+            } finally {
+                jest.useRealTimers()
+            }
+        }
+    )
 
     test('deferred details initialize once and retain edited content on reopen', () => {
         deferredTable()

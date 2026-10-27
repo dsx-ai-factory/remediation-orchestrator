@@ -63,6 +63,16 @@
             type="image/vnd.microsoft.icon"
         />
         <style>
+            main.page-content {
+                scrollbar-gutter: stable;
+            }
+            main.page-content:has(> .table-component[data-fit-viewport]) {
+                scrollbar-gutter: auto;
+            }
+            main.page-content:has(> .table-component[data-fit-viewport]) > .page-bottom-spacer {
+                display: none;
+            }
+
             :root {
                 --env-primary-color: {{envColor}};
             }
@@ -314,8 +324,9 @@
             ></div>
             {{if eq (contentLayoutType .) "None"}} {{template "content" .}} {{else}}
             <main
+                class="page-content overflow-y-auto"
                 nve-layout="column gap:sm align:horizontal-stretch"
-                style="padding: var(--nve-ref-space-xs) var(--nve-ref-space-md) var(--nve-ref-space-md); overflow-y: auto; scrollbar-gutter: stable"
+                style="padding: var(--nve-ref-space-xs) var(--nve-ref-space-md) var(--nve-ref-space-md)"
             >
                 {{$description := pageDescription .}}
                 <header nve-layout="column gap:xxs align:horizontal-stretch">
@@ -350,7 +361,7 @@
                 </header>
                 {{template "content" .}}
                 <!-- Empty div to push content to bottom of page -->
-                <div class="w-full text-xs">&nbsp;</div>
+                <div class="page-bottom-spacer w-full text-xs">&nbsp;</div>
             </main>
             {{end}}
         </nve-page>

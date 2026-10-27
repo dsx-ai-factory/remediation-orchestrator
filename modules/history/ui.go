@@ -453,6 +453,7 @@ func (mod *Module) createNodeHistoryTable(ctx context.Context) (*htmlutil.Table,
 	table, err := htmlutil.NewTable(
 		htmlutil.TableOptions{
 			ID:               "node-history",
+			FitViewport:      true,
 			ResizableColumns: true,
 			BasePath:         "/history",
 			PageSizes:        []int{25, 50, 100, 250},

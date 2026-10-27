@@ -144,6 +144,10 @@ export class Table {
     private handleClickCapture: (e: MouseEvent) => void
     private handleChange: (e: Event) => void
     private handleHtmxSettle: (e: Event) => void
+    private handleHtmxSwap: (e: Event) => void
+    private handleHtmxRenderError: (e: Event) => void
+    private renderVersion = 0
+    private requestRenderVersions = new WeakMap<XMLHttpRequest, number>()
     private handleFilterClose: (e: Event) => void
     private handleFilterDropdownOpen: (e: Event) => void
     private handleColumnResizePointerDown: (e: PointerEvent) => void
@@ -187,6 +191,8 @@ export class Table {
         this.handleClickCapture = this.onClickCapture.bind(this)
         this.handleChange = this.onChange.bind(this)
         this.handleHtmxSettle = this.onHtmxSettle.bind(this)
+        this.handleHtmxSwap = this.onHtmxSwap.bind(this)
+        this.handleHtmxRenderError = this.onHtmxRenderError.bind(this)
         this.handleFilterClose = this.onFilterClose.bind(this)
         this.handleFilterDropdownOpen = this.onFilterDropdownOpen.bind(this)
         this.handleColumnResizePointerDown =
@@ -196,6 +202,12 @@ export class Table {
         this.tableEl.addEventListener('click', this.handleClickCapture, true)
         this.tableEl.addEventListener('change', this.handleChange)
         document.addEventListener('htmx:afterSettle', this.handleHtmxSettle)
+        document.addEventListener('htmx:afterSwap', this.handleHtmxSwap)
+        document.addEventListener('htmx:swapError', this.handleHtmxRenderError)
+        document.addEventListener(
+            'htmx:onLoadError',
+            this.handleHtmxRenderError
+        )
         this.tableEl.addEventListener('close', this.handleFilterClose, true)
         this.tableEl.addEventListener('open', this.handleFilterDropdownOpen)
 
@@ -214,6 +226,8 @@ export class Table {
     }
 
     destroy(): void {
+        this.clearRendering(this.renderVersion)
+        this.renderVersion++
         this.infiniteScrollObserver?.disconnect()
         this.infiniteScrollObserver = null
         this.vignetteResizeObserver?.disconnect()
@@ -226,6 +240,15 @@ export class Table {
         this.tableEl.removeEventListener('click', this.handleClickCapture, true)
         this.tableEl.removeEventListener('change', this.handleChange)
         document.removeEventListener('htmx:afterSettle', this.handleHtmxSettle)
+        document.removeEventListener('htmx:afterSwap', this.handleHtmxSwap)
+        document.removeEventListener(
+            'htmx:swapError',
+            this.handleHtmxRenderError
+        )
+        document.removeEventListener(
+            'htmx:onLoadError',
+            this.handleHtmxRenderError
+        )
         this.tableEl.removeEventListener('close', this.handleFilterClose, true)
         this.tableEl.removeEventListener('open', this.handleFilterDropdownOpen)
         this.tableEl.removeEventListener(
@@ -302,6 +325,7 @@ export class Table {
         }
 
         const attach = (scrollbox: HTMLElement) => {
+            if (Table.instances[this.tableId] !== this) return
             scrollbox.addEventListener('scroll', () => update(scrollbox), {
                 passive: true,
             })
@@ -322,7 +346,51 @@ export class Table {
             const cardFooter =
                 container.querySelector<HTMLElement>('nve-card-footer')
 
+            const main = this.tableEl.hasAttribute('data-fit-viewport')
+                ? this.tableEl.closest('main')
+                : null
+            const grid = container.querySelector<HTMLElement>('nve-grid')
+            const card = container.querySelector<HTMLElement>('nve-card')
+
             const updateLayout = () => {
+                if (main && grid && card) {
+                    const gridRect = grid.getBoundingClientRect()
+                    const footerSpace =
+                        card.getBoundingClientRect().bottom - gridRect.bottom
+                    const trailingSpace = Math.max(
+                        0,
+                        ...Array.from(main.children, (child) => {
+                            return (
+                                child.getBoundingClientRect().bottom -
+                                this.tableEl.getBoundingClientRect().bottom
+                            )
+                        })
+                    )
+                    // Account for existing outer scroll so resizing cannot grow the table in a loop.
+                    const height = Math.max(
+                        160,
+                        Math.floor(
+                            main.getBoundingClientRect().bottom -
+                                gridRect.top -
+                                main.scrollTop -
+                                footerSpace -
+                                trailingSpace -
+                                parseFloat(getComputedStyle(main).paddingBottom)
+                        )
+                    )
+                    const value = `${height}px`
+                    if (
+                        container.style.getPropertyValue(
+                            '--maestro-table-scroll-height'
+                        ) !== value
+                    ) {
+                        container.style.setProperty(
+                            '--maestro-table-scroll-height',
+                            value
+                        )
+                    }
+                    scrollbox.style.overscrollBehaviorY = 'contain'
+                }
                 const multiselectWidth = multiselectCol?.offsetWidth ?? 0
                 if (multiselectWidth > 0) {
                     container.style.setProperty(
@@ -331,15 +399,27 @@ export class Table {
                     )
                 }
                 const actionsWidth = actionsCol?.offsetWidth ?? 0
+                container.style.setProperty(
+                    '--maestro-row-actions-column-width',
+                    `${actionsWidth}px`
+                )
                 const stickyWidth =
                     actionsWidth + (accordionCol?.offsetWidth ?? 0)
                 if (stickyWidth > 0) {
                     scrollbox.style.scrollPaddingRight = `${stickyWidth}px`
-                    container.style.setProperty(
-                        '--sticky-column-width',
-                        `${stickyWidth}px`
-                    )
                 }
+                // Pinned cells end before the scrollbar; their widths alone do not
+                // locate the shadow relative to the outer table container.
+                const firstPinnedCol = accordionCol ?? actionsCol
+                const controlsLeft = firstPinnedCol
+                    ? firstPinnedCol.getBoundingClientRect().left
+                    : scrollbox.getBoundingClientRect().left +
+                      scrollbox.clientLeft +
+                      scrollbox.clientWidth
+                container.style.setProperty(
+                    '--sticky-column-width',
+                    `${container.getBoundingClientRect().right - controlsLeft}px`
+                )
                 if (cardContent) {
                     const containerRect = container.getBoundingClientRect()
                     const contentRect = cardContent.getBoundingClientRect()
@@ -360,7 +440,7 @@ export class Table {
                 updateLayout()
             })
             this.vignetteResizeObserver.observe(scrollbox)
-            const grid = container.querySelector('nve-grid')
+            if (main) this.vignetteResizeObserver.observe(main)
             if (grid) this.vignetteResizeObserver.observe(grid)
             if (cardHeader) this.vignetteResizeObserver.observe(cardHeader)
             if (cardFooter) this.vignetteResizeObserver.observe(cardFooter)
@@ -853,6 +933,28 @@ export class Table {
             }
         }
 
+        const paginationControl = e
+            .composedPath()
+            .find((element): element is HTMLElement => {
+                return (
+                    element instanceof HTMLElement &&
+                    element.hasAttribute('hx-get') &&
+                    element.closest('[data-role="table-pagination"]') !== null
+                )
+            })
+        if (paginationControl) {
+            if (this.tableEl.hasAttribute('data-fit-viewport')) {
+                this.tableEl
+                    .querySelector('nve-grid')
+                    ?.scrollTo({ top: 0, behavior: 'instant' })
+            } else {
+                this.tableEl.scrollIntoView({
+                    behavior: 'auto',
+                    block: 'start',
+                })
+            }
+        }
+
         if (target.getAttribute('data-role') === 'multiselect-checkbox') {
             this.lastClickEvent = e
             return
@@ -953,8 +1055,141 @@ export class Table {
         }
     }
 
+    private onHtmxSwap(evt: Event): void {
+        const { target, xhr } = (
+            evt as CustomEvent<{
+                target: HTMLElement
+                xhr: XMLHttpRequest
+            }>
+        ).detail
+        if (target.id !== `table-content-${this.tableId}`) return
+        this.requestRenderVersions.set(xhr, ++this.renderVersion)
+        this.tableEl.setAttribute('data-rendering', '')
+        this.tableEl.setAttribute('aria-busy', 'true')
+    }
+
+    private onHtmxRenderError(evt: Event): void {
+        const { xhr } = (evt as CustomEvent<{ xhr: XMLHttpRequest }>).detail
+        const version = this.requestRenderVersions.get(xhr)
+        if (version !== undefined) {
+            this.requestRenderVersions.delete(xhr)
+            this.clearRendering(version)
+        }
+    }
+
+    private clearRendering(version: number): void {
+        if (version !== this.renderVersion) return
+        this.tableEl.removeAttribute('data-rendering')
+        this.tableEl.removeAttribute('aria-busy')
+    }
+
+    private async finishRendering(
+        version: number,
+        resetScroll: boolean
+    ): Promise<void> {
+        let previousLayout = ''
+        let stableFrames = 0
+        let layoutFrames = 0
+        let elements: (Element & {
+            updateComplete?: Promise<boolean>
+            isUpdatePending?: boolean
+        })[] = []
+        let refreshComponents = true
+        try {
+            while (version === this.renderVersion && this.tableEl.isConnected) {
+                // Discover shadow children again after their parents update, but avoid
+                // walking every cell on frames that only settle column geometry.
+                if (refreshComponents) {
+                    const roots: (Element | ShadowRoot)[] = [this.tableEl]
+                    elements = []
+                    for (let i = 0; i < roots.length; i++) {
+                        for (const element of roots[i].querySelectorAll('*')) {
+                            if (element.localName.includes('-'))
+                                elements.push(element)
+                            if (element.shadowRoot)
+                                roots.push(element.shadowRoot)
+                        }
+                    }
+                    const pending = elements.some((element) => {
+                        return element.isUpdatePending
+                    })
+                    await Promise.all(
+                        elements
+                            .map((element) => {
+                                return element.updateComplete
+                            })
+                            .filter((update): update is Promise<boolean> => {
+                                return update !== undefined
+                            })
+                    )
+                    refreshComponents = pending
+                }
+                await new Promise<void>((resolve) => {
+                    requestAnimationFrame(() => {
+                        resolve()
+                    })
+                })
+                if (version !== this.renderVersion || !this.tableEl.isConnected)
+                    return
+
+                // A continuously changing layout must not leave a blocking mask forever.
+                if (++layoutFrames > 60) {
+                    throw new Error('Table layout did not settle')
+                }
+                refreshComponents ||= elements.some((element) => {
+                    return element.isUpdatePending
+                })
+
+                // Width restoration and ResizeObservers can change pinned actions after
+                // components render. Require consecutive painted layouts to agree.
+                const layout = [
+                    this.tableEl,
+                    ...this.tableEl.querySelectorAll(
+                        'nve-grid-header, nve-grid-column'
+                    ),
+                ]
+                    .map((element) => {
+                        const { x, y, width, height } =
+                            element.getBoundingClientRect()
+                        return `${x},${y},${width},${height}`
+                    })
+                    .join(';')
+                if (
+                    layout === previousLayout &&
+                    !refreshComponents &&
+                    this.flexFillerRaf === null
+                ) {
+                    stableFrames++
+                    if (stableFrames >= 2) {
+                        // Morphing and focus restoration can move the new grid after
+                        // the click-time reset. Reset pagination once layout settles.
+                        if (
+                            resetScroll &&
+                            this.tableEl.hasAttribute('data-fit-viewport')
+                        ) {
+                            this.tableEl.querySelector('nve-grid')!.scrollTo({
+                                top: 0,
+                                behavior: 'instant',
+                            })
+                        }
+                        return
+                    }
+                } else {
+                    stableFrames = 0
+                }
+                previousLayout = layout
+            }
+        } finally {
+            this.clearRendering(version)
+        }
+    }
+
     private onHtmxSettle(evt: Event): void {
-        const customEvt = evt as CustomEvent<{ target: HTMLElement }>
+        const customEvt = evt as CustomEvent<{
+            target: HTMLElement
+            xhr?: XMLHttpRequest
+            requestConfig?: { elt: HTMLElement }
+        }>
         const contentEl = document.getElementById(
             `table-content-${this.tableId}`
         )
@@ -963,17 +1198,43 @@ export class Table {
             (customEvt.detail.target === contentEl ||
                 contentEl.contains(customEvt.detail.target))
         ) {
-            this.updateUI()
-            // URL (HX-Push-Url) reflects server-filtered expand_subrow; resync so session
-            // and hidden inputs match after pagination, even though those hiddens sit
-            // outside the swapped fragment.
-            this.resyncAccordionFromURL()
-            this.restoreAccordionState()
-            this.applyColumnVisibility()
-            this.restoreColumnWidths()
-            window.maestro.refreshSharedTooltips()
-            this.setupInfiniteScroll()
-            this.setupScrollVignette()
+            const xhr = customEvt.detail.xhr
+            const version = xhr
+                ? this.requestRenderVersions.get(xhr)
+                : undefined
+            try {
+                this.updateUI()
+                // URL (HX-Push-Url) reflects server-filtered expand_subrow; resync so session
+                // and hidden inputs match after pagination, even though those hiddens sit
+                // outside the swapped fragment.
+                this.resyncAccordionFromURL()
+                this.restoreAccordionState()
+                this.applyColumnVisibility()
+                this.restoreColumnWidths()
+                window.maestro.refreshSharedTooltips()
+                this.setupInfiniteScroll()
+                this.setupScrollVignette()
+                if (xhr && version !== undefined) {
+                    this.requestRenderVersions.delete(xhr)
+                    const source = customEvt.detail.requestConfig?.elt
+                    const resetScroll = Boolean(
+                        source?.closest('[data-role="table-pagination"]') ||
+                        source?.matches('select[name="page_size"]')
+                    )
+                    void this.finishRendering(version, resetScroll).catch(
+                        (error: unknown) => {
+                            window.maestro.displayNotification({
+                                title: 'Could not finish rendering table',
+                                description: String(error),
+                                type: 'error',
+                            })
+                        }
+                    )
+                }
+            } catch (error) {
+                if (version !== undefined) this.clearRendering(version)
+                throw error
+            }
         }
     }
 

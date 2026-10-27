@@ -293,6 +293,7 @@ type RowClassFormatter func(row any, allRows []any) string
 
 // TableOptions contains settings for creating a new table
 type TableOptions struct {
+	FitViewport           bool                      // Keeps headers and pagination visible by scrolling rows within the available main area.
 	ID                    string                    // Unique ID for the table (used for htmx targeting)
 	Title                 string                    // Optional title displayed in the card header
 	Subtitle              string                    // Optional subtitle/description below the title (e.g. "X racks in this workflow")
@@ -425,6 +426,7 @@ type TableState struct {
 	ExtraQueryParamValues     map[string]string  // One state map keeps rendered inputs and pushed URLs consistent
 	GroupBy                   string             // Active group-by column ID
 	Groups                    []RowGroup         // Grouped row data (nil when not grouping)
+	FitViewport               bool               // Prevents partial renders from losing the viewport constraint chosen for the page.
 	Compact                   bool               // When true, grid min-height is omitted (from TableOptions.Compact)
 	ResizableColumns          bool               // When true, users can drag column edges to resize them (widths saved to localStorage)
 }
@@ -1062,6 +1064,7 @@ func (t *Table) RenderWithRequest(r *http.Request) (template.HTML, error) {
 		ExtraQueryParamValues: t.collectExtraQueryParams(r),
 		GroupBy:               req.GroupBy,
 		Groups:                groups,
+		FitViewport:           t.options.FitViewport,
 		Compact:               t.options.Compact,
 		ResizableColumns:      t.options.ResizableColumns,
 	}
@@ -1224,6 +1227,7 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ExtraQueryParamValues: t.collectExtraQueryParams(r),
 		GroupBy:               req.GroupBy,
 		Groups:                groups,
+		FitViewport:           t.options.FitViewport,
 		Compact:               t.options.Compact,
 		ResizableColumns:      t.options.ResizableColumns,
 	}
