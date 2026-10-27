@@ -122,6 +122,14 @@ func Select(ctx workflow.Context, conditionals []*Conditional, options *Options)
 		selector.Select(cctx)
 		cancel()
 
+		// Canceled timers are ready too. Do not dispatch their handlers when
+		// the parent was canceled; preserve the old behavior during replay.
+		if workflow.GetVersion(ctx, "patterns-select-cancellation", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+			if err := ctx.Err(); err != nil {
+				return nil, fmt.Errorf("select canceled: %w", err)
+			}
+		}
+
 		// process the selection
 		if selected != nil {
 			var metadata *Metadata
