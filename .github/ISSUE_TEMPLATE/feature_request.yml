@@ -9,10 +9,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        Remediation Orchestrator is currently not accepting contributions.
-        Suggestions do not guarantee adoption, a release commitment, or a response timeframe.
         Describe the user problem before proposing a solution.
-        Read the [proposal policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md) before preparing changes.
+        Read the [contribution guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md) before preparing changes.
         Do not include confidential plans, internal endpoints, credentials, personal data, or production data.
   - type: textarea
     id: problem

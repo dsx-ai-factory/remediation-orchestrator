@@ -96,6 +96,7 @@ exports_files([
     ".github/scripts/codeql_report.js",
     ".github/scripts/release.py",
     ".nvmrc",
+    "CONTRIBUTING.md",
     "LICENSE",
     "MODULE.bazel",
     "RELEASE.md",

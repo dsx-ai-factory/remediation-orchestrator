@@ -3,6 +3,11 @@
 
 # NVIDIA Remediation Orchestrator
 
+**Status:** This repository is being prepared for the Apache-2.0 distribution of
+Remediation Orchestrator. It currently contains a generated snapshot of the primary
+source tree. Changes made directly here can be replaced by the next projection.
+This snapshot does not announce public availability or production support.
+
 NVIDIA Remediation Orchestrator (NRO) is a repair, remediation, and maintenance engine for GPU
 infrastructure. It runs the automation that starts when a node is marked faulty
 or flagged for maintenance: diagnose the issue, take a remediation step, and
@@ -10,12 +15,6 @@ either return the node to service or hand it off through a ticket.
 
 Commands and configuration retain the historical `maestro` name, including
 `//cmd/maestro` and `MAESTRO_*` environment variables.
-
-**Status:** This source tree is prepared for the Apache-2.0 distribution of
-Remediation Orchestrator. It is a generated snapshot of the primary source tree;
-changes made here are replaced by the next projection. See
-[Contributing](#contributing) for the current feedback process. Preparing this
-source tree does not announce public availability or production support.
 
 ## Table of contents
 
@@ -70,7 +69,7 @@ The breakfix quickstart runs a disposable MiniSlurm cluster and BCM simulator,
 then loads the example entrypoint, poller, and agent-assisted remediation scripts.
 It requires Docker Buildx, at least 8 GiB of Docker memory and 10 GiB of free
 space, and an OpenAI-compatible LLM endpoint with a model capable of generating Starlark. A local
-endpoint can be used; no particular hosted provider is required.
+endpoint can be used. No particular hosted provider is required.
 
 ```sh
 git clone https://github.com/dsx-ai-factory/remediation-orchestrator.git
@@ -83,8 +82,8 @@ export LLM_MODEL="<model-id>"
 bazelisk run //examples/quickstart
 ```
 
-The command builds NRO, its production frontend, and the simulators; starts
-PostgreSQL and Temporal; waits for worker inventory; and submits remediation
+The command builds NRO, its production frontend, and the simulators. It starts
+PostgreSQL and Temporal, waits for worker inventory, and submits remediation
 for `worker-1`. The first build downloads toolchains and builds MiniSlurm from
 source, so allow several minutes. Later runs reuse build caches.
 
@@ -92,7 +91,7 @@ Open [NRO](http://localhost:6787), [Temporal UI](http://localhost:8080),
 and the [agent debug page](http://localhost:6787/system/agents). The command
 prints workflow IDs and links. Follow the drain request, poller, `remediate_node`,
 and agent child workflow in Temporal. A successful remediation returns the
-worker to service; an unsuccessful investigation can leave it drained with
+worker to service. An unsuccessful investigation can leave it drained with
 `needs_attention`. Poller completion alone does not prove remediation succeeded.
 
 Keep the command running while inspecting the UI. `Ctrl-C` stops its processes
@@ -105,7 +104,7 @@ See [Getting Started](docs/docs/getting-started/index.mdx) for troubleshooting
 and timeout configuration, or the [breakfix example](examples/starlark/breakfix/README.md)
 for manual setup. For a simpler credential-free simulation, use
 `config_files/examples/local_demo.toml` with
-`--load-scripts-from-folder=examples/starlark/local_demo`; that simulation does
+`--load-scripts-from-folder=examples/starlark/local_demo`. That simulation does
 not exercise Slurm, BCM, or the agent.
 
 To build without starting the service, or run the repository's tests:
@@ -123,7 +122,7 @@ bazelisk build //docs:build
 ```
 
 See [Pages setup](.github/PAGES.md) for publishing and custom-domain configuration.
-The independent Helm module has its own CI workflow; root `//...` does not
+The independent Helm module has its own CI workflow. Root `//...` does not
 cover it.
 
 To build the container image (including production frontend assets):
@@ -147,9 +146,9 @@ Build `//cmd/maestro:maestro.image.index` to produce both AMD64 and ARM64 images
 Deploy on Kubernetes with the [Helm deployment guide](helm/README.md). Start with
 its [Local K8s quick start](helm/docs/quick-start/local-k8s.md), or the
 [Shared K8s quick start](helm/docs/quick-start/shared-k8s.md) for an existing cluster.
-Native Helmfile needs no Bazel; the [Bazel module guide](helm/BAZEL.md) is for
+Native Helmfile needs no Bazel. The [Bazel module guide](helm/BAZEL.md) is for
 consumers and contributors. Evaluation deployments require your own
-configuration and credentials; review rendered manifests before deploying.
+configuration and credentials. Review rendered manifests before deploying.
 
 `helm/` is an independent Bazel module with its own version pin. From the
 repository root, validate it without deploying or pushing artifacts:
@@ -214,14 +213,14 @@ supported types and workflow registration options.
 ## How it works
 
 An HTTP request starts a registered Starlark workflow. The script expresses
-the business logic; Go modules perform reusable operations; Temporal records
+the business logic. Go modules perform reusable operations. Temporal records
 execution history and coordinates durable work.
 
 - **Scripts** describe what to check, which actions to take, and in what order.
   Starlark uses Python-like syntax with deterministic execution.
 - **Workflows** expose entrypoints through `register_workflow(function)` at
   `POST /api/v1/script/{scriptName}/{functionName}`. Use
-  `temporal.schedule(...)` for scheduled work; see the
+  `temporal.schedule(...)` for scheduled work. See the
   [scheduling example](docs/docs/guides/script-development.md#cron-schedules).
 - **Modules** expose Go implementations to Starlark and handle external APIs,
   authentication, retries, and telemetry.
@@ -235,7 +234,7 @@ details.
 Scripts can share functions and values with `load()`. Dependency versions are
 pinned when the importing script is uploaded, and circular dependencies are
 rejected during validation. Updating an imported script does not change the
-versions used by an existing root script; upload the root script again to
+versions used by an existing root script. Upload the root script again to
 adopt the updated dependencies. Older script versions without pinned
 dependencies retain latest-version lookup.
 
@@ -288,7 +287,7 @@ The [modules](modules/) directory holds every module in this snapshot.
 
 A module is included only after its source, dependencies, and external
 interfaces are suitable for the public projection. Inclusion does not enable
-a module automatically; integrations may require additional configuration,
+a module automatically. Integrations may require additional configuration,
 credentials, or services. Documentation coverage varies by module.
 
 Two starting points for exploring the module interfaces:
@@ -325,22 +324,16 @@ deploying scripts.
 
 ## Releases and governance
 
-This distribution is delivered as generated snapshots.
-[GOVERNANCE.md](GOVERNANCE.md) describes the intended decision process,
-maintainer roles, and release policy for a future public release. That model
-targets Semantic Versioning and at least one scheduled minor release per
-quarter, with patch and security releases as needed. The cadence is a planning
-target, not a delivery or support commitment.
+[GOVERNANCE.md](GOVERNANCE.md) describes the decision process, maintainer roles,
+and release policy. The project follows Semantic Versioning and targets at least
+one scheduled minor release per quarter, with patch and security releases as
+needed. The cadence is a planning target, not a delivery or support commitment.
 
 ## Contributing
 
-This project is currently not accepting contributions.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the feedback process.
-Issues and pull requests may communicate proposed changes, but pull requests
-cannot be merged directly into this generated repository. Accepted proposals
-are independently implemented in the primary source repository and may appear
-in a later snapshot.
+We welcome contributions beginning November 30, 2026. Fork the repository and
+open a PR for your change.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, testing, and review requirements.
 
 All participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
 

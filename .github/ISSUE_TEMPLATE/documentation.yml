@@ -10,8 +10,8 @@ body:
     attributes:
       value: |
         Documentation feedback is welcome under the
-        [feedback policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
-        No response timeframe is guaranteed. Omit secrets, internal endpoints, confidential information, personal data, and production data.
+        [contribution guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
+        Omit secrets, internal endpoints, confidential information, personal data, and production data.
         Report vulnerabilities privately through [SECURITY.md](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/SECURITY.md).
   - type: input
     id: location

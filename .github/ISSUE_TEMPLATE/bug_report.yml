@@ -2,16 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 
 name: Report a bug
-description: Report a non-security defect in the generated source snapshot.
+description: Report a non-security bug in Remediation Orchestrator.
 title: "[Bug]: "
 labels: ["bug", "needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
-        Remediation Orchestrator is currently not accepting contributions.
-        Issues provide feedback; they do not guarantee adoption or a response timeframe.
-        Review the [feedback policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
+        Review the [contribution guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
         Do not include secrets, confidential information, personal data, or production data.
         Report security vulnerabilities privately through [SECURITY.md](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/SECURITY.md).
   - type: input

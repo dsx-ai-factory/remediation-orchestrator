@@ -1,27 +1,26 @@
-## Private-preview proposal
+<!--
+Explain what this PR changes and why. Give the reviewer enough context to
+understand the problem without reading another thread. Link related issues below.
 
-Remediation Orchestrator is currently not accepting contributions. This pull request is a
-suggestion and review aid, not a contribution that can be merged into this
-generated repository. If NVIDIA adopts the proposal, a maintainer independently
-implements the change in the primary source repository and it may appear in a
-later projection. See the [proposal policy](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/CONTRIBUTING.md).
+Proofread the description, especially if AI wrote it. Remove filler and keep it
+short. Use a Conventional Commits title to identify the type of change.
 
-## Related issue
+Delete these comments before submitting.
+-->
 
-<!-- Link the issue where the problem and suitability for the preview were discussed. -->
+## Related issues
 
-## What and why
+<!-- Link the issue where the proposed change was discussed. -->
 
-<!-- Describe the problem, proposed approach, and effect on local evaluation. -->
+## Testing
 
-## Verification
+<!-- Check what applies. Put test logs and detailed results in a PR comment. -->
 
-<!-- List exact commands, results, and any checks you could not run. -->
+- [ ] Unit tests added or updated
+- [ ] Integration tests added or updated
+- [ ] Manual testing performed
+- [ ] No testing required (documentation only)
 
-## Checklist
+## Additional notes
 
-- [ ] I have read the proposal policy and understand this PR cannot be merged directly.
-- [ ] I have linked the relevant issue and explained the problem and proposed solution.
-- [ ] I have described the checks performed and their results.
-- [ ] I have not included credentials, confidential information, personal data, or production data.
-- [ ] This is not a security vulnerability report; those follow [SECURITY.md](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/SECURITY.md).
+<!-- Add deployment notes or other context the reviewer needs. Keep it short. -->
