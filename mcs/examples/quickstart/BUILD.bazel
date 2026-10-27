@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_binary", "go_test")
+
+go_library(
+    name = "quickstart_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/mcs/examples/quickstart",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//mcs",
+        "//mcs/render",
+        "//mcs/simcore",
+    ],
+)
+
+go_test(
+    name = "quickstart_test",
+    srcs = ["main_test.go"],
+    data = [
+        "cluster.toml",
+        "scenario.toml",
+    ],
+    embed = [":quickstart_lib"],
+    deps = [
+        "//mcs",
+        "//mcs/render",
+    ],
+)
+
+go_binary(
+    name = "quickstart",
+    embed = [":quickstart_lib"],
+    visibility = ["//visibility:public"],
+)

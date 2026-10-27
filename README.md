@@ -110,6 +110,9 @@ for manual setup. For a simpler credential-free simulation, use
 `--load-scripts-from-folder=examples/starlark/local_demo`. That simulation does
 not exercise Slurm, BCM, or the agent.
 
+To exercise stateful break/fix commands against a simulated cluster, follow the
+[MCS quick start](mcs/QUICKSTART.md).
+
 To build without starting the service, or run the repository's tests:
 
 ```sh

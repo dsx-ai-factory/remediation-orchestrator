@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+id = "gpu-reset-recovery"
+initial_state = "triage"
+outcome_mode = "fixed_success"
+unmatched_command = "fail"
+
+[node_state]
+slurm_state = "drained"
+drain_reason = "GPU validation failed"
+gpu_count = 8
+gpu_model = "NVIDIA GPU"
+failing_checks = ["gpu_health"]
+
+[[node_state.fault]]
+id = "gpu.reset_required"
+kind = "gpu"
+component = "GPU0"
+
+[commands]
+"dcgmi diag" = "state"
+"nvidia-smi" = "template"
+"scontrol show node" = "state"
+
+[[action]]
+name = "reset GPU"
+kind = "repair.gpu_reset"
+from = ["triage"]
+to = "post_repair"
+
+[action.on_success]
+clear_faults = ["gpu.reset_required"]
+record_attempt = "gpu_reset"
+
+[[action]]
+name = "validate GPU"
+kind = "validation.dcgmi_diag"
+from = ["post_repair"]
+to = "validated"
+commands_any = ["dcgmi diag"]
+
+[action.on_success]
+clear_checks = ["gpu_health"]
+record_attempt = "dcgmi_diag"
+
+[[action]]
+name = "resume node"
+kind = "slurm.resume"
+from = ["validated"]
+to = "in_service"
+
+[action.on_success]
+set_slurm_state = "idle"
+clear_drain_reason = true
+clear_scenario = true

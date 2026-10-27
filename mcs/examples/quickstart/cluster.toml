@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+gpu_model = "NVIDIA GPU"
+gpus_per_node = 8
+
+[[node]]
+id = "gpu-node-01"
+domain = "rack-01"
+
+[[fault]]
+node = "gpu-node-01"
+scenario = "scenario.toml"
