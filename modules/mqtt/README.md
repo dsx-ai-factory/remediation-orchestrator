@@ -88,3 +88,13 @@ intended to use first.
 Before enabling MQTT beyond the default tenant, rebuild and stale-row cleanup
 should carry tenant context so signalstore rows are restored and removed for all
 tenants, not only the default tenant.
+
+`RuntimeManager` provides a cache for sharing one runtime per tenant within a
+process. Each tenant needs separate connection and subscription state, even
+when its MQTT settings match another tenant's. Tenants can also configure their
+own broker and credentials.
+
+The manager keeps a copy of the first configuration and rejects later loads
+with different settings, leaving the existing runtime alone. Cache lookups do
+not open a broker connection or read signalstore. Module loading is not wired
+to this manager yet; each module instance still creates its own runtime.
