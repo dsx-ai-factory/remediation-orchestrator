@@ -93,18 +93,32 @@ func (c *messageConstructor) ReflectType() reflect.Type {
 }
 
 func (c *messageConstructor) Doc() string {
-	return "Construct " + string(c.spec.newMessage().ProtoReflect().Descriptor().FullName()) + "."
+	return c.spec.documentation + "\nAll fields are optional. None leaves a field unset; supply at most one alternative in each oneof."
 }
 
-// Params omits field listings to bound completion payloads. Constructor calls
-// bind fields directly in ToStarValue and do not use this documentation metadata.
-func (c *messageConstructor) Params(_ *scriptrt.Runtime) ([]scriptrt.ArgType, error) {
-	return nil, nil
+func (c *messageConstructor) Params(rt *scriptrt.Runtime) ([]scriptrt.ArgType, error) {
+	fields := c.spec.newMessage().ProtoReflect().Descriptor().Fields()
+	params := make([]scriptrt.ArgType, 0, fields.Len())
+	for i := range fields.Len() {
+		field := fields.Get(i)
+		fieldType, err := c.registry.fieldType(rt, field)
+		if err != nil {
+			return nil, err
+		}
+		params = append(params, scriptrt.ArgType{
+			Name: string(field.Name()), Type: fieldType, Doc: c.spec.fieldDocumentation[i],
+			Optional: true, Default: starlark.None, ReflectType: reflect.TypeFor[starlark.Value](),
+		})
+	}
+	return params, nil
 }
 
-// Returns omits redundant constructor metadata; RPCs still document their types.
-func (c *messageConstructor) Returns(_ *scriptrt.Runtime) ([]scriptrt.ArgType, error) {
-	return nil, nil
+func (c *messageConstructor) Returns(rt *scriptrt.Runtime) ([]scriptrt.ArgType, error) {
+	typeName, err := c.registry.messageType(rt, c.spec.newMessage().ProtoReflect().Descriptor())
+	if err != nil {
+		return nil, err
+	}
+	return []scriptrt.ArgType{{Name: "message", Type: typeName, Doc: c.spec.documentation}}, nil
 }
 
 // ToStarValue binds optional fields directly because ordinary Go zero-value
@@ -204,12 +218,7 @@ func (r *messageRegistry) wrap(message proto.Message) typedMessage {
 func (r *messageRegistry) starTypes() []scriptrt.StarType {
 	types := make([]scriptrt.StarType, 0, len(r.specs))
 	for _, spec := range r.specs {
-		starType := scriptrt.MakeStarTypeWithName("", r.wrap(spec.newMessage()), "nico.grpc."+spec.name)
-		// Omit model field metadata from documentation to keep completions
-		// below Temporal's query result limit.
-		// This does not change attributes on actual message values.
-		clear(starType.Attrs())
-		types = append(types, starType)
+		types = append(types, scriptrt.MakeStarTypeWithName(spec.documentation, r.wrap(spec.newMessage()), "nico.grpc."+spec.name))
 	}
 	return types
 }

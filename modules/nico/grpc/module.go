@@ -142,7 +142,7 @@ func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), o
 // Doc implements scriptrt.Module.
 func (m *Module) Doc() string {
 	return fmt.Sprintf(
-		"Generated binding for all %d one-request, one-response RPCs in %s at revision %s. Each RPC requires its generated request type and returns its generated response type. Message fields use protobuf names. All fields are optional. None leaves a field unset; supply at most one alternative in each oneof. Constructor fields are omitted from help; refer to the protobuf schema. Request strings may contain `{secret:NAME}` placeholders, which are resolved only inside the activity. The target server may return Unimplemented for unsupported RPCs; %d streaming RPCs are not exposed as activities. API documentation: https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico",
+		"Generated binding for all %d one-request, one-response RPCs in %s at revision %s. Each RPC requires its generated request type and returns its generated response type. Message fields use protobuf names. All fields are optional. None leaves a field unset; supply at most one alternative in each oneof. Request strings may contain `{secret:NAME}` placeholders, which are resolved only inside the activity. The target server may return Unimplemented for unsupported RPCs; %d streaming RPCs are not exposed as activities. API documentation: https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico",
 		len(m.bindings), m.serviceName, m.sourceRevision, len(m.skippedStreamingMethods),
 	)
 }

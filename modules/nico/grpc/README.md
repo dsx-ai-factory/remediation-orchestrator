@@ -63,11 +63,9 @@ print(request.rack_id.id)
 help(nico.grpc.MachineSearchConfig)
 ```
 
-REPL help lists constructor names but omits their field parameters, detailed
-protobuf comments, and model field listings to keep autocomplete payloads small.
-Constructors still accept all fields, and message objects expose them as typed
-attributes. See the [NICo documentation](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico)
-and the protobuf schema for API details.
+REPL help and autocomplete include constructor field parameters, return types,
+protobuf comments, and model field listings. Module documentation is fetched in
+pages so the full catalog can exceed Temporal's per-query response limit.
 
 All constructor fields are optional. Omitted scalar fields use protobuf
 defaults; omitted presence-aware fields are `None`. For a `oneof`, supply at
