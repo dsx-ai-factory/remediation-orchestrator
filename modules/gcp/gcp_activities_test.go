@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/testsuite"
 	"google.golang.org/api/option"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/gcpsim"
@@ -141,6 +143,101 @@ func TestConvertComputePBInstanceToMaintenanceEventIncludesMaintenanceReasons(t 
 	want := []string{"FAILURE_NVLINK", "PLANNED_UPDATE"}
 	if got := event.MaintenanceReasons; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("MaintenanceReasons = %v, want %v", got, want)
+	}
+}
+
+func TestReportFaultySubBlock(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		status                int
+		response              string
+		wantAlreadyInProgress bool
+	}{
+		{
+			name:     "submits immediate switch fault report",
+			status:   http.StatusOK,
+			response: `{"name":"operation-1","status":"PENDING"}`,
+		},
+		{
+			name:                  "accepts report already in progress",
+			status:                http.StatusPreconditionFailed,
+			response:              `{"error":{"code":412,"message":"REPORT_FAULTY_SUBBLOCK_ALREADY_EXISTS: report is already ongoing"}}`,
+			wantAlreadyInProgress: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotRequest computepb.ReservationSubBlocksReportFaultyRequest
+			var gotPath, gotRequestID string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotPath = r.URL.Path
+				gotRequestID = r.URL.Query().Get("requestId")
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("reading request body: %v", err)
+				}
+				if err := protojson.Unmarshal(body, &gotRequest); err != nil {
+					t.Errorf("unmarshalling request body: %v", err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.response))
+			}))
+			t.Cleanup(server.Close)
+
+			client, err := compute.NewReservationSubBlocksRESTClient(context.Background(),
+				option.WithEndpoint(server.URL),
+				option.WithoutAuthentication(),
+			)
+			if err != nil {
+				t.Fatalf("creating reservation sub-blocks client: %v", err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+
+			ga := &gcpActivities{
+				clientProvider: &lazyGCPClientProvider{clients: &gcpClients{reservationSubBlocksClient: client}},
+				config: &ModuleConfig{
+					Project:            testProject,
+					Zone:               testZone,
+					ReservationProject: "reservation-project",
+				},
+			}
+			var suite testsuite.WorkflowTestSuite
+			activityEnv := suite.NewTestActivityEnvironment()
+			activityEnv.RegisterActivity(ga.ReportFaultySubBlock)
+
+			encoded, err := activityEnv.ExecuteActivity(ga.ReportFaultySubBlock, reportFaultySubBlockArgs{
+				Reservation:        "reservation-1",
+				Block:              "block-0001",
+				SubBlock:           "subblock-0001",
+				ReservationProject: "reservation-project",
+				FailureComponent:   "NVLINK_SWITCH",
+				Behavior:           "SWITCH_FAILURE",
+				Description:        "switch connectivity failed",
+				RequestID:          "00000000-0000-4000-8000-000000000001",
+			})
+			if err != nil {
+				t.Fatalf("ReportFaultySubBlock() error = %v", err)
+			}
+			var result reportFaultySubBlockResult
+			if err := encoded.Get(&result); err != nil {
+				t.Fatalf("failed to decode result: %v", err)
+			}
+			if result.AlreadyInProgress != tc.wantAlreadyInProgress {
+				t.Errorf("AlreadyInProgress = %v, want %v", result.AlreadyInProgress, tc.wantAlreadyInProgress)
+			}
+			if gotPath != "/compute/v1/projects/reservation-project/zones/test-zone/reservations/reservation-1/reservationBlocks/block-0001/reservationSubBlocks/subblock-0001/reportFaulty" { // oss-allow: private-surface public Google Compute API path
+				t.Errorf("request path = %q", gotPath)
+			}
+			if gotRequestID != "00000000-0000-4000-8000-000000000001" {
+				t.Errorf("requestId = %q", gotRequestID)
+			}
+			if gotRequest.GetDisruptionSchedule() != "IMMEDIATE" || gotRequest.GetFailureComponent() != "NVLINK_SWITCH" {
+				t.Errorf("request = %+v", &gotRequest)
+			}
+			if reasons := gotRequest.GetFaultReasons(); len(reasons) != 1 || reasons[0].GetBehavior() != "SWITCH_FAILURE" || reasons[0].GetDescription() != "switch connectivity failed" {
+				t.Errorf("fault reasons = %+v", reasons)
+			}
+		})
 	}
 }
 

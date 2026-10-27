@@ -131,6 +131,7 @@ func NewModule(config *ModuleConfig, temporalWorker worker.Worker, getEntrypoint
 		ScheduleToClose: 4 * 7 * 24 * time.Hour,
 	}, temporalutil.WithSlowPollingRetryPolicy())
 	mod.performMaintenanceOnSubBlockFn = temporalutil.RegisterActivity(temporalWorker, "gcp", "perform_maintenance_on_subblock", ga.PerformMaintenanceOnSubBlock, temporalutil.DefaultFastTimeout)
+	mod.reportFaultySubBlockFn = temporalutil.RegisterActivity(temporalWorker, "gcp", "report_faulty_subblock", ga.ReportFaultySubBlock, temporalutil.DefaultFastTimeout)
 	mod.describeSubBlockFn = temporalutil.RegisterActivity(temporalWorker, "gcp", "describe_subblock", ga.DescribeSubBlock, temporalutil.DefaultFastTimeout)
 	mod.listReservationsFn = temporalutil.RegisterActivity(temporalWorker, "gcp", "list_reservations", ga.ListReservations, temporalutil.DefaultFastTimeout)
 	mod.listReservationBlocksFn = temporalutil.RegisterActivity(temporalWorker, "gcp", "list_reservation_blocks", ga.ListReservationBlocks, temporalutil.DefaultFastTimeout)
@@ -224,6 +225,7 @@ type Module struct {
 	checkInstanceHasNoMaintenanceFn     temporalutil.ExecuteActivityFunc[checkInstanceHasNoMaintenanceArgs, checkInstanceHasNoMaintenanceResult]
 	checkDomainInfraHealthyFn           temporalutil.ExecuteActivityFunc[checkDomainInfraHealthyArgs, checkDomainInfraHealthyResult]
 	performMaintenanceOnSubBlockFn      temporalutil.ExecuteActivityFunc[performMaintenanceOnSubBlockArgs, performMaintenanceOnSubBlockResult]
+	reportFaultySubBlockFn              temporalutil.ExecuteActivityFunc[reportFaultySubBlockArgs, reportFaultySubBlockResult]
 	describeSubBlockFn                  temporalutil.ExecuteActivityFunc[describeSubBlockArgs, describeSubBlockResult]
 	listReservationsFn                  temporalutil.ExecuteActivityFunc[listReservationsArgs, listReservationsResult]
 	listReservationBlocksFn             temporalutil.ExecuteActivityFunc[listReservationBlocksArgs, listReservationBlocksResult]
@@ -1046,6 +1048,79 @@ func (sm *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarD
 					return fmt.Errorf("failed to perform maintenance on reservation sub-block: %w", err)
 				}
 				l.Info("activity completed successfully")
+				return nil
+			},
+		),
+		"SUBBLOCK_FAILURE_COMPONENT_NVLINK_SWITCH": scriptrt.MakeStarValue(
+			"Failure component for an NVLink switch fault reported by report_faulty_subblock.",
+			computepb.ReservationSubBlocksReportFaultyRequest_NVLINK_SWITCH.String(),
+		),
+		"SUBBLOCK_FAULT_BEHAVIOR_SWITCH_FAILURE": scriptrt.MakeStarValue(
+			"Fault behavior for a switch failure reported by report_faulty_subblock.",
+			computepb.ReservationSubBlocksReportFaultyRequestFaultReason_SWITCH_FAILURE.String(),
+		),
+		"report_faulty_subblock": scriptrt.MakeStarFn(
+			"Report a reservation sub-block as faulty with an immediate disruption schedule and wait for the report operation to finish. An already-running report for the same sub-block is treated as success.",
+			[]scriptrt.Param{
+				{Name: "reservation", Doc: "The reservation name."},
+				{Name: "subblock", Doc: "The reservation sub-block name."},
+				{Name: "block", Doc: "The reservation block name."},
+				{Name: "failure_component", Doc: "The component that experienced the fault."},
+				{Name: "behavior", Doc: "The observed fault behavior."},
+				{Name: "description", Doc: "Details about the observed fault."},
+				{Name: "reservation_project", Doc: "The project that owns the reservation.", Optional: true, Default: ""},
+				{Name: "zone", Doc: "The zone of the reservation.", Optional: true, Default: ""},
+			},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, reservation, subBlock, block, failureComponent, behavior, description, reservationProject, zone string) error {
+				failureComponentValue, ok := computepb.ReservationSubBlocksReportFaultyRequest_FailureComponent_value[failureComponent]
+				if !ok || failureComponentValue == int32(computepb.ReservationSubBlocksReportFaultyRequest_UNDEFINED_FAILURE_COMPONENT) || failureComponentValue == int32(computepb.ReservationSubBlocksReportFaultyRequest_FAILURE_COMPONENT_UNSPECIFIED) {
+					return fmt.Errorf("unsupported sub-block failure component %q", failureComponent)
+				}
+				behaviorValue, ok := computepb.ReservationSubBlocksReportFaultyRequestFaultReason_Behavior_value[behavior]
+				if !ok || behaviorValue == int32(computepb.ReservationSubBlocksReportFaultyRequestFaultReason_UNDEFINED_BEHAVIOR) || behaviorValue == int32(computepb.ReservationSubBlocksReportFaultyRequestFaultReason_FAULT_BEHAVIOR_UNSPECIFIED) {
+					return fmt.Errorf("unsupported sub-block fault behavior %q", behavior)
+				}
+				if strings.TrimSpace(description) == "" {
+					return fmt.Errorf("sub-block fault description cannot be empty")
+				}
+
+				l.Info("reporting reservation sub-block as faulty",
+					slog.String("reservation", reservation),
+					slog.String("block", block),
+					slog.String("subblock", subBlock),
+					slog.String("failure_component", failureComponent),
+					slog.String("behavior", behavior),
+					slog.String("reservation_project", reservationProject),
+					slog.String("zone", zone))
+
+				result, err := sm.reportFaultySubBlockFn(ctx, reportFaultySubBlockArgs{
+					Reservation:        reservation,
+					Block:              block,
+					SubBlock:           subBlock,
+					ReservationProject: reservationProject,
+					Zone:               zone,
+					FailureComponent:   failureComponent,
+					Behavior:           behavior,
+					Description:        description,
+					RequestID:          workflow.GetInfo(ctx).WorkflowExecution.RunID,
+				}).Get(ctx)
+				if err != nil {
+					return fmt.Errorf("failed to report reservation sub-block as faulty: %w", err)
+				}
+				if result.AlreadyInProgress {
+					l.Info("fault report is already in progress for reservation sub-block")
+					return nil
+				}
+
+				_, err = sm.checkOperationDoneFn(ctx, checkOperationDoneArgs{
+					OperationName: result.OperationName,
+					Project:       result.Project,
+					Zone:          result.Zone,
+				}).Get(ctx)
+				if err != nil {
+					return fmt.Errorf("failed waiting for reservation sub-block fault report: %w", err)
+				}
 				return nil
 			},
 		),

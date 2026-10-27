@@ -260,6 +260,7 @@ func (ga *gcpActivities) ReportHostAsFaulty(ctx context.Context, args reportHost
 type (
 	checkOperationDoneArgs struct {
 		OperationName string
+		Project       string
 		Zone          string
 	}
 	checkOperationDoneResult struct{}
@@ -267,6 +268,10 @@ type (
 
 func (ga *gcpActivities) CheckOperationDone(ctx context.Context, args checkOperationDoneArgs) (*checkOperationDoneResult, error) {
 	zone := ga.getZone(args.Zone)
+	project := ga.config.Project
+	if args.Project != "" {
+		project = ga.getReservationProject(args.Project)
+	}
 
 	clients, err := ga.clients(ctx)
 	if err != nil {
@@ -275,7 +280,7 @@ func (ga *gcpActivities) CheckOperationDone(ctx context.Context, args checkOpera
 
 	operation, err := clients.zoneOperationsClient.Get(ctx, &computepb.GetZoneOperationRequest{
 		Operation: args.OperationName,
-		Project:   ga.config.Project,
+		Project:   project,
 		Zone:      zone,
 	})
 	if err != nil {
@@ -304,6 +309,13 @@ func (ga *gcpActivities) CheckOperationDone(ctx context.Context, args checkOpera
 	}
 
 	return &checkOperationDoneResult{}, nil
+}
+
+const reportFaultySubBlockAlreadyExists = "REPORT_FAULTY_SUBBLOCK_ALREADY_EXISTS"
+
+func isReportFaultySubBlockAlreadyExistsError(err error) bool {
+	var apiError *googleapi.Error
+	return errors.As(err, &apiError) && strings.Contains(apiError.Message, reportFaultySubBlockAlreadyExists)
 }
 
 type (
@@ -875,6 +887,94 @@ func (ga *gcpActivities) PerformMaintenanceOnSubBlock(ctx context.Context, args 
 	l.Info("PerformMaintenanceOnSubBlock completed successfully")
 
 	return &performMaintenanceOnSubBlockResult{}, nil
+}
+
+type (
+	reportFaultySubBlockArgs struct {
+		Zone               string
+		Reservation        string
+		Block              string
+		SubBlock           string
+		ReservationProject string
+		FailureComponent   string
+		Behavior           string
+		Description        string
+		RequestID          string
+	}
+	reportFaultySubBlockResult struct {
+		OperationName     string
+		AlreadyInProgress bool
+		Project           string
+		Zone              string
+	}
+)
+
+func (ga *gcpActivities) ReportFaultySubBlock(ctx context.Context, args reportFaultySubBlockArgs) (*reportFaultySubBlockResult, error) {
+	l := activity.GetLogger(ctx)
+	zone := ga.getZone(args.Zone)
+	reservationProject := ga.getReservationProject(args.ReservationProject)
+
+	if args.Reservation == "" {
+		return nil, fmt.Errorf("reservation cannot be empty")
+	}
+	if args.Block == "" {
+		return nil, fmt.Errorf("block cannot be empty")
+	}
+	if args.SubBlock == "" {
+		return nil, fmt.Errorf("subblock cannot be empty")
+	}
+	if reservationProject == "" {
+		return nil, fmt.Errorf("reservation project cannot be empty")
+	}
+	if args.FailureComponent == "" {
+		return nil, fmt.Errorf("failure component cannot be empty")
+	}
+	if args.Behavior == "" {
+		return nil, fmt.Errorf("fault behavior cannot be empty")
+	}
+
+	req := &computepb.ReportFaultyReservationSubBlockRequest{
+		Project:             reservationProject,
+		Zone:                zone,
+		ParentName:          reservationBlockParentName(args.Reservation, args.Block),
+		ReservationSubBlock: args.SubBlock,
+		ReservationSubBlocksReportFaultyRequestResource: &computepb.ReservationSubBlocksReportFaultyRequest{
+			DisruptionSchedule: ptr(computepb.ReservationSubBlocksReportFaultyRequest_IMMEDIATE.String()),
+			FailureComponent:   &args.FailureComponent,
+			FaultReasons: []*computepb.ReservationSubBlocksReportFaultyRequestFaultReason{{
+				Behavior:    &args.Behavior,
+				Description: &args.Description,
+			}},
+		},
+	}
+	if args.RequestID != "" {
+		req.RequestId = &args.RequestID
+	}
+
+	clients, err := ga.clients(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	op, err := clients.reservationSubBlocksClient.ReportFaulty(ctx, req)
+	if err != nil {
+		if isReportFaultySubBlockAlreadyExistsError(err) {
+			l.Info("reservation sub-block fault report already in progress",
+				slog.String("project", reservationProject),
+				slog.String("zone", zone),
+				slog.String("reservation", args.Reservation),
+				slog.String("block", args.Block),
+				slog.String("subblock", args.SubBlock))
+			return &reportFaultySubBlockResult{AlreadyInProgress: true}, nil
+		}
+		return nil, fmt.Errorf("failed to report reservation sub-block as faulty: %w", err)
+	}
+
+	return &reportFaultySubBlockResult{
+		OperationName: op.Name(),
+		Project:       reservationProject,
+		Zone:          zone,
+	}, nil
 }
 
 type (
