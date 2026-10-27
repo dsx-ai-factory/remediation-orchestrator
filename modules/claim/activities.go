@@ -10,9 +10,13 @@ import (
 	"hash/fnv"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // Activity argument and result types
@@ -108,7 +112,7 @@ func (m *Module) releaseActivity(ctx context.Context, args releaseArgs) (*releas
 	return &releaseResult{Released: int(result.RowsAffected())}, nil
 }
 
-// listClaimsActivity lists all active claims
+// listClaimsActivity lists the calling tenant's active claims
 func (m *Module) listClaimsActivity(ctx context.Context, args listClaimsArgs) (*listClaimsResult, error) {
 	limit := args.Limit
 	if limit <= 0 {
@@ -116,11 +120,12 @@ func (m *Module) listClaimsActivity(ctx context.Context, args listClaimsArgs) (*
 	}
 
 	rows, err := m.pool.Query(ctx, `
-		SELECT id, workflow_id, run_id, pool_name, count 
+		SELECT id, workflow_id, run_id, pool_name, count
 		FROM allocations
+		WHERE tenant_uuid = @tenant
 		ORDER BY created_at
-		LIMIT $1
-	`, limit)
+		LIMIT @limit
+	`, pgx.NamedArgs{"tenant": tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID), "limit": limit})
 	if err != nil {
 		return nil, fmt.Errorf("failed to query allocations: %w", err)
 	}
