@@ -130,7 +130,7 @@ class EnvironmentSwitcher extends HTMLElement {
                             <span>${this.escapeHtml(env.Name)}</span>
                             ${isCurrent ? '<nve-icon name="check" size="sm"></nve-icon>' : ''}
                         </span>
-                        ${env.Description ? `<span style="font-size: 0.75rem; opacity: 0.7;">${this.escapeHtml(env.Description)}</span>` : ''}
+                        ${env.Description ? `<span nve-text="body sm muted">${this.escapeHtml(env.Description)}</span>` : ''}
                     </span>
                 </span>
             </nve-menu-item>

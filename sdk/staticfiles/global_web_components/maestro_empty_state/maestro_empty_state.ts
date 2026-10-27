@@ -35,7 +35,7 @@ class MaestroEmptyState extends HTMLElement {
         this.appendChild(icon)
 
         const h2 = document.createElement('h2')
-        h2.setAttribute('nve-text', 'heading md')
+        h2.setAttribute('nve-text', 'heading sm')
         h2.textContent = heading
         this.appendChild(h2)
 

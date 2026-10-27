@@ -270,7 +270,7 @@ class TimeRenderer extends HTMLElement {
             // Build tooltip content with hidden div for shared tooltip
             // Show both absolute and relative time in tooltip
             const tooltipContent = `
-                <div nve-layout="column" style="font-size: 0.8rem;">
+                <div nve-layout="column" nve-text="body sm">
                     <span><strong>Time:</strong> ${formattedWithTZ}</span>
                     <span><strong>Relative:</strong> ${relativeTime}</span>
                     <span><strong>Timezone:</strong> ${this._timezone}</span>

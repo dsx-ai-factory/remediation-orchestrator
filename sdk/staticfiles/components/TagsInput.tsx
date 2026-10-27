@@ -109,7 +109,7 @@ const tooltipPanelStyle: React.CSSProperties = {
     borderRadius: 'var(--nve-ref-border-radius-md)',
     padding: 'var(--nve-ref-space-sm) var(--nve-ref-space-md)',
     textAlign: 'left',
-    fontSize: 'var(--nve-ref-font-size-sm)',
+    fontSize: 'var(--nve-ref-font-size-100)',
     maxWidth: 'min(20rem, calc(100vw - 2rem))',
     width: 'max-content',
     maxHeight: 'calc(100vh - 2rem)',

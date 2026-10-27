@@ -3576,5 +3576,5 @@ export function WorkflowTimelineApp({
 const rootElement = document.getElementById('workflow-timeline-root')
 if (rootElement) {
     const root = ReactDOM.createRoot(rootElement)
-    root.render(<WorkflowTimelineApp />)
+    root.render(<WorkflowTimelineApp embedded={true} />)
 }

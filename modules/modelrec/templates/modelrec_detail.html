@@ -1,62 +1,87 @@
-{{define "content"}}
+{{define "pageMetadata"}}
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-<main class="flex flex-col p-density-lg">
-    <div class="flex justify-between items-center mb-density-lg">
-        <div class="flex items-center gap-density-md">
-            <a
-                href="/system/modelrec"
-                nve-text="body link"
-                >← Back to Model Recommendations</a
-            >
-        </div>
-        <div class="text-sm text-gray-600 dark:text-gray-400"> Created: {{ renderTime .Recommendation.CreatedAt }} </div>
-    </div>
+<span nve-text="body sm muted">Created: {{renderTime .Recommendation.CreatedAt}}</span>
+{{end}} {{define "content"}}
+<main nve-layout="column gap:lg pad:lg align:horizontal-stretch">
+    <a
+        href="/system/modelrec"
+        nve-text="body link"
+        >← Back to Model Recommendations</a
+    >
 
     <!-- Recommendation Details -->
-    <div class="grid grid-cols-1 gap-density-lg">
+    <div nve-layout="column gap:lg align:horizontal-stretch">
         <!-- Basic Info -->
-        <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-density-lg">
-            <h2 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-density-md">Basic Information</h2>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-density-md">
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">ID</label>
-                    <p class="mt-density-xs text-sm text-gray-900 dark:text-gray-100 font-mono">{{.Recommendation.ID}}</p>
-                </div>
-                <div>
-                    <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Model Name</label>
-                    <p class="mt-density-xs text-sm text-gray-900 dark:text-gray-100">{{.Recommendation.ModelName}}</p>
-                </div>
-            </div>
-        </div>
+        <nve-card>
+            <nve-card-header>
+                <h2 nve-text="heading lg semibold">Basic Information</h2>
+            </nve-card-header>
+            <nve-card-content>
+                <dl class="grid grid-cols-1 md:grid-cols-2 gap-density-md">
+                    <div nve-layout="column gap:xs">
+                        <dt nve-text="body sm muted medium">ID</dt>
+                        <dd
+                            nve-text="body sm"
+                            style="margin: 0; overflow-wrap: anywhere; font-family: monospace"
+                        >
+                            {{.Recommendation.ID}}
+                        </dd>
+                    </div>
+                    <div nve-layout="column gap:xs">
+                        <dt nve-text="body sm muted medium">Model Name</dt>
+                        <dd
+                            nve-text="body sm"
+                            style="margin: 0"
+                            >{{.Recommendation.ModelName}}</dd
+                        >
+                    </div>
+                </dl>
+            </nve-card-content>
+        </nve-card>
 
         <!-- Filepath -->
-        <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-density-lg">
-            <h2 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-density-md">Filepath</h2>
-            <div class="bg-gray-50 dark:bg-gray-700 rounded p-density-md">
-                <code class="text-sm text-gray-900 dark:text-gray-100 break-all">{{.Recommendation.Filepath}}</code>
-            </div>
-        </div>
+        <nve-card>
+            <nve-card-header>
+                <h2 nve-text="heading lg semibold">Filepath</h2>
+            </nve-card-header>
+            <nve-card-content>
+                <code
+                    nve-text="body sm"
+                    style="overflow-wrap: anywhere"
+                    >{{.Recommendation.Filepath}}</code
+                >
+            </nve-card-content>
+        </nve-card>
 
         <!-- Prompt -->
-        <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-density-lg">
-            <h2 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-density-md">Prompt</h2>
-            <div class="bg-gray-50 dark:bg-gray-700 rounded p-density-md">
-                <pre class="text-sm text-gray-900 dark:text-gray-100 whitespace-pre-wrap">{{.Recommendation.Prompt}}</pre>
-            </div>
-        </div>
+        <nve-card>
+            <nve-card-header>
+                <h2 nve-text="heading lg semibold">Prompt</h2>
+            </nve-card-header>
+            <nve-card-content>
+                <pre
+                    nve-text="body sm"
+                    style="margin: 0; white-space: pre-wrap; overflow-wrap: anywhere"
+                >
+{{- .Recommendation.Prompt -}}</pre>
+            </nve-card-content>
+        </nve-card>
 
         <!-- LLM Summary -->
-        <div class="bg-white dark:bg-gray-800 shadow rounded-lg p-density-lg">
-            <h2 class="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-density-md">LLM Summary</h2>
-            <div
-                class="bg-gray-50 dark:bg-gray-700 rounded p-density-md"
-                style="min-height: 400px"
-            >
-                <pre class="text-sm text-gray-900 dark:text-gray-100 whitespace-pre-wrap">{{.Recommendation.LLMSummary}}</pre>
-            </div>
-        </div>
+        <nve-card>
+            <nve-card-header>
+                <h2 nve-text="heading lg semibold">LLM Summary</h2>
+            </nve-card-header>
+            <nve-card-content style="min-height: 400px">
+                <pre
+                    nve-text="body sm"
+                    style="margin: 0; white-space: pre-wrap; overflow-wrap: anywhere"
+                >
+{{- .Recommendation.LLMSummary -}}</pre>
+            </nve-card-content>
+        </nve-card>
     </div>
 </main>
 {{end}}

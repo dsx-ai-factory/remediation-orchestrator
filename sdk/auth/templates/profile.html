@@ -85,7 +85,17 @@
         </nve-card-content>
         {{if .HasOIDCSession}}
         <nve-card-footer>
-            <nve-button onclick="window.location.href = '/auth/logout'"> Log Out </nve-button>
+            <div
+                nve-layout="row"
+                style="width: 100%"
+            >
+                <nve-button
+                    onclick="window.location.href = '/auth/logout'"
+                    style="margin-left: auto"
+                >
+                    Log Out
+                </nve-button>
+            </div>
         </nve-card-footer>
         {{end}}
     </nve-card>
@@ -94,7 +104,7 @@
         <nve-card-content>
             <div nve-layout="column gap:md">
                 <div nve-layout="row gap:sm align:vertical-center align:space-between">
-                    <div nve-text="heading md semibold">Authentication Token</div>
+                    <h2 nve-text="heading semibold">Authentication Token</h2>
                     {{if .HasValidToken}}
                     <nve-button
                         size="sm"
@@ -165,7 +175,7 @@
                             name="terminal"
                             size="sm"
                         ></nve-icon>
-                        <div nve-text="heading md semibold">Curl Command</div>
+                        <h2 nve-text="heading semibold">Curl Command</h2>
                     </div>
                     <nve-button
                         size="sm"
@@ -192,7 +202,7 @@
     <nve-card>
         <nve-card-content>
             <div nve-layout="column gap:md">
-                <div nve-text="heading md semibold">JWT Claims</div>
+                <h2 nve-text="heading semibold">JWT Claims</h2>
                 <pre
                     class="profile-code-block"
                     nve-text="code sm"

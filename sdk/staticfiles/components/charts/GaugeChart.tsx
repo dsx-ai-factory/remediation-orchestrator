@@ -208,7 +208,7 @@ export function GaugeChart({
                                     pointerEvents: 'none',
                                 }}
                             >
-                                <span nve-text="heading large">
+                                <span nve-text="heading lg">
                                     {valueFormatter(value)}
                                 </span>
                             </div>

@@ -295,7 +295,7 @@ export function ActiveWorkflowsChart({
                                 pointerEvents: 'none',
                             }}
                         >
-                            <span nve-text="heading large">{total}</span>
+                            <span nve-text="heading lg">{total}</span>
                             <span nve-text="body sm muted">running</span>
                         </div>
                         {tooltipNode}
