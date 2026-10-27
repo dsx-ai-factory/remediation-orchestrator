@@ -17,8 +17,11 @@ import (
 
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
@@ -143,6 +146,123 @@ func TestEnsureConnected(t *testing.T) {
 				t.Errorf("expected %d connectFunc calls, got %d", tt.wantConnCalls, calls.Load())
 			}
 		})
+	}
+}
+
+func TestEnsureRegistryClientID(t *testing.T) {
+	const tenantA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	const tenantB = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	sharedConfig := &ModuleConfig{
+		BrokerURL:        "tcp://broker:1883",
+		AuthMethod:       authMethodOAuth2,
+		SSATokenURL:      "https://auth.example.com/token",
+		ClientID:         "oauth-client",
+		Scope:            "custom-scope",
+		ClientSecretPath: "/var/run/secrets/mqtt-client",
+		RootCAPath:       "/etc/ssl/certs/mqtt-ca.pem",
+	}
+	tests := []struct {
+		name         string
+		tenantUUID   string
+		tenantID     string
+		actorUUID    string
+		clientID     string
+		wantClientID string
+	}{
+		{name: "static without tenant", wantClientID: "maestro-mqtt"},
+		{name: "default tenant", tenantUUID: tenant.DefaultTenantUUID.String(), tenantID: tenant.DefaultTenantID, wantClientID: "maestro-mqtt"},
+		{name: "tenant A", tenantUUID: tenantA, tenantID: "tenant-a", wantClientID: "maestro-mqtt-" + tenantA},
+		{name: "tenant B with same configuration", tenantUUID: tenantB, tenantID: "tenant-b", wantClientID: "maestro-mqtt-" + tenantB},
+		{name: "tenant A after restart", tenantUUID: tenantA, tenantID: "tenant-a", wantClientID: "maestro-mqtt-" + tenantA},
+		{name: "explicit ID", tenantUUID: tenantA, tenantID: "tenant-a", clientID: "custom-client", wantClientID: "custom-client"},
+		{name: "actor identity without tenant header", actorUUID: tenantA, wantClientID: "maestro-mqtt-" + tenantA},
+		{name: "actor identity takes precedence", tenantUUID: tenantB, tenantID: "tenant-b", actorUUID: tenantA, wantClientID: "maestro-mqtt-" + tenantA},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := sharedConfig
+			if tt.clientID != "" {
+				copyConfig := *sharedConfig
+				copyConfig.MQTTClientID = tt.clientID
+				cfg = &copyConfig
+			}
+			originalConfig := *cfg
+			ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tt.tenantUUID)
+			ctx = tenantcontext.WithTenantIDInContext(ctx, tt.tenantID)
+			if tt.actorUUID != "" {
+				ctx = identity.WithIdentity(ctx, identity.ForUser("test-user", "").WithTenant(identity.TenantIdentity{
+					TenantUUID: tt.actorUUID,
+					TenantID:   "tenant-a",
+				}))
+			}
+			ctx = temporalutil.WithClient(ctx, &mockTemporalClient{})
+			var connectedConfig *ModuleConfig
+			m := &Module{
+				cfg:    cfg,
+				sc:     &mockSignalstoreClient{},
+				logger: slogt.New(t),
+				connectFunc: func(config *ModuleConfig, _ pahomqtt.OnConnectHandler, _ pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
+					connectedConfig = config
+					return newMockMQTTClient(), nil
+				},
+			}
+			if _, err := m.ensureRegistry(ctx); err != nil {
+				t.Fatalf("ensureRegistry() error = %v", err)
+			}
+			if connectedConfig == nil {
+				t.Fatal("ensureRegistry() did not connect")
+			}
+			wantConfig := originalConfig
+			wantConfig.MQTTClientID = tt.wantClientID
+			if *connectedConfig != wantConfig {
+				t.Errorf("connection configuration = %+v, want %+v", *connectedConfig, wantConfig)
+			}
+			if *cfg != originalConfig {
+				t.Errorf("source configuration changed: got %+v, want %+v", *cfg, originalConfig)
+			}
+			if connectedConfig == cfg {
+				t.Error("connection received the shared source configuration")
+			}
+		})
+	}
+}
+
+func TestEnsureRegistryRejectsInvalidTenant(t *testing.T) {
+	tests := []struct {
+		name       string
+		tenantUUID string
+		tenantID   string
+	}{
+		{name: "malformed UUID", tenantUUID: "invalid", tenantID: "tenant-a"},
+		{name: "zero UUID", tenantUUID: "00000000-0000-0000-0000-000000000000", tenantID: "tenant-a"},
+		{name: "nondefault tenant without UUID", tenantID: "tenant-a"},
+	}
+	for _, tt := range tests {
+		for _, clientID := range []string{"", "explicit-client"} {
+			t.Run(tt.name+"/client_id="+clientID, func(t *testing.T) {
+				ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tt.tenantUUID)
+				ctx = tenantcontext.WithTenantIDInContext(ctx, tt.tenantID)
+				ctx = temporalutil.WithClient(ctx, &mockTemporalClient{})
+				connected := false
+				m := &Module{
+					cfg:    &ModuleConfig{BrokerURL: "tcp://broker:1883", MQTTClientID: clientID},
+					sc:     &mockSignalstoreClient{getErr: fmt.Errorf("unexpected signalstore read")},
+					logger: slogt.New(t),
+					connectFunc: func(_ *ModuleConfig, _ pahomqtt.OnConnectHandler, _ pahomqtt.MessageHandler, _ *slog.Logger) (pahomqtt.Client, error) {
+						connected = true
+						return newMockMQTTClient(), nil
+					},
+				}
+				if _, err := m.ensureRegistry(ctx); err == nil {
+					t.Fatal("ensureRegistry() succeeded with invalid tenant identity")
+				} else if !strings.Contains(err.Error(), "tenant") {
+					t.Fatalf("ensureRegistry() failed before validating tenant identity: %v", err)
+				}
+				if connected || m.registry != nil {
+					t.Errorf("invalid tenant initialized a connection or registry: connected=%v, registry=%v", connected, m.registry != nil)
+				}
+			})
+		}
 	}
 }
 

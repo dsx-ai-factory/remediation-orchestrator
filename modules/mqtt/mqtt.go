@@ -131,6 +131,11 @@ func (m *Module) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 		return m.registry, nil
 	}
 
+	cfg, err := m.cfg.connectionConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	tc := temporalutil.ClientFromContext(ctx)
 	if tc == nil {
 		return nil, fmt.Errorf("mqtt: no temporal client available in context")
@@ -158,7 +163,7 @@ func (m *Module) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 	if connect == nil {
 		connect = defaultConnect
 	}
-	mqttClient, err := connect(m.cfg, onConnect, defaultHandler, m.logger)
+	mqttClient, err := connect(&cfg, onConnect, defaultHandler, m.logger)
 	if err != nil {
 		m.registry = nil
 		return nil, err
@@ -172,15 +177,10 @@ func (m *Module) ensureRegistry(ctx context.Context) (*topicRegistry, error) {
 }
 
 func defaultConnect(cfg *ModuleConfig, onConnect pahomqtt.OnConnectHandler, defaultHandler pahomqtt.MessageHandler, logger *slog.Logger) (pahomqtt.Client, error) {
-	clientID := cfg.MQTTClientID
-	if clientID == "" {
-		clientID = "maestro-mqtt"
-	}
-
 	opts := pahomqtt.NewClientOptions().
 		SetProtocolVersion(4).
 		AddBroker(cfg.BrokerURL).
-		SetClientID(clientID).
+		SetClientID(cfg.MQTTClientID).
 		SetAutoReconnect(true).
 		SetAutoAckDisabled(true).
 		SetCleanSession(false).

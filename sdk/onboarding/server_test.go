@@ -21,6 +21,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
@@ -673,6 +674,133 @@ unexpected = "top-level scalar"
 			t.Errorf("response body %q should complain about non-table top-level key", rec.Body.String())
 		}
 	})
+}
+
+func TestHandleCreateNewTenant_MQTT(t *testing.T) {
+	wantConfig := mqtt.ModuleConfig{
+		BrokerURL:        "ssl://broker.example:8883",
+		MQTTClientID:     "tenant-mqtt-client",
+		AuthMethod:       "oauth2",
+		SSATokenURL:      "https://auth.example/token",
+		ClientID:         "tenant-oauth-client",
+		Scope:            "mqtt-test",
+		ClientSecretPath: "/tmp/mqtt-client-secret",
+		RootCAPath:       "/tmp/mqtt-root-ca.pem",
+	}
+	for _, test := range []struct {
+		name       string
+		inputField string
+		input      any
+		wantError  string
+	}{
+		{
+			name:       "JSON config activates tenant",
+			inputField: "module_configs",
+			input: []map[string]any{
+				{"module": "signalstore", "config": map[string]any{}},
+				{"module": "mqtt", "config": map[string]any{
+					"broker_url":         wantConfig.BrokerURL,
+					"mqtt_client_id":     wantConfig.MQTTClientID,
+					"auth_method":        wantConfig.AuthMethod,
+					"ssa_token_url":      wantConfig.SSATokenURL,
+					"client_id":          wantConfig.ClientID,
+					"scope":              wantConfig.Scope,
+					"client_secret_path": wantConfig.ClientSecretPath,
+					"root_ca_path":       wantConfig.RootCAPath,
+				}},
+			},
+		},
+		{
+			name:       "TOML config activates tenant",
+			inputField: "module_configs_toml",
+			input: fmt.Sprintf(`[signalstore]
+[mqtt]
+broker_url = %q
+mqtt_client_id = %q
+auth_method = %q
+ssa_token_url = %q
+client_id = %q
+scope = %q
+client_secret_path = %q
+root_ca_path = %q
+`, wantConfig.BrokerURL, wantConfig.MQTTClientID, wantConfig.AuthMethod, wantConfig.SSATokenURL,
+				wantConfig.ClientID, wantConfig.Scope, wantConfig.ClientSecretPath, wantConfig.RootCAPath),
+		},
+		{
+			name:       "missing signalstore is rejected",
+			inputField: "module_configs",
+			input: []map[string]any{{"module": "mqtt", "config": map[string]any{
+				"broker_url": "tcp://broker.example:1883",
+			}}},
+			wantError: `module "mqtt" requires "signalstore"`,
+		},
+		{
+			name:       "missing broker is rejected",
+			inputField: "module_configs_toml",
+			input:      "[signalstore]\n[mqtt]\nauth_method = \"none\"\n",
+			wantError:  "broker_url is required",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := tenantstore.NewMockTenantStore()
+			server := NewServer(slogt.New(t), store)
+			body := map[string]any{
+				"id":            "tenant-mqtt",
+				"display_name":  "MQTT Tenant",
+				"cluster_name":  "mqtt-cluster",
+				test.inputField: test.input,
+			}
+			rec := postJSON(t, server, http.MethodPost, "/api/v1/tenant", body)
+			if test.wantError != "" {
+				if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), test.wantError) {
+					t.Fatalf("status = %d, body = %q; want HTTP 400 containing %q", rec.Code, rec.Body.String(), test.wantError)
+				}
+				if len(store.Tenants) != 0 || len(store.Configs) != 0 {
+					t.Fatal("invalid MQTT configuration persisted a tenant or config")
+				}
+				return
+			}
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("status = %d, want %d; body = %s", rec.Code, http.StatusCreated, rec.Body.String())
+			}
+			var response tenantResponse
+			if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
+				t.Fatalf("decode tenant response: %v", err)
+			}
+			id, err := uuid.Parse(response.UUID)
+			if err != nil {
+				t.Fatalf("created tenant UUID: %v", err)
+			}
+			created, err := store.GetByUUID(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			active, err := store.GetActiveConfig(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if created.Status != tenantstore.TenantStatusActive || created.ActiveConfigID == nil || *created.ActiveConfigID != active.ID {
+				t.Fatalf("created tenant = %+v, want active tenant selecting config %d", created, active.ID)
+			}
+			if active.ValidationStatus != tenantstore.ConfigValidationActive {
+				t.Fatalf("config validation status = %q, want active", active.ValidationStatus)
+			}
+			parsed, err := moduleloader.NewConfigFromTOML(active.ConfigTOML)
+			if err != nil {
+				t.Fatalf("parse activated TOML: %v", err)
+			}
+			if !slices.Contains(parsed.GetModuleNames(), "signalstore") {
+				t.Fatal("activated config omitted the signalstore dependency")
+			}
+			var actual mqtt.ModuleConfig
+			if configErr := parsed.GetModuleConfig("mqtt", &actual); configErr != nil {
+				t.Fatalf("read activated MQTT config: %v", configErr)
+			}
+			if actual != wantConfig {
+				t.Fatalf("activated MQTT config = %+v, want %+v", actual, wantConfig)
+			}
+		})
+	}
 }
 
 func TestHandleCreateNewTenant_RejectsInvalidRuntimeModuleConfig(t *testing.T) {

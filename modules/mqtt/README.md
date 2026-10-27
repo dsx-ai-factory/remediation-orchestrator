@@ -10,6 +10,36 @@ rebuilt after a Remediation Orchestrator restart.
 The `signalstore` module must be configured. MQTT uses signalstore rows as the
 durable mapping between MQTT topics and Temporal signal channels.
 
+The tenant-creation API accepts MQTT settings in JSON or TOML. Include both
+`mqtt` and `signalstore` in the request. The onboarding wizard does not yet have
+an MQTT settings form.
+
+For example, with `MAESTRO_ENABLE_ONBOARDING_UI=true`, create a tenant using
+TOML module settings. Set `MAESTRO_URL` to the server URL and `TOKEN` to an access
+token with `site:admin` permission:
+
+```bash
+curl -X POST "$MAESTRO_URL/api/v1/tenant" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  --data-binary @- <<'JSON'
+{
+  "id": "tenant-mqtt",
+  "display_name": "MQTT Tenant",
+  "cluster_name": "mqtt-cluster",
+  "module_configs_toml": "[signalstore]\n[mqtt]\nbroker_url = \"tcp://localhost:1883\"\nauth_method = \"none\"\n"
+}
+JSON
+```
+
+Module tables are top-level (`[signalstore]` and `[mqtt]`) in this request.
+When MQTT connects, an omitted or empty `mqtt_client_id` becomes
+`maestro-mqtt-<tenant UUID>`. This ID stays the same after restart because the
+tenant's UUID stays the same. It is computed when connecting and is not written
+into the saved configuration. The default tenant retains `maestro-mqtt`.
+Explicit IDs are preserved; choose a distinct explicit ID for each tenant using
+the same broker.
+
 ## Local Development
 
 Start the optional Mosquitto broker profile with the usual local dependencies:

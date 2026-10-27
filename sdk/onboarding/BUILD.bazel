@@ -69,6 +69,7 @@ go_test(
         "//modules/history",
         "//modules/kubernetes",
         "//modules/metrics",
+        "//modules/mqtt",
         "//modules/noderegistry",
         "//modules/noderegistry/scriptnoderegistrypopulator",
         "//modules/noderegistry/syncnoderegistry",
