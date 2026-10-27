@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Overlay on examples/secure.yaml with release custom in namespace custom-namespace.
+# Replace every example host, image and existing Secret before installation.
+workload:
+  kind: StatefulSet
+replicaCount: 2
+
+extensions:
+  callhome:
+    env:
+      - name: MAESTRO_ENABLE_AGENT_CALL_HOME
+        value: "true"
+      - name: MAESTRO_AGENT_CALL_HOME_LISTEN_PORT
+        value: "9876"
+      - name: MAESTRO_AGENT_CALL_HOME_REPLICA_ID
+        valueFrom:
+          fieldRef:
+            fieldPath: metadata.name
+      - name: MAESTRO_AGENT_CALL_HOME_REPLICA_DNS_DOMAIN
+        value: custom-remediation-orchestrator-replicas.custom-namespace.svc.cluster.local
+      - name: MAESTRO_AGENT_CALL_HOME_REPLICA_TLS_SERVER_NAME
+        value: callhome.example.org
+      - name: MAESTRO_AGENT_CALL_HOME_TRUST_DOMAIN
+        value: example.org
+      - name: MAESTRO_AGENT_CALL_HOME_TLS_CERT_FILE
+        value: /etc/example/callhome/tls.crt
+      - name: MAESTRO_AGENT_CALL_HOME_TLS_KEY_FILE
+        value: /etc/example/callhome/tls.key
+      - name: MAESTRO_AGENT_CALL_HOME_TLS_CA_FILE
+        value: /etc/example/callhome/ca.crt
+    ports:
+      - name: callhome
+        containerPort: 9876
+        ingressFrom: portPeers
+        ingressPeers:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: gateway-system
+            podSelector:
+              matchLabels:
+                app: gateway
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: remediation-orchestrator
+                app.kubernetes.io/instance: custom
+                app.kubernetes.io/component: remediation-orchestrator
+    volumes:
+      - name: callhome-tls
+        secret:
+          secretName: example-callhome-tls
+    volumeMounts:
+      - name: callhome-tls
+        mountPath: /etc/example/callhome
+        readOnly: true

@@ -7,18 +7,22 @@ The chart CI runner imports these tests to verify that documented deployment
 examples produce the expected resources and application configuration.
 """
 
+import glob
+
 from nrotest.chart import (
     BASE,
     LOCAL,
     PROD,
     ROUTE,
     SECURE,
+    SM_API,
     ChartTest,
     env_line,
     has_env,
     has_kind,
     kinds,
     lacks_kind,
+    normalize,
 )
 from nrotest.helpers import check, has, lacks
 
@@ -123,6 +127,62 @@ def test_secure_example():
         "the secure example must admit its Prometheus scrape peer on the http port",
         text=secure,
     )
+
+
+def test_callhome_example_source_and_archive():
+    s = ChartTest()
+    files = SECURE + " examples/callhome.yaml"
+    source = s.render(files=files)
+    s.jq_check(
+        """
+  (.[] | select(.kind == "StatefulSet" and .metadata.name == "custom-remediation-orchestrator")) as $workload
+  | (.[] | select(.kind == "Service" and .metadata.name == "custom-remediation-orchestrator-replicas")) as $service
+  | (.[] | select(.kind == "NetworkPolicy" and .metadata.name == "custom-remediation-orchestrator")) as $policy
+  | $workload.spec.template.spec as $pod
+  | $pod.containers[0] as $container
+  | {"app.kubernetes.io/name":"remediation-orchestrator", "app.kubernetes.io/instance":"custom",
+     "app.kubernetes.io/component":"remediation-orchestrator"} as $server
+  | {"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"gateway-system"}},
+     "podSelector":{"matchLabels":{"app":"gateway"}}} as $gateway
+  | ($workload.spec.replicas == 2 and $workload.spec.podManagementPolicy == "Parallel"
+     and $workload.spec.serviceName == $service.metadata.name and $service.spec.clusterIP == "None"
+     and $service.spec.selector == $server and $policy.spec.podSelector.matchLabels == $server
+     and ($container.ports | any(.name == "callhome" and .containerPort == 9876))
+     and ($container.env | any(.name == "MAESTRO_AGENT_CALL_HOME_LISTEN_PORT" and .value == "9876"))
+     and ($container.env | any(.name == "MAESTRO_AGENT_CALL_HOME_REPLICA_ID"
+          and .valueFrom.fieldRef.fieldPath == "metadata.name"))
+     and ($container.env | any(.name == "MAESTRO_AGENT_CALL_HOME_REPLICA_DNS_DOMAIN"
+          and .value == "custom-remediation-orchestrator-replicas.custom-namespace.svc.cluster.local"))
+     and ($container.env | any(.name == "MAESTRO_AGENT_CALL_HOME_REPLICA_TLS_SERVER_NAME"
+          and .value == "callhome.example.org"))
+     and ($container.env | any(.name == "MAESTRO_AGENT_CALL_HOME_TRUST_DOMAIN" and .value == "example.org"))
+     and (["CERT", "KEY", "CA"] | all(. as $key | $container.env
+          | any(.name == ("MAESTRO_AGENT_CALL_HOME_TLS_" + $key + "_FILE")
+                and .value == ("/etc/example/callhome/" +
+                  (if $key == "CERT" then "tls.crt" elif $key == "KEY" then "tls.key" else "ca.crt" end)))))
+     and ($container.volumeMounts | any(.name == "callhome-tls" and .mountPath == "/etc/example/callhome" and .readOnly))
+     and ($pod.volumes | any(.name == "callhome-tls" and .secret.secretName == "example-callhome-tls"))
+     and ([ $policy.spec.ingress[] | select(.ports | any(.port == 9876)) ] | length) == 1
+     and ([ $policy.spec.ingress[] | select(.ports | any(.port == 9876)) | .from ][0]) ==
+         [$gateway, {"podSelector":{"matchLabels":$server}}]
+     and ([ $policy.spec.ingress[] | select(.ports | any(.port == 6787)) | .from ][0]
+          | index({"podSelector":{"matchLabels":$server}}) == null))""",
+        "the documented peer route, Secret and replica identity must render together",
+        text=source,
+    )
+    s.helm("package", s.chart, "--destination", s.tmp)
+    archive = glob.glob(s.tmp + "/remediation-orchestrator-*.tgz")[0]
+    s.helm(
+        "template",
+        "custom",
+        archive,
+        "--namespace",
+        "custom-namespace",
+        *s._values_args(files, "{}", "callhome.json"),
+        "--api-versions",
+        SM_API,
+    )
+    check.eq(normalize(s.out), source, "packaged call-home example differs from source")
 
 
 def test_derived_values_and_defaults():

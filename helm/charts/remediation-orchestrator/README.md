@@ -1,10 +1,11 @@
 # NVIDIA Remediation Orchestrator chart
 
-This chart installs the NVIDIA Remediation Orchestrator (NRO) server as one Deployment.
-The server runs the API, UI, Temporal worker and indexers. The chart also creates a
-Service. Optional resources include Ingress or Gateway API HTTPRoute, Prometheus
-ServiceMonitor, PodDisruptionBudget and NetworkPolicies. An optional nginx proxy serves
-the Temporal UI under `/temporal`.
+This chart installs the NVIDIA Remediation Orchestrator (NRO) server as a Deployment
+by default, or an opt-in StatefulSet with stable per-replica DNS. The server runs
+the API, UI, Temporal worker and indexers. The chart also creates a Service.
+Optional resources include Ingress or Gateway API HTTPRoute, Prometheus
+ServiceMonitor, PodDisruptionBudget and NetworkPolicies. An optional nginx proxy
+serves the Temporal UI under `/temporal`.
 
 It does not install PostgreSQL, Temporal, Dex or an OpenTelemetry collector, and it
 generates no credentials. Its only hook is the Helm test; it has no install or upgrade
@@ -178,6 +179,7 @@ authentication, exposure and runtime options.
 | `image.repository`, `image.tag` or `image.digest` | Required. Exactly one of tag or digest. The repository is lowercase and carries no tag or digest (OCI distribution reference syntax); `temporal.uiProxy.image` and `tests.image` follow the same rules. |
 | `publicUrl` | Browser-facing `scheme://host[:port]`, no path. A colon must be followed by a port. With `ingress.enabled`, or `httpRoute.enabled` and empty `httpRoute.hostnames`, the host must be a DNS name, not an IP address. Default `http://localhost:6787`. |
 | `environmentId` | `MAESTRO_ENVIRONMENT_ID`. Empty means the release name. |
+| `workload.kind`, `workload.selectorLabels` | `Deployment` (default) or `StatefulSet` with stable per-replica DNS. An explicit selector map can adopt an existing immutable workload selector; see [Workload identity](#workload-identity). |
 | `database.existingSecret`, `database.connectionStringKey` | Secret with the PostgreSQL URI (key default `uri`). Required. |
 | `database.poolMaxConnections` | `MAESTRO_DB_POOL_MAX_CONNECTIONS`; `0` leaves the binary default. |
 | `database.migrateOnStartup` | `false` (default): the bootstrap chart migrates the schema. `true`: NRO migrates it at startup. See [Database migrations](#database-migrations). |
@@ -192,7 +194,7 @@ authentication, exposure and runtime options.
 | `telemetry.metricsEndpoint`, `telemetry.tracesEndpoint` | OTLP/HTTP `host:port`; unset when empty. |
 | `ingress.*`, `httpRoute.*` | Exposure through Ingress or Gateway API (not both). |
 | `metrics.serviceMonitor.*` | Prometheus Operator ServiceMonitor for `/metrics`. `scrapeTimeout` must not exceed `interval`. `labels` override `commonLabels`, and chart-owned label keys override both. |
-| `commonLabels`, `commonAnnotations`, `podLabels`, `podAnnotations`, `nodeSelector`, every `annotations` map, `metrics.serviceMonitor.labels`, `temporal.uiProxy.networkPolicy.webPodSelector`, `auth.teleport.serviceLabels`, `auth.teleport.serviceAnnotations` | Keys follow Kubernetes key syntax: a name of at most 63 characters, optionally after a lowercase DNS subdomain prefix of at most 253 characters and `/`. `webPodSelector` needs at least one label. |
+| `commonLabels`, `commonAnnotations`, `podLabels`, `podAnnotations`, `workload.selectorLabels`, `nodeSelector`, every `annotations` map, `metrics.serviceMonitor.labels`, `temporal.uiProxy.networkPolicy.webPodSelector`, `auth.teleport.serviceLabels`, `auth.teleport.serviceAnnotations` | Keys follow Kubernetes key syntax: a name of at most 63 characters, optionally after a lowercase DNS subdomain prefix of at most 253 characters and `/`. `webPodSelector` needs at least one label. |
 | `replicaCount`, `deploymentStrategy`, `podDisruptionBudget.*` | Scale, rollout and availability. |
 | `networkPolicy.*`, `kubernetesAccess.*` | Network restriction and namespace-scoped module RBAC. |
 | `extensions.<name>.*` | Pod settings and TOML configuration fragments supplied by extensions ([Extensions](#extensions)). |
@@ -537,13 +539,111 @@ With any mode other than `developmentNone`, the caller needs the
 `MAESTRO_LOAD_SCRIPTS_FROM_FOLDER` and `MAESTRO_LOAD_LATEST_SCRIPTS_AT_STARTUP`
 empty, so the legacy startup loader stays off.
 
+## Workload identity
+
+The default `workload.kind: Deployment` and its name/instance/component selector
+remain unchanged. Choose `StatefulSet` to render one server StatefulSet and a
+headless governing Service named `<fullname>-replicas`. Its pods resolve as
+`<fullname>-<ordinal>.<fullname>-replicas.<namespace>.svc`; the Service publishes
+addresses before readiness so peer startup does not depend on rollout order.
+`replicaCount` and extension container ports apply to both kinds. StatefulSet
+uses parallel pod creation and Kubernetes' ordered rolling update; the
+Deployment-only `deploymentStrategy` must stay at its default.
+
+`workload.selectorLabels` defaults to an empty map, deriving the chart's
+name/instance/component selector. For an existing workload, provide its **exact**
+immutable matchLabels map instead; name and instance must still match the chart
+identity. This immutable selector controls the server workload and is included
+in its pod labels. The server Service, NetworkPolicy, PodDisruptionBudget and
+governing Service instead select the chart-owned server component pod label;
+the ServiceMonitor selects only the server Service by its component metadata
+label. Existing pods without the component label are not covered by those
+resources until the adopted workload replaces them. A pre-existing controller
+selector without a distinguishing label may also match proxy or test Pods;
+Kubernetes owner references keep controllers to their own Pods. Use such a
+selector only to adopt an existing workload, not for a new installation.
+For example, a pre-existing StatefulSet with a selector containing a separate
+replica identity could use:
+
+```yaml
+fullnameOverride: example-orchestrator
+workload:
+  kind: StatefulSet
+  selectorLabels:
+    app.kubernetes.io/name: remediation-orchestrator
+    app.kubernetes.io/instance: example
+    example.com/replica-mode: stable
+```
+
+Use release `example` for that example. Before adopting an existing StatefulSet,
+verify its name, exact selector, governing Service and `podManagementPolicy: Parallel`.
+The chart sets that policy and Kubernetes cannot change it on an existing
+StatefulSet. An existing `OrderedReady` controller needs a separately planned
+controller replacement, not an ordinary Helm update; orphaning pods during a
+replacement requires explicit operational review. Changing the selector also
+requires replacement. By default, Helm requires an existing resource to have
+`app.kubernetes.io/managed-by: Helm` and this release's
+`meta.helm.sh/release-name` and `meta.helm.sh/release-namespace` annotations.
+Other deployment tools apply their own adoption rules.
+
+On a normal upgrade of the **same Helm release**, Helm creates the desired kind
+before deleting the old controller. A Deployment-to-StatefulSet change can thus
+run both controllers temporarily, even with the Deployment's `Recreate` strategy.
+Plan a cutover that prevents overlapping workers. A workload managed by another
+release or controller has a different owner: this chart does not retire it;
+coordinate its retirement separately. Resource keep policies and other deployment
+controllers can change deletion behavior. Neither rendered manifests nor these
+examples qualify a live cutover or multi-replica module behavior.
+
+### Plain-Helm call-home wiring
+
+[The call-home overlay](examples/callhome.yaml) applies to the
+[secure example](examples/secure.yaml). Preview it without a cluster from the
+Helm module root:
+
+```sh
+helm template custom ./charts/remediation-orchestrator --namespace custom-namespace \
+  -f ./charts/remediation-orchestrator/examples/secure.yaml \
+  -f ./charts/remediation-orchestrator/examples/callhome.yaml \
+  --api-versions monitoring.coreos.com/v1/ServiceMonitor
+```
+
+Release `custom` creates pods `custom-remediation-orchestrator-0` and `-1` under
+the StatefulSet. The pod-name downward API supplies each replica ID. The
+headless `custom-remediation-orchestrator-replicas` Service makes an individual
+replica reachable at `<pod-name>.custom-remediation-orchestrator-replicas.custom-namespace.svc.cluster.local`.
+The suffix in `MAESTRO_AGENT_CALL_HOME_REPLICA_DNS_DOMAIN` must match the actual
+namespace and cluster DNS domain. The chart's HTTP Service and Ingress expose
+only 6787. Its headless `-replicas` Service includes 9876 for peer addressing,
+but the chart creates no agent-facing Service or route. The installer must
+supply a TLS-passthrough route from the gateway to the server pods on 9876;
+the gateway must not terminate gRPC mTLS. The 9876 NetworkPolicy rule admits
+the gateway pods in `gateway-system` and the NRO server pods for forwarding.
+The 6787 rule does not admit server pods.
+
+Before installing, supply the image and all external services, the bootstrap
+migration Job, Dex, and the existing database, Temporal, and call-home Secrets
+named by the two values files. `example-callhome-tls` must contain `tls.crt`,
+`tls.key`, and `ca.crt`. The same key pair serves as the listener certificate
+and the replica-to-replica client certificate, so its key usage must allow both
+`serverAuth` and `clientAuth`. It needs a DNS SAN for `callhome.example.org`
+(the replica TLS server name) and exactly one Maestro identity URI SAN,
+`spiffe://example.org/maestro/replica/<dns-label>`. `ca.crt` must verify both
+Agent and replica certificates: the listener uses it to verify clients, and
+replica clients use it to verify servers. Agent certificates carry exactly one
+Maestro identity URI SAN, `spiffe://example.org/maestro/agent/<tenant-uuid>/<site-id>`.
+The listener requires TLS 1.3 and client certificates. Replace these synthetic
+names, trust domain, certificates and ingress selectors for the target
+environment. The example is a rendering guide, not proof that credentials,
+peer routing or TLS work live.
+
 ## Operational notes
 
 | Topic | What to know | Configured by |
 | --- | --- | --- |
-| Rollout | `Recreate` by default, so an ordinary Deployment-controlled upgrade stops old NRO pods before new ones start, and two NRO versions do not run workers and startup logic at once. Move to `RollingUpdate` only after testing your modules with overlapping replicas. | `deploymentStrategy` |
+| Rollout | Deployment uses `Recreate` by default; StatefulSet uses parallel pod creation and ordered rolling updates. A same-release kind change creates the new controller before deleting the old one; plan for overlap. | `workload.kind`, `deploymentStrategy` |
 | Bootstrap | Install `remediation-orchestrator-bootstrap` with `--wait --wait-for-jobs` before this chart; it prepares Temporal and, by default, migrates the schema. See [Database migrations](#database-migrations). | the bootstrap chart, `database.migrateOnStartup` |
-| External configuration | Helm cannot checksum external ConfigMaps or Secrets. After changing one, restart the Deployment (`kubectl rollout restart`) or use a reloader. Chart-rendered config rolls the pods automatically. | `config.existingConfigMap`, credential Secrets |
+| External configuration | Helm cannot checksum external ConfigMaps or Secrets. After changing one, restart the selected workload (`kubectl rollout restart`) or use a reloader. Chart-rendered config rolls the pods automatically. | `config.existingConfigMap`, credential Secrets |
 | Health checks | `/healthz` and `/readyz` are shallow on purpose, so the UI stays up when a dependency is down. `helm test` calls `/status`, which checks the database and Temporal. Exposure of these paths is covered in [Endpoints without authentication](#endpoints-without-authentication). | `probes`, `tests` |
 | Pod security | By default the pod runs non-root (UID 10001) with a read-only root filesystem, dropped capabilities, the RuntimeDefault seccomp profile and no service-account token; Module RBAC below mounts one. You may add fields, but the chart rejects `runAsNonRoot` other than true, a seccomp profile other than RuntimeDefault or Localhost, a writable root filesystem, privilege escalation and a `capabilities.drop` without `ALL`. | `podSecurityContext`, `securityContext` |
 | Module RBAC | `kubernetesAccess.enabled` adds a namespace-scoped Role and mounts the token. Rules are required; wildcards and nonResourceURLs are rejected, and no ClusterRole is made. | `kubernetesAccess` |
@@ -553,7 +653,7 @@ empty, so the legacy startup loader stays off.
 | ServiceMonitor | Scrapes `GET /metrics` on the `http` port of the NRO Service. Requires the cluster (or `--api-versions`) to report `monitoring.coreos.com/v1/ServiceMonitor`; the bare group is not enough, and enabling it without that API fails the render. | `metrics.serviceMonitor` |
 | HTTPRoute | Requires the cluster (or `--api-versions`) to report `gateway.networking.k8s.io/v1/HTTPRoute`; enabling it without that API fails the render. | `httpRoute` |
 | Telemetry | Optional. When empty the variables are not set and the binary default (127.0.0.1:4318) applies, which logs export errors if nothing listens there. | `telemetry` |
-| Renames | Changing `nameOverride` or the release name changes the Deployment selector, and `fullnameOverride` renames resources. Plan replacements before changing them on an existing installation. | `nameOverride`, `fullnameOverride` |
+| Renames | Changing `nameOverride` or the release name changes workload selectors, and `fullnameOverride` renames resources (including the StatefulSet governing Service). Plan replacements before changing them on an existing installation. | `nameOverride`, `fullnameOverride` |
 | Null overrides | A `null` override fails validation; see [Null overrides](#null-overrides). | every key |
 
 ### Database migrations

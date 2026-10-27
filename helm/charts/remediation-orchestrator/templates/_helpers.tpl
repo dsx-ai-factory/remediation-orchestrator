@@ -18,6 +18,15 @@ Precedence, lowest first: commonLabels, the resource's own labels, then the char
 {{- toYaml $labels -}}
 {{- end -}}
 
+{{/* Immutable selector for the server controller; traffic selectors use selectorLabels. */}}
+{{- define "remediation-orchestrator.workloadSelectorLabels" -}}
+{{- with .Values.workload.selectorLabels -}}
+{{- toYaml . -}}
+{{- else -}}
+{{- include "remediation-orchestrator.selectorLabels" . -}}
+{{- end -}}
+{{- end -}}
+
 {{/* Pod labels with selector labels taking precedence. Takes root, component and optional podLabels. */}}
 {{- define "remediation-orchestrator.componentPodLabels" -}}
 {{- $labels := deepCopy .root.Values.commonLabels -}}
@@ -25,6 +34,9 @@ Precedence, lowest first: commonLabels, the resource's own labels, then the char
 {{- $labels = mergeOverwrite $labels . -}}
 {{- end -}}
 {{- $labels = mergeOverwrite $labels (include "remediation-orchestrator.componentSelectorLabels" . | fromYaml) -}}
+{{- if eq .component "remediation-orchestrator" -}}
+{{- $labels = mergeOverwrite $labels (include "remediation-orchestrator.workloadSelectorLabels" .root | fromYaml) -}}
+{{- end -}}
 {{- toYaml $labels -}}
 {{- end -}}
 

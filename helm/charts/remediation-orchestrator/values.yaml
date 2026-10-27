@@ -73,9 +73,21 @@ environmentId: ""
 # Workload
 # ---------------------------------------------------------------------------
 
+# Deployment is the default. StatefulSet gives each replica a stable pod DNS name
+# <fullname>-<ordinal>.<fullname>-replicas.<namespace>.svc. Choose the kind before
+# installation: a same-release Helm upgrade creates the new kind before deleting
+# the old controller, so plan a cutover rather than relying on Recreate. A workload
+# managed separately must be retired by its owner. To adopt an existing StatefulSet,
+# match its immutable selector, governing Service and Parallel podManagementPolicy.
+# An empty map keeps the chart's name, instance and component selector labels.
+workload:
+  kind: Deployment
+  selectorLabels: {}
 # Number of NVIDIA Remediation Orchestrator pods. Values above 1 need runtime qualification of overlapping workers.
 replicaCount: 1
-# Deployment strategy. Recreate (default) avoids two NVIDIA Remediation Orchestrator versions running
+# Deployment-only strategy. StatefulSet uses Kubernetes' ordered rolling update;
+# deploymentStrategy must remain at the default when workload.kind=StatefulSet.
+# Recreate (default) avoids two NVIDIA Remediation Orchestrator versions running
 # workers and startup logic at once. RollingUpdate is possible once your
 # module set is tested for overlapping replicas, e.g.
 #   type: RollingUpdate
