@@ -600,6 +600,47 @@ func (mod *Module) IsBroken(ctx context.Context, clusterID string, hostname stri
 	return isBroken, nil
 }
 
+// CurrentBreakfixEvents returns every event in the hostname's latest breakfix record
+// if that record has an ENTERED_BREAKFIX event and no EXITED_BREAKFIX event.
+// Results are tenant scoped and ordered by occurred_at, then id, both ascending.
+// A hostname with no open record returns an empty slice.
+func (mod *Module) CurrentBreakfixEvents(ctx context.Context, hostname string) ([]*NodeHistory, error) {
+	if hostname == "" {
+		return nil, errors.New("hostname cannot be empty")
+	}
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	rows, err := mod.pool.Query(ctx, `
+		SELECT COALESCE(MAX(breakfix_id), 0)
+		FROM node_history
+		WHERE tenant_uuid = @tenant_uuid AND hostname = @hostname
+		  AND event_type = @entered_breakfix AND breakfix_id != 0`, pgx.NamedArgs{
+		"tenant_uuid":      tenantUUID,
+		"hostname":         hostname,
+		"entered_breakfix": ENTERED_BREAKFIX,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to query current breakfix ID: %w", err)
+	}
+	breakfixID, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[int])
+	if err != nil {
+		return nil, fmt.Errorf("failed to collect current breakfix ID: %w", err)
+	}
+	if breakfixID == 0 {
+		return []*NodeHistory{}, nil
+	}
+	eventsByBreakfixID, err := mod.EventsByBreakfixIDs(ctx, []int{breakfixID})
+	if err != nil {
+		return nil, err
+	}
+	events := eventsByBreakfixID[breakfixID]
+	for _, event := range events {
+		if event.EventType == EXITED_BREAKFIX {
+			return []*NodeHistory{}, nil
+		}
+	}
+	return events, nil
+}
+
 func (mod *Module) LastEvent(ctx context.Context, clusterID string, hostname string, excludeEventTypes []string, includeEventTypes []string, tags map[string]string) (*NodeHistory, error) {
 	if hostname == "" {
 		return nil, errors.New("hostname cannot be empty")

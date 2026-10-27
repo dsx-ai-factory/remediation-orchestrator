@@ -40,6 +40,42 @@ Use either the RFC3339 "2006-01-02T15:04:05Z07:00" or the RFC3339Nano "2006-01-0
 Each event type expects certain tags as outlined below.
 Tags only support a string value. Passing any non-string value will fail.
 
+## Read the current breakfix record
+
+`history.current_breakfix_events(hostname)` returns a list of `NodeHistory` values
+from the current open breakfix record in the workflow's tenant. It requires a
+Temporal workflow context. Database errors propagate to the workflow.
+
+The current record is the record with the greatest `breakfix_id` among the
+hostname's `ENTERED_BREAKFIX` events. If that record has an `EXITED_BREAKFIX` event,
+the result is an empty list. The function does not return an older open record.
+A hostname with no entry event also returns an empty list. After a new entry event,
+the function returns only the new record.
+
+The list contains every event in that record, including its entry event. There is
+no event filter, tag filter, result limit, or removal of duplicate events.
+Events are ordered by `occurred_at` ascending, then `id` ascending for equal times.
+The first database read selects the record ID. The second read uses
+`EventsByBreakfixIDs`, the same event reader as the monitor overview timelines.
+If the second read includes an exit event, the result is an empty list. A new entry
+after the first read is visible on the next call. The two reads do not share a
+database snapshot.
+
+Node History identifies a node by tenant and hostname. A Machine ID in event tags
+does not change that identity. If two Machines share a hostname within one record,
+both sets of events remain in the result. Callers must inspect the Machine ID tags
+before they use repair receipts. Records from earlier entries are excluded,
+even when the hostname is reused by a different Machine.
+
+Each value exposes the existing `NodeHistory` attributes, including `id`,
+`occurred_at`, `event_type`, `tags`, `breakfix_id`, `workflow_id`, and `run_id`.
+
+```python
+events = history.current_breakfix_events(hostname = "node-001")
+repairs = [event for event in events if event.event_type == history.REPAIR]
+starts = [event for event in repairs if event.tags.get("status") == "START"]
+```
+
 ## ENTERED_BREAKFIX
 
 The node was was picked up by breakfix.

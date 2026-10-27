@@ -379,6 +379,22 @@ func (mod *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.Star
 				return isBroken.IsBroken, nil
 			},
 		),
+		"current_breakfix_events": scriptrt.MakeStarFn(
+			"Returns every event in the hostname's current open breakfix record, ordered by occurred_at then id, both ascending.",
+			[]scriptrt.Param{
+				{Name: "hostname", Doc: "The hostname in the current tenant."},
+			},
+			[]scriptrt.Return{
+				{Name: "events", Doc: "A list of NodeHistory values, or an empty list if no record is open."},
+			},
+			func(ctx workflow.Context, hostname string) ([]*NodeHistory, error) {
+				result, err := mod.fn.currentBreakfixEvents(ctx, activityCurrentBreakfixEventsInputArgs{Hostname: hostname}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return result.Events, nil
+			},
+		),
 		"last_event": scriptrt.MakeStarFn(
 			"Gets the last event for a host from its history.",
 			[]scriptrt.Param{

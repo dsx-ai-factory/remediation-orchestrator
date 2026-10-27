@@ -352,13 +352,13 @@ func (mod *Module) BrokenNodesGroupedPage(ctx context.Context, q BrokenNodesQuer
 }
 
 // EventsByBreakfixIDs returns all events for the given breakfix IDs, grouped by breakfix ID
-// and ordered chronologically within each group. Used for timeline rendering.
+// and ordered by occurred_at, then id, both ascending within each group.
 func (mod *Module) EventsByBreakfixIDs(ctx context.Context, breakfixIDs []int) (map[int][]*NodeHistory, error) {
 	if len(breakfixIDs) == 0 {
 		return map[int][]*NodeHistory{}, nil
 	}
 	query := `SELECT id, created_at, occurred_at, hostname, workflow_id, run_id, event_type, tags, breakfix_id, cluster_id
-		FROM node_history WHERE tenant_uuid = @tenant_uuid AND breakfix_id = ANY(@breakfix_ids) ORDER BY breakfix_id, occurred_at ASC`
+		FROM node_history WHERE tenant_uuid = @tenant_uuid AND breakfix_id = ANY(@breakfix_ids) ORDER BY breakfix_id, occurred_at ASC, id ASC`
 	pgxRows, err := mod.pool.Query(ctx, query, pgx.NamedArgs{
 		"tenant_uuid":  tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
 		"breakfix_ids": breakfixIDs,

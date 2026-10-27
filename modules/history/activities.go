@@ -20,8 +20,9 @@ These functions are private and begin with the prefix "activity".
 */
 
 type activityFuncs struct {
-	recordHistory  temporalutil.ExecuteActivityFunc[activityRecordHistoryInputArgs, activityRecordHistoryOutputArgs]
-	recordSeenNode temporalutil.ExecuteActivityFunc[activityRecordSeenInputArgs, activityRecordSeenOutputArgs]
+	currentBreakfixEvents temporalutil.ExecuteActivityFunc[activityCurrentBreakfixEventsInputArgs, activityCurrentBreakfixEventsOutputArgs]
+	recordHistory         temporalutil.ExecuteActivityFunc[activityRecordHistoryInputArgs, activityRecordHistoryOutputArgs]
+	recordSeenNode        temporalutil.ExecuteActivityFunc[activityRecordSeenInputArgs, activityRecordSeenOutputArgs]
 
 	delete         temporalutil.ExecuteActivityFunc[activityDeleteInputArgs, activityDeleteOutputArgs]
 	deleteBreakfix temporalutil.ExecuteActivityFunc[activityDeleteBreakfixInputArgs, activityDeleteBreakfixOutputArgs]
@@ -38,6 +39,7 @@ type activityFuncs struct {
 }
 
 func (mod *Module) registerActivities(temporalWorker worker.Worker) {
+	mod.fn.currentBreakfixEvents = temporalutil.RegisterActivity(temporalWorker, "history", "current_breakfix_events", mod.activityCurrentBreakfixEvents, temporalutil.DefaultFastTimeout)
 	mod.fn.recordHistory = temporalutil.RegisterActivity(temporalWorker, "history", "record", mod.activityRecordHistory, temporalutil.DefaultFastTimeout)
 	mod.fn.recordSeenNode = temporalutil.RegisterActivity(temporalWorker, "history", "record_seen", mod.activityRecordSeenNodes, temporalutil.DefaultFastTimeout)
 
@@ -329,4 +331,20 @@ func (mod *Module) LastEventsByTypeForWorkflow(ctx workflow.Context, hostnames [
 		return nil, fmt.Errorf("get last events by type for %d hostnames: %w", len(hostnames), err)
 	}
 	return result.LastEvents, nil
+}
+
+type activityCurrentBreakfixEventsInputArgs struct {
+	Hostname string
+}
+
+type activityCurrentBreakfixEventsOutputArgs struct {
+	Events []*NodeHistory
+}
+
+func (mod *Module) activityCurrentBreakfixEvents(ctx context.Context, args activityCurrentBreakfixEventsInputArgs) (*activityCurrentBreakfixEventsOutputArgs, error) {
+	events, err := mod.CurrentBreakfixEvents(ctx, args.Hostname)
+	if err != nil {
+		return nil, err
+	}
+	return &activityCurrentBreakfixEventsOutputArgs{Events: events}, nil
 }
