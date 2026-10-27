@@ -11,7 +11,7 @@ export type ChartCardState =
     | { status: 'error'; message?: string; onRetry?: () => void }
 
 export type ChartCardProps = {
-    title: string
+    title?: string
     subtitle?: string
     height?: number
     // When true the nve-card stretches to fill its parent (height: 100%).
@@ -58,18 +58,22 @@ export function ChartCard({
             data-testid={testId}
             style={fillHeight ? { height: '100%' } : undefined}
         >
-            <nve-card-header>
-                <div
-                    nve-layout="row gap:xs align:vertical-center"
-                    style={{ minHeight: '24px' }}
-                >
-                    <h2 nve-text="heading medium">{title}</h2>
-                    {subtitle ? (
-                        <span nve-text="body muted">{subtitle}</span>
-                    ) : null}
-                    {headerContent}
-                </div>
-            </nve-card-header>
+            {title || subtitle || headerContent ? (
+                <nve-card-header>
+                    <div
+                        nve-layout="row gap:xs align:vertical-center"
+                        style={{ minHeight: '24px' }}
+                    >
+                        {title ? (
+                            <h2 nve-text="heading medium">{title}</h2>
+                        ) : null}
+                        {subtitle ? (
+                            <span nve-text="body muted">{subtitle}</span>
+                        ) : null}
+                        {headerContent}
+                    </div>
+                </nve-card-header>
+            ) : null}
             <nve-card-content>
                 <div
                     style={{

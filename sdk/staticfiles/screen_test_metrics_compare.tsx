@@ -216,7 +216,6 @@ function ComparePage() {
 
     return (
         <main nve-layout="column gap:lg pad:lg align:horizontal-stretch">
-            <h1 nve-text="heading">Config Comparison</h1>
             <div nve-layout="row gap:md">
                 <MultiSelect
                     label="Configs"

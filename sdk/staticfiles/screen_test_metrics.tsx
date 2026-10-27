@@ -339,7 +339,7 @@ function StatsTable({ stats, unit }: StatsTableProps) {
     return (
         <nve-card data-testid="stats-card">
             <nve-card-header>
-                <h2 nve-text="heading sm medium">Summary Statistics</h2>
+                <h2 nve-text="heading medium">Summary Statistics</h2>
             </nve-card-header>
             <nve-card-content>
                 <table className="metric-stats-table">
@@ -594,7 +594,7 @@ function MetricExplorerApp() {
     )
 
     return (
-        <main nve-layout="column gap:lg pad:lg align:horizontal-stretch">
+        <section nve-layout="column gap:lg align:horizontal-stretch">
             <nve-breadcrumb>
                 <nve-button container="flat">
                     <a href="/screen-test">Screen Tests</a>
@@ -766,7 +766,7 @@ function MetricExplorerApp() {
                     </div>
                 </div>
             )}
-        </main>
+        </section>
     )
 }
 

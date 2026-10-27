@@ -110,22 +110,12 @@ function ScreenFormShell({ children }) {
 
 function ScreenFormBreadcrumb() {
     return (
-        <header
-            style={{
-                flexShrink: 0,
-                borderBottom: '1px solid var(--nve-ref-border-color)',
-            }}
-        >
-            <nav>
-                <div nve-layout="row gap:md align:vertical-center pad:md">
-                    <InlineAppLink href="/screen-test">
-                        Screen Test Workflows
-                    </InlineAppLink>
-                    <span nve-text="body sm muted">/</span>
-                    <span nve-text="body sm emphasis">New Workflow</span>
-                </div>
-            </nav>
-        </header>
+        <nve-breadcrumb>
+            <nve-button container="flat">
+                <a href={withTenant('/screen-test')}>Screen Test Workflows</a>
+            </nve-button>
+            <span>New Workflow</span>
+        </nve-breadcrumb>
     )
 }
 
@@ -573,7 +563,7 @@ function HostnameRegexFilter({
                     placeholder="e.g., ^node-rack(\d+)-.*"
                     style={{
                         fontFamily: 'monospace',
-                        fontSize: 'var(--nve-ref-font-size-sm)',
+                        fontSize: 'var(--nve-ref-font-size-100)',
                     }}
                 />
                 <nve-control-message>
@@ -2322,9 +2312,6 @@ function ScreenTestFormApp() {
     const defaultRetries = parseInt(
         rootElement?.getAttribute('data-default-retries') || '3'
     )
-    const temporalUIBasePath =
-        rootElement?.getAttribute('data-temporal-ui-base-path') || ''
-
     const availableReservations =
         JSON.parse(
             rootElement.getAttribute('data-available-reservations') || '[]'
@@ -3187,42 +3174,6 @@ function ScreenTestFormApp() {
         <ScreenFormShell>
             <ScreenFormBreadcrumb />
 
-            <header
-                style={{
-                    flexShrink: 0,
-                    borderBottom: '1px solid var(--nve-ref-border-color)',
-                }}
-            >
-                <div
-                    nve-layout="row gap:md align:vertical-center pad:md"
-                    style={{
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
-                    }}
-                >
-                    <div nve-layout="column gap:xxs">
-                        <h1 nve-text="heading sm semibold">
-                            Start Screen Test Workflow
-                        </h1>
-                        <p nve-text="body sm muted">
-                            Configure test nodes and grouping phases
-                        </p>
-                    </div>
-                    {temporalUIBasePath && (
-                        <nve-button
-                            type="button"
-                            container="flat"
-                            size="sm"
-                            onClick={() => {
-                                window.location.href = temporalUIBasePath
-                            }}
-                        >
-                            View Workflows
-                        </nve-button>
-                    )}
-                </div>
-            </header>
-
             <main
                 style={{
                     flex: '1 1 auto',
@@ -3542,7 +3493,7 @@ function ScreenTestFormApp() {
                                         style={{
                                             fontFamily: 'monospace',
                                             fontSize:
-                                                'var(--nve-ref-font-size-sm)',
+                                                'var(--nve-ref-font-size-100)',
                                         }}
                                     />
                                     <nve-control-message>
@@ -3667,7 +3618,7 @@ function ScreenTestFormApp() {
                                         style={{
                                             color: 'var(--color)',
                                             fontSize:
-                                                'var(--nve-ref-font-size-sm)',
+                                                'var(--nve-ref-font-size-100)',
                                             lineHeight: 1.5,
                                         }}
                                     >

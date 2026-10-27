@@ -32,7 +32,7 @@ type BurnupSeries = {
 export type BurnupChartOptions = {
     mountId: string
     dataId: string
-    title: string
+    title?: string
     availableLabel: string
     completeLabel: string
     yAxisLabel: string
@@ -102,6 +102,7 @@ export function mountBurnupChart(options: BurnupChartOptions): void {
     createRoot(mount).render(
         <LineChart
             title={options.title}
+            testId={`${options.mountId}-card`}
             state={points.length ? { status: 'data' } : { status: 'no-data' }}
             datasets={datasets}
             timeRange={{ from, to }}
