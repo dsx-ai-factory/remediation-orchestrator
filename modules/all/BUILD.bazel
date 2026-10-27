@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "all",
@@ -9,11 +10,22 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/all",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules/datainsight",
         "//modules/firebird",
         "//modules/metrics",
         "//modules/nebius",
         "//modules/ssh",
         "//modules/validation",
         "//modules/workflows",
+    ],
+)
+
+go_test(
+    name = "all_test",
+    srcs = ["datainsight_test.go"],
+    deps = [
+        ":all",
+        "//moduleloader",
+        "@com_github_neilotoole_slogt//:slogt",
     ],
 )

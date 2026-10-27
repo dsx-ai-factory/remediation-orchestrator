@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//rules/go:defs.bzl", "go_test")
+
+# gazelle:go_test file
+
+sh_binary(
+    name = "snapshot_smoke_test",
+    srcs = ["snapshot_smoke_test.sh"],
+    visibility = ["//visibility:public"],
+)
+
+sh_test(
+    name = "snapshot_smoke_test_test",
+    size = "medium",
+    srcs = ["snapshot_smoke_test_test.sh"],
+    args = ["$(location snapshot_smoke_test.sh)"],
+    data = ["snapshot_smoke_test.sh"],
+)
+
+go_library(
+    name = "datainsight",
+    srcs = [
+        "config.go",
+        "databricks.go",
+        "init.go",
+        "module.go",
+        "snapshot.go",
+        "types.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/datainsight",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
+        "//sdk/worker",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "databricks_behavior_test",
+    srcs = ["databricks_behavior_test.go"],
+    embed = [":datainsight"],
+    deps = ["@com_github_neilotoole_slogt//:slogt"],
+)
+
+go_test(
+    name = "snapshot_behavior_test",
+    srcs = ["snapshot_behavior_test.go"],
+    embed = [":datainsight"],
+    tags = ["cpu:2"],
+    deps = [
+        "//sdk/dbtest",
+        "@com_github_neilotoole_slogt//:slogt",
+    ],
+)
+
+go_test(
+    name = "snapshot_compatibility_test",
+    srcs = ["snapshot_compatibility_test.go"],
+    embed = [":datainsight"],
+    deps = [
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//converter",
+    ],
+)
+
+go_test(
+    name = "snapshot_module_test",
+    srcs = ["snapshot_module_test.go"],
+    embed = [":datainsight"],
+    deps = [
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//testsuite",
+    ],
+)
+
+go_test(
+    name = "snapshot_test",
+    srcs = ["snapshot_test.go"],
+    embed = [":datainsight"],
+)
+
+go_test(
+    name = "types_test",
+    srcs = ["types_test.go"],
+    embed = [":datainsight"],
+)

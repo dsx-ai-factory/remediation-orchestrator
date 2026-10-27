@@ -8,6 +8,7 @@
 package all
 
 import (
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/datainsight"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/firebird"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nebius"
