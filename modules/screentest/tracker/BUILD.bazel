@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "tracker",
+    srcs = [
+        "grouping_strategy.go",
+        "node_group.go",
+        "phase.go",
+        "set.go",
+        "tracker.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/tracker",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/temporalutil",
+        "//sdk/topology",
+        "//sdk/wfutil",
+    ],
+)
+
+go_test(
+    name = "tracker_test",
+    size = "small",
+    srcs = [
+        "grouping_strategy_test.go",
+        "phase_test.go",
+        "tracker_test.go",
+    ],
+    embed = [":tracker"],
+    deps = [
+        "//sdk/topology",
+        "@com_github_stretchr_testify//assert",
+    ],
+)

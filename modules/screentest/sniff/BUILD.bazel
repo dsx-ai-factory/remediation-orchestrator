@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "sniff",
+    srcs = [
+        "activities.go",
+        "coverage_args.go",
+        "data.go",
+        "queries.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sniff",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/tenant",
+        "//sdk/tenantcontext",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@io_temporal_go_sdk//activity",
+    ],
+)
+
+go_test(
+    name = "sniff_test",
+    size = "medium",
+    srcs = [
+        "activities_test.go",
+        "coverage_args_test.go",
+        "queries_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":sniff"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//sdk/dbtest",
+        "//sdk/tenantcontext",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)

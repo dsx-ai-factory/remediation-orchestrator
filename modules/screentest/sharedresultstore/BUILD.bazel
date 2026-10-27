@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "sharedresultstore",
+    srcs = ["publisher.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/http",
+        "//modules/testresultstore/routes",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
+        "//sdk/worker",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "sharedresultstore_test",
+    srcs = [
+        "publisher_test.go",
+        "receipt_test.go",
+        "retry_test.go",
+    ],
+    embed = [":sharedresultstore"],
+    deps = [
+        "//modules/http",
+        "//modules/testresultstore/routes",
+        "//sdk/scriptrt",
+        "//sdk/worker/workertest",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//worker",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

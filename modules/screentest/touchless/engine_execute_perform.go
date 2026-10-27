@@ -1,0 +1,376 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// Finalizing and performing the tick's batches: pre-effect validation, execution, threshold-override consumption, condition derivation, and metrics
+package touchless
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+
+	"go.temporal.io/sdk/workflow"
+)
+
+// stampTickLaunchTags appends the tick's operator-set config stamps to every
+// launch after planning: plans stay cluster-portable, and a dry run's Actions
+// show exactly what a live tick would stamp
+func stampTickLaunchTags(actions []PlannedAction, tags []string) []PlannedAction {
+	if len(tags) == 0 {
+		return actions
+	}
+	stamped := slices.Clone(actions)
+	for i := range stamped {
+		if stamped[i].Kind != ActionLaunch {
+			continue
+		}
+		stamped[i].RunTags = append(slices.Clone(stamped[i].RunTags), tags...)
+	}
+	return stamped
+}
+
+// finalizeBatches validates the whole tick's plan before any group's effects
+// run; one pre-effect stories read and one hold fold serve every batch,
+// since nothing has performed yet
+func (t *tickRun) finalizeBatches(ctx workflow.Context) error {
+	if err := t.enterStage(stageFinalizeBatches); err != nil {
+		return err
+	}
+	batchActions := make([][]PlannedAction, len(t.batches))
+	for i, batch := range t.batches {
+		batchActions[i] = batch.actions
+	}
+	thinned, err := t.m.thinRestatedBatches(ctx, t.tick, batchActions)
+	if err != nil {
+		return err
+	}
+	for i := range t.batches {
+		t.batches[i].actions = stampTickLaunchTags(thinned[i], t.tick.launchTags)
+		if err := validatePlan(t.batches[i].actions); err != nil {
+			return err
+		}
+		t.outcome.Actions = append(t.outcome.Actions, t.batches[i].actions...)
+	}
+	return nil
+}
+
+// pendingReceipts is one batch's execution result plus its not-yet-thinned
+// launch receipts, held between the effects pass and the shared thinning
+// read so a per-batch receipt failure still only marks its own batch
+type pendingReceipts struct {
+	execution  GroupExecution
+	receipts   []PlannedAction
+	receiptErr error
+}
+
+// runBatchActions performs every batch the way exec.run does, except that the
+// batches' moves go out together: each round runs every batch up to its next
+// move, sends those moves as one placement call, and continues each batch whose
+// move landed. A batch stops at its own failure and leaves the others running
+func (t *tickRun) runBatchActions(ctx workflow.Context, pacing *launchPacing) ([]*runReport, []error) {
+	exec := t.tick.exec
+	reports := make([]*runReport, len(t.batches))
+	errs := make([]error, len(t.batches))
+	rest := make([][]PlannedAction, len(t.batches))
+	for i, batch := range t.batches {
+		reports[i] = &runReport{Performed: make([]PlannedAction, 0, len(batch.actions))}
+		// validate the whole batch as one and skip all of it if any step is
+		// invalid; otherwise the batch could run partway before reaching that step
+		if validatePlan(batch.actions) != nil {
+			reports[i], errs[i] = exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, batch.actions, pacing)
+			continue
+		}
+		rest[i] = batch.actions
+	}
+	for {
+		var movers []int
+		var requests []moveRequest
+		var moves []PlannedAction
+		for i := range rest {
+			if len(rest[i]) == 0 {
+				continue
+			}
+			at := slices.IndexFunc(rest[i], func(a PlannedAction) bool { return a.Kind == ActionMove })
+			if at < 0 {
+				at = len(rest[i])
+			}
+			part, err := exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, rest[i][:at], pacing)
+			mergeReport(reports[i], part)
+			if err != nil {
+				reports[i].Skipped = append(reports[i].Skipped, rest[i][at:]...)
+				errs[i], rest[i] = err, nil
+				continue
+			}
+			if at == len(rest[i]) {
+				rest[i] = nil
+				continue
+			}
+			move := rest[i][at]
+			rest[i] = rest[i][at+1:]
+			movers = append(movers, i)
+			moves = append(moves, move)
+			requests = append(requests, moveRequest{Hostnames: hostnamesOf(move.Nodes), ToRole: move.ToRole, Reason: move.Reason})
+		}
+		if len(movers) == 0 {
+			return reports, errs
+		}
+		results := exec.moveGroups(ctx, requests)
+		for k, i := range movers {
+			move := moves[k]
+			if effectErr := moveEffectError(requests[k], results[k]); effectErr != nil {
+				failure := &actionFailure{action: move, cause: effectErr}
+				reports[i].Failed = append(reports[i].Failed, *failure)
+				reports[i].Skipped = append(reports[i].Skipped, rest[i]...)
+				errs[i], rest[i] = failure, nil
+				continue
+			}
+			reports[i].Performed = append(reports[i].Performed, move)
+		}
+	}
+}
+
+// moveGroups sends the requests to placement and answers one result each; an
+// answer of any other length fails every request, since no result could be
+// attributed to its request
+func moveGroups(ctx workflow.Context, placement PlacementCapability, requests []moveRequest) []moveResult {
+	results := placement.MoveGroups(ctx, requests)
+	if len(results) == len(requests) {
+		return results
+	}
+	answered := len(results)
+	results = make([]moveResult, len(requests))
+	for i := range results {
+		results[i].Err = fmt.Errorf("placement answered %d results for %d move requests; refusing a producer bug", answered, len(requests))
+	}
+	return results
+}
+
+// moveEffectError is the failure a request's result makes of its move, nil when it landed
+func moveEffectError(request moveRequest, result moveResult) error {
+	if result.Err != nil {
+		return fmt.Errorf("move %d nodes to role %s: %w", len(request.Hostnames), request.ToRole, result.Err)
+	}
+	return rejectionFor("move", result.Outcome)
+}
+
+// mergeReport appends one piece's results to its batch's report
+func mergeReport(dst, src *runReport) {
+	dst.Performed = append(dst.Performed, src.Performed...)
+	dst.Launches = append(dst.Launches, src.Launches...)
+	dst.Failed = append(dst.Failed, src.Failed...)
+	dst.Skipped = append(dst.Skipped, src.Skipped...)
+}
+
+// a failed group is collected, not returned: the next tick retries it and every other group still runs
+func (t *tickRun) performBatches(ctx workflow.Context) error {
+	if err := t.enterStage(stagePerformBatches); err != nil {
+		return err
+	}
+	// one pacing state for the whole loop: the batch boundary isolates
+	// failures, not launch spacing
+	pacing := &launchPacing{}
+	pending := make([]pendingReceipts, len(t.batches))
+	reports, runErrs := t.runBatchActions(ctx, pacing)
+	for i, batch := range t.batches {
+		report, runErr := reports[i], runErrs[i]
+		execution := GroupExecution{Batch: batch.label, Performed: report.Performed, Skipped: report.Skipped}
+		if runErr != nil {
+			t.markFailed(batch)
+			t.failures = append(t.failures, fmt.Errorf("group %s: %w", batch.label, runErr))
+			execution.Failed = failedActionFrom(batch.actions, report, runErr)
+		}
+		receipts, receiptErr := planLaunchReceipts(report.Launches)
+		pending[i] = pendingReceipts{execution: execution, receipts: receipts, receiptErr: receiptErr}
+		for _, launch := range report.Launches {
+			t.outcome.Launched = append(t.outcome.Launched, launch.Outcome.Launched...)
+			if !launch.Outcome.IsRefused {
+				continue
+			}
+			t.refusedLaunchCount++
+			// a pair's refusal lands on each member group: pair labels change
+			// with rotation, and a condition key that never re-derives could
+			// never clear
+			for _, memberGroup := range batch.groups {
+				g := t.group(memberGroup)
+				g.refused = append(g.refused, launch.Outcome.Blocked...)
+				if g.refusalReason == "" {
+					g.refusalReason = launch.Outcome.Reason
+				}
+			}
+		}
+	}
+	// one read backs every batch's receipts this tick, taken once every
+	// batch's own effects already ran, rather than once per batch
+	rawReceipts := make([][]PlannedAction, len(pending))
+	for i, p := range pending {
+		rawReceipts[i] = p.receipts
+	}
+	thinned, thinErr := t.m.thinRestatedBatches(ctx, t.tick, rawReceipts)
+	for i, p := range pending {
+		execution, receiptErr := p.execution, p.receiptErr
+		receipts := p.receipts
+		// only a batch that actually fed the shared read takes its error: a
+		// batch with nothing to thin never touched the read that failed
+		if receiptErr == nil && len(receipts) > 0 {
+			receiptErr = thinErr
+			if thinErr == nil {
+				receipts = thinned[i]
+			}
+		}
+		if receiptErr == nil {
+			// a malformed receipts plan attributes as an action failure,
+			// never a bare error
+			receiptErr = validatePlan(receipts)
+		}
+		var receiptReport *runReport
+		if receiptErr == nil && len(receipts) > 0 {
+			// receipts are records only, so the shared pacing passes through
+			// them untouched
+			receiptReport, receiptErr = t.tick.exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, receipts, pacing)
+		}
+		if receiptErr != nil {
+			// receipts that never landed leave the batch dirty for threshold-override consumption and clears
+			t.markFailed(t.batches[i])
+			t.failures = append(t.failures, fmt.Errorf("group %s receipts: %w", t.batches[i].label, receiptErr))
+			if execution.Failed == nil {
+				// the dirty batch must reach its raise: an execution with no
+				// attributed failure derives an empty action_failed — a clear
+				attribution := receipts
+				if len(attribution) == 0 {
+					attribution = t.batches[i].actions
+				}
+				execution.Failed = failedActionFrom(attribution, receiptReport, receiptErr)
+			}
+		}
+		t.outcome.Executions = append(t.outcome.Executions, execution)
+	}
+	return nil
+}
+
+// consumeThresholdOverrides marks each override used only once its own
+// group's batch fully graduated with no failure recorded against that
+// group — anything less leaves no durable trace of the pass the override
+// paid for
+func (t *tickRun) consumeThresholdOverrides(ctx workflow.Context, selected *SelectResult) error {
+	if err := t.enterStage(stageConsumeThresholdOverrides); err != nil {
+		return err
+	}
+	var consumedIDs []int64
+	for _, group := range selected.Ready {
+		if !t.group(group.Group).allGraduated || t.group(group.Group).failed {
+			continue
+		}
+		if override, hasOverride := selected.thresholdOverridesByGroup[group.Group]; hasOverride {
+			consumedIDs = append(consumedIDs, override.ID)
+		}
+	}
+	if len(consumedIDs) > 0 {
+		if err := t.tick.deps.OperatorInputs.ConsumeThresholdOverrides(ctx, t.tick.scope, consumedIDs); err != nil {
+			t.failures = append(t.failures, err)
+		}
+	}
+	return nil
+}
+
+// An effect failure's visible half is a condition, not a record: the next
+// tick replans the effect, so a story row per retry would alternate with the
+// evidence record it interrupts. Skipped actions surface nothing — nothing
+// happened to their nodes
+func (t *tickRun) deriveTickConditions(selected *SelectResult) error {
+	if err := t.enterStage(stageTickConditions); err != nil {
+		return err
+	}
+	if len(t.outcome.Executions) != len(t.batches) {
+		return fmt.Errorf("tick has %d executions for %d batches; refusing a producer bug", len(t.outcome.Executions), len(t.batches))
+	}
+	// executions pair one-to-one with batches, in order, so an execution's
+	// index is its batch. A failed move raises once for the whole phase, since
+	// a chunk-wide failure fails every group alike; every other failure raises
+	// data-only action_failed per group, which nothing ever clears
+	var stranded []strandedMove
+	for i, execution := range t.outcome.Executions {
+		t.conditions = append(t.conditions, clearMovesBlocked(t.tick, t.phase.Name, execution.Performed, execution.Failed)...)
+		if execution.Failed == nil {
+			continue
+		}
+		keys := t.batches[i].conditionKeys()
+		if execution.Failed.raisesMoveFailed() {
+			stranded = append(stranded, strandedMove{groups: keys, failed: execution.Failed})
+			continue
+		}
+		for _, memberGroup := range keys {
+			t.conditions = append(t.conditions, execution.Failed.condition(t.phase.Name, memberGroup))
+		}
+	}
+	if len(stranded) > 0 {
+		t.conditions = append(t.conditions, moveFailedCondition(t.phase.Name, stranded, t.tick.memo.standing))
+	}
+	// launch_refused is data-only: it is worth raising for the record, but
+	// data-only never stands, so there is nothing for a clear to resolve
+	for _, group := range selected.Ready {
+		if g := t.group(group.Group); len(g.refused) > 0 {
+			t.conditions = append(t.conditions, raiseCondition(conditionLaunchRefused, t.phase.Name, group.Group, g.refused, g.refusalReason))
+		}
+	}
+	t.raiseFailureCap()
+	return nil
+}
+
+// raiseFailureCap raises failure_cap_exceeded, data-only like advisory_unrun:
+// routed exhaustion is news about nodes that already left this tick, never
+// clearing. The judge stage decides it, so a dry tick raises it too
+func (t *tickRun) raiseFailureCap() {
+	for _, group := range slices.Sorted(maps.Keys(t.groups)) {
+		if len(t.groups[group].routedAtCap) == 0 {
+			continue
+		}
+		routed := slices.Sorted(slices.Values(t.groups[group].routedAtCap))
+		t.conditions = append(t.conditions, raiseCondition(conditionFailureCapExceeded, t.phase.Name, group, routed,
+			fmt.Sprintf("%s attempts exhausted; the failure cap routed these nodes away for repair", t.phase.Name)))
+	}
+}
+
+// a failed increment joins the collected failures: counters are observations, and observation must never stop the pipeline
+func (t *tickRun) observeTickMetrics(ctx workflow.Context) {
+	increment := func(name string, labels map[string]string) {
+		if err := t.tick.deps.Metrics.Increment(ctx, name, labels); err != nil {
+			t.failures = append(t.failures, err)
+		}
+	}
+	phaseLabel := map[string]string{"phase": string(t.phase.Name)}
+	for _, execution := range t.outcome.Executions {
+		for _, action := range execution.Performed {
+			switch action.Kind {
+			case ActionLaunch:
+				increment("touchless_launches_performed", phaseLabel)
+			case ActionRecord:
+				increment("touchless_records_written", phaseLabel)
+			}
+		}
+	}
+	// launch_refused is data-only and never stands, so this counter is the
+	// only durable signal a refusal leaves: one increment per refused
+	// launch, not per member group its raise fans out to
+	for i := 0; i < t.refusedLaunchCount; i++ {
+		increment("touchless_launches_refused", phaseLabel)
+	}
+	// node movement at the phase boundary: Increment always adds exactly
+	// one and takes no count, so one node's transition needs its own call;
+	// passes toward their graduation target, exhausted evidence toward the
+	// failure destination
+	for range t.outcome.Graduated {
+		increment("touchless_node_transitions", map[string]string{
+			"phase": string(t.phase.Name), "result": "passed", "destination": t.phase.destinationRoleOnPass(),
+		})
+	}
+	for _, hostname := range slices.Sorted(maps.Keys(t.outcome.RoutedOut)) {
+		increment("touchless_node_transitions", map[string]string{
+			"phase": string(t.phase.Name), "result": "failed", "destination": t.outcome.RoutedOut[hostname],
+		})
+	}
+	verdict := "ok"
+	if len(t.failures) > 0 {
+		verdict = "degraded"
+	}
+	increment("touchless_phase_ticks", map[string]string{"phase": string(t.phase.Name), "outcome": verdict})
+}

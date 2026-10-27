@@ -1,0 +1,369 @@
+# touchless
+
+Orchestration primitives for spec-defined screen test pipelines. A pure-data
+spec describes the pipeline's shape; pure planners decide; a thin executor
+performs planned actions through capability interfaces; per-platform wrappers
+implement those interfaces. Why a behavior is the way it is lives as a
+comment at the code it governs. This file is the map: where things live, the
+model a change must keep, and where to add things.
+
+Member states are not stored: each tick re-derives them. The recorder writes
+a node-state projection, and a tick reads it back only through
+`RecordedStories` (to thin its own records) and `RoutedNodes` (the routing
+read).
+
+## Layer map
+
+```
+engine (Starlark)              sequences the primitives
+  └─ Module primitives         compose: fetch, then plan, then run
+       module.go tick.go engine.go engine_print.go
+       engine_execute.go engine_execute_judge.go engine_execute_pairs.go
+       engine_execute_perform.go
+       engine_select.go engine_walk.go
+       engine_reconcile.go engine_reconcile_marked.go engine_reconcile_strays.go
+       engine_flush.go
+       ├─ planners             decide  — pure, evidence in / actions out
+       │    decisions.go routing.go discovery.go evidence.go gates.go
+       │    gate_conditions.go participants.go launch.go grouping.go graph.go
+       │    phase.go pipeline_spec.go spec.go roles.go bindings.go reconcile.go
+       ├─ executor             perform — plans in, capability calls out
+       │    mechanics.go (also home of the capability interfaces = the seam)
+       │    screentest_module.go (the interface wrappers call the parent screentest module through)
+       └─ wrappers             the seam's implementing half
+            slurm_adapter.go slurm_bindings.go slurm_classification.go
+            slurm_placement.go bcm_health.go
+            launcher.go dispatch.go recorder.go registry.go notifier.go metrics.go
+            printer.go eligible_nodes.go screentest_reads.go operator_inputs.go
+            sim_assembly.go slurm_sim_api.go (assembly entry points for
+            simulator-backed harnesses)
+```
+
+types.go holds the shared vocabularies; config.go holds the per-cluster
+config and the platform registry.
+
+Planners take no `workflow.Context` and import no Temporal SDK. They never
+touch the platform, the DB, or Temporal. Wrappers never make pipeline
+decisions. `platform_imports_test.go` enforces the file half of this:
+
+- Only `slurm_`-prefixed files may import the slurm module, and only
+  `bcm_`-prefixed files the bcm module (`platformImportPrefixes`).
+- Each planner file imports only the standard library and the packages
+  listed for it in `plannerImports`, and no planner mentions `TickContext`.
+- Every production file sits in exactly one of `plannerImports` and
+  `nonPlannerFiles`, so a new file must be placed in one of them.
+
+module.go registers the primitives the Starlark engine sequences:
+`begin_tick`, `resolve_spec`, `discover_and_classify`, `select_ready_nodes`,
+`reconcile_placement`, `execute_test_rounds`, `flush_notifications`, and
+`run_pipeline` (the whole per-tick sequence in one call).
+
+## The spec
+
+### Pipeline shape
+
+A spec's phases form one linear chain: one entry phase, each phase passing to
+at most one next phase, ending in a terminal phase that declares `to_role`.
+Loading refuses:
+
+- a cycle, since a node on it would retest forever (`invertEdges`, graph.go);
+- a merge where two phases pass to the same phase, since the readiness gate
+  accounts one prerequisite (`assignPrerequisites`, spec.go);
+- more than one entry phase, since a node's owed phase needs exactly one walk
+  root (`entryPhase`, pipeline_spec.go);
+- a phase with neither an `on_pass` edge nor a terminal `to_role`, since a
+  passing node would have no defined future (`validateDeclaredPassMechanisms`,
+  graph.go).
+
+`on_fail` targets roles, not phases, so failures never branch the phase graph.
+Supporting merges or parallel chains means teaching the readiness gate and the
+evidence walk (`entryPhase`, `prerequisiteOf`) to account more than one
+upstream phase first.
+
+### Example
+
+A two-phase spec, SNST then MNST, with MNST terminal
+(`on_pass: {"to_role": "healthy"}`) so the excerpt is a complete spec that
+loads.
+
+```python
+{
+    "name": "example",
+    "suites": {
+        "snst": [{"script_name": "screen.star", "workflow_name": "screen_snst_phase"}],
+        "mnst": [{"script_name": "screen.star", "workflow_name": "screen_fast_in_domain_phase"}],
+    },
+    "bindings": {
+        "role_bindings": {
+            "screening": "oos_val_screentest_reservation",
+            "failed": "oos_val_screentest_failed_reservation",
+            "healthy": "oos_val_screentest_healthy_node_reservation",
+        },
+        "role_intake_policy": {"failed": "quiesced", "healthy": "none"},
+        "notification_channel": "screentest-notifications",
+    },
+    "hold_policy": {"failed": "never"},
+    "phases": [
+        {
+            "name": "SNST",
+            "role": "screening",
+            "suites": ["snst"],
+            "grouping": {"unit": "node"},
+            "launch": {"unit": "domain", "mode": "available"},
+            "min_nodes": 1,
+            "max_test_runs": 1,
+            "on_pass": {"to": "MNST", "via": "history"},
+            "on_fail": {"node": {"to_role": "failed"}},
+        },
+        {
+            "name": "MNST",
+            "role": "screening",
+            "suites": ["mnst"],
+            "grouping": {"unit": "domain"},
+            "launch": {"unit": "domain", "mode": "all_or_nothing"},
+            "min_nodes": 12,
+            "max_test_runs": 3,
+            "on_pass": {"to_role": "healthy"},
+            "on_fail": {"node": {"to_role": "failed"}},
+        },
+    ],
+}
+```
+
+- `suites`: named test bundles a phase runs; every suite must be used by a
+  phase.
+- `bindings.role_bindings`: the placement each role maps to (see Bindings). A
+  testing role such as `screening` takes no `role_intake_policy` entry.
+- `bindings.role_intake_policy`: the intake state each destination role
+  delivers (see Bindings).
+- `hold_policy`: `never` makes `failed` an `unhealthy_failure` role (see
+  Roles); an awaited failure would declare `{"wait_seconds": N}` as its
+  `hold_policy` entry instead, and its `on_fail` edge must then declare
+  `on_return` (`credit` or `retest_phase`); a terminal phase cannot use
+  `credit` (`validateReturnPolicies`, roles.go).
+- `grouping.unit`: who is judged together; SNST judges per node, MNST per
+  domain (see Grouping and launch units).
+- `launch`: who is dispatched together and the dispatch floor; SNST launches
+  per domain as soon as one node is ready (see Grouping and launch units).
+- `min_nodes`: the quorum a group needs at the gate.
+- `max_test_runs`: how many recorded runs, passes included, make a node's
+  failing result at this phase final (`decideDisposition`, decisions.go).
+- `on_pass`: `to` names the next phase and `via` how the node
+  advances (`history` by the recorded pass alone with no move, `move` by
+  relocating it to the next phase's placement); the
+  terminal `to_role` graduates the node (see Pipeline shape).
+- `on_fail`: `node` is the one admitted level; `to_role` names the failure
+  destination (see Roles).
+
+### Roles
+
+A loaded spec's roles class into one of four `roleClass` values (roles.go):
+
+| class | meaning |
+| --- | --- |
+| `testing` | a phase runs in the role |
+| `graduation_target` | a terminal `to_role` no phase runs in |
+| `awaited_failure` | an on_fail destination the pipeline holds groups for, on a declared wait |
+| `unhealthy_failure` | the `hold_policy: never` destination, whose occupants owe their groups nothing |
+
+### Grouping and launch units
+
+Each phase has two units (phase.go, spec.go). `grouping.unit` is who is
+judged together: one cohort, one quorum, one verdict per group. `launch` is
+who is dispatched together:
+
+```
+launch: {unit: domain, mode: all_or_nothing, combine: 2}
+```
+
+The units are `node`, `rack`, and `domain`. `launch.unit` is required and is
+never finer than `grouping.unit`, so a group never splits across dispatches.
+`launch.mode` only sets the dispatch floor (`available` at 1, `all_or_nothing` at the whole cohort, the default).
+`launch.combine` (at least 2, not defined for a `node` launch unit) joins
+that many launch units into one dispatch; a launch unit without enough
+partners waits. SNST is the shape the split exists for: judged per node,
+launched per domain.
+
+### Bindings
+
+The spec's `bindings` section (bindings.go) is validated once at load,
+against the role set the phases and routing already derived. Each platform
+parses its own block (`bindings.slurm` in slurm_bindings.go); a block for an
+unwired platform is refused as an unknown key. The shared keys are
+`role_bindings`, `release_roles`, `role_intake_policy`,
+`notification_channel`, `max_parallel_tests`, and `check_bcm`.
+
+### Scope
+
+A tick's pipeline scope is the registered pipeline whose workflow the call
+runs under (`pipeline.ResolveRunningScope`), never a name the script passes.
+`begin_tick` then mints the tick's run id (none on a dry run) and snapshots
+the tick: standing notices, threshold overrides, launch tags, run
+participation, and the nodes the routing record last sent to breakfix.
+
+## How a member is judged
+
+### Member states
+
+Every group member has one state per phase. The engine collects one
+`memberFacts` record per member per phase (engine_select.go), `classifyMember`
+(decisions.go) turns it into a verdict, and `judgeWork` assigns the state. The first rung that matches wins, and the order is meaning:
+
+1. `ignored` (`vanished`): no role holds it and no routing record sent it
+   away.
+2. `moved_on`: it passed this phase and has since left the phase's role or
+   begun later work (`passedOn`).
+3. `ignored` by place: `written_off`, `handed_off`, `returned_late`, or
+   `overdue`.
+4. `coming`: in repair inside its wait, in an awaited failure destination or
+   under an open remediation entry. The reason is the first that applies of
+   `retest`, `routed`, `running`, `in_flight`, `repairing`.
+5. `settled`: passed or credited at this phase.
+6. `coming`: `retest`, `routed`, `running`, or `in_flight`.
+7. `parked`: `canceled`, `unrouted`, or `retest_failed`; only an operator
+   moves it on.
+8. Live state: `ignored` (`excluded`) when the member is `NonLaunchable`,
+   `held_by_others` when it is `Resolving` under someone else's drain or job;
+   a `Launchable` member falls through to the next rung.
+9. `stranded`: owes a phase its wider-than-node group already passed on
+   past.
+10. `due` when the work it owes is here, else `coming` (`upstream`).
+
+A member counts toward its group only while the platform reports it
+launchable and it owes this phase, or has `settled` or `moved_on` here
+(`tallyGroup`, gates.go); a counted member that is `coming`,
+`parked`, `moved_on`, or `ignored` never stands in for a due peer at quorum.
+Launchability is a live fact, not a state.
+
+A member's group label is `groupOf(NodeRef, unit)` (grouping.go): the node's
+hostname, rack, or domain by unit, never a run row. The platform's hostname
+rule supplies the rack and domain (`slurm_classification.go`).
+
+### Notices
+
+Notices are recomputed facts. A notice key is (kind, phase, label), and
+`newConditionSet` (types.go) decides the label. A key's decider raises it
+from current facts, keeps it standing, or says nothing; `settleNotices`
+(gate_conditions.go) clears a standing notice no decider spoke for once its
+phase was judged or left the spec. `moves_blocked` also has a keep rule of
+its own (`keepMovesBlocked`, mechanics.go). A kind marked `operatorCleared`
+is never cleared by the engine.
+
+`conditionDispositions` (types.go) splits the vocabulary: a notified kind
+carries its one-sentence operator action, a data-only kind is tick data that
+is never sent.
+
+## How to add things
+
+### A new platform
+
+1. Add sibling `<platform>_*.go` files implementing `PlacementCapability`
+   and `NodeClassifierCapability` (mechanics.go); the other capabilities
+   can reuse the shared wrappers.
+2. Add one entry to the `platforms` registry in config.go: the module its
+   wrappers drive, a `parseBindings` for its `bindings.<platform>` block (see
+   `parseSlurmBindings`), and an `assemble` for its wrapper set (see
+   `assembleSlurm`). Whatever the platform needs from a spec is a bindings
+   knob, not cluster config.
+3. Add its import prefix to `platformImportPrefixes` in
+   platform_imports_test.go so the boundary test covers the new files.
+
+### A new intake state
+
+1. Add the constant and its entry in `knownIntakeStates` (bindings.go), and
+   extend `quiesces()` if it lands the node quiesced.
+2. In every platform wrapper that can deliver it, give it a verb in the
+   wrapper's intake switch (`intakeFinal` in slurm_placement.go). A state the
+   wrapper has no verb for vetoes the move before any effect.
+3. Add its contract check to `validateRoleContract` (bindings.go) when it
+   constrains which roles may carry it.
+
+### A new planned-action kind
+
+1. Add the `ActionKind` constant in types.go, list it in `allActionKinds`,
+   and add its fields to `PlannedAction`.
+2. Add its structural checks to `validatePlan` (mechanics.go).
+3. Add its execution branch to `executor.run`. Records batch into one write
+   per flush; every other kind is an effect that flushes pending records
+   first.
+4. Emit it from a planner through its own constructor in types.go, like the
+   existing ones (`newRecordAction`,
+   `newMoveAction`, `newResumeAction`, `newResetPhaseTestAction`,
+   `newLaunchAction`) so required fields stay explicit.
+
+### A new capability
+
+1. Define the interface in mechanics.go, at its point of use.
+2. Add it to `Deps`, implement it in a wrapper file (platform-prefixed if it
+   speaks a platform), and wire it in the assembly func.
+3. Extend `fakeCluster` in fakes_test.go.
+
+Pass a capability only the tick facts it uses, never a whole run context: no
+wrapper reads the dry-run flag, so none can behave differently on a dry run.
+
+### A new call into the parent screentest module
+
+Grow the `screentestModule` interface (screentest_module.go) and add the
+exported method on `screentest.Module`. Shared arg/result structs live in
+the `pipeline` subpackage. The touchless package must not import the parent
+screentest package; screentest wires touchless in through `TouchlessSeam`. The launch pins live in `TouchlessSeam`
+(`touchless.go` in the parent screentest module), whose `init` also registers
+the touchless module's constructor.
+
+### A new notification condition
+
+Add the kind constant in types.go, list it in `allConditionKinds`, and add
+its entry in `conditionDispositions`.
+A notified kind gets exactly one decider per key that raises it every tick
+while it holds, and its reason and node list carry stable facts only, since
+a changed payload re-sends the notice.
+
+### A new launchability class
+
+Add the constant, extend `Valid()`, and add a per-class accessor on
+`DiscoverResult` plus its `Attrs()` entry (types.go).
+
+### A new test-event class
+
+Add it to exactly one of `blockingDefiniteness` or `nonBlockingEvents` in
+decisions.go. `TestDispositionAndRoutingSwitchesAgree` pins that the
+disposition switch and routing agree on it.
+
+### A new member state or reason
+
+Collect the new fact on `memberFacts` where it is known, never in a reader,
+place the state on the `judgeWork` ladder, and list it in `allMemberStates`.
+Each switch that refuses an unmapped state calls `refuseState`, so search
+for it to find every switch that needs an arm.
+
+### A new spec field
+
+Parse it where its level is parsed (spec.go, `parseHoldPolicy` in roles.go,
+`parseBindings` in bindings.go, or the platform's bindings file) and add it
+to that level's accepted key list; unknown keys are refused.
+
+## Doctrines
+
+The rules every change is reviewed against.
+
+- Planners are pure and executors are dumb: no decision lives in I/O code,
+  and no planner touches the platform, the DB, or Temporal.
+- Fail closed: unknown vocabulary errors the tick. A spec states every
+  per-entity declaration; only universal knobs take defaults.
+- One owner per rule: event classes, quorums, floors, tag rules, member
+  states and notice keys each have a single source; other consumers derive
+  from it.
+- Records are settled evidence; the projection's story never plans
+  behavior.
+- Effect failures are tick data, never tick errors: a failed batch comes
+  back in the primitive's result and raises its condition. A Go error is for
+  producer bugs and whole-tick refusals.
+- Reason strings are dedup contract: restatement thinning compares records
+  byte for byte, so change a reason only when the situation it names
+  changed.
+
+## Naming
+
+The layer map, not a file's name, decides its layer. Planner functions
+use plan* when they assemble actions and verdict verbs (decide, fold, select,
+route) when they judge.

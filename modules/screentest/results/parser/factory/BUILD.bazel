@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "factory",
+    srcs = [
+        "errors.go",
+        "factory.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser/factory",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/screentest/results/parser",
+        "//modules/screentest/results/parser/v1:parser",
+        "//modules/screentest/results/parser/v2:parser",
+        "//validation/schemas/validator",
+        "@org_golang_x_mod//semver",
+    ],
+)
+
+go_test(
+    name = "factory_test",
+    srcs = ["factory_test.go"],
+    data = [
+        "//validation/schemas/1.0.1:examples",
+        "//validation/schemas/1.0.1:screen_test_results_schema",
+        "//validation/schemas/1.0.2:examples",
+        "//validation/schemas/1.0.2:screen_test_results_schema",
+        "//validation/schemas/2.0.0:definitions",
+        "//validation/schemas/2.0.0:examples",
+        "//validation/schemas/2.0.0:screen_test_results_schema",
+        "//validation/schemas/2.1.0:definitions",
+        "//validation/schemas/2.1.0:examples",
+        "//validation/schemas/2.1.0:screen_test_results_schema",
+    ],
+    embed = [":factory"],
+    deps = [
+        "//modules/screentest/results/parser/internal/fixtures",
+    ],
+)

@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "pipeline",
+    srcs = [
+        "activities.go",
+        "catalog.go",
+        "launch_args.go",
+        "models.go",
+        "phases.go",
+        "resolved_scope.go",
+        "store.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/screentest/testnames",
+        "//modules/slurm/slurmutil",
+        "//sdk/identity",
+        "//sdk/scriptrt",
+        "//sdk/store",
+        "//sdk/tenantcontext",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "pipeline_test",
+    srcs = [
+        "activities_test.go",
+        "catalog_test.go",
+        "phases_test.go",
+        "resolved_scope_test.go",
+        "store_test.go",
+        "testmain_test.go",
+        "vocab_test.go",
+    ],
+    data = glob(["testdata/**"]),
+    embed = [":pipeline"],
+    tags = [
+        "cpu:2",
+        "no-remote",
+    ],
+    deps = [
+        "//sdk/dbtest",
+        "//sdk/identity",
+        "//sdk/scriptrt",
+        "//sdk/tenantcontext",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgconn",
+        "@com_github_jackc_pgx_v5//pgxpool",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
