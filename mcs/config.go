@@ -5,6 +5,7 @@ package mcs
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -17,8 +18,27 @@ type ClusterConfig struct {
 	GPUModel     string              `toml:"gpu_model"`
 	GPUsPerNode  int                 `toml:"gpus_per_node"`
 	Nodes        []NodeConfig        `toml:"node"`
+	Topology     *TopologyConfig     `toml:"topology"`
 	Reservations []ReservationConfig `toml:"reservation"`
 	Faults       []FaultConfig       `toml:"fault"`
+}
+
+// TopologyConfig describes a uniform cluster compactly, so the config stays a
+// few lines at any size. It expands to the same NodeConfig entries an explicit
+// [[node]] list would hold. Set either DomainCount and RacksPerDomain, or
+// RackCountsPerDomain (one rack count per domain), not both
+type TopologyConfig struct {
+	DomainCount         int   `toml:"domain_count"`
+	RacksPerDomain      int   `toml:"racks_per_domain"`
+	RackCountsPerDomain []int `toml:"rack_counts_per_domain"`
+	NodesPerRack        int   `toml:"nodes_per_rack"`
+	// DomainNameFormat takes the 1-based domain number, RackNameFormat the
+	// domain name then the 1-based rack number, NodeNameFormat the rack name
+	// then the 1-based node number
+	DomainNameFormat   string   `toml:"domain_name_format"`
+	RackNameFormat     string   `toml:"rack_name_format"`
+	NodeNameFormat     string   `toml:"node_name_format"`
+	ActiveReservations []string `toml:"active_reservations"`
 }
 
 type NodeConfig struct {
@@ -132,8 +152,13 @@ func buildClusterState(cfg ClusterConfig) (*ClusterState, error) {
 		cfg.GPUsPerNode = 8
 	}
 
-	snapshots := make([]SlurmNodeSnapshot, 0, len(cfg.Nodes))
-	for _, node := range cfg.Nodes {
+	nodes, err := cfg.expandedNodes()
+	if err != nil {
+		return nil, err
+	}
+
+	snapshots := make([]SlurmNodeSnapshot, 0, len(nodes))
+	for _, node := range nodes {
 		if node.ID == "" {
 			return nil, fmt.Errorf("node id is required")
 		}
@@ -164,7 +189,7 @@ func buildClusterState(cfg ClusterConfig) (*ClusterState, error) {
 	if cfg.ClusterID != "" {
 		cluster.SetClusterID(cfg.ClusterID)
 	}
-	for _, node := range cfg.Nodes {
+	for _, node := range nodes {
 		gpuModel := node.GPUModel
 		if gpuModel == "" {
 			gpuModel = cfg.GPUModel
@@ -183,6 +208,95 @@ func buildClusterState(cfg ClusterConfig) (*ClusterState, error) {
 		}
 	}
 	return cluster, nil
+}
+
+// expandedNodes returns the explicit nodes, or the nodes that [topology]
+// expands to, so both take the same build path
+func (cfg ClusterConfig) expandedNodes() ([]NodeConfig, error) {
+	if cfg.Topology == nil {
+		return cfg.Nodes, nil
+	}
+	if len(cfg.Nodes) > 0 {
+		return nil, fmt.Errorf("[topology] and [[node]] entries cannot both be set")
+	}
+	return cfg.Topology.expand()
+}
+
+func (t TopologyConfig) expand() ([]NodeConfig, error) {
+	if t.NodesPerRack <= 0 {
+		return nil, fmt.Errorf("topology.nodes_per_rack must be > 0, got %d", t.NodesPerRack)
+	}
+	for _, f := range []struct{ key, value string }{
+		{"domain_name_format", t.DomainNameFormat},
+		{"rack_name_format", t.RackNameFormat},
+		{"node_name_format", t.NodeNameFormat},
+	} {
+		if f.value == "" {
+			return nil, fmt.Errorf("topology.%s is required", f.key)
+		}
+	}
+
+	var rackCounts []int
+	switch {
+	case len(t.RackCountsPerDomain) > 0:
+		if t.DomainCount != 0 || t.RacksPerDomain != 0 {
+			return nil, fmt.Errorf("topology.rack_counts_per_domain cannot be combined with domain_count or racks_per_domain")
+		}
+		for i, count := range t.RackCountsPerDomain {
+			if count <= 0 {
+				return nil, fmt.Errorf("topology.rack_counts_per_domain[%d] must be > 0, got %d", i, count)
+			}
+		}
+		rackCounts = t.RackCountsPerDomain
+	default:
+		if t.DomainCount <= 0 {
+			return nil, fmt.Errorf("topology.domain_count must be > 0, got %d", t.DomainCount)
+		}
+		if t.RacksPerDomain <= 0 {
+			return nil, fmt.Errorf("topology.racks_per_domain must be > 0, got %d", t.RacksPerDomain)
+		}
+		rackCounts = make([]int, t.DomainCount)
+		for i := range rackCounts {
+			rackCounts[i] = t.RacksPerDomain
+		}
+	}
+
+	total := 0
+	for _, count := range rackCounts {
+		// the node slice is allocated up front, so an overflowing count must
+		// refuse here rather than panic in make
+		if count > (math.MaxInt-total)/t.NodesPerRack {
+			return nil, fmt.Errorf("topology node count overflows: racks times nodes_per_rack %d is too large", t.NodesPerRack)
+		}
+		total += count * t.NodesPerRack
+	}
+	nodes := make([]NodeConfig, 0, total)
+	seen := make(map[string]struct{}, total)
+	for d, rackCount := range rackCounts {
+		domain := fmt.Sprintf(t.DomainNameFormat, d+1)
+		for r := 0; r < rackCount; r++ {
+			rack := fmt.Sprintf(t.RackNameFormat, domain, r+1)
+			for n := 0; n < t.NodesPerRack; n++ {
+				id := fmt.Sprintf(t.NodeNameFormat, rack, n+1)
+				if id == "" {
+					return nil, fmt.Errorf("topology.node_name_format generated an empty node id")
+				}
+				// A format missing its verbs repeats the same id, which would
+				// silently collapse nodes
+				if _, dup := seen[id]; dup {
+					return nil, fmt.Errorf("topology generated duplicate node id %q; check the name formats", id)
+				}
+				seen[id] = struct{}{}
+				nodes = append(nodes, NodeConfig{
+					ID:                 id,
+					Domain:             domain,
+					Rack:               rack,
+					ActiveReservations: t.ActiveReservations,
+				})
+			}
+		}
+	}
+	return nodes, nil
 }
 
 func reservationConfigsToClusterState(configs []ReservationConfig) []Reservation {
