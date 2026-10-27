@@ -485,10 +485,10 @@
                     })
                 let title, msg
                 if (data.maintenance_mode && workflowsDisabled) {
-                    title = 'Maintenance Active'
+                    title = 'Maintenance Mode Is Enabled'
                     msg = 'SSH is blocked and all pause-on-maintenance workflows are paused.'
                 } else if (data.maintenance_mode) {
-                    title = 'Maintenance Active'
+                    title = 'Maintenance Mode Is Enabled'
                     msg = 'SSH commands on breakfix nodes are blocked.'
                 } else if (data.status === 'paused') {
                     title = 'Workflows Paused'
@@ -497,6 +497,7 @@
                     title = 'Workflows Partially Paused'
                     msg = 'Some pause-on-maintenance workflows are paused and will not launch.'
                 }
+                msg += ' Resume them from Break/Fix > Maintenance.'
                 banner.style.cssText =
                     'background: var(--nve-ref-color-red-cardinal-900); padding: var(--nve-ref-space-sm) var(--nve-ref-space-md); width: 100%;'
                 banner.innerHTML = `<nve-alert status="danger" title="${title}" style="--background: transparent; --color: white; --icon-color: white">${msg}</nve-alert>`

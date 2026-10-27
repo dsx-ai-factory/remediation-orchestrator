@@ -5,10 +5,10 @@
 {{if hasPermission "workflow:admin"}}
 <nve-button
     id="maintenance-toggle-btn"
-    interaction="{{if .IsPaused}}emphasis{{else}}destructive{{end}}"
+    interaction="{{if or .IsPaused .MaintenanceMode}}emphasis{{else}}destructive{{end}}"
     size="sm"
 >
-    {{if .IsPaused}}<nve-icon
+    {{if or .IsPaused .MaintenanceMode}}<nve-icon
         name="play"
         size="sm"
     ></nve-icon>
@@ -80,8 +80,8 @@
     var toggleBtn = document.getElementById('maintenance-toggle-btn')
     if (toggleBtn) {
         toggleBtn.addEventListener('click', async function onToggleBtnClick() {
-            var isPaused = {{.IsPaused}}
-            if (isPaused) {
+            var maintenanceActive = {{or .IsPaused .MaintenanceMode}}
+            if (maintenanceActive) {
                 await openResumeModal()
             } else {
                 await openPauseModal()
