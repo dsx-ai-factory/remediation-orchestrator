@@ -80,6 +80,35 @@ func runWithBothStores(t *testing.T, testFunc func(t *testing.T, s store.Store))
 // Original table-driven tests - now run against both stores
 // ============================================================================
 
+func TestFeatureFlagExactNameFilter(t *testing.T) {
+	runWithBothStores(t, func(t *testing.T, s store.Store) {
+		for _, name := range []string{"literal.flag", "literalXflag", "LITERAL.FLAG", "literal.flag-extra"} {
+			if err := s.SetFeatureFlag(t.Context(), name, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{"literal.flag", "missing"} {
+			result, err := s.GetAllFeatureFlagsWithDetails(t.Context(), &store.FeatureFlagsWithDetailsArgs{
+				ExactFlagNameFilter: name,
+				PageSize:            1,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if name == "missing" {
+				want = 0
+			}
+			if len(result.Flags) != want || result.Total != want {
+				t.Fatalf("exact filter %q: got %d flags, total %d, want %d", name, len(result.Flags), result.Total, want)
+			}
+			if want == 1 && result.Flags[0].FlagName != name {
+				t.Errorf("exact filter returned %q, want %q", result.Flags[0].FlagName, name)
+			}
+		}
+	})
+}
+
 func TestFeatureFlagQuery(t *testing.T) {
 	ctx := context.Background()
 

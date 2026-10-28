@@ -62,7 +62,10 @@ go_test(
     deps = [
         "//modules/metrics",
         "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
         "//sdk/dbtest",
+        "//sdk/htmlutil",
         "//sdk/scriptrt",
         "//sdk/store",
         "//sdk/store/mockstore",

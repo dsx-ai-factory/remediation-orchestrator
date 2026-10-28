@@ -40,6 +40,7 @@ type FeatureFlagsWithDetailsArgs struct {
 	PageSize int
 	Page     int
 
+	ExactFlagNameFilter    string
 	PartialFlagNameFilter  string
 	PartialUpdatedByFilter string
 	IsSystem               *bool
