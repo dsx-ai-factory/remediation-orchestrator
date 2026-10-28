@@ -65,9 +65,6 @@ func Validate(ctx context.Context, payload ScriptBundlePayload) (*Bundle, error)
 			return nil, fmt.Errorf("duplicate script path %q", file.Path)
 		}
 		byPath[file.Path] = struct{}{}
-		if _, exists := byName[name]; exists {
-			return nil, fmt.Errorf("duplicate logical script name %q", name)
-		}
 		byName[name] = struct{}{}
 
 		loads, loadErr := scriptrt.ExtractLoadScriptNames(name, file.Content)
@@ -135,7 +132,7 @@ func validateScriptFile(root string, file ScriptBundleFile) (string, error) {
 		return "", fmt.Errorf("script %q content must be non-empty", file.Path)
 	}
 
-	name := path.Base(file.Path)
+	name := strings.TrimPrefix(file.Path, root+"/")
 	if err := validateLogicalName(name); err != nil {
 		return "", fmt.Errorf("invalid logical script name derived from %q: %w", file.Path, err)
 	}
@@ -143,11 +140,8 @@ func validateScriptFile(root string, file ScriptBundleFile) (string, error) {
 }
 
 func validateLogicalName(name string) error {
-	if name == "" {
-		return errors.New("name must be non-empty")
-	}
-	if strings.ContainsAny(name, `/\`) {
-		return errors.New("name must not contain path separators")
+	if err := validateRelativePath("name", name, true); err != nil {
+		return err
 	}
 	if len(name) > maxLogicalNameBytes {
 		return fmt.Errorf("name exceeds %d bytes", maxLogicalNameBytes)
@@ -158,7 +152,7 @@ func validateLogicalName(name string) error {
 	if strings.Count(name, ".") != 1 {
 		return errors.New("name must contain exactly one period")
 	}
-	if strings.TrimSuffix(name, ".star") == "" {
+	if strings.TrimSuffix(path.Base(name), ".star") == "" {
 		return errors.New("name must contain characters before .star")
 	}
 	return nil

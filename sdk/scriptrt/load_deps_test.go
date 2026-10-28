@@ -75,8 +75,10 @@ func TestExtractLoadScriptNames(t *testing.T) {
 
 func TestValidateLoadScriptName(t *testing.T) {
 	t.Run("valid", func(t *testing.T) {
-		if err := validateLoadScriptName("tool.star"); err != nil {
-			t.Fatalf("unexpected error: %v", err)
+		for _, scriptName := range []string{"tool.star", "dir/tool.star"} {
+			if err := validateLoadScriptName(scriptName); err != nil {
+				t.Fatalf("validateLoadScriptName(%q) unexpected error: %v", scriptName, err)
+			}
 		}
 	})
 
@@ -88,12 +90,11 @@ func TestValidateLoadScriptName(t *testing.T) {
 		{name: "empty", scriptName: "", wantSubstr: "non-empty"},
 		{name: "missing extension", scriptName: "tool", wantSubstr: ".star"},
 		{name: "wrong extension", scriptName: "tool.txt", wantSubstr: ".star"},
-		{name: "contains slash", scriptName: "dir/tool.star", wantSubstr: "path separators"},
-		{name: "contains backslash", scriptName: `dir\tool.star`, wantSubstr: "path separators"},
+		{name: "contains backslash", scriptName: `dir\tool.star`, wantSubstr: "backslashes"},
 		{name: "contains dotdot", scriptName: "tool..star", wantSubstr: "exactly one period"},
 		{name: "multiple periods", scriptName: "a.b.star", wantSubstr: "exactly one period"},
-		// validateLoadScriptName checks path separators before the period count, so this hits that error first.
-		{name: "contains dotdot path", scriptName: "../tool.star", wantSubstr: "path separators"},
+		{name: "contains dotdot path", scriptName: "../tool.star", wantSubstr: "relative path"},
+		{name: "current directory path", scriptName: "./tool.star", wantSubstr: "relative path"},
 	}
 
 	for _, tc := range cases {

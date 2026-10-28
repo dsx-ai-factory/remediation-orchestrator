@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/google/uuid"
@@ -85,7 +86,7 @@ func (ss *ScriptServer) updateVersionPercentage(w http.ResponseWriter, r *http.R
 	// Redirect back to origin
 	origin := r.Header.Get("Referer")
 	if origin == "" {
-		origin = fmt.Sprintf("/script/%s/%s", script.Name, scriptID)
+		origin = fmt.Sprintf("/script/%s/%s", url.PathEscape(script.Name), scriptID)
 	}
 	http.Redirect(w, r, origin, http.StatusSeeOther)
 }

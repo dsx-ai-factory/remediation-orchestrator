@@ -16,10 +16,10 @@ func TestPreserveOmittedUsesUploadedNamesAndExactRetainedContents(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	retained := "load(\"library.star\", \"value\")\nresult = value\n\n"
+	retained := "load(\"nested/library.star\", \"value\")\nresult = value\n\n"
 	current := []CurrentScript{
-		{Name: "manual.star", Content: retained},
-		{Name: "library.star", Content: "value = 1\n"},
+		{Name: "nested/manual.star", Content: retained},
+		{Name: "nested/library.star", Content: "value = 1\n"},
 	}
 	combined, err := PreserveOmitted(t.Context(), upload, current)
 	if err != nil {
@@ -27,7 +27,7 @@ func TestPreserveOmittedUsesUploadedNamesAndExactRetainedContents(t *testing.T) 
 	}
 	want, err := Validate(t.Context(), validPayload(
 		ScriptBundleFile{Path: "scripts/nested/library.star", Content: "value = 2\n"},
-		ScriptBundleFile{Path: "scripts/manual.star", Content: retained},
+		ScriptBundleFile{Path: "scripts/nested/manual.star", Content: retained},
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func TestPreserveOmittedRejectsInvalidRetainedScripts(t *testing.T) {
 		script  CurrentScript
 		wantErr string
 	}{
-		{"nested name", CurrentScript{Name: "nested/manual.star", Content: "value = 1\n"}, "path separators"},
+		{"parent directory", CurrentScript{Name: "../manual.star", Content: "value = 1\n"}, "parent-directory"},
 		{"empty content", CurrentScript{Name: "manual.star"}, "non-empty"},
 		{"missing dependency", CurrentScript{Name: "manual.star", Content: "load(\"missing.star\", \"value\")\n"}, "missing script"},
 		{"oversized content", CurrentScript{Name: "manual.star", Content: strings.Repeat("x", MaxScriptBytes+1)}, "exceeds"},

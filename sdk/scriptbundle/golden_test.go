@@ -83,7 +83,7 @@ func TestBundleDigestIgnoresFileOrderSourcePathsAndOrigin(t *testing.T) {
 		},
 		Files: []ScriptBundleFile{
 			{Path: "workflows/b.star", Content: "value = 2\n"},
-			{Path: "workflows/two/a.star", Content: "value = 1\n"},
+			{Path: "workflows/one/a.star", Content: "value = 1\n"},
 		},
 	})
 	if err != nil {

@@ -180,7 +180,7 @@ register_workflow(my_workflow)
 
 Rules:
 - `load()` must appear at the top level, not inside functions.
-- Script names must end in `.star` with exactly one period and no path separators.
+- Script names are paths from the tenant's `scripts/` folder, such as `plans/network/healthcheck.star`. They end in `.star` and contain exactly one period.
 - Private symbols (names starting with `_`) cannot be loaded.
 - Circular dependencies are rejected.
 - Inside a running workflow, all dependencies are pre-resolved at start — no dynamic fetches are allowed.

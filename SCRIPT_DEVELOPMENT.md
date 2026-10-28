@@ -66,7 +66,7 @@ register_workflow(my_workflow)
 
 ### Rules
 
-- Script names must end in `.star`, contain no path separators, and have exactly one period (e.g. `tools.star`).
+- Script names are paths from the tenant's `scripts/` folder, such as `plans/network/healthcheck.star`. They end in `.star` and contain exactly one period.
 - `load()` must appear at the top level (not inside functions).
 - Loaded scripts run in isolation — they cannot mutate the importing script's state.
 - Private symbols (names starting with `_`) cannot be loaded.

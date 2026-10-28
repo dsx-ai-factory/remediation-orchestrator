@@ -97,7 +97,7 @@ func Changed(ctx context.Context, root string, manifests, changed []string, base
 			// A bundle that no longer loads, such as one whose shared script was
 			// deleted, is reached so validation reports it.
 			bundle, err := scriptbundle.LoadFromManifest(ctx, prepared, filepath.Join(prepared, filepath.FromSlash(manifest)))
-			if err != nil || slices.ContainsFunc(bundle.Scripts, func(script scriptbundle.Script) bool { return slices.Contains(shared, path.Base(script.Path)) }) {
+			if err != nil || slices.ContainsFunc(bundle.Scripts, func(script scriptbundle.Script) bool { return slices.Contains(shared, script.Name) }) {
 				reached[manifest] = true
 			}
 		}

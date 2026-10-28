@@ -392,6 +392,7 @@ func Funcs(ctx context.Context) template.FuncMap {
 	funcs["renderTime"] = RenderTime
 	funcs["renderDate"] = RenderDate
 	funcs["anchorLink"] = AnchorLink
+	funcs["pathEscape"] = url.PathEscape
 
 	funcs["Module"] = func() string {
 		return version.Module

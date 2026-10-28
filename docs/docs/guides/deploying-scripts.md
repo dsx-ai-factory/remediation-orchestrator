@@ -185,11 +185,13 @@ scripts:
 ```
 
 `scripts.root` must be `scripts`, its default, so `maestro.yaml` can omit it.
-Every `.star` file directly in `scripts/` belongs to the tenant's bundle, and
-other files are ignored. Under `deployments/`, a `.star` file anywhere else,
-including a subfolder of `scripts/`, fails the pipeline. A bundle
+Every `.star` file in `scripts/` or one of its folders belongs to the tenant's
+bundle, and other files are ignored. A script's name is its path from
+`scripts/`, so `scripts/plans/network/healthcheck.star` is named
+`plans/network/healthcheck.star`, and `load()` uses that name. Under
+`deployments/`, a `.star` file anywhere else fails the pipeline. A bundle
 needs at least one script, and a script name must end in `.star` and contain
-exactly one period.
+exactly one period, so folder names cannot contain periods.
 
 Add a first script, such as `scripts/greet.star` from
 [Your First Script](./first-scripts-checklist.md):

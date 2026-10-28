@@ -54,7 +54,7 @@ Content-Type: application/json
 
 | Part | Contract |
 | --- | --- |
-| Method and route | `POST /api/v1/script/{script_name}/{function}`. `script_name` is the uploaded script (for example `monitor.star`); `function` is a registered workflow entrypoint in it. |
+| Method and route | `POST /api/v1/script/{script_name}/{function}`. `script_name` is the uploaded script (for example `monitor.star`); `function` is a registered workflow entrypoint in it. A script in a folder is named by its path from `scripts/`, so send its slashes as `%2F`, for example `integrations%2Fmonitor.star`. |
 | `tenant` query | Selects the tenant whose scripts and modules handle the request. |
 | Auth header | A short-lived access token from the deployment's identity provider. See [Authentication And Provisioning](#authentication-and-provisioning) for which header carries it. |
 | Body | A single flat JSON object. Keys map to the entrypoint parameters by name; values are coerced to the types declared in the function docstring. Capped at 1 MB; larger bodies are rejected with `413`. |

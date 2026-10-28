@@ -1473,7 +1473,7 @@ func (ss *ScriptServer) updateScriptTags(w http.ResponseWriter, r *http.Request)
 	// Redirect back to origin
 	origin := r.Header.Get("Referer")
 	if origin == "" {
-		origin = fmt.Sprintf("/script/%s/%s", script.Name, scriptID)
+		origin = fmt.Sprintf("/script/%s/%s", url.PathEscape(script.Name), scriptID)
 	}
 	http.Redirect(w, r, origin, http.StatusSeeOther)
 }

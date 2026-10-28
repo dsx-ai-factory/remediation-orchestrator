@@ -1021,3 +1021,40 @@ func TestScriptErrorsDoNotRedirect(t *testing.T) {
 		})
 	}
 }
+
+func TestScriptLinksEscapeNestedScriptNames(t *testing.T) {
+	_, scriptStore, mux := setupScriptServerTest(t)
+	script, err := scriptStore.AddNewScript(t.Context(), "plans/network#1/healthcheck.star", "contents", store.DefaultUser)
+	if err != nil {
+		t.Fatalf("add script: %v", err)
+	}
+	const escapedName = "plans%2Fnetwork%231%2Fhealthcheck.star"
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/script/"+escapedName, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("script page status = %d, want %d: %s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if want := `href="/script/` + escapedName + `"`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("script page does not contain %s", want)
+	}
+
+	for _, tc := range []struct {
+		path string
+		form url.Values
+	}{
+		{"/api/v1/script/version/" + script.ID.String() + "/update-percentage", url.Values{"percentage": {"100"}, "designation": {string(store.ScriptVersionDesignationLatest)}}},
+		{"/api/v1/script/" + script.ID.String() + "/tags", url.Values{"tags": {"network"}}},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("POST %s status = %d, want %d: %s", tc.path, rec.Code, http.StatusSeeOther, rec.Body.String())
+		}
+		if got, want := rec.Header().Get("Location"), "/script/"+escapedName+"/"+script.ID.String(); got != want {
+			t.Errorf("POST %s Location = %q, want %q", tc.path, got, want)
+		}
+	}
+}

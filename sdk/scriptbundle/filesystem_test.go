@@ -76,12 +76,13 @@ func TestLoadFromManifest_AddsReferencedSharedScripts(t *testing.T) {
 		filepath.Join(bundleDirectory, DefaultScriptsRoot, "workflow.star"),
 		"load(\"shared_library.star\", \"VALUE\")\nRESULT = VALUE\n",
 	)
+	writeTestFile(t, filepath.Join(bundleDirectory, DefaultScriptsRoot, "plans", "shared_local.star"), "LOCAL = 1\n")
 
 	bundle, err := LoadFromManifest(context.Background(), repository, filepath.Join(bundleDirectory, ManifestFilename))
 	if err != nil {
 		t.Fatalf("LoadFromManifest() error = %v", err)
 	}
-	if got, want := scriptNames(bundle.Scripts), []string{"shared_base.star", "shared_library.star", "workflow.star"}; !reflect.DeepEqual(got, want) {
+	if got, want := scriptNames(bundle.Scripts), []string{"plans/shared_local.star", "shared_base.star", "shared_library.star", "workflow.star"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("script names = %v, want %v", got, want)
 	}
 	for _, file := range bundle.Payload.Files {
@@ -126,7 +127,7 @@ func TestLoadFromManifest_ReadsOnlyTheGivenRepositoryRoot(t *testing.T) {
 	}
 }
 
-func TestCheckRepository_AcceptsStarFilesOnlyDirectlyInTenantScripts(t *testing.T) {
+func TestCheckRepository_AcceptsStarFilesOnlyInTenantScripts(t *testing.T) {
 	tenant := filepath.Join("deployments", "site", "tenants", "tenant-a")
 	for _, test := range []struct {
 		name  string
@@ -136,7 +137,7 @@ func TestCheckRepository_AcceptsStarFilesOnlyDirectlyInTenantScripts(t *testing.
 		{name: "tenant script", file: filepath.Join(tenant, DefaultScriptsRoot, "workflow.star"), valid: true},
 		{name: "other file in a scripts subfolder", file: filepath.Join(tenant, DefaultScriptsRoot, "docs", "README.md"), valid: true},
 		{name: "root test", file: filepath.Join("tests", "workflow_test.star"), valid: true},
-		{name: "scripts subfolder", file: filepath.Join(tenant, DefaultScriptsRoot, "lib", "helper.star")},
+		{name: "scripts subfolder", file: filepath.Join(tenant, DefaultScriptsRoot, "lib", "network", "helper.star"), valid: true},
 		{name: "tenant shared folder", file: filepath.Join(tenant, sharedScriptsDirectory, "shared_helper.star")},
 		{name: "tenant folder", file: filepath.Join(tenant, "workflow.star")},
 		{name: "deployment folder", file: filepath.Join("deployments", "site", "workflow.star")},
@@ -151,7 +152,7 @@ func TestCheckRepository_AcceptsStarFilesOnlyDirectlyInTenantScripts(t *testing.
 			if test.valid && err != nil {
 				t.Fatalf("CheckRepository() error = %v", err)
 			}
-			if !test.valid && (err == nil || !strings.Contains(err.Error(), "must be deployments/<deployment>/tenants/<tenant>/scripts/<script>.star")) {
+			if !test.valid && (err == nil || !strings.Contains(err.Error(), "must be deployments/<deployment>/tenants/<tenant>/scripts/[<folder>/...]<script>.star")) {
 				t.Fatalf("CheckRepository() error = %v, want misplaced script error", err)
 			}
 		})
@@ -170,6 +171,14 @@ func TestLoadFromManifest_EnforcesSharedScriptBoundary(t *testing.T) {
 		{
 			name:          "tenant reserves shared prefix",
 			localName:     "shared_local.star",
+			localContents: "VALUE = 1\n",
+			sharedName:    "shared_library.star",
+			sharedContent: "VALUE = 1\n",
+			wantError:     "tenant script",
+		},
+		{
+			name:          "tenant folder reserves shared prefix",
+			localName:     "shared_utils/helpers.star",
 			localContents: "VALUE = 1\n",
 			sharedName:    "shared_library.star",
 			sharedContent: "VALUE = 1\n",

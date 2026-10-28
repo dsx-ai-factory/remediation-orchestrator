@@ -23,7 +23,7 @@ func PreserveOmitted(ctx context.Context, upload *Bundle, current []CurrentScrip
 		if _, exists := supplied[script.Name]; exists {
 			continue
 		}
-		// Validate before forming a path, which would otherwise flatten legacy names.
+		// Validate the stored name first so an invalid one is reported as this script.
 		if err := validateLogicalName(script.Name); err != nil {
 			return nil, fmt.Errorf("cannot retain script %q: %w", script.Name, err)
 		}

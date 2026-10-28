@@ -3408,7 +3408,7 @@ export function WorkflowTimelineApp({
                                         {/* Script link */}
                                         {scriptInfo && (
                                             <a
-                                                href={`/script/${scriptInfo.scriptName}/${scriptInfo.scriptId}`}
+                                                href={`/script/${encodeURIComponent(scriptInfo.scriptName)}/${scriptInfo.scriptId}`}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
                                                 className="text-sm px-3 py-1.5 rounded-md bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors border border-blue-200 dark:border-blue-700"

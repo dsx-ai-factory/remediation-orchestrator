@@ -210,9 +210,13 @@ func validateLoadScriptName(scriptName string) error {
 	if !strings.HasSuffix(scriptName, ".star") {
 		return errors.New("script name must end with .star")
 	}
-	// DB-backed scripts are referenced by name only (no filesystem paths).
-	if strings.ContainsAny(scriptName, `/\`) {
-		return errors.New("script name must not contain path separators")
+	if strings.Contains(scriptName, `\`) {
+		return errors.New("script name must not contain backslashes")
+	}
+	for _, element := range strings.Split(scriptName, "/") {
+		if element == "" || element == "." || element == ".." {
+			return errors.New(`script name must be a relative path without empty, "." or ".." elements`)
+		}
 	}
 	if strings.Count(scriptName, ".") != 1 {
 		return errors.New("script name must contain exactly one period")

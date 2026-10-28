@@ -151,7 +151,7 @@ func addRepositorySharedScripts(
 	}
 
 	for _, file := range localFiles {
-		name := path.Base(file.Path)
+		name := strings.TrimPrefix(file.Path, manifest.Scripts.Root+"/")
 		if strings.HasPrefix(name, sharedScriptPrefix) {
 			return nil, fmt.Errorf("tenant script %q must not start with %q", file.Path, sharedScriptPrefix)
 		}
@@ -172,7 +172,7 @@ func addRepositorySharedScripts(
 }
 
 // CheckRepository requires a valid maestro-repository.yaml directly in root and
-// every .star file under deployments/ directly in a tenant's scripts folder.
+// every .star file under deployments/ in a tenant's scripts folder.
 func CheckRepository(root string) error {
 	manifestPath := filepath.Join(root, repositoryManifestFilename)
 	info, err := os.Lstat(manifestPath)
@@ -198,9 +198,9 @@ func CheckRepository(root string) error {
 			return relativeErr
 		}
 		parts := strings.Split(filepath.ToSlash(relative), "/")
-		if len(parts) != 6 || parts[2] != "tenants" || parts[4] != DefaultScriptsRoot {
+		if len(parts) < 6 || parts[2] != "tenants" || parts[4] != DefaultScriptsRoot {
 			return fmt.Errorf(
-				"script %q must be deployments/<deployment>/tenants/<tenant>/%s/<script>.star",
+				"script %q must be deployments/<deployment>/tenants/<tenant>/%s/[<folder>/...]<script>.star",
 				filepath.ToSlash(relative),
 				DefaultScriptsRoot,
 			)

@@ -182,7 +182,10 @@ async function deleteScriptFromBundle(name: string): Promise<void> {
     await updateScriptBundle(function removeScript(bundle) {
         const matchingFiles = bundle.files.filter(
             function hasLogicalName(file) {
-                return file.path.slice(file.path.lastIndexOf('/') + 1) === name
+                return (
+                    file.path.slice(bundle.manifest.scripts.root.length + 1) ===
+                    name
+                )
             }
         )
         if (matchingFiles.length === 0) {
@@ -213,7 +216,10 @@ async function registerScriptInBundle(
     await updateScriptBundle(function addScript(bundle) {
         if (
             bundle.files.some(function hasLogicalName(file) {
-                return file.path.slice(file.path.lastIndexOf('/') + 1) === name
+                return (
+                    file.path.slice(bundle.manifest.scripts.root.length + 1) ===
+                    name
+                )
             })
         ) {
             existingNames.add(name)
@@ -243,7 +249,7 @@ async function registerNewScript(): Promise<void> {
     }
     const existingNames = new Set(
         bundle.files.map(function logicalScriptName(file) {
-            return file.path.slice(file.path.lastIndexOf('/') + 1)
+            return file.path.slice(bundle.manifest.scripts.root.length + 1)
         })
     )
     const result = await window.maestro.displayModal({

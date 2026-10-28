@@ -92,7 +92,7 @@ func (env *Environment) AddScript(scriptName, script string) error {
 
 // AddScriptWithTenant uploads a script with a tenant UUID header set.
 func (env *Environment) AddScriptWithTenant(scriptName, script, tenantUUID string) error {
-	addScriptURL, err := url.JoinPath(env.ServerURL, "api/v1/script", scriptName)
+	addScriptURL, err := url.JoinPath(env.ServerURL, "api/v1/script", url.PathEscape(scriptName))
 	if err != nil {
 		return fmt.Errorf("failed to join url path: %w", err)
 	}
@@ -278,7 +278,7 @@ func (env *Environment) StartWorkflow(scriptName, funcName string, args any, hea
 			return nil, err
 		}
 	}
-	req, err := http.NewRequestWithContext(env.ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/script/%s/%s", env.ServerURL, scriptName, funcName), bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(env.ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/script/%s/%s", env.ServerURL, url.PathEscape(scriptName), url.PathEscape(funcName)), bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

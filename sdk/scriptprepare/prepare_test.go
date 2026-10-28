@@ -313,6 +313,8 @@ func TestChanged(t *testing.T) {
 	}
 	// Only the both tenant loads the shared script, through its generated script.
 	files["_templates/value-both.template.star"] = "load(\"shared_value.star\", \"SHARED\")\ndef value():\n    return NAME, SHARED\n"
+	// The plain tenant's own folder script shares only a base name with the shared script.
+	files[tenants+"plain/scripts/plans/shared_value.star"] = "LOCAL = 1\n"
 	root := writeRepository(t, files)
 	base := func(before, after string) []byte {
 		return []byte(strings.Replace(registrySource, before, after, 1))

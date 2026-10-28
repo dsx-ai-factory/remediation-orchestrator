@@ -594,7 +594,7 @@
     $.SelectedScript}}selected{{end}}
 >
     <a
-        href="/script/{{.Name}}"
+        href="/script/{{.Name | pathEscape}}"
         class="script-viewer-file-link"
         data-script-name="{{.Name}}"
         >{{.Name}}</a

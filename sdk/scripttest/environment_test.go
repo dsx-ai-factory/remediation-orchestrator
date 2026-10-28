@@ -18,6 +18,7 @@ func TestEnvironmentManifestScripts(t *testing.T) {
 	writeFixture(t, root, "maestro-repository.yaml", "schema_version: 1\n")
 	writeFixture(t, root, "deployments/example/tenants/team/maestro.yaml", "schema_version: 1\n")
 	writeFixture(t, root, "deployments/example/tenants/team/scripts/example.star", "def answer():\n    return 42\n")
+	writeFixture(t, root, "deployments/example/tenants/team/scripts/plans/nested.star", "def nested():\n    '''Return a value.'''\n    return 6\n\nregister_workflow(nested)\n")
 	writeFixture(t, root, "template_registry.bzl", `TEMPLATE_NAMES = ["generated"]
 VARIANTS_DEFAULT = ["team"]
 TEMPLATE_VARIANTS = {}
@@ -38,6 +39,7 @@ def test_manifest():
     assert.eq(env.call("example.star", "answer").value, 43)
     assert.eq(env.call("extra.star", "extra").value, 1)
     assert.eq(env.call("generated.star", "value").value, 8)
+    env.start("plans/nested.star", "nested").wait()
     assert.fails(lambda: test.environment(manifest=MANIFEST, mock_db=True, template_config={"generated": "OTHER = 1\n"}), "template generated has no setting OTHER")
     assert.fails(lambda: test.environment(scripts={"extra.star": "X = 1\n"}, mock_db=True, template_config={"generated": "GENERATED_VALUE = 8\n"}), "template_config needs a manifest")
 

@@ -365,7 +365,7 @@
         var action = btn.dataset.action
         var script = btn.dataset.scriptName
         var workflow = btn.dataset.workflowName
-        var basePath = '/workflows/' + script + '/' + workflow
+        var basePath = '/workflows/' + encodeURIComponent(script) + '/' + encodeURIComponent(workflow)
 
         switch (action) {
             case 'disable':
@@ -429,7 +429,7 @@
 
                 var container = document.getElementById('run-form-container')
                 container.innerHTML = '<p nve-text="body" class="text-gray-500">Loading parameters...</p>'
-                container.setAttribute('hx-get', '/workflows/' + script + '/' + workflow + '/run/form')
+                container.setAttribute('hx-get', basePath + '/run/form')
                 container.setAttribute('hx-trigger', 'load-form')
                 container.setAttribute('hx-swap', 'innerHTML')
                 htmx.process(container)

@@ -95,6 +95,8 @@ func TestValidate_RejectsInvalidScriptPaths(t *testing.T) {
 		{name: "wrong extension", path: "scripts/example.txt", wantErrSub: "must end with .star"},
 		{name: "extra period", path: "scripts/example.test.star", wantErrSub: "exactly one period"},
 		{name: "empty basename", path: "scripts/.star", wantErrSub: "characters before .star"},
+		{name: "empty nested basename", path: "scripts/plans/.star", wantErrSub: "characters before .star"},
+		{name: "period in folder", path: "scripts/v1.2/example.star", wantErrSub: "exactly one period"},
 		{
 			name:       "oversized path",
 			path:       "scripts/" + strings.Repeat("a", maxPathBytes) + ".star",
@@ -185,13 +187,20 @@ func TestValidate_RejectsInvalidContent(t *testing.T) {
 	}
 }
 
-func TestValidate_RejectsDuplicateLogicalNames(t *testing.T) {
-	_, err := Validate(context.Background(), validPayload(
-		ScriptBundleFile{Path: "scripts/a/shared.star", Content: "a = 1\n"},
-		ScriptBundleFile{Path: "scripts/b/shared.star", Content: "b = 2\n"},
+func TestValidate_NamesScriptsByPathFromRoot(t *testing.T) {
+	bundle, err := Validate(context.Background(), validPayload(
+		ScriptBundleFile{Path: "scripts/plans/network/healthcheck.star", Content: "network = 1\n"},
+		ScriptBundleFile{Path: "scripts/plans/hardware/healthcheck.star", Content: "hardware = 2\n"},
+		ScriptBundleFile{Path: "scripts/greet.star", Content: "load(\"plans/network/healthcheck.star\", \"network\")\nresult = network\n"},
 	))
-	if err == nil || !strings.Contains(err.Error(), `duplicate logical script name "shared.star"`) {
-		t.Fatalf("Validate() error = %v, want duplicate logical name error", err)
+	if err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	if got, want := scriptNames(bundle.Scripts), []string{"greet.star", "plans/hardware/healthcheck.star", "plans/network/healthcheck.star"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("script names = %v, want %v", got, want)
+	}
+	if got, want := bundle.Scripts[0].Dependencies, []string{"plans/network/healthcheck.star"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("greet.star dependencies = %v, want %v", got, want)
 	}
 }
 
