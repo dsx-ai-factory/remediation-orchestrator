@@ -815,7 +815,7 @@ type listNodesWithPaginationResult struct {
 }
 
 // nodeListFilterClause builds the WHERE clause every node listing shares, over
-// a relation aliased n that exposes the filtered columns
+// datacenter_nodes aliased n, keeping only each node's latest version
 func nodeListFilterClause(ctx context.Context, args listNodesWithPaginationArgs) (string, pgx.NamedArgs, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	whereConditions := []string{"n.tenant_uuid = @tenant_uuid"}
@@ -899,6 +899,16 @@ func nodeListFilterClause(ctx context.Context, args listNodesWithPaginationArgs)
 		namedArgs["exact_cluster_ids"] = args.ExactClusterIDs
 	}
 
+	// Picking the latest version as one more filter lets Postgres read only the
+	// matching rows; ranking every version first cannot push the filters down
+	whereConditions = append(whereConditions, `NOT EXISTS (
+		SELECT 1
+		FROM datacenter_nodes newer
+		WHERE newer.tenant_uuid = n.tenant_uuid
+		AND newer.datacenter_node_id = n.datacenter_node_id
+		AND newer.version > n.version
+	)`)
+
 	whereClause := "WHERE " + strings.Join(whereConditions, " AND ")
 	return whereClause, namedArgs, nil
 }
@@ -920,13 +930,8 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 	// First get total count with filters, restricted to the latest version of each node.
 	countQuery := fmt.Sprintf(`
 		SELECT COUNT(*)
-		FROM (
-			SELECT *,
-				ROW_NUMBER() OVER (PARTITION BY datacenter_node_id ORDER BY version DESC) AS row_num
-			FROM datacenter_nodes
-			WHERE tenant_uuid = @tenant_uuid
-		) n
-		%s AND row_num = 1`, whereClause)
+		FROM datacenter_nodes n
+		%s`, whereClause)
 
 	var totalCount int
 	err = nrs.pool.QueryRow(ctx, countQuery, namedArgs).Scan(&totalCount)
@@ -946,92 +951,52 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 	}
 
 	query := fmt.Sprintf(`
-		WITH latest_nodes AS (
-			-- Get the latest version of each node
-			SELECT
-				tenant_uuid,
-				datacenter_node_id,
-				cluster_id,
-				hostname,
-				ip,
-				updated_at AT TIME ZONE 'UTC' as updated_at,
-				version,
-				tags,
-				sync_status,
-				last_synced_at AT TIME ZONE 'UTC' as last_synced_at,
-				synced_by,
-				categories
-			FROM (
-				SELECT *,
-					ROW_NUMBER() OVER (
-						PARTITION BY datacenter_node_id
-						ORDER BY version DESC
-					) as row_num
-				FROM datacenter_nodes
-				WHERE tenant_uuid = @tenant_uuid
-			) ranked_nodes
-			WHERE row_num = 1
-		),
-		latest_identifiers AS (
-			-- Get the latest version of each system identifier
-			SELECT
-				dni.datacenter_node_id,
-				dni.system_name,
-				dni.system_node_id,
-				dni.updated_at AT TIME ZONE 'UTC' as updated_at,
-				dni.version
-			FROM (
-				SELECT
-					datacenter_node_id,
-					system_name,
-					system_node_id,
-					updated_at,
-					version,
-					ROW_NUMBER() OVER (
-						PARTITION BY datacenter_node_id, system_name
-						ORDER BY version DESC
-					) as row_num
-				FROM datacenter_node_identifiers
-				WHERE tenant_uuid = @tenant_uuid
-			) dni
-			WHERE dni.row_num = 1
-		),
-		aggregated_identifiers AS (
-			-- Aggregate system identifiers into a JSONB object
-			SELECT
-				datacenter_node_id,
-				jsonb_object_agg(
-					system_name,
-					jsonb_build_object(
-						'datacenter_node_id', datacenter_node_id,
-						'system_name', system_name,
-						'system_node_id', system_node_id,
-						'updated_at', updated_at,
-						'version', version
-					)
-				) as identifiers
-			FROM latest_identifiers
-			GROUP BY datacenter_node_id
-		)
 		SELECT
 			n.tenant_uuid,
 			n.datacenter_node_id,
 			n.cluster_id,
 			n.hostname,
 			n.ip,
-			n.updated_at,
+			n.updated_at AT TIME ZONE 'UTC' as updated_at,
 			n.version,
-			COALESCE(i.identifiers, '{}'::jsonb) as identifiers,
+			COALESCE((
+				-- Aggregate the latest version of each system identifier into a JSONB object
+				SELECT jsonb_object_agg(
+					i.system_name,
+					jsonb_build_object(
+						'datacenter_node_id', i.datacenter_node_id,
+						'system_name', i.system_name,
+						'system_node_id', i.system_node_id,
+						'updated_at', i.updated_at AT TIME ZONE 'UTC',
+						'version', i.version
+					)
+				)
+				FROM datacenter_node_identifiers i
+				WHERE i.tenant_uuid = n.tenant_uuid
+				AND i.datacenter_node_id = n.datacenter_node_id
+				AND NOT EXISTS (
+					SELECT 1
+					FROM datacenter_node_identifiers newer
+					WHERE newer.tenant_uuid = i.tenant_uuid
+					AND newer.datacenter_node_id = i.datacenter_node_id
+					AND newer.system_name = i.system_name
+					AND newer.version > i.version
+				)
+			), '{}'::jsonb) as identifiers,
 			n.tags,
 			n.sync_status,
-			n.last_synced_at,
+			n.last_synced_at AT TIME ZONE 'UTC' as last_synced_at,
 			n.synced_by,
 			n.categories
-		FROM latest_nodes n
-		LEFT JOIN aggregated_identifiers i ON n.datacenter_node_id = i.datacenter_node_id
-		%s
-		%s
-		LIMIT @page_size OFFSET @offset`, whereClause, orderClause)
+		FROM (
+			-- Pick the page first so identifiers are aggregated only for its rows
+			SELECT *
+			FROM datacenter_nodes n
+			%s
+			%s
+			LIMIT @page_size OFFSET @offset
+		) n
+		%s`, whereClause, orderClause, orderClause)
 
 	rows, err := nrs.pool.Query(ctx, query, namedArgs)
 	if err != nil {
@@ -1079,13 +1044,8 @@ func (nrs *NodeRegistryStore) listNodeIDs(ctx context.Context, args listNodesWit
 	namedArgs["offset"] = (args.Page - 1) * args.PageSize
 	rows, err := nrs.pool.Query(ctx, fmt.Sprintf(`
 		SELECT n.hostname, n.datacenter_node_id
-		FROM (
-			SELECT *,
-				ROW_NUMBER() OVER (PARTITION BY datacenter_node_id ORDER BY version DESC) AS row_num
-			FROM datacenter_nodes
-			WHERE tenant_uuid = @tenant_uuid
-		) n
-		%s AND row_num = 1
+		FROM datacenter_nodes n
+		%s
 		ORDER BY n.datacenter_node_id
 		LIMIT @page_size OFFSET @offset`, whereClause), namedArgs)
 	if err != nil {

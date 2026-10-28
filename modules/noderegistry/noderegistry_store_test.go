@@ -2537,6 +2537,42 @@ func TestTenantIsolation_ListAndClusters(t *testing.T) {
 	require.Equal(t, []string{"cluster-b"}, clustersB)
 }
 
+func TestTenantIsolation_ListLatestVersionPerTenant(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	store := NewNodeRegistryStore(pool, nil)
+	ctxA := tenantcontext.WithTenantUUIDInContext(context.Background(), uuid.NewString())
+	ctxB := tenantcontext.WithTenantUUIDInContext(context.Background(), uuid.NewString())
+
+	// Both tenants hold the same node ID, and only tenant B moves it to newer node and identifier versions.
+	writes := []struct {
+		ctx  context.Context
+		node *DatacenterNode
+	}{
+		{ctxA, tenantIsolationNode("shared-id", "cl", "host-a", "192.0.2.70", "a-sys-id")},
+		{ctxB, tenantIsolationNode("shared-id", "cl", "host-b", "192.0.2.71", "b-sys-id")},
+		{ctxB, tenantIsolationNode("shared-id", "cl", "host-b2", "192.0.2.71", "b-sys-id-2")},
+	}
+	for _, w := range writes {
+		if _, err := store.SetNodeIdentifiers(w.ctx, SetNodeIdentifiersArgs{Nodes: []*DatacenterNode{w.node}, SyncSource: SyncSourceDangerousInsert}); err != nil {
+			t.Fatalf("SetNodeIdentifiers(%s): %v", w.node.Hostname, err)
+		}
+	}
+
+	res, err := store.listNodesWithPagination(ctxA, listNodesWithPaginationArgs{Page: 1, PageSize: 10})
+	if err != nil {
+		t.Fatalf("listNodesWithPagination: %v", err)
+	}
+	if res.Total != 1 || len(res.Nodes) != 1 {
+		t.Fatalf("total = %d with %d nodes, want 1 node", res.Total, len(res.Nodes))
+	}
+	if got := res.Nodes[0].Hostname; got != "host-a" {
+		t.Fatalf("hostname = %q, want host-a", got)
+	}
+	if got := res.Nodes[0].Identifiers["sysA"]; got == nil || got.SystemNodeID != "a-sys-id" {
+		t.Fatalf("sysA identifier = %+v, want a-sys-id", got)
+	}
+}
+
 func TestTenantIsolation_StaleMarkingScope(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	defer pool.Close()
@@ -2779,6 +2815,45 @@ func TestListNodesWithPaginationCategoryFilterIgnoresOldVersions(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, res.Total)
 	require.Equal(t, "cnode-3", res.Nodes[0].DatacenterNodeID)
+}
+
+func TestListNodesWithPaginationLatestIdentifiers(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.NewMaestroTestDB(t)
+	store := NewNodeRegistryStore(pool, nil)
+	node := func(sysAID string) *DatacenterNode {
+		return &DatacenterNode{
+			DatacenterNodeID: "node-1",
+			ClusterID:        "c1",
+			Hostname:         "host1",
+			Identifiers: map[string]*SystemNodeIdentifier{
+				"sysA": {DatacenterNodeID: "node-1", SystemName: "sysA", SystemNodeID: sysAID},
+				"sysB": {DatacenterNodeID: "node-1", SystemName: "sysB", SystemNodeID: "b-0"},
+			},
+		}
+	}
+
+	// sysA moves to a newer identifier version while sysB keeps its first one.
+	for _, sysAID := range []string{"a-0", "a-1"} {
+		if _, err := store.SetNodeIdentifiers(ctx, SetNodeIdentifiersArgs{Nodes: []*DatacenterNode{node(sysAID)}, SyncSource: SyncSourceDangerousInsert}); err != nil {
+			t.Fatalf("SetNodeIdentifiers(%s): %v", sysAID, err)
+		}
+	}
+
+	res, err := store.listNodesWithPagination(ctx, listNodesWithPaginationArgs{Page: 1, PageSize: 10})
+	if err != nil {
+		t.Fatalf("listNodesWithPagination: %v", err)
+	}
+	if len(res.Nodes) != 1 {
+		t.Fatalf("nodes = %d, want 1", len(res.Nodes))
+	}
+	got := map[string]string{}
+	for name, identifier := range res.Nodes[0].Identifiers {
+		got[name] = identifier.SystemNodeID
+	}
+	if want := map[string]string{"sysA": "a-1", "sysB": "b-0"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("identifiers = %v, want %v", got, want)
+	}
 }
 
 func TestSetNodeIdentifiersSeesEarlierNodesInTheSameCall(t *testing.T) {
