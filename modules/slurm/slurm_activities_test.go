@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +35,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -3636,9 +3639,106 @@ func TestTriggerOnReserveNodeCallbacksKeepsMixedErrorsNonRetryable(t *testing.T)
 	assertNonRetryableActivityError(t, err, "FailedToTriggerSomeOnReserveNodeCallbacks")
 }
 
+func TestTriggerOnDrainNodeCallbackBatchLooksUpCallbacksOnce(t *testing.T) {
+	t.Run("rows share the lookup", func(t *testing.T) {
+		executor := &fakeSlurmCallbackWorkflowExecutor{}
+		sa, node := testSlurmCallbackActivities(t, testDrainCallbackScript("callback"), executor, nil)
+		store := &countingEntrypointStore{Store: sa.store}
+		sa.store = store
+
+		result, err := executeSlurmActivity[triggerNodeCallbackBatchResult](t, sa.triggerOnDrainNodeCallbackBatch, triggerOnDrainNodeCallbackBatchArgs{
+			Nodes: []*Node{node, node},
+		})
+		if err != nil {
+			t.Fatalf("triggerOnDrainNodeCallbackBatch returned error: %v", err)
+		}
+		if result.FailureCount != 0 || len(result.RetryIndexes) != 0 {
+			t.Fatalf("result = %#v, want no failures or retries", result)
+		}
+		if got, want := store.calls.Load(), int32(1); got != want {
+			t.Fatalf("GetLatestEntrypoints calls = %d, want %d", got, want)
+		}
+		if got, want := len(executor.calls), 2; got != want {
+			t.Fatalf("workflow starts = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("lookup failure fails the batch", func(t *testing.T) {
+		executor := &fakeSlurmCallbackWorkflowExecutor{}
+		sa, node := testSlurmCallbackActivities(t, testDrainCallbackScript("callback"), executor, nil)
+		sa.store = &countingEntrypointStore{Store: sa.store, err: errors.New("lookup failed")}
+
+		_, err := executeSlurmActivity[triggerNodeCallbackBatchResult](t, sa.triggerOnDrainNodeCallbackBatch, triggerOnDrainNodeCallbackBatchArgs{
+			Nodes: []*Node{node, node},
+		})
+
+		assertRetryableActivityError(t, err)
+		if got := len(executor.calls); got != 0 {
+			t.Fatalf("workflow starts = %d, want 0", got)
+		}
+	})
+}
+
+func TestTriggerOnReserveNodeCallbackBatchLooksUpCallbacksOnce(t *testing.T) {
+	t.Run("rows share the lookup", func(t *testing.T) {
+		executor := &fakeSlurmCallbackWorkflowExecutor{}
+		sa, node := testSlurmCallbackActivities(t, testReserveCallbackScript(false, "callback"), executor, nil)
+		store := &countingEntrypointStore{Store: sa.store}
+		sa.store = store
+		nodeReservation := &NodeReservation{Node: node, ReservationName: "target-reservation"}
+
+		result, err := executeSlurmActivity[triggerNodeCallbackBatchResult](t, sa.triggerOnReserveNodeCallbackBatch, triggerOnReserveNodeCallbackBatchArgs{
+			NodeReservations: []*NodeReservation{nodeReservation, nodeReservation},
+		})
+		if err != nil {
+			t.Fatalf("triggerOnReserveNodeCallbackBatch returned error: %v", err)
+		}
+		if result.FailureCount != 0 || len(result.RetryIndexes) != 0 {
+			t.Fatalf("result = %#v, want no failures or retries", result)
+		}
+		if got, want := store.calls.Load(), int32(1); got != want {
+			t.Fatalf("GetLatestEntrypoints calls = %d, want %d", got, want)
+		}
+		if got, want := len(executor.calls), 2; got != want {
+			t.Fatalf("workflow starts = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("lookup failure fails the batch", func(t *testing.T) {
+		executor := &fakeSlurmCallbackWorkflowExecutor{}
+		sa, node := testSlurmCallbackActivities(t, testReserveCallbackScript(false, "callback"), executor, nil)
+		sa.store = &countingEntrypointStore{Store: sa.store, err: errors.New("lookup failed")}
+		nodeReservation := &NodeReservation{Node: node, ReservationName: "target-reservation"}
+
+		_, err := executeSlurmActivity[triggerNodeCallbackBatchResult](t, sa.triggerOnReserveNodeCallbackBatch, triggerOnReserveNodeCallbackBatchArgs{
+			NodeReservations: []*NodeReservation{nodeReservation, nodeReservation},
+		})
+
+		assertRetryableActivityError(t, err)
+		if got := len(executor.calls); got != 0 {
+			t.Fatalf("workflow starts = %d, want 0", got)
+		}
+	})
+}
+
+type countingEntrypointStore struct {
+	store.Store
+	err   error
+	calls atomic.Int32
+}
+
+func (s *countingEntrypointStore) GetLatestEntrypoints(ctx context.Context, entrypointType scriptrt.EntrypointType) ([]*scriptrt.Entrypoint, error) {
+	s.calls.Add(1)
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.Store.GetLatestEntrypoints(ctx, entrypointType)
+}
+
 type fakeSlurmCallbackWorkflowExecutor struct {
 	defaultErr       error
 	errsByWorkflowID map[string]error
+	mu               sync.Mutex
 	calls            []core.WorkflowExecutionRequest
 }
 
@@ -3654,7 +3754,9 @@ func assertCallbackFailConflictPolicy(t *testing.T, req core.WorkflowExecutionRe
 }
 
 func (f *fakeSlurmCallbackWorkflowExecutor) executeWorkflow(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+	f.mu.Lock()
 	f.calls = append(f.calls, req)
+	f.mu.Unlock()
 	if err, ok := f.errsByWorkflowID[req.WorkflowID]; ok {
 		return nil, err
 	}

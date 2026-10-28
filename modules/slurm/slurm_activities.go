@@ -158,11 +158,17 @@ type (
 
 func (sa *slurmActivities) triggerOnDrainNodeCallbackBatch(ctx context.Context, args triggerOnDrainNodeCallbackBatchArgs) (*triggerNodeCallbackBatchResult, error) {
 	logger := activity.GetLogger(ctx)
+	// Every row gets the same callbacks, and each lookup loads every matching
+	// script, so look them up once for the whole batch.
+	onDrainNodeCallbacks, err := sa.store.GetLatestEntrypoints(ctx, scriptrt.EntrypointTypeOnDrainNode)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get on drain node callbacks: %w", err)
+	}
 	return triggerCallbackBatch(
 		ctx,
 		args.Nodes,
 		func(ctx context.Context, node *Node) error {
-			_, err := sa.triggerOnDrainNodeCallbacks(ctx, triggerOnDrainNodeCallbacksArgs{Node: node})
+			_, err := sa.triggerEachOnDrainNodeCallback(ctx, triggerOnDrainNodeCallbacksArgs{Node: node}, onDrainNodeCallbacks)
 			return err
 		},
 		func(node *Node, err error) {
@@ -176,7 +182,10 @@ func (sa *slurmActivities) triggerOnDrainNodeCallbacks(ctx context.Context, args
 	if err != nil {
 		return nil, fmt.Errorf("failed to get on drain node callbacks: %w", err)
 	}
+	return sa.triggerEachOnDrainNodeCallback(ctx, args, onDrainNodeCallbacks)
+}
 
+func (sa *slurmActivities) triggerEachOnDrainNodeCallback(ctx context.Context, args triggerOnDrainNodeCallbacksArgs, onDrainNodeCallbacks []*scriptrt.Entrypoint) (*triggerOnDrainNodeCallbacksResult, error) {
 	callbackResults := make([]triggerCallbackResult, 0, len(onDrainNodeCallbacks))
 	callbackErrors := make([]error, 0)
 	for _, callback := range onDrainNodeCallbacks {
@@ -1470,11 +1479,17 @@ type (
 
 func (sa *slurmActivities) triggerOnReserveNodeCallbackBatch(ctx context.Context, args triggerOnReserveNodeCallbackBatchArgs) (*triggerNodeCallbackBatchResult, error) {
 	logger := activity.GetLogger(ctx)
+	// Every row gets the same callbacks, and each lookup loads every matching
+	// script, so look them up once for the whole batch.
+	onReserveNodeCallbacks, err := sa.store.GetLatestEntrypoints(ctx, scriptrt.EntrypointTypeOnReserveNode)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get on_reserve_node callbacks: %w", err)
+	}
 	return triggerCallbackBatch(
 		ctx,
 		args.NodeReservations,
 		func(ctx context.Context, nodeReservation *NodeReservation) error {
-			_, err := sa.triggerOnReserveNodeCallbacks(ctx, triggerOnReserveNodeCallbacksArgs{NodeReservation: nodeReservation})
+			_, err := sa.triggerEachOnReserveNodeCallback(ctx, triggerOnReserveNodeCallbacksArgs{NodeReservation: nodeReservation}, onReserveNodeCallbacks)
 			return err
 		},
 		func(nodeReservation *NodeReservation, err error) {
@@ -1493,7 +1508,10 @@ func (sa *slurmActivities) triggerOnReserveNodeCallbacks(ctx context.Context, ar
 	if err != nil {
 		return nil, fmt.Errorf("failed to get on_reserve_node callbacks: %w", err)
 	}
+	return sa.triggerEachOnReserveNodeCallback(ctx, args, onReserveNodeCallbacks)
+}
 
+func (sa *slurmActivities) triggerEachOnReserveNodeCallback(ctx context.Context, args triggerOnReserveNodeCallbacksArgs, onReserveNodeCallbacks []*scriptrt.Entrypoint) (*triggerOnReserveNodeCallbacksResult, error) {
 	results := make([]triggerCallbackResult, 0, len(onReserveNodeCallbacks))
 	var errs []error
 	for _, callback := range onReserveNodeCallbacks {

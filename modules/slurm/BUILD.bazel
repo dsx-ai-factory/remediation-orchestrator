@@ -121,6 +121,7 @@ go_test(
         "//sdk/ratelimiter",
         "//sdk/router",
         "//sdk/scriptrt",
+        "//sdk/store",
         "//sdk/store/mockstore",
         "//sdk/temporalutil",
         "//sdk/tenant",
