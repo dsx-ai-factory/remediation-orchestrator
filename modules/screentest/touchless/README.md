@@ -168,8 +168,19 @@ A loaded spec's roles class into one of four `roleClass` values (roles.go):
 | --- | --- |
 | `testing` | a phase runs in the role |
 | `graduation_target` | a terminal `to_role` no phase runs in |
-| `awaited_failure` | an on_fail destination the pipeline holds groups for, on a declared wait |
-| `unhealthy_failure` | the `hold_policy: never` destination, whose occupants owe their groups nothing |
+| `awaited_failure` | an on_fail destination, or a role its owner holds nodes in, that the pipeline holds groups for, on a declared wait |
+| `unhealthy_failure` | a `hold_policy: never` role, whose occupants owe their groups nothing |
+
+A `hold_policy` entry may also name a role no `on_fail` edge targets: the
+placement a failure destination's owner moves a node to while it repairs it.
+Such a role is bound in `bindings.role_bindings`, takes a
+`bindings.role_intake_policy` entry like any non-testing role (`none`, since
+nothing is delivered there), and is classed by its entry. A node found there
+is in repair exactly as in the destination, counted from the same repair
+start. Give it the destination's wait: a return is judged late against the
+destination's wait (`returnedLate`, decisions.go). Without the role, a node
+in an unbound placement is judged vanished and its group stops waiting for
+it.
 
 ### Grouping and launch units
 

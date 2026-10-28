@@ -444,7 +444,8 @@ func TestDispositionVocabularyIsCanonical(t *testing.T) {
 
 // memberStateSpec is a three-phase chain: SNST routes failures to an awaited
 // repair role that returns its nodes for a retest, MNST routes none, WLST writes
-// failures off to an unhealthy role
+// failures off to an unhealthy role. The repair owner also holds nodes in
+// triage, a role no route targets
 func memberStateSpec(t *testing.T) *pipelineSpec {
 	t.Helper()
 	suite := func(name string) []any {
@@ -452,8 +453,8 @@ func memberStateSpec(t *testing.T) *pipelineSpec {
 	}
 	spec, err := New(newFakeCluster().deps()).resolveSpec(map[string]any{
 		"name":        "touchless",
-		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}, "quarantine": "never"},
-		"bindings":    testBindings([]string{"r1", "r2", "r3"}, []string{"breakfix", "quarantine", "healthy"}),
+		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}, "triage": map[string]any{"wait_seconds": 3600}, "quarantine": "never"},
+		"bindings":    testBindings([]string{"r1", "r2", "r3"}, []string{"breakfix", "triage", "quarantine", "healthy"}),
 		"suites":      map[string]any{"a": suite("a"), "b": suite("b"), "c": suite("c")},
 		"phases": []any{
 			map[string]any{
@@ -566,6 +567,9 @@ func TestClassifyMemberStates(t *testing.T) {
 		// precedence: a routed exhaustion outranks our work in flight
 		{"repair after routing with our run in flight", "SNST", with(at("breakfix", owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) { f.Launched = true }), memberVerdict{State: stateComing, Coming: comingRouted, Owed: "SNST"}},
 		{"repair past its wait", "SNST", with(at("breakfix", owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) { f.RepairWindowStart = now.Add(-2 * time.Hour) }), memberVerdict{State: stateIgnored, Ignored: ignoredOverdue, Owed: "SNST"}},
+		// the repair owner moved the node to the role it holds nodes in: still in repair, never vanished
+		{"repair held in the owner's role", "SNST", at("triage", owing("SNST", dispositionSettledExhausted)), memberVerdict{State: stateComing, Coming: comingRouted, Owed: "SNST"}},
+		{"repair held in the owner's role past its wait", "SNST", with(at("triage", owing("SNST", dispositionSettledExhausted)), func(f *memberFacts) { f.RepairWindowStart = now.Add(-2 * time.Hour) }), memberVerdict{State: stateIgnored, Ignored: ignoredOverdue, Owed: "SNST"}},
 		{"written off", "SNST", at("quarantine", owing("SNST", dispositionSettledExhausted)), memberVerdict{State: stateIgnored, Ignored: ignoredWrittenOff, Owed: "SNST"}},
 		{"handed off to the graduation target", "SNST", at("healthy", owing("SNST", dispositionRelaunch)), memberVerdict{State: stateIgnored, Ignored: ignoredHandedOff, Owed: "SNST"}},
 		// location is orthogonal: due in the wrong role stays due

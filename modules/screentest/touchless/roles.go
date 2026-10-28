@@ -122,8 +122,9 @@ const holdPolicyNever = "never"
 var holdPolicyKeys = []string{"wait_seconds"}
 
 // parseHoldPolicy reads the spec's hold policy toward each failure
-// destination — wait (a wait_seconds entry) or "never" (unhealthy) — and
-// writes each destination's classed record. One vocabulary on purpose:
+// destination, and toward each role a destination's owner holds nodes in while
+// repairing them — wait (a wait_seconds entry) or "never" (unhealthy) — and
+// writes each role's classed record. One vocabulary on purpose:
 // everything a handoff role's semantics decide derives from whether the
 // pipeline waits for it
 //
@@ -154,8 +155,11 @@ func parseHoldPolicy(raw map[string]any, spec *pipelineSpec, failureDestinations
 		if spec.roles[name].class == roleClassGraduationTarget {
 			return fmt.Errorf("pipeline spec %s: hold_policy names graduation target %q; hold_policy covers failure destinations only — graduated evidence owes nothing", spec.Name, name)
 		}
-		if !failureDestinations[name] {
-			return fmt.Errorf("pipeline spec %s: hold_policy names role %q, but no failure route targets it", spec.Name, name)
+		// a role no route targets is where a destination's owner keeps the
+		// node while it repairs it, so the node stays one to wait for; its
+		// binding is still required, which keeps a misspelled key loud
+		if spec.roles[name].class == roleClassTesting {
+			return fmt.Errorf("pipeline spec %s: hold_policy names testing role %q; hold_policy only applies to failure roles, and a phase runs in this one", spec.Name, name)
 		}
 		switch entry := entries[key].(type) {
 		case string:

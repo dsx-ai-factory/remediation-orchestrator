@@ -36,6 +36,28 @@ func TestParsePipelineSpecHoldPolicy(t *testing.T) {
 	}
 }
 
+// a breakfix that moves its nodes to its own reservation while it repairs them
+// declares that reservation as a role no route targets, classed by its entry
+func TestParsePipelineSpecHoldingRole(t *testing.T) {
+	t.Parallel()
+	raw := handoffSpec()
+	raw["bindings"] = testBindings([]string{"screening"}, []string{"breakfix", "quarantine", "healthy", "triage", "rma"})
+	policy := coveredPolicy()
+	policy["triage"] = map[string]any{"wait_seconds": 60}
+	policy["rma"] = "never"
+	raw["hold_policy"] = policy
+	spec, err := parseTestSpec(raw)
+	if err != nil {
+		t.Fatalf("parsePipelineSpec: %v", err)
+	}
+	if triage := spec.roles["triage"]; triage.class != roleClassAwaitedFailure || triage.wait != time.Minute {
+		t.Errorf("triage = %+v, want awaited with its own wait", triage)
+	}
+	if rma := spec.roles["rma"]; rma.class != roleClassUnhealthyFailure || rma.wait != 0 {
+		t.Errorf("rma = %+v, want the never entry unhealthy with no wait", rma)
+	}
+}
+
 func TestParsePipelineSpecHoldPolicyRefusals(t *testing.T) {
 	withCoverage := func(extra map[string]any) map[string]any {
 		policy := coveredPolicy()
@@ -49,11 +71,12 @@ func TestParsePipelineSpecHoldPolicyRefusals(t *testing.T) {
 		policy any
 		want   string
 	}{
-		{"testing role", withCoverage(map[string]any{"screening": map[string]any{"wait_seconds": 60}}), "no failure route targets"},
-		{"unreferenced role", withCoverage(map[string]any{"limbo": map[string]any{"wait_seconds": 60}}), "no failure route targets"},
-		// there is no fallback vocabulary: a "default" key is just a role
-		// nothing routes to, refused like any other
-		{"default key", withCoverage(map[string]any{"default": map[string]any{"wait_seconds": 60}}), "no failure route targets"},
+		{"testing role", withCoverage(map[string]any{"screening": map[string]any{"wait_seconds": 60}}), `hold_policy names testing role "screening"`},
+		// a role no route targets must still be bound, so a misspelled key is refused
+		{"unbound role", withCoverage(map[string]any{"limbo": map[string]any{"wait_seconds": 60}}), `role "limbo" has no entry in bindings.role_bindings`},
+		// there is no fallback vocabulary: a "default" key is just a role,
+		// refused like any other unbound one
+		{"default key", withCoverage(map[string]any{"default": map[string]any{"wait_seconds": 60}}), `role "default" has no entry in bindings.role_bindings`},
 		{"graduation target with a window", withCoverage(map[string]any{"healthy": map[string]any{"wait_seconds": 60}}), "hold_policy covers failure destinations only"},
 		{"graduation target marked never", withCoverage(map[string]any{"healthy": "never"}), "hold_policy covers failure destinations only"},
 		{"zero wait", withCoverage(map[string]any{"breakfix": map[string]any{"wait_seconds": 0}}), "positive wait_seconds"},
