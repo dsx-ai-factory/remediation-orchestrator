@@ -269,6 +269,7 @@ func (op *overviewPage) getNodesTable(r *http.Request) (*htmlutil.Table, error) 
 			ID:              "node-events",
 			BasePath:        "/monitor",
 			PageSizes:       []int{25, 50, 100, 250},
+			FitViewport:     true,
 			FieldFormatters: fieldFormatters,
 			Columns: []htmlutil.Column{
 				{

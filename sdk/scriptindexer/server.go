@@ -644,6 +644,7 @@ func (s *Server) createWorkflowRunsTable(ctx context.Context, temporalUIBaseURL 
 		BasePath:              "/indexer/workflow_runs",
 		Columns:               createWorkflowRunsTableColumns(scriptTags),
 		PageSizes:             []int{25, 50, 100, 200},
+		FitViewport:           true,
 		DefaultSort:           &htmlutil.SortOption{Column: "started_at", Direction: htmlutil.SortDesc},
 		FieldFormatters:       createWorkflowRunsTableFormatters(temporalUIBaseURL),
 		RowActions:            createWorkflowRunsInlineActions(temporalUIBaseURL),

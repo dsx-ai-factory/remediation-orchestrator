@@ -428,6 +428,7 @@ func getNodeHistoryTable(r *http.Request, cfg NodeHistoryTableConfig) (*htmlutil
 		BasePath:        "/monitor/node",
 		Columns:         columns,
 		PageSizes:       []int{25, 50, 100},
+		FitViewport:     true,
 		DefaultSort:     &htmlutil.SortOption{Column: "timestamp", Direction: htmlutil.SortDesc},
 		FieldFormatters: fieldFormatters,
 		SubRowAccordion: &htmlutil.SubRowAccordion{
