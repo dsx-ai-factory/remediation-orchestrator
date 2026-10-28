@@ -42,7 +42,7 @@ func renderNodeRegistryJSON(ctx mcs.RenderContext) (string, error) {
 			// Unique per node: duplicate live IPs within a cluster violate the
 			// registry's (cluster_id, ip, version) uniqueness and force endless
 			// cross-node re-versioning in its change detection.
-			IP:          fmt.Sprintf("10.0.%d.%d", (index+1)/256, (index+1)%256),
+			IP:          fmt.Sprintf("10.%d.%d.%d", (index+1)/65536, (index+1)/256%256, (index+1)%256),
 			UpdatedAt:   now,
 			Identifiers: map[string]string{},
 			Tags:        []string{},
