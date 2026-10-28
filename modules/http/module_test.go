@@ -416,6 +416,71 @@ func TestAuthProfileInjectsBearerToken(t *testing.T) {
 	}
 }
 
+func TestAuthProfileAuthStyleSelectsCredentialPlacement(t *testing.T) {
+	tests := []struct {
+		name       string
+		authStyle  string
+		wantHeader bool
+	}{
+		{name: "default sends credentials in the form body", authStyle: ""},
+		{name: "params sends credentials in the form body", authStyle: AuthStyleParams},
+		{name: "header sends credentials as basic auth", authStyle: AuthStyleHeader, wantHeader: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var basicUser, basicPass, formID, formSecret string
+			var hasBasic bool
+			mux := stdhttp.NewServeMux()
+			mux.HandleFunc("/token", func(w stdhttp.ResponseWriter, r *stdhttp.Request) {
+				if err := r.ParseForm(); err != nil {
+					t.Errorf("parse token form: %v", err)
+				}
+				basicUser, basicPass, hasBasic = r.BasicAuth()
+				formID = r.PostForm.Get("client_id")
+				formSecret = r.PostForm.Get("client_secret")
+				w.Header().Set("Content-Type", "application/json")
+				if _, err := w.Write([]byte(`{"access_token":"minted-token","token_type":"Bearer"}`)); err != nil {
+					t.Errorf("write token: %v", err)
+				}
+			})
+			mux.HandleFunc("/resource", func(w stdhttp.ResponseWriter, r *stdhttp.Request) {})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+
+			activity := &activities{
+				client:  server.Client(),
+				timeout: 5 * time.Second,
+				auth: map[string]OAuthClientCredentials{
+					"p": {TokenURL: server.URL + "/token", ClientID: "id", ClientSecret: "secret", AuthStyle: tt.authStyle},
+				},
+			}
+			if _, err := activity.do(t.Context(), requestActivityArgs{
+				Method:      stdhttp.MethodGet,
+				URL:         server.URL + "/resource",
+				AuthProfile: "p",
+			}); err != nil {
+				t.Fatalf("Do() error = %v, want nil", err)
+			}
+
+			if tt.wantHeader {
+				if !hasBasic || basicUser != "id" || basicPass != "secret" {
+					t.Fatalf("basic auth = (%q, %q, %v), want (id, secret, true)", basicUser, basicPass, hasBasic)
+				}
+				if formID != "" || formSecret != "" {
+					t.Fatalf("form credentials = (%q, %q), want none", formID, formSecret)
+				}
+				return
+			}
+			if hasBasic {
+				t.Fatalf("basic auth present, want credentials in the form body")
+			}
+			if formID != "id" || formSecret != "secret" {
+				t.Fatalf("form credentials = (%q, %q), want (id, secret)", formID, formSecret)
+			}
+		})
+	}
+}
+
 func TestAuthProfileCachesToken(t *testing.T) {
 	var tokenRequests int
 	var gotAuth string
@@ -1121,5 +1186,23 @@ func TestModuleConfigValidateAuthProfile(t *testing.T) {
 	}}
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "token_url is required") {
 		t.Fatalf("Validate() error = %v, want token_url is required", err)
+	}
+}
+
+func TestModuleConfigValidateAuthStyle(t *testing.T) {
+	for _, style := range []string{"", AuthStyleParams, AuthStyleHeader} {
+		cfg := ModuleConfig{Auth: map[string]OAuthClientCredentials{
+			"p": {TokenURL: "https://login.example.com/token", ClientID: "id", ClientSecret: "secret", AuthStyle: style},
+		}}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() with auth_style %q error = %v, want nil", style, err)
+		}
+	}
+
+	cfg := ModuleConfig{Auth: map[string]OAuthClientCredentials{
+		"p": {TokenURL: "https://login.example.com/token", ClientID: "id", ClientSecret: "secret", AuthStyle: "basic"},
+	}}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "auth_style") {
+		t.Fatalf("Validate() error = %v, want an auth_style error", err)
 	}
 }

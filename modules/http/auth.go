@@ -112,11 +112,15 @@ func (a *activities) tokenSource(profileName string) (oauth2.TokenSource, error)
 		return nil, fmt.Errorf("http: unknown auth profile %q", profileName)
 	}
 
+	authStyle := oauth2.AuthStyleInParams
+	if profile.AuthStyle == AuthStyleHeader {
+		authStyle = oauth2.AuthStyleInHeader
+	}
 	cfg := clientcredentials.Config{
 		ClientID:     profile.ClientID,
 		ClientSecret: profile.ClientSecret,
 		TokenURL:     profile.TokenURL,
-		AuthStyle:    oauth2.AuthStyleInParams,
+		AuthStyle:    authStyle,
 	}
 	if profile.Scope != "" {
 		cfg.Scopes = []string{profile.Scope}

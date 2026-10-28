@@ -33,7 +33,16 @@ type OAuthClientCredentials struct {
 	// AllowedURLPrefixes restricts where this profile's token may be sent (empty =
 	// unrestricted), so an upstream-influenced URL can't leak it to another host.
 	AllowedURLPrefixes []string `toml:"allowed_url_prefixes,omitempty" json:"allowed_url_prefixes,omitempty"`
+	// AuthStyle is configurable because token endpoints differ: some accept the
+	// client credentials only in the form body ("params", the default) and others
+	// only as HTTP basic auth ("header").
+	AuthStyle string `toml:"auth_style,omitempty" json:"auth_style,omitempty"`
 }
+
+const (
+	AuthStyleParams = "params"
+	AuthStyleHeader = "header"
+)
 
 // Validate implements modules.ModuleConfig.
 func (c ModuleConfig) Validate() error {
@@ -49,6 +58,11 @@ func (c ModuleConfig) Validate() error {
 		}
 		if profile.ClientSecret == "" {
 			return fmt.Errorf("http: auth profile %q: client_secret is required", name)
+		}
+		switch profile.AuthStyle {
+		case "", AuthStyleParams, AuthStyleHeader:
+		default:
+			return fmt.Errorf("http: auth profile %q: auth_style %q must be %q or %q", name, profile.AuthStyle, AuthStyleParams, AuthStyleHeader)
 		}
 	}
 	return nil

@@ -192,6 +192,10 @@ way — use `auth` for a profile, or use `http.get` / related calls when you nee
 header placeholders. Omit `auth` for unauthenticated downloads. `http.get` /
 `post` / `put` / `patch` / `upload` accept the same `auth` profile name.
 
+By default the client ID and secret are sent to `token_url` in the form body.
+If the token endpoint wants HTTP basic auth instead, set `auth_style = "header"`
+on the profile. The accepted values are `"params"` (the default) and `"header"`.
+
 For streaming and attaching files, see
 [Handling Files](./file-handling.md).
 
