@@ -104,8 +104,8 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 	return spec, nil
 }
 
-// parseSuites reads the suite bundles: each declared suite resolved to its
-// test entries, keys stored trimmed
+// parseSuites reads the declared suites, each resolved to its test entries
+// (one, unless it uses the deprecated list form), keys stored trimmed
 //
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
 func parseSuites(name string, raw map[string]any) (map[string][]suiteTest, error) {
@@ -114,7 +114,7 @@ func parseSuites(name string, raw map[string]any) (map[string][]suiteTest, error
 		// a wrong-typed value is a typo, not an omission: reading it as "no
 		// suites" would point the author at a key the spec does declare
 		if value, declared := raw["suites"]; declared {
-			return nil, fmt.Errorf("pipeline spec %s: suites must be a dict of test lists, got %T", name, value)
+			return nil, fmt.Errorf("pipeline spec %s: suites must be a dict of suite names to test dicts, got %T", name, value)
 		}
 		return nil, fmt.Errorf("pipeline spec %s declares no suites; phases have nothing to run", name)
 	}
@@ -531,10 +531,30 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, error) {
 	return spec, nil
 }
 
-//workflowcheck:ignore ranges a suite dict to populate named fields; no order is observable in the result
+// parseSuiteBundle reads one suite: a single test dict, or the deprecated
+// list of test dicts that specs published before a suite meant one validator
+// invocation still carry. The list form stays until every environment has
+// republished its spec; ticks re-parse the spec, so refusing it would fail
+// every tick between the code deploy and the republish
 func parseSuiteBundle(spec, suite string, raw any) ([]suiteTest, error) {
-	entries, ok := raw.([]any)
-	if !ok || len(entries) == 0 {
+	switch value := raw.(type) {
+	case map[string]any:
+		test, err := parseSuiteTest(spec, suite, value)
+		if err != nil {
+			return nil, err
+		}
+		return []suiteTest{test}, nil
+	case []any:
+		return parseDeprecatedSuiteList(spec, suite, value)
+	default:
+		return nil, fmt.Errorf("pipeline spec %s suite %q must be a test dict (or a deprecated list of test dicts), got %T", spec, suite, raw)
+	}
+}
+
+// parseDeprecatedSuiteList reads the list form of a suite, unchanged from
+// before suites became single tests
+func parseDeprecatedSuiteList(spec, suite string, entries []any) ([]suiteTest, error) {
+	if len(entries) == 0 {
 		return nil, fmt.Errorf("pipeline spec %s suite %q declares no tests", spec, suite)
 	}
 	bundle := make([]suiteTest, 0, len(entries))
@@ -544,49 +564,10 @@ func parseSuiteBundle(spec, suite string, raw any) ([]suiteTest, error) {
 		if !ok {
 			return nil, fmt.Errorf("pipeline spec %s suite %q carries a test that is not a dict", spec, suite)
 		}
-		if err := rejectUnknownKeys(dict, suiteTestKeys, fmt.Sprintf("suite %q", suite)); err != nil {
+		test, err := parseSuiteTest(spec, suite, dict)
+		if err != nil {
 			return nil, err
 		}
-		script, scriptOK := dict["script_name"].(string)
-		wf, wfOK := dict["workflow_name"].(string)
-		if _, present := dict["script_name"]; present && !scriptOK {
-			return nil, fmt.Errorf("pipeline spec %s suite %q: script_name must be a string, got %T", spec, suite, dict["script_name"])
-		}
-		if _, present := dict["workflow_name"]; present && !wfOK {
-			return nil, fmt.Errorf("pipeline spec %s suite %q: workflow_name must be a string, got %T", spec, suite, dict["workflow_name"])
-		}
-		// the trimmed names are also the stored ones: evidence folds under
-		// this identity, and a stray space would mint a test no read matches
-		script = strings.TrimSpace(script)
-		wf = strings.TrimSpace(wf)
-		// the error names which identity half is missing, so the author
-		// fixes the right key instead of re-reading both
-		switch {
-		case script == "" && wf == "":
-			return nil, fmt.Errorf("pipeline spec %s suite %q carries a test without script_name and workflow_name", spec, suite)
-		case script == "":
-			return nil, fmt.Errorf("pipeline spec %s suite %q carries a test without script_name", spec, suite)
-		case wf == "":
-			return nil, fmt.Errorf("pipeline spec %s suite %q carries a test without workflow_name", spec, suite)
-		}
-		advisory := false
-		if rawAdvisory, present := dict["advisory_on_failure"]; present {
-			if advisory, ok = rawAdvisory.(bool); !ok {
-				return nil, fmt.Errorf("pipeline spec %s suite %q test %s/%s: advisory_on_failure must be a bool", spec, suite, script, wf)
-			}
-		}
-		// per-test tags ride only this test's own launches, never the read
-		// filters: reads key on script/workflow identity and the pipeline's
-		// own tags, so a per-test tag cannot narrow evidence out from under it
-		tags, tagErr := stringSlice(dict, "tags", fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suite, script, wf))
-		if tagErr != nil {
-			return nil, tagErr
-		}
-		invocations, invErr := parseInvocations(dict, fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suite, script, wf))
-		if invErr != nil {
-			return nil, invErr
-		}
-		test := suiteTest{SuiteName: suite, ScriptName: script, WorkflowName: wf, AdvisoryOnFailure: advisory, Tags: tags, Invocations: invocations}
 		if seen[test.name()] {
 			return nil, fmt.Errorf("pipeline spec %s suite %q declares test %s twice", spec, suite, test.name())
 		}
@@ -594,6 +575,54 @@ func parseSuiteBundle(spec, suite string, raw any) ([]suiteTest, error) {
 		bundle = append(bundle, test)
 	}
 	return bundle, nil
+}
+
+//workflowcheck:ignore ranges a suite dict to populate named fields; no order is observable in the result
+func parseSuiteTest(spec, suite string, dict map[string]any) (suiteTest, error) {
+	if err := rejectUnknownKeys(dict, suiteTestKeys, fmt.Sprintf("suite %q", suite)); err != nil {
+		return suiteTest{}, err
+	}
+	script, scriptOK := dict["script_name"].(string)
+	wf, wfOK := dict["workflow_name"].(string)
+	if _, present := dict["script_name"]; present && !scriptOK {
+		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q: script_name must be a string, got %T", spec, suite, dict["script_name"])
+	}
+	if _, present := dict["workflow_name"]; present && !wfOK {
+		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q: workflow_name must be a string, got %T", spec, suite, dict["workflow_name"])
+	}
+	// the trimmed names are also the stored ones: evidence folds under
+	// this identity, and a stray space would mint a test no read matches
+	script = strings.TrimSpace(script)
+	wf = strings.TrimSpace(wf)
+	// the error names which identity half is missing, so the author
+	// fixes the right key instead of re-reading both
+	switch {
+	case script == "" && wf == "":
+		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q carries a test without script_name and workflow_name", spec, suite)
+	case script == "":
+		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q carries a test without script_name", spec, suite)
+	case wf == "":
+		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q carries a test without workflow_name", spec, suite)
+	}
+	advisory := false
+	if rawAdvisory, present := dict["advisory_on_failure"]; present {
+		var ok bool
+		if advisory, ok = rawAdvisory.(bool); !ok {
+			return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q test %s/%s: advisory_on_failure must be a bool", spec, suite, script, wf)
+		}
+	}
+	// per-test tags ride only this test's own launches, never the read
+	// filters: reads key on script/workflow identity and the pipeline's
+	// own tags, so a per-test tag cannot narrow evidence out from under it
+	tags, tagErr := stringSlice(dict, "tags", fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suite, script, wf))
+	if tagErr != nil {
+		return suiteTest{}, tagErr
+	}
+	invocations, invErr := parseInvocations(dict, fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suite, script, wf))
+	if invErr != nil {
+		return suiteTest{}, invErr
+	}
+	return suiteTest{SuiteName: suite, ScriptName: script, WorkflowName: wf, AdvisoryOnFailure: advisory, Tags: tags, Invocations: invocations}, nil
 }
 
 // parseInvocations reads a suite test's optional invocations: the tests its

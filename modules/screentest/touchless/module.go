@@ -196,7 +196,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 		"resolve_spec": scriptrt.MakeStarFn(
 			"Parse and validate a pipeline spec, including its bindings section.",
 			[]scriptrt.Param{
-				{Name: "spec", Doc: "The pipeline spec dict: name, suites, phases, bindings."},
+				{Name: "spec", Doc: "The pipeline spec dict: name, suites (one test dict each), phases, bindings."},
 			},
 			[]scriptrt.Return{
 				{Name: "spec", Doc: "The loaded spec handle later primitives take."},
@@ -329,7 +329,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 		"run_pipeline": scriptrt.MakeStarFn(
 			"Sequence one tick's whole pass over the spec's phases, under the registered workflow this run executes: begin_tick, then each phase's discover_and_classify, select_ready_nodes, reconcile_placement, and execute_test_rounds in spec order, then the flush every phase's conditions earned. Reconcile and execute errors travel in the result rather than aborting the tick.",
 			[]scriptrt.Param{
-				{Name: "spec", Doc: "The pipeline spec dict: name, suites, phases, bindings."},
+				{Name: "spec", Doc: "The pipeline spec dict: name, suites (one test dict each), phases, bindings."},
 				{Name: "dry_run", Doc: "When true, mints no run id and plans without recording; the flush still runs but a dry tick has nothing to send. A dry-run entrypoint must pass True.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{

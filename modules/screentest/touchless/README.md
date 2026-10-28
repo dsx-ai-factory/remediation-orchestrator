@@ -90,8 +90,8 @@ loads.
 {
     "name": "example",
     "suites": {
-        "snst": [{"script_name": "screen.star", "workflow_name": "screen_snst_phase"}],
-        "mnst": [{"script_name": "screen.star", "workflow_name": "screen_fast_in_domain_phase"}],
+        "snst": {"script_name": "screen.star", "workflow_name": "screen_snst_phase"},
+        "mnst": {"script_name": "screen.star", "workflow_name": "screen_fast_in_domain_phase"},
     },
     "bindings": {
         "role_bindings": {
@@ -130,8 +130,13 @@ loads.
 }
 ```
 
-- `suites`: named test bundles a phase runs; every suite must be used by a
-  phase.
+- `suites`: each named suite is one validator test (`script_name`,
+  `workflow_name`, and optionally `advisory_on_failure`, `tags`,
+  `invocations`); a phase runs several validators by listing several suite
+  names. Every suite must be used by a phase. A suite's tests are still told
+  apart by `script_name`/`workflow_name`, so one validator workflow cannot back
+  two suites. The older list-of-tests form still loads but is deprecated: it
+  stays only until every deployed spec is republished in the single-dict form.
 - `bindings.role_bindings`: the placement each role maps to (see Bindings). A
   testing role such as `screening` takes no `role_intake_policy` entry.
 - `bindings.role_intake_policy`: the intake state each destination role

@@ -23,10 +23,8 @@ func TestSpecPhaseNamedRefusesUnknownPhases(t *testing.T) {
 // it is the order evidence reads and launches happen in
 func TestSpecPhaseTestsConcatenateInDeclarationOrder(t *testing.T) {
 	raw := rootDict()
-	raw["suites"].(map[string]any)["prep"] = []any{
-		map[string]any{"script_name": "st", "workflow_name": "prep"},
-	}
-	raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{"prep", "snst"}
+	raw["suites"].(map[string]any)["prep"] = map[string]any{"script_name": "st", "workflow_name": "prep"}
+	raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{"prep", "snst", "snst_advisory"}
 	spec, err := parseTestSpec(raw)
 	if err != nil {
 		t.Fatalf("parsePipelineSpec: %v", err)
@@ -37,10 +35,10 @@ func TestSpecPhaseTestsConcatenateInDeclarationOrder(t *testing.T) {
 	}
 	tests := snst.Tests
 	if len(tests) != 3 {
-		t.Fatalf("tests = %+v, want both bundles whole, in order", tests)
+		t.Fatalf("tests = %+v, want one test per listed suite, in order", tests)
 	}
-	if tests[0].SuiteName != "prep" || tests[1].SuiteName != "snst" {
-		t.Errorf("tests = %+v, want prep's bundle before snst's", tests)
+	if tests[0].SuiteName != "prep" || tests[1].SuiteName != "snst" || tests[2].SuiteName != "snst_advisory" {
+		t.Errorf("tests = %+v, want the phase's suite order", tests)
 	}
 }
 

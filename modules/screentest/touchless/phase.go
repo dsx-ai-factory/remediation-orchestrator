@@ -61,9 +61,10 @@ type phaseSpec struct {
 	// config binds it to whatever addresses placement there — a reservation,
 	// a label set, a tenant scope
 	Role string
-	// Suites lists catalog suite names, e.g. ["mnst"] — bundles resolving to
-	// test entries, not phases. One suite runs at one phase: evidence reads
-	// tell phases apart by workflow name only
+	// Suites lists catalog suite names, e.g. ["mnst"] — each resolving to one
+	// test entry (several under the deprecated list form), not phases. One
+	// suite runs at one phase: evidence reads tell phases apart by workflow
+	// name only
 	Suites       []string
 	GroupingUnit groupingUnit
 	// MinNodes is the quorum a group needs to launch. MaxTestRuns is how many

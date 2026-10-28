@@ -427,18 +427,14 @@ func rootDict() map[string]any {
 		"name":     "e2e_nvl72",
 		"bindings": rootBindingsDict(),
 		"suites": map[string]any{
-			"snst": []any{
-				map[string]any{"script_name": "st", "workflow_name": "snst"},
-				map[string]any{"script_name": "st", "workflow_name": "snst_advisory", "advisory_on_failure": true},
-			},
-			"mnst": []any{
-				map[string]any{"script_name": "st", "workflow_name": "mnst"},
-			},
+			"snst":          map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"snst_advisory": map[string]any{"script_name": "st", "workflow_name": "snst_advisory", "advisory_on_failure": true},
+			"mnst":          map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "screening",
-				"suites": []any{"snst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
+				"suites": []any{"snst", "snst_advisory"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 1,
 				"on_pass": map[string]any{"to": "MNST", "via": "history"},
 			},
 			map[string]any{
@@ -479,7 +475,7 @@ func TestParsePipelineSpecResolvesTheWhole(t *testing.T) {
 	}
 	tests := snst.Tests
 	if len(tests) != 2 {
-		t.Fatalf("tests = %+v, want the suite bundle", tests)
+		t.Fatalf("tests = %+v, want one test per listed suite", tests)
 	}
 	if tests[0].name() != "st/snst" || tests[1].name() != "st/snst_advisory" || !tests[1].AdvisoryOnFailure {
 		t.Errorf("tests = %+v, want declaration order with the advisory flag carried", tests)
@@ -506,7 +502,7 @@ func TestParsePipelineSpecRefusals(t *testing.T) {
 		{"wrong-typed name", edit(func(raw map[string]any) { raw["name"] = 7 }), "name must be a string"},
 		{"no suites", edit(func(raw map[string]any) { delete(raw, "suites") }), "no suites"},
 		// a wrong-typed value must read as a typo, never as an omission
-		{"wrong-typed suites value", edit(func(raw map[string]any) { raw["suites"] = "snst" }), "suites must be a dict of test lists"},
+		{"wrong-typed suites value", edit(func(raw map[string]any) { raw["suites"] = "snst" }), "suites must be a dict of suite names to test dicts"},
 		{"empty suite bundle", suite(), "no tests"},
 		{"non-dict suite entry", suite("st"), "not a dict"},
 		{"test without workflow", suite(map[string]any{"script_name": "st"}), "without workflow_name"},
@@ -649,7 +645,7 @@ func TestEveryListedSpecKeyIsRead(t *testing.T) {
 			raw["phases"].([]any)[0].(map[string]any)["on_fail"] = map[string]any{"node": map[string]any{key: junk{}}}
 		}},
 		"suiteTestKeys": {suiteTestKeys, func(raw map[string]any, key string) {
-			raw["suites"].(map[string]any)["snst"].([]any)[0].(map[string]any)[key] = junk{}
+			raw["suites"].(map[string]any)["snst"].(map[string]any)[key] = junk{}
 		}},
 		"holdPolicyKeys": {holdPolicyKeys, func(raw map[string]any, key string) {
 			raw["hold_policy"].(map[string]any)["breakfix"] = map[string]any{key: junk{}}
@@ -712,6 +708,48 @@ func TestParsePipelineSpecRefusesMultipleEntryPhases(t *testing.T) {
 	}
 	if _, err := parseTestSpec(raw); err == nil || !strings.Contains(err.Error(), "entry phases") {
 		t.Fatalf("error = %v, want the two independent chains refused at load with the walk-root error", err)
+	}
+}
+
+// a suite is one test dict; the deprecated list form parses as it did before
+// suites became single tests, so specs already deployed keep loading until
+// they are republished
+func TestParseSuiteBundleShapes(t *testing.T) {
+	entry := map[string]any{"script_name": "st", "workflow_name": "snst", "advisory_on_failure": true}
+	single, err := parseSuiteBundle("e2e", "snst", entry)
+	if err != nil {
+		t.Fatalf("parseSuiteBundle(dict): %v", err)
+	}
+	deprecated, err := parseSuiteBundle("e2e", "snst", []any{entry})
+	if err != nil {
+		t.Fatalf("parseSuiteBundle(list): %v", err)
+	}
+	want := []suiteTest{{SuiteName: "snst", ScriptName: "st", WorkflowName: "snst", AdvisoryOnFailure: true}}
+	if !reflect.DeepEqual(single, want) || !reflect.DeepEqual(deprecated, want) {
+		t.Errorf("dict = %+v, list = %+v, want both %+v", single, deprecated, want)
+	}
+	if _, err := parseSuiteBundle("e2e", "snst", "st/snst"); err == nil || !strings.Contains(err.Error(), "must be a test dict") {
+		t.Errorf("error = %v, want a suite that is neither a dict nor a list refused", err)
+	}
+	if _, err := parseSuiteBundle("e2e", "snst", map[string]any{"script_name": "st"}); err == nil || !strings.Contains(err.Error(), "without workflow_name") {
+		t.Errorf("error = %v, want a dict suite held to the same test contract as a list entry", err)
+	}
+}
+
+// a spec mid-migration mixes both forms; each suite resolves on its own
+func TestParsePipelineSpecMixedSuiteShapes(t *testing.T) {
+	raw := rootDict()
+	raw["suites"].(map[string]any)["mnst"] = []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}}
+	spec, err := parseTestSpec(raw)
+	if err != nil {
+		t.Fatalf("parseTestSpec: %v", err)
+	}
+	mnst, err := spec.phaseByName("MNST")
+	if err != nil {
+		t.Fatalf("phaseByName: %v", err)
+	}
+	if len(mnst.Tests) != 1 || mnst.Tests[0].name() != "st/mnst" {
+		t.Errorf("MNST tests = %+v, want the deprecated list suite resolved", mnst.Tests)
 	}
 }
 
