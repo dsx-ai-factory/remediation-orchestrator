@@ -1373,32 +1373,31 @@ type (
 
 func (sa *slurmActivities) getReservedNodes(ctx context.Context, args getReservedNodesArgs) (*getReservedNodesResult, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	// Pick the page's (node, reservation) keys first, so node details and the reservation
+	// and partition arrays are read only for the page's rows instead of the whole tenant.
 	rows, err := sa.pool.Query(ctx, `
-		WITH active_node_reservations AS (
-			SELECT nr.tenant_uuid, nr.cluster_id, nr.node_id, array_agg(nr.reservation_name) as active_reservations
+		WITH page AS (
+			SELECT nr.tenant_uuid, nr.cluster_id, nr.node_id, nr.reservation_name
 			FROM slurm_nodes_reservations nr
-			JOIN slurm_reservations r ON nr.tenant_uuid = r.tenant_uuid AND nr.reservation_name = r.name AND nr.cluster_id = r.cluster_id
 			WHERE nr.tenant_uuid = @tenant_uuid
-				AND COALESCE(@as_of::timestamptz, now()) >= r.start_time
-				AND COALESCE(@as_of::timestamptz, now()) < r.end_time
-			GROUP BY nr.tenant_uuid, nr.cluster_id, nr.node_id
-		),
-		inactive_node_reservations AS (
-			SELECT nr.tenant_uuid, nr.cluster_id, nr.node_id, array_agg(nr.reservation_name) as inactive_reservations
-			FROM slurm_nodes_reservations nr
-			JOIN slurm_reservations r ON nr.tenant_uuid = r.tenant_uuid AND nr.reservation_name = r.name AND nr.cluster_id = r.cluster_id
-			WHERE nr.tenant_uuid = @tenant_uuid
-				AND NOT (
-					COALESCE(@as_of::timestamptz, now()) >= r.start_time
+			  AND (@after_node_id = '' OR (nr.node_id, nr.reservation_name) > (@after_node_id, @after_reservation_name))
+			  AND (nr.cluster_id, nr.reservation_name) IN (
+				SELECT r.cluster_id, r.name
+				FROM slurm_reservations r
+				WHERE r.tenant_uuid = @tenant_uuid
+					AND COALESCE(@as_of::timestamptz, now()) >= r.start_time
 					AND COALESCE(@as_of::timestamptz, now()) < r.end_time
-				)
-			GROUP BY nr.tenant_uuid, nr.cluster_id, nr.node_id
-		),
-		node_partitions AS (
-			SELECT tenant_uuid, cluster_id, node_id, array_agg(partition_name) as partitions
-			FROM slurm_nodes_partitions
-			WHERE tenant_uuid = @tenant_uuid
-			GROUP BY tenant_uuid, cluster_id, node_id
+			  )
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM slurm_nodes n
+				WHERE n.tenant_uuid = nr.tenant_uuid
+					AND n.cluster_id = nr.cluster_id
+					AND n.node_id = nr.node_id
+					AND n.stale
+			  )
+			ORDER BY nr.node_id, nr.reservation_name
+			LIMIT NULLIF(@page_size, 0)
 		)
 		SELECT
 			n.cluster_id,
@@ -1407,26 +1406,51 @@ func (sa *slurmActivities) getReservedNodes(ctx context.Context, args getReserve
 			n.reason,
 			COALESCE(n.reason_set_by_user, '') as reason_set_by_user,
 			n.reason_changed_at AT TIME ZONE 'UTC' as reason_changed_at,
-			COALESCE(active_reservations.active_reservations, ARRAY[]::text[]) as active_reservations,
-			COALESCE(inactive_reservations.inactive_reservations, ARRAY[]::text[]) as inactive_reservations,
-			COALESCE(np.partitions, ARRAY[]::text[]) as partitions,
+			ARRAY(
+				SELECT nr.reservation_name
+				FROM slurm_nodes_reservations nr
+				JOIN slurm_reservations r
+					ON nr.tenant_uuid = r.tenant_uuid
+					AND nr.reservation_name = r.name
+					AND nr.cluster_id = r.cluster_id
+				WHERE nr.tenant_uuid = n.tenant_uuid
+					AND nr.cluster_id = n.cluster_id
+					AND nr.node_id = n.node_id
+					AND COALESCE(@as_of::timestamptz, now()) >= r.start_time
+					AND COALESCE(@as_of::timestamptz, now()) < r.end_time
+			) as active_reservations,
+			ARRAY(
+				SELECT nr.reservation_name
+				FROM slurm_nodes_reservations nr
+				JOIN slurm_reservations r
+					ON nr.tenant_uuid = r.tenant_uuid
+					AND nr.reservation_name = r.name
+					AND nr.cluster_id = r.cluster_id
+				WHERE nr.tenant_uuid = n.tenant_uuid
+					AND nr.cluster_id = n.cluster_id
+					AND nr.node_id = n.node_id
+					AND NOT (
+						COALESCE(@as_of::timestamptz, now()) >= r.start_time
+						AND COALESCE(@as_of::timestamptz, now()) < r.end_time
+					)
+			) as inactive_reservations,
+			ARRAY(
+				SELECT np.partition_name
+				FROM slurm_nodes_partitions np
+				WHERE np.tenant_uuid = n.tenant_uuid
+					AND np.cluster_id = n.cluster_id
+					AND np.node_id = n.node_id
+			) as partitions,
 			n.stale,
 			n.updated_at AT TIME ZONE 'UTC' as updated_at,
 			n.last_busy_at AT TIME ZONE 'UTC' as last_busy_at,
-			nr.reservation_name
-		FROM slurm_nodes_reservations nr
-		JOIN slurm_nodes n ON nr.tenant_uuid = n.tenant_uuid AND nr.cluster_id = n.cluster_id AND nr.node_id = n.node_id
-		JOIN slurm_reservations r ON nr.tenant_uuid = r.tenant_uuid AND nr.reservation_name = r.name AND nr.cluster_id = r.cluster_id
-		LEFT JOIN active_node_reservations active_reservations ON n.tenant_uuid = active_reservations.tenant_uuid AND n.cluster_id = active_reservations.cluster_id AND n.node_id = active_reservations.node_id
-		LEFT JOIN inactive_node_reservations inactive_reservations ON n.tenant_uuid = inactive_reservations.tenant_uuid AND n.cluster_id = inactive_reservations.cluster_id AND n.node_id = inactive_reservations.node_id
-		LEFT JOIN node_partitions np ON n.tenant_uuid = np.tenant_uuid AND n.cluster_id = np.cluster_id AND n.node_id = np.node_id
-		WHERE nr.tenant_uuid = @tenant_uuid
-		  AND n.stale = false
-		  AND COALESCE(@as_of::timestamptz, now()) >= r.start_time
-		  AND COALESCE(@as_of::timestamptz, now()) < r.end_time
-		  AND (@after_node_id = '' OR (n.node_id, nr.reservation_name) > (@after_node_id, @after_reservation_name))
-		ORDER BY n.node_id, nr.reservation_name
-		LIMIT NULLIF(@page_size, 0)`, pgx.NamedArgs{
+			p.reservation_name
+		FROM page p
+		JOIN slurm_nodes n
+			ON p.tenant_uuid = n.tenant_uuid
+			AND p.cluster_id = n.cluster_id
+			AND p.node_id = n.node_id
+		ORDER BY p.node_id, p.reservation_name`, pgx.NamedArgs{
 		"tenant_uuid":            tenantUUID,
 		"after_node_id":          args.AfterNodeID,
 		"after_reservation_name": args.AfterReservationName,
