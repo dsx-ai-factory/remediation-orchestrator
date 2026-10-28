@@ -67,6 +67,8 @@ const (
 	ScopeMCPRead = "mcp:read" // mcp read-only tools
 	// Node scopes
 	ScopeNodeView = "node:view" // view node monitoring, history, and insights
+	// Personal table settings are available to every authenticated viewer.
+	ScopeUserPreferences = "user:preferences"
 )
 
 // AllScopes is the canonical list of every authorization scope. Adding a new
@@ -98,6 +100,7 @@ var AllScopes = []string{
 	ScopeSlurmRackAdmin,
 	ScopeMCPRead,
 	ScopeNodeView,
+	ScopeUserPreferences,
 }
 
 // Role represents a named set of authorization scopes.
@@ -167,6 +170,7 @@ var (
 			ScopeMCPRead,
 			ScopeNodeView,
 			ScopeTenantList,
+			ScopeUserPreferences,
 		),
 	}
 

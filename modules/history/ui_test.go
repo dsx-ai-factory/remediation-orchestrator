@@ -25,7 +25,9 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router/routertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
@@ -764,6 +766,61 @@ func TestHistory_CSVExport(t *testing.T) {
 	}
 	if !strings.Contains(w.Header().Get("Content-Type"), "text/csv") {
 		t.Errorf("expected CSV Content-Type, got %s", w.Header().Get("Content-Type"))
+	}
+}
+
+func TestHistory_TableRendersSavedColumns(t *testing.T) {
+	ctx := t.Context()
+	mod, err := NewModuleForTest(t)
+	if err != nil {
+		t.Fatalf("NewModuleForTest: %v", err)
+	}
+	if insertErr := mod.Insert(ctx, &NodeHistory{
+		OccurredAt: time.Now(),
+		Hostname:   "render-test-node",
+		EventType:  SEEN,
+		Tags:       map[string]string{"diagnostic-code": "detail-marker"},
+	}); insertErr != nil {
+		t.Fatalf("Insert: %v", insertErr)
+	}
+	preferenceStore, err := userpreference.NewStore(mod.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	render := func(target string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		r = r.WithContext(tenant.NewContext(r.Context(), &tenant.TenantContext{Datacenter: "test"}))
+		handler, err := userpreference.WithStore(http.HandlerFunc(mod.uiHistory), preferenceStore)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d: %s", target, w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+
+	defaultBody := render("/history")
+	if !strings.Contains(defaultBody, `data-col-toggle="tag_diagnostic_code"`) {
+		t.Error("default History table does not expose the tag column in its column chooser")
+	}
+	if strings.Contains(defaultBody, `data-col-id="tag_diagnostic_code"`) {
+		t.Error("default History table rendered a hidden tag column")
+	}
+
+	if err := preferenceStore.Save(ctx, store.DefaultUser, "table", "node-history", userpreference.Document{
+		Value: []byte(`{"formatVersion":1,"columns":{"tag_diagnostic_code":{"visible":true}}}`), Revision: 1,
+	}); err != nil {
+		t.Fatalf("Save table preferences: %v", err)
+	}
+
+	selectedBody := render("/history")
+	if !strings.Contains(selectedBody, `data-col-id="tag_diagnostic_code"`) || !strings.Contains(selectedBody, "detail-marker") {
+		t.Error("History table did not render the selected tag column")
 	}
 }
 

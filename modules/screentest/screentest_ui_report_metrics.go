@@ -535,6 +535,7 @@ func (m *Module) createMetricsTable(args *metricsTableArgs) (*htmlutil.Table, er
 	reportPath := fmt.Sprintf("/screen-test/report/%s/%s/%s", url.PathEscape(args.WorkflowID), url.PathEscape(args.TestType), url.PathEscape(args.TestName))
 	return htmlutil.NewTable(htmlutil.TableOptions{
 		ID:               SafeMetricsTableID(args.WorkflowID, args.TestType, args.TestName),
+		Name:             "screen-test-metrics-" + string(args.Mode),
 		Title:            fmt.Sprintf("Detailed Report for %s %s", args.TestType, args.TestName),
 		BasePath:         reportPath,
 		Columns:          createColumns(args.Mode),

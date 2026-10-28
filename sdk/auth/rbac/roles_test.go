@@ -439,6 +439,7 @@ func TestRoleScopeCompleteness(t *testing.T) {
 			ScopeSlurmView:         true,
 			ScopeMCPRead:           true,
 			ScopeNodeView:          true,
+			ScopeUserPreferences:   true,
 		}
 		for _, scope := range AllScopes {
 			if operatorExpected[scope] && !RoleOperator.Scopes[scope] {
@@ -463,6 +464,7 @@ func TestRoleScopeCompleteness(t *testing.T) {
 			ScopeMCPRead:         true,
 			ScopeNodeView:        true,
 			ScopeTenantList:      true,
+			ScopeUserPreferences: true,
 		}
 		for _, scope := range AllScopes {
 			if viewerExpected[scope] && !RoleViewer.Scopes[scope] {

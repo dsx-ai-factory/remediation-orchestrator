@@ -92,6 +92,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantreaper"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/toposort"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreferenceapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowserver"
@@ -828,6 +830,15 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	authMux.HandlePublic("GET /metrics", promhttp.Handler())
 	authz.RegisterTemporalWebAuthorization(authMux)
 	temporalcodec.RegisterRoutes(authMux, maestroConfig.TemporalPayloadCompression)
+	preferenceStore, err := userpreference.NewStore(pgxStore.Pool())
+	if err != nil {
+		return fmt.Errorf("create user preference store: %w", err)
+	}
+	preferenceServer, err := userpreferenceapi.NewServer(preferenceStore)
+	if err != nil {
+		return fmt.Errorf("create user preference server: %w", err)
+	}
+	preferenceServer.RegisterRoutes(authMux)
 	scriptServer.RegisterRoutes(authMux)
 	replServer.RegisterRoutes(authMux)
 	// Public routes bypass login enforcement and tenant middleware entirely.
@@ -1019,7 +1030,11 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	handlerWithAuthorizer := authz.WithAuthorizer(authorizer, tenantRoutedMux)
 	handlerWithRecovery := router.WithPageRecoveryHandler(logger, handlerWithAuthorizer)
 	handlerWithContext := router.WithRequestContext(tenantManager, hashLookup, handlerWithRecovery, staticProvider)
-	handlerWithLogger := router.WithRequestLogger(logger, handlerWithContext)
+	handlerWithPreferences, err := userpreference.WithStore(handlerWithContext, preferenceStore)
+	if err != nil {
+		return fmt.Errorf("configure user preference middleware: %w", err)
+	}
+	handlerWithLogger := router.WithRequestLogger(logger, handlerWithPreferences)
 	handlerWithRequireLogin := authSys.RequireLoginMiddleware()(handlerWithLogger)
 	handlerWithAuth := authSys.Middleware()(handlerWithRequireLogin)
 	protectedHandler := temporalutil.WithTemporalRuntimeMiddleware(c, temporalWorker.TaskQueue(), maestroConfig.TemporalNamespace, handlerWithAuth)

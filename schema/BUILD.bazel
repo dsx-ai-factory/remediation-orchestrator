@@ -281,6 +281,7 @@ go_library(
         "257_drop_test_decision_records_supersession.sql",
         "258_initialize_tenant_system_feature_flags.sql",
         "259_scope_claims_to_tenants.sql",
+        "260_add_user_preferences.sql",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/schema",
     visibility = ["//visibility:public"],

@@ -10,6 +10,13 @@
     hx-swap="morph:innerHTML"
     {{if .FitViewport}}data-fit-viewport{{end}}
     {{if .ResizableColumns}}data-resizable-columns{{end}}
+    {{if .Preferences}}
+    data-server-rendered-columns
+    data-table-name="{{.Preferences.Name}}"
+    data-preference-columns="{{.Preferences.ColumnsJSON}}"
+    data-preference-revision="{{.Preferences.Revision}}"
+    {{if .Preferences.Exists}}data-preference-exists{{end}}
+    {{end}}
     {{if
     hasMultiSelect
     .TableState}}
@@ -185,6 +192,23 @@
 </nve-dropdown>
 {{end}} {{end}} {{end}} {{define "table_content"}}
 
+{{if .Preferences}}
+<input
+    type="hidden"
+    class="filter-input"
+    value="{{marshalColumnIDs .RenderedColumnIDs}}"
+    data-role="rendered-columns"
+    data-preference-columns="{{.Preferences.ColumnsJSON}}"
+    data-preference-revision="{{.Preferences.Revision}}"
+    {{if .Preferences.Exists}}data-preference-exists{{end}}
+    hx-get="{{.BasePath}}?page=1&page_size={{.PageSize}}{{if .SortColumn}}&sort={{.SortColumn}}&dir={{.SortDir}}{{end}}"
+    hx-target="#table-content-{{.ID}}"
+    hx-trigger="columns-change"
+    hx-include=".filter-input"
+    hx-indicator="#loading-indicator-{{.ID}}"
+    hx-indicator-delay="750"
+>
+{{end}}
 <nve-card>
     <!-- Card header - shown if title, subtitle, filters, column tools, or exports are available -->
     {{if or .Title .Subtitle .HasFilterableColumns .HasToggleableColumns .HasGroupableColumns .ExportFormats .ResizableColumns}}
@@ -501,7 +525,7 @@
                         />
                     </nve-checkbox>
                 </nve-grid-column>
-                {{end}} {{range .Columns}} {{$colID := .ID}} {{$currentFilter := index $.Filters .ID}} {{$textKey := print .ID "_text"}} {{$currentTextFilter :=
+                {{end}} {{range .RenderedColumns}} {{$colID := .ID}} {{$currentFilter := index $.Filters .ID}} {{$textKey := print .ID "_text"}} {{$currentTextFilter :=
                 index $.Filters $textKey}} {{$hasActiveFilter := or $currentFilter $currentTextFilter}}
                 <nve-grid-column
                     data-testid="table-column"
@@ -510,7 +534,8 @@
                     {{if
                     .Class}}class="{{.Class}}"
                     {{end}}
-                    {{if .Width}}width="{{.Width}}" data-col-base-width="{{.Width}}"{{end}}
+                    {{if .RenderWidth}}width="{{.RenderWidth}}"{{else if .Width}}width="{{.Width}}"{{end}}
+                    {{if .Width}}data-col-base-width="{{.Width}}"{{end}}
                     {{if or .MinWidth .MaxWidth}}style="{{if .MinWidth}}min-width: {{.MinWidth}};{{end}}{{if .MaxWidth}}max-width: {{.MaxWidth}};{{end}}"{{end}}
                 >
                     <span nve-text="truncate" class="min-w-0"{{if .Header}} data-shared-tooltip-id="table-header-tooltip-{{$.ID}}" data-tooltip-content="{{.Header}}"{{end}}>{{.DisplayHeader}}</span> {{if .Sortable}}
@@ -633,7 +658,7 @@
                         />
                     </nve-checkbox>
                 </nve-grid-cell>
-                {{end}} {{range $index, $column := $.Columns}}{{$copyValue := getCopyValue $row $column}}
+                {{end}} {{range $index, $column := $.RenderedColumns}}{{$copyValue := getCopyValue $row $column}}
                 <nve-grid-cell
                     data-testid="table-cell"
                     data-col-id="{{$column.ID}}"
@@ -1160,7 +1185,7 @@
                         />
                     </nve-checkbox>
                 </nve-grid-cell>
-                {{end}} {{range $index, $column := $.Columns}}{{$copyValue := getCopyValue $row $column}}
+                {{end}} {{range $index, $column := $.RenderedColumns}}{{$copyValue := getCopyValue $row $column}}
                 <nve-grid-cell
                     data-testid="table-cell"
                     data-col-id="{{$column.ID}}"
@@ -1324,5 +1349,5 @@
   {{range $rowIndex, $rowValue := .Rows}}
     {{template "table_flat_data_row" (newFlatRowData $.TableState $rowValue (add $.RowOffset $rowIndex))}}
   {{end}}
-  <div id="infinite-scroll-sentinel-{{.ID}}" data-infinite-scroll-sentinel hx-swap-oob="true" aria-label="Load more" {{if .NextPageInfiniteScrollURL}}data-next-url="{{.NextPageInfiniteScrollURL}}"{{end}}></div>
+  <div id="infinite-scroll-sentinel-{{.ID}}" data-infinite-scroll-sentinel data-rendered-columns="{{marshalColumnIDs .RenderedColumnIDs}}" hx-swap-oob="true" aria-label="Load more" {{if .NextPageInfiniteScrollURL}}data-next-url="{{.NextPageInfiniteScrollURL}}"{{end}}></div>
 {{end}}

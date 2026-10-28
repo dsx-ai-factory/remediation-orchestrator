@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "userpreference",
+    srcs = [
+        "preference.go",
+        "table_preference.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth/token",
+        "//sdk/store",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_jackc_pgx_v5//pgxpool",
+    ],
+)
+
+go_test(
+    name = "userpreference_test",
+    srcs = [
+        "preference_test.go",
+        "table_preference_test.go",
+    ],
+    embed = [":userpreference"],
+    tags = ["cpu:2"],
+    deps = [
+        "//sdk/auth/token",
+        "//sdk/dbtest",
+    ],
+)

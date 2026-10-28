@@ -49,6 +49,8 @@ go_library(
         "//sdk/tenantcontext",
         "//sdk/tenantmanager",
         "//sdk/tenantstore",
+        "//sdk/userpreference",
+        "//sdk/userpreferenceapi",
         "//sdk/worker",
         "//sdk/workflowexec",
         "//sdk/workflowserver",

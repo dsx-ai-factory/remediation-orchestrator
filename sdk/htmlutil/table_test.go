@@ -5,6 +5,7 @@ package htmlutil
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"html"
 	"html/template"
@@ -12,12 +13,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
 )
 
 // MockDataProvider implements the DataProvider interface for testing
@@ -1635,6 +1638,29 @@ func TestTableInfiniteScroll(t *testing.T) {
 		}
 	})
 
+	t.Run("AppendLayoutTracksRenderedColumns", func(t *testing.T) {
+		hidden := false
+		rendered, _ := table.columnsFromPreferences(userpreference.TablePreferences{
+			Columns: map[string]userpreference.ColumnPreference{"id": {Visible: &hidden}},
+		})
+		body, err := table.renderTableAppendFragment(&TableState{
+			ID:                "infinite-table",
+			Columns:           table.options.Columns,
+			RenderedColumns:   rendered,
+			RenderedColumnIDs: columnIDs(rendered),
+			Rows:              []any{map[string]any{"id": 1, "name": "first row"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(body, `data-rendered-columns="[&#34;name&#34;]"`) {
+			t.Error("append metadata must describe the saved column selection, not all declared columns")
+		}
+		if strings.Contains(body, `data-col-id="id"`) || !strings.Contains(body, `data-col-id="name"`) {
+			t.Error("appended cells do not match the advertised column layout")
+		}
+	})
+
 	t.Run("AppendLastPageHasNoNextUrl", func(t *testing.T) {
 		// Request last page so NextToken is empty (cursor-20 → rows 21-25, no next)
 		req := httptest.NewRequest("GET", basePath+"?append=1&"+nextTokenParam+"=cursor-20&page_size=5", nil)
@@ -2702,6 +2728,67 @@ func TestFilterSubRowExpandedIDsToCurrentPage(t *testing.T) {
 	}
 }
 
+func TestColumnsFromPreferences(t *testing.T) {
+	t.Parallel()
+	hidden := false
+	shown := true
+	width := 320
+	table := &Table{options: TableOptions{
+		ResizableColumns: true,
+		Columns: []Column{
+			{ID: "pinned", Pinned: true, HiddenByDefault: true},
+			{ID: "owner", Width: "180px"},
+			{ID: "tag_state", HiddenByDefault: true, Width: "200px"},
+			{ID: "new_column"},
+		},
+	}}
+	prefs := userpreference.TablePreferences{Columns: map[string]userpreference.ColumnPreference{
+		"pinned":     {Visible: &hidden},
+		"owner":      {Visible: &hidden, WidthPx: &width},
+		"tag_state":  {Visible: &shown, WidthPx: &width},
+		"old_column": {Visible: &shown},
+	}}
+	rendered, retained := table.columnsFromPreferences(prefs)
+	if got := columnIDs(rendered); !slices.Equal(got, []string{"pinned", "tag_state", "new_column"}) {
+		t.Errorf("rendered columns = %q, want pinned,tag_state,new_column", got)
+	}
+	if len(retained) != 4 || retained["old_column"].Visible == nil {
+		t.Errorf("retained preferences = %v, want all four overrides", retained)
+	}
+	if rendered[1].RenderWidth != "320px" {
+		t.Errorf("saved width = %q, want 320px", rendered[1].RenderWidth)
+	}
+	if rendered[1].Width != "200px" {
+		t.Errorf("default width = %q, want 200px", rendered[1].Width)
+	}
+	if table.options.Columns[2].Width != "200px" {
+		t.Error("preference application mutated declared column")
+	}
+}
+
+func TestBackendPreferencesStayOutOfTableURLs(t *testing.T) {
+	t.Parallel()
+	state := &TableState{
+		BasePath:          "/table",
+		CurrentPage:       2,
+		PageSize:          25,
+		Preferences:       &TablePreferenceState{},
+		RenderedColumnIDs: []string{"hostname", "event_type"},
+		NextTokenParam:    "nextToken",
+		NextPageToken:     "next-page",
+	}
+	query, err := buildStateQueryString(state)
+	if err != nil {
+		t.Fatalf("buildStateQueryString: %v", err)
+	}
+	if strings.Contains(query, "columns=") {
+		t.Errorf("page URL contains column preferences: %q", query)
+	}
+	if next := buildInfiniteScrollNextURL(state); strings.Contains(next, "columns=") {
+		t.Errorf("infinite-scroll URL contains column preferences: %q", next)
+	}
+}
+
 func TestServeHTTP_UserVisibleError_ShowsPlaceholder(t *testing.T) {
 	provider := &MockDataProvider{
 		Error: NewUserVisibleError("Too many hostnames"),
@@ -2821,5 +2908,42 @@ func TestDeferredSubRowRendering(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRenderedColumnIDsPreserveIdentity(t *testing.T) {
+	t.Parallel()
+	for _, ids := range [][]string{{"bandwidth,latency", "quote\"and'amp&雪", "<value>"}, {}} {
+		columns := make([]Column, 0, len(ids))
+		for _, id := range ids {
+			columns = append(columns, Column{ID: id, Header: id, Field: id})
+		}
+		table, err := NewTable(TableOptions{ID: "identity", Columns: columns}, &MockDataProvider{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := &TableState{ID: "identity", Columns: columns, RenderedColumns: columns, RenderedColumnIDs: columnIDs(columns), Preferences: &TablePreferenceState{}}
+		content, err := table.renderTableContent(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		appendHTML, err := table.renderTableAppendFragment(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, fragment := range []struct{ body, marker string }{{string(content), `value="`}, {appendHTML, `data-rendered-columns="`}} {
+			_, rest, found := strings.Cut(fragment.body, fragment.marker)
+			if !found {
+				t.Fatalf("missing %s", fragment.marker)
+			}
+			encoded, _, _ := strings.Cut(rest, `"`)
+			var decoded []string
+			if err := json.Unmarshal([]byte(html.UnescapeString(encoded)), &decoded); err != nil {
+				t.Fatalf("invalid column ID JSON %q: %v", encoded, err)
+			}
+			if decoded == nil || !slices.Equal(decoded, ids) {
+				t.Errorf("column IDs = %q, want %q", decoded, ids)
+			}
+		}
 	}
 }

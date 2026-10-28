@@ -342,6 +342,7 @@ func (s *singleNodeTestDetailsProvider) GetData(ctx context.Context, req htmluti
 func (m *Module) createSingleNodeTestDetailsTable(workflowID, hostname string) (*htmlutil.Table, error) {
 	return htmlutil.NewTable(htmlutil.TableOptions{
 		ID:       SafeTableID(workflowID, hostname),
+		Name:     "screen-test-single-node-test-details",
 		Title:    hostname,
 		BasePath: fmt.Sprintf("/screen-test/report/%s/%s", workflowID, hostname),
 		Columns: []htmlutil.Column{

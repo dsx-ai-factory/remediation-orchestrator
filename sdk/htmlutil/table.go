@@ -23,6 +23,7 @@ import (
 	_ "embed"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
 )
 
 //go:embed templates/table.html
@@ -86,6 +87,7 @@ type Column struct {
 	QuickFilter                          bool              // If true, show inline icon-based dropdown filter in header (only for select type)
 	QuickFilterTooltip                   string            // Tooltip text for quick filter icon (e.g., "Filter by count", "Filter by prefix")
 	Width                                string            // Optional CSS fixed width for columns that need a fixed width
+	RenderWidth                          string            // Keeps saved overrides separate from Width so reset restores the configured value
 	MinWidth                             string            // Optional CSS min-width for auto-width columns that need a lower bound but should still grow
 	MaxWidth                             string            // Optional CSS max-width for auto-width columns that need an upper bound but should still shrink
 	Class                                string            // Optional CSS class
@@ -295,6 +297,7 @@ type RowClassFormatter func(row any, allRows []any) string
 type TableOptions struct {
 	FitViewport           bool                      // Keeps headers and pagination visible by scrolling rows within the available main area.
 	ID                    string                    // Unique ID for the table (used for htmx targeting)
+	Name                  string                    // Stable logical table name for preferences; defaults to ID
 	Title                 string                    // Optional title displayed in the card header
 	Subtitle              string                    // Optional subtitle/description below the title (e.g. "X racks in this workflow")
 	EmptyPlaceholder      string                    // Custom message when table has no rows (default: "No results found")
@@ -319,7 +322,7 @@ type TableOptions struct {
 	RowActions            []RowAction               // Optional per-row inline icon-button actions. Rendered as visible icons in the actions column.
 	RowContextMenuActions []RowAction               // Optional per-row overflow menu actions. Rendered in a "..." dropdown in the actions column.
 	Compact               bool                      // Omits the grid min-height so the table only takes the space its rows need.
-	ResizableColumns      bool                      // When true, users can drag column edges to resize them (widths saved to localStorage)
+	ResizableColumns      bool                      // Lets users fit variable-length content without changing configured default widths.
 }
 
 // TableRequest contains all parameters for a data request
@@ -395,9 +398,19 @@ func (f FuncDataProvider) GetData(ctx context.Context, req TableRequest) (TableD
 	return f(ctx, req)
 }
 
+// TablePreferenceState keeps preference metadata together across full and partial
+// renders. A nil state disables backend preferences; Exists=false allows legacy migration.
+type TablePreferenceState struct {
+	Name        string
+	ColumnsJSON string
+	Revision    int64
+	Exists      bool
+}
+
 // TableState holds the current table state
 type TableState struct {
 	ID                        string
+	Preferences               *TablePreferenceState
 	Title                     string
 	Subtitle                  string
 	EmptyPlaceholder          string
@@ -413,6 +426,8 @@ type TableState struct {
 	Filters                   map[string]string
 	Rows                      []any
 	Columns                   []Column
+	RenderedColumns           []Column
+	RenderedColumnIDs         []string
 	CursorPagination          bool               // Whether cursor-based pagination is enabled
 	NextPageToken             string             // Token for next page (if cursor pagination)
 	NextTokenParam            string             // Name of the URL parameter for next page token
@@ -519,6 +534,75 @@ type Table struct {
 	templates *template.Template
 }
 
+type tableColumnState struct {
+	renderedColumns []Column
+	preferences     *TablePreferenceState
+}
+
+func (t *Table) columnsForRequest(r *http.Request) (tableColumnState, error) {
+	if (!t.hasToggleableColumns() && !t.options.ResizableColumns) || !userpreference.EnabledForRequest(r) {
+		return tableColumnState{renderedColumns: t.options.Columns}, nil
+	}
+
+	key := t.options.Name
+	if key == "" {
+		key = t.options.ID
+	}
+	prefs, found, err := userpreference.LoadTableForRequest(r, key)
+	if err != nil {
+		return tableColumnState{}, fmt.Errorf("load preferences for table %q: %w", key, err)
+	}
+
+	rendered, retained := t.columnsFromPreferences(prefs)
+	encoded, err := json.Marshal(retained)
+	if err != nil {
+		return tableColumnState{}, fmt.Errorf("encode preferences for table %q: %w", key, err)
+	}
+	return tableColumnState{
+		renderedColumns: rendered,
+		preferences: &TablePreferenceState{
+			Name:        key,
+			ColumnsJSON: string(encoded),
+			Exists:      found,
+			Revision:    prefs.Revision,
+		},
+	}, nil
+}
+
+func (t *Table) columnsFromPreferences(prefs userpreference.TablePreferences) ([]Column, map[string]userpreference.ColumnPreference) {
+	// Preserve overrides for columns absent from this table variant. They do
+	// not affect rendering here, but a full-document save must not erase them.
+	retained := make(map[string]userpreference.ColumnPreference, len(prefs.Columns))
+	for id, preference := range prefs.Columns {
+		retained[id] = preference
+	}
+	rendered := make([]Column, 0, len(t.options.Columns))
+	for _, column := range t.options.Columns {
+		preference := prefs.Columns[column.ID]
+		visible := !column.HiddenByDefault
+		if preference.Visible != nil {
+			visible = *preference.Visible
+		}
+		if !column.Pinned && !visible {
+			continue
+		}
+		column.RenderWidth = column.Width
+		if preference.WidthPx != nil && t.options.ResizableColumns {
+			column.RenderWidth = fmt.Sprintf("%dpx", *preference.WidthPx)
+		}
+		rendered = append(rendered, column)
+	}
+	return rendered, retained
+}
+
+func columnIDs(columns []Column) []string {
+	ids := make([]string, 0, len(columns))
+	for _, column := range columns {
+		ids = append(ids, column.ID)
+	}
+	return ids
+}
+
 // NewTable creates a new table with the provided options and data provider
 func NewTable(opts TableOptions, provider DataProvider) (*Table, error) {
 	opts.RowActions = omitUnavailableRowActions(opts.RowActions)
@@ -597,6 +681,10 @@ func NewTable(opts TableOptions, provider DataProvider) (*Table, error) {
 	templates := opts.Templates
 	if templates == nil {
 		templates = template.New("table").Funcs(template.FuncMap{
+			"marshalColumnIDs": func(ids []string) (string, error) {
+				encoded, err := json.Marshal(ids)
+				return string(encoded), err
+			},
 			"add":               func(a, b int) int { return a + b },
 			"sub":               func(a, b int) int { return a - b },
 			"mul":               func(a, b int) int { return a * b },
@@ -1035,10 +1123,15 @@ func (t *Table) RenderWithRequest(r *http.Request) (template.HTML, error) {
 	if err != nil {
 		return "", err
 	}
+	columnState, err := t.columnsForRequest(r)
+	if err != nil {
+		return "", err
+	}
 
 	// Create state
 	state := &TableState{
 		ID:                    t.options.ID,
+		Preferences:           columnState.preferences,
 		Title:                 t.options.Title,
 		Subtitle:              t.options.Subtitle,
 		EmptyPlaceholder:      t.options.EmptyPlaceholder,
@@ -1054,6 +1147,8 @@ func (t *Table) RenderWithRequest(r *http.Request) (template.HTML, error) {
 		Filters:               req.Filters,
 		Rows:                  data.Rows,
 		Columns:               t.options.Columns,
+		RenderedColumns:       columnState.renderedColumns,
+		RenderedColumnIDs:     columnIDs(columnState.renderedColumns),
 		CursorPagination:      t.options.CursorPagination,
 		NextPageToken:         nextPageToken,
 		NextTokenParam:        t.options.NextTokenParam,
@@ -1152,6 +1247,11 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Use the direct field instead of extracting from metadata
 		nextPageToken = data.NextPageToken
 	}
+	columnState, preferencesErr := t.columnsForRequest(r)
+	if preferencesErr != nil {
+		http.Error(w, "failed to load table preferences", http.StatusInternalServerError)
+		return
+	}
 
 	// Append-only response for infinite scroll: return fragment (new rows + sentinel OOB) and exit
 	// Without this, the request is handled like other table request, i.e. the code will build the full state and return that.
@@ -1163,6 +1263,7 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		appendState := &TableState{
 			ID:                    t.options.ID,
+			Preferences:           columnState.preferences,
 			BasePath:              t.options.BasePath,
 			PageSize:              req.PageSize,
 			SortColumn:            req.SortColumn,
@@ -1170,6 +1271,8 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Filters:               req.Filters,
 			Rows:                  data.Rows,
 			Columns:               t.options.Columns,
+			RenderedColumns:       columnState.renderedColumns,
+			RenderedColumnIDs:     columnIDs(columnState.renderedColumns),
 			CursorPagination:      true,
 			NextPageToken:         nextPageToken,
 			NextTokenParam:        t.options.NextTokenParam,
@@ -1202,6 +1305,7 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Build state
 	state := &TableState{
 		ID:                    t.options.ID,
+		Preferences:           columnState.preferences,
 		Title:                 t.options.Title,
 		Subtitle:              t.options.Subtitle,
 		EmptyPlaceholder:      t.options.EmptyPlaceholder,
@@ -1217,6 +1321,8 @@ func (t *Table) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Filters:               req.Filters,
 		Rows:                  data.Rows,
 		Columns:               t.options.Columns,
+		RenderedColumns:       columnState.renderedColumns,
+		RenderedColumnIDs:     columnIDs(columnState.renderedColumns),
 		CursorPagination:      t.options.CursorPagination,
 		NextPageToken:         nextPageToken,
 		NextTokenParam:        t.options.NextTokenParam,

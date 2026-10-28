@@ -74,6 +74,67 @@ declare global {
 const TABLE_PAGE_SIZE_COOKIE = 'maestroTablePageSize'
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000
+const TABLE_PREFERENCE_SAVE_DELAY_MS = 400
+
+type ColumnPreference = { visible?: boolean; widthPx?: number }
+type ColumnPreferences = Record<string, ColumnPreference>
+
+function parseColumnPreferences(raw: string | null): ColumnPreferences {
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Invalid table column preferences')
+    }
+    return parsed as ColumnPreferences
+}
+
+function serializeColumnPreferences(columns: ColumnPreferences): string {
+    const sorted: ColumnPreferences = {}
+    for (const id of Object.keys(columns).sort()) {
+        const preference = columns[id]
+        sorted[id] = {}
+        if (preference.visible !== undefined) {
+            sorted[id].visible = preference.visible
+        }
+        if (preference.widthPx !== undefined) {
+            sorted[id].widthPx = preference.widthPx
+        }
+    }
+    return JSON.stringify(sorted)
+}
+
+function columnSetsEqual(left: Set<string>, right: Set<string>): boolean {
+    return (
+        left.size === right.size &&
+        [...left].every((columnID) => {
+            return right.has(columnID)
+        })
+    )
+}
+
+function parseRenderedColumnIDs(raw: string): string[] {
+    const ids: unknown = JSON.parse(raw)
+    if (
+        !Array.isArray(ids) ||
+        !ids.every((id) => {
+            return typeof id === 'string'
+        })
+    ) {
+        throw new Error('Rendered column IDs must be a JSON array of strings')
+    }
+    return ids
+}
+
+function columnVisibilityChanged(
+    previous: ColumnPreferences,
+    next: ColumnPreferences
+): boolean {
+    return [...new Set([...Object.keys(previous), ...Object.keys(next)])].some(
+        (id) => {
+            return previous[id]?.visible !== next[id]?.visible
+        }
+    )
+}
 
 function setCookie(name: string, value: string): void {
     const expires = new Date()
@@ -138,6 +199,24 @@ export class Table {
     private accordionStorageKey: string
     private colStorageKey: string
     private colWidthStorageKey: string
+    private tableName: string | null
+    private preferenceColumns: ColumnPreferences = {}
+    private savedPreferenceJSON = '{}'
+    private preferenceSaveTimer: ReturnType<typeof setTimeout> | null = null
+    private preferenceSavesInFlight = new Set<number>()
+    private preferenceRevision = 0
+    private savedPreferenceRevision = 0
+    private savedPreferenceVersion = 0
+    private preferenceVersion = 0
+    private migratingLegacyPreferences = false
+    private preferenceRefreshNeeded = false
+    private tableRequestSequence = 0
+    private acceptedTableResponse = 0
+    private htmxRequests = new WeakMap<XMLHttpRequest, number>()
+    private pendingTableRequests = new Set<number>()
+    private selectedColumnIDs: Set<string> | null = null
+    private renderedColumnIDs: Set<string> | null = null
+    private preferenceDestroyed = false
     private lastClickedCheckbox: HTMLInputElement | null = null
 
     // Bound event handlers for cleanup
@@ -148,9 +227,13 @@ export class Table {
     private handleHtmxRenderError: (e: Event) => void
     private renderVersion = 0
     private requestRenderVersions = new WeakMap<XMLHttpRequest, number>()
+    private handleHtmxRequest: (e: Event) => void
+    private handleHtmxResponse: (e: Event) => void
+    private handleHtmxRequestEnd: (e: Event) => void
     private handleFilterClose: (e: Event) => void
     private handleFilterDropdownOpen: (e: Event) => void
     private handleColumnResizePointerDown: (e: PointerEvent) => void
+    private handlePreferencePageExit: (e: Event) => void
 
     // Infinite scroll: observer and loading guard
     private infiniteScrollObserver: IntersectionObserver | null = null
@@ -177,6 +260,17 @@ export class Table {
         this.accordionStorageKey = `table-accordion-${tableId}`
         this.colStorageKey = `table-columns-${tableId}`
         this.colWidthStorageKey = `table-col-widths-${tableId}`
+        this.tableName = el.dataset.tableName ?? null
+        if (this.tableName !== null) {
+            this.preferenceRevision = Number(el.dataset.preferenceRevision ?? 0)
+            this.savedPreferenceRevision = this.preferenceRevision
+            this.preferenceColumns = parseColumnPreferences(
+                el.dataset.preferenceColumns ?? null
+            )
+            this.savedPreferenceJSON = serializeColumnPreferences(
+                this.preferenceColumns
+            )
+        }
 
         // Register this instance
         Table.instances[tableId] = this
@@ -193,10 +287,43 @@ export class Table {
         this.handleHtmxSettle = this.onHtmxSettle.bind(this)
         this.handleHtmxSwap = this.onHtmxSwap.bind(this)
         this.handleHtmxRenderError = this.onHtmxRenderError.bind(this)
+        this.handleHtmxRequest = (event: Event) => {
+            const { target, xhr } = (event as CustomEvent).detail
+            if (target?.id === `table-content-${this.tableId}`) {
+                const sequence = ++this.tableRequestSequence
+                this.htmxRequests.set(xhr, sequence)
+                this.pendingTableRequests.add(sequence)
+            }
+        }
+        this.handleHtmxResponse = (event: Event) => {
+            const { xhr } = (event as CustomEvent).detail
+            const sequence = this.htmxRequests.get(xhr)
+            if (
+                sequence !== undefined &&
+                xhr.status >= 200 &&
+                xhr.status < 300
+            ) {
+                if (!this.acceptTableResponse(sequence)) event.preventDefault()
+            }
+        }
+        this.handleHtmxRequestEnd = (event: Event) => {
+            const { xhr } = (event as CustomEvent).detail
+            const sequence = this.htmxRequests.get(xhr)
+            if (sequence !== undefined) this.finishTableRequest(sequence)
+        }
         this.handleFilterClose = this.onFilterClose.bind(this)
         this.handleFilterDropdownOpen = this.onFilterDropdownOpen.bind(this)
         this.handleColumnResizePointerDown =
             this.onColumnResizePointerDown.bind(this)
+
+        this.handlePreferencePageExit = (event: Event) => {
+            if (
+                event.type === 'pagehide' ||
+                document.visibilityState === 'hidden'
+            ) {
+                void this.flushPreferenceSave(true)
+            }
+        }
 
         // Attach event listeners
         this.tableEl.addEventListener('click', this.handleClickCapture, true)
@@ -210,10 +337,33 @@ export class Table {
         )
         this.tableEl.addEventListener('close', this.handleFilterClose, true)
         this.tableEl.addEventListener('open', this.handleFilterDropdownOpen)
+        if (this.tableName !== null) {
+            document.addEventListener(
+                'htmx:beforeRequest',
+                this.handleHtmxRequest
+            )
+            document.addEventListener(
+                'htmx:beforeSwap',
+                this.handleHtmxResponse
+            )
+            document.addEventListener(
+                'htmx:afterRequest',
+                this.handleHtmxRequestEnd
+            )
+            window.addEventListener('pagehide', this.handlePreferencePageExit)
+            document.addEventListener(
+                'visibilitychange',
+                this.handlePreferencePageExit
+            )
+        }
 
         // Initial UI sync and restore accordion state (e.g. from sessionStorage after full page load)
         this.updateUI()
         this.restoreAccordionState()
+        if (this.tableName !== null) {
+            this.initializeBackendColumns()
+            this.migrateLegacyColumnPreferences()
+        }
         this.applyColumnVisibility()
 
         this.setupInfiniteScroll()
@@ -228,6 +378,27 @@ export class Table {
     destroy(): void {
         this.clearRendering(this.renderVersion)
         this.renderVersion++
+        this.preferenceDestroyed = true
+        if (
+            this.preferenceSaveTimer !== null ||
+            this.preferenceSavesInFlight.size > 0
+        ) {
+            void this.flushPreferenceSave(true)
+        }
+        document.removeEventListener(
+            'htmx:beforeRequest',
+            this.handleHtmxRequest
+        )
+        document.removeEventListener('htmx:beforeSwap', this.handleHtmxResponse)
+        document.removeEventListener(
+            'htmx:afterRequest',
+            this.handleHtmxRequestEnd
+        )
+        window.removeEventListener('pagehide', this.handlePreferencePageExit)
+        document.removeEventListener(
+            'visibilitychange',
+            this.handlePreferencePageExit
+        )
         this.infiniteScrollObserver?.disconnect()
         this.infiniteScrollObserver = null
         this.vignetteResizeObserver?.disconnect()
@@ -490,6 +661,17 @@ export class Table {
     }
 
     private getSavedColumnWidths(): Record<string, string> {
+        if (this.tableName !== null) {
+            const saved: Record<string, string> = {}
+            for (const [id, preference] of Object.entries(
+                this.preferenceColumns
+            )) {
+                if (preference.widthPx !== undefined) {
+                    saved[id] = `${preference.widthPx}px`
+                }
+            }
+            return saved
+        }
         try {
             return JSON.parse(
                 localStorage.getItem(this.colWidthStorageKey) ?? '{}'
@@ -504,15 +686,23 @@ export class Table {
         const saved = this.getSavedColumnWidths()
         const hidden = this.getHiddenColumns()
         const colsById = this.getColumnsById()
-        for (const [colId, width] of Object.entries(saved)) {
+        for (const [colId, col] of colsById) {
             if (colId.startsWith('_') || hidden.has(colId)) continue
-            if (width === '0' || width === '0px') continue
-            const col = colsById.get(colId)
-            if (!col) continue
+            // Backend snapshots can predate a reset; absence of an override
+            // must restore the configured width as well as remove saved widths.
+            const width =
+                saved[colId] ??
+                (this.tableName !== null
+                    ? col.getAttribute('data-col-base-width')
+                    : undefined)
+            if (width === undefined || width === '0' || width === '0px')
+                continue
             // Never re-expand columns collapsed by hide-columns.
             const current = col.getAttribute('width')
             if (current === '0' || current === '0px') continue
-            if (current !== width) {
+            if (width === null) {
+                if (current !== null) col.removeAttribute('width')
+            } else if (current !== width) {
                 col.setAttribute('width', width)
             }
         }
@@ -522,7 +712,22 @@ export class Table {
 
     private resetColumnWidths(): void {
         if (!this.tableEl.hasAttribute('data-resizable-columns')) return
-        localStorage.removeItem(this.colWidthStorageKey)
+        if (this.tableName !== null) {
+            let changed = false
+            for (const [id, preference] of Object.entries(
+                this.preferenceColumns
+            )) {
+                if (preference.widthPx === undefined) continue
+                delete preference.widthPx
+                if (Object.keys(preference).length === 0) {
+                    delete this.preferenceColumns[id]
+                }
+                changed = true
+            }
+            if (changed) this.schedulePreferenceSave()
+        } else {
+            localStorage.removeItem(this.colWidthStorageKey)
+        }
         for (const col of this.tableEl.querySelectorAll<HTMLElement>(
             'nve-grid-column[data-col-id]'
         )) {
@@ -551,6 +756,36 @@ export class Table {
         const colId = col.getAttribute('data-col-id')
         const width = col.getAttribute('width')
         if (!colId || colId.startsWith('_')) return
+
+        if (this.tableName !== null) {
+            const px = this.parsePxWidth(width)
+            const basePx = this.parsePxWidth(
+                col.getAttribute('data-col-base-width')
+            )
+            const preference = { ...(this.preferenceColumns[colId] ?? {}) }
+            if (
+                px !== null &&
+                px >= Table.MIN_COLUMN_WIDTH_PX &&
+                px <= Table.MAX_COLUMN_WIDTH_PX &&
+                px !== basePx
+            ) {
+                preference.widthPx = Math.round(px)
+            } else {
+                delete preference.widthPx
+            }
+            if (Object.keys(preference).length === 0) {
+                delete this.preferenceColumns[colId]
+            } else {
+                this.preferenceColumns[colId] = preference
+            }
+            this.schedulePreferenceSave()
+            if (this.preferenceSaveTimer !== null) {
+                clearTimeout(this.preferenceSaveTimer)
+                this.preferenceSaveTimer = null
+            }
+            void this.flushPreferenceSave()
+            return
+        }
 
         const saved = this.getSavedColumnWidths()
         const px = this.parsePxWidth(width)
@@ -581,6 +816,7 @@ export class Table {
      * grid formatting contexts; 1fr/minmax(auto, ...) resolve differently and misalign.
      */
     private static readonly MIN_COLUMN_WIDTH_PX = 60
+    private static readonly MAX_COLUMN_WIDTH_PX = 4000
     private static readonly PX_WIDTH_RE = /^(\d+(?:\.\d+)?)px$/
     private static readonly MINMAX_MIN_RE = /^minmax\((\d+(?:\.\d+)?)px,/
 
@@ -732,7 +968,10 @@ export class Table {
             const next = `${Math.round(
                 Math.max(
                     Table.MIN_COLUMN_WIDTH_PX,
-                    startWidth + (moveEvent.clientX - startX)
+                    Math.min(
+                        Table.MAX_COLUMN_WIDTH_PX,
+                        startWidth + (moveEvent.clientX - startX)
+                    )
                 )
             )}px`
             if (col.getAttribute('width') === next) return
@@ -760,14 +999,34 @@ export class Table {
         handle.addEventListener('pointercancel', onUp)
     }
 
+    private finishTableRequest(sequence: number): void {
+        this.pendingTableRequests.delete(sequence)
+        // Failed or discarded navigation leaves the old sentinel in place.
+        // Reobserve it so pagination can resume without another scroll gesture.
+        if (
+            !this.preferenceDestroyed &&
+            !this.infiniteScrollLoading &&
+            this.pendingTableRequests.size === 0
+        ) {
+            this.setupInfiniteScroll()
+        }
+    }
+
     private async loadNextInfiniteScrollPage(): Promise<void> {
         const sentinel = this.tableEl.querySelector<HTMLElement>(
             '[data-infinite-scroll-sentinel]'
         )
         if (!sentinel) return
         const nextUrl = sentinel.dataset.nextUrl
-        if (!nextUrl || this.infiniteScrollLoading) return
+        if (
+            !nextUrl ||
+            this.infiniteScrollLoading ||
+            this.pendingTableRequests.size > 0
+        )
+            return
 
+        const requestSequence = this.tableRequestSequence
+        const responseSequence = this.acceptedTableResponse
         this.infiniteScrollLoading = true
         sentinel.textContent = 'Loading'
         sentinel.style.width = '100%'
@@ -783,12 +1042,43 @@ export class Table {
                 headers: { Accept: 'text/html' },
             })
             const html = await resp.text()
-            if (!resp.ok) return
+            if (
+                !resp.ok ||
+                this.preferenceDestroyed ||
+                responseSequence !== this.acceptedTableResponse ||
+                requestSequence !== this.tableRequestSequence
+            )
+                return
             const parser = new DOMParser()
             const doc = parser.parseFromString(html, 'text/html')
             const oob = doc.querySelector<HTMLElement>(
                 '[id^="infinite-scroll-sentinel-"][hx-swap-oob="true"]'
             )
+            if (this.tableName !== null) {
+                const columns = oob?.dataset.renderedColumns
+                if (columns === undefined) {
+                    throw new Error(
+                        'Infinite-scroll response is missing its column layout'
+                    )
+                }
+                // Another tab can change the shared layout without advancing
+                // this instance's request sequence. Replace headers and rows together.
+                const appendedIDs = parseRenderedColumnIDs(columns)
+                const renderedIDs = [...this.renderedColumnIDs!]
+                if (
+                    appendedIDs.length !== renderedIDs.length ||
+                    appendedIDs.some((id, index) => {
+                        return id !== renderedIDs[index]
+                    })
+                ) {
+                    // The existing column refresh resets pagination and includes
+                    // live filters; the address bar can contain the next-page cursor.
+                    this.renderedColumnsInput().dispatchEvent(
+                        new CustomEvent('columns-change', { bubbles: true })
+                    )
+                    return
+                }
+            }
             const rowNodes: ChildNode[] = []
             doc.body.childNodes.forEach((node) => {
                 if (node !== oob && node.nodeType === Node.ELEMENT_NODE) {
@@ -844,6 +1134,14 @@ export class Table {
                 currentSentinel.style.textAlign = ''
                 currentSentinel.style.padding = ''
             }
+            if (
+                !this.preferenceDestroyed &&
+                this.pendingTableRequests.size === 0 &&
+                (responseSequence !== this.acceptedTableResponse ||
+                    requestSequence !== this.tableRequestSequence)
+            ) {
+                this.setupInfiniteScroll()
+            }
         }
     }
 
@@ -863,6 +1161,8 @@ export class Table {
 
         // Get the current table URL with all query parameters
         const currentUrl = new URL(window.location.href)
+        const sequence = ++this.tableRequestSequence
+        this.pendingTableRequests.add(sequence)
 
         try {
             const response = await window.maestro.fetch(currentUrl.toString(), {
@@ -879,6 +1179,7 @@ export class Table {
             }
 
             const html = await response.text()
+            if (!this.acceptTableResponse(sequence)) return response
             contentEl.innerHTML = html
 
             // Native innerHTML replacement does not initialize HTMX behavior
@@ -887,13 +1188,15 @@ export class Table {
 
             // Trigger htmx:afterSettle event for our listener to update UI
             const event = new CustomEvent('htmx:afterSettle', {
-                detail: { target: contentEl },
+                detail: { target: contentEl, tableRequestSequence: sequence },
             })
             document.dispatchEvent(event)
             return response
         } catch (error) {
             console.error('Error refreshing table:', error)
             throw error
+        } finally {
+            this.finishTableRequest(sequence)
         }
     }
 
@@ -981,6 +1284,10 @@ export class Table {
         if (menuItem) {
             e.preventDefault()
             const colId = menuItem.dataset.colToggle!
+            if (this.tableName !== null) {
+                this.toggleBackendColumn(colId)
+                return
+            }
             const hidden = this.getHiddenColumns()
             if (hidden.has(colId)) {
                 hidden.delete(colId)
@@ -1063,6 +1370,17 @@ export class Table {
             }>
         ).detail
         if (target.id !== `table-content-${this.tableId}`) return
+        if (this.htmxRequests.has(xhr)) {
+            // A save can finish before afterSettle. Refresh decisions must
+            // already reflect the columns that this swap put in the DOM.
+            this.renderedColumnIDs = new Set(
+                parseRenderedColumnIDs(this.renderedColumnsInput().value)
+            )
+            this.preferenceRefreshNeeded = !columnSetsEqual(
+                this.selectedColumnIDs!,
+                this.renderedColumnIDs
+            )
+        }
         this.requestRenderVersions.set(xhr, ++this.renderVersion)
         this.tableEl.setAttribute('data-rendering', '')
         this.tableEl.setAttribute('aria-busy', 'true')
@@ -1184,11 +1502,22 @@ export class Table {
         }
     }
 
+    // Visibility changes invalidate earlier reads because their rows have a
+    // different column layout. Width-only saves can retain pending navigation.
+    private acceptTableResponse(sequence: number): boolean {
+        if (this.tableName === null) return true
+        if (this.preferenceDestroyed || sequence < this.acceptedTableResponse)
+            return false
+        this.acceptedTableResponse = sequence
+        return true
+    }
+
     private onHtmxSettle(evt: Event): void {
         const customEvt = evt as CustomEvent<{
             target: HTMLElement
             xhr?: XMLHttpRequest
             requestConfig?: { elt: HTMLElement }
+            tableRequestSequence?: number
         }>
         const contentEl = document.getElementById(
             `table-content-${this.tableId}`
@@ -1209,6 +1538,18 @@ export class Table {
                 // outside the swapped fragment.
                 this.resyncAccordionFromURL()
                 this.restoreAccordionState()
+                const sequence =
+                    customEvt.detail.tableRequestSequence ??
+                    (customEvt.detail.xhr
+                        ? this.htmxRequests.get(customEvt.detail.xhr)
+                        : undefined)
+                // Appending infinite-scroll rows does not supply a new preference snapshot.
+                if (
+                    sequence !== undefined &&
+                    sequence === this.acceptedTableResponse
+                ) {
+                    this.syncBackendColumnsAfterSettle()
+                }
                 this.applyColumnVisibility()
                 this.restoreColumnWidths()
                 window.maestro.refreshSharedTooltips()
@@ -1360,6 +1701,14 @@ export class Table {
     }
 
     private getHiddenColumns(): Set<string> {
+        if (this.tableName !== null) {
+            const selected = this.selectedColumnIDs ?? new Set<string>()
+            return new Set(
+                this.toggleableColumnIDs().filter((id) => {
+                    return !selected.has(id)
+                })
+            )
+        }
         try {
             const stored = localStorage.getItem(this.colStorageKey)
             return stored ? new Set(JSON.parse(stored)) : new Set()
@@ -1384,6 +1733,11 @@ export class Table {
     }
 
     private applyColumnVisibility(): void {
+        if (this.tableName !== null) {
+            this.applyBackendColumnVisibility()
+            return
+        }
+
         const initKey = `${this.colStorageKey}_init`
         const hidden = this.getHiddenColumns()
 
@@ -1485,6 +1839,414 @@ export class Table {
             })
 
         this.updateColumnButtonState(cleaned)
+    }
+
+    private renderedColumnsInput(): HTMLInputElement {
+        const input = this.tableEl.querySelector<HTMLInputElement>(
+            'input[data-role="rendered-columns"]'
+        )
+        if (!input) {
+            throw new Error(
+                `Rendered columns input not found for table: ${this.tableId}`
+            )
+        }
+        return input
+    }
+
+    private toggleableColumnIDs(): string[] {
+        return Array.from(
+            this.tableEl.querySelectorAll<HTMLElement>('[data-col-toggle]')
+        ).map((item) => {
+            const id = item.dataset.colToggle
+            if (!id) {
+                throw new Error('Column toggle is missing data-col-toggle')
+            }
+            return id
+        })
+    }
+
+    private initializeBackendColumns(): void {
+        const selected = new Set(
+            parseRenderedColumnIDs(this.renderedColumnsInput().value)
+        )
+        this.selectedColumnIDs = selected
+        this.renderedColumnIDs = new Set(selected)
+    }
+
+    private migrateLegacyColumnPreferences(): void {
+        if (this.tableEl.hasAttribute('data-preference-exists')) return
+
+        const storedHidden = localStorage.getItem(this.colStorageKey)
+        const storedWidth = localStorage.getItem(this.colWidthStorageKey)
+        let localVisibilityExists =
+            storedHidden !== null ||
+            localStorage.getItem(`${this.colStorageKey}_init`) !== null
+        if (!localVisibilityExists && storedWidth === null) {
+            return
+        }
+
+        // Recover visibility and widths independently so one malformed value
+        // cannot discard the other. Successful saves replace the legacy data.
+        let localHidden = new Set<string>()
+        if (storedHidden !== null) {
+            try {
+                const parsed = JSON.parse(storedHidden) as unknown
+                if (!Array.isArray(parsed)) {
+                    throw new Error('Expected an array of column IDs')
+                }
+                const validIDs = parsed.filter((id): id is string => {
+                    return typeof id === 'string'
+                })
+                if (validIDs.length !== parsed.length) {
+                    console.warn(
+                        'Ignoring invalid column IDs in legacy column visibility'
+                    )
+                }
+                localHidden = new Set(validIDs)
+            } catch (error) {
+                localVisibilityExists = false
+                console.warn(
+                    'Could not migrate legacy column visibility; using table defaults',
+                    error
+                )
+            }
+        }
+
+        for (const item of this.tableEl.querySelectorAll<HTMLElement>(
+            '[data-col-toggle]'
+        )) {
+            const id = item.dataset.colToggle!
+            if (!localVisibilityExists) continue
+            const visible = !localHidden.has(id)
+            const defaultVisible = !item.hasAttribute('data-col-default-hidden')
+            const preference = { ...(this.preferenceColumns[id] ?? {}) }
+            if (visible === defaultVisible) {
+                delete preference.visible
+            } else {
+                preference.visible = visible
+            }
+            if (Object.keys(preference).length === 0) {
+                delete this.preferenceColumns[id]
+            } else {
+                this.preferenceColumns[id] = preference
+            }
+            if (visible) {
+                this.selectedColumnIDs!.add(id)
+            } else {
+                this.selectedColumnIDs!.delete(id)
+            }
+        }
+
+        if (storedWidth !== null) {
+            let widthEntries: [string, unknown][] = []
+            try {
+                const widths: unknown = JSON.parse(storedWidth)
+                if (
+                    widths === null ||
+                    typeof widths !== 'object' ||
+                    Array.isArray(widths)
+                ) {
+                    throw new Error('Expected an object of column widths')
+                }
+                widthEntries = Object.entries(widths)
+            } catch (error) {
+                console.warn(
+                    'Could not migrate legacy column widths; using table defaults',
+                    error
+                )
+            }
+            const known = new Set([
+                ...this.toggleableColumnIDs(),
+                ...this.getColumnsById().keys(),
+            ])
+            for (const [id, width] of widthEntries) {
+                if (!known.has(id) || id.startsWith('_')) continue
+                const px =
+                    typeof width === 'string' ? this.parsePxWidth(width) : null
+                if (
+                    px === null ||
+                    px < Table.MIN_COLUMN_WIDTH_PX ||
+                    px > Table.MAX_COLUMN_WIDTH_PX
+                ) {
+                    console.warn(
+                        'Could not migrate legacy column width; using table default',
+                        id
+                    )
+                    continue
+                }
+                const preference = { ...(this.preferenceColumns[id] ?? {}) }
+                preference.widthPx = Math.round(px)
+                this.preferenceColumns[id] = preference
+            }
+        }
+
+        this.preferenceRefreshNeeded = !columnSetsEqual(
+            this.selectedColumnIDs!,
+            this.renderedColumnIDs!
+        )
+        this.migratingLegacyPreferences = true
+        this.schedulePreferenceSave()
+    }
+
+    private schedulePreferenceSave(): void {
+        if (this.tableName === null) return
+        this.preferenceVersion++
+        if (this.preferenceSaveTimer !== null) {
+            clearTimeout(this.preferenceSaveTimer)
+        }
+        this.preferenceSaveTimer = setTimeout(() => {
+            this.preferenceSaveTimer = null
+            void this.flushPreferenceSave()
+        }, TABLE_PREFERENCE_SAVE_DELAY_MS)
+    }
+
+    private async flushPreferenceSave(pageExit = false): Promise<void> {
+        if (this.preferenceSaveTimer !== null) {
+            clearTimeout(this.preferenceSaveTimer)
+            this.preferenceSaveTimer = null
+        }
+        if (this.tableName === null) return
+        if (
+            this.preferenceSavesInFlight.size > 0 &&
+            (!pageExit ||
+                this.preferenceSavesInFlight.has(this.preferenceVersion))
+        )
+            return
+        const columnsJSON = serializeColumnPreferences(this.preferenceColumns)
+        if (
+            columnsJSON === this.savedPreferenceJSON &&
+            !this.migratingLegacyPreferences &&
+            (this.preferenceSavesInFlight.size === 0 ||
+                this.savedPreferenceVersion >= this.preferenceVersion)
+        ) {
+            this.refreshSavedColumns()
+            return
+        }
+
+        const version = this.preferenceVersion
+        this.preferenceSavesInFlight.add(version)
+        let saved = false
+        const url = `/api/v1/preferences/table/${encodeURIComponent(this.tableName)}`
+        try {
+            const revision = await this.putPreferenceSnapshot(
+                url,
+                columnsJSON,
+                version
+            )
+            if (revision === null || revision < this.savedPreferenceRevision)
+                return
+            saved = true
+            this.savedPreferenceRevision = revision
+            this.savedPreferenceVersion = version
+            // A reversal can match the current DOM while an earlier visibility
+            // refresh is still pending. Width-only saves retain pending navigation.
+            const visibilityChanged = columnVisibilityChanged(
+                parseColumnPreferences(this.savedPreferenceJSON),
+                parseColumnPreferences(columnsJSON)
+            )
+            this.savedPreferenceJSON = columnsJSON
+            if (visibilityChanged) {
+                this.acceptedTableResponse = ++this.tableRequestSequence
+            }
+            this.tableEl.dataset.preferenceRevision = String(revision)
+            this.tableEl.dataset.preferenceColumns = columnsJSON
+            this.tableEl.setAttribute('data-preference-exists', '')
+            if (this.migratingLegacyPreferences) {
+                localStorage.removeItem(this.colStorageKey)
+                localStorage.removeItem(`${this.colStorageKey}_init`)
+                localStorage.removeItem(this.colWidthStorageKey)
+                this.migratingLegacyPreferences = false
+            }
+        } catch (error) {
+            if (version === this.preferenceVersion) {
+                window.maestro.displayNotification({
+                    title: 'Could not save table preferences',
+                    description: String(error),
+                    type: 'error',
+                })
+            }
+        } finally {
+            this.preferenceSavesInFlight.delete(version)
+            if (
+                this.preferenceVersion !== version &&
+                this.preferenceSaveTimer === null &&
+                this.preferenceSavesInFlight.size === 0
+            ) {
+                void this.flushPreferenceSave(pageExit)
+            } else if (saved && this.preferenceVersion === version) {
+                this.refreshSavedColumns()
+            }
+        }
+    }
+
+    // Revisions let the exit snapshot overtake an in-flight save. A stale tab
+    // can retry once from the stored revision; superseded snapshots stop here.
+    private async putPreferenceSnapshot(
+        url: string,
+        columnsJSON: string,
+        version: number,
+        retryConflict = true
+    ): Promise<number | null> {
+        const revision = ++this.preferenceRevision
+        const response = await window.maestro.fetch(url, {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Preference-Revision': String(revision),
+            },
+            body: JSON.stringify({
+                formatVersion: 1,
+                columns: JSON.parse(columnsJSON),
+            }),
+            keepalive: true,
+        })
+        if (response.status === 409) {
+            if (
+                version !== this.preferenceVersion ||
+                revision < this.savedPreferenceRevision
+            )
+                return null
+            if (retryConflict) {
+                const current = await window.maestro.fetch(url, {
+                    keepalive: true,
+                    cache: 'no-store',
+                })
+                if (!current.ok)
+                    throw new Error(`Server returned ${current.status}`)
+                const currentRevision = Number(
+                    current.headers.get('X-Preference-Revision')
+                )
+                if (
+                    !Number.isSafeInteger(currentRevision) ||
+                    currentRevision <= 0
+                ) {
+                    throw new Error(
+                        'Server returned an invalid preference revision'
+                    )
+                }
+                this.preferenceRevision = Math.max(
+                    this.preferenceRevision,
+                    currentRevision
+                )
+                if (version !== this.preferenceVersion) return null
+                return this.putPreferenceSnapshot(
+                    url,
+                    columnsJSON,
+                    version,
+                    false
+                )
+            }
+        }
+        if (!response.ok) throw new Error(`Server returned ${response.status}`)
+        return revision
+    }
+
+    private refreshSavedColumns(): void {
+        if (this.preferenceDestroyed || !this.preferenceRefreshNeeded) return
+        if (!this.selectedColumnIDs || !this.renderedColumnIDs) return
+        if (columnSetsEqual(this.selectedColumnIDs, this.renderedColumnIDs)) {
+            this.preferenceRefreshNeeded = false
+            return
+        }
+        this.preferenceRefreshNeeded = false
+        this.renderedColumnsInput().dispatchEvent(
+            new CustomEvent('columns-change', { bubbles: true })
+        )
+    }
+
+    private syncBackendColumnsAfterSettle(): void {
+        if (this.tableName === null) return
+        const input = this.renderedColumnsInput()
+        this.renderedColumnIDs = new Set(parseRenderedColumnIDs(input.value))
+        const responseColumns = parseColumnPreferences(
+            input.dataset.preferenceColumns ?? null
+        )
+        const responseJSON = serializeColumnPreferences(responseColumns)
+        const hasLocalChanges =
+            this.preferenceSavesInFlight.size > 0 ||
+            this.preferenceSaveTimer !== null ||
+            serializeColumnPreferences(this.preferenceColumns) !==
+                this.savedPreferenceJSON
+        const responseRevision = Number(input.dataset.preferenceRevision ?? 0)
+        if (
+            !hasLocalChanges &&
+            responseRevision >= this.savedPreferenceRevision
+        ) {
+            this.preferenceRevision = Math.max(
+                this.preferenceRevision,
+                responseRevision
+            )
+            this.savedPreferenceRevision = responseRevision
+            this.tableEl.dataset.preferenceRevision = String(responseRevision)
+            this.preferenceColumns = responseColumns
+            this.savedPreferenceJSON = responseJSON
+            this.tableEl.dataset.preferenceColumns = this.savedPreferenceJSON
+            this.tableEl.toggleAttribute(
+                'data-preference-exists',
+                input.hasAttribute('data-preference-exists')
+            )
+            this.selectedColumnIDs = new Set(this.renderedColumnIDs)
+        } else {
+            this.preferenceRefreshNeeded = !columnSetsEqual(
+                this.selectedColumnIDs!,
+                this.renderedColumnIDs
+            )
+        }
+    }
+
+    private toggleBackendColumn(columnID: string): void {
+        const selected = this.selectedColumnIDs!
+        const visible = !selected.has(columnID)
+        selected[visible ? 'add' : 'delete'](columnID)
+        const item = Array.from(
+            this.tableEl.querySelectorAll<HTMLElement>('[data-col-toggle]')
+        ).find((candidate) => {
+            return candidate.dataset.colToggle === columnID
+        })
+        if (!item) {
+            throw new Error(`Column toggle not found: ${columnID}`)
+        }
+        const defaultVisible = !item.hasAttribute('data-col-default-hidden')
+        const preference = { ...(this.preferenceColumns[columnID] ?? {}) }
+        if (visible === defaultVisible) {
+            delete preference.visible
+        } else {
+            preference.visible = visible
+        }
+        if (Object.keys(preference).length === 0) {
+            delete this.preferenceColumns[columnID]
+        } else {
+            this.preferenceColumns[columnID] = preference
+        }
+        this.preferenceRefreshNeeded = !columnSetsEqual(
+            selected,
+            this.renderedColumnIDs!
+        )
+        this.applyBackendColumnVisibility()
+        this.schedulePreferenceSave()
+    }
+
+    private applyBackendColumnVisibility(): void {
+        const selected = this.selectedColumnIDs!
+        const hidden = new Set(
+            this.toggleableColumnIDs().filter((id) => {
+                return !selected.has(id)
+            })
+        )
+        this.tableEl
+            .querySelectorAll<HTMLElement>('[data-col-toggle]')
+            .forEach((item) => {
+                const id = item.dataset.colToggle!
+                const isVisible = selected.has(id)
+                item.toggleAttribute('selected', isVisible)
+                const icon = item.querySelector<HTMLElement>(
+                    `[data-col-check="${id}"]`
+                )
+                if (icon) {
+                    icon.classList.toggle('invisible', !isVisible)
+                }
+            })
+        this.updateColumnButtonState(hidden)
     }
 
     private updateColumnButtonState(hidden: Set<string>): void {

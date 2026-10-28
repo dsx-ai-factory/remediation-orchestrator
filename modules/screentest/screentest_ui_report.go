@@ -128,6 +128,7 @@ func (m *Module) createReportTestDetailsTable(p *reportTestDetailsTableParams) (
 	}
 	return htmlutil.NewTable(htmlutil.TableOptions{
 		ID:               fmt.Sprintf("report-test-details-%d", p.SummaryID),
+		Name:             "screen-test-report-test-details",
 		BasePath:         fmt.Sprintf("/screen-test/report/test-details/%d", p.SummaryID),
 		ExtraQueryParams: []string{"workflowID", "testType"},
 		Columns: []htmlutil.Column{
@@ -721,6 +722,7 @@ func (m *Module) createSNSTMatrixTable(workflowID string, matrix *NodeTestMatrix
 
 	return htmlutil.NewTable(htmlutil.TableOptions{
 		ID:               fmt.Sprintf("snst-matrix-%s", htmlutil.SanitizeIDSegment(workflowID)),
+		Name:             "screen-test-snst-matrix",
 		Title:            "Node Health Matrix",
 		Subtitle:         fmt.Sprintf("%d nodes · %d test runs", len(matrix.Nodes), matrix.TotalRuns()),
 		BasePath:         fmt.Sprintf("/screen-test/report/snst-matrix/%s", workflowID),

@@ -23,10 +23,13 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/staticurl"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreferenceapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowserver"
 )
 
-// testClaimsMiddleware injects a hardcoded test user into every request.
+// testClaimsMiddleware normally uses one test user. X-Test-User-Email lets
+// browser attempts isolate persisted preferences while sharing one test server.
 // When defaultRole is non-empty (set via WithTestUserRole), it also resolves
 // and stores a role in the context — using the X-Test-Role header value when
 // present, falling back to defaultRole. RBACAuthorizer reads the stored role
@@ -38,7 +41,11 @@ func testClaimsMiddleware(defaultRole string) func(http.Handler) http.Handler {
 			if r.Header.Get("X-Test-Site-Admin") == "true" {
 				groups = append(groups, "ui-test-site-admins")
 			}
-			claims := &token.Claims{Email: "ui-test@example.com", Groups: groups}
+			userEmail := r.Header.Get("X-Test-User-Email")
+			if userEmail == "" {
+				userEmail = "ui-test@example.com"
+			}
+			claims := &token.Claims{Email: userEmail, Groups: groups}
 			ctx := token.ContextWithClaims(r.Context(), claims)
 
 			if defaultRole != "" {
@@ -54,6 +61,19 @@ func testClaimsMiddleware(defaultRole string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+// withTestUserEmail isolates browser preferences when no authorizer is installed.
+// Typed server options are fixed across retries, so each attempt needs to supply
+// its identity on the request while sharing the same integration server.
+func withTestUserEmail(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if email := r.Header.Get("X-Test-User-Email"); email != "" {
+			ctx := token.ContextWithClaims(r.Context(), &token.Claims{Email: email})
+			r = r.WithContext(ctx)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // startHTTPServer starts the HTTP server for API testing
@@ -120,6 +140,19 @@ func (env *Environment) startHTTPServer() error {
 		return setErr
 	})
 	workflowserver.NewServer(env.Store, env.Maestro, env.logger, maintenanceModeSetter).RegisterRoutes(env.AuthMux)
+	var preferenceStore *userpreference.Store
+	if env.Pool != nil {
+		var err error
+		preferenceStore, err = userpreference.NewStore(env.Pool)
+		if err != nil {
+			return fmt.Errorf("create user preference store: %w", err)
+		}
+		preferenceServer, err := userpreferenceapi.NewServer(preferenceStore)
+		if err != nil {
+			return fmt.Errorf("create user preference server: %w", err)
+		}
+		preferenceServer.RegisterRoutes(env.AuthMux)
+	}
 
 	// Register REPL server routes for integration tests
 	replSrv := replserver.NewREPLServer(env.TemporalWorker, env.Runtime, false, env.Store, replserver.RuntimeBuilder(env.runtimeBuilder), env.TenantWorkflowExecutor)
@@ -152,11 +185,19 @@ func (env *Environment) startHTTPServer() error {
 	tenantRoutedMux := router.WithTenantRouting(env.MaestroMux, tenantMuxResolver)
 	handler := authz.WithAuthorizer(authorizer, tenantRoutedMux)
 	handler = router.WithRequestContext(env.TenantManager, nil, handler, staticProvider)
+	if preferenceStore != nil {
+		var err error
+		handler, err = userpreference.WithStore(handler, preferenceStore)
+		if err != nil {
+			return fmt.Errorf("configure user preference middleware: %w", err)
+		}
+	}
 	handler = temporalutil.WithTemporalRuntimeMiddleware(env.TemporalService.GetClient(), env.TemporalWorker.TaskQueue(), env.TemporalService.GetNamespace(), handler)
 	handler = withTestActorIdentity(handler)
 	if env.Config.Authorizer != nil {
 		handler = testClaimsMiddleware(env.Config.TestUserRole)(handler)
 	}
+	handler = withTestUserEmail(handler)
 
 	// Shutdown waits for a connection that has not sent a request until it is
 	// 5s old (golang.org/issue/22682), as long as cleanup waits, so those
