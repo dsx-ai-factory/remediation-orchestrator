@@ -22,22 +22,26 @@ import (
 
 // Status constants for ParsedTest.Status field (database output values)
 const (
-	StatusPassed  = "PASSED"
-	StatusFailed  = "FAILED"
-	StatusSkipped = "SKIPPED"
+	StatusPassed    = "PASSED"
+	StatusFailed    = "FAILED"
+	StatusSkipped   = "SKIPPED"
+	StatusErrored   = "ERRORED"
+	StatusCancelled = "CANCELLED"
+	StatusUnknown   = "UNKNOWN"
 )
 
 // Test type constants for ParsedSummary.TestType field (database enum values)
 const (
-	TestTypeSNST = "SNST" // Single Node Screen Test
-	TestTypeMNST = "MNST" // Multi Node Screen Test
-	TestTypeMRST = "MRST" // Multi Rack Screen Test
-	TestTypeWLST = "WLST" // Workload Screen Test
+	TestTypeSNST    = "SNST"    // Single Node Screen Test
+	TestTypeMNST    = "MNST"    // Multi Node Screen Test
+	TestTypeMRST    = "MRST"    // Multi Rack Screen Test
+	TestTypeWLST    = "WLST"    // Workload Screen Test
+	TestTypeUnknown = "UNKNOWN" // Test type could not be determined from the source
 )
 
 // TestTypes returns the list of valid test type values.
 func TestTypes() []string {
-	return []string{TestTypeSNST, TestTypeMNST, TestTypeMRST, TestTypeWLST}
+	return []string{TestTypeSNST, TestTypeMNST, TestTypeMRST, TestTypeWLST, TestTypeUnknown}
 }
 
 // Parser defines the interface for parsing screentest results

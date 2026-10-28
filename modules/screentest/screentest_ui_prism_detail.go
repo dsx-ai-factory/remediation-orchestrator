@@ -88,10 +88,11 @@ func prismVerdictNote(d *PrismTraceDetail) string {
 }
 
 var prismTestTypeLabels = map[string]string{
-	results.TestTypeSNST: "SNST (single-node)",
-	results.TestTypeMNST: "MNST (multi-node)",
-	results.TestTypeMRST: "MRST (multi-rack)",
-	results.TestTypeWLST: "WLST (workload)",
+	results.TestTypeSNST:    "SNST (single-node)",
+	results.TestTypeMNST:    "MNST (multi-node)",
+	results.TestTypeMRST:    "MRST (multi-rack)",
+	results.TestTypeWLST:    "WLST (workload)",
+	results.TestTypeUnknown: "UNKNOWN",
 }
 
 func prismTestTypeLabel(testType string) string {

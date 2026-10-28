@@ -459,6 +459,7 @@ func TestCollectFailedTestsAndHostnames(t *testing.T) {
 	pass := StatusPassed
 	fail := StatusFailed
 	skipped := StatusSkipped
+	errored := StatusErrored
 
 	tests := []struct {
 		name      string
@@ -503,6 +504,26 @@ func TestCollectFailedTestsAndHostnames(t *testing.T) {
 			}},
 			wantTests: []string{"a_test", "z_test"},
 			wantHosts: []string{"node-x"},
+		},
+		{
+			name: "repeated failed test name is reported once",
+			result: &parser.ParsedResult{Results: []*parser.ParsedTest{
+				{TestName: "multinccl", Status: StatusFailed, Nodes: []parser.ParsedNode{{Hostname: "n-07", HostStatus: &fail}}},
+				{TestName: "multinccl", Status: StatusFailed},
+				{TestName: "multinccl", Status: StatusFailed},
+			}},
+			wantTests: []string{"multinccl"},
+			wantHosts: []string{"n-07"},
+		},
+		{
+			name: "errored test with errored host contributes nothing",
+			result: &parser.ParsedResult{Results: []*parser.ParsedTest{{
+				TestName: "multinccl",
+				Status:   StatusErrored,
+				Nodes:    []parser.ParsedNode{{Hostname: "n-01", HostStatus: &errored}},
+			}}},
+			wantTests: []string{},
+			wantHosts: []string{},
 		},
 		{
 			name: "passing tests contribute no hostnames",

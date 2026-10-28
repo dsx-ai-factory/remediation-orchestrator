@@ -142,7 +142,8 @@ func TestGetParserForVersion(t *testing.T) {
 		{name: "2.1.0 supported", version: "2.1.0", wantErr: false, wantErrUnsupported: false},
 		{name: "2.0.99 supported (future 2.0.x)", version: "2.0.99", wantErr: false, wantErrUnsupported: false},
 		{name: "empty version", version: "", wantErr: true, wantErrUnsupported: false},
-		{name: "3.0.0 unsupported", version: "3.0.0", wantErr: true, wantErrUnsupported: true},
+		{name: "3.0.0 supported", version: "3.0.0", wantErr: false, wantErrUnsupported: false},
+		{name: "99.0.0 unsupported", version: "99.0.0", wantErr: true, wantErrUnsupported: true},
 		{name: "invalid version", version: "invalid", wantErr: true, wantErrUnsupported: true},
 	}
 
@@ -278,10 +279,9 @@ func TestParse_InputValidation(t *testing.T) {
 func TestParse_UnsupportedVersion(t *testing.T) {
 	ctx := context.Background()
 
-	// Test with version 3.0.0 which has no schema or parser
-	// Validation will fail before parser selection since there's no schema
+	// Version 99.0.0 has no schema, so validation fails before parser selection.
 	unsupportedData := []byte(`{
-		"schema_version": "3.0.0",
+		"schema_version": "99.0.0",
 		"id": "550e8400-e29b-41d4-a716-446655440000",
 		"name": "test"
 	}`)
@@ -293,7 +293,6 @@ func TestParse_UnsupportedVersion(t *testing.T) {
 	if result != nil {
 		t.Error("expected nil result for unsupported version")
 	}
-	// Version 3.0.0 has no schema, so validation fails before parser selection.
 	var pe *ParseError
 	if !errors.As(err, &pe) {
 		t.Fatalf("expected *ParseError, got %T: %v", err, err)
@@ -301,8 +300,23 @@ func TestParse_UnsupportedVersion(t *testing.T) {
 	if pe.Stage != StageSchemaValidation {
 		t.Errorf("Stage = %q, want %q", pe.Stage, StageSchemaValidation)
 	}
-	if !strings.Contains(err.Error(), "3.0.0") {
-		t.Errorf("expected error to mention version 3.0.0, got: %v", err)
+	if !strings.Contains(err.Error(), "99.0.0") {
+		t.Errorf("expected error to mention version 99.0.0, got: %v", err)
+	}
+}
+
+func TestParse_V3Fixture(t *testing.T) {
+	data := fixtures.LoadSchemaFixture(t, "3.0.0", "results/veracity_snst.json")
+
+	result, err := Parse(context.Background(), data, "run-1")
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	if result.Summary.TestType != "SNST" {
+		t.Errorf("Summary.TestType = %q, want SNST", result.Summary.TestType)
+	}
+	if len(result.Results) != 3 {
+		t.Errorf("len(Results) = %d, want 3", len(result.Results))
 	}
 }
 

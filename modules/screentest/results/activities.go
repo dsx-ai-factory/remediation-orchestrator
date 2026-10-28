@@ -34,7 +34,7 @@ func NewActivities(store *Store, logger *slog.Logger, parserMetrics *ParserMetri
 	}
 }
 
-// collectFailedTestsAndHostnames returns sorted lists of failed test names and the
+// collectFailedTestsAndHostnames returns sorted lists of distinct failed test names and the
 // hostnames that themselves failed. A multi-node test's Nodes slice contains every
 // participating host with its individual HostStatus; consumers (e.g. Starlark retry
 // drivers) treat the hostname list as "nodes to retry," so passing hosts must not
@@ -43,11 +43,16 @@ func collectFailedTestsAndHostnames(parsedResult *parser.ParsedResult) ([]string
 	failedTests := make([]string, 0)
 	failedHostnames := make([]string, 0)
 	seen := make(map[string]struct{})
+	seenTests := make(map[string]struct{})
 	for _, test := range parsedResult.Results {
 		if test.Status != StatusFailed {
 			continue
 		}
-		failedTests = append(failedTests, test.TestName)
+		// Several results can share a test name (one per target), so list each name once.
+		if _, dup := seenTests[test.TestName]; !dup {
+			seenTests[test.TestName] = struct{}{}
+			failedTests = append(failedTests, test.TestName)
+		}
 		for _, host := range test.Nodes {
 			if host.HostStatus == nil || *host.HostStatus != StatusFailed {
 				continue

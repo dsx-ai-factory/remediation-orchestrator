@@ -153,6 +153,7 @@ func TestValidateTestType(t *testing.T) {
 		{"empty", "", "", true},
 		{"lowercase", "snst", "", true},
 		{"unknown", "NEWTYPE", "", true},
+		{"UNKNOWN is v3-only", "UNKNOWN", "", true},
 	}
 
 	for _, tt := range tests {
@@ -168,6 +169,9 @@ func TestValidateTestType(t *testing.T) {
 			}
 			if tt.wantErr && err != nil && !strings.Contains(err.Error(), "invalid test_type") {
 				t.Errorf("validateTestType() error = %v, want error containing 'invalid test_type'", err)
+			}
+			if tt.wantErr && err != nil && !strings.HasSuffix(err.Error(), "must be one of: SNST, MNST, MRST, WLST") {
+				t.Errorf("validateTestType() error = %v, want it to list exactly the four v2 types", err)
 			}
 		})
 	}

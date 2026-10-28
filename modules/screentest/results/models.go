@@ -413,6 +413,8 @@ const (
 	TestTypeMNST = "MNST"
 	TestTypeMRST = "MRST"
 	TestTypeWLST = "WLST"
+	// TestTypeUnknown marks results whose source carries no recognized test type label.
+	TestTypeUnknown = "UNKNOWN"
 
 	StatusPassed    = "PASSED"
 	StatusFailed    = "FAILED"
@@ -532,7 +534,7 @@ type ScreenTestProcessStatus struct {
 // IsValidTestType checks if the test type is a valid enum value
 func IsValidTestType(testType string) bool {
 	switch testType {
-	case TestTypeSNST, TestTypeMNST, TestTypeMRST, TestTypeWLST:
+	case TestTypeSNST, TestTypeMNST, TestTypeMRST, TestTypeWLST, TestTypeUnknown:
 		return true
 	default:
 		return false

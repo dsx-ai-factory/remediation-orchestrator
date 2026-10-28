@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_test(
+    name = "parser_test",
+    srcs = [
+        "artifacts_test.go",
+        "failures_test.go",
+        "metrics_test.go",
+        "parser_test.go",
+        "targets_test.go",
+    ],
+    data = ["//validation/schemas/3.0.0:results_examples"],
+    embed = [":parser"],
+    deps = [
+        "//modules/screentest/results/parser",
+        "//modules/screentest/results/parser/internal/fixtures",
+        "//validation/schemas/3.0.0:schema_go",
+    ],
+)
+
+go_library(
+    name = "parser",
+    srcs = [
+        "artifacts.go",
+        "failures.go",
+        "metrics.go",
+        "parser.go",
+        "status.go",
+        "targets.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser/v3",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//modules/screentest/results/parser",
+        "//validation/schemas/3.0.0:schema_go",
+    ],
+)

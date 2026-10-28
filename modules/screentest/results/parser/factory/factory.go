@@ -17,6 +17,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser/v1"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser/v2"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser/v3"
 	"github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/validator"
 )
 
@@ -124,6 +125,10 @@ func getParserForVersion(version string) (parser.Parser, error) {
 	// All 2.x versions use the v2 parser
 	if strings.HasPrefix(version, "2.") {
 		return v2.NewParser(), nil
+	}
+
+	if strings.HasPrefix(version, "3.") {
+		return v3.NewParser(), nil
 	}
 
 	// Return error for any other version

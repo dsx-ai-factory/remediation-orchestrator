@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,17 +62,19 @@ func extractHostnames(raw *RawResult) ([]string, error) {
 	return hostnames, nil
 }
 
+// v2TestTypes lists the test types v2 accepts. parser.TestTypes also holds
+// UNKNOWN, which only the v3 parser produces.
+var v2TestTypes = []string{parser.TestTypeSNST, parser.TestTypeMNST, parser.TestTypeMRST, parser.TestTypeWLST}
+
 // validateTestType validates the test_type against known database enum values
 func validateTestType(raw *RawResult) (string, error) {
 	if raw == nil {
 		return "", fmt.Errorf("raw cannot be nil")
 	}
-	switch raw.TestType {
-	case parser.TestTypeSNST, parser.TestTypeMNST, parser.TestTypeMRST, parser.TestTypeWLST:
-		return raw.TestType, nil
-	default:
-		return "", fmt.Errorf("invalid test_type %q, must be one of: %s", raw.TestType, strings.Join(parser.TestTypes(), ", "))
+	if !slices.Contains(v2TestTypes, raw.TestType) {
+		return "", fmt.Errorf("invalid test_type %q, must be one of: %s", raw.TestType, strings.Join(v2TestTypes, ", "))
 	}
+	return raw.TestType, nil
 }
 
 // validateRawResult validates required fields in the raw result

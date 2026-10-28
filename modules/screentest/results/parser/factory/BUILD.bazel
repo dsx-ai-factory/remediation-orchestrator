@@ -16,6 +16,7 @@ go_library(
         "//modules/screentest/results/parser",
         "//modules/screentest/results/parser/v1:parser",
         "//modules/screentest/results/parser/v2:parser",
+        "//modules/screentest/results/parser/v3:parser",
         "//validation/schemas/validator",
         "@org_golang_x_mod//semver",
     ],
@@ -35,6 +36,10 @@ go_test(
         "//validation/schemas/2.1.0:definitions",
         "//validation/schemas/2.1.0:examples",
         "//validation/schemas/2.1.0:screen_test_results_schema",
+        "//validation/schemas/3.0.0:definitions",
+        "//validation/schemas/3.0.0:results_examples",
+        "//validation/schemas/3.0.0:screen_test_results_schema",
+        "//validation/schemas/3.0.0:vocabularies",
     ],
     embed = [":factory"],
     deps = [

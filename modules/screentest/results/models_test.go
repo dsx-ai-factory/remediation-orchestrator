@@ -496,6 +496,9 @@ func TestIsValidTestType(t *testing.T) {
 		{TestTypeMNST, true},
 		{TestTypeMRST, true},
 		{TestTypeWLST, true},
+		{"UNKNOWN", true},
+		{"unknown", false},
+		{"conformance", false},
 		{"INVALID", false},
 		{"", false},
 		{"snst", false}, // case sensitive

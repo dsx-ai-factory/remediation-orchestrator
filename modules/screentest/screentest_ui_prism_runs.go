@@ -317,10 +317,11 @@ var prismVerdictFilterOptions = map[string]string{
 
 // Multi-select: deselecting everything means all.
 var prismTestTypeFilterOptions = map[string]string{
-	results.TestTypeSNST: "SNST",
-	results.TestTypeMNST: "MNST",
-	results.TestTypeMRST: "MRST",
-	results.TestTypeWLST: "WLST",
+	results.TestTypeSNST:    "SNST",
+	results.TestTypeMNST:    "MNST",
+	results.TestTypeMRST:    "MRST",
+	results.TestTypeWLST:    "WLST",
+	results.TestTypeUnknown: "UNKNOWN",
 }
 
 var prismStatusFilterOptions = map[string]string{
