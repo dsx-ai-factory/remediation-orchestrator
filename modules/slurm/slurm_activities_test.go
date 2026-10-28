@@ -672,6 +672,55 @@ func TestGetDrainedNodes(t *testing.T) {
 			},
 		},
 		{
+			name: "Drained nodes get only their own reservations",
+			input: SlurmDBRowsContent{
+				NodeRows: []NodeRowContent{
+					{
+						NodeID:        "node1",
+						ScontrolState: []string{"DRAIN"},
+						Reason:        "Test drain",
+						Reservations:  []string{"active_resv", "future_resv"},
+					},
+					{
+						NodeID:        "node2",
+						ScontrolState: []string{"DRAIN"},
+						Reason:        "Test drain",
+						Reservations:  []string{"active_resv"},
+					},
+				},
+				ReservationRows: []ReservationRowContent{
+					{
+						Name:      "active_resv",
+						StartTime: time.Now().Add(-1 * time.Hour),
+						EndTime:   time.Now().Add(time.Hour),
+					},
+					{
+						Name:      "future_resv",
+						StartTime: time.Now().Add(time.Hour),
+						EndTime:   time.Now().Add(2 * time.Hour),
+					},
+				},
+			},
+			expected: []Node{
+				{
+					NodeID:               "node1",
+					ScontrolState:        []string{"DRAIN"},
+					Reason:               "Test drain",
+					ActiveReservations:   []string{"active_resv"},
+					InactiveReservations: []string{"future_resv"},
+					Partitions:           []string{},
+				},
+				{
+					NodeID:               "node2",
+					ScontrolState:        []string{"DRAIN"},
+					Reason:               "Test drain",
+					ActiveReservations:   []string{"active_resv"},
+					InactiveReservations: []string{},
+					Partitions:           []string{},
+				},
+			},
+		},
+		{
 			name: "Drained node with partitions",
 			input: SlurmDBRowsContent{
 				NodeRows: []NodeRowContent{

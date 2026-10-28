@@ -530,27 +530,9 @@ type (
 // getDrainedNodes returns all nodes from all clusters that are drained. currently, it does not support filtering by a cluster.
 func (sa *slurmActivities) getDrainedNodes(ctx context.Context, args getDrainedNodesArgs) (*getDrainedNodesResult, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	// Read reservations and partitions per node, so the arrays are built only for
+	// the page's rows instead of the whole tenant.
 	rows, err := sa.pool.Query(ctx, `
-		WITH active_node_reservations AS (
-			SELECT nr.tenant_uuid, nr.cluster_id, nr.node_id, array_agg(nr.reservation_name) as active_reservations
-			FROM slurm_nodes_reservations nr
-			JOIN slurm_reservations r ON nr.tenant_uuid = r.tenant_uuid AND nr.reservation_name = r.name AND nr.cluster_id = r.cluster_id
-			WHERE nr.tenant_uuid = @tenant_uuid AND now() >= r.start_time AND now() < r.end_time
-			GROUP BY nr.tenant_uuid, nr.cluster_id, nr.node_id
-		),
-		inactive_node_reservations AS (
-			SELECT nr.tenant_uuid, nr.cluster_id, nr.node_id, array_agg(nr.reservation_name) as inactive_reservations
-			FROM slurm_nodes_reservations nr
-			JOIN slurm_reservations r ON nr.tenant_uuid = r.tenant_uuid AND nr.reservation_name = r.name AND nr.cluster_id = r.cluster_id
-			WHERE nr.tenant_uuid = @tenant_uuid AND NOT (now() >= r.start_time AND now() < r.end_time)
-			GROUP BY nr.tenant_uuid, nr.cluster_id, nr.node_id
-		),
-		node_partitions AS (
-			SELECT tenant_uuid, cluster_id, node_id, array_agg(partition_name) as partitions
-			FROM slurm_nodes_partitions
-			WHERE tenant_uuid = @tenant_uuid
-			GROUP BY tenant_uuid, cluster_id, node_id
-		)
 		SELECT
 			n.cluster_id,
 			n.node_id,
@@ -560,16 +542,29 @@ func (sa *slurmActivities) getDrainedNodes(ctx context.Context, args getDrainedN
 			-- By default, timezones get returned to local system time, which in prod is UTC
 			-- but we need to explicitly set to UTC for other environments.
 			n.reason_changed_at AT TIME ZONE 'UTC' as reason_changed_at,
-			COALESCE(nr.active_reservations, ARRAY[]::text[]) as active_reservations,
-			COALESCE(inr.inactive_reservations, ARRAY[]::text[]) as inactive_reservations,
-			COALESCE(np.partitions, ARRAY[]::text[]) as partitions,
+			ARRAY(
+				SELECT nr.reservation_name
+				FROM slurm_nodes_reservations nr
+				JOIN slurm_reservations r ON nr.tenant_uuid = r.tenant_uuid AND nr.reservation_name = r.name AND nr.cluster_id = r.cluster_id
+				WHERE nr.tenant_uuid = n.tenant_uuid AND nr.cluster_id = n.cluster_id AND nr.node_id = n.node_id
+					AND now() >= r.start_time AND now() < r.end_time
+			) as active_reservations,
+			ARRAY(
+				SELECT nr.reservation_name
+				FROM slurm_nodes_reservations nr
+				JOIN slurm_reservations r ON nr.tenant_uuid = r.tenant_uuid AND nr.reservation_name = r.name AND nr.cluster_id = r.cluster_id
+				WHERE nr.tenant_uuid = n.tenant_uuid AND nr.cluster_id = n.cluster_id AND nr.node_id = n.node_id
+					AND NOT (now() >= r.start_time AND now() < r.end_time)
+			) as inactive_reservations,
+			ARRAY(
+				SELECT np.partition_name
+				FROM slurm_nodes_partitions np
+				WHERE np.tenant_uuid = n.tenant_uuid AND np.cluster_id = n.cluster_id AND np.node_id = n.node_id
+			) as partitions,
 			n.stale,
 			n.updated_at AT TIME ZONE 'UTC' as updated_at,
 			n.last_busy_at AT TIME ZONE 'UTC' as last_busy_at
 		FROM slurm_nodes n
-		LEFT JOIN active_node_reservations nr ON n.tenant_uuid = nr.tenant_uuid AND n.cluster_id = nr.cluster_id AND n.node_id = nr.node_id
-		LEFT JOIN inactive_node_reservations inr ON n.tenant_uuid = inr.tenant_uuid AND n.cluster_id = inr.cluster_id AND n.node_id = inr.node_id
-		LEFT JOIN node_partitions np ON n.tenant_uuid = np.tenant_uuid AND n.cluster_id = np.cluster_id AND n.node_id = np.node_id
 		WHERE n.tenant_uuid = @tenant_uuid
 		AND n.stale = false
 		AND n.scontrol_state && ARRAY['DOWN'::text, 'DRAIN'::text]
