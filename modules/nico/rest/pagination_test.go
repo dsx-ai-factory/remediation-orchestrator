@@ -4,7 +4,6 @@
 package nicorest_test
 
 import (
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -12,7 +11,6 @@ import (
 	"go.temporal.io/sdk/converter"
 
 	nicorest "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
 func TestNewPaginationMetadataFromHeader(t *testing.T) {
@@ -177,43 +175,5 @@ func TestPaginationMetadataTemporalSerialization(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Temporal round trip=%+v, want %+v", got, want)
-	}
-}
-
-func TestPaginationRequestFieldsAndOmission(t *testing.T) {
-	runtime, _ := runtimeWithREST(t, testConfig("https://nico.example.test"))
-	repl := scriptrt.NewREPLSession(runtime, nil)
-
-	for _, tc := range []struct {
-		name, constructor, wantJSON string
-	}{
-		{
-			name:        "omitted fields",
-			constructor: `nico.rest.GetAllMachineRequest()`,
-			wantJSON:    `{}`,
-		},
-		{
-			name:        "native names and values",
-			constructor: `nico.rest.GetAllMachineRequest(pageNumber=3, pageSize=20, orderBy="ID_DESC")`,
-			wantJSON:    `{"orderBy":"ID_DESC","pageNumber":3,"pageSize":20}`,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			value, _, err := repl.Execute(tc.constructor)
-			if err != nil {
-				t.Fatal(err)
-			}
-			request, err := scriptrt.FromStarValue(value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			encoded, err := json.Marshal(request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(encoded) != tc.wantJSON {
-				t.Errorf("request=%s, want %s", encoded, tc.wantJSON)
-			}
-		})
 	}
 }

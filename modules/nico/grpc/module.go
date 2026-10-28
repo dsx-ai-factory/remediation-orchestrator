@@ -8,17 +8,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"reflect"
-	"slices"
+	"maps"
 	"time"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
-	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc/bindings"
+	gen "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc/gen"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -30,91 +30,56 @@ const (
 	defaultRequestTimeout = 30 * time.Second
 )
 
-// RPCClient lets generated bindings use an existing NICo connection without
-// depending on its concrete client type.
-type RPCClient interface {
-	Invoke(context.Context, string, any, any, ...grpc.CallOption) error
-}
-
-type activityRequest struct {
-	DataHall string         `json:"data_hall"`
-	Request  map[string]any `json:"request"`
-}
-
-type activityResponse struct {
-	Response json.RawMessage `json:"response"`
-}
-
 type methodBinding struct {
-	spec    MethodSpec
+	spec    gen.MethodSpec
 	execute temporalutil.ExecuteActivityFunc[activityRequest, activityResponse]
-}
-
-// ModuleOption configures Module construction.
-type ModuleOption func(*Module)
-
-// WithMethodSpecs overrides the one-request, one-response gRPC methods exposed by the module.
-func WithMethodSpecs(specs []MethodSpec) ModuleOption {
-	return func(module *Module) {
-		module.methodSpecs = slices.Clone(specs)
-	}
-}
-
-// WithServiceMetadata overrides the schema metadata reported by the module.
-func WithServiceMetadata(serviceName, sourceRevision string, skippedStreamingMethods []string) ModuleOption {
-	return func(module *Module) {
-		module.serviceName = serviceName
-		module.sourceRevision = sourceRevision
-		module.skippedStreamingMethods = slices.Clone(skippedStreamingMethods)
-	}
-}
-
-// WithRequestTimeout sets the maximum time spent on one NICo gRPC request.
-func WithRequestTimeout(timeout time.Duration) ModuleOption {
-	return func(module *Module) {
-		module.requestTimeout = timeout
-	}
 }
 
 // Module exposes generated Core gRPC methods to workflows.
 type Module struct {
-	methodSpecs             []MethodSpec
-	messageSpecs            []messageSpec
-	messages                *messageRegistry
+	methodSpecs             []gen.MethodSpec
+	catalog                 *bindings.Catalog
 	serviceName             string
 	sourceRevision          string
 	skippedStreamingMethods []string
 	bindings                []methodBinding
 	resolveClient           func(string) (RPCClient, error)
+	routeDataHall           common.DataHallRouter
 	requestTimeout          time.Duration
 }
 
 // NewModule registers every one-request, one-response RPC from the schema used
 // to generate the method catalog.
-func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), opts ...ModuleOption) (*Module, error) {
+func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), routeDataHall common.DataHallRouter, opts ...ModuleOption) (*Module, error) {
 	if w == nil {
 		return nil, fmt.Errorf("nico.grpc: nil worker")
 	}
 	if resolveClient == nil {
 		return nil, fmt.Errorf("nico.grpc: nil client resolver")
 	}
+	if routeDataHall == nil {
+		return nil, fmt.Errorf("nico.grpc: nil data-hall router")
+	}
 
 	m := &Module{
-		methodSpecs:             slices.Clone(generatedMethodSpecs),
-		messageSpecs:            slices.Clone(generatedMessageSpecs),
-		serviceName:             generatedServiceName,
-		sourceRevision:          generatedSourceRevision,
-		skippedStreamingMethods: slices.Clone(generatedSkippedStreamingMethods),
+		methodSpecs:             gen.MethodSpecs(),
+		serviceName:             gen.ServiceName,
+		sourceRevision:          gen.SourceRevision,
+		skippedStreamingMethods: gen.SkippedStreamingMethods(),
 		resolveClient:           resolveClient,
+		routeDataHall:           routeDataHall,
 		requestTimeout:          defaultRequestTimeout,
 	}
+
 	for _, option := range opts {
 		option(m)
 	}
+
 	if m.requestTimeout <= 0 || m.requestTimeout >= temporalutil.DefaultFastTimeout.StartToClose {
 		return nil, fmt.Errorf("nico.grpc: request timeout must be positive and less than %s", temporalutil.DefaultFastTimeout.StartToClose)
 	}
-	m.messages = newMessageRegistry(m.messageSpecs, m.methodSpecs)
+
+	m.catalog = bindings.NewCatalog(m.methodSpecs)
 	m.bindings = make([]methodBinding, 0, len(m.methodSpecs))
 	for _, spec := range m.methodSpecs {
 		handler := func(ctx context.Context, args activityRequest) (*activityResponse, error) {
@@ -122,6 +87,7 @@ func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), o
 			if err != nil {
 				return nil, err
 			}
+
 			return invoke(ctx, client, spec, m.requestTimeout, args)
 		}
 		m.bindings = append(m.bindings, methodBinding{
@@ -136,6 +102,7 @@ func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), o
 			),
 		})
 	}
+
 	return m, nil
 }
 
@@ -149,9 +116,7 @@ func (m *Module) Doc() string {
 
 // StarTypes implements scriptrt.Module.
 func (m *Module) StarTypes() []scriptrt.StarType {
-	return append([]scriptrt.StarType{
-		scriptrt.MakeStarType("Temporal retry policy for one NICo gRPC activity.", &RetryPolicy{}),
-	}, m.messages.starTypes()...)
+	return m.catalog.StarTypes()
 }
 
 // Attrs exposes the generated bindings as the nico.grpc namespace.
@@ -161,30 +126,9 @@ func (m *Module) Attrs() scriptrt.StarDict {
 
 // ToStarDict implements scriptrt.Module.
 func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
-	dict := make(scriptrt.StarDict, len(m.bindings)+len(m.messages.specs)+3)
-	for _, spec := range m.messages.specs {
-		dict[spec.name] = &messageConstructor{registry: m.messages, spec: spec}
-	}
-	dict["no_retry"] = scriptrt.MakeStarValue(
-		"Disable automatic retries for a NICo gRPC call.",
-		&RetryPolicy{MaximumAttempts: 1},
-	)
-	dict["retry_until_timeout"] = scriptrt.MakeStarValue(
-		"Remove the attempt limit for a NICo gRPC call; its activity timeout still bounds retries.",
-		&RetryPolicy{MaximumAttempts: 0},
-	)
-	dict["retry_policy"] = scriptrt.MakeStarFn(
-		"Build a bounded Temporal activity retry policy for a NICo gRPC call. Zero interval and backoff values use Temporal defaults.",
-		[]scriptrt.Param{
-			{Name: "maximum_attempts", Doc: "Maximum activity attempts; one disables retries."},
-			{Name: "initial_interval", Doc: "Delay before the first retry.", Optional: true, Default: time.Duration(0)},
-			{Name: "backoff_coefficient", Doc: "Multiplier applied to each retry delay.", Optional: true, Default: float64(0)},
-			{Name: "maximum_interval", Doc: "Maximum delay between retries.", Optional: true, Default: time.Duration(0)},
-		},
-		[]scriptrt.Return{{Name: "policy", Doc: "Retry policy accepted by every NICo gRPC function."}},
-		NewRetryPolicyForStarlark,
-		scriptrt.AllowDuringValidation(),
-	)
+	dict := m.catalog.Constructors()
+	maps.Copy(dict, common.StarlarkRetryPolicyBindings())
+
 	for _, binding := range m.bindings {
 		documentation := binding.spec.Documentation
 		if documentation == "" {
@@ -197,13 +141,8 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 					Name: "request",
 					Doc:  fmt.Sprintf("Generated %s request. Pass an empty message when no fields are needed.", binding.spec.InputType),
 				},
-				{
-					Name:     "data_hall",
-					Doc:      "Configured data hall (connection) name; optional when exactly one is configured.",
-					Optional: true,
-					Default:  "",
-				},
-				StarlarkRetryPolicyParam(),
+				common.StarlarkDataHallParam(),
+				common.StarlarkRetryPolicyParam(),
 			},
 			[]scriptrt.Return{{
 				Name: "response",
@@ -212,112 +151,68 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 			m.methodFunction(binding),
 		)
 	}
+
 	return dict
 }
 
-// methodFunction gives the shared binder concrete generated Go types, so its
-// normal type checks and documentation apply without changing scriptrt.
 func (m *Module) methodFunction(binding methodBinding) any {
-	requestType := reflect.TypeOf(m.messages.wrap(binding.spec.NewRequest()))
-	responseType := reflect.TypeOf(m.messages.wrap(binding.spec.NewResponse()))
-	functionType := reflect.FuncOf(
-		[]reflect.Type{reflect.TypeFor[workflow.Context](), requestType, reflect.TypeFor[string](), reflect.TypeFor[starlark.Value]()},
-		[]reflect.Type{responseType, reflect.TypeFor[error]()}, false,
+	return common.NewActivityFunctionForStarlark(
+		"nico.grpc."+binding.spec.Name,
+		m.catalog.Wrap(binding.spec.NewRequest()),
+		m.catalog.Wrap(binding.spec.NewResponse()),
+		func(ctx workflow.Context, request gen.Message, dataHall string, retry starlark.Value) (gen.Message, error) {
+			// Go permits conversion between wrappers with identical layouts, so
+			// the protobuf descriptor must still match this RPC's request.
+			actual := request.ProtobufMessage().ProtoReflect().Descriptor().FullName()
+			if string(actual) != binding.spec.InputType {
+				return nil, fmt.Errorf("nico.grpc.%s: request must be %s, got %s", binding.spec.Name, binding.spec.InputType, actual)
+			}
+
+			return m.execute(ctx, binding, request, dataHall, retry)
+		},
 	)
-	return reflect.MakeFunc(functionType, func(args []reflect.Value) []reflect.Value {
-		responseValue := reflect.Zero(responseType)
-		errorValue := reflect.Zero(reflect.TypeFor[error]())
-		if args[1].IsNil() {
-			return []reflect.Value{responseValue, reflect.ValueOf(fmt.Errorf("nico.grpc.%s: request cannot be None", binding.spec.Name))}
-		}
-		request := args[1].Interface().(typedMessage)
-		// Go permits conversion between wrappers with identical layouts. The
-		// underlying protobuf descriptor must still match this RPC's request.
-		if actual := request.protobufMessage().ProtoReflect().Descriptor().FullName(); string(actual) != binding.spec.InputType {
-			return []reflect.Value{responseValue, reflect.ValueOf(fmt.Errorf("nico.grpc.%s: request must be %s, got %s", binding.spec.Name, binding.spec.InputType, actual))}
-		}
-		response, err := m.executeMethod(
-			args[0].Interface().(workflow.Context), binding, request,
-			args[2].String(), args[3].Interface().(starlark.Value),
-		)
-		if err != nil {
-			errorValue = reflect.ValueOf(err)
-		} else {
-			responseValue = reflect.ValueOf(response)
-		}
-		return []reflect.Value{responseValue, errorValue}
-	}).Interface()
 }
 
-// executeMethod crosses the activity boundary using serialized fields rather
+// execute crosses the activity boundary using serialized fields rather
 // than wrapper objects, preserving activity-side secret resolution.
-func (m *Module) executeMethod(ctx workflow.Context, binding methodBinding, request typedMessage, dataHall string, retry starlark.Value) (typedMessage, error) {
-	retryPolicy, err := NewRetryPolicyFromStarlark(retry)
+func (m *Module) execute(ctx workflow.Context, binding methodBinding, request gen.Message, dataHall string, retry starlark.Value) (gen.Message, error) {
+	executionOptions, err := common.ActivityOptionsFromStarlark(retry)
 	if err != nil {
 		return nil, err
 	}
+
 	encoded, err := json.Marshal(request)
 	if err != nil {
 		return nil, fmt.Errorf("encode %s request: %w", binding.spec.InputType, err)
 	}
+
 	var requestFields map[string]any
 	if decodeErr := json.Unmarshal(encoded, &requestFields); decodeErr != nil {
 		return nil, fmt.Errorf("decode %s request fields: %w", binding.spec.InputType, decodeErr)
 	}
-	secretNames, err := secretNamesFromRequest(requestFields)
+
+	ctx, err = common.ProvideRequestSecrets(ctx, requestFields)
 	if err != nil {
 		return nil, err
 	}
-	if len(secretNames) > 0 {
-		ctx = secrets.Provide(ctx, secretNames)
+
+	// Existing histories scheduled directly, without a route SideEffect.
+	if workflow.GetVersion(ctx, "nico-grpc-record-data-hall", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+		dataHall, err = m.routeDataHall(ctx, dataHall)
+		if err != nil {
+			return nil, err
+		}
 	}
-	var executionOptions []temporalutil.ActivityOption
-	if retryPolicy != nil {
-		executionOptions = append(executionOptions, temporalutil.WithActivityRetryPolicy(retryPolicy.AsTemporalPolicy()))
-	}
+
 	result, err := binding.execute(ctx, activityRequest{DataHall: dataHall, Request: requestFields}, executionOptions...).Get(ctx)
 	if err != nil {
 		return nil, err
 	}
+
 	response := binding.spec.NewResponse()
 	if err := protojson.Unmarshal(result.Response, response); err != nil {
 		return nil, fmt.Errorf("decode %s response: %w", binding.spec.OutputType, err)
 	}
-	return m.messages.wrap(response), nil
-}
 
-func invoke(ctx context.Context, client RPCClient, spec MethodSpec, requestTimeout time.Duration, args activityRequest) (*activityResponse, error) {
-	requestValues, expandErr := expandSecretPlaceholders(ctx, args.Request)
-	if expandErr != nil {
-		return nil, fmt.Errorf("resolve %s request secrets: %w", spec.InputType, expandErr)
-	}
-	if requestValues == nil {
-		requestValues = map[string]any{}
-	}
-
-	request := spec.NewRequest()
-	requestJSON, marshalRequestErr := json.Marshal(requestValues)
-	if marshalRequestErr != nil {
-		return nil, fmt.Errorf("encode %s request: %w", spec.InputType, marshalRequestErr)
-	}
-	if unmarshalRequestErr := protojson.Unmarshal(requestJSON, request); unmarshalRequestErr != nil {
-		return nil, fmt.Errorf("decode %s request: %w", spec.InputType, unmarshalRequestErr)
-	}
-
-	response := spec.NewResponse()
-	callCtx := ctx
-	cancel := func() {}
-	if requestTimeout > 0 {
-		callCtx, cancel = context.WithTimeout(ctx, requestTimeout)
-	}
-	defer cancel()
-	if invokeErr := client.Invoke(callCtx, spec.FullMethod, request, response); invokeErr != nil {
-		return nil, fmt.Errorf("invoke %s: %w", spec.FullMethod, invokeErr)
-	}
-
-	responseJSON, marshalResponseErr := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(response)
-	if marshalResponseErr != nil {
-		return nil, fmt.Errorf("encode %s response: %w", spec.OutputType, marshalResponseErr)
-	}
-	return &activityResponse{Response: responseJSON}, nil
+	return m.catalog.Wrap(response), nil
 }

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest/bindings"
 )
 
@@ -31,7 +32,7 @@ func invoke(ctx context.Context, client RESTClient, op bindings.Operation, args 
 		return nil, fmt.Errorf("nico.rest: decode activity request: %w", err)
 	}
 
-	fields, err := expandSecretPlaceholders(ctx, requestFields)
+	fields, err := common.ExpandSecretPlaceholders(ctx, requestFields)
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +77,7 @@ func requestParameters(op bindings.Operation, fields map[string]any) (string, ur
 }
 
 func decodeActivityResponse(op bindings.Operation, response *http.Response) (*activityResponse, error) {
-	responseSchema, ok := op.Responses[strconv.Itoa(response.StatusCode)]
+	responseSchema, ok := op.ResponseSchemas[strconv.Itoa(response.StatusCode)]
 	if !ok {
 		details, _ := io.ReadAll(io.LimitReader(response.Body, 512))
 		return nil, fmt.Errorf("nico.rest.%s: HTTP %d: %s", op.Name, response.StatusCode, strings.TrimSpace(string(details)))

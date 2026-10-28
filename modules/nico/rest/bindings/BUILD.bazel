@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "bindings",
     srcs = [
+        "catalog.go",
         "constructors.go",
+        "conversion.go",
         "records.go",
         "schema.go",
-        "values.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest/bindings",
     visibility = ["//visibility:public"],
@@ -18,5 +20,16 @@ go_library(
         "//sdk/scriptrt",
         "//third_party/starlark-go/starlark",
         "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "bindings_test",
+    srcs = ["constructors_test.go"],
+    deps = [
+        ":bindings",
+        "//sdk/scriptrt",
+        "//third_party/starlark-go/starlark",
+        "@com_github_neilotoole_slogt//:slogt",
     ],
 )

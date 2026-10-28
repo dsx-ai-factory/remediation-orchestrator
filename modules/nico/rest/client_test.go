@@ -6,17 +6,13 @@ package nicorest
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 
-	"go.temporal.io/sdk/workflow"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest/bindings"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
 type testRESTClient struct {
@@ -48,7 +44,7 @@ func TestClientSerializationAndResponseErrors(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`[]`))}, nil
 		}
 	}}
-	op := bindings.Operation{Name: "create", Method: "POST", Path: "/v2/org/{org}/nico/resource/{id}", Parameters: []bindings.Parameter{{Name: "id", In: "path"}, {Name: "tags", In: "query", Explode: true}, {Name: "flag", In: "query"}}, Responses: map[string]*bindings.Schema{"201": {Kind: "object"}}}
+	op := bindings.Operation{Name: "create", Method: "POST", Path: "/v2/org/{org}/nico/resource/{id}", Parameters: []bindings.Parameter{{Name: "id", In: "path"}, {Name: "tags", In: "query", Explode: true}, {Name: "flag", In: "query"}}, ResponseSchemas: map[string]*bindings.Schema{"201": {Kind: "object"}}}
 	args := activityRequest{DataHall: "selected-hall", Request: json.RawMessage(`{"id":"name/with?special","tags":["first","second"],"flag":false,"body":{"count":9007199254740993}}`)}
 	result, err := invoke(t.Context(), c, op, args)
 	if err != nil || result.StatusCode != 201 {
@@ -56,7 +52,7 @@ func TestClientSerializationAndResponseErrors(t *testing.T) {
 	}
 
 	op.Method = "DELETE"
-	op.Responses = map[string]*bindings.Schema{"204": {Kind: "null"}}
+	op.ResponseSchemas = map[string]*bindings.Schema{"204": {Kind: "null"}}
 	result, err = invoke(t.Context(), c, op, args)
 	if err != nil || result.StatusCode != 204 || string(result.Data) != "null" {
 		t.Fatalf("delete=%v, %v", result, err)
@@ -64,34 +60,9 @@ func TestClientSerializationAndResponseErrors(t *testing.T) {
 
 	op.Method = "GET"
 	op.Paginated = true
-	op.Responses = map[string]*bindings.Schema{"200": {Kind: "array"}}
+	op.ResponseSchemas = map[string]*bindings.Schema{"200": {Kind: "array"}}
 	if _, err := invoke(t.Context(), c, op, args); err == nil || !strings.Contains(err.Error(), "X-Pagination") {
 		t.Fatalf("missing pagination header error=%v", err)
-	}
-}
-
-func TestConstructionDefersClientResolution(t *testing.T) {
-	calls := 0
-	resolveClient := func(string) (RESTClient, error) {
-		calls++
-		return nil, fmt.Errorf("connection unavailable")
-	}
-	routeDataHall := func(_ workflow.Context, dataHall string) (string, error) {
-		calls++
-		return dataHall, nil
-	}
-	_, err := NewModule(workertest.NewRecordingWorker(), resolveClient, routeDataHall)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls != 0 {
-		t.Fatalf("construction made %d routing or client-resolution calls", calls)
-	}
-	if _, err := NewModule(workertest.NewRecordingWorker(), nil, routeDataHall); err == nil {
-		t.Fatal("nil client resolver accepted")
-	}
-	if _, err := NewModule(workertest.NewRecordingWorker(), resolveClient, nil); err == nil {
-		t.Fatal("nil data-hall router accepted")
 	}
 }
 

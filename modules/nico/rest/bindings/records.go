@@ -58,20 +58,3 @@ func (f *recordField) StarType(_ *scriptrt.Runtime) (string, error) {
 func (f *recordField) ToStarValue(rt *scriptrt.Runtime, name string) (starlark.Value, error) {
 	return f.catalog.starValue(rt, name, f.schema, f.value)
 }
-
-// Wrap preserves the generated Go type so Starlark can reject a request object
-// intended for a different operation.
-func (c *Catalog) Wrap(name string, values map[string]any) Record {
-	return gen.Wrap(record{catalog: c, name: name, values: values})
-}
-
-// StarTypes supplies the named types needed for REPL documentation and
-// conversion of nested NICo records.
-func (c *Catalog) StarTypes() []scriptrt.StarType {
-	types := make([]scriptrt.StarType, 0, len(gen.Names()))
-	for _, name := range gen.Names() {
-		types = append(types, scriptrt.MakeStarTypeWithName(c.Schemas[name].Description, c.Wrap(name, nil), "nico.rest."+name))
-	}
-
-	return types
-}

@@ -25,6 +25,12 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
+// This is the recorded route payload from before routing moved into common.
+type dataHallDecision struct {
+	Cluster string
+	Error   string
+}
+
 // The first workflow task recorded the binding's route, then scheduled a NICo
 // activity. After its result, the workflow waited on a timer across another
 // workflow task. A worker restarting during that wait must use the marker.
@@ -213,6 +219,52 @@ func TestGetAllDataHallsReplaysOriginalConfiguration(t *testing.T) {
 	}
 }
 
+func TestNICoGRPCBindingReplaysBeforeAndAfterDataHallRecording(t *testing.T) {
+	for _, recordedRoute := range []bool{false, true} {
+		for _, change := range []string{"rename", "remove"} {
+			t.Run(fmt.Sprintf("recorded=%t/%s", recordedRoute, change), func(t *testing.T) {
+				const workflowName = "nico-grpc-route-replay"
+				mod := newRoutingModule(t)
+				if change == "rename" {
+					mod.activities.halls[0].cluster = "dh-renamed"
+				} else {
+					mod.activities.halls = mod.activities.halls[1:]
+				}
+				rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", mod)))
+				replayer := worker.NewWorkflowReplayer()
+				called := false
+				replayer.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
+					repl := scriptrt.NewREPLSession(rt, nil, scriptrt.WithTemporalThreadModifier(ctx))
+					_, _, err := repl.Execute(`nico.grpc.find_machine_ids(request=nico.grpc.MachineSearchConfig())`)
+					if err != nil {
+						return err
+					}
+					called = true
+					return workflow.Sleep(ctx, time.Minute)
+				}, workflow.RegisterOptions{Name: workflowName})
+
+				var markers []*historypb.HistoryEvent
+				dataHall := ""
+				if recordedRoute {
+					markers = append(markers, nicoGRPCRouteVersionMarkers(t)...)
+					markers = append(markers, nicoSideEffectMarker(t, 4, dataHallDecision{Cluster: "dh-direct"}))
+					dataHall = "dh-direct"
+				}
+				history := nicoActivityWaitingHistory(t, workflowName, "nico/grpc/find_machine_ids", markers,
+					map[string]any{"data_hall": dataHall, "request": map[string]any{}},
+					map[string]any{"response": map[string]any{"machine_ids": []any{}}},
+				)
+				if err := replayer.ReplayWorkflowHistory(temporallog.NewStructuredLogger(slogt.New(t)), history); err != nil {
+					t.Fatalf("gRPC replay: %v", err)
+				}
+				if !called {
+					t.Fatal("replay did not complete the gRPC binding")
+				}
+			})
+		}
+	}
+}
+
 func nicoPayloads(t *testing.T, values ...any) *commonpb.Payloads {
 	t.Helper()
 	p, err := converter.GetDefaultDataConverter().ToPayloads(values...)
@@ -262,33 +314,48 @@ func nicoSideEffectMarker(t *testing.T, completed int64, value any) *historypb.H
 
 func nicoWaitingHistory(t *testing.T, name string) *historypb.History {
 	t.Helper()
+	return nicoActivityWaitingHistory(t, name, "nico/list_machines",
+		[]*historypb.HistoryEvent{nicoSideEffectMarker(t, 4, dataHallDecision{Cluster: "dh-direct"})},
+		ListMachinesArgs{DataHall: "dh-direct", SiteID: "caller-site"},
+		&ListMachinesResult{Success: true, Cluster: "dh-direct"},
+	)
+}
+
+func nicoActivityWaitingHistory(t *testing.T, name, activityName string, markers []*historypb.HistoryEvent, input, result any) *historypb.History {
+	t.Helper()
 	events := []*historypb.HistoryEvent{nicoReplayStart(name)}
 	events = append(events, nicoWorkflowTask(2, 3, 4)...)
-	events = append(events, nicoSideEffectMarker(t, 4, dataHallDecision{Cluster: "dh-direct"}))
+	for _, marker := range markers {
+		marker.EventId = int64(len(events) + 1)
+		events = append(events, marker)
+	}
+
+	scheduled := int64(len(events) + 1)
 	events = append(events, &historypb.HistoryEvent{
-		EventId: 6, EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
+		EventId: scheduled, EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
 		Attributes: &historypb.HistoryEvent_ActivityTaskScheduledEventAttributes{ActivityTaskScheduledEventAttributes: &historypb.ActivityTaskScheduledEventAttributes{
-			ActivityId: "6", ActivityType: &commonpb.ActivityType{Name: "nico/list_machines"},
-			TaskQueue: &taskqueuepb.TaskQueue{Name: "nico-replay"}, Input: nicoPayloads(t, ListMachinesArgs{DataHall: "dh-direct", SiteID: "caller-site"}),
+			ActivityId: fmt.Sprint(scheduled), ActivityType: &commonpb.ActivityType{Name: activityName},
+			TaskQueue: &taskqueuepb.TaskQueue{Name: "nico-replay"}, Input: nicoPayloads(t, input),
 			StartToCloseTimeout: durationpb.New(time.Minute), ScheduleToCloseTimeout: durationpb.New(30 * time.Minute),
 			WorkflowTaskCompletedEventId: 4,
 		}},
 	},
 		&historypb.HistoryEvent{
-			EventId: 7, EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_STARTED,
-			Attributes: &historypb.HistoryEvent_ActivityTaskStartedEventAttributes{ActivityTaskStartedEventAttributes: &historypb.ActivityTaskStartedEventAttributes{ScheduledEventId: 6}},
+			EventId: scheduled + 1, EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_STARTED,
+			Attributes: &historypb.HistoryEvent_ActivityTaskStartedEventAttributes{ActivityTaskStartedEventAttributes: &historypb.ActivityTaskStartedEventAttributes{ScheduledEventId: scheduled}},
 		},
 		&historypb.HistoryEvent{
-			EventId: 8, EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,
+			EventId: scheduled + 2, EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_COMPLETED,
 			Attributes: &historypb.HistoryEvent_ActivityTaskCompletedEventAttributes{ActivityTaskCompletedEventAttributes: &historypb.ActivityTaskCompletedEventAttributes{
-				ScheduledEventId: 6, StartedEventId: 7, Result: nicoPayloads(t, &ListMachinesResult{Success: true, Cluster: "dh-direct"}),
+				ScheduledEventId: scheduled, StartedEventId: scheduled + 1, Result: nicoPayloads(t, result),
 			}},
 		})
-	events = append(events, nicoWorkflowTask(9, 10, 11)...)
+	completed := scheduled + 5
+	events = append(events, nicoWorkflowTask(scheduled+3, scheduled+4, completed)...)
 	events = append(events, &historypb.HistoryEvent{
-		EventId: 12, EventType: enumspb.EVENT_TYPE_TIMER_STARTED,
+		EventId: completed + 1, EventType: enumspb.EVENT_TYPE_TIMER_STARTED,
 		Attributes: &historypb.HistoryEvent_TimerStartedEventAttributes{TimerStartedEventAttributes: &historypb.TimerStartedEventAttributes{
-			TimerId: "12", StartToFireTimeout: durationpb.New(time.Minute), WorkflowTaskCompletedEventId: 11,
+			TimerId: fmt.Sprint(completed + 1), StartToFireTimeout: durationpb.New(time.Minute), WorkflowTaskCompletedEventId: completed,
 		}},
 	})
 	return &historypb.History{Events: events}
@@ -304,4 +371,29 @@ func nicoUnknownHistory(t *testing.T, name string) *historypb.History {
 			Attributes: &historypb.HistoryEvent_WorkflowExecutionCompletedEventAttributes{WorkflowExecutionCompletedEventAttributes: &historypb.WorkflowExecutionCompletedEventAttributes{WorkflowTaskCompletedEventId: 4}},
 		})
 	return &historypb.History{Events: events}
+}
+
+func nicoGRPCRouteVersionMarkers(t *testing.T) []*historypb.HistoryEvent {
+	t.Helper()
+	return []*historypb.HistoryEvent{
+		{
+			EventType: enumspb.EVENT_TYPE_MARKER_RECORDED,
+			Attributes: &historypb.HistoryEvent_MarkerRecordedEventAttributes{MarkerRecordedEventAttributes: &historypb.MarkerRecordedEventAttributes{
+				MarkerName: "Version", WorkflowTaskCompletedEventId: 4,
+				Details: map[string]*commonpb.Payloads{
+					"change-id": nicoPayloads(t, "nico-grpc-record-data-hall"),
+					"version":   nicoPayloads(t, 1),
+				},
+			}},
+		},
+		{
+			EventType: enumspb.EVENT_TYPE_UPSERT_WORKFLOW_SEARCH_ATTRIBUTES,
+			Attributes: &historypb.HistoryEvent_UpsertWorkflowSearchAttributesEventAttributes{UpsertWorkflowSearchAttributesEventAttributes: &historypb.UpsertWorkflowSearchAttributesEventAttributes{
+				WorkflowTaskCompletedEventId: 4,
+				SearchAttributes: &commonpb.SearchAttributes{IndexedFields: map[string]*commonpb.Payload{
+					"TemporalChangeVersion": nicoPayloads(t, []string{"nico-grpc-record-data-hall-1"}).Payloads[0],
+				}},
+			}},
+		},
+	}
 }

@@ -9,16 +9,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"reflect"
+	"maps"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest/bindings"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 type (
@@ -43,13 +44,13 @@ type (
 type Module struct {
 	catalog       *bindings.Catalog
 	resolveClient func(string) (RESTClient, error)
-	routeDataHall func(workflow.Context, string) (string, error)
+	routeDataHall common.DataHallRouter
 	bindings      []binding
 }
 
 // NewModule registers one activity per REST operation. Construction does not
 // contact NICo or the OAuth token endpoint.
-func NewModule(w worker.Worker, resolveClient func(string) (RESTClient, error), routeDataHall func(workflow.Context, string) (string, error)) (*Module, error) {
+func NewModule(w worker.Worker, resolveClient func(string) (RESTClient, error), routeDataHall common.DataHallRouter) (*Module, error) {
 	if w == nil {
 		return nil, fmt.Errorf("nico.rest: nil worker")
 	}
@@ -60,13 +61,17 @@ func NewModule(w worker.Worker, resolveClient func(string) (RESTClient, error), 
 		return nil, fmt.Errorf("nico.rest: nil data-hall router")
 	}
 
-	c, err := bindings.NewCatalog()
+	catalog, err := bindings.NewCatalog()
 	if err != nil {
 		return nil, err
 	}
 
-	m := &Module{catalog: c, resolveClient: resolveClient, routeDataHall: routeDataHall}
-	for _, op := range c.Operations {
+	m := &Module{
+		catalog:       catalog,
+		resolveClient: resolveClient,
+		routeDataHall: routeDataHall,
+	}
+	for _, op := range catalog.Operations {
 		handler := func(ctx context.Context, args activityRequest) (*activityResponse, error) {
 			client, err := m.resolveClient(args.DataHall)
 			if err != nil {
@@ -103,20 +108,17 @@ func (m *Module) Attrs() scriptrt.StarDict { return m.ToStarDict(nil, nil) }
 // ToStarDict implements scriptrt.Module.
 func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
 	dict := m.catalog.Constructors()
+	maps.Copy(dict, common.StarlarkRetryPolicyBindings())
 
 	for _, binding := range m.bindings {
 		op := binding.operation
 		params := []scriptrt.Param{
 			{
 				Name: "request",
-				Doc:  "Generated " + op.Request + "; construct an empty object when no fields are needed.",
+				Doc:  "Generated " + op.RequestType + "; construct an empty object when no fields are needed.",
 			},
-			{
-				Name:     "data_hall",
-				Doc:      "Configured data hall (connection) name; optional when exactly one is configured.",
-				Optional: true,
-				Default:  "",
-			},
+			common.StarlarkDataHallParam(),
+			common.StarlarkRetryPolicyParam(),
 		}
 		returns := []scriptrt.Return{{
 			Name: "response",
@@ -130,46 +132,31 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 }
 
 func (m *Module) methodFunction(b binding) any {
-	requestType := reflect.TypeOf(m.catalog.Wrap(b.operation.Request, nil))
-	responseType := reflect.TypeOf(m.catalog.Wrap(b.operation.Response, nil))
-	inputs := []reflect.Type{reflect.TypeFor[workflow.Context](), requestType, reflect.TypeFor[string]()}
-
-	fnType := reflect.FuncOf(inputs, []reflect.Type{responseType, reflect.TypeFor[error]()}, false)
-	return reflect.MakeFunc(fnType, func(args []reflect.Value) []reflect.Value {
-		result, errorValue := reflect.Zero(responseType), reflect.Zero(reflect.TypeFor[error]())
-		var response bindings.Record
-		var err error
-
-		if args[1].IsNil() {
-			err = fmt.Errorf("nico.rest.%s: request cannot be None", b.operation.Name)
-		} else {
-			value := args[1].Interface().(bindings.Record)
-			response, err = m.execute(args[0].Interface().(workflow.Context), b, value, args[2].String())
-		}
-
-		if err != nil {
-			errorValue = reflect.ValueOf(err)
-		} else {
-			result = reflect.ValueOf(response)
-		}
-
-		return []reflect.Value{result, errorValue}
-	}).Interface()
+	return common.NewActivityFunctionForStarlark(
+		"nico.rest."+b.operation.Name,
+		m.catalog.Wrap(b.operation.RequestType, nil),
+		m.catalog.Wrap(b.operation.ResponseType, nil),
+		func(ctx workflow.Context, request bindings.Record, dataHall string, retry starlark.Value) (bindings.Record, error) {
+			return m.execute(ctx, b, request, dataHall, retry)
+		},
+	)
 }
 
-func (m *Module) execute(ctx workflow.Context, b binding, request bindings.Record, dataHall string) (bindings.Record, error) {
+func (m *Module) execute(ctx workflow.Context, b binding, request bindings.Record, dataHall string, retry starlark.Value) (bindings.Record, error) {
 	if err := m.catalog.ValidateRequest(b.operation, request); err != nil {
+		return nil, err
+	}
+
+	executionOptions, err := common.ActivityOptionsFromStarlark(retry)
+	if err != nil {
 		return nil, err
 	}
 
 	fields := request.RESTFields()
 
-	names, err := secretNamesFromRequest(fields)
+	ctx, err = common.ProvideRequestSecrets(ctx, fields)
 	if err != nil {
 		return nil, err
-	}
-	if len(names) > 0 {
-		ctx = secrets.Provide(ctx, names)
 	}
 
 	encoded, err := json.Marshal(fields)
@@ -183,7 +170,7 @@ func (m *Module) execute(ctx workflow.Context, b binding, request bindings.Recor
 		return nil, err
 	}
 
-	response, err := b.execute(ctx, activityRequest{DataHall: dataHall, Request: encoded}).Get(ctx)
+	response, err := b.execute(ctx, activityRequest{DataHall: dataHall, Request: encoded}, executionOptions...).Get(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -206,5 +193,5 @@ func (m *Module) wrapResponse(op bindings.Operation, response *activityResponse)
 		values["pagination"] = response.Pagination.AsRecordFields()
 	}
 
-	return m.catalog.Wrap(op.Response, values), nil
+	return m.catalog.Wrap(op.ResponseType, values), nil
 }

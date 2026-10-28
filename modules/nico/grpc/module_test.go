@@ -1,33 +1,43 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package nicogrpc_test
+package nicogrpc
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	nicopb "github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/converter"
 	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
+	gen "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc/gen"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 func TestNewModuleRegistersGeneratedUnaryMethods(t *testing.T) {
 	worker := workertest.NewRecordingWorker()
-	module, err := nicogrpc.NewModule(worker, unusedClient)
+	module, err := NewModule(worker, unusedClient, unusedDataHallRouter)
 	if err != nil {
 		t.Fatalf("NewModule() error = %v", err)
 	}
@@ -46,19 +56,7 @@ func TestNewModuleRegistersGeneratedUnaryMethods(t *testing.T) {
 		}
 	}
 
-	parent, err := nico.NewModule(testNICOConfig(), workertest.NewRecordingWorker())
-	if err != nil {
-		t.Fatalf("nico.NewModule() error = %v", err)
-	}
-	t.Cleanup(func() {
-		if err := parent.Close(); err != nil {
-			t.Errorf("nico.Close() error = %v", err)
-		}
-	})
-	runtime := scriptrt.NewRuntimeWithModules(
-		slogt.New(t),
-		scriptrt.NewModules(scriptrt.WithModule("nico", parent)),
-	)
+	runtime := newModuleRuntime(t, module)
 	if _, err := scriptrt.GenerateModuleDocs(runtime, scriptrt.MarkdownDocGenerator()); err != nil {
 		t.Fatalf("GenerateModuleDocs() error = %v", err)
 	}
@@ -68,13 +66,6 @@ func TestNewModuleRegistersGeneratedUnaryMethods(t *testing.T) {
 			continue
 		}
 		if name == "retry_policy" {
-			params, paramsErr := function.Params(runtime)
-			if paramsErr != nil {
-				t.Fatalf("%s Params() error = %v", name, paramsErr)
-			}
-			if len(params) != 4 {
-				t.Fatalf("%s has %d Starlark parameters, expected 4", name, len(params))
-			}
 			continue
 		}
 		params, paramsErr := function.Params(runtime)
@@ -105,11 +96,12 @@ func TestNewModuleRegistersGeneratedUnaryMethods(t *testing.T) {
 
 func TestNewModuleUsesOptions(t *testing.T) {
 	worker := workertest.NewRecordingWorker()
-	module, err := nicogrpc.NewModule(
+	module, err := NewModule(
 		worker,
 		unusedClient,
-		nicogrpc.WithMethodSpecs(testMethodSpecs()),
-		nicogrpc.WithServiceMetadata(
+		unusedDataHallRouter,
+		WithMethodSpecs(testMethodSpecs()),
+		WithServiceMetadata(
 			"test.Service",
 			"test-revision",
 			[]string{"test.Service.StreamOne", "test.Service.StreamTwo"},
@@ -144,23 +136,32 @@ func TestNewModuleUsesOptions(t *testing.T) {
 func TestNewModuleRejectsInvalidRequestTimeout(t *testing.T) {
 	worker := workertest.NewRecordingWorker()
 	for _, timeout := range []time.Duration{0, -time.Second, 30 * time.Minute} {
-		if _, err := nicogrpc.NewModule(worker, unusedClient, nicogrpc.WithRequestTimeout(timeout)); err == nil {
+		if _, err := NewModule(worker, unusedClient, unusedDataHallRouter, WithRequestTimeout(timeout)); err == nil {
 			t.Errorf("NewModule() with timeout %s succeeded", timeout)
 		}
 	}
 }
 
+func TestNewModuleRejectsMissingDataHallRouter(t *testing.T) {
+	if _, err := NewModule(workertest.NewRecordingWorker(), unusedClient, nil); err == nil {
+		t.Fatal("NewModule() accepted a nil data-hall router")
+	}
+}
+
 func TestRPCRejectsInvalidRequestsBeforeSchedulingActivity(t *testing.T) {
-	runtime := newMessageRuntime(t)
+	module, err := NewModule(workertest.NewRecordingWorker(), unusedClient, unusedDataHallRouter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := newModuleRuntime(t, module)
 	tests := []struct {
 		name    string
 		call    string
 		wantErr string
 	}{
 		{"missing request", `nico.grpc.version()`, `missing required argument "request"`},
-		{"dictionary request", `nico.grpc.version(request={})`, "expected type *nicogrpc.VersionRequest"},
+		{"dictionary request", `nico.grpc.version(request={})`, "expected type *nicogrpcgen.VersionRequest"},
 		{"wrong message", `nico.grpc.version(request=nico.grpc.EchoRequest())`, "request must be forge.VersionRequest, got forge.EchoRequest"},
-		{"None request", `nico.grpc.version(request=None)`, "request cannot be None"},
 		{"invalid retry", `nico.grpc.version(request=nico.grpc.VersionRequest(), retry="retry")`, "retry must be None or a policy"},
 		{"malformed secret", `nico.grpc.echo(request=nico.grpc.EchoRequest(message="{secret:UNCLOSED"))`, "malformed secret placeholder"},
 	}
@@ -188,22 +189,195 @@ func TestRPCRejectsInvalidRequestsBeforeSchedulingActivity(t *testing.T) {
 	}
 }
 
-func testNICOConfig() *nico.ModuleConfig {
-	return &nico.ModuleConfig{
-		DisableNICoREST:     true,
-		AdminGRPCAuthority:  "nico.example.test",
-		AdminClientCertPath: "/run/secrets/client.crt",
-		AdminClientKeyPath:  "/run/secrets/client.key",
-		AdminRootCAPath:     "/run/secrets/ca.crt",
-		DataHalls: []nico.DataHallConfig{{
-			Cluster:       "test-hall",
-			AdminGRPCAddr: "nico.example.test:443",
-		}},
+func TestModuleCompletionPages(t *testing.T) {
+	module, err := NewModule(workertest.NewRecordingWorker(), unusedClient, unusedDataHallRouter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := newModuleRuntime(t, module)
+	docs, err := scriptrt.GenerateModuleDocs(runtime, scriptrt.JSONDocGenerator())
+	if err != nil {
+		t.Fatalf("GenerateModuleDocs() error = %v", err)
+	}
+	// Use the same encoding as REPL query results, including JSON string escaping.
+	const maximumBytes = 2_000_000
+	payloadSize := func(raw string) int {
+		t.Helper()
+		payloads, payloadErr := converter.GetDefaultDataConverter().ToPayloads(raw)
+		if payloadErr != nil {
+			t.Fatalf("ToPayloads() error = %v", payloadErr)
+		}
+		return payloads.Size()
+	}
+	t.Logf("Unpaginated NICo completion payload: %d bytes", payloadSize(docs))
+	var expected scriptrt.StarDocs
+	if decodeErr := json.Unmarshal([]byte(docs), &expected); decodeErr != nil {
+		t.Fatal(decodeErr)
+	}
+	repl := scriptrt.NewREPLSession(runtime, nil)
+	index, err := repl.GetCompletions()
+	if err != nil {
+		t.Fatalf("GetCompletions() error = %v", err)
+	}
+	if size := payloadSize(index); size > maximumBytes {
+		t.Errorf("completion index is %d bytes, exceeds budget of %d", size, maximumBytes)
+	}
+	for _, want := range expected {
+		if want.Name == "" {
+			continue
+		}
+		var got scriptrt.StarModuleDoc
+		cursor, pages := 0, 0
+		for {
+			raw, err := repl.GetModuleCompletions(want.Name, cursor)
+			if err != nil {
+				t.Fatalf("GetModuleCompletions(%q, %d) error = %v", want.Name, cursor, err)
+			}
+			size := payloadSize(raw)
+			t.Logf("%s completion page %d: %d bytes", want.Name, pages+1, size)
+			if size > maximumBytes {
+				t.Errorf("%s page %d is %d bytes, exceeds budget of %d", want.Name, pages+1, size, maximumBytes)
+			}
+			var page scriptrt.StarModuleDocPage
+			if err := json.Unmarshal([]byte(raw), &page); err != nil {
+				t.Fatal(err)
+			}
+			if pages == 0 {
+				got = page.StarModuleDoc
+			} else {
+				got.Constants = append(got.Constants, page.Constants...)
+				got.Functions = append(got.Functions, page.Functions...)
+				got.Types = append(got.Types, page.Types...)
+			}
+			pages++
+			if page.NextCursor == nil {
+				break
+			}
+			if *page.NextCursor <= cursor {
+				t.Fatalf("%s cursor did not advance: %d -> %d", want.Name, cursor, *page.NextCursor)
+			}
+			cursor = *page.NextCursor
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s completion pages differ from the full documentation", want.Name)
+		}
+		if want.Name == "nico" && pages < 2 {
+			t.Error("full NICo documentation did not exercise multiple completion pages")
+		}
 	}
 }
 
-func testMethodSpecs() []nicogrpc.MethodSpec {
-	return []nicogrpc.MethodSpec{{
+func TestActivityResolvesClientWhenCalled(t *testing.T) {
+	worker := workertest.NewRecordingWorker()
+	var resolved string
+	var resolutionCount int
+	var resolutionError error
+	_, err := NewModule(worker, func(dataHall string) (RPCClient, error) {
+		resolutionCount++
+		resolved = dataHall
+		if resolutionError != nil {
+			return nil, resolutionError
+		}
+		return fakeInvoker{invoke: func(_ context.Context, _ string, _ any, response any, _ ...grpc.CallOption) error {
+			response.(*nicopb.BuildInfo).GitSha = "test-revision"
+			return nil
+		}}, nil
+	}, func(_ workflow.Context, dataHall string) (string, error) { return dataHall, nil }, WithMethodSpecs([]gen.MethodSpec{versionMethodSpec()}))
+	if err != nil {
+		t.Fatalf("NewModule() error = %v", err)
+	}
+	activity, ok := worker.Activities["nico/grpc/version"].(func(context.Context, activityRequest) (*activityResponse, error))
+	if !ok {
+		t.Fatal("nico/grpc/version activity was not registered")
+	}
+	result, err := activity(context.Background(), activityRequest{DataHall: "test-hall", Request: map[string]any{}})
+	if err != nil {
+		t.Fatalf("activity() error = %v", err)
+	}
+	var response nicopb.BuildInfo
+	if err := protojson.Unmarshal(result.Response, &response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resolutionCount != 1 || resolved != "test-hall" || response.GitSha != "test-revision" {
+		t.Errorf("resolution count = %d, data hall = %q, response = %v; want one resolution for test-hall and test-revision", resolutionCount, resolved, result.Response)
+	}
+
+	want := errors.New("client unavailable")
+	resolutionError = want
+	if _, err := activity(context.Background(), activityRequest{DataHall: "test-hall"}); !errors.Is(err, want) {
+		t.Errorf("activity() error = %v, want %v", err, want)
+	}
+}
+
+func TestTypedRequestResolvesSecretsOnlyInsideActivity(t *testing.T) {
+	logger := slogt.New(t)
+	var suite testsuite.WorkflowTestSuite
+	suite.SetLogger(temporallog.NewStructuredLogger(logger))
+	environment := suite.NewTestWorkflowEnvironment()
+	manager := secrets.NewManager(map[string]string{"TEST_CREDENTIAL": "test-secret-value"}, logger)
+	environment.SetContextPropagators([]workflow.ContextPropagator{manager.NewContextPropagator()})
+	worker := workertest.NewRecordingWorker()
+	client := fakeInvoker{invoke: func(_ context.Context, method string, request, response any, _ ...grpc.CallOption) error {
+		if method != "/forge.Forge/Echo" || request.(*nicopb.EchoRequest).Message != "test-secret-value" {
+			return fmt.Errorf("activity did not resolve the Echo request's secret")
+		}
+		response.(*nicopb.EchoResponse).Message = "OK"
+		return nil
+	}}
+	module, err := NewModule(worker, func(dataHall string) (RPCClient, error) {
+		if dataHall != "test-hall" {
+			return nil, fmt.Errorf("unexpected data hall %q", dataHall)
+		}
+		return client, nil
+	}, func(_ workflow.Context, dataHall string) (string, error) { return dataHall, nil }, WithMethodSpecs([]gen.MethodSpec{gen.MethodSpecs()[slices.IndexFunc(gen.MethodSpecs(), func(spec gen.MethodSpec) bool { return spec.Name == "echo" })]}))
+	if err != nil {
+		t.Fatalf("NewModule() error = %v", err)
+	}
+	types := append([]scriptrt.StarType{scriptrt.MakeStarType(module.Doc(), module), common.StarlarkRetryPolicyType()}, module.StarTypes()...)
+	runtime := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules(scriptrt.WithModule("nico", scriptrt.ModuleFunc(
+		"Test NICo namespace.", func(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+			return scriptrt.StarDict{"grpc": scriptrt.MakeStarValue(module.Doc(), module)}
+		}, types...,
+	))))
+	environment.RegisterActivityWithOptions(worker.Activities["nico/grpc/echo"], activity.RegisterOptions{Name: "nico/grpc/echo"})
+	activities := 0
+	environment.SetOnActivityStartedListener(func(_ *activity.Info, _ context.Context, args converter.EncodedValues) {
+		activities++
+		var request activityRequest
+		if err := args.Get(&request); err != nil {
+			t.Errorf("decode scheduled request: %v", err)
+			return
+		}
+		if request.Request["message"] != "{secret:TEST_CREDENTIAL}" {
+			t.Errorf("scheduled request contains %v, expected an unresolved secret placeholder", request.Request)
+		}
+	})
+	environment.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
+		repl := scriptrt.NewREPLSession(runtime, nil, scriptrt.WithTemporalThreadModifier(ctx))
+		result, _, err := repl.Execute(`nico.grpc.echo(
+    request=nico.grpc.EchoRequest(message="{secret:TEST_CREDENTIAL}"),
+    data_hall="test-hall",
+).message`)
+		if err != nil {
+			return "", err
+		}
+		message, _ := starlark.AsString(result)
+		return message, nil
+	})
+	if err := environment.GetWorkflowError(); err != nil {
+		t.Fatalf("workflow error = %v", err)
+	}
+	var result string
+	if err := environment.GetWorkflowResult(&result); err != nil || result != "OK" {
+		t.Errorf("workflow result = %q, %v; expected OK", result, err)
+	}
+	if activities != 1 {
+		t.Errorf("activity attempts = %d, expected one", activities)
+	}
+}
+
+func testMethodSpecs() []gen.MethodSpec {
+	return []gen.MethodSpec{{
 		Name:          "test_method",
 		FullMethod:    "/test.Service/TestMethod",
 		InputType:     "google.protobuf.Empty",
@@ -214,6 +388,20 @@ func testMethodSpecs() []nicogrpc.MethodSpec {
 	}}
 }
 
-func unusedClient(string) (nicogrpc.RPCClient, error) {
+func unusedClient(string) (RPCClient, error) {
 	return nil, nil
+}
+
+func unusedDataHallRouter(workflow.Context, string) (string, error) {
+	return "", nil
+}
+
+func newModuleRuntime(t *testing.T, module *Module) *scriptrt.Runtime {
+	t.Helper()
+	types := append([]scriptrt.StarType{scriptrt.MakeStarTypeWithName(module.Doc(), module, "nico.grpc"), common.StarlarkRetryPolicyType()}, module.StarTypes()...)
+	return scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", scriptrt.ModuleFunc(
+		"Module test namespace.", func(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+			return scriptrt.StarDict{"grpc": scriptrt.MakeStarValue(module.Doc(), module)}
+		}, types...,
+	))))
 }

@@ -1,25 +1,29 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package nicogrpc_test
+package bindings_test
 
 import (
-	"encoding/json"
-	"reflect"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/neilotoole/slogt"
-	"go.temporal.io/sdk/converter"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc/bindings"
+	gen "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc/gen"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
+type constructorModule struct {
+	catalog *bindings.Catalog
+}
+
+func (m *constructorModule) Attrs() scriptrt.StarDict { return m.catalog.Constructors() }
+
 func TestMessageConstructors(t *testing.T) {
-	runtime := newMessageRuntime(t)
+	runtime := newBindingsRuntime(t)
 	tests := []struct {
 		name   string
 		script string
@@ -165,7 +169,7 @@ result = (duration.seconds == 1 and duration.nanos == 123)
 }
 
 func TestMessageConstructorsRejectInvalidFields(t *testing.T) {
-	runtime := newMessageRuntime(t)
+	runtime := newBindingsRuntime(t)
 	tests := []struct {
 		name    string
 		script  string
@@ -198,12 +202,12 @@ func TestMessageConstructorsRejectInvalidFields(t *testing.T) {
 }
 
 func TestMessageConstructorDocumentation(t *testing.T) {
-	runtime := newMessageRuntime(t)
+	runtime := newBindingsRuntime(t)
 	docs, err := scriptrt.GenerateModuleDocs(runtime, scriptrt.MarkdownDocGenerator())
 	if err != nil {
 		t.Fatalf("GenerateModuleDocs() error = %v", err)
 	}
-	for _, expected := range []string{"nico.grpc.MachineSearchConfig", "nico.grpc.RackId", "include_dpus", "All fields are optional", "oneof", "https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico"} {
+	for _, expected := range []string{"nico.grpc.MachineSearchConfig", "nico.grpc.RackId", "include_dpus", "All fields are optional", "oneof"} {
 		if !strings.Contains(docs, expected) {
 			t.Errorf("generated documentation is missing %q", expected)
 		}
@@ -213,7 +217,6 @@ func TestMessageConstructorDocumentation(t *testing.T) {
 		expected []string
 	}{
 		{"nico.grpc.MachineSearchConfig", []string{"include_dpus (bool)", "rack_id (nico.grpc.RackId)", "(optional)", "nico.grpc.MachineSearchConfig"}},
-		{"nico.grpc.find_machine_ids", []string{"request (nico.grpc.MachineSearchConfig)", "response (nico.grpc.MachineIdList)"}},
 	} {
 		help, helpErr := starlark.Call(
 			&starlark.Thread{Name: "help"}, scriptrt.MakeHelpBuiltin(runtime),
@@ -239,7 +242,7 @@ func TestMessageConstructorDocumentation(t *testing.T) {
 	if fieldType, fieldTypeErr := field.StarType(runtime); fieldTypeErr != nil || fieldType != "nico.grpc.RackId" {
 		t.Errorf("rack_id type = %q, %v; expected nico.grpc.RackId", fieldType, fieldTypeErr)
 	}
-	constructor := runtime.StarModules()["nico"].Types["nico.Module"].Attrs()["MachineSearchConfig"].(scriptrt.StarFn)
+	constructor := runtime.StarModules()["nico"].Types["nico.grpc"].Attrs()["MachineSearchConfig"].(scriptrt.StarFn)
 	params, err := constructor.Params(runtime)
 	if err != nil {
 		t.Fatalf("Params() error = %v", err)
@@ -261,90 +264,14 @@ func TestMessageConstructorDocumentation(t *testing.T) {
 	}
 }
 
-func TestMessageCompletionPages(t *testing.T) {
-	runtime := newMessageRuntime(t)
-	docs, err := scriptrt.GenerateModuleDocs(runtime, scriptrt.JSONDocGenerator())
-	if err != nil {
-		t.Fatalf("GenerateModuleDocs() error = %v", err)
-	}
-	// Use the same encoding as REPL query results, including JSON string escaping.
-	const maximumBytes = 2_000_000
-	payloadSize := func(raw string) int {
-		t.Helper()
-		payloads, payloadErr := converter.GetDefaultDataConverter().ToPayloads(raw)
-		if payloadErr != nil {
-			t.Fatalf("ToPayloads() error = %v", payloadErr)
-		}
-		return payloads.Size()
-	}
-	t.Logf("Unpaginated NICo completion payload: %d bytes", payloadSize(docs))
-	var expected scriptrt.StarDocs
-	if decodeErr := json.Unmarshal([]byte(docs), &expected); decodeErr != nil {
-		t.Fatal(decodeErr)
-	}
-	repl := scriptrt.NewREPLSession(runtime, nil)
-	index, err := repl.GetCompletions()
-	if err != nil {
-		t.Fatalf("GetCompletions() error = %v", err)
-	}
-	if size := payloadSize(index); size > maximumBytes {
-		t.Errorf("completion index is %d bytes, exceeds budget of %d", size, maximumBytes)
-	}
-	for _, want := range expected {
-		if want.Name == "" {
-			continue
-		}
-		var got scriptrt.StarModuleDoc
-		cursor, pages := 0, 0
-		for {
-			raw, err := repl.GetModuleCompletions(want.Name, cursor)
-			if err != nil {
-				t.Fatalf("GetModuleCompletions(%q, %d) error = %v", want.Name, cursor, err)
-			}
-			size := payloadSize(raw)
-			t.Logf("%s completion page %d: %d bytes", want.Name, pages+1, size)
-			if size > maximumBytes {
-				t.Errorf("%s page %d is %d bytes, exceeds budget of %d", want.Name, pages+1, size, maximumBytes)
-			}
-			var page scriptrt.StarModuleDocPage
-			if err := json.Unmarshal([]byte(raw), &page); err != nil {
-				t.Fatal(err)
-			}
-			if pages == 0 {
-				got = page.StarModuleDoc
-			} else {
-				got.Constants = append(got.Constants, page.Constants...)
-				got.Functions = append(got.Functions, page.Functions...)
-				got.Types = append(got.Types, page.Types...)
-			}
-			pages++
-			if page.NextCursor == nil {
-				break
-			}
-			if *page.NextCursor <= cursor {
-				t.Fatalf("%s cursor did not advance: %d -> %d", want.Name, cursor, *page.NextCursor)
-			}
-			cursor = *page.NextCursor
-		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s completion pages differ from the full documentation", want.Name)
-		}
-		if want.Name == "nico" && pages < 2 {
-			t.Error("full NICo documentation did not exercise multiple completion pages")
-		}
-	}
-}
-
-func newMessageRuntime(t *testing.T) *scriptrt.Runtime {
+func newBindingsRuntime(t *testing.T) *scriptrt.Runtime {
 	t.Helper()
-	module, err := nico.NewModule(testNICOConfig(), workertest.NewRecordingWorker())
-	if err != nil {
-		t.Fatalf("nico.NewModule() error = %v", err)
-	}
-	t.Cleanup(func() {
-		if err := module.Close(); err != nil {
-			t.Errorf("nico.Close() error = %v", err)
-		}
-	})
-	return scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", module)))
+	catalog := bindings.NewCatalog(gen.MethodSpecs())
+	module := &constructorModule{catalog: catalog}
+	types := append([]scriptrt.StarType{scriptrt.MakeStarTypeWithName("NICo gRPC constructors.", module, "nico.grpc")}, catalog.StarTypes()...)
+	return scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", scriptrt.ModuleFunc(
+		"Constructor test namespace.", func(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+			return scriptrt.StarDict{"grpc": scriptrt.MakeStarValue("", module)}
+		}, types...,
+	))))
 }

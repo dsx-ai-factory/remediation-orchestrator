@@ -1,25 +1,26 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package nicogrpc_test
+package common_test
 
 import (
-	"io"
 	"log/slog"
 	"math"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
+	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
 func TestNewRetryPolicy(t *testing.T) {
-	policy, err := nicogrpc.NewRetryPolicy(4, 2*time.Second, 1.5, 30*time.Second)
+	policy, err := common.NewRetryPolicy(4, 2*time.Second, 1.5, 30*time.Second)
 	if err != nil {
 		t.Fatalf("NewRetryPolicy() error = %v", err)
 	}
@@ -38,7 +39,7 @@ func TestNewRetryPolicy(t *testing.T) {
 }
 
 func TestNewRetryPolicyAcceptsTemporalDefaults(t *testing.T) {
-	policy, err := nicogrpc.NewRetryPolicy(1, 0, 0, 0)
+	policy, err := common.NewRetryPolicy(1, 0, 0, 0)
 	if err != nil {
 		t.Fatalf("NewRetryPolicy() error = %v", err)
 	}
@@ -102,7 +103,7 @@ func TestNewRetryPolicyRejectsInvalidValues(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			_, err := nicogrpc.NewRetryPolicy(
+			_, err := common.NewRetryPolicy(
 				test.maximumAttempts,
 				test.initialInterval,
 				test.backoffCoefficient,
@@ -116,39 +117,13 @@ func TestNewRetryPolicyRejectsInvalidValues(t *testing.T) {
 }
 
 func TestNewRetryPolicyFromStarlark(t *testing.T) {
-	policy, err := nicogrpc.NewRetryPolicy(4, 2*time.Second, 1.5, 30*time.Second)
+	policy, err := common.NewRetryPolicy(4, 2*time.Second, 1.5, 30*time.Second)
 	if err != nil {
 		t.Fatalf("NewRetryPolicy() error = %v", err)
 	}
-	module, err := nico.NewModule(&nico.ModuleConfig{
-		DisableNICoREST:     true,
-		AdminGRPCAuthority:  "nico.example.test",
-		AdminClientCertPath: "/run/secrets/client.crt",
-		AdminClientKeyPath:  "/run/secrets/client.key",
-		AdminRootCAPath:     "/run/secrets/ca.crt",
-		DataHalls: []nico.DataHallConfig{{
-			Cluster:       "test-hall",
-			AdminGRPCAddr: "nico.example.test:443",
-		}},
-	}, workertest.NewRecordingWorker())
-	if err != nil {
-		t.Fatalf("nico.NewModule() error = %v", err)
-	}
-	t.Cleanup(func() {
-		if closeErr := module.Close(); closeErr != nil {
-			t.Errorf("nico.Close() error = %v", closeErr)
-		}
-	})
-	runtime := scriptrt.NewRuntimeWithModules(
-		slog.New(slog.NewTextHandler(io.Discard, nil)),
-		scriptrt.NewModules(scriptrt.WithModule("nico", module)),
-	)
-	value, err := scriptrt.MakeStarValue("test retry policy", policy).ToStarValue(runtime, "retry")
-	if err != nil {
-		t.Fatalf("ToStarValue() error = %v", err)
-	}
+	value := retryPolicyStarValue(t, policy)
 
-	converted, err := nicogrpc.NewRetryPolicyFromStarlark(value)
+	converted, err := common.NewRetryPolicyFromStarlark(value)
 	if err != nil {
 		t.Fatalf("NewRetryPolicyFromStarlark() error = %v", err)
 	}
@@ -156,24 +131,59 @@ func TestNewRetryPolicyFromStarlark(t *testing.T) {
 		t.Errorf("NewRetryPolicyFromStarlark() = %p, expected %p", converted, policy)
 	}
 
-	converted, err = nicogrpc.NewRetryPolicyFromStarlark(starlark.None)
+	converted, err = common.NewRetryPolicyFromStarlark(starlark.None)
 	if err != nil || converted != nil {
 		t.Errorf("NewRetryPolicyFromStarlark(None) = (%+v, %v), expected (nil, nil)", converted, err)
 	}
 
-	_, err = nicogrpc.NewRetryPolicyFromStarlark(nil)
+	_, err = common.NewRetryPolicyFromStarlark(nil)
 	if err == nil || !strings.Contains(err.Error(), "cannot be nil") {
 		t.Errorf("NewRetryPolicyFromStarlark(nil) error = %v, expected nil-value error", err)
 	}
 
-	_, err = nicogrpc.NewRetryPolicyFromStarlark(starlark.String("invalid"))
-	if err == nil || !strings.Contains(err.Error(), "policy from nico.grpc") {
+	_, err = common.NewRetryPolicyFromStarlark(starlark.String("invalid"))
+	if err == nil || !strings.Contains(err.Error(), "policy from nico.grpc or nico.rest") {
 		t.Errorf("NewRetryPolicyFromStarlark(invalid) error = %v, expected type error", err)
 	}
 }
 
+func TestActivityOptionsFromStarlark(t *testing.T) {
+	policy, err := common.NewRetryPolicy(3, time.Second, 2, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := retryPolicyStarValue(t, policy)
+
+	for _, test := range []struct {
+		name         string
+		value        starlark.Value
+		wantAttempts int32
+		wantOptions  int
+	}{
+		{name: "omitted policy", value: starlark.None, wantAttempts: 7},
+		{name: "explicit policy", value: value, wantAttempts: 3, wantOptions: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			options, err := common.ActivityOptionsFromStarlark(test.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(options) != test.wantOptions {
+				t.Fatalf("option count = %d, want %d", len(options), test.wantOptions)
+			}
+			activityOptions := workflow.ActivityOptions{RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 7}}
+			for _, option := range options {
+				option(&activityOptions)
+			}
+			if activityOptions.RetryPolicy.MaximumAttempts != test.wantAttempts {
+				t.Fatalf("retry policy = %+v", activityOptions.RetryPolicy)
+			}
+		})
+	}
+}
+
 func TestRetryPolicyAsTemporalPolicy(t *testing.T) {
-	policy := &nicogrpc.RetryPolicy{
+	policy := &common.RetryPolicy{
 		InitialInterval:    2 * time.Second,
 		BackoffCoefficient: 1.5,
 		MaximumInterval:    30 * time.Second,
@@ -195,7 +205,7 @@ func TestRetryPolicyAsTemporalPolicy(t *testing.T) {
 }
 
 func TestStarlarkRetryPolicyParam(t *testing.T) {
-	param := nicogrpc.StarlarkRetryPolicyParam()
+	param := common.StarlarkRetryPolicyParam()
 	if param.Name != "retry" {
 		t.Errorf("Name = %q, expected retry", param.Name)
 	}
@@ -205,4 +215,19 @@ func TestStarlarkRetryPolicyParam(t *testing.T) {
 	if param.Default != starlark.None {
 		t.Errorf("Default = %v, expected None", param.Default)
 	}
+}
+
+func retryPolicyStarValue(t *testing.T, policy *common.RetryPolicy) starlark.Value {
+	t.Helper()
+	runtime := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico",
+		scriptrt.ModuleFunc("NICo retry policies.", func(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+			return common.StarlarkRetryPolicyBindings()
+		}, common.StarlarkRetryPolicyType()),
+	)))
+	value, err := scriptrt.MakeStarValue("test retry policy", policy).ToStarValue(runtime, "retry")
+	if err != nil {
+		t.Fatalf("ToStarValue() error = %v", err)
+	}
+
+	return value
 }

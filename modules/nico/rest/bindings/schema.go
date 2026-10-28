@@ -40,58 +40,6 @@ type Schema struct {
 	MaxLength   *int               `json:"maxLength"`
 }
 
-// Parameter keeps HTTP placement separate from request types so serialization
-// preserves the native API contract.
-type Parameter struct {
-	Name    string `json:"name"`
-	In      string `json:"in"`
-	Explode bool   `json:"explode"`
-}
-
-// Operation ties request types to HTTP routes and status-specific schemas so
-// each response can be decoded according to the API contract.
-type Operation struct {
-	Name        string             `json:"name"`
-	Method      string             `json:"method"`
-	Path        string             `json:"path"`
-	Description string             `json:"description"`
-	Request     string             `json:"request"`
-	Response    string             `json:"response"`
-	Parameters  []Parameter        `json:"parameters"`
-	Responses   map[string]*Schema `json:"responses"`
-	Paginated   bool               `json:"paginated"`
-}
-
-// Catalog keeps validation and documentation tied to the same pinned schema
-// as the generated types.
-type Catalog struct {
-	Version      string             `json:"version"`
-	SourceSHA256 string             `json:"source_sha256"`
-	Schemas      map[string]*Schema `json:"schemas"`
-	Operations   []Operation        `json:"operations"`
-}
-
-// NewCatalog uses the embedded catalog so workers need no external schema file
-// or NICo connection at startup.
-func NewCatalog() (*Catalog, error) {
-	var c Catalog
-	if err := json.Unmarshal(gen.Catalog(), &c); err != nil {
-		return nil, fmt.Errorf("nico.rest: decode generated catalog: %w", err)
-	}
-
-	return &c, nil
-}
-
-// ValidateRequest rejects mismatched types and invalid field values before
-// a request is scheduled as an activity.
-func (c *Catalog) ValidateRequest(op Operation, request Record) error {
-	if request.RESTType() != op.Request {
-		return fmt.Errorf("nico.rest.%s: request must be %s, got %s", op.Name, op.Request, request.RESTType())
-	}
-
-	return c.validate(c.Schemas[request.RESTType()], request.RESTFields())
-}
-
 func (c *Catalog) deref(s *Schema) *Schema {
 	if s != nil && s.Ref != "" {
 		return c.Schemas[s.Ref]

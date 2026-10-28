@@ -16,6 +16,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
 	nicogrpc "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
 	nicorest "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/ssaauth"
@@ -290,30 +291,20 @@ func routeError(msg string) error {
 	return temporal.NewNonRetryableApplicationError(msg, nicoAPIErrorType, nil)
 }
 
-type dataHallDecision struct {
-	Cluster string
-	Error   string
-}
-
 // routeDataHall records the chosen connection or rejection so a replay never
 // consults changed module configuration. Activities still require a currently
 // configured connection when they execute; the marker does not retain one.
 func (m *Module) routeDataHall(ctx workflow.Context, dataHall string) (string, error) {
-	var decision dataHallDecision
-	err := workflow.SideEffect(ctx, func(workflow.Context) interface{} {
-		entry, err := m.activities.routeEntry(dataHall)
-		if err != nil {
-			return dataHallDecision{Error: err.Error()}
-		}
-		return dataHallDecision{Cluster: entry.cluster}
-	}).Get(&decision)
+	return common.RecordDataHallRoute(ctx, dataHall, m.activities.resolveDataHall)
+}
+
+func (a *activities) resolveDataHall(dataHall string) (string, error) {
+	entry, err := a.routeEntry(dataHall)
 	if err != nil {
-		return "", fmt.Errorf("decode data hall route: %w", err)
+		return "", err
 	}
-	if decision.Error != "" {
-		return "", routeError(decision.Error)
-	}
-	return decision.Cluster, nil
+
+	return entry.cluster, nil
 }
 
 func (a *activities) hallNames() string {

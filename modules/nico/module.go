@@ -11,6 +11,7 @@ import (
 
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common"
 	nicogrpc "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc"
 	nicorest "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/rest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dpurecovery"
@@ -198,7 +199,7 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 
 	if m.activities.hasGRPCClient() {
 		m.grpc, err = nicogrpc.NewModule(
-			w, m.activities.resolveGRPCClient, nicogrpc.WithRequestTimeout(cfg.requestTimeout()),
+			w, m.activities.resolveGRPCClient, m.routeDataHall, nicogrpc.WithRequestTimeout(cfg.requestTimeout()),
 		)
 		if err != nil {
 			return nil, fmt.Errorf("nico module: grpc: %w", err)
@@ -325,6 +326,9 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 	types = append(types, claimedNodeStarTypes()...)
 	types = append(types, operatingSystemStarTypes()...)
 	types = append(types, sshStarTypes()...)
+	if m.grpc != nil || m.rest != nil {
+		types = append(types, common.StarlarkRetryPolicyType())
+	}
 	if m.grpc != nil {
 		types = append(types, scriptrt.MakeStarType(m.grpc.Doc(), m.grpc))
 		types = append(types, m.grpc.StarTypes()...)

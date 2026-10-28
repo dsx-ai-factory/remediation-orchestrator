@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "gen",
+    srcs = [
+        "messages_generated.go",
+        "methods_generated.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc/gen",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/scriptrt",
+        "@com_github_nvidia_infra_controller_rest_api//proto/core/gen/v1:gen",
+        "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//types/known/durationpb",
+        "@org_golang_google_protobuf//types/known/emptypb",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)

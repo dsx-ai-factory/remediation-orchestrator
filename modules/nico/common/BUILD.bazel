@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "common",
+    srcs = [
+        "activities.go",
+        "data_hall.go",
+        "retry_policy.go",
+        "secrets.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/common",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/scriptrt",
+        "//sdk/secrets",
+        "//sdk/temporalutil",
+        "//third_party/starlark-go/starlark",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)
+
+go_test(
+    name = "common_test",
+    srcs = [
+        "activities_test.go",
+        "data_hall_test.go",
+        "retry_policy_test.go",
+        "secrets_test.go",
+    ],
+    deps = [
+        ":common",
+        "//sdk/scriptrt",
+        "//third_party/starlark-go/starlark",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
+        "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
+    ],
+)

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package nicorest
+package common
 
 import (
 	"context"
@@ -16,7 +16,23 @@ import (
 
 var secretPlaceholderPattern = regexp.MustCompile(`\{secret:([A-Za-z0-9_-]+)\}`)
 
-func secretNamesFromRequest(request map[string]any) ([]string, error) {
+// ProvideRequestSecrets propagates only referenced secrets to the activity,
+// keeping their plaintext values out of the workflow's serialized request.
+func ProvideRequestSecrets(ctx workflow.Context, request map[string]any) (workflow.Context, error) {
+	names, err := SecretNamesFromRequest(request)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return ctx, nil
+	}
+
+	return secrets.Provide(ctx, names), nil
+}
+
+// SecretNamesFromRequest validates placeholders and returns sorted, unique names
+// so workflow secret propagation is deterministic.
+func SecretNamesFromRequest(request map[string]any) ([]string, error) {
 	names := make(map[string]struct{})
 	if err := collectSecretNames(request, names); err != nil {
 		return nil, err
@@ -25,7 +41,9 @@ func secretNamesFromRequest(request map[string]any) ([]string, error) {
 	return workflow.DeterministicKeys(names), nil
 }
 
-func expandSecretPlaceholders(ctx context.Context, request map[string]any) (map[string]any, error) {
+// ExpandSecretPlaceholders resolves placeholders from activity secrets in a copy
+// of the request, keeping plaintext values out of workflow inputs.
+func ExpandSecretPlaceholders(ctx context.Context, request map[string]any) (map[string]any, error) {
 	if request == nil {
 		return nil, nil
 	}

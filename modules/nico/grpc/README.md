@@ -1,17 +1,20 @@
 # Generated NICo gRPC bindings
 
-`nico.grpc` exposes every method in the generated `forge.Forge` service that
-takes one request and returns one response. Each method becomes a Temporal
-activity and a Starlark function. The bindings come from the Core gRPC schema;
-there is no hand-written function list.
+`nico.grpc` turns the unary methods in `forge.Forge` into Starlark functions and
+Temporal activities. Streaming RPCs are excluded because an activity needs a
+single call/result boundary. The catalog matches the pinned Core protobuf
+dependency, currently `infra-controller` revision `4b53b3ee95c8`; a server that
+lacks a generated RPC returns gRPC `Unimplemented`.
 
-The checked-in catalog targets `infra-controller` revision
-`4b53b3ee95c8`, matching Remediation Orchestrator's existing Core protobuf dependency. Older
-NICo deployments can use the same bindings when they remain protobuf wire
-compatible. Calling an RPC that the server does not implement returns the
-normal gRPC `Unimplemented` error.
+`gen/` owns the generated method catalog and message wrappers. `bindings/` owns
+protobuf constructors and Starlark values; this package connects them to activities
+and the configured NICo clients. The generated Go package is named `nicogrpcgen`
+so REST and gRPC models with the same name remain distinct in Starlark type lookup.
 
-## Configuration
+## Configure a connection
+
+The parent `nico` module owns data-hall connections. Generated calls reuse the
+connections used by `nico.admin_*`, including Agent routes. For direct gRPC access:
 
 ```toml
 [modules.nico]
@@ -27,96 +30,61 @@ cluster = "forge-site"
 admin_grpc_addr = "nico.example.test:443"
 ```
 
-`nico.grpc` uses the same per-data-hall gRPC connections as the existing
-`nico.admin_*` functions, whether they connect directly to NICo or through an
-Agent. It is exposed when at least one data hall has a gRPC connection
-configured. A connection is initialized lazily when an RPC targets that hall.
-The client certificate and key are read during each TLS handshake so rotated
-credentials are used when gRPC reconnects.
+`nico.grpc` is exposed when a data hall has a gRPC connection. Connections open
+lazily, and each TLS handshake reads the certificate and key again so reconnects
+use rotated credentials. Legacy `nico` functions remain available; REST-backed
+functions still require a REST connection.
 
-With one data hall, `data_hall` may be omitted. With multiple data halls, pass
-the configured `cluster` name explicitly. The existing `nico` bindings remain
-available, but REST-backed calls require a REST connection. When no gRPC
-connection is configured, `nico.grpc` is not exposed. Mixed configurations are
-allowed: a call targeting a REST-only data hall fails rather than using another
-hall's gRPC connection. To mix direct admin gRPC and REST-only halls, configure
-admin TLS fields on each gRPC-enabled hall rather than at the top level; shared
-admin TLS fields are inherited by every non-Agent hall, which then requires an
-`admin_grpc_addr`.
+With one hall, `data_hall` may be omitted; otherwise pass its configured `cluster`
+name. Calls to a hall without gRPC fail rather than selecting another connection.
+For mixed direct gRPC and REST-only halls, set admin TLS fields on each gRPC hall:
+shared admin TLS fields are inherited by every non-Agent hall and require each to
+have an `admin_grpc_addr`.
 
-The shared `request_timeout` applies to REST and generated gRPC calls. When
-gRPC is enabled, it must be positive and shorter than the one-minute activity
-start-to-close timeout; its default is 30 seconds.
+The shared `request_timeout` bounds REST and generated gRPC requests. With gRPC
+enabled, it must be positive and shorter than the one-minute activity limit; its
+default is thirty seconds. Calls make one attempt unless a retry policy is passed.
 
-## Starlark
+## Call from Starlark
 
-### Message constructors
-
-The generated message types expose protobuf fields as attributes:
-
-```python
-request = nico.grpc.MachineSearchConfig(
-    include_dpus=True,
-    rack_id=nico.grpc.RackId(id="rack-1"),
-)
-print(request.rack_id.id)
-help(nico.grpc.MachineSearchConfig)
-```
-
-REPL help and autocomplete include constructor field parameters, return types,
-protobuf comments, and model field listings. Module documentation is fetched in
-pages so the full catalog can exceed Temporal's per-query response limit.
-
-All constructor fields are optional. Omitted scalar fields use protobuf
-defaults; omitted presence-aware fields are `None`. For a `oneof`, supply at
-most one alternative. An explicit empty string, `False`, or zero still counts
-as a supplied value. Protobuf decoding rejects incompatible values and
-conflicting alternatives. Messages and their containers are read-only.
-
-### RPC calls
-
-Each RPC name is converted to snake case. Its `request` argument is required
-and must be the corresponding generated message, even when no fields are
-needed. Dictionaries, `None`, and other message types are rejected. Responses
-are generated objects whose fields can be accessed as attributes:
+Each RPC requires its generated request object, including RPCs with no input
+fields. Responses are typed objects with protobuf field names:
 
 ```python
 build = nico.grpc.version(request=nico.grpc.VersionRequest())
 print(build.build_version)
 
-# Equivalent when naming the configured data hall explicitly:
-build = nico.grpc.version(
-    request=nico.grpc.VersionRequest(),
-    data_hall="forge-site",
-)
-
 machines = nico.grpc.find_machine_ids(
-    request=nico.grpc.MachineSearchConfig(include_dpus=True),
+    request=nico.grpc.MachineSearchConfig(
+        include_dpus=True,
+        rack_id=nico.grpc.RackId(id="rack-1"),
+    ),
+    data_hall="forge-site",
+    retry=nico.grpc.retry_policy(2),
 )
 for machine in machines.machine_ids:
     print(machine.id)
 ```
 
-Generated calls make one attempt by default. For an operation that is safe to
-retry, callers can opt in with `retry=nico.grpc.retry_policy(2)`. The
-`nico.grpc.retry_until_timeout` policy removes the attempt limit, while the
-activity timeout still bounds retries.
+Opt into retries only for operations that are safe to repeat.
+`nico.grpc.retry_until_timeout` removes the attempt limit while retaining the
+overall activity timeout.
 
-Enums accept their protobuf names or integer values. Known enum values are
-returned as names; unknown values remain integers. Integer fields, including
-64-bit values, use Starlark integers. Byte fields use Starlark bytes, such as
-`b"data"`. Protobuf JSON encoding is handled internally.
+Constructor fields are optional. Omitted scalars use protobuf defaults;
+`None` leaves presence-aware fields unset. For a `oneof`, supply at most one
+alternative; an explicit empty string, `False`, or zero still selects it. Messages
+and their containers are read-only. Enums accept names or integers, integer fields
+retain 64-bit precision, and byte fields use Starlark bytes such as `b"data"`.
+Known enum values return names; unknown values remain integers.
 
-For a string request field containing a credential, use `{secret:NAME}` in
-place of the value, including inside nested messages or lists. The request
-recorded in Temporal history contains the placeholder, not the resolved
-secret. The activity resolves it through Remediation Orchestrator's secret manager immediately
-before protobuf conversion. Activity responses are recorded normally,
-including any credentials returned by the server.
+Use `help(nico.grpc.MachineSearchConfig)` or REPL autocomplete for constructor
+parameters, types, and protobuf documentation. Completion pages keep the full
+catalog within Temporal's per-query response limit.
 
-Streaming RPCs are listed in `generatedSkippedStreamingMethods` and are not
-registered as activities because a long-lived bidirectional stream does not
-fit the activity call/result model.
+For credential-bearing request strings, use `{secret:NAME}`, including inside
+nested messages or lists. Temporal records the placeholder; the activity resolves
+it through the secret manager immediately before protobuf conversion. Responses
+are recorded normally, including credentials returned by the server.
 
 ## Regeneration
 
@@ -130,11 +98,10 @@ EXECUTION_ROOT="$(bazel info execution_root)"
 GENERATOR_OUTPUT="$(bazel cquery --output=files //tools/nico/nico-grpc-gen:protoc-gen-maestro-grpc)"
 GENERATOR="${EXECUTION_ROOT}/${GENERATOR_OUTPUT}"
 buf generate /path/to/infra-controller/rest-api/proto/core/src/v1 --template \
-  "{\"version\":\"v2\",\"plugins\":[{\"local\":\"${GENERATOR}\",\"out\":\"modules/nico/grpc\",\"opt\":[\"package=nicogrpc\",\"output_import_path=MODULE_IMPORT_PATH/modules/nico/grpc\",\"client_import_path=github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1\",\"service=forge.Forge\",\"source_revision=REVISION\",\"filename=methods_generated.go\",\"documentation_overrides=modules/nico/grpc/documentation_overrides.json\"]}]}"
+  "{\"version\":\"v2\",\"plugins\":[{\"local\":\"${GENERATOR}\",\"out\":\"remediation-orchestrator/modules/nico/grpc/gen\",\"opt\":[\"package=nicogrpcgen\",\"output_import_path=github.com/dsx-ai-factory/remediation-orchestrator/modules/nico/grpc/gen\",\"client_import_path=github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1\",\"service=forge.Forge\",\"source_revision=REVISION\",\"filename=methods_generated.go\",\"documentation_overrides=remediation-orchestrator/modules/nico/grpc/documentation_overrides.json\"]}]}"
 ```
 
-Replace `MODULE_IMPORT_PATH` with the module path declared in this repository's
-`go.mod`, and replace `REVISION` with the immutable source revision. Buf is the
+Replace `REVISION` with the immutable source revision. Buf is the
 only host tool required by this command; Bazel supplies the Go toolchain and
 builds the plugin.
 

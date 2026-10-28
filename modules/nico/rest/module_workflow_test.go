@@ -25,6 +25,7 @@ type dataHallRESTFixture struct {
 	server       *httptest.Server
 	pages        chan int
 	updates      chan map[string]any
+	pageAttempts atomic.Int32
 }
 
 func newDataHallRESTFixture(t *testing.T, name string, machineCount int, message string) *dataHallRESTFixture {
@@ -46,8 +47,13 @@ func newDataHallRESTFixture(t *testing.T, name string, machineCount int, message
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v2/org/test-org/nico/machine":
 			query := r.URL.Query()
-			if query.Has("siteId") || query.Has("data_hall") || query.Get("includeMetadata") != "false" || query.Get("pageSize") != "1" || query.Get("orderBy") != "ID_ASC" {
+			if query.Has("siteId") || query.Has("data_hall") || query.Has("retry") || query.Get("includeMetadata") != "false" || query.Get("pageSize") != "1" || query.Get("orderBy") != "ID_ASC" {
 				t.Errorf("%s: unexpected pagination/filter query: %v", name, query)
+			}
+
+			if fixture.pageAttempts.Add(1) == 1 {
+				http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+				return
 			}
 
 			number, err := strconv.Atoi(query.Get("pageNumber"))
@@ -200,6 +206,9 @@ func testModuleWorkflowAcrossDataHalls(t *testing.T, firstCount, secondCount int
 		}
 
 		pageCount := max(1, hall.machineCount)
+		if attempts := hall.pageAttempts.Load(); attempts != int32(pageCount+1) {
+			t.Errorf("%s: page attempts = %d, expected %d including one retry", hall.name, attempts, pageCount+1)
+		}
 		pagination, ok := result.Pagination[hall.name]
 		if !ok || pagination.PageNumber != pageCount || pagination.HasNext {
 			t.Errorf("%s: final pagination=%+v, present=%t", hall.name, pagination, ok)

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package nicogrpc
+package common
 
 import (
 	"fmt"
@@ -11,10 +11,11 @@ import (
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
-// RetryPolicy configures Temporal retries for one NICo gRPC activity.
+// RetryPolicy configures Temporal retries for one NICo activity.
 type RetryPolicy struct {
 	// InitialInterval is the delay before the first retry. Zero uses Temporal's default.
 	InitialInterval time.Duration
@@ -34,20 +35,21 @@ func NewRetryPolicy(
 	maximumInterval time.Duration,
 ) (*RetryPolicy, error) {
 	if maximumAttempts < 1 || maximumAttempts > math.MaxInt32 {
-		return nil, fmt.Errorf("nico.grpc: retry maximum_attempts must be between one and %d; use retry_until_timeout for no attempt limit", math.MaxInt32)
+		return nil, fmt.Errorf("nico: retry maximum_attempts must be between one and %d; use retry_until_timeout for no attempt limit", math.MaxInt32)
 	}
 	if initialInterval < 0 {
-		return nil, fmt.Errorf("nico.grpc: retry initial_interval cannot be negative")
+		return nil, fmt.Errorf("nico: retry initial_interval cannot be negative")
 	}
 	if math.IsNaN(backoffCoefficient) || math.IsInf(backoffCoefficient, 0) || (backoffCoefficient != 0 && backoffCoefficient < 1) {
-		return nil, fmt.Errorf("nico.grpc: retry backoff_coefficient must be zero or a finite value of at least one")
+		return nil, fmt.Errorf("nico: retry backoff_coefficient must be zero or a finite value of at least one")
 	}
 	if maximumInterval < 0 {
-		return nil, fmt.Errorf("nico.grpc: retry maximum_interval cannot be negative")
+		return nil, fmt.Errorf("nico: retry maximum_interval cannot be negative")
 	}
 	if initialInterval > 0 && maximumInterval > 0 && maximumInterval < initialInterval {
-		return nil, fmt.Errorf("nico.grpc: retry maximum_interval cannot be less than initial_interval")
+		return nil, fmt.Errorf("nico: retry maximum_interval cannot be less than initial_interval")
 	}
+
 	return &RetryPolicy{
 		InitialInterval:    initialInterval,
 		BackoffCoefficient: backoffCoefficient,
@@ -56,9 +58,8 @@ func NewRetryPolicy(
 	}, nil
 }
 
-// NewRetryPolicyForStarlark adapts NewRetryPolicy to the function signature
-// required by scriptrt.MakeStarFn. The Starlark thread is required for binding
-// and documentation generation, but retry policy construction does not use it.
+// NewRetryPolicyForStarlark accepts a thread so pure policy construction also
+// works during validation and script initialization, outside a workflow.
 func NewRetryPolicyForStarlark(
 	_ *starlark.Thread,
 	maximumAttempts int64,
@@ -72,7 +73,7 @@ func NewRetryPolicyForStarlark(
 // NewRetryPolicyFromStarlark converts a Starlark retry policy value.
 func NewRetryPolicyFromStarlark(value starlark.Value) (*RetryPolicy, error) {
 	if value == nil {
-		return nil, fmt.Errorf("nico.grpc: retry policy value cannot be nil")
+		return nil, fmt.Errorf("nico: retry policy value cannot be nil")
 	}
 	// None intentionally represents an omitted optional retry policy.
 	if value == starlark.None {
@@ -81,12 +82,13 @@ func NewRetryPolicyFromStarlark(value starlark.Value) (*RetryPolicy, error) {
 
 	converted, err := scriptrt.FromStarValue(value)
 	if err != nil {
-		return nil, fmt.Errorf("nico.grpc: convert retry policy: %w", err)
+		return nil, fmt.Errorf("nico: convert retry policy: %w", err)
 	}
 	policy, ok := converted.(*RetryPolicy)
 	if !ok {
-		return nil, fmt.Errorf("nico.grpc: retry must be None or a policy from nico.grpc, got %s", value.Type())
+		return nil, fmt.Errorf("nico: retry must be None or a policy from nico.grpc or nico.rest, got %s", value.Type())
 	}
+
 	return policy, nil
 }
 
@@ -110,12 +112,59 @@ func (p *RetryPolicy) Attrs() scriptrt.StarDict {
 	}
 }
 
+// ActivityOptionsFromStarlark leaves registration defaults intact for an omitted
+// retry policy and otherwise applies the caller's policy to this activity only.
+func ActivityOptionsFromStarlark(retry starlark.Value) ([]temporalutil.ActivityOption, error) {
+	policy, err := NewRetryPolicyFromStarlark(retry)
+	if err != nil {
+		return nil, err
+	}
+	if policy == nil {
+		return nil, nil
+	}
+
+	return []temporalutil.ActivityOption{
+		temporalutil.WithActivityRetryPolicy(policy.AsTemporalPolicy()),
+	}, nil
+}
+
 // StarlarkRetryPolicyParam describes an optional retry policy parameter.
 func StarlarkRetryPolicyParam() scriptrt.Param {
 	return scriptrt.Param{
 		Name:     "retry",
-		Doc:      "Temporal activity retry policy. None uses nico.grpc.no_retry.",
+		Doc:      "Temporal activity retry policy. None disables automatic retries.",
 		Optional: true,
 		Default:  starlark.None,
+	}
+}
+
+// StarlarkRetryPolicyType registers one shared type independently of generated models.
+func StarlarkRetryPolicyType() scriptrt.StarType {
+	return scriptrt.MakeStarTypeWithName("Temporal retry policy for one NICo activity.", &RetryPolicy{}, "nico.RetryPolicy")
+}
+
+// StarlarkRetryPolicyBindings exposes the same constructors and presets in both modules.
+func StarlarkRetryPolicyBindings() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"no_retry": scriptrt.MakeStarValue(
+			"Disable automatic retries for a NICo call.",
+			&RetryPolicy{MaximumAttempts: 1},
+		),
+		"retry_until_timeout": scriptrt.MakeStarValue(
+			"Remove the attempt limit for a NICo call; its activity timeout still bounds retries.",
+			&RetryPolicy{MaximumAttempts: 0},
+		),
+		"retry_policy": scriptrt.MakeStarFn(
+			"Build a bounded Temporal activity retry policy for a NICo call. Zero interval and backoff values use Temporal defaults.",
+			[]scriptrt.Param{
+				{Name: "maximum_attempts", Doc: "Maximum activity attempts; one disables retries."},
+				{Name: "initial_interval", Doc: "Delay before the first retry.", Optional: true, Default: time.Duration(0)},
+				{Name: "backoff_coefficient", Doc: "Multiplier applied to each retry delay.", Optional: true, Default: float64(0)},
+				{Name: "maximum_interval", Doc: "Maximum delay between retries.", Optional: true, Default: time.Duration(0)},
+			},
+			[]scriptrt.Return{{Name: "policy", Doc: "Retry policy accepted by every NICo REST and gRPC function."}},
+			NewRetryPolicyForStarlark,
+			scriptrt.AllowDuringValidation(),
+		),
 	}
 }

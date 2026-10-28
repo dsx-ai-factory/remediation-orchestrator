@@ -64,6 +64,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules/nico/common",
         "//modules/nico/grpc",
         "//modules/nico/rest",
         "//sdk/agentrelay/callhome",

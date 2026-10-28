@@ -69,6 +69,10 @@ def list_all_machines(data_hall, page_size = 100):
 def get_machine_page(data_hall, page_number = 1, page_size = 100):
     return nico.rest.get_all_machine(
         data_hall = data_hall,
+        retry = nico.rest.retry_policy(
+            maximum_attempts = 2,
+            initial_interval = time.parse_duration("100ms"),
+        ),
         request = nico.rest.GetAllMachineRequest(
             includeMetadata = False,
             pageNumber = page_number,
