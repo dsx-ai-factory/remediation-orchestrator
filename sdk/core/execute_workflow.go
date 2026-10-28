@@ -398,6 +398,7 @@ func (m *Maestro) prepareWorkflowExecutionFromScript(
 	}
 
 	rt := m.Runtime
+	runtimeWasBuiltFromRequestedConfigVersion := false
 	if stdCtx, ok := ctx.(context.Context); ok {
 		// Keep request context out of the legacy workflow replay path.
 		loadOptions = []scriptrt.SessionOption{
@@ -421,6 +422,7 @@ func (m *Maestro) prepareWorkflowExecutionFromScript(
 				return nil, fmt.Errorf("failed to resolve runtime for tenant %q config %d: %w", tenantID, configRef.ConfigID, err)
 			}
 			rt = tenantRT
+			runtimeWasBuiltFromRequestedConfigVersion = true
 		} else {
 			tenantRT, err := m.runtimeForTenant(stdCtx, tenantID)
 			if err != nil {
@@ -453,6 +455,12 @@ func (m *Maestro) prepareWorkflowExecutionFromScript(
 
 	session, err := rt.LoadScript(script, loadOptions...)
 	if err != nil {
+		// A runtime built from the requested config version that cannot load
+		// the script is missing a module or binding the script needs, so the
+		// failure belongs to that config.
+		if runtimeWasBuiltFromRequestedConfigVersion {
+			return nil, fmt.Errorf("failed to load script: %w: %w", ErrRequestedConfigVersionCannotLoadScript, err)
+		}
 		return nil, fmt.Errorf("failed to load script: %w", err)
 	}
 

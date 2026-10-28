@@ -53,6 +53,8 @@ var errSmokeTestStillRunning = errors.New("smoke test still running")
 // polls instead of pinning one HTTP connection for its full duration.
 const smokeTestPollWait = 10 * time.Second
 
+var errSmokeTestDispatch = errors.New("smoke test could not be dispatched")
+
 // SmokeTestWorkflowExecution identifies the physical Temporal execution
 // created or reused for a script smoke test.
 type SmokeTestWorkflowExecution struct {
@@ -81,7 +83,8 @@ type SmokeTestWorkflowDispatcher interface {
 	// it returns errSmokeTestStillRunning so the caller keeps the row pending
 	// instead of pinning the HTTP connection for the workflow's full duration.
 	// workflowErr is non-nil only when the workflow completed with a terminal
-	// execution failure; InterpretResult maps it to a smoke-test result. err is
+	// execution failure; the runner reports it as SmokeTestError without
+	// calling InterpretResult. err is
 	// reserved for operational polling failures (including query and decode
 	// errors), which callers must leave pending so a later poll can retry.
 	GetResult(ctx context.Context, workflowID, fnName string, resultPtr any) (workflowErr, err error)
@@ -162,7 +165,7 @@ func (d *temporalSmokeTestDispatcher) GetResult(ctx context.Context, workflowID,
 	// Script workflows complete with a nil result and publish their Starlark
 	// return value via a "<fnName>:getQueryResult" query handler (see
 	// scriptworkflow.GetScriptWorkflowDefinition). Await completion first so a
-	// workflow-level error surfaces — InterpretResult treats that as a failed
+	// workflow-level error surfaces — the runner reports that as an errored
 	// check — then read the return value from the query, mirroring
 	// core.activities.getWorkflowQueryResult.
 	//
@@ -212,11 +215,52 @@ func smokeTestWorkflowID(configID int64, smokeTestID string, attempt int) string
 // smokeTestResultInterpreter returns the test's InterpretResult closure.
 // pollable=false for InProcessSmokeTests, which run synchronously and have no
 // Temporal workflow to poll.
-func smokeTestResultInterpreter(t modules.SmokeTest) (func(any, error) modules.SmokeTestResult, bool) {
+func smokeTestResultInterpreter(t modules.SmokeTest) (func(any) modules.SmokeTestResult, bool) {
 	if test, ok := t.(modules.ScriptSmokeTest); ok {
 		return test.InterpretResult, true
 	}
 	return nil, false
+}
+
+// workflowErrorResult reports a smoke-test workflow that ended without returning a verdict
+func workflowErrorResult(workflowErr error) modules.SmokeTestResult {
+	reason, message := "workflow_failed", "smoke test workflow failed before returning a result"
+	var (
+		timeoutErr    *temporal.TimeoutError
+		canceledErr   *temporal.CanceledError
+		terminatedErr *temporal.TerminatedError
+	)
+	switch {
+	case errors.As(workflowErr, &timeoutErr):
+		reason, message = "timeout", "smoke test workflow timed out"
+	case errors.As(workflowErr, &canceledErr):
+		reason, message = "canceled", "smoke test workflow was canceled"
+	case errors.As(workflowErr, &terminatedErr):
+		reason, message = "terminated", "smoke test workflow was terminated"
+	}
+	return modules.SmokeTestResult{
+		Status:  modules.SmokeTestError,
+		Message: message,
+		Details: map[string]string{"reason": reason, "error": workflowErr.Error()},
+	}
+}
+
+// requestedConfigVersionCannotLoadScriptResult reports a draft config under
+// test that cannot load the smoke test's script
+func requestedConfigVersionCannotLoadScriptResult(dispatchErr error) modules.SmokeTestResult {
+	return modules.SmokeTestResult{
+		Status:  modules.SmokeTestFailed,
+		Message: "configuration cannot load this smoke test's script",
+		Details: map[string]string{"reason": "config_cannot_load_script", "error": dispatchErr.Error()},
+	}
+}
+
+func isTerminalSmokeTestStatus(status string) bool {
+	switch modules.SmokeTestStatus(status) {
+	case modules.SmokeTestPassed, modules.SmokeTestFailed, modules.SmokeTestError, modules.SmokeTestSkipped:
+		return true
+	}
+	return false
 }
 
 // runSmokeTestsRequest is the JSON body for POST .../smoketest/run.
@@ -294,6 +338,10 @@ func (s *Server) handleRunSmokeTests(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			s.logger.Error("smoke test infra error", "error", err, "smoke_test_id", t.ID(), "tenant_uuid", tenantUUID, "config_id", configID)
+			if errors.Is(err, errSmokeTestDispatch) {
+				http.Error(w, fmt.Sprintf("smoke test %q could not be dispatched; retry the run", t.ID()), http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, fmt.Sprintf("smoke test %q failed", t.ID()), http.StatusInternalServerError)
 			return
 		}
@@ -471,8 +519,16 @@ func (s *Server) executeSmokeTest(
 		// several modules ship a file with the same basename.
 		scopedScript := smokescripts.ScopedName(test.ModuleName(), test.ScriptName())
 		execution, err := s.dispatcher.ExecuteScript(dispatchCtx, scopedScript, test.FunctionName(), workflowID, configRef, argsMap)
+		if errors.Is(err, core.ErrRequestedConfigVersionCannotLoadScript) {
+			res := requestedConfigVersionCannotLoadScriptResult(err)
+			if applyErr := applyResultToRow(&row, res); applyErr != nil {
+				return dto, applyErr
+			}
+			applyResultToDTO(&dto, res)
+			break
+		}
 		if err != nil {
-			return dto, fmt.Errorf("dispatch script: %w", err)
+			return dto, fmt.Errorf("%w: %w", errSmokeTestDispatch, err)
 		}
 		row.Status = string(modules.SmokeTestPending)
 		row.Message = "script workflow dispatched"
@@ -593,7 +649,7 @@ func (s *Server) handlePollSmokeTest(w http.ResponseWriter, r *http.Request) {
 
 	// Already terminal — return persisted state without re-querying Temporal.
 	// Reuse cfg.ValidationStatus to avoid a second DB roundtrip.
-	if existing.Status == string(modules.SmokeTestPassed) || existing.Status == string(modules.SmokeTestFailed) || existing.Status == string(modules.SmokeTestSkipped) {
+	if isTerminalSmokeTestStatus(existing.Status) {
 		dto, renderErr := rowToDTO(existing, test)
 		if renderErr != nil {
 			s.logger.Error("render terminal smoke test row", "error", renderErr, "smoke_test_id", smokeTestID)
@@ -636,7 +692,12 @@ func (s *Server) handlePollSmokeTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result := interpret(raw, wfErr)
+	var result modules.SmokeTestResult
+	if wfErr != nil {
+		result = workflowErrorResult(wfErr)
+	} else {
+		result = interpret(raw)
+	}
 	if applyErr := applyResultToRow(&existing, result); applyErr != nil {
 		s.logger.Error("apply smoke test result to row", "error", applyErr)
 		http.Error(w, "Failed to persist smoke test result", http.StatusInternalServerError)
@@ -813,7 +874,7 @@ func eligibleSmokeTests(configTOML string) ([]modules.SmokeTest, error) {
 }
 
 // recomputeConfigStatus aggregates smoke-test rows into a config validation_status:
-// any failed → failed, any missing/pending → pending, all passed or skipped → validated.
+// any failed or errored → failed, any missing/pending → pending, all passed or skipped → validated.
 // Promotion to active is /finalize's job; this function never calls SetActiveConfig.
 func (s *Server) recomputeConfigStatus(ctx context.Context, tenantUUID uuid.UUID, configID int64) (tenantstore.ConfigValidationStatus, error) {
 	target, err := s.store.GetConfigByID(ctx, tenantUUID, configID)
@@ -841,9 +902,9 @@ func (s *Server) recomputeConfigStatus(ctx context.Context, tenantUUID uuid.UUID
 	}
 
 	var (
-		anyFailed       bool
 		anyPendingOrNew bool
 		failedIDs       []string
+		erroredIDs      []string
 	)
 	for _, t := range eligible {
 		row, ok := rowByID[t.ID()]
@@ -853,16 +914,26 @@ func (s *Server) recomputeConfigStatus(ctx context.Context, tenantUUID uuid.UUID
 		}
 		switch row.Status {
 		case string(modules.SmokeTestFailed):
-			anyFailed = true
 			failedIDs = append(failedIDs, t.ID())
+		case string(modules.SmokeTestError):
+			erroredIDs = append(erroredIDs, t.ID())
 		case string(modules.SmokeTestPending), "":
 			anyPendingOrNew = true
 		}
 	}
 
 	switch {
-	case anyFailed:
-		msg := fmt.Sprintf("smoke tests failed: %s", strings.Join(failedIDs, ", "))
+	case len(failedIDs) > 0 || len(erroredIDs) > 0:
+		// An errored check never produced a verdict, so it blocks activation
+		// like a failed one; the message keeps the two apart for the operator.
+		var parts []string
+		if len(failedIDs) > 0 {
+			parts = append(parts, "smoke tests failed: "+strings.Join(failedIDs, ", "))
+		}
+		if len(erroredIDs) > 0 {
+			parts = append(parts, "smoke tests could not run: "+strings.Join(erroredIDs, ", "))
+		}
+		msg := strings.Join(parts, "; ")
 		if err := s.store.UpdateConfigValidation(ctx, configID, tenantstore.ConfigValidationFailed, &msg); err != nil {
 			return "", fmt.Errorf("update config validation (failed): %w", err)
 		}

@@ -685,7 +685,11 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		if fetchErr != nil {
 			return nil, fetchErr
 		}
-		return moduleloader.ConstructRuntimeFromTOML(logger, snap.ConfigTOML, tenantWorkflowExecutor)
+		tenantRT, constructErr := moduleloader.ConstructRuntimeFromTOML(logger, snap.ConfigTOML, tenantWorkflowExecutor)
+		if constructErr != nil {
+			return nil, fmt.Errorf("%w: %w", core.ErrRequestedConfigVersionCannotLoadScript, constructErr)
+		}
+		return tenantRT, nil
 	})
 
 	// dynamicConfigFetcher resolves the worker-side runtime config: a pinned

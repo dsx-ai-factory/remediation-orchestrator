@@ -69,29 +69,21 @@ type connectivitySmokeReturn struct {
 	Passed bool `json:"passed"`
 }
 
-// InterpretResult maps the script's boolean result to a SmokeTestResult.
-// A non-nil workflowErr is treated as a failed run so the wizard shows it
-// in the diagnostics card rather than returning a 500.
-func (*connectivitySmokeTest) InterpretResult(workflowResult any, workflowErr error) modules.SmokeTestResult {
-	if workflowErr != nil {
-		return modules.SmokeTestResult{
-			Status:  modules.SmokeTestFailed,
-			Message: "ssh.connectivity script returned an error",
-			Details: map[string]string{"error": workflowErr.Error()},
-		}
-	}
-
+// InterpretResult maps the script's boolean result to a SmokeTestResult. A
+// result that does not decode means the binary and its embedded script
+// disagree, which is a Remediation Orchestrator fault rather than a config one.
+func (*connectivitySmokeTest) InterpretResult(workflowResult any) modules.SmokeTestResult {
 	raw, ok := workflowResult.(json.RawMessage)
 	if !ok {
 		return modules.SmokeTestResult{
-			Status:  modules.SmokeTestFailed,
+			Status:  modules.SmokeTestError,
 			Message: fmt.Sprintf("unexpected workflow result type %T; expected json.RawMessage", workflowResult),
 		}
 	}
 	var res connectivitySmokeReturn
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return modules.SmokeTestResult{
-			Status:  modules.SmokeTestFailed,
+			Status:  modules.SmokeTestError,
 			Message: "failed to decode connectivity smoke result",
 			Details: map[string]string{"error": err.Error()},
 		}

@@ -1023,6 +1023,8 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
                     return '<nve-badge status="success">Passed</nve-badge>'
                 case 'failed':
                     return '<nve-badge status="danger">Failed</nve-badge>'
+                case 'error':
+                    return '<nve-badge status="danger">Error</nve-badge>'
                 case 'pending':
                     return '<nve-badge status="warning">Pending</nve-badge>'
                 case 'skipped':
@@ -1543,7 +1545,7 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
 
         async function pollWorkflowSmokeTest(moduleName, smokeTestID, configID, startedAt) {
             if (Date.now() - startedAt > SMOKE_POLL_MAX_MS) {
-                var timedOut = { status: 'failed', message: 'Smoke test did not terminate within the wizard budget', smoke_test_id: smokeTestID }
+                var timedOut = { status: 'error', message: 'Smoke test did not terminate within the wizard budget', smoke_test_id: smokeTestID }
                 updateModuleResult(moduleName, configID, timedOut)
                 return timedOut
             }
@@ -1564,7 +1566,7 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
                         return result.smoke_test_id === smokeTestID
                     })
                 var failedResult = {
-                    status: 'failed',
+                    status: 'error',
                     message: await maestroSmokeTestError(resp, 'smoke-test poll'),
                     smoke_test_id: smokeTestID,
                     display_name: pendingResult && pendingResult.display_name,
@@ -1611,8 +1613,8 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
             var anyFailed = false
             var anyIncomplete = false
             results.forEach(function (r) {
-                if (r.status === 'failed') anyFailed = true
-                if (r.status !== 'passed' && r.status !== 'failed' && r.status !== 'skipped') anyIncomplete = true
+                if (r.status === 'failed' || r.status === 'error') anyFailed = true
+                if (r.status !== 'passed' && r.status !== 'failed' && r.status !== 'error' && r.status !== 'skipped') anyIncomplete = true
             })
             if (anyFailed) return 'failed'
             if (anyIncomplete) return 'pending'
@@ -1815,7 +1817,8 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
             )
             if (!runResp.ok) {
                 var failedResult = {
-                    status: 'failed',
+                    // 4xx means the request or config inputs are wrong; 5xx means the checks never ran.
+                    status: runResp.status >= 500 ? 'error' : 'failed',
                     message: await maestroSmokeTestError(runResp, 'smoke-test run'),
                     smoke_test_id: moduleName + '.maestro-request',
                     display_name: 'Remediation Orchestrator request',
@@ -2589,7 +2592,7 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
                     markStepRunChecks(moduleName, true)
                 } else if (state.skipped) {
                     markStepSkipped(moduleName)
-                } else if (results.some(function isFailed(result) { return result.status === 'failed' })) {
+                } else if (results.some(function isFailed(result) { return result.status === 'failed' || result.status === 'error' })) {
                     markStepRunChecks(moduleName, false)
                 }
             })

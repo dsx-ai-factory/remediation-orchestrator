@@ -69,21 +69,17 @@ type connectivitySmokeReturn struct {
 	ServerVersion string `json:"server_version"`
 	NodeCount     int    `json:"node_count"`
 	PodCount      int    `json:"pod_count"`
+	Error         string `json:"error"`
 }
 
-func (*connectivitySmokeTest) InterpretResult(workflowResult any, workflowErr error) modules.SmokeTestResult {
-	if workflowErr != nil {
-		return modules.SmokeTestResult{
-			Status:  modules.SmokeTestFailed,
-			Message: "Kubernetes connectivity check returned an error",
-			Details: map[string]string{"error": workflowErr.Error()},
-		}
-	}
-
+// InterpretResult maps the script's returned summary to a SmokeTestResult. A
+// result that does not decode means the binary and its embedded script
+// disagree, which is a Remediation Orchestrator fault rather than a config one.
+func (*connectivitySmokeTest) InterpretResult(workflowResult any) modules.SmokeTestResult {
 	raw, ok := workflowResult.(json.RawMessage)
 	if !ok {
 		return modules.SmokeTestResult{
-			Status:  modules.SmokeTestFailed,
+			Status:  modules.SmokeTestError,
 			Message: fmt.Sprintf("unexpected workflow result type %T; expected json.RawMessage", workflowResult),
 		}
 	}
@@ -91,29 +87,28 @@ func (*connectivitySmokeTest) InterpretResult(workflowResult any, workflowErr er
 	var result connectivitySmokeReturn
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return modules.SmokeTestResult{
-			Status:  modules.SmokeTestFailed,
+			Status:  modules.SmokeTestError,
 			Message: "failed to decode Kubernetes connectivity result",
 			Details: map[string]string{"error": err.Error()},
 		}
 	}
 
-	details := map[string]string{
-		"context":        result.ClusterName,
-		"server_version": result.ServerVersion,
-		"nodes_returned": strconv.Itoa(result.NodeCount),
-		"pods_returned":  strconv.Itoa(result.PodCount),
-	}
-	if result.Passed {
+	if !result.Passed {
 		return modules.SmokeTestResult{
-			Status:  modules.SmokeTestPassed,
-			Message: fmt.Sprintf("Kubernetes connectivity verified for context %q", result.ClusterName),
-			Details: details,
+			Status:  modules.SmokeTestFailed,
+			Message: "Kubernetes connectivity check failed",
+			Details: map[string]string{"error": result.Error},
 		}
 	}
 	return modules.SmokeTestResult{
-		Status:  modules.SmokeTestFailed,
-		Message: "Kubernetes connectivity check did not pass",
-		Details: details,
+		Status:  modules.SmokeTestPassed,
+		Message: fmt.Sprintf("Kubernetes connectivity verified for context %q", result.ClusterName),
+		Details: map[string]string{
+			"context":        result.ClusterName,
+			"server_version": result.ServerVersion,
+			"nodes_returned": strconv.Itoa(result.NodeCount),
+			"pods_returned":  strconv.Itoa(result.PodCount),
+		},
 	}
 }
 

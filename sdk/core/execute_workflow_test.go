@@ -823,6 +823,24 @@ func TestPrepareWorkflowExecutionFromScript_ConfigRefPinsDraftRuntime(t *testing
 		if err == nil || !strings.Contains(err.Error(), "undefined") {
 			t.Fatalf("want an unresolved-module error reproducing the onboarding 500, got: %v", err)
 		}
+		if errors.Is(err, ErrRequestedConfigVersionCannotLoadScript) {
+			t.Error("unpinned load failure was attributed to a pinned config")
+		}
+	})
+
+	t.Run("pinned ConfigRef missing the script's module is attributed to the config", func(t *testing.T) {
+		m := &Maestro{
+			Runtime: emptyRuntime,
+			configRefRuntimeBuilder: func(_ context.Context, _ string, _ tenant.ConfigRef) (*scriptrt.Runtime, error) {
+				return emptyRuntime, nil
+			},
+		}
+
+		_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "smoke", "", map[string]any{}, tenant.ConfigRef{ConfigID: 31})
+
+		if !errors.Is(err, ErrRequestedConfigVersionCannotLoadScript) {
+			t.Fatalf("want ErrRequestedConfigVersionCannotLoadScript for a draft runtime that cannot load the script, got: %v", err)
+		}
 	})
 
 	t.Run("pinned ConfigRef without a builder is a wiring error", func(t *testing.T) {
@@ -839,6 +857,9 @@ func TestPrepareWorkflowExecutionFromScript_ConfigRefPinsDraftRuntime(t *testing
 
 		if err == nil || !strings.Contains(err.Error(), "configRefRuntimeBuilder") {
 			t.Fatalf("want a wiring error for a pinned ConfigRef with no builder, got: %v", err)
+		}
+		if errors.Is(err, ErrRequestedConfigVersionCannotLoadScript) {
+			t.Error("missing builder wiring was attributed to the pinned config")
 		}
 	})
 }

@@ -46,7 +46,6 @@ type fakeSmokeTest struct {
 	inProcessErr    error
 
 	interpretResults []modules.SmokeTestResult // queued; consumed by InterpretResult in order
-	interpretErrors  []error
 	interpretIdx     int
 }
 
@@ -85,8 +84,7 @@ func (f *fakeScriptSmokeTest) BuildArgs(_ modules.SmokeTestContext, inputs json.
 	return f.argsMap, f.argsErr
 }
 
-func (f *fakeScriptSmokeTest) InterpretResult(_ any, workflowErr error) modules.SmokeTestResult {
-	f.interpretErrors = append(f.interpretErrors, workflowErr)
+func (f *fakeScriptSmokeTest) InterpretResult(_ any) modules.SmokeTestResult {
 	if f.interpretIdx >= len(f.interpretResults) {
 		return modules.SmokeTestResult{Status: modules.SmokeTestFailed, Message: "no more interpret results queued"}
 	}
@@ -1189,9 +1187,10 @@ func TestSmokeRun_Script_TerminalRetryPreservesAttemptAcrossFailures(t *testing.
 	testCases := []struct {
 		name           string
 		failAfterStart bool
+		wantCode       int
 	}{
-		{name: "before workflow start"},
-		{name: "after start before run ID persistence", failAfterStart: true},
+		{name: "before workflow start", wantCode: http.StatusServiceUnavailable},
+		{name: "after start before run ID persistence", failAfterStart: true, wantCode: http.StatusInternalServerError},
 	}
 
 	for _, tc := range testCases {
@@ -1258,8 +1257,8 @@ func TestSmokeRun_Script_TerminalRetryPreservesAttemptAcrossFailures(t *testing.
 				"module_name": moduleName,
 				"inputs":      map[string]any{"host": "original"},
 			})
-			if failed.Code != http.StatusInternalServerError {
-				t.Fatalf("failed retry got %d, want 500: %s", failed.Code, failed.Body)
+			if failed.Code != tc.wantCode {
+				t.Fatalf("failed retry got %d, want %d: %s", failed.Code, tc.wantCode, failed.Body)
 			}
 			pending, err := h.smokeStore.Get(t.Context(), tenantUUID.String(), configID, test.ID())
 			if err != nil {
@@ -1413,8 +1412,8 @@ func TestSmokePoll_Script_OperationalErrorLeavesPending(t *testing.T) {
 	if got.Code != http.StatusInternalServerError {
 		t.Fatalf("poll got %d, want 500: %s", got.Code, got.Body)
 	}
-	if sc.interpretIdx != 0 || len(sc.interpretErrors) != 0 {
-		t.Errorf("InterpretResult called for operational error: idx=%d errors=%v", sc.interpretIdx, sc.interpretErrors)
+	if sc.interpretIdx != 0 {
+		t.Errorf("InterpretResult called %d times for an operational error", sc.interpretIdx)
 	}
 
 	row, err := h.smokeStore.Get(t.Context(), tenantUUID.String(), configID, "scriptfake.transient")
@@ -1433,56 +1432,155 @@ func TestSmokePoll_Script_OperationalErrorLeavesPending(t *testing.T) {
 	}
 }
 
-// TestSmokePoll_Script_TerminalWorkflowFailureIsPersisted verifies that a
-// completed workflow's application failure still reaches InterpretResult and
-// becomes a terminal failed check.
-func TestSmokePoll_Script_TerminalWorkflowFailureIsPersisted(t *testing.T) {
-	h := newSmokeTestServerHarness(t)
-	sc := &fakeScriptSmokeTest{
-		fakeSmokeTest: &fakeSmokeTest{
-			id: "scriptfake.terminal", moduleName: "scriptfake_terminal", displayName: "Script Fake Terminal",
-			interpretResults: []modules.SmokeTestResult{
-				{Status: modules.SmokeTestFailed, Message: "workflow application failed"},
-			},
+// TestSmokePoll_Script_WorkflowFailureIsErrored verifies that a workflow that
+// ended without returning a verdict is persisted as an errored check, not a
+// failed one, without consulting InterpretResult, and that it still blocks the
+// config. The reason detail lets a caller tell a timeout from a crash.
+func TestSmokePoll_Script_WorkflowFailureIsErrored(t *testing.T) {
+	testCases := []struct {
+		name        string
+		workflowErr error
+		wantReason  string
+	}{
+		{name: "failed", workflowErr: errors.New("activity exhausted retries"), wantReason: "workflow_failed"},
+		{name: "timeout", workflowErr: fmt.Errorf("workflow execution error: %w", temporal.NewTimeoutError(enums.TIMEOUT_TYPE_START_TO_CLOSE, nil)), wantReason: "timeout"},
+		{name: "canceled", workflowErr: fmt.Errorf("workflow execution error: %w", temporal.NewCanceledError()), wantReason: "canceled"},
+		{name: "terminated", workflowErr: fmt.Errorf("workflow execution error: %w", &temporal.TerminatedError{}), wantReason: "terminated"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSmokeTestServerHarness(t)
+			moduleName := "scriptfake_errored_" + tc.name
+			sc := &fakeScriptSmokeTest{
+				fakeSmokeTest: &fakeSmokeTest{
+					id: "scriptfake." + moduleName, moduleName: moduleName, displayName: "Script Fake Errored",
+					interpretResults: []modules.SmokeTestResult{
+						{Status: modules.SmokeTestPassed, Message: "should not be reached"},
+					},
+				},
+				scriptName:   "scriptfake.star",
+				functionName: "smoke",
+				argsMap:      map[string]any{},
+			}
+			registerFakeSmokeTest(t, sc)
+
+			tenantUUID, configID := createConfiguringTenantForSmoke(t, h, moduleName)
+			if got := postSmokeRun(t, h.srv, tenantUUID, configID, map[string]any{"module_name": moduleName}); got.Code != http.StatusOK {
+				t.Fatalf("run got %d: %s", got.Code, got.Body)
+			}
+
+			h.dispatcher.resultFn = func(_ string, _ any) (error, error) {
+				return tc.workflowErr, nil
+			}
+			got := postSmokePoll(t, h.srv, tenantUUID, configID, sc.ID())
+			if got.Code != http.StatusOK {
+				t.Fatalf("poll got %d: %s", got.Code, got.Body)
+			}
+			if got.Resp.Result.Status != string(modules.SmokeTestError) {
+				t.Errorf("poll result status = %q, want error", got.Resp.Result.Status)
+			}
+			if got.Resp.Result.Details["reason"] != tc.wantReason {
+				t.Errorf("Details[reason] = %q, want %q", got.Resp.Result.Details["reason"], tc.wantReason)
+			}
+			if sc.interpretIdx != 0 {
+				t.Errorf("InterpretResult called %d times for a workflow failure", sc.interpretIdx)
+			}
+
+			row, err := h.smokeStore.Get(t.Context(), tenantUUID.String(), configID, sc.ID())
+			if err != nil {
+				t.Fatalf("Get smoke row: %v", err)
+			}
+			if row.Status != string(modules.SmokeTestError) {
+				t.Errorf("persisted row.Status = %q, want error", row.Status)
+			}
+			cfg, err := h.store.GetConfigByID(t.Context(), tenantUUID, configID)
+			if err != nil {
+				t.Fatalf("Get config: %v", err)
+			}
+			if cfg.ValidationStatus != tenantstore.ConfigValidationFailed {
+				t.Errorf("config.ValidationStatus = %q, want failed", cfg.ValidationStatus)
+			}
+			if cfg.ValidationError == nil || !strings.Contains(*cfg.ValidationError, "could not run: "+sc.ID()) {
+				t.Errorf("config.ValidationError = %v, want it to name %s as unable to run", cfg.ValidationError, sc.ID())
+			}
+
+			// An errored row is terminal, so a later poll must not re-query Temporal.
+			polls := len(h.dispatcher.getResults)
+			if again := postSmokePoll(t, h.srv, tenantUUID, configID, sc.ID()); again.Resp.Result.Status != string(modules.SmokeTestError) {
+				t.Errorf("repeat poll status = %q, want error", again.Resp.Result.Status)
+			}
+			if len(h.dispatcher.getResults) != polls {
+				t.Error("repeat poll re-queried Temporal for a terminal errored row")
+			}
+		})
+	}
+}
+
+// TestSmokeRun_Script_DispatchErrorRouting verifies that a draft config that
+// cannot run the smoke test's script is recorded as a failed check, while any
+// other dispatch failure returns 503 and leaves the row pending for a retry.
+func TestSmokeRun_Script_DispatchErrorRouting(t *testing.T) {
+	testCases := []struct {
+		name        string
+		dispatchErr error
+		wantCode    int
+		wantStatus  modules.SmokeTestStatus
+	}{
+		{
+			name:        "unusable config",
+			dispatchErr: fmt.Errorf("core.ExecuteWorkflow: failed to load script: %w: undefined: command", core.ErrRequestedConfigVersionCannotLoadScript),
+			wantCode:    http.StatusOK,
+			wantStatus:  modules.SmokeTestFailed,
 		},
-		scriptName:   "scriptfake.star",
-		functionName: "smoke",
-		argsMap:      map[string]any{},
+		{
+			name:        "temporal unavailable",
+			dispatchErr: errors.New("core.ExecuteWorkflow: connection refused"),
+			wantCode:    http.StatusServiceUnavailable,
+			wantStatus:  modules.SmokeTestPending,
+		},
 	}
-	registerFakeSmokeTest(t, sc)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newSmokeTestServerHarness(t)
+			moduleName := "scriptfake_dispatch_" + strings.ReplaceAll(tc.name, " ", "_")
+			sc := &fakeScriptSmokeTest{
+				fakeSmokeTest: &fakeSmokeTest{id: "scriptfake." + moduleName, moduleName: moduleName, displayName: "Script Fake Dispatch"},
+				scriptName:    "scriptfake.star",
+				functionName:  "smoke",
+				argsMap:       map[string]any{},
+			}
+			registerFakeSmokeTest(t, sc)
+			tenantUUID, configID := createConfiguringTenantForSmoke(t, h, moduleName)
 
-	tenantUUID, configID := createConfiguringTenantForSmoke(t, h, "scriptfake_terminal")
-	if got := postSmokeRun(t, h.srv, tenantUUID, configID, map[string]any{"module_name": "scriptfake_terminal"}); got.Code != http.StatusOK {
-		t.Fatalf("run got %d: %s", got.Code, got.Body)
-	}
+			h.dispatcher.executeScriptFn = func(_, _, _ string, _ map[string]any) (SmokeTestWorkflowExecution, error) {
+				return SmokeTestWorkflowExecution{}, tc.dispatchErr
+			}
+			got := postSmokeRun(t, h.srv, tenantUUID, configID, map[string]any{"module_name": moduleName})
+			if got.Code != tc.wantCode {
+				t.Fatalf("run got %d, want %d: %s", got.Code, tc.wantCode, got.Body)
+			}
 
-	terminalErr := errors.New("activity exhausted retries")
-	h.dispatcher.resultFn = func(_ string, _ any) (error, error) {
-		return terminalErr, nil
-	}
-	got := postSmokePoll(t, h.srv, tenantUUID, configID, "scriptfake.terminal")
-	if got.Code != http.StatusOK {
-		t.Fatalf("poll got %d: %s", got.Code, got.Body)
-	}
-	if got.Resp.Result.Status != string(modules.SmokeTestFailed) {
-		t.Errorf("poll result status = %q, want failed", got.Resp.Result.Status)
-	}
-	if len(sc.interpretErrors) != 1 || !errors.Is(sc.interpretErrors[0], terminalErr) {
-		t.Errorf("InterpretResult errors = %v, want terminal workflow error", sc.interpretErrors)
-	}
-
-	row, err := h.smokeStore.Get(t.Context(), tenantUUID.String(), configID, "scriptfake.terminal")
-	if err != nil {
-		t.Fatalf("Get smoke row: %v", err)
-	}
-	if row.Status != string(modules.SmokeTestFailed) {
-		t.Errorf("persisted row.Status = %q, want failed", row.Status)
-	}
-	cfg, err := h.store.GetConfigByID(t.Context(), tenantUUID, configID)
-	if err != nil {
-		t.Fatalf("Get config: %v", err)
-	}
-	if cfg.ValidationStatus != tenantstore.ConfigValidationFailed {
-		t.Errorf("config.ValidationStatus = %q, want failed", cfg.ValidationStatus)
+			row, err := h.smokeStore.Get(t.Context(), tenantUUID.String(), configID, sc.ID())
+			if err != nil {
+				t.Fatalf("Get smoke row: %v", err)
+			}
+			if row.Status != string(tc.wantStatus) {
+				t.Errorf("persisted row.Status = %q, want %q", row.Status, tc.wantStatus)
+			}
+			if row.RunID != nil {
+				t.Errorf("row.RunID = %q, want nil because no workflow started", *row.RunID)
+			}
+			if tc.wantStatus == modules.SmokeTestFailed {
+				if len(got.Resp.Results) != 1 || got.Resp.Results[0].Status != string(modules.SmokeTestFailed) {
+					t.Fatalf("run results = %+v, want one failed result", got.Resp.Results)
+				}
+				if got.Resp.Results[0].Details["reason"] != "config_cannot_load_script" {
+					t.Errorf("Details[reason] = %q, want config_cannot_load_script", got.Resp.Results[0].Details["reason"])
+				}
+				if got.Resp.ConfigValidationStatus != string(tenantstore.ConfigValidationFailed) {
+					t.Errorf("ConfigValidationStatus = %q, want failed", got.Resp.ConfigValidationStatus)
+				}
+			}
+		})
 	}
 }

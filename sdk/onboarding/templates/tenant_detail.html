@@ -288,6 +288,8 @@ sync when changing fields or status semantics. */}} {{define "smoke_test_status"
             <nve-badge status="success">Passed</nve-badge>
             {{else if eq .Status "failed"}}
             <nve-badge status="danger">Failed</nve-badge>
+            {{else if eq .Status "error"}}
+            <nve-badge status="danger">Error</nve-badge>
             {{else if eq .Status "pending"}}
             <nve-badge status="warning">Pending</nve-badge>
             {{else if eq .Status "never_run"}}

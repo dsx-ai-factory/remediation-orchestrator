@@ -25,9 +25,15 @@ const (
 	// SmokeTestPassed indicates the test completed and the underlying check
 	// succeeded.
 	SmokeTestPassed SmokeTestStatus = "passed"
-	// SmokeTestFailed indicates the test completed and the underlying check
-	// failed; this blocks config activation.
+	// SmokeTestFailed indicates the check ran and reported that the
+	// configuration or the cluster it targets is not usable; this blocks
+	// config activation.
 	SmokeTestFailed SmokeTestStatus = "failed"
+	// SmokeTestError indicates Remediation Orchestrator could not produce a
+	// verdict: the workflow failed, timed out, or was terminated before the
+	// check returned. It blocks config activation like SmokeTestFailed, but
+	// callers such as CI must not attribute it to the configuration.
+	SmokeTestError SmokeTestStatus = "error"
 	// SmokeTestSkipped indicates an operator chose to continue onboarding
 	// without running this check.
 	SmokeTestSkipped SmokeTestStatus = "skipped"
@@ -131,10 +137,13 @@ type ScriptSmokeTest interface {
 	// keyword-argument map the Starlark function expects. Returning an error
 	// aborts dispatch.
 	BuildArgs(sc SmokeTestContext, inputs json.RawMessage) (map[string]any, error)
-	// InterpretResult maps the script's terminal return value (or error)
-	// into a SmokeTestResult. Receives the raw workflow output (typically a
-	// json.RawMessage of the dict the function returned).
-	InterpretResult(workflowResult any, workflowErr error) SmokeTestResult
+	// InterpretResult maps the value the script's function returned into a
+	// SmokeTestResult. It receives the raw workflow output (typically a
+	// json.RawMessage of the returned dict) and is only called when the
+	// workflow completed: the runner reports workflow failures as
+	// SmokeTestError itself, so a check that wants a config or cluster problem
+	// reported as SmokeTestFailed must return a verdict instead of raising.
+	InterpretResult(workflowResult any) SmokeTestResult
 }
 
 // RegisteredSmokeTestScripts pairs an embed.FS of .star sources with the

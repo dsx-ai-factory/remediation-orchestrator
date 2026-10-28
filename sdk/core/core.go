@@ -31,10 +31,11 @@ import (
 )
 
 var (
-	ErrMaxConcurrencyExceeded = errors.New("max concurrency exceeded")
-	ErrCircuitBreakerOpen     = errors.New("circuit breaker is open")
-	ErrEntrypointDisabled     = errors.New("entrypoint is disabled")
-	ErrWorkflowAlreadyExists  = errors.New("workflow already exists")
+	ErrMaxConcurrencyExceeded                 = errors.New("max concurrency exceeded")
+	ErrCircuitBreakerOpen                     = errors.New("circuit breaker is open")
+	ErrEntrypointDisabled                     = errors.New("entrypoint is disabled")
+	ErrWorkflowAlreadyExists                  = errors.New("workflow already exists")
+	ErrRequestedConfigVersionCannotLoadScript = errors.New("requested tenant config version cannot load the script")
 )
 
 type Maestro struct {

@@ -17,10 +17,10 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-// TestConnectivitySmokeTest_InterpretResult covers every terminal-state branch
-// of the wire-shape decoder. The runner hands InterpretResult either a
-// json.RawMessage from a successful workflow OR a non-nil workflowErr; both
-// paths must land deterministically as passed/failed.
+// TestConnectivitySmokeTest_InterpretResult covers every branch of the
+// wire-shape decoder. Only the script's verdict may produce passed or failed;
+// a result the binary cannot decode is a Remediation Orchestrator fault and
+// must report error so it is never blamed on the config.
 func TestConnectivitySmokeTest_InterpretResult(t *testing.T) {
 	test := &connectivitySmokeTest{}
 
@@ -29,7 +29,7 @@ func TestConnectivitySmokeTest_InterpretResult(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := test.InterpretResult(json.RawMessage(raw), nil)
+		got := test.InterpretResult(json.RawMessage(raw))
 		if got.Status != modules.SmokeTestPassed {
 			t.Errorf("Status = %q, want passed", got.Status)
 		}
@@ -40,36 +40,26 @@ func TestConnectivitySmokeTest_InterpretResult(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := test.InterpretResult(json.RawMessage(raw), nil)
+		got := test.InterpretResult(json.RawMessage(raw))
 		if got.Status != modules.SmokeTestFailed {
 			t.Errorf("Status = %q, want failed", got.Status)
 		}
 	})
 
-	t.Run("workflow error maps to failed without decoding", func(t *testing.T) {
-		got := test.InterpretResult(json.RawMessage(`null`), errors.New("activity dropped"))
-		if got.Status != modules.SmokeTestFailed {
-			t.Errorf("Status = %q, want failed", got.Status)
-		}
-		if !strings.Contains(got.Details["error"], "activity dropped") {
-			t.Errorf("Details[error] = %q, want it to wrap the workflow error", got.Details["error"])
-		}
-	})
-
-	t.Run("non-raw-message result is reported as a programming error", func(t *testing.T) {
-		got := test.InterpretResult("not a json.RawMessage", nil)
-		if got.Status != modules.SmokeTestFailed {
-			t.Errorf("Status = %q, want failed", got.Status)
+	t.Run("non-raw-message result is reported as an error", func(t *testing.T) {
+		got := test.InterpretResult("not a json.RawMessage")
+		if got.Status != modules.SmokeTestError {
+			t.Errorf("Status = %q, want error", got.Status)
 		}
 		if !strings.Contains(got.Message, "unexpected workflow result type") {
 			t.Errorf("Message = %q, want it to flag the type mismatch", got.Message)
 		}
 	})
 
-	t.Run("malformed json fails with a decode error", func(t *testing.T) {
-		got := test.InterpretResult(json.RawMessage(`{bogus`), nil)
-		if got.Status != modules.SmokeTestFailed {
-			t.Errorf("Status = %q, want failed", got.Status)
+	t.Run("malformed json is reported as an error", func(t *testing.T) {
+		got := test.InterpretResult(json.RawMessage(`{bogus`))
+		if got.Status != modules.SmokeTestError {
+			t.Errorf("Status = %q, want error", got.Status)
 		}
 		if !strings.Contains(got.Message, "decode connectivity smoke result") {
 			t.Errorf("Message = %q, want decode-failure phrasing", got.Message)

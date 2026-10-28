@@ -136,7 +136,7 @@ func TestConnectivitySmokeTestInterpretResult(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got := test.InterpretResult(json.RawMessage(raw), nil)
+	got := test.InterpretResult(json.RawMessage(raw))
 	if got.Status != modules.SmokeTestPassed {
 		t.Errorf("Status = %q, want passed", got.Status)
 	}
@@ -144,17 +144,21 @@ func TestConnectivitySmokeTestInterpretResult(t *testing.T) {
 		t.Errorf("Details[context] = %q, want alpha", got.Details["context"])
 	}
 
-	got = test.InterpretResult(nil, errors.New("cluster unreachable"))
-	if got.Status != modules.SmokeTestFailed {
-		t.Errorf("workflow error Status = %q, want failed", got.Status)
+	raw, err = json.Marshal(connectivitySmokeReturn{Passed: false, Error: "nodes is forbidden"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(got.Details["error"], "cluster unreachable") {
-		t.Errorf("workflow error details = %q, want cluster unreachable", got.Details["error"])
+	got = test.InterpretResult(json.RawMessage(raw))
+	if got.Status != modules.SmokeTestFailed {
+		t.Errorf("connectivity failure Status = %q, want failed so it is attributed to the config or cluster", got.Status)
+	}
+	if got.Details["error"] != "nodes is forbidden" {
+		t.Errorf("connectivity failure Details[error] = %q, want the script's error", got.Details["error"])
 	}
 
-	got = test.InterpretResult(json.RawMessage(`{bogus`), nil)
-	if got.Status != modules.SmokeTestFailed {
-		t.Errorf("malformed result Status = %q, want failed", got.Status)
+	got = test.InterpretResult(json.RawMessage(`{bogus`))
+	if got.Status != modules.SmokeTestError {
+		t.Errorf("malformed result Status = %q, want error", got.Status)
 	}
 }
 
