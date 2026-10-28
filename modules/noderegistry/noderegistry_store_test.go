@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -2778,4 +2779,140 @@ func TestListNodesWithPaginationCategoryFilterIgnoresOldVersions(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, res.Total)
 	require.Equal(t, "cnode-3", res.Nodes[0].DatacenterNodeID)
+}
+
+func TestSetNodeIdentifiersSeesEarlierNodesInTheSameCall(t *testing.T) {
+	type nodeRow struct {
+		ID       string
+		Version  int
+		Hostname string
+		IP       string
+		Status   string
+		SyncedBy string
+		Synced   bool
+	}
+	type identifierRow struct {
+		ID           string
+		SystemNodeID string
+		Version      int
+	}
+	node := func(id, hostname, ip, slurmID string) *DatacenterNode {
+		n := &DatacenterNode{DatacenterNodeID: id, ClusterID: "c1", Hostname: hostname, Identifiers: map[string]*SystemNodeIdentifier{}}
+		if ip != "" {
+			n.IP = netip.MustParseAddr(ip)
+		}
+		if slurmID != "" {
+			n.Identifiers["slurm"] = &SystemNodeIdentifier{DatacenterNodeID: id, SystemName: "slurm", SystemNodeID: slurmID}
+		}
+		return n
+	}
+
+	tests := []struct {
+		name            string
+		seed            []*DatacenterNode
+		call            []*DatacenterNode
+		wantNodes       []nodeRow
+		wantIdentifiers []identifierRow
+	}{
+		{
+			name: "hostname taken by an earlier node",
+			seed: []*DatacenterNode{node("a", "h1", "", "")},
+			call: []*DatacenterNode{node("a", "h3", "", ""), node("c", "h3", "", "")},
+			wantNodes: []nodeRow{
+				{ID: "a", Version: 0, Hostname: "h1", Status: "stale", SyncedBy: "seed"},
+				{ID: "a", Version: 1, Hostname: "h3", Status: "current", SyncedBy: SyncSourceNodeRegistry, Synced: true},
+				{ID: "c", Version: 2, Hostname: "h3", Status: "current", SyncedBy: SyncSourceNodeRegistry, Synced: true},
+			},
+		},
+		{
+			name: "ip taken by an earlier node",
+			seed: []*DatacenterNode{node("a", "h1", "10.0.0.1", "")},
+			call: []*DatacenterNode{node("a", "h1", "10.0.0.3", ""), node("c", "h3", "10.0.0.3", "")},
+			wantNodes: []nodeRow{
+				{ID: "a", Version: 0, Hostname: "h1", IP: "10.0.0.1", Status: "stale", SyncedBy: "seed"},
+				{ID: "a", Version: 1, Hostname: "h1", IP: "10.0.0.3", Status: "current", SyncedBy: SyncSourceNodeRegistry, Synced: true},
+				{ID: "c", Version: 2, Hostname: "h3", IP: "10.0.0.3", Status: "current", SyncedBy: SyncSourceNodeRegistry, Synced: true},
+			},
+		},
+		{
+			name: "same node changed twice",
+			seed: []*DatacenterNode{node("a", "h1", "", "")},
+			call: []*DatacenterNode{node("a", "h2", "", ""), node("a", "h3", "", "")},
+			wantNodes: []nodeRow{
+				{ID: "a", Version: 0, Hostname: "h1", Status: "stale", SyncedBy: "seed"},
+				{ID: "a", Version: 1, Hostname: "h2", Status: "stale", SyncedBy: SyncSourceNodeRegistry, Synced: true},
+				{ID: "a", Version: 2, Hostname: "h3", Status: "current", SyncedBy: SyncSourceNodeRegistry, Synced: true},
+			},
+		},
+		{
+			name: "same node unchanged then changed",
+			seed: []*DatacenterNode{node("a", "h1", "", "")},
+			call: []*DatacenterNode{node("a", "h1", "", ""), node("a", "h2", "", "")},
+			wantNodes: []nodeRow{
+				{ID: "a", Version: 0, Hostname: "h1", Status: "stale", SyncedBy: SyncSourceNodeRegistry, Synced: true},
+				{ID: "a", Version: 1, Hostname: "h2", Status: "current", SyncedBy: SyncSourceNodeRegistry, Synced: true},
+			},
+		},
+		{
+			name: "same identifier changed twice",
+			seed: []*DatacenterNode{node("a", "h1", "", "s0")},
+			call: []*DatacenterNode{node("a", "h1", "", "s1"), node("a", "h1", "", "s2")},
+			wantNodes: []nodeRow{
+				{ID: "a", Version: 0, Hostname: "h1", Status: "current", SyncedBy: SyncSourceNodeRegistry, Synced: true},
+			},
+			wantIdentifiers: []identifierRow{
+				{ID: "a", SystemNodeID: "s0", Version: 0},
+				{ID: "a", SystemNodeID: "s1", Version: 1},
+				{ID: "a", SystemNodeID: "s2", Version: 2},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			pool := dbtest.NewMaestroTestDB(t)
+			store := NewNodeRegistryStore(pool, nil)
+
+			if _, err := store.SetNodeIdentifiers(ctx, SetNodeIdentifiersArgs{Nodes: tt.seed, SyncSource: "seed"}); err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			var seededAt time.Time
+			if err := pool.QueryRow(ctx, "SELECT now()").Scan(&seededAt); err != nil {
+				t.Fatalf("read seed time: %v", err)
+			}
+			if _, err := store.SetNodeIdentifiers(ctx, SetNodeIdentifiersArgs{Nodes: tt.call}); err != nil {
+				t.Fatalf("SetNodeIdentifiers: %v", err)
+			}
+
+			rows, err := pool.Query(ctx, `
+				SELECT datacenter_node_id, version, hostname, COALESCE(host(ip), ''), sync_status::text, synced_by, last_synced_at > @seeded_at
+				FROM datacenter_nodes ORDER BY datacenter_node_id, version`,
+				pgx.NamedArgs{"seeded_at": seededAt})
+			if err != nil {
+				t.Fatalf("query nodes: %v", err)
+			}
+			gotNodes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[nodeRow])
+			if err != nil {
+				t.Fatalf("collect nodes: %v", err)
+			}
+			if !slices.Equal(gotNodes, tt.wantNodes) {
+				t.Fatalf("nodes = %+v, want %+v", gotNodes, tt.wantNodes)
+			}
+
+			rows, err = pool.Query(ctx, `
+				SELECT datacenter_node_id, system_node_id, version
+				FROM datacenter_node_identifiers ORDER BY datacenter_node_id, system_name, version`)
+			if err != nil {
+				t.Fatalf("query identifiers: %v", err)
+			}
+			gotIdentifiers, err := pgx.CollectRows(rows, pgx.RowToStructByPos[identifierRow])
+			if err != nil {
+				t.Fatalf("collect identifiers: %v", err)
+			}
+			if !slices.Equal(gotIdentifiers, tt.wantIdentifiers) {
+				t.Fatalf("identifiers = %+v, want %+v", gotIdentifiers, tt.wantIdentifiers)
+			}
+		})
+	}
 }

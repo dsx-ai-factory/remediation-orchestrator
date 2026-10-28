@@ -144,8 +144,6 @@ type SetNodeIdentifiersArgs struct {
 
 type SetNodeIdentifiersResult struct{}
 
-// TODO (@ichiles, @rajkumars, @mvernikovski, @bwillis): collaborate on a more db-query-efficient way of doing all of this,
-// instead of making 2 queries minimum per node to insert/update.
 func (nrs *NodeRegistryStore) SetNodeIdentifiers(ctx context.Context, args SetNodeIdentifiersArgs) (*SetNodeIdentifiersResult, error) {
 	if args.SyncSource == "" {
 		args.SyncSource = SyncSourceNodeRegistry
@@ -166,6 +164,10 @@ func (nrs *NodeRegistryStore) SetNodeIdentifiers(ctx context.Context, args SetNo
 
 // processNodesInTx handles the per-node insert/update logic within an existing transaction.
 // Shared by SetNodeIdentifiers (tests and direct store callers) and CommitBufferedNodes (workflow session sync).
+// A node's version depends on rows written for earlier nodes in the same call (a hostname or IP
+// taken over, the same node listed twice), so versions are decided in input order against one read
+// of the matching rows, then written with a fixed number of statements. One round trip per node
+// cannot write a large registry within the commit activity's timeout.
 func (nrs *NodeRegistryStore) processNodesInTx(ctx context.Context, tx pgx.Tx, nodes []*DatacenterNode, syncSource string) error {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 
@@ -174,72 +176,55 @@ func (nrs *NodeRegistryStore) processNodesInTx(ctx context.Context, tx pgx.Tx, n
 		node.Sync.SyncedBy = syncSource
 	}
 
+	matching, err := nrs.readMatchingRows(ctx, tx, nodes)
+	if err != nil {
+		return err
+	}
+
+	var unchangedNodes, newNodes []*DatacenterNode
+	var newIdentifiers []*SystemNodeIdentifier
 	for _, node := range nodes {
 		if validateErr := validateTags(node.Tags); validateErr != nil {
 			return fmt.Errorf("invalid tags for node %s: %w", node.DatacenterNodeID, validateErr)
 		}
 		node.Categories = validateCategories(node.Categories)
 
-		insertRequired, version, versionErr := nrs.getNodeVersionToInsert(ctx, tx, node)
-		if versionErr != nil {
-			return fmt.Errorf("failed to get node version to insert: %w", versionErr)
+		// The highest version among rows matching the node's ID, cluster hostname or cluster IP
+		// decides, and a row matching the ID wins a tie.
+		latest, found := matching.latestNodes[node.DatacenterNodeID]
+		topVersion := -1
+		if found {
+			topVersion = latest.node.Version
+		}
+		hostnameKey := clusterHostname{clusterID: node.ClusterID, hostname: node.Hostname}
+		if version, ok := matching.hostnameVersions[hostnameKey]; ok {
+			topVersion = max(topVersion, version)
+		}
+		ipKey := clusterIP{clusterID: node.ClusterID, ip: node.IP}
+		if version, ok := matching.ipVersions[ipKey]; ok {
+			topVersion = max(topVersion, version)
 		}
 
-		if insertRequired {
-			tags := node.Tags
-			if tags == nil {
-				tags = []string{}
-			}
-
-			_, err := tx.Exec(ctx, `
-	INSERT INTO datacenter_nodes (tenant_uuid, datacenter_node_id, hostname, cluster_id, ip, updated_at, version, tags, sync_status, last_synced_at, synced_by, categories)
-	VALUES (@tenant_uuid, @datacenter_node_id, @hostname, @cluster_id, @ip, now(), @version, @tags, @sync_status, now(), @synced_by, @categories)`,
-				pgx.NamedArgs{
-					"tenant_uuid":        tenantUUID,
-					"datacenter_node_id": node.DatacenterNodeID,
-					"hostname":           node.Hostname,
-					"cluster_id":         node.ClusterID,
-					"ip":                 node.IP,
-					"version":            version,
-					"tags":               tags,
-					"sync_status":        node.Sync.Status.String(),
-					"synced_by":          node.Sync.SyncedBy,
-					"categories":         node.Categories,
-				})
-			if err != nil {
-				return fmt.Errorf("failed to upsert node %s: %w", node.DatacenterNodeID, err)
+		if found && latest.node.Version == topVersion && node.Equal(latest.node) {
+			if !latest.newInCall {
+				unchangedNodes = append(unchangedNodes, latest.node)
 			}
 		} else {
-			_, err := tx.Exec(ctx, `
-				UPDATE datacenter_nodes
-				SET sync_status = @sync_status, last_synced_at = now(), synced_by = @synced_by
-				WHERE tenant_uuid = @tenant_uuid
-				AND datacenter_node_id = @datacenter_node_id
-				AND version = (SELECT MAX(version) FROM datacenter_nodes WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = @datacenter_node_id)`,
-				pgx.NamedArgs{
-					"tenant_uuid":        tenantUUID,
-					"datacenter_node_id": node.DatacenterNodeID,
-					"sync_status":        node.Sync.Status.String(),
-					"synced_by":          node.Sync.SyncedBy,
-				})
-			if err != nil {
-				return fmt.Errorf("failed to update sync status for node %s: %w", node.DatacenterNodeID, err)
+			row := &DatacenterNode{
+				DatacenterNodeID: node.DatacenterNodeID,
+				ClusterID:        node.ClusterID,
+				Hostname:         node.Hostname,
+				IP:               node.IP,
+				Version:          topVersion + 1,
+				Tags:             node.Tags,
+				Categories:       node.Categories,
 			}
-		}
-
-		_, err := tx.Exec(ctx, `
-			UPDATE datacenter_nodes
-			SET sync_status = @sync_status_stale
-			WHERE tenant_uuid = @tenant_uuid
-			AND datacenter_node_id = @datacenter_node_id
-			AND version < (SELECT MAX(version) FROM datacenter_nodes WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = @datacenter_node_id)`,
-			pgx.NamedArgs{
-				"tenant_uuid":        tenantUUID,
-				"datacenter_node_id": node.DatacenterNodeID,
-				"sync_status_stale":  SyncStatusStale.String(),
-			})
-		if err != nil {
-			return fmt.Errorf("failed to mark old versions as stale for node %s: %w", node.DatacenterNodeID, err)
+			newNodes = append(newNodes, row)
+			matching.latestNodes[node.DatacenterNodeID] = latestNodeRow{node: row, newInCall: true}
+			matching.hostnameVersions[hostnameKey] = row.Version
+			if node.IP.IsValid() {
+				matching.ipVersions[ipKey] = row.Version
+			}
 		}
 
 		for systemName, identifier := range node.Identifiers {
@@ -251,30 +236,285 @@ func (nrs *NodeRegistryStore) processNodesInTx(ctx context.Context, tx pgx.Tx, n
 				continue
 			}
 
-			insertRequired, version, sysErr := nrs.getSystemNodeIdentifierVersionToInsert(ctx, tx, node, systemName)
-			if sysErr != nil {
-				return fmt.Errorf("failed to get system node identifier version to insert: %w", sysErr)
+			key := nodeSystem{datacenterNodeID: node.DatacenterNodeID, systemName: systemName}
+			latestIdentifier, ok := matching.latestIdentifiers[key]
+			if ok && latestIdentifier.SystemNodeID == identifier.SystemNodeID {
+				continue
 			}
-			if insertRequired {
-				_, err := tx.Exec(ctx, `
-					INSERT INTO datacenter_node_identifiers (tenant_uuid, datacenter_node_id, system_name, system_node_id, updated_at, version)
-					VALUES (@tenant_uuid, @datacenter_node_id, @system_name, @system_node_id, now(), @version)`,
-					pgx.NamedArgs{
-						"tenant_uuid":        tenantUUID,
-						"datacenter_node_id": node.DatacenterNodeID,
-						"system_name":        systemName,
-						"system_node_id":     identifier.SystemNodeID,
-						"version":            version,
-					})
-				if err != nil {
-					return fmt.Errorf("failed to upsert system identifier for node %s in system %s: %w",
-						node.DatacenterNodeID, systemName, err)
-				}
+			row := &SystemNodeIdentifier{
+				DatacenterNodeID: node.DatacenterNodeID,
+				SystemName:       systemName,
+				SystemNodeID:     identifier.SystemNodeID,
 			}
+			if ok {
+				row.Version = latestIdentifier.Version + 1
+			}
+			newIdentifiers = append(newIdentifiers, row)
+			matching.latestIdentifiers[key] = row
 		}
 	}
 
+	if len(unchangedNodes) > 0 {
+		nodeIDs := make([]string, len(unchangedNodes))
+		versions := make([]int, len(unchangedNodes))
+		for i, node := range unchangedNodes {
+			nodeIDs[i] = node.DatacenterNodeID
+			versions[i] = node.Version
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE datacenter_nodes
+			SET sync_status = @sync_status, last_synced_at = now(), synced_by = @synced_by
+			FROM unnest(@datacenter_node_ids::text[], @versions::int[]) AS unchanged(datacenter_node_id, version)
+			WHERE datacenter_nodes.tenant_uuid = @tenant_uuid
+			AND datacenter_nodes.datacenter_node_id = unchanged.datacenter_node_id
+			AND datacenter_nodes.version = unchanged.version`,
+			pgx.NamedArgs{
+				"tenant_uuid":         tenantUUID,
+				"datacenter_node_ids": nodeIDs,
+				"versions":            versions,
+				"sync_status":         SyncStatusCurrent.String(),
+				"synced_by":           syncSource,
+			})
+		if err != nil {
+			return fmt.Errorf("failed to update sync status for unchanged nodes: %w", err)
+		}
+	}
+
+	if len(newNodes) > 0 {
+		_, err = tx.Exec(ctx, `
+			CREATE TEMP TABLE datacenter_nodes_sync (
+				datacenter_node_id text,
+				hostname text,
+				cluster_id text,
+				ip inet,
+				version integer,
+				tags text[],
+				categories text[]
+			) ON COMMIT DROP`)
+		if err != nil {
+			return fmt.Errorf("failed to create node staging table: %w", err)
+		}
+
+		_, err = tx.CopyFrom(ctx,
+			pgx.Identifier{"datacenter_nodes_sync"},
+			[]string{"datacenter_node_id", "hostname", "cluster_id", "ip", "version", "tags", "categories"},
+			pgx.CopyFromSlice(len(newNodes), func(i int) ([]any, error) {
+				node := newNodes[i]
+				tags := node.Tags
+				if tags == nil {
+					tags = []string{}
+				}
+				return []any{node.DatacenterNodeID, node.Hostname, node.ClusterID, node.IP, node.Version, tags, node.Categories}, nil
+			}),
+		)
+		if err != nil {
+			return fmt.Errorf("failed to copy nodes into staging table: %w", err)
+		}
+
+		_, err = tx.Exec(ctx, `
+			INSERT INTO datacenter_nodes (tenant_uuid, datacenter_node_id, hostname, cluster_id, ip, updated_at, version, tags, sync_status, last_synced_at, synced_by, categories)
+			SELECT @tenant_uuid, staged.datacenter_node_id, staged.hostname, staged.cluster_id, staged.ip, now(), staged.version, staged.tags, @sync_status, now(), @synced_by, staged.categories
+			FROM datacenter_nodes_sync AS staged`,
+			pgx.NamedArgs{
+				"tenant_uuid": tenantUUID,
+				"sync_status": SyncStatusCurrent.String(),
+				"synced_by":   syncSource,
+			})
+		if err != nil {
+			return fmt.Errorf("failed to insert nodes: %w", err)
+		}
+	}
+
+	if len(newIdentifiers) > 0 {
+		nodeIDs := make([]string, len(newIdentifiers))
+		systemNames := make([]string, len(newIdentifiers))
+		systemNodeIDs := make([]string, len(newIdentifiers))
+		versions := make([]int, len(newIdentifiers))
+		for i, identifier := range newIdentifiers {
+			nodeIDs[i] = identifier.DatacenterNodeID
+			systemNames[i] = identifier.SystemName
+			systemNodeIDs[i] = identifier.SystemNodeID
+			versions[i] = identifier.Version
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO datacenter_node_identifiers (tenant_uuid, datacenter_node_id, system_name, system_node_id, updated_at, version)
+			SELECT @tenant_uuid, added.datacenter_node_id, added.system_name, added.system_node_id, now(), added.version
+			FROM unnest(@datacenter_node_ids::text[], @system_names::text[], @system_node_ids::text[], @versions::int[])
+				AS added(datacenter_node_id, system_name, system_node_id, version)`,
+			pgx.NamedArgs{
+				"tenant_uuid":         tenantUUID,
+				"datacenter_node_ids": nodeIDs,
+				"system_names":        systemNames,
+				"system_node_ids":     systemNodeIDs,
+				"versions":            versions,
+			})
+		if err != nil {
+			return fmt.Errorf("failed to insert system identifiers: %w", err)
+		}
+	}
+
+	nodeIDs := make([]string, len(nodes))
+	for i, node := range nodes {
+		nodeIDs[i] = node.DatacenterNodeID
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE datacenter_nodes
+		SET sync_status = @sync_status_stale
+		WHERE tenant_uuid = @tenant_uuid
+		AND datacenter_node_id = ANY(@datacenter_node_ids)
+		AND sync_status IS DISTINCT FROM @sync_status_stale
+		AND version < (
+			SELECT MAX(latest.version) FROM datacenter_nodes AS latest
+			WHERE latest.tenant_uuid = datacenter_nodes.tenant_uuid
+			AND latest.datacenter_node_id = datacenter_nodes.datacenter_node_id)`,
+		pgx.NamedArgs{
+			"tenant_uuid":         tenantUUID,
+			"datacenter_node_ids": nodeIDs,
+			"sync_status_stale":   SyncStatusStale.String(),
+		})
+	if err != nil {
+		return fmt.Errorf("failed to mark old versions as stale: %w", err)
+	}
+
 	return nil
+}
+
+type clusterHostname struct {
+	clusterID string
+	hostname  string
+}
+
+type clusterIP struct {
+	clusterID string
+	ip        netip.Addr
+}
+
+type nodeSystem struct {
+	datacenterNodeID string
+	systemName       string
+}
+
+type latestNodeRow struct {
+	node      *DatacenterNode
+	newInCall bool
+}
+
+// matchingRows holds what processNodesInTx needs to decide versions: each node's latest row, the
+// highest version of any row holding each cluster hostname and cluster IP, and each node's latest
+// identifier per system.
+type matchingRows struct {
+	latestNodes       map[string]latestNodeRow
+	hostnameVersions  map[clusterHostname]int
+	ipVersions        map[clusterIP]int
+	latestIdentifiers map[nodeSystem]*SystemNodeIdentifier
+}
+
+func (nrs *NodeRegistryStore) readMatchingRows(ctx context.Context, tx pgx.Tx, nodes []*DatacenterNode) (*matchingRows, error) {
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+
+	nodeIDs := make([]string, len(nodes))
+	clusterIDs := make([]string, len(nodes))
+	hostnames := make([]string, len(nodes))
+	var ipClusterIDs []string
+	var ips []netip.Addr
+	for i, node := range nodes {
+		nodeIDs[i] = node.DatacenterNodeID
+		clusterIDs[i] = node.ClusterID
+		hostnames[i] = node.Hostname
+		if node.IP.IsValid() {
+			ipClusterIDs = append(ipClusterIDs, node.ClusterID)
+			ips = append(ips, node.IP)
+		}
+	}
+
+	matching := &matchingRows{
+		latestNodes:       make(map[string]latestNodeRow),
+		hostnameVersions:  make(map[clusterHostname]int),
+		ipVersions:        make(map[clusterIP]int),
+		latestIdentifiers: make(map[nodeSystem]*SystemNodeIdentifier),
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT ON (datacenter_node_id) datacenter_node_id, cluster_id, hostname, ip, tags, categories, version
+		FROM datacenter_nodes
+		WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = ANY(@datacenter_node_ids)
+		ORDER BY datacenter_node_id, version DESC`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "datacenter_node_ids": nodeIDs})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read latest node versions: %w", err)
+	}
+	latestNodes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*DatacenterNode, error) {
+		var node DatacenterNode
+		return &node, row.Scan(&node.DatacenterNodeID, &node.ClusterID, &node.Hostname, &node.IP, &node.Tags, &node.Categories, &node.Version)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read latest node versions: %w", err)
+	}
+	for _, node := range latestNodes {
+		matching.latestNodes[node.DatacenterNodeID] = latestNodeRow{node: node}
+	}
+
+	rows, err = tx.Query(ctx, `
+		SELECT wanted.cluster_id, wanted.hostname, MAX(datacenter_nodes.version)
+		FROM unnest(@cluster_ids::text[], @hostnames::text[]) AS wanted(cluster_id, hostname)
+		JOIN datacenter_nodes ON datacenter_nodes.tenant_uuid = @tenant_uuid
+			AND datacenter_nodes.cluster_id = wanted.cluster_id
+			AND datacenter_nodes.hostname = wanted.hostname
+		GROUP BY wanted.cluster_id, wanted.hostname`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "cluster_ids": clusterIDs, "hostnames": hostnames})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read hostname versions: %w", err)
+	}
+	var hostnameKey clusterHostname
+	var version int
+	_, err = pgx.ForEachRow(rows, []any{&hostnameKey.clusterID, &hostnameKey.hostname, &version}, func() error {
+		matching.hostnameVersions[hostnameKey] = version
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read hostname versions: %w", err)
+	}
+
+	rows, err = tx.Query(ctx, `
+		SELECT wanted.cluster_id, wanted.ip, MAX(datacenter_nodes.version)
+		FROM unnest(@cluster_ids::text[], @ips::inet[]) AS wanted(cluster_id, ip)
+		JOIN datacenter_nodes ON datacenter_nodes.tenant_uuid = @tenant_uuid
+			AND datacenter_nodes.cluster_id = wanted.cluster_id
+			AND datacenter_nodes.ip = wanted.ip
+		GROUP BY wanted.cluster_id, wanted.ip`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "cluster_ids": ipClusterIDs, "ips": ips})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read IP versions: %w", err)
+	}
+	var ipKey clusterIP
+	_, err = pgx.ForEachRow(rows, []any{&ipKey.clusterID, &ipKey.ip, &version}, func() error {
+		matching.ipVersions[ipKey] = version
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read IP versions: %w", err)
+	}
+
+	rows, err = tx.Query(ctx, `
+		SELECT DISTINCT ON (datacenter_node_id, system_name) datacenter_node_id, system_name, system_node_id, version
+		FROM datacenter_node_identifiers
+		WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = ANY(@datacenter_node_ids)
+		ORDER BY datacenter_node_id, system_name, version DESC`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "datacenter_node_ids": nodeIDs})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read latest system identifiers: %w", err)
+	}
+	var identifier SystemNodeIdentifier
+	_, err = pgx.ForEachRow(rows, []any{&identifier.DatacenterNodeID, &identifier.SystemName, &identifier.SystemNodeID, &identifier.Version}, func() error {
+		row := identifier
+		matching.latestIdentifiers[nodeSystem{datacenterNodeID: row.DatacenterNodeID, systemName: row.SystemName}] = &row
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read latest system identifiers: %w", err)
+	}
+
+	return matching, nil
 }
 
 // --- Session-based buffering for atomic sync ---
@@ -408,101 +648,6 @@ func (nrs *NodeRegistryStore) markAllCurrentNodesStale(ctx context.Context, args
 	return &markAllCurrentNodesStaleResult{}, nil
 }
 
-func (nrs *NodeRegistryStore) getNodeVersionToInsert(ctx context.Context, tx pgx.Tx, node *DatacenterNode) (bool, int, error) {
-	// Single query to get all matching rows and find the one with max version
-	// Uses UNION to find rows matching datacenter_node_id OR (cluster_id, hostname) OR (cluster_id, ip)
-	// Then uses window functions to get the row with maximum version
-	var currentVersion int
-	var currentDatacenterNodeID, currentClusterID, currentHostname string
-	var currentIP netip.Addr
-	var currentTags []string
-	var currentCategories []string
-	var matchType string // 'datacenter_node_id', 'cluster_hostname', or 'cluster_ip'
-
-	err := tx.QueryRow(ctx, `
-		WITH matching_rows AS (
-			-- Find rows matching datacenter_node_id
-			SELECT
-				datacenter_node_id, cluster_id, hostname, ip, tags, version, categories,
-				'datacenter_node_id' as match_type
-			FROM datacenter_nodes
-			WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = @datacenter_node_id
-
-			UNION ALL
-
-			-- Find rows matching cluster_id + hostname
-			SELECT
-				datacenter_node_id, cluster_id, hostname, ip, tags, version, categories,
-				'cluster_hostname' as match_type
-			FROM datacenter_nodes
-			WHERE tenant_uuid = @tenant_uuid AND cluster_id = @cluster_id AND hostname = @hostname
-
-			UNION ALL
-
-			-- Find rows matching cluster_id + ip (only if ip is not null)
-			SELECT
-				datacenter_node_id, cluster_id, hostname, ip, tags, version, categories,
-				'cluster_ip' as match_type
-			FROM datacenter_nodes
-			WHERE tenant_uuid = @tenant_uuid AND @ip::inet IS NOT NULL AND cluster_id = @cluster_id AND ip = @ip::inet
-		),
-		max_version_row AS (
-			SELECT *,
-				ROW_NUMBER() OVER (ORDER BY version DESC,
-					CASE
-						WHEN match_type = 'datacenter_node_id' THEN 1
-						WHEN match_type = 'cluster_hostname' THEN 2
-						WHEN match_type = 'cluster_ip' THEN 3
-					END) as rn
-			FROM matching_rows
-		)
-		SELECT
-			datacenter_node_id, cluster_id, hostname, ip, tags, version, categories, match_type
-		FROM max_version_row
-		WHERE rn = 1`,
-		pgx.NamedArgs{
-			"tenant_uuid":        tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-			"datacenter_node_id": node.DatacenterNodeID,
-			"cluster_id":         node.ClusterID,
-			"hostname":           node.Hostname,
-			"ip":                 node.IP,
-		}).Scan(&currentDatacenterNodeID, &currentClusterID, &currentHostname, &currentIP, &currentTags, &currentVersion, &currentCategories, &matchType)
-
-	if err == pgx.ErrNoRows {
-		// No matching records found - insert with version 0
-		return true, 0, nil
-	}
-	if err != nil {
-		return false, -1, fmt.Errorf("failed to get existing node data: %w", err)
-	}
-
-	// Determine the scenario based on what we found
-	if matchType == "datacenter_node_id" && currentDatacenterNodeID == node.DatacenterNodeID {
-		// Found exact match by datacenter_node_id - check if data changed
-
-		currentNode := &DatacenterNode{
-			DatacenterNodeID: currentDatacenterNodeID,
-			ClusterID:        currentClusterID,
-			Hostname:         currentHostname,
-			IP:               currentIP,
-			Tags:             currentTags,
-			Categories:       currentCategories,
-		}
-
-		if !node.Equal(currentNode) {
-			// Data changed - need to insert with incremented version
-			return true, currentVersion + 1, nil
-		}
-
-		// Data unchanged - no insert needed
-		return false, -1, nil
-	} else {
-		// Found match by cluster_id + hostname, or cluster_id + ip, but different datacenter_node_id
-		// Insert with incremented version to avoid conflicts
-		return true, currentVersion + 1, nil
-	}
-}
-
 // validateTags checks for duplicate tags
 func validateTags(tags []string) error {
 	seen := make(map[string]bool)
@@ -527,36 +672,6 @@ func validateCategories(categories []string) []string {
 		}
 	}
 	return result
-}
-
-func (nrs *NodeRegistryStore) getSystemNodeIdentifierVersionToInsert(ctx context.Context, tx pgx.Tx, node *DatacenterNode, systemName string) (bool, int, error) {
-	// Check if we need to bump version by comparing with latest version
-	var currentVersion int
-	var currentSystemNodeID string
-	err := tx.QueryRow(ctx, `
-		SELECT version, system_node_id
-		FROM datacenter_node_identifiers
-		WHERE tenant_uuid = @tenant_uuid AND datacenter_node_id = @datacenter_node_id AND system_name = @system_name
-		ORDER BY version DESC LIMIT 1`,
-		pgx.NamedArgs{
-			"tenant_uuid":        tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-			"datacenter_node_id": node.DatacenterNodeID,
-			"system_name":        systemName,
-		}).Scan(&currentVersion, &currentSystemNodeID)
-
-	if err == pgx.ErrNoRows {
-		currentVersion = -1
-	} else if err != nil {
-		return false, -1, fmt.Errorf("failed to get current version: %w", err)
-	}
-
-	// If no existing record found, start at version 0
-	// or if the system node ID has changed, we need to bump the version
-	if currentVersion == -1 || currentSystemNodeID != node.Identifiers[systemName].SystemNodeID {
-		return true, currentVersion + 1, nil
-	}
-
-	return false, -1, nil
 }
 
 type getNodeByIDArgs struct {
