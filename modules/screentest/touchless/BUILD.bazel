@@ -133,6 +133,7 @@ go_test(
         "routing_test.go",
         "schema_payload_test.go",
         "screentest_reads_test.go",
+        "shared_validator_test.go",
         "slurm_adapter_test.go",
         "slurm_classification_test.go",
         "slurm_placement_test.go",
@@ -251,6 +252,7 @@ go_test(
         "dispatch_ids_test.go",
         "dispatch_replay_test.go",
         "schema_payload_test.go",
+        "shared_validator_test.go",
     ],
     deps = [
         "//modules/builtins",

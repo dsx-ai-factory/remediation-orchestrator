@@ -18,6 +18,8 @@ import (
 // touchlessEngineIdentity attributes the engine's own resets
 const touchlessEngineIdentity = "touchless-engine"
 
+const dispatchWorkflowNamingChangeID = "touchless_dispatch_workflow_naming"
+
 // screentestLauncher implements ScreenTestCapability over the screentest module
 type screentestLauncher struct {
 	screentest screentestModule
@@ -95,18 +97,22 @@ func (l *screentestLauncher) GetOrCreatePipelineRun(ctx workflow.Context, scope 
 // is refused whole, naming the blocked nodes, and resolves on a later tick;
 // at or above it, the gate's accepted set launches and the outcome names it
 func (l *screentestLauncher) Launch(ctx workflow.Context, scope pipeline.ResolvedScope, req LaunchRequest) (*LaunchOutcome, error) {
+	if err := validateLaunchRequest(req); err != nil {
+		return nil, err
+	}
 	var launchArgsFor pipeline.LaunchArgsFor
+	var phaseName, workflowIDPipelineName string
 	if len(req.Invocations) > 0 {
+		phaseName = req.SuiteName
 		l.dispatchLaunchSequence++
 		launchSequence := l.dispatchLaunchSequence
+		if workflow.GetVersion(ctx, dispatchWorkflowNamingChangeID, workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+			workflowIDPipelineName = scope.Scope().EntrypointName
+		}
 		launchArgsFor = func(launchable []string) (map[string]any, error) {
 			return dispatchLaunchArgs(ctx, req, launchable, launchSequence)
 		}
 	}
-	if err := validateLaunchRequest(req); err != nil {
-		return nil, err
-	}
-
 	resolved, ok := l.resolved[testIdentity{scriptName: req.TestScriptName, workflowName: req.TestWorkflowName}]
 	if !ok {
 		return nil, fmt.Errorf("launch of %s/%s for phase %s was never resolved this tick; refusing a producer bug", req.TestScriptName, req.TestWorkflowName, req.Phase)
@@ -120,9 +126,15 @@ func (l *screentestLauncher) Launch(ctx workflow.Context, scope pipeline.Resolve
 	if err := encoded.Get(&maxParallel); err != nil {
 		return nil, fmt.Errorf("read launch parallelism for %s/%s: %w", req.TestScriptName, req.TestWorkflowName, err)
 	}
-	launched, workflowID, launchable, err := l.screentest.LaunchScreenTest(
-		ctx, resolved, hostnames, l.runTags(scope, req), maxParallel,
-		launchArgsFor, req.MinLaunchable)
+	launched, workflowID, launchable, err := l.screentest.LaunchScreenTest(ctx, ScreenTestLaunchArgs{
+		ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+			Hostnames: hostnames, Tags: l.runTags(scope, req),
+			MaxParallelTests: maxParallel, LaunchArgsFor: launchArgsFor,
+			MinLaunchable: req.MinLaunchable, PhaseName: phaseName,
+			WorkflowIDPipelineName: workflowIDPipelineName,
+		},
+		Test: resolved,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("launch %s/%s on %d nodes: %w", req.TestScriptName, req.TestWorkflowName, len(hostnames), err)
 	}
@@ -162,6 +174,9 @@ func validateLaunchRequest(req LaunchRequest) error {
 	}
 	if req.Phase == "" {
 		return fmt.Errorf("launch of %s/%s belongs to no phase; refusing a producer bug", req.TestScriptName, req.TestWorkflowName)
+	}
+	if len(req.Invocations) > 0 && strings.TrimSpace(req.SuiteName) == "" {
+		return fmt.Errorf("dispatch launch of %s/%s names no suite; refusing an unscoped launch", req.TestScriptName, req.TestWorkflowName)
 	}
 	return nil
 }

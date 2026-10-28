@@ -6,6 +6,7 @@ package history
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -788,7 +789,7 @@ func TestHistoryQueries(t *testing.T) {
 				}
 			}
 
-			results, err := GetScreenTestStatusesByDatacenterNodeIDs(ctxTenantA, pool, testScript, testEntrypoint, []string{compactDCNID}, nil, 0, false, "", "", nil)
+			results, err := GetScreenTestStatusesByDatacenterNodeIDs(ctxTenantA, pool, testScript, testEntrypoint, []string{compactDCNID}, nil, 0, false, "", "", nil, "")
 			if err != nil {
 				t.Fatalf("GetScreenTestStatusesByDatacenterNodeIDs failed: %v", err)
 			}
@@ -1109,7 +1110,7 @@ func TestHistoryQueries(t *testing.T) {
 		}
 
 		// Workflow A: its PASSED event predates the test-scoped cutoff -> dropped.
-		statusesA, err := GetScreenTestStatusesByDatacenterNodeIDs(ctxTenantA, pool, testScript, workflowA, []string{dcnID}, nil, 0, true, pipelineScript, pipelineEntry, nil)
+		statusesA, err := GetScreenTestStatusesByDatacenterNodeIDs(ctxTenantA, pool, testScript, workflowA, []string{dcnID}, nil, 0, true, pipelineScript, pipelineEntry, nil, "")
 		if err != nil {
 			t.Fatalf("get statuses A: %v", err)
 		}
@@ -1118,7 +1119,7 @@ func TestHistoryQueries(t *testing.T) {
 		}
 
 		// Workflow B: the cutoff is not for B, so B's PASSED event survives.
-		statusesB, err := GetScreenTestStatusesByDatacenterNodeIDs(ctxTenantA, pool, testScript, workflowB, []string{dcnID}, nil, 0, true, pipelineScript, pipelineEntry, nil)
+		statusesB, err := GetScreenTestStatusesByDatacenterNodeIDs(ctxTenantA, pool, testScript, workflowB, []string{dcnID}, nil, 0, true, pipelineScript, pipelineEntry, nil, "")
 		if err != nil {
 			t.Fatalf("get statuses B: %v", err)
 		}
@@ -1820,7 +1821,7 @@ func TestGetScreenTestStatusesByDatacenterNodeIDs_VerdictEventTypes(t *testing.T
 	seed("evt-pass", 8001, EventTypePassed, base)
 	seed("evt-skip", 8002, EventTypeSkipped, base.Add(time.Hour))
 
-	noVerdict, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, script, entrypoint, []string{dcnID}, nil, 0, false, "", "", nil)
+	noVerdict, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, script, entrypoint, []string{dcnID}, nil, 0, false, "", "", nil, "")
 	if err != nil {
 		t.Fatalf("no verdict types requested: %v", err)
 	}
@@ -1832,7 +1833,7 @@ func TestGetScreenTestStatusesByDatacenterNodeIDs_VerdictEventTypes(t *testing.T
 	}
 
 	withVerdict, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, script, entrypoint, []string{dcnID}, nil, 0, false, "", "",
-		[]string{string(EventTypePassed), string(EventTypeFailed)})
+		[]string{string(EventTypePassed), string(EventTypeFailed)}, "")
 	if err != nil {
 		t.Fatalf("with verdict types: %v", err)
 	}
@@ -1877,7 +1878,7 @@ func TestGetScreenTestStatusesByDatacenterNodeIDs_VerdictRespectsLookback(t *tes
 	}
 
 	got, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, script, entrypoint, []string{dcnID}, nil, 168*time.Hour, false, "", "",
-		[]string{string(EventTypePassed), string(EventTypeFailed)})
+		[]string{string(EventTypePassed), string(EventTypeFailed)}, "")
 	if err != nil {
 		t.Fatalf("query: %v", err)
 	}
@@ -1925,7 +1926,7 @@ func TestGetScreenTestStatusesByDatacenterNodeIDs_MultiPhaseDetected(t *testing.
 	insertPhaseEvent(phase2, EventTypeRunning, base.Add(time.Hour))
 
 	_, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, script, entrypoint, []string{dcnID}, nil, 0, false, "", "",
-		[]string{string(EventTypePassed), string(EventTypeFailed)})
+		[]string{string(EventTypePassed), string(EventTypeFailed)}, "")
 	if err == nil {
 		t.Fatal("expected an error for a multi-phase orchestration when a verdict was requested, got nil")
 	}
@@ -1934,7 +1935,7 @@ func TestGetScreenTestStatusesByDatacenterNodeIDs_MultiPhaseDetected(t *testing.
 	// raw event_type/occurred_at fields are correct regardless of phase mixing,
 	// so this must not fail just because the node's history happens to be
 	// multi-phase.
-	got, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, script, entrypoint, []string{dcnID}, nil, 0, false, "", "", nil)
+	got, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, script, entrypoint, []string{dcnID}, nil, 0, false, "", "", nil, "")
 	if err != nil {
 		t.Fatalf("unfiltered read on a multi-phase orchestration should not error: %v", err)
 	}
@@ -2850,6 +2851,178 @@ func insertTemporalRunStatus(t *testing.T, pool *pgxpool.Pool, tenantUUID uuid.U
 	}
 }
 
+func TestPhaseNameScopesDispatchEvidence(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantA, tenantB := uuid.New(), uuid.New()
+	ctx := ctxForHistoryTenant(tenantA)
+	const (
+		script             = "dispatch.star"
+		workflow           = "dispatch_validator"
+		pipelineScript     = "pipeline.star"
+		pipelineEntrypoint = "pipeline_main"
+		pipelineTag        = "pipeline:primary"
+		otherPipelineTag   = "pipeline:other"
+		suiteA             = "Custom smoke:1"
+		suiteB             = "full"
+	)
+	base := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	for _, tenantUUID := range []uuid.UUID{tenantA, tenantB} {
+		for i, value := range []string{pipelineTag, otherPipelineTag} {
+			seedTag(t, pool, tenantUUID, int64(i+1), value)
+		}
+	}
+	seed := func(tenantUUID uuid.UUID, runID string, orchestrationID int64, hostname string, eventType EventType, minute int, phaseName string, tagIDs ...int64) {
+		t.Helper()
+		seedRun(t, pool, tenantUUID, runID, script, workflow)
+		for _, tagID := range tagIDs {
+			tagRun(t, pool, tenantUUID, runID, tagID)
+		}
+		var recordedPhase *string
+		if phaseName != "" {
+			recordedPhase = strptr(phaseName)
+		}
+		if err := Insert(ctxForHistoryTenant(tenantUUID), pool, &ScreenTestHistory{
+			OrchestrationID:  orchestrationID,
+			OccurredAt:       base.Add(time.Duration(minute) * time.Minute),
+			Hostname:         strptr(hostname),
+			DatacenterNodeID: strptr("registry-" + hostname),
+			EventType:        eventType,
+			WorkflowID:       "wf-" + runID,
+			RunID:            runID,
+			TestKind:         "test",
+			PhaseName:        recordedPhase,
+		}); err != nil {
+			t.Fatalf("seed %s: %v", runID, err)
+		}
+	}
+	seed(tenantA, "suite-a-canceled", 101, "shared", EventTypeCanceled, 0, suiteA, 1)
+	seed(tenantA, "suite-a-passed", 102, "shared", EventTypePassed, 1, suiteA, 1)
+	seed(tenantA, "suite-b-failed", 103, "shared", EventTypeFailed, 2, suiteB, 1)
+	seed(tenantA, "other-pipeline", 104, "shared", EventTypeFailed, 3, suiteA, 2)
+	seed(tenantA, "missing-pipeline", 105, "shared", EventTypeFailed, 4, suiteA)
+	seed(tenantA, "legacy", 106, "shared", EventTypeFailed, 5, "", 1)
+	seed(tenantA, "suite-a-only", 107, "a-only", EventTypePassed, 1, suiteA, 1)
+	seed(tenantA, "suite-b-only", 108, "b-only", EventTypePassed, 2, suiteB, 1)
+	// Colliding run, orchestration and tag IDs must never borrow another tenant's tags.
+	seed(tenantA, "foreign-tags", 109, "foreign-only", EventTypeFailed, 6, "", 1)
+	seed(tenantB, "foreign-tags", 109, "foreign-only", EventTypeFailed, 7, suiteA, 1)
+	seed(tenantB, "suite-a-passed", 102, "shared", EventTypeFailed, 8, suiteA, 1)
+
+	tests := []struct {
+		name              string
+		tags              []string
+		phaseName         string
+		hostnames         []string
+		sharedEvent       EventType
+		sharedMinute      int
+		sharedRuns        int
+		sharedEventCounts map[string]int
+	}{
+		{
+			name: "phase intersects the any-of source filter",
+			tags: []string{pipelineTag, "unmatched-tag"}, phaseName: suiteA,
+			hostnames: []string{"a-only", "shared"}, sharedEvent: EventTypePassed, sharedMinute: 1,
+			sharedRuns: 2, sharedEventCounts: map[string]int{string(EventTypeCanceled): 1, string(EventTypePassed): 1},
+		},
+		{
+			name: "suite b cannot replace suite a",
+			tags: []string{pipelineTag}, phaseName: suiteB,
+			hostnames: []string{"b-only", "shared"}, sharedEvent: EventTypeFailed, sharedMinute: 2,
+			sharedRuns: 1, sharedEventCounts: map[string]int{string(EventTypeFailed): 1},
+		},
+		{
+			name:      "phase also filters without source tags",
+			phaseName: suiteA,
+			hostnames: []string{"a-only", "shared"}, sharedEvent: EventTypeFailed, sharedMinute: 4,
+			sharedRuns: 4, sharedEventCounts: map[string]int{string(EventTypeCanceled): 1, string(EventTypePassed): 1, string(EventTypeFailed): 2},
+		},
+		{
+			name: "a missing phase excludes the run",
+			tags: []string{pipelineTag}, phaseName: "missing-phase",
+		},
+		{
+			name: "phase matching is case sensitive",
+			tags: []string{pipelineTag}, phaseName: strings.ToLower(suiteA),
+		},
+		{
+			name: "phase is a bound value, not SQL",
+			tags: []string{pipelineTag}, phaseName: "' OR TRUE --",
+		},
+		{
+			name: "either source can supply the selected phase",
+			tags: []string{pipelineTag, otherPipelineTag}, phaseName: suiteA,
+			hostnames: []string{"a-only", "shared"}, sharedEvent: EventTypeFailed, sharedMinute: 3,
+			sharedRuns: 3, sharedEventCounts: map[string]int{string(EventTypeCanceled): 1, string(EventTypePassed): 1, string(EventTypeFailed): 1},
+		},
+		{
+			name:      "without a phase filter legacy any-of selection is retained",
+			tags:      []string{pipelineTag, "unmatched-tag"},
+			hostnames: []string{"a-only", "b-only", "foreign-only", "shared"}, sharedEvent: EventTypeFailed, sharedMinute: 5,
+			sharedRuns: 4, sharedEventCounts: map[string]int{string(EventTypeCanceled): 1, string(EventTypePassed): 1, string(EventTypeFailed): 2},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			nodeIDs := []string{"registry-shared", "registry-a-only", "registry-b-only", "registry-foreign-only"}
+			statuses, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, script, workflow,
+				nodeIDs, tc.tags, 0, true, pipelineScript, pipelineEntrypoint,
+				[]string{string(EventTypePassed), string(EventTypeFailed)}, tc.phaseName)
+			if err != nil {
+				t.Fatalf("read status: %v", err)
+			}
+			if len(statuses) != len(tc.hostnames) {
+				t.Errorf("got %d status nodes, want %d: %v", len(statuses), len(tc.hostnames), statuses)
+			}
+			for _, hostname := range tc.hostnames {
+				if statuses["registry-"+hostname] == nil {
+					t.Errorf("missing status for %s", hostname)
+				}
+			}
+			if shared := statuses["registry-shared"]; shared != nil {
+				if shared.EventType != tc.sharedEvent || shared.VerdictEventType != tc.sharedEvent || shared.NumberOfRuns != tc.sharedRuns ||
+					!shared.OccurredAt.Equal(base.Add(time.Duration(tc.sharedMinute)*time.Minute)) || !maps.Equal(shared.NumberOfRunsByEventType, tc.sharedEventCounts) {
+					t.Errorf("shared status = %+v, want latest %s at minute %d, %d runs with counts %v", shared, tc.sharedEvent, tc.sharedMinute, tc.sharedRuns, tc.sharedEventCounts)
+				}
+			}
+			participants, err := GetRunParticipants(ctx, pool, script, workflow, tc.tags, pipelineScript, pipelineEntrypoint, tc.phaseName)
+			if err != nil {
+				t.Fatalf("read participants: %v", err)
+			}
+			gotHostnames := make([]string, 0, len(participants))
+			for _, participant := range participants {
+				gotHostnames = append(gotHostnames, participant.Hostname)
+				if participant.Hostname == "shared" && !participant.LastEventAt.Equal(base.Add(time.Duration(tc.sharedMinute)*time.Minute)) {
+					t.Errorf("shared participant time = %v, want minute %d", participant.LastEventAt, tc.sharedMinute)
+				}
+			}
+			if !slices.Equal(gotHostnames, tc.hostnames) {
+				t.Errorf("participants = %v, want %v", gotHostnames, tc.hostnames)
+			}
+		})
+	}
+	activities := NewHistoryActivities(pool, nil)
+	statusResult, err := activities.GetScreenTestStatusesByDatacenterNodeIDs(ctx, GetScreenTestStatusesByDatacenterNodeIDsArgs{
+		ScriptName: script, WorkflowName: workflow, DatacenterNodeIDs: []string{"registry-shared"},
+		Tags: []string{pipelineTag}, PhaseName: suiteA,
+	})
+	if err != nil {
+		t.Fatalf("status activity: %v", err)
+	}
+	if got := statusResult.Statuses["registry-shared"]; got == nil || got.EventType != EventTypePassed || got.NumberOfRuns != 2 {
+		t.Errorf("status activity = %+v, want suite a passed with two runs", got)
+	}
+	participantsResult, err := activities.GetRunParticipants(ctx, GetRunParticipantsArgs{
+		ScriptName: script, WorkflowName: workflow, Tags: []string{pipelineTag}, PhaseName: suiteA,
+		PipelineScriptName: pipelineScript, PipelineEntrypointName: pipelineEntrypoint,
+	})
+	if err != nil {
+		t.Fatalf("participants activity: %v", err)
+	}
+	if got := participantsResult.Participants; len(got) != 2 || got[0].Hostname != "a-only" || got[1].Hostname != "shared" {
+		t.Errorf("participants activity = %+v, want a-only and shared", got)
+	}
+}
+
 // TestGetRunParticipants pins the participation read the pipeline uses to
 // nominate nodes no placement still holds: per-hostname latest-event
 // collapse, host-row-only shape, tag gating through the run chain, and the
@@ -2952,7 +3125,7 @@ func TestGetRunParticipants(t *testing.T) {
 
 	read := func(tags []string) map[string]RunParticipant {
 		t.Helper()
-		participants, err := GetRunParticipants(ctx, pool, testScript, testWorkflow, tags, pipelineScript, pipelineEntrypoint)
+		participants, err := GetRunParticipants(ctx, pool, testScript, testWorkflow, tags, pipelineScript, pipelineEntrypoint, "")
 		if err != nil {
 			t.Fatalf("GetRunParticipants: %v", err)
 		}
@@ -2979,19 +3152,19 @@ func TestGetRunParticipants(t *testing.T) {
 	}
 
 	t.Run("empty pipeline scope is refused", func(t *testing.T) {
-		if _, err := GetRunParticipants(ctx, pool, testScript, testWorkflow, nil, "", ""); err == nil {
+		if _, err := GetRunParticipants(ctx, pool, testScript, testWorkflow, nil, "", "", ""); err == nil {
 			t.Fatal("GetRunParticipants with empty pipeline scope succeeded, want refusal: without a scope the reset-epoch join keys to nothing and disowned runs read back in")
 		}
 	})
 
 	t.Run("empty test names are refused", func(t *testing.T) {
-		if _, err := GetRunParticipants(ctx, pool, "", "", nil, pipelineScript, pipelineEntrypoint); err == nil {
+		if _, err := GetRunParticipants(ctx, pool, "", "", nil, pipelineScript, pipelineEntrypoint, ""); err == nil {
 			t.Fatal("GetRunParticipants with empty test names succeeded, want refusal: the shared filter's match-all branch combined with the fleet scope would nominate every node any test touched")
 		}
 	})
 
 	t.Run("empty node ids without the fleet function match nothing", func(t *testing.T) {
-		filterSQL, args, err := buildHistoryEventsFilterForNodes(ctx, testScript, testWorkflow, nil, nil, 0, true, pipelineScript, pipelineEntrypoint, nil)
+		filterSQL, args, err := buildHistoryEventsFilterForNodes(ctx, testScript, testWorkflow, nil, nil, 0, true, pipelineScript, pipelineEntrypoint, nil, "")
 		if err != nil {
 			t.Fatalf("build filter with empty ids: %v", err)
 		}
@@ -3003,7 +3176,7 @@ func TestGetRunParticipants(t *testing.T) {
 			t.Errorf("empty ids matched %d rows, want 0: the fleet shape must be asked for by name", count)
 		}
 
-		filterSQL, args, err = buildFleetHistoryEventsFilter(ctx, testScript, testWorkflow, nil, 0, true, pipelineScript, pipelineEntrypoint)
+		filterSQL, args, err = buildFleetHistoryEventsFilter(ctx, testScript, testWorkflow, nil, 0, true, pipelineScript, pipelineEntrypoint, "")
 		if err != nil {
 			t.Fatalf("build fleet filter: %v", err)
 		}
@@ -3161,7 +3334,7 @@ func TestPipelineResetDisownsAllThreeEvidenceReads(t *testing.T) {
 		t.Errorf("status read kept %v, want only the un-reset node", statusNodes)
 	}
 
-	participants, err := GetRunParticipants(ctx, pool, testScript, testWorkflow, nil, pipelineScript, pipelineEntrypoint)
+	participants, err := GetRunParticipants(ctx, pool, testScript, testWorkflow, nil, pipelineScript, pipelineEntrypoint, "")
 	if err != nil {
 		t.Fatalf("GetRunParticipants: %v", err)
 	}

@@ -71,8 +71,10 @@ func (e *pipelineEvidence) ReadTestStatuses(ctx workflow.Context, scope pipeline
 			ScriptName:        test.ScriptName,
 			WorkflowName:      test.WorkflowName,
 			DatacenterNodeIDs: chunk,
-			// cluster tags only, any-of: a phase token would broaden the match, not narrow it
+			// A dispatch suite is selected by its recorded phase name, not a tag:
+			// tags match any-of, so a suite tag would widen the read instead of narrowing it.
 			Tags:        scope.RunSelectionTags(),
+			PhaseName:   test.evidencePhaseName(),
 			Scope:       scope.Scope(),
 			Lookback:    0,
 			ApplyResets: true,
@@ -186,7 +188,13 @@ func (e *pipelineEvidence) RoutedNodes(ctx workflow.Context, scope pipeline.Reso
 func (e *pipelineEvidence) RunParticipants(ctx workflow.Context, scope pipeline.ResolvedScope, test suiteTest) ([]runParticipant, error) {
 	// the identity tags scope the read to runs this pipeline (or a launcher
 	// it shares evidence with) started, like every other evidence read
-	rows, err := e.screentest.GetTestRunParticipants(ctx, test.ScriptName, test.WorkflowName, scope.RunSelectionTags(), scope.Scope())
+	rows, err := e.screentest.GetTestRunParticipants(ctx, pipeline.GetPipelineRunParticipantsArgs{
+		ScriptName:   test.ScriptName,
+		WorkflowName: test.WorkflowName,
+		Tags:         scope.RunSelectionTags(),
+		PhaseName:    test.evidencePhaseName(),
+		Scope:        scope.Scope(),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("read run participants for test %s: %w", test.name(), err)
 	}

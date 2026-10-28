@@ -90,6 +90,9 @@ func executeDispatchLaunch(t *testing.T, module *fakeScreentest, input dispatchB
 	if len(module.started) != 1 {
 		t.Fatalf("launch argument calls = %d, want 1", len(module.started))
 	}
+	if module.started[0].PhaseName != input.SuiteName {
+		t.Errorf("phase override = %q, want suite %q", module.started[0].PhaseName, input.SuiteName)
+	}
 	contract, ok := module.started[0].LaunchArgs[dispatchContractLaunchArg].(string)
 	if !ok || contract == "" {
 		t.Fatalf("launch arguments = %#v, want a string %s", module.started[0].LaunchArgs, dispatchContractLaunchArg)

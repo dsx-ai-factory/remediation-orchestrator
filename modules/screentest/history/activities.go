@@ -447,6 +447,7 @@ type (
 		// on the result with the latest event of one of these types (e.g. the latest
 		// verdict), computed alongside the raw latest event in the same query.
 		VerdictEventTypes []string
+		PhaseName         string `json:",omitempty"`
 	}
 
 	GetScreenTestStatusesByDatacenterNodeIDsResult struct {
@@ -506,6 +507,7 @@ type (
 		Tags                   []string
 		PipelineScriptName     string
 		PipelineEntrypointName string
+		PhaseName              string `json:",omitempty"`
 	}
 
 	GetRunParticipantsResult struct {
@@ -516,7 +518,7 @@ type (
 // GetRunParticipants reads each hostname a test's runs have touched, with
 // reset epochs applied, from activity code
 func (ha *HistoryActivities) GetRunParticipants(ctx context.Context, args GetRunParticipantsArgs) (*GetRunParticipantsResult, error) {
-	participants, err := GetRunParticipants(ctx, ha.pool, args.ScriptName, args.WorkflowName, args.Tags, args.PipelineScriptName, args.PipelineEntrypointName)
+	participants, err := GetRunParticipants(ctx, ha.pool, args.ScriptName, args.WorkflowName, args.Tags, args.PipelineScriptName, args.PipelineEntrypointName, args.PhaseName)
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +532,7 @@ func (ha *HistoryActivities) GetScreenTestStatusesByDatacenterNodeIDs(ctx contex
 		logger = log.With(logger, "script_name", args.ScriptName, "workflow_name", args.WorkflowName, "datacenter_node_id_count", len(args.DatacenterNodeIDs), "lookback", args.Lookback)
 	}
 
-	statuses, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, ha.pool, args.ScriptName, args.WorkflowName, args.DatacenterNodeIDs, args.Tags, args.Lookback, args.ApplyResets, args.PipelineScriptName, args.PipelineEntrypointName, args.VerdictEventTypes)
+	statuses, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, ha.pool, args.ScriptName, args.WorkflowName, args.DatacenterNodeIDs, args.Tags, args.Lookback, args.ApplyResets, args.PipelineScriptName, args.PipelineEntrypointName, args.VerdictEventTypes, args.PhaseName)
 	if err != nil {
 		if logger != nil {
 			logger.Error("failed to get compact screen test statuses by datacenter_node_id", "error", err)

@@ -180,9 +180,8 @@ func parsePhases(name string, raw map[string]any) ([]phaseSpec, error) {
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
 func validateSuiteCoverage(name string, phases []phaseSpec, suiteTests map[string][]suiteTest) error {
 	consumed := map[string]pipeline.PhaseType{}
-	// keyed across every phase, not per phase: evidence reads key on the
-	// test's identity alone, so the same workflow behind two suites at two
-	// phases would silently share one evidence set
+	// Test-scoped reset cutoffs still identify validators rather than suites,
+	// so suites sharing a validator would invalidate each other's evidence.
 	allPhaseTests := map[string]pipeline.PhaseType{}
 	for _, phase := range phases {
 		phaseTests := map[string]bool{}
@@ -191,24 +190,28 @@ func validateSuiteCoverage(name string, phases []phaseSpec, suiteTests map[strin
 			if !declared {
 				return fmt.Errorf("phase %s names suite %q, which the spec does not declare", phase.Name, suite)
 			}
-			// evidence reads distinguish phases by test workflow name alone
-			// (the tag filter matches any listed tag, so it cannot narrow to
-			// a phase); one suite at two phases would read as one evidence set
+			// A suite name does not distinguish two phases using that same
+			// suite; they would still share one evidence set.
 			if owner, taken := consumed[suite]; taken && owner != phase.Name {
 				return fmt.Errorf("suite %q runs at both %s and %s; evidence reads cannot tell the phases apart", suite, owner, phase.Name)
 			}
 			consumed[suite] = phase.Name
-			// knowable from static data: two suites carrying the same test
-			// would otherwise fail every tick at the evidence read
 			for _, test := range bundle {
-				if phaseTests[test.name()] {
-					return fmt.Errorf("phase %s runs test %s through more than one suite", phase.Name, test.name())
+				validator := test.validatorName()
+				if phaseTests[validator] {
+					if len(test.Invocations) > 0 {
+						return fmt.Errorf("phase %s shares dispatch validator %s across suites; suite-aware resets are required", phase.Name, validator)
+					}
+					return fmt.Errorf("phase %s runs test %s through more than one suite", phase.Name, validator)
 				}
-				phaseTests[test.name()] = true
-				if owner, taken := allPhaseTests[test.name()]; taken && owner != phase.Name {
-					return fmt.Errorf("test %s runs at both %s and %s; evidence reads cannot tell the phases apart", test.name(), owner, phase.Name)
+				phaseTests[validator] = true
+				if owner, taken := allPhaseTests[validator]; taken && owner != phase.Name {
+					if len(test.Invocations) > 0 {
+						return fmt.Errorf("dispatch validator %s runs at both %s and %s; suite-aware resets are required", validator, owner, phase.Name)
+					}
+					return fmt.Errorf("test %s runs at both %s and %s; evidence reads cannot tell the phases apart", validator, owner, phase.Name)
 				}
-				allPhaseTests[test.name()] = phase.Name
+				allPhaseTests[validator] = phase.Name
 			}
 		}
 	}
@@ -568,10 +571,10 @@ func parseDeprecatedSuiteList(spec, suite string, entries []any) ([]suiteTest, e
 		if err != nil {
 			return nil, err
 		}
-		if seen[test.name()] {
-			return nil, fmt.Errorf("pipeline spec %s suite %q declares test %s twice", spec, suite, test.name())
+		if seen[test.validatorName()] {
+			return nil, fmt.Errorf("pipeline spec %s suite %q declares test %s twice", spec, suite, test.validatorName())
 		}
-		seen[test.name()] = true
+		seen[test.validatorName()] = true
 		bundle = append(bundle, test)
 	}
 	return bundle, nil

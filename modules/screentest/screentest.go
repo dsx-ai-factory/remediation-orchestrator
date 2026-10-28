@@ -2215,16 +2215,12 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "pipeline_script_name", Doc: "The name of the script containing the pipeline workflow that resets are scoped to. Required when apply_resets=True.", Optional: true, Default: ""},
 				{Name: "pipeline_entrypoint_name", Doc: "The entrypoint name of the pipeline workflow that resets are scoped to. Required when apply_resets=True.", Optional: true, Default: ""},
 				{Name: "verdict_event_types", Doc: "Optional list of event types (PASSED, FAILED, RUNNING, UNKNOWN, SKIPPED, CANCELED) considered a verdict. When set, populates verdict_event_type/verdict_occurred_at on the returned status with the latest event of one of these types, computed alongside the raw event_type/occurred_at fields in the same read. Ignored on the legacy replay branches.", Optional: true, Default: []string{}},
+				{Name: "phase_name", Doc: "Optional exact recorded phase name. Dispatch pipeline runs use the spec suite name. Empty string leaves phase selection unrestricted.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "statuses", Doc: "The latest screen test status for each node"},
 			},
-			func(t *starlark.Thread, scriptName, workflowName string, nodes, tags []string, lookback string, applyResets bool, pipelineScriptName, pipelineEntrypointName string, verdictEventTypes []string) (map[string]*ScreenTestStatus, error) {
-				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(t)
-				if !ok {
-					return nil, fmt.Errorf("unable to get temporal workflow context")
-				}
-
+			func(ctx workflow.Context, scriptName, workflowName string, nodes, tags []string, lookback string, applyResets bool, pipelineScriptName, pipelineEntrypointName string, verdictEventTypes []string, phaseName string) (map[string]*ScreenTestStatus, error) {
 				var lookbackDuration time.Duration
 				if lookback != "" {
 					dur, err := time.ParseDuration(lookback)
@@ -2270,7 +2266,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				case 1:
 					return m.getStatusByHostnameV2(ctx, scriptName, workflowName, nodes, tags, lookbackDuration, applyResets, pipelineScriptName, pipelineEntrypointName)
 				default:
-					return m.getStatusByHostnameV2Compact(ctx, scriptName, workflowName, nodes, tags, lookbackDuration, applyResets, pipelineScriptName, pipelineEntrypointName, verdictEventTypes)
+					return m.getStatusByHostnameV2Compact(ctx, scriptName, workflowName, nodes, tags, lookbackDuration, applyResets, pipelineScriptName, pipelineEntrypointName, verdictEventTypes, phaseName)
 				}
 			},
 		),
@@ -3552,14 +3548,20 @@ func (m *Module) startScreenTest(t *starlark.Thread, scriptName, workflowName st
 		return "", "", fmt.Errorf("unable to get temporal workflow context")
 	}
 	return m.startScreenTestInWorkflow(ctx, scriptName, workflowName, nodeSelection, maxParallelTests,
-		fixedPhaseConfigs, sieveConfig, launchArgs, tags, customWorkflowIDPrefix, nodeLockMode, runAsync)
+		fixedPhaseConfigs, sieveConfig, launchArgs, tags, screenTestWorkflowNaming{Prefix: customWorkflowIDPrefix}, nodeLockMode, runAsync)
+}
+
+type screenTestWorkflowNaming struct {
+	Prefix       string
+	PipelineName string
+	PhaseName    string
 }
 
 // startScreenTestInWorkflow is startScreenTest's workflow-context core, shared
 // by the Starlark binding and Go callers
 func (m *Module) startScreenTestInWorkflow(ctx workflow.Context, scriptName, workflowName string, nodeSelection *NodeSelectionConfig,
 	maxParallelTests int, fixedPhaseConfigs []FixedPhaseConfig, sieveConfig *SieveConfig, launchArgs map[string]any,
-	tags []string, customWorkflowIDPrefix, nodeLockMode string, runAsync bool,
+	tags []string, naming screenTestWorkflowNaming, nodeLockMode string, runAsync bool,
 ) (string, string, error) {
 	logger := workflow.GetLogger(ctx)
 	workflowVersion := workflow.GetVersion(ctx, "start_screentest_version", workflow.DefaultVersion, 2)
@@ -3625,7 +3627,7 @@ func (m *Module) startScreenTestInWorkflow(ctx workflow.Context, scriptName, wor
 		"phase_count", len(options.FixedPhaseConfigs),
 		"sieve_enabled", options.SieveConfig != nil && options.SieveConfig.SieveEnabled)
 
-	workflowID := generateScreenTestWorkflowIDWithTimestamp(customWorkflowIDPrefix, options.ScriptName, options.EntrypointName, func() int64 { return workflow.Now(ctx).Unix() })
+	workflowID := generateScreenTestWorkflowIDWithTimestamp(naming, options.ScriptName, options.EntrypointName, func() int64 { return workflow.Now(ctx).Unix() })
 
 	// Preserve the existing version marker and resolve the physical ID before
 	// appending nodes so the final Temporal ID is clamped after tenant scoping.
@@ -3633,11 +3635,16 @@ func (m *Module) startScreenTestInWorkflow(ctx workflow.Context, scriptName, wor
 	if err != nil {
 		return "", "", fmt.Errorf("failed to resolve screen test workflow ID: %w", err)
 	}
+	if naming.PipelineName != "" {
+		// Dispatch skips node suffixes, but its suite name and tenant prefix
+		// still need the final ID bound that the node-suffix path provides.
+		workflowID = ClampWorkflowID(workflowID)
+	}
 
 	// guarded so in-flight parents started before this code was deployed keep
 	// producing the pre-change WorkflowID on replay
 	appendNodesVersion := workflow.GetVersion(ctx, "append_slurm_nodes_to_workflow_id", workflow.DefaultVersion, 1)
-	if appendNodesVersion != workflow.DefaultVersion &&
+	if naming.PipelineName == "" && appendNodesVersion != workflow.DefaultVersion &&
 		slices.Contains(options.Tags, E2ETouchlessPipelineTag) &&
 		options.NodeSelection != nil {
 		nodes := options.NodeSelection.ExplicitNodes
@@ -4255,12 +4262,12 @@ func (m *Module) resolveDatacenterNodeIDForTransition(ctx workflow.Context, host
 // datacenter_node_id and asks the activity to return only compact per-node
 // status summaries. This avoids returning every matching history row through
 // Temporal workflow history for large E2E cohorts.
-func (m *Module) getStatusByHostnameV2Compact(ctx workflow.Context, scriptName, workflowName string, nodes, tags []string, lookback time.Duration, applyResets bool, pipelineScriptName, pipelineEntrypointName string, verdictEventTypes []string) (map[string]*ScreenTestStatus, error) {
+func (m *Module) getStatusByHostnameV2Compact(ctx workflow.Context, scriptName, workflowName string, nodes, tags []string, lookback time.Duration, applyResets bool, pipelineScriptName, pipelineEntrypointName string, verdictEventTypes []string, phaseName string) (map[string]*ScreenTestStatus, error) {
 	hostnameToDatacenterNodeID, datacenterNodeIDs, err := m.resolveCurrentDatacenterNodeIDsForStatus(ctx, nodes)
 	if err != nil {
 		return nil, err
 	}
-	byID, err := m.getStatusByDatacenterNodeIDsCompact(ctx, scriptName, workflowName, datacenterNodeIDs, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, verdictEventTypes)
+	byID, err := m.getStatusByDatacenterNodeIDsCompact(ctx, scriptName, workflowName, datacenterNodeIDs, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, verdictEventTypes, phaseName)
 	if err != nil {
 		return nil, err
 	}
@@ -4284,12 +4291,13 @@ func (m *Module) getStatusByHostnameV2Compact(ctx workflow.Context, scriptName, 
 // getStatusByDatacenterNodeIDsCompact is the id-keyed half of the compact
 // status read: the activity call alone, with no hidden hostname resolve.
 // Results are keyed by datacenter_node_id; Hostname is left unset
-func (m *Module) getStatusByDatacenterNodeIDsCompact(ctx workflow.Context, scriptName, workflowName string, datacenterNodeIDs, tags []string, lookback time.Duration, applyResets bool, pipelineScriptName, pipelineEntrypointName string, verdictEventTypes []string) (map[string]*ScreenTestStatus, error) {
+func (m *Module) getStatusByDatacenterNodeIDsCompact(ctx workflow.Context, scriptName, workflowName string, datacenterNodeIDs, tags []string, lookback time.Duration, applyResets bool, pipelineScriptName, pipelineEntrypointName string, verdictEventTypes []string, phaseName string) (map[string]*ScreenTestStatus, error) {
 	res, err := m.getScreenTestStatusesByDatacenterNodeIDsFn(ctx, history.GetScreenTestStatusesByDatacenterNodeIDsArgs{
 		ScriptName:             scriptName,
 		WorkflowName:           createEntrypointName(workflowName),
 		DatacenterNodeIDs:      datacenterNodeIDs,
 		Tags:                   tags,
+		PhaseName:              phaseName,
 		Lookback:               lookback,
 		ApplyResets:            applyResets,
 		PipelineScriptName:     pipelineScriptName,
@@ -4960,7 +4968,7 @@ func (m *Module) GetPipelineTestStatuses(ctx workflow.Context, args pipeline.Get
 			return nil, fmt.Errorf("pipeline test status read: a queried node carries no datacenter node id; refusing a producer bug")
 		}
 	}
-	byID, err := m.getStatusByDatacenterNodeIDsCompact(ctx, args.ScriptName, args.WorkflowName, args.DatacenterNodeIDs, args.Tags, args.Lookback, args.ApplyResets, args.Scope.ScriptName, args.Scope.EntrypointName, nil)
+	byID, err := m.getStatusByDatacenterNodeIDsCompact(ctx, args.ScriptName, args.WorkflowName, args.DatacenterNodeIDs, args.Tags, args.Lookback, args.ApplyResets, args.Scope.ScriptName, args.Scope.EntrypointName, nil, args.PhaseName)
 	if err != nil {
 		return nil, fmt.Errorf("read pipeline test statuses for %s/%s: %w", args.ScriptName, args.WorkflowName, err)
 	}
@@ -4984,23 +4992,24 @@ func (m *Module) GetPipelineTestStatuses(ctx workflow.Context, args pipeline.Get
 // GetTestRunParticipants reads every hostname one test's runs have touched
 // for a scope, with reset epochs applied — the fleet-shaped evidence read: it
 // can name nodes no placement still holds
-func (m *Module) GetTestRunParticipants(ctx workflow.Context, scriptName, workflowName string, tags []string, scope pipeline.PipelineScope) ([]history.RunParticipant, error) {
+func (m *Module) GetTestRunParticipants(ctx workflow.Context, args pipeline.GetPipelineRunParticipantsArgs) ([]history.RunParticipant, error) {
 	// an empty scope would key reset epochs to nothing and silently read
 	// disowned runs back in
-	if err := scope.Validate(); err != nil {
+	if err := args.Scope.Validate(); err != nil {
 		return nil, fmt.Errorf("run participant read: %w", err)
 	}
 	// runs record under the normalized screen_test_ entrypoint, exactly like
 	// the status reads query it; a raw workflow name here reads no runs at all
 	result, err := m.getRunParticipantsFn(ctx, history.GetRunParticipantsArgs{
-		ScriptName:             scriptName,
-		WorkflowName:           createEntrypointName(workflowName),
-		Tags:                   tags,
-		PipelineScriptName:     scope.ScriptName,
-		PipelineEntrypointName: scope.EntrypointName,
+		ScriptName:             args.ScriptName,
+		WorkflowName:           createEntrypointName(args.WorkflowName),
+		Tags:                   args.Tags,
+		PhaseName:              args.PhaseName,
+		PipelineScriptName:     args.Scope.ScriptName,
+		PipelineEntrypointName: args.Scope.EntrypointName,
 	}).Get(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("get run participants for %s/%s: %w", scriptName, workflowName, err)
+		return nil, fmt.Errorf("get run participants for %s/%s: %w", args.ScriptName, args.WorkflowName, err)
 	}
 	return result.Participants, nil
 }
@@ -5100,15 +5109,23 @@ func (m *Module) GetPipelineRetestMarks(ctx workflow.Context, args pipeline.GetP
 	return m.getPipelineRetestMarksFn(ctx, args).Get(ctx)
 }
 
+// LaunchScreenTestArgs carries the validator, cohort, and policy for one gated launch.
+type LaunchScreenTestArgs struct {
+	pipeline.ScreenTestLaunchOptions
+	Validator              *Validator
+	SieveConfig            *SieveConfig
+	CustomWorkflowIDPrefix string
+	RunAsync               bool
+}
+
 // LaunchScreenTest gates a test through its registered can_launch and starts
 // it with its validator's registered configuration. A gate refusal is a
-// verdict, not an error. minLaunchable is the caller's policy: what a floor
+// verdict, not an error. MinLaunchable is the caller's policy: what a floor
 // means (a whole cohort, a quorum, any one node) is not the module's to say.
 // Launch arguments depend on the accepted subset, while registered arguments
 // remain the authority for allowed keys and their defaults.
-func (m *Module) LaunchScreenTest(ctx workflow.Context, validator *Validator, hostnames, tags []string, maxParallelTests int,
-	launchArgsFor pipeline.LaunchArgsFor, sieveConfig *SieveConfig, customWorkflowIDPrefix string, minLaunchable int, runAsync bool,
-) (launched bool, workflowID string, launchable []string, err error) {
+func (m *Module) LaunchScreenTest(ctx workflow.Context, args LaunchScreenTestArgs) (launched bool, workflowID string, launchable []string, err error) {
+	validator := args.Validator
 	if validator == nil {
 		return false, "", nil, fmt.Errorf("launch carries no resolved validator; refusing a producer bug")
 	}
@@ -5117,44 +5134,44 @@ func (m *Module) LaunchScreenTest(ctx workflow.Context, validator *Validator, ho
 	// part), and the store enforces these rules at run insertion — checking
 	// them before the gate turns a late constraint error into a refusal that
 	// names the problem while nothing has started
-	if len(tags) > MaxTagsPerRun {
-		return false, "", nil, fmt.Errorf("launch composes %d run tags (%s); at most %d fit a run", len(tags), strings.Join(tags, ","), MaxTagsPerRun)
+	if len(args.Tags) > MaxTagsPerRun {
+		return false, "", nil, fmt.Errorf("launch composes %d run tags (%s); at most %d fit a run", len(args.Tags), strings.Join(args.Tags, ","), MaxTagsPerRun)
 	}
-	for _, tag := range tags {
+	for _, tag := range args.Tags {
 		if !isTagValid(tag) {
 			return false, "", nil, fmt.Errorf("launch run tag %q must be a word or key:value using only letters, numbers, '_' '.' '-' (max %d chars)", tag, tagMaxLength)
 		}
 	}
-	if minLaunchable < 1 || minLaunchable > len(hostnames) {
-		return false, "", nil, fmt.Errorf("launch floor %d is outside 1..%d; a floor of zero would launch on nothing and one above the request can never be met", minLaunchable, len(hostnames))
+	if args.MinLaunchable < 1 || args.MinLaunchable > len(args.Hostnames) {
+		return false, "", nil, fmt.Errorf("launch floor %d is outside 1..%d; a floor of zero would launch on nothing and one above the request can never be met", args.MinLaunchable, len(args.Hostnames))
 	}
 	gate, err := m.executeScreenTestCanLaunchFn(ctx, executeScreenTestCanLaunchFnArgs{
 		ScriptName:   scriptName,
 		WorkflowName: workflowName,
-		Hostnames:    hostnames,
+		Hostnames:    args.Hostnames,
 	}).Get(ctx)
 	if err != nil {
 		return false, "", nil, fmt.Errorf("execute can-launch gate for %s/%s: %w", scriptName, workflowName, err)
 	}
 	launchable = gate.Hostnames
 	logger := workflow.GetLogger(ctx)
-	if len(launchable) < minLaunchable {
+	if len(launchable) < args.MinLaunchable {
 		logger.Info("screen test launch refused by the can_launch gate",
 			"test", scriptName+"/"+workflowName,
-			"min_launchable", minLaunchable,
-			"requested", len(hostnames),
+			"min_launchable", args.MinLaunchable,
+			"requested", len(args.Hostnames),
 			"launchable", launchable)
 		return false, "", launchable, nil
 	}
-	if len(launchable) < len(hostnames) {
+	if len(launchable) < len(args.Hostnames) {
 		logger.Info("screen test launching on the gate's subset",
 			"test", scriptName+"/"+workflowName,
-			"requested", len(hostnames),
+			"requested", len(args.Hostnames),
 			"launchable", launchable)
 	}
 	var overrides map[string]any
-	if launchArgsFor != nil {
-		overrides, err = launchArgsFor(launchable)
+	if args.LaunchArgsFor != nil {
+		overrides, err = args.LaunchArgsFor(launchable)
 		if err != nil {
 			return false, "", nil, fmt.Errorf("build launch arguments for %s/%s: %w", scriptName, workflowName, err)
 		}
@@ -5168,9 +5185,9 @@ func (m *Module) LaunchScreenTest(ctx workflow.Context, validator *Validator, ho
 		phaseConfigs = append(phaseConfigs, *phaseConfig)
 	}
 	workflowID, _, err = m.startScreenTestInWorkflow(ctx, scriptName, workflowName,
-		&NodeSelectionConfig{ExplicitNodes: launchable}, maxParallelTests, phaseConfigs,
-		sieveConfig, mergedLaunchArgs, tags,
-		customWorkflowIDPrefix, string(validator.nodeLockMode), runAsync)
+		&NodeSelectionConfig{ExplicitNodes: launchable}, args.MaxParallelTests, phaseConfigs,
+		args.SieveConfig, mergedLaunchArgs, args.Tags,
+		screenTestWorkflowNaming{Prefix: args.CustomWorkflowIDPrefix, PipelineName: args.WorkflowIDPipelineName, PhaseName: args.PhaseName}, string(validator.nodeLockMode), args.RunAsync)
 	if err != nil {
 		return false, "", nil, fmt.Errorf("start %s/%s on %d launchable nodes: %w", scriptName, workflowName, len(launchable), err)
 	}

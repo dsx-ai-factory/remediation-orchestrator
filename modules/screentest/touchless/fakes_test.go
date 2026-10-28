@@ -66,9 +66,10 @@ type fakeScreentest struct {
 
 	lastTransitions []pipeline.NodeLastTransition
 
-	storyCalls      []pipeline.GetNodeLastTransitionsArgs
-	storyErr        error
-	runParticipants []history.RunParticipant
+	storyCalls       []pipeline.GetNodeLastTransitionsArgs
+	storyErr         error
+	runParticipants  []history.RunParticipant
+	participantCalls []pipeline.GetPipelineRunParticipantsArgs
 
 	lockedNodes []pipeline.PipelineNodeLock
 	lockErr     error
@@ -106,7 +107,8 @@ func (f *fakeScreentest) GetPipelineTestStatuses(_ workflow.Context, args pipeli
 	return &pipeline.GetPipelineTestStatusesResult{Statuses: f.testStatuses}, nil
 }
 
-func (f *fakeScreentest) GetTestRunParticipants(_ workflow.Context, _, _ string, _ []string, _ pipeline.PipelineScope) ([]history.RunParticipant, error) {
+func (f *fakeScreentest) GetTestRunParticipants(_ workflow.Context, args pipeline.GetPipelineRunParticipantsArgs) ([]history.RunParticipant, error) {
+	f.participantCalls = append(f.participantCalls, args)
 	if f.storyErr != nil {
 		return nil, f.storyErr
 	}
@@ -195,13 +197,15 @@ type notifyCall struct {
 }
 
 type startCall struct {
-	Script      string
-	Workflow    string
-	Resolved    any
-	Hostnames   []string
-	Tags        []string
-	MaxParallel int
-	LaunchArgs  map[string]any
+	Script                 string
+	Workflow               string
+	Resolved               any
+	Hostnames              []string
+	Tags                   []string
+	MaxParallel            int
+	LaunchArgs             map[string]any
+	PhaseName              string
+	WorkflowIDPipelineName string
 }
 
 func (f *fakeScreentest) ApplyTransitionRecords(_ workflow.Context, args pipeline.ApplyTransitionRecordsArgs) (*pipeline.ApplyTransitionRecordsResult, error) {
@@ -292,34 +296,36 @@ func (f *fakeScreentest) ResolveScreenTest(_ workflow.Context, scriptName, workf
 	), nil
 }
 
-func (f *fakeScreentest) LaunchScreenTest(_ workflow.Context, test ResolvedScreenTest, hostnames, tags []string, maxParallelTests int, launchArgsFor pipeline.LaunchArgsFor, minLaunchable int) (bool, string, []string, error) {
+func (f *fakeScreentest) LaunchScreenTest(_ workflow.Context, args ScreenTestLaunchArgs) (bool, string, []string, error) {
 	if f.launchErr != nil {
 		return false, "", nil, f.launchErr
 	}
-	launchable := hostnames
+	launchable := args.Hostnames
 	if f.launchable != nil {
 		launchable = f.launchable
 	}
-	if len(launchable) < minLaunchable {
+	if len(launchable) < args.MinLaunchable {
 		return false, "", launchable, nil
 	}
 	var launchArgs map[string]any
-	if launchArgsFor != nil {
+	if args.LaunchArgsFor != nil {
 		var err error
-		launchArgs, err = launchArgsFor(launchable)
+		launchArgs, err = args.LaunchArgsFor(launchable)
 		if err != nil {
 			return false, "", nil, err
 		}
 	}
-	resolved := test.Handle().(fakeResolved)
+	resolved := args.Test.Handle().(fakeResolved)
 	f.started = append(f.started, startCall{
-		Script:      resolved.scriptName,
-		Workflow:    resolved.workflowName,
-		Resolved:    test.Handle(),
-		Hostnames:   append([]string(nil), launchable...),
-		Tags:        append([]string(nil), tags...),
-		MaxParallel: maxParallelTests,
-		LaunchArgs:  maps.Clone(launchArgs),
+		Script:                 resolved.scriptName,
+		Workflow:               resolved.workflowName,
+		Resolved:               args.Test.Handle(),
+		Hostnames:              append([]string(nil), launchable...),
+		Tags:                   append([]string(nil), args.Tags...),
+		MaxParallel:            args.MaxParallelTests,
+		LaunchArgs:             maps.Clone(launchArgs),
+		PhaseName:              args.PhaseName,
+		WorkflowIDPipelineName: args.WorkflowIDPipelineName,
 	})
 	return true, fmt.Sprintf("screentest-%d", len(f.started)), launchable, nil
 }

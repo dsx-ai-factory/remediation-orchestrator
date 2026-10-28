@@ -8,6 +8,7 @@ package screentest
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -92,6 +93,7 @@ func TestGetPipelineTestStatusesMakesZeroRegistryCalls(t *testing.T) {
 			WorkflowName:      "mnst",
 			DatacenterNodeIDs: []string{"d1", "d2"},
 			Tags:              []string{"e2e"},
+			PhaseName:         "smoke",
 			Scope:             pipeline.PipelineScope{ScriptName: "pipe", EntrypointName: "touchless"},
 			Lookback:          time.Hour,
 			ApplyResets:       true,
@@ -109,6 +111,9 @@ func TestGetPipelineTestStatusesMakesZeroRegistryCalls(t *testing.T) {
 	if captured.PipelineScriptName != "pipe" || captured.PipelineEntrypointName != "touchless" {
 		t.Errorf("read args = %+v, want the pipeline scope keying the reset epochs", captured)
 	}
+	if !slices.Equal(captured.Tags, []string{"e2e"}) || captured.PhaseName != "smoke" {
+		t.Errorf("read args = %+v, want pipeline tags and phase name relayed separately", captured)
+	}
 	if registry.calls != 0 {
 		t.Errorf("registry calls = %d, want zero: the caller already resolved every identity", registry.calls)
 	}
@@ -118,6 +123,38 @@ func TestGetPipelineTestStatusesMakesZeroRegistryCalls(t *testing.T) {
 	got := result.Statuses[0]
 	if got.DatacenterNodeID != "d1" || got.EventType != "FAILED" || got.NumberOfRuns != 2 || got.NumberOfRunsByEventType["FAILED"] != 2 {
 		t.Errorf("d1 = %+v, want the newest event with the full attempt counts", got)
+	}
+}
+
+func TestGetTestRunParticipantsRelaysPhaseName(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	m := &Module{
+		getRunParticipantsFn: temporalutil.NewExecuteActivityFunc[history.GetRunParticipantsArgs, history.GetRunParticipantsResult](
+			"screentest", "get_run_participants", nil, temporalutil.DefaultFastTimeout),
+	}
+	var captured history.GetRunParticipantsArgs
+	env.RegisterActivityWithOptions(
+		func(_ context.Context, args history.GetRunParticipantsArgs) (*history.GetRunParticipantsResult, error) {
+			captured = args
+			return &history.GetRunParticipantsResult{}, nil
+		},
+		activity.RegisterOptions{Name: "screentest/get_run_participants"},
+	)
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		_, err := m.GetTestRunParticipants(ctx, pipeline.GetPipelineRunParticipantsArgs{
+			ScriptName: "dispatch.star", WorkflowName: "dispatch",
+			Tags: []string{"e2e"}, PhaseName: "smoke",
+			Scope: pipeline.PipelineScope{ScriptName: "pipe", EntrypointName: "touchless"},
+		})
+		return err
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("GetTestRunParticipants: %v", err)
+	}
+	if captured.ScriptName != "dispatch.star" || captured.WorkflowName != createEntrypointName("dispatch") ||
+		captured.PipelineScriptName != "pipe" || captured.PipelineEntrypointName != "touchless" ||
+		!slices.Equal(captured.Tags, []string{"e2e"}) || captured.PhaseName != "smoke" {
+		t.Errorf("activity args = %+v, want normalized test identity, pipeline scope and exact phase name", captured)
 	}
 }
 
@@ -155,7 +192,7 @@ func TestGetStatusByHostnameV2CompactUsesSameRegistryFilterAsTouchlessLookup(t *
 		activity.RegisterOptions{Name: "screentest/get_screen_test_statuses_by_datacenter_node_ids"},
 	)
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
-		_, err := m.getStatusByHostnameV2Compact(ctx, "st", "mnst", []string{"n1"}, nil, 0, true, "pipe", "touchless", nil)
+		_, err := m.getStatusByHostnameV2Compact(ctx, "st", "mnst", []string{"n1"}, nil, 0, true, "pipe", "touchless", nil, "")
 		return err
 	})
 	if err := env.GetWorkflowError(); err != nil {

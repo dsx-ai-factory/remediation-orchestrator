@@ -24,12 +24,20 @@ type suiteTest struct {
 	ScriptName        string
 	WorkflowName      string
 	AdvisoryOnFailure bool
-	// Tags ride only this test's own launches; they never reach the evidence
-	// reads, which filter on identity and the pipeline's own tags alone
+	// Caller tags describe launches but cannot change which evidence counts;
+	// only the pipeline's identity and recorded phase name scope the reads.
 	Tags []string
-	// Invocations are the tests a dispatch validator runs on this test's
-	// launches; identity stays script/workflow, so evidence never splits by them
+	// Dispatch launches select their suite name on phase-scoped evidence reads; otherwise
+	// another suite using the same validator could satisfy this test.
 	Invocations []specInvocation
+}
+
+// evidencePhaseName isolates dispatch suites sharing a validator without changing legacy reads.
+func (t suiteTest) evidencePhaseName() string {
+	if len(t.Invocations) == 0 {
+		return ""
+	}
+	return t.SuiteName
 }
 
 // specInvocation is the part of a 3.0.0 dispatch invocation a spec can
@@ -39,9 +47,17 @@ type specInvocation struct {
 	Criteria       []v3.Criterion
 }
 
-// name is the identity evidence folds under; script and workflow together,
-// because a script can carry several workflows
+// name keeps dispatch suites separate in tick caches and launch plans even
+// when they resolve to the same validator. Legacy evidence remains unscoped.
 func (t suiteTest) name() string {
+	name := t.validatorName()
+	if phaseName := t.evidencePhaseName(); phaseName != "" {
+		return fmt.Sprintf("%s[phase=%q]", name, phaseName)
+	}
+	return name
+}
+
+func (t suiteTest) validatorName() string {
 	return t.ScriptName + "/" + t.WorkflowName
 }
 

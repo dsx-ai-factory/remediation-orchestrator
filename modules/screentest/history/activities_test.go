@@ -4,12 +4,36 @@
 package history
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 )
+
+func TestEvidenceReadArgsRetainLegacyPayload(t *testing.T) {
+	const statusPayload = `{"ScriptName":"","WorkflowName":"","DatacenterNodeIDs":null,"Tags":null,"Lookback":0,"ApplyResets":false,"PipelineScriptName":"","PipelineEntrypointName":"","VerdictEventTypes":null}`
+	const participantsPayload = `{"ScriptName":"","WorkflowName":"","Tags":null,"PipelineScriptName":"","PipelineEntrypointName":""}`
+	for _, tc := range []struct {
+		name string
+		args any
+		want string
+	}{
+		{"status without phase", GetScreenTestStatusesByDatacenterNodeIDsArgs{}, statusPayload},
+		{"participants without phase", GetRunParticipantsArgs{}, participantsPayload},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded, err := json.Marshal(tc.args)
+			if err != nil {
+				t.Fatalf("encode activity args: %v", err)
+			}
+			if string(encoded) != tc.want {
+				t.Errorf("activity payload = %s, want legacy payload %s", encoded, tc.want)
+			}
+		})
+	}
+}
 
 func TestHistoryActivities(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
@@ -727,7 +751,7 @@ func TestHistoryActivities(t *testing.T) {
 				if record.Tags == nil {
 					t.Errorf("Expected empty map for odd index %d, got nil", index)
 				} else if len(record.Tags) != 0 {
-					t.Errorf("Expected empty tags for odd index %d, got %v", index, record.Tags)
+					t.Errorf("Expected empty phase for odd index %d, got %v", index, record.Tags)
 				}
 			}
 		}

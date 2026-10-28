@@ -202,9 +202,8 @@ type PlannedAction struct {
 	// they differ, so a reader can tell a rack's reset from a domain's
 	DomainName string
 	RackName   string
-	// A launch dispatches one test, identified by script and workflow name;
-	// resolving a suite into tests is the planner's spec lookup. SuiteName is
-	// the provenance label messages group by
+	// Dispatch suites sharing one validator must retain their spec identity
+	// through planning, even though resolution still uses script/workflow.
 	TestScriptName   string
 	TestWorkflowName string
 	SuiteName        string
@@ -229,9 +228,13 @@ type PlannedAction struct {
 	StaggerSeconds int
 }
 
-// testName joins the action's script and workflow the one way the package names a test
+// testName must match the evidence identity or paired-group planning can
+// dispatch a different suite from the one whose evidence is due.
 func (a PlannedAction) testName() string {
-	return suiteTest{ScriptName: a.TestScriptName, WorkflowName: a.TestWorkflowName}.name()
+	return suiteTest{
+		ScriptName: a.TestScriptName, WorkflowName: a.TestWorkflowName,
+		SuiteName: a.SuiteName, Invocations: a.Invocations,
+	}.name()
 }
 
 // The newXxxAction constructors are the only ways planners emit their

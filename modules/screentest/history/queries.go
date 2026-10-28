@@ -437,7 +437,7 @@ func GetHistoryEventsByDatacenterNodeIDs(
 		return map[string][]*ScreenTestHistory{}, nil
 	}
 
-	filterSQL, args, err := buildHistoryEventsFilterForNodes(ctx, scriptName, workflowName, datacenterNodeIDs, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, nil)
+	filterSQL, args, err := buildHistoryEventsFilterForNodes(ctx, scriptName, workflowName, datacenterNodeIDs, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, nil, "")
 	if err != nil {
 		return nil, err
 	}
@@ -505,8 +505,9 @@ func buildHistoryEventsFilterForNodes(
 	applyResets bool,
 	pipelineScriptName, pipelineEntrypointName string,
 	eventTypes []string,
+	phaseName string,
 ) (string, pgx.NamedArgs, error) {
-	return buildHistoryEventsFilter(ctx, scriptName, workflowName, false, datacenterNodeIDs, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, eventTypes)
+	return buildHistoryEventsFilter(ctx, scriptName, workflowName, false, datacenterNodeIDs, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, eventTypes, phaseName)
 }
 
 // buildFleetHistoryEventsFilter omits the node predicates. The fleet shape is
@@ -519,8 +520,9 @@ func buildFleetHistoryEventsFilter(
 	lookback time.Duration,
 	applyResets bool,
 	pipelineScriptName, pipelineEntrypointName string,
+	phaseName string,
 ) (string, pgx.NamedArgs, error) {
-	return buildHistoryEventsFilter(ctx, scriptName, workflowName, true, nil, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, nil)
+	return buildHistoryEventsFilter(ctx, scriptName, workflowName, true, nil, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, nil, phaseName)
 }
 
 func buildHistoryEventsFilter(
@@ -533,6 +535,7 @@ func buildHistoryEventsFilter(
 	applyResets bool,
 	pipelineScriptName, pipelineEntrypointName string,
 	eventTypes []string,
+	phaseName string,
 ) (string, pgx.NamedArgs, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 
@@ -623,6 +626,11 @@ func buildHistoryEventsFilter(
 		query += " AND h.occurred_at >= COALESCE(r.last_reset_at, '-infinity'::timestamptz)"
 	}
 
+	if phaseName != "" {
+		args["phase_name"] = phaseName
+		query += "\n\t\t  AND h.phase_name = @phase_name"
+	}
+
 	return query, args, nil
 }
 
@@ -645,6 +653,8 @@ type NodeScreenTestStatus struct {
 // status summaries keyed by datacenter_node_id: the latest event overall, plus
 // -- when verdictEventTypes is non-empty -- the latest event of one of those
 // types (e.g. the latest verdict), computed in the same query.
+// phaseName must match exactly in addition to the existing any-of tags filter,
+// so suites sharing a validator cannot contribute to one another's summaries.
 //
 // The verdict is picked after collapsing to one row per (node, orchestration),
 // so it assumes an orchestration reaches at most one state that matters for a
@@ -666,6 +676,7 @@ func GetScreenTestStatusesByDatacenterNodeIDs(
 	applyResets bool,
 	pipelineScriptName, pipelineEntrypointName string,
 	verdictEventTypes []string,
+	phaseName string,
 ) (map[string]*NodeScreenTestStatus, error) {
 	if len(datacenterNodeIDs) == 0 {
 		return map[string]*NodeScreenTestStatus{}, nil
@@ -674,7 +685,7 @@ func GetScreenTestStatusesByDatacenterNodeIDs(
 	// Always unfiltered: the verdict below is computed from this same
 	// unfiltered per-orchestration selection via a FILTER'd aggregate, not by
 	// restricting the candidate rows up front.
-	filterSQL, args, err := buildHistoryEventsFilterForNodes(ctx, scriptName, workflowName, datacenterNodeIDs, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, nil)
+	filterSQL, args, err := buildHistoryEventsFilterForNodes(ctx, scriptName, workflowName, datacenterNodeIDs, tags, lookback, applyResets, pipelineScriptName, pipelineEntrypointName, nil, phaseName)
 	if err != nil {
 		return nil, err
 	}
@@ -798,7 +809,8 @@ type RunParticipant struct {
 // its latest event's time. Reset epochs always apply, the
 // same cutoff join the compact status read uses: a reset node's old runs
 // must not nominate it back into pipeline accounting
-func GetRunParticipants(ctx context.Context, db pgConn, scriptName, workflowName string, tags []string, pipelineScriptName, pipelineEntrypointName string) ([]RunParticipant, error) {
+// phaseName selects one phase without changing the any-of source-tag filter.
+func GetRunParticipants(ctx context.Context, db pgConn, scriptName, workflowName string, tags []string, pipelineScriptName, pipelineEntrypointName string, phaseName string) ([]RunParticipant, error) {
 	if pipelineScriptName == "" || pipelineEntrypointName == "" {
 		return nil, fmt.Errorf("run participants require a pipeline scope for reset epochs")
 	}
@@ -807,7 +819,7 @@ func GetRunParticipants(ctx context.Context, db pgConn, scriptName, workflowName
 		// nominate every tested node in the fleet
 		return nil, fmt.Errorf("run participants require a test script and workflow name")
 	}
-	filterSQL, args, err := buildFleetHistoryEventsFilter(ctx, scriptName, workflowName, tags, 0, true, pipelineScriptName, pipelineEntrypointName)
+	filterSQL, args, err := buildFleetHistoryEventsFilter(ctx, scriptName, workflowName, tags, 0, true, pipelineScriptName, pipelineEntrypointName, phaseName)
 	if err != nil {
 		return nil, err
 	}

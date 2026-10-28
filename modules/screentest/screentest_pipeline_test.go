@@ -1090,7 +1090,13 @@ func TestLaunchScreenTestGateVerdicts(t *testing.T) {
 		var launchable []string
 		env.ExecuteWorkflow(func(ctx workflow.Context) error {
 			var err error
-			launched, _, launchable, err = m.LaunchScreenTest(ctx, &Validator{scriptName: "st", workflowName: "snst"}, []string{"n1", "n2"}, []string{"t"}, 0, nil, nil, "", minLaunchable, true)
+			launched, _, launchable, err = m.LaunchScreenTest(ctx, LaunchScreenTestArgs{
+				Validator: &Validator{scriptName: "st", workflowName: "snst"},
+				ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+					Hostnames: []string{"n1", "n2"}, Tags: []string{"t"}, MinLaunchable: minLaunchable,
+				},
+				RunAsync: true,
+			})
 			return err
 		})
 		return launched, launchable, env.GetWorkflowError()
@@ -1100,14 +1106,17 @@ func TestLaunchScreenTestGateVerdicts(t *testing.T) {
 		env, m := setup(t, []string{"n1"}, nil)
 		built := false
 		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			_, _, _, err := m.LaunchScreenTest(ctx,
-				&Validator{scriptName: "st", workflowName: "snst", launchArgs: map[string]any{"mode": "safe"}},
-				[]string{"n1"}, []string{"t"}, 0,
-				func([]string) (map[string]any, error) {
-					built = true
-					return map[string]any{"unknown": "value"}, nil
+			_, _, _, err := m.LaunchScreenTest(ctx, LaunchScreenTestArgs{
+				Validator: &Validator{scriptName: "st", workflowName: "snst", launchArgs: map[string]any{"mode": "safe"}},
+				ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+					Hostnames: []string{"n1"}, Tags: []string{"t"}, MinLaunchable: 1,
+					LaunchArgsFor: func([]string) (map[string]any, error) {
+						built = true
+						return map[string]any{"unknown": "value"}, nil
+					},
 				},
-				nil, "", 1, true)
+				RunAsync: true,
+			})
 			return err
 		})
 		err := env.GetWorkflowError()
@@ -1160,14 +1169,17 @@ func TestLaunchScreenTestGateVerdicts(t *testing.T) {
 			env, m := setup(t, nil, test.err)
 			called := false
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				_, _, _, err := m.LaunchScreenTest(ctx,
-					&Validator{scriptName: "st", workflowName: "snst"},
-					[]string{"n1", "n2"}, []string{"t"}, 0,
-					func([]string) (map[string]any, error) {
-						called = true
-						return nil, nil
+				_, _, _, err := m.LaunchScreenTest(ctx, LaunchScreenTestArgs{
+					Validator: &Validator{scriptName: "st", workflowName: "snst"},
+					ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+						Hostnames: []string{"n1", "n2"}, Tags: []string{"t"}, MinLaunchable: 2,
+						LaunchArgsFor: func([]string) (map[string]any, error) {
+							called = true
+							return nil, nil
+						},
 					},
-					nil, "", 2, true)
+					RunAsync: true,
+				})
 				return err
 			})
 			err := env.GetWorkflowError()
@@ -1187,14 +1199,17 @@ func TestLaunchScreenTestGateVerdicts(t *testing.T) {
 		env, m := setup(t, []string{"n1"}, nil)
 		var got []string
 		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			_, _, _, err := m.LaunchScreenTest(ctx,
-				&Validator{scriptName: "st", workflowName: "snst"},
-				[]string{"n1", "n2"}, []string{"t"}, 0,
-				func(launchable []string) (map[string]any, error) {
-					got = slices.Clone(launchable)
-					return nil, errors.New("stop before child launch")
+			_, _, _, err := m.LaunchScreenTest(ctx, LaunchScreenTestArgs{
+				Validator: &Validator{scriptName: "st", workflowName: "snst"},
+				ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+					Hostnames: []string{"n1", "n2"}, Tags: []string{"t"}, MinLaunchable: 1,
+					LaunchArgsFor: func(launchable []string) (map[string]any, error) {
+						got = slices.Clone(launchable)
+						return nil, errors.New("stop before child launch")
+					},
 				},
-				nil, "", 1, true)
+				RunAsync: true,
+			})
 			return err
 		})
 		if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "stop before child launch") {
@@ -1209,14 +1224,17 @@ func TestLaunchScreenTestGateVerdicts(t *testing.T) {
 		env, m := setup(t, []string{"n1"}, nil)
 		called := false
 		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			launched, _, _, err := m.LaunchScreenTest(ctx,
-				&Validator{scriptName: "st", workflowName: "snst"},
-				[]string{"n1", "n2"}, []string{"t"}, 0,
-				func([]string) (map[string]any, error) {
-					called = true
-					return nil, nil
+			launched, _, _, err := m.LaunchScreenTest(ctx, LaunchScreenTestArgs{
+				Validator: &Validator{scriptName: "st", workflowName: "snst"},
+				ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+					Hostnames: []string{"n1", "n2"}, Tags: []string{"t"}, MinLaunchable: 2,
+					LaunchArgsFor: func([]string) (map[string]any, error) {
+						called = true
+						return nil, nil
+					},
 				},
-				nil, "", 2, true)
+				RunAsync: true,
+			})
 			if launched {
 				return errors.New("refused gate reported a launch")
 			}
@@ -1320,9 +1338,13 @@ func TestLaunchScreenTestPassesMergedArgsToChild(t *testing.T) {
 			}
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				var err error
-				launched, workflowID, launchable, err = m.LaunchScreenTest(ctx,
-					validator, []string{"node-a", "node-b"}, []string{"pipeline-test"}, 2,
-					launchArgsFor, nil, "", 1, false)
+				launched, workflowID, launchable, err = m.LaunchScreenTest(ctx, LaunchScreenTestArgs{
+					Validator: validator,
+					ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+						Hostnames: []string{"node-a", "node-b"}, Tags: []string{"pipeline-test"},
+						MaxParallelTests: 2, LaunchArgsFor: launchArgsFor, MinLaunchable: 1,
+					},
+				})
 				return err
 			})
 			if err := env.GetWorkflowError(); err != nil {
@@ -1395,12 +1417,16 @@ func TestLaunchScreenTestRefusesDispatchGroupingBeforeChildStarts(t *testing.T) 
 	var launched bool
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		var err error
-		launched, _, _, err = m.LaunchScreenTest(ctx, validator,
-			[]string{"node-a", "node-b"}, []string{"pipeline-test"}, 1,
-			func([]string) (map[string]any, error) {
-				return map[string]any{dispatchContractLaunchArg: "contract"}, nil
+		launched, _, _, err = m.LaunchScreenTest(ctx, LaunchScreenTestArgs{
+			Validator: validator,
+			ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+				Hostnames: []string{"node-a", "node-b"}, Tags: []string{"pipeline-test"},
+				MaxParallelTests: 1, MinLaunchable: 1,
+				LaunchArgsFor: func([]string) (map[string]any, error) {
+					return map[string]any{dispatchContractLaunchArg: "contract"}, nil
+				},
 			},
-			nil, "", 1, false)
+		})
 		return err
 	})
 	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "dispatch_contract requires exactly one fixed phase") {
@@ -1530,7 +1556,13 @@ func TestLaunchScreenTestRefusesUnusableTags(t *testing.T) {
 		env := testSuite.NewTestWorkflowEnvironment()
 		m := &Module{}
 		env.ExecuteWorkflow(func(ctx workflow.Context) error {
-			_, _, _, err := m.LaunchScreenTest(ctx, &Validator{scriptName: "st", workflowName: "snst"}, []string{"n1"}, tags, 0, nil, nil, "", 1, true)
+			_, _, _, err := m.LaunchScreenTest(ctx, LaunchScreenTestArgs{
+				Validator: &Validator{scriptName: "st", workflowName: "snst"},
+				ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+					Hostnames: []string{"n1"}, Tags: tags, MinLaunchable: 1,
+				},
+				RunAsync: true,
+			})
 			return err
 		})
 		return env.GetWorkflowError()

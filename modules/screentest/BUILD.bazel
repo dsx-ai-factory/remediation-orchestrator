@@ -286,6 +286,7 @@ go_test(
         "screentest_pipeline_reads_test.go",
         "screentest_pipeline_test.go",
         "screentest_reset_binding_test.go",
+        "screentest_status_phase_binding_test.go",
         "screentest_sync_config_test.go",
         "screentest_sync_node_health_history_test.go",
         "screentest_tenant_propagation_test.go",

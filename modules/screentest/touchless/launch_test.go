@@ -125,6 +125,38 @@ func TestPlanPhaseLaunchesRelaunchesTheWholeCohort(t *testing.T) {
 	}
 }
 
+func TestDispatchSuiteIdentitySurvivesBothLaunchPlanners(t *testing.T) {
+	for _, dispatch := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dispatch=%t", dispatch), func(t *testing.T) {
+			test := suiteTest{SuiteName: "smoke", ScriptName: "dispatch.star", WorkflowName: "dispatch", Tags: []string{"diagnostic"}}
+			if dispatch {
+				test.Invocations = []specInvocation{{}}
+			}
+			phase := launchPhase()
+			reads := []testRead{{Test: test}}
+			launches := launchesIn(composedLaunchPlan(t, phase, "dom1", launchMembers(), reads, 2))
+			batch, err := planDispatch(phase, []suiteTest{test}, []string{"dom1"}, []string{"dom1"}, map[string]*dueLaunches{
+				"dom1": {cohort: launchMembers(), testNames: map[string]bool{test.name(): true}},
+			}, 0)
+			if err != nil {
+				t.Fatalf("planDispatch: %v", err)
+			}
+			for name, planned := range map[string][]PlannedAction{"phase": launches, "group": batch.actions} {
+				if len(planned) != 1 {
+					t.Fatalf("%s actions = %+v, want one launch", name, planned)
+				}
+				action := planned[0]
+				if !slices.Equal(action.RunTags, []string{"mnst", "dom1", "diagnostic"}) || action.SuiteName != test.SuiteName || !reflect.DeepEqual(action.Invocations, test.Invocations) {
+					t.Errorf("%s action = %+v, want suite and invocations preserved without extra tags", name, action)
+				}
+			}
+			if !slices.Equal(test.Tags, []string{"diagnostic"}) {
+				t.Errorf("planning mutated spec tags: %v", test.Tags)
+			}
+		})
+	}
+}
+
 func TestPlanPhaseLaunchesPassedMembersDoNotStayForAnAdvisoryTest(t *testing.T) {
 	// required passed everywhere with the advisory test unrun: the members
 	// graduate — an unrun advisory test never gates, and never holds a

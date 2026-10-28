@@ -6,9 +6,11 @@ package screentest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -20,10 +22,43 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
+func TestDispatchWorkflowNamingIncludesValidatorEntrypoint(t *testing.T) {
+	naming := screenTestWorkflowNaming{PipelineName: "example_pipeline", PhaseName: "smoke"}
+	timestamp := func() int64 { return 1234567890 }
+	seen := map[string]bool{}
+	for _, entrypoint := range []string{"screen_test_dispatch", "screen_test_alternative"} {
+		got := generateScreenTestWorkflowIDWithTimestamp(naming, "example.star", entrypoint, timestamp)
+		want := "screen-test-example_pipeline-example.star-" + entrypoint + "-smoke-1234567890"
+		if got != want || seen[got] {
+			t.Fatalf("workflow ID = %q, want distinct ID %q", got, want)
+		}
+		seen[got] = true
+	}
+	for _, prefix := range []string{"", "custom"} {
+		got := generateScreenTestWorkflowIDWithTimestamp(screenTestWorkflowNaming{Prefix: prefix}, "example.star", "screen_test_dispatch", timestamp)
+		if prefix == "" {
+			prefix = "example.star"
+		}
+		if want := "screen-test-" + prefix + "-screen_test_dispatch-1234567890"; got != want {
+			t.Errorf("ordinary workflow ID = %q, want unchanged %q", got, want)
+		}
+	}
+}
+
 func TestTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T) {
+	for _, multitenant := range []bool{false, true} {
+		t.Run(fmt.Sprintf("multitenant_%t", multitenant), func(t *testing.T) {
+			testTouchlessSeamForwardsGateSubsetLaunchArgs(t, multitenant)
+		})
+	}
+}
+
+func testTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T, multitenant bool) {
 	defaults := map[string]any{
 		dispatchContractLaunchArg: "template",
 		"dispatch_schema":         "dispatch-contract/3.0.0",
@@ -77,8 +112,20 @@ func TestTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T) {
 	var resolved touchless.ResolvedScreenTest
 	var launched bool
 	var workflowID, contract string
+	var workflowIDs []string
+	var launchTimes []int64
 	var accepted, builderHostnames []string
 	var builderCalls int
+	longSuite := strings.Repeat("s", MaxWorkflowIDLength)
+	// This logical ID fits on its own; only the tenant prefix makes it long.
+	nearLimitSuite := strings.Repeat("n", MaxWorkflowIDLength-len("screen-test-pipeline_spec_main-screen.star-"+createEntrypointName("contract")+"--1234567890"))
+	suites := []string{"Custom smoke:1", "full", "Custom smoke:1", longSuite + "a", longSuite + "b", nearLimitSuite}
+	pipelineNames := []string{"pipeline_spec_main", "pipeline_spec_main", "pipeline_main_v3_canary", "pipeline_spec_main", "pipeline_spec_main", "pipeline_spec_main"}
+	const tenantPrefix = "tenant-a:f9915584-3ed1-4187-a027-0e233613290e:"
+	if multitenant {
+		m.tenantWorkflowExecutor = workflowexec.NewTenantExecutor(workflowexec.ModeMulti)
+	}
+	launchTags := []string{"pipeline-test", E2ETouchlessPipelineTag}
 	var launchArgsFor pipeline.LaunchArgsFor = func(hostnames []string) (map[string]any, error) {
 		builderCalls++
 		builderHostnames = slices.Clone(hostnames)
@@ -93,14 +140,31 @@ func TestTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T) {
 	}
 	seam := TouchlessSeam{Module: m}
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		if multitenant {
+			ctx = tenantcontext.WithTenantUUID(ctx, "f9915584-3ed1-4187-a027-0e233613290e")
+			ctx = tenantcontext.WithTenantID(ctx, "tenant-a")
+		}
 		var err error
 		resolved, err = seam.ResolveScreenTest(ctx, "screen.star", "contract")
 		if err != nil {
 			return err
 		}
-		launched, workflowID, accepted, err = seam.LaunchScreenTest(ctx, resolved,
-			[]string{"node-a", "node-b"}, []string{"pipeline-test"}, 4, launchArgsFor, 1)
-		return err
+		for i, suite := range suites {
+			launchTimes = append(launchTimes, workflow.Now(ctx).Unix())
+			launched, workflowID, accepted, err = seam.LaunchScreenTest(ctx, touchless.ScreenTestLaunchArgs{
+				ScreenTestLaunchOptions: pipeline.ScreenTestLaunchOptions{
+					Hostnames: []string{"node-a", "node-b"}, Tags: launchTags,
+					MaxParallelTests: 4, LaunchArgsFor: launchArgsFor, MinLaunchable: 1,
+					PhaseName: suite, WorkflowIDPipelineName: pipelineNames[i],
+				},
+				Test: resolved,
+			})
+			if err != nil {
+				return err
+			}
+			workflowIDs = append(workflowIDs, workflowID)
+		}
+		return nil
 	})
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatalf("touchless seam launch: %v", err)
@@ -118,14 +182,48 @@ func TestTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T) {
 	if gateArgs.ScriptName != "screen.star" || gateArgs.WorkflowName != "contract" || !slices.Equal(gateArgs.Hostnames, []string{"node-a", "node-b"}) {
 		t.Errorf("gate args = %+v, want the requested screen test and both nodes", gateArgs)
 	}
-	if !launched || workflowID == "" || len(childOptions) != 1 {
-		t.Fatalf("launch = (%t, %q), child starts = %d; want one started orchestration child", launched, workflowID, len(childOptions))
+	if !launched || workflowID == "" || len(childOptions) != len(suites) {
+		t.Fatalf("launch = (%t, %q), child starts = %d; want %d independent children", launched, workflowID, len(childOptions), len(suites))
+	}
+	seenIDs := map[string]bool{}
+	for i, id := range workflowIDs {
+		if launchTimes[i] != launchTimes[0] {
+			t.Fatalf("launch times = %v, want same-second suite launches", launchTimes)
+		}
+		wantID := fmt.Sprintf("screen-test-%s-screen.star-%s-%s-%d", pipelineNames[i], createEntrypointName("contract"), suites[i], launchTimes[i])
+		if multitenant {
+			wantID = tenantPrefix + wantID
+		}
+		wantID = ClampWorkflowID(wantID)
+		if len(id) > MaxWorkflowIDLength {
+			t.Errorf("attempt %d workflow ID length = %d, want at most %d", i, len(id), MaxWorkflowIDLength)
+		}
+		if multitenant && !strings.HasPrefix(id, tenantPrefix) {
+			t.Errorf("attempt %d workflow ID lost tenant scoping", i)
+		}
+		if seenIDs[id] || id != wantID {
+			t.Errorf("attempt %d workflow ID = %q, want distinct readable ID %q", i, id, wantID)
+		}
+		seenIDs[id] = true
+		wantPhase := suites[i]
+		if phases := childOptions[i].FixedPhaseConfigs; len(phases) != 1 {
+			t.Fatalf("attempt %d phases = %+v, want one fixed phase", i, phases)
+		}
+		if got := childOptions[i].FixedPhaseConfigs[0].PhaseName; got != wantPhase {
+			t.Errorf("attempt %d phase = %q, want %q", i, got, wantPhase)
+		}
 	}
 	wantAccepted := []string{"node-b"}
-	if builderCalls != 1 || !slices.Equal(builderHostnames, wantAccepted) || !slices.Equal(accepted, wantAccepted) {
-		t.Errorf("builder calls = %d, builder hostnames = %v, accepted = %v; want one call with %v", builderCalls, builderHostnames, accepted, wantAccepted)
+	if builderCalls != len(suites) || !slices.Equal(builderHostnames, wantAccepted) || !slices.Equal(accepted, wantAccepted) {
+		t.Errorf("builder calls = %d, builder hostnames = %v, accepted = %v; want one call per attempt with %v", builderCalls, builderHostnames, accepted, wantAccepted)
 	}
 	got := childOptions[0]
+	if len(got.FixedPhaseConfigs) != 1 || got.FixedPhaseConfigs[0].PhaseName != "Custom smoke:1" {
+		t.Errorf("child phases = %+v, want the spec suite name verbatim", got.FixedPhaseConfigs)
+	}
+	if validator.phaseConfigs[0].PhaseName != "Contract" {
+		t.Errorf("preset phase = %q, want unchanged Contract", validator.phaseConfigs[0].PhaseName)
+	}
 	if got.NodeSelection == nil || !slices.Equal(got.NodeSelection.ExplicitNodes, wantAccepted) {
 		t.Errorf("child node selection = %+v, want the gate's accepted subset", got.NodeSelection)
 	}
@@ -135,10 +233,90 @@ func TestTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T) {
 		t.Errorf("child launch args = %v, want %v", got.LaunchArgs, wantArgs)
 	}
 	if got.MaxParallelTests != 4 || got.SieveConfig != nil || got.NodeLockMode != NodeLockBestEffort ||
-		len(got.FixedPhaseConfigs) != 1 || got.FixedPhaseConfigs[0].PhaseType != fixedPhaseTypeSingle || !slices.Equal(got.Tags, []string{"pipeline-test"}) {
+		len(got.FixedPhaseConfigs) != 1 || got.FixedPhaseConfigs[0].PhaseType != fixedPhaseTypeSingle || !slices.Equal(got.Tags, launchTags) {
 		t.Errorf("child options = %+v, want registered grouping and lock mode, sieve disabled, requested parallelism and tags", got)
 	}
 	if !reflect.DeepEqual(validator.launchArgs, defaults) {
 		t.Errorf("validator defaults = %v, want unchanged %v", validator.launchArgs, defaults)
+	}
+}
+
+func TestDispatchSuiteValidatorPreservesPresets(t *testing.T) {
+	preset := &Validator{phaseConfigs: []*FixedPhaseConfig{{
+		PhaseName: "Contract", PhaseType: fixedPhaseTypeSingle,
+		PhaseSettings: map[string]any{"max_nodes": 8},
+	}}}
+	unchanged := dispatchSuiteValidator(preset, "")
+	if unchanged != preset {
+		t.Fatalf("empty phase override = %p, want the original preset", unchanged)
+	}
+	for _, suite := range []string{"smoke", "full"} {
+		got := dispatchSuiteValidator(preset, suite)
+		if got == preset || got.phaseConfigs[0] == preset.phaseConfigs[0] || got.phaseConfigs[0].PhaseName != suite ||
+			!reflect.DeepEqual(got.phaseConfigs[0].PhaseSettings, preset.phaseConfigs[0].PhaseSettings) {
+			t.Errorf("override = %+v, want an independent phase with preserved settings", got.phaseConfigs)
+		}
+	}
+	if preset.phaseConfigs[0].PhaseName != "Contract" {
+		t.Error("suite launch mutated the shared preset")
+	}
+}
+
+func TestTouchlessSeamValidatesDispatchShapeDuringResolution(t *testing.T) {
+	tests := []struct {
+		name      string
+		dispatch  bool
+		phases    []*FixedPhaseConfig
+		wantError bool
+	}{
+		{name: "single dispatch phase", dispatch: true, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}}},
+		{name: "missing dispatch phase", dispatch: true, wantError: true},
+		{name: "nil dispatch phase", dispatch: true, phases: []*FixedPhaseConfig{nil}, wantError: true},
+		{name: "grouped dispatch phase", dispatch: true, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeIndividual}}, wantError: true},
+		{name: "multiple dispatch phases", dispatch: true, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}, {PhaseType: fixedPhaseTypeSingle}}, wantError: true},
+		{name: "non-dispatch grouping unchanged", phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeIndividual}}},
+		{name: "non-dispatch phases unchanged", phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}, {PhaseType: fixedPhaseTypeSingle}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			launchArgs := map[string]any{}
+			if tt.dispatch {
+				launchArgs[dispatchContractLaunchArg] = "template"
+			}
+			m := &Module{
+				resolveScreenTestOptionsFn: temporalutil.NewExecuteActivityFunc[resolveScreenTestOptionsArgs, screenTestOptions](
+					"screentest", "resolve_screen_test_options", nil, temporalutil.DefaultFastTimeout),
+			}
+			env.RegisterActivityWithOptions(
+				func(context.Context, resolveScreenTestOptionsArgs) (*screenTestOptions, error) {
+					return &screenTestOptions{LaunchArgs: launchArgs, PhaseConfigs: tt.phases}, nil
+				},
+				activity.RegisterOptions{Name: "screentest/resolve_screen_test_options"},
+			)
+			var resolved touchless.ResolvedScreenTest
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				var err error
+				resolved, err = (TouchlessSeam{Module: m}).ResolveScreenTest(ctx, "dispatch.star", "dispatch")
+				return err
+			})
+			err := env.GetWorkflowError()
+			if tt.wantError {
+				if err == nil || !strings.Contains(err.Error(), "dispatch validator dispatch.star/dispatch requires one single-group phase") {
+					t.Fatalf("resolution error = %v, want incompatible dispatch preset rejected before launch", err)
+				}
+				if resolved.Handle() != nil {
+					t.Error("invalid dispatch preset returned a launchable validator")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("resolve validator: %v", err)
+			}
+			validator, ok := resolved.Handle().(*Validator)
+			if !ok || !reflect.DeepEqual(validator.phaseConfigs, tt.phases) {
+				t.Errorf("resolved validator = %#v, want the original phases", resolved.Handle())
+			}
+		})
 	}
 }

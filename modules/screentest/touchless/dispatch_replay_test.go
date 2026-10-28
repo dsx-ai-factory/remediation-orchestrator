@@ -109,6 +109,9 @@ func TestDispatchIDsReplayAndReset(t *testing.T) {
 						return fmt.Errorf("launch argument calls = %d, want 2", len(module.started))
 					}
 					for i, started := range module.started {
+						if started.WorkflowIDPipelineName != "" {
+							return fmt.Errorf("recorded launch %d changed its workflow naming to %q", i, started.WorkflowIDPipelineName)
+						}
 						contract, present := started.LaunchArgs[dispatchContractLaunchArg].(string)
 						if !present || contract == "" {
 							return fmt.Errorf("launch %d has no dispatch contract", i)

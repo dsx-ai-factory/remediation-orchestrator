@@ -1595,10 +1595,16 @@ func (m *Module) getPresetConfig(ctx context.Context, args *EntrypointInfoArgs) 
 
 // generateScreenTestWorkflowID creates a workflow ID for screen test (orchestration) workflows
 func generateScreenTestWorkflowID(prefix, scriptName, entrypointName string) string {
-	return generateScreenTestWorkflowIDWithTimestamp(prefix, scriptName, entrypointName, func() int64 { return time.Now().Unix() })
+	return generateScreenTestWorkflowIDWithTimestamp(screenTestWorkflowNaming{Prefix: prefix}, scriptName, entrypointName, func() int64 { return time.Now().Unix() })
 }
 
-func generateScreenTestWorkflowIDWithTimestamp(prefix, scriptName, entrypointName string, timeFunc func() int64) string {
+func generateScreenTestWorkflowIDWithTimestamp(naming screenTestWorkflowNaming, scriptName, entrypointName string, timeFunc func() int64) string {
+	if naming.PipelineName != "" {
+		// Keep both validator coordinates: one script can expose multiple
+		// entrypoints, even when dispatch suites usually share one.
+		return fmt.Sprintf("screen-test-%s-%s-%s-%s-%d", naming.PipelineName, scriptName, entrypointName, naming.PhaseName, timeFunc())
+	}
+	prefix := naming.Prefix
 	if prefix == "" {
 		prefix = scriptName
 	}

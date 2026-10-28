@@ -71,6 +71,12 @@ func TestLauncherStampsTags(t *testing.T) {
 	if started.LaunchArgs != nil {
 		t.Errorf("legacy launch arguments = %v, want nil", started.LaunchArgs)
 	}
+	if started.PhaseName != "" {
+		t.Errorf("legacy phase override = %q, want none", started.PhaseName)
+	}
+	if started.WorkflowIDPipelineName != "" {
+		t.Errorf("non-dispatch workflow ID pipeline = %q, want unchanged naming", started.WorkflowIDPipelineName)
+	}
 	if started.Script != "screen_test" || started.Workflow != "snst" {
 		t.Errorf("dispatched %s/%s, want screen_test/snst", started.Script, started.Workflow)
 	}

@@ -796,9 +796,8 @@ func TestParseSuiteBundleTags(t *testing.T) {
 	}
 }
 
-// invocations ride the suite test without becoming part of its identity:
-// evidence and history key on script/workflow, so declaring the list must not
-// rename the test under them
+// Catalog entries share one dispatch-suite identity; individual invocations
+// do not split the suite's verdict or its retry budget.
 func TestParseSuiteBundleInvocations(t *testing.T) {
 	bundle, err := parseSuiteBundle("e2e", "snst", []any{
 		map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
@@ -820,11 +819,29 @@ func TestParseSuiteBundleInvocations(t *testing.T) {
 	if len(bundle) != 2 || !reflect.DeepEqual(bundle[0].Invocations, want) {
 		t.Errorf("bundle[0].Invocations = %+v, want %+v", bundle[0].Invocations, want)
 	}
-	if bundle[0].name() != "st/dispatch" {
-		t.Errorf("bundle[0].name() = %q, want the identity to stay script/workflow", bundle[0].name())
+	if bundle[0].name() != `st/dispatch[phase="snst"]` {
+		t.Errorf("bundle[0].name() = %q, want the dispatch suite's scoped identity", bundle[0].name())
 	}
 	if len(bundle[1].Invocations) != 0 {
 		t.Errorf("bundle[1].Invocations = %+v, want none for a test that declares none", bundle[1].Invocations)
+	}
+}
+
+func TestDispatchSuiteNamesNeedNoTagTransformation(t *testing.T) {
+	for _, suite := range []string{"SMOKE", "two words", "x:y", "...", strings.Repeat("x", 123)} {
+		t.Run(suite, func(t *testing.T) {
+			entry := map[string]any{
+				"script_name": "st", "workflow_name": "dispatch", "tags": []any{"suite:diagnostic"},
+				"invocations": []any{map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "smoke"}}},
+			}
+			bundle, err := parseSuiteBundle("pipe", suite, []any{entry})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(bundle) != 1 || bundle[0].evidencePhaseName() != suite {
+				t.Fatalf("bundle = %+v, want unchanged suite %q", bundle, suite)
+			}
+		})
 	}
 }
 

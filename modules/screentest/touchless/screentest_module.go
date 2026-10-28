@@ -4,7 +4,7 @@
 // The screentest module boundary: the slice of the parent module the
 // wrappers perform against, with every policy knob already pinned — the
 // wiring-side adapter binds *screentest.Module to this interface and states
-// the pins (async launch, sieve off, standard naming), because it lives
+// the pins (async launch, sieve off), because it lives
 // where the screentest package is importable and this one does not. Contract
 // types live in the pipeline subpackage, the one home both sides can import
 package touchless
@@ -40,6 +40,12 @@ func (r ResolvedScreenTest) DeclaresLaunchArg(name string) bool {
 	return slices.Contains(r.declaredLaunchArgs, name)
 }
 
+// ScreenTestLaunchArgs carries one gated launch without positional policy arguments.
+type ScreenTestLaunchArgs struct {
+	pipeline.ScreenTestLaunchOptions
+	Test ResolvedScreenTest
+}
+
 type screentestModule interface {
 	ApplyTransitionRecords(ctx workflow.Context, args pipeline.ApplyTransitionRecordsArgs) (*pipeline.ApplyTransitionRecordsResult, error)
 	// BatchApplyNodeTransition stays for replaying ticks recorded before batching
@@ -51,8 +57,9 @@ type screentestModule interface {
 	ResolveScreenTest(ctx workflow.Context, scriptName, workflowName string) (ResolvedScreenTest, error)
 
 	// LaunchScreenTest builds arguments only after can_launch chooses the exact
-	// node subset, so request arguments cannot target refused nodes.
-	LaunchScreenTest(ctx workflow.Context, test ResolvedScreenTest, hostnames, tags []string, maxParallelTests int, launchArgsFor pipeline.LaunchArgsFor, minLaunchable int) (launched bool, workflowID string, launchable []string, err error)
+	// node subset, so request arguments cannot target refused nodes. An empty
+	// workflow ID pipeline name preserves existing naming.
+	LaunchScreenTest(ctx workflow.Context, args ScreenTestLaunchArgs) (launched bool, workflowID string, launchable []string, err error)
 
 	// SendPipelineNotifications raises or clears keyed conditions in one
 	// activity; empty hostnames clear a key without posting. Action is the
@@ -81,7 +88,7 @@ type screentestModule interface {
 	// GetTestRunParticipants reads every hostname one test's runs have
 	// touched, reset epochs applied; a node that left every placement is
 	// still visible here
-	GetTestRunParticipants(ctx workflow.Context, scriptName, workflowName string, tags []string, scope pipeline.PipelineScope) ([]history.RunParticipant, error)
+	GetTestRunParticipants(ctx workflow.Context, args pipeline.GetPipelineRunParticipantsArgs) ([]history.RunParticipant, error)
 
 	// GetLockedNodes reports which of the hostnames hold a screen-test node
 	// lock and the run holding each

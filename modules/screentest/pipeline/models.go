@@ -317,16 +317,28 @@ type PhaseReservations map[PhaseType]string
 
 // GetPipelineTestStatusesArgs asks for one test's latest per-node statuses,
 // read for a registered pipeline scope. Tags select runs carrying any of
-// them; Lookback zero means no age bound, and ApplyResets applies the
-// scope's reset epochs
+// them, and PhaseName selects an exact phase when supplied. Lookback zero means no
+// age bound, and ApplyResets applies the scope's reset epochs.
 type GetPipelineTestStatusesArgs struct {
 	ScriptName        string
 	WorkflowName      string
 	DatacenterNodeIDs []string
 	Tags              []string
+	PhaseName         string `json:",omitempty"`
 	Scope             PipelineScope
 	Lookback          time.Duration
 	ApplyResets       bool
+}
+
+// GetPipelineRunParticipantsArgs selects a test's participating nodes with
+// the same tag constraints as the compact status read, so nomination cannot
+// pull nodes into a suite from another suite's runs.
+type GetPipelineRunParticipantsArgs struct {
+	ScriptName   string
+	WorkflowName string
+	Tags         []string
+	PhaseName    string `json:",omitempty"`
+	Scope        PipelineScope
 }
 
 // PipelineTestStatus is one node's latest recorded status for one test.

@@ -109,6 +109,32 @@ func TestReadTestStatusesMapsIntoVocabulary(t *testing.T) {
 	}
 }
 
+func TestDispatchEvidenceSelectsPhaseForStatusesAndParticipants(t *testing.T) {
+	for _, suite := range []string{"smoke", "full"} {
+		t.Run(suite, func(t *testing.T) {
+			fake := &fakeScreentest{}
+			reader := newPipelineEvidence(fake, fakeHistoryModule{}, locateByName)
+			test := suiteTest{
+				SuiteName: suite, ScriptName: "dispatch.star", WorkflowName: "dispatch",
+				Invocations: []specInvocation{{}}, Tags: []string{"diagnostic"},
+			}
+			if _, err := reader.ReadTestStatuses(nil, liveScope(t), test, []NodeRef{{Hostname: "n1", DatacenterNodeID: "d1"}}); err != nil {
+				t.Fatalf("ReadTestStatuses: %v", err)
+			}
+			if _, err := reader.RunParticipants(nil, liveScope(t), test); err != nil {
+				t.Fatalf("RunParticipants: %v", err)
+			}
+			want := suite
+			if len(fake.statusCalls) != 1 || fake.statusCalls[0].PhaseName != want || !reflect.DeepEqual(fake.statusCalls[0].Tags, liveScope(t).RunSelectionTags()) {
+				t.Errorf("status calls = %+v, want required %v alongside pipeline tags", fake.statusCalls, want)
+			}
+			if len(fake.participantCalls) != 1 || fake.participantCalls[0].PhaseName != want || !reflect.DeepEqual(fake.participantCalls[0].Tags, liveScope(t).RunSelectionTags()) {
+				t.Errorf("participant calls = %+v, want required %v alongside pipeline tags", fake.participantCalls, want)
+			}
+		})
+	}
+}
+
 func TestReadTestStatusesRefusesUnmappableEvents(t *testing.T) {
 	// derived vocabulary and junk are equally unreadable: neither is ever
 	// stored, so a read returning them is a producer bug
