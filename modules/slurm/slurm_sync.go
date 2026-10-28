@@ -468,68 +468,92 @@ func setSlurmDBTx(ctx context.Context, tx pgx.Tx, rowContents SlurmDBRowsContent
 		}
 	}
 
-	for _, node := range rowContents.NodeRows {
-		_, err = tx.Exec(ctx, `
-			INSERT INTO slurm_nodes (tenant_uuid, cluster_id, node_id, scontrol_state, reason, reason_set_by_user, reason_changed_at, stale, updated_at, last_busy_at)
-			VALUES (@tenant_uuid, @cluster_id, @node_id, @scontrol_state, @reason, @reason_set_by_user, @reason_changed_at, false, @read_at, @last_busy_at)
-			ON CONFLICT (tenant_uuid, cluster_id, node_id) DO UPDATE SET
-				scontrol_state = EXCLUDED.scontrol_state,
-				reason = EXCLUDED.reason,
-				reason_set_by_user = EXCLUDED.reason_set_by_user,
-				reason_changed_at = EXCLUDED.reason_changed_at,
-				stale = slurm_nodes.stale AND COALESCE(slurm_nodes.stale_at >= @read_at, false),
-				updated_at = @read_at,
-				last_busy_at = EXCLUDED.last_busy_at`,
-			pgx.NamedArgs{
-				"tenant_uuid":        tenantUUID,
-				"read_at":            readAt,
-				"cluster_id":         node.ClusterID,
-				"node_id":            node.NodeID,
-				"scontrol_state":     node.ScontrolState,
-				"reason":             node.Reason,
-				"reason_set_by_user": node.ReasonSetByUser,
-				"reason_changed_at":  node.ReasonChangedAt,
-				"last_busy_at":       node.LastBusyAt,
-			})
+	// Staging the nodes and upserting each table from the stage takes the same
+	// few round trips at any cluster size.
+	_, err = tx.Exec(ctx, `
+		CREATE TEMP TABLE slurm_nodes_sync (
+			cluster_id text,
+			node_id text,
+			scontrol_state text[],
+			reason text,
+			reason_set_by_user text,
+			reason_changed_at timestamptz,
+			last_busy_at timestamptz,
+			reservations text[],
+			partitions text[]
+		) ON COMMIT DROP`)
+	if err != nil {
+		return fmt.Errorf("failed to create node sync staging table: %w", err)
+	}
+
+	if len(rowContents.NodeRows) > 0 {
+		_, err = tx.CopyFrom(ctx,
+			pgx.Identifier{"slurm_nodes_sync"},
+			[]string{
+				"cluster_id", "node_id", "scontrol_state", "reason", "reason_set_by_user",
+				"reason_changed_at", "last_busy_at", "reservations", "partitions",
+			},
+			pgx.CopyFromSlice(len(rowContents.NodeRows), func(i int) ([]any, error) {
+				node := rowContents.NodeRows[i]
+				return []any{
+					node.ClusterID, node.NodeID, node.ScontrolState, node.Reason, node.ReasonSetByUser,
+					node.ReasonChangedAt, node.LastBusyAt, node.Reservations, node.Partitions,
+				}, nil
+			}),
+		)
 		if err != nil {
-			return fmt.Errorf("failed to upsert node %s in cluster %s: %w", node.NodeID, node.ClusterID, err)
+			return fmt.Errorf("failed to copy nodes into sync staging table: %w", err)
 		}
+	}
 
-		for _, resv := range node.Reservations {
-			_, err = tx.Exec(ctx, `
-                INSERT INTO slurm_nodes_reservations (tenant_uuid, cluster_id, node_id, reservation_name, updated_at)
-                VALUES (@tenant_uuid, @cluster_id, @node_id, @reservation_name, @read_at)
-				ON CONFLICT (tenant_uuid, cluster_id, node_id, reservation_name) DO UPDATE SET
-				    updated_at = @read_at`,
-				pgx.NamedArgs{
-					"tenant_uuid":      tenantUUID,
-					"read_at":          readAt,
-					"cluster_id":       node.ClusterID,
-					"node_id":          node.NodeID,
-					"reservation_name": resv,
-				})
-			if err != nil {
-				return fmt.Errorf("failed to add reservation %s to node %s in cluster %s: %w", resv, node.NodeID, node.ClusterID, err)
-			}
-		}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO slurm_nodes (tenant_uuid, cluster_id, node_id, scontrol_state, reason, reason_set_by_user, reason_changed_at, stale, updated_at, last_busy_at)
+		SELECT @tenant_uuid, staged.cluster_id, staged.node_id, staged.scontrol_state, staged.reason, staged.reason_set_by_user, staged.reason_changed_at, false, @read_at, staged.last_busy_at
+		FROM slurm_nodes_sync AS staged
+		ON CONFLICT (tenant_uuid, cluster_id, node_id) DO UPDATE SET
+			scontrol_state = EXCLUDED.scontrol_state,
+			reason = EXCLUDED.reason,
+			reason_set_by_user = EXCLUDED.reason_set_by_user,
+			reason_changed_at = EXCLUDED.reason_changed_at,
+			stale = slurm_nodes.stale AND COALESCE(slurm_nodes.stale_at >= @read_at, false),
+			updated_at = @read_at,
+			last_busy_at = EXCLUDED.last_busy_at`,
+		pgx.NamedArgs{
+			"tenant_uuid": tenantUUID,
+			"read_at":     readAt,
+		})
+	if err != nil {
+		return fmt.Errorf("failed to upsert nodes: %w", err)
+	}
 
-		for _, part := range node.Partitions {
-			_, err = tx.Exec(ctx, `
-                INSERT INTO slurm_nodes_partitions (tenant_uuid, cluster_id, node_id, partition_name, updated_at)
-                VALUES (@tenant_uuid, @cluster_id, @node_id, @partition_name, @read_at)
-				ON CONFLICT (tenant_uuid, cluster_id, node_id, partition_name) DO UPDATE SET
-				    updated_at = @read_at`,
-				pgx.NamedArgs{
-					"tenant_uuid":    tenantUUID,
-					"read_at":        readAt,
-					"cluster_id":     node.ClusterID,
-					"node_id":        node.NodeID,
-					"partition_name": part,
-				})
-			if err != nil {
-				return fmt.Errorf("failed to add partition %s to node %s in cluster %s: %w", part, node.NodeID, node.ClusterID, err)
-			}
-		}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO slurm_nodes_reservations (tenant_uuid, cluster_id, node_id, reservation_name, updated_at)
+		SELECT @tenant_uuid, staged.cluster_id, staged.node_id, reservation_name, @read_at
+		FROM slurm_nodes_sync AS staged
+		CROSS JOIN LATERAL unnest(staged.reservations) AS reservation_name
+		ON CONFLICT (tenant_uuid, cluster_id, node_id, reservation_name) DO UPDATE SET
+			updated_at = @read_at`,
+		pgx.NamedArgs{
+			"tenant_uuid": tenantUUID,
+			"read_at":     readAt,
+		})
+	if err != nil {
+		return fmt.Errorf("failed to add node reservations: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO slurm_nodes_partitions (tenant_uuid, cluster_id, node_id, partition_name, updated_at)
+		SELECT @tenant_uuid, staged.cluster_id, staged.node_id, partition_name, @read_at
+		FROM slurm_nodes_sync AS staged
+		CROSS JOIN LATERAL unnest(staged.partitions) AS partition_name
+		ON CONFLICT (tenant_uuid, cluster_id, node_id, partition_name) DO UPDATE SET
+			updated_at = @read_at`,
+		pgx.NamedArgs{
+			"tenant_uuid": tenantUUID,
+			"read_at":     readAt,
+		})
+	if err != nil {
+		return fmt.Errorf("failed to add node partitions: %w", err)
 	}
 
 	// Every row this write kept carries readAt, so older rows are the ones Slurm no longer reports.
