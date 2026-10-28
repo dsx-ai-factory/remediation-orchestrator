@@ -422,6 +422,48 @@ func TestDispatchLoader_IsNotTheResultsSchema(t *testing.T) {
 	}
 }
 
+// TestValidate_300_FrameworkVersionOnRecordOnly pins where the framework version lives:
+// a record reports the version that ran, and a dispatch names the framework only.
+func TestValidate_300_FrameworkVersionOnRecordOnly(t *testing.T) {
+	tests := []struct {
+		name        string
+		loader      SchemaLoader
+		fixture     string
+		withVersion bool
+		wantValid   bool
+	}{
+		{name: "record with version", loader: NewEmbeddedSchemaLoader(), fixture: "results/minimal.json", withVersion: true, wantValid: true},
+		{name: "record without version", loader: NewEmbeddedSchemaLoader(), fixture: "results/minimal.json"},
+		{name: "dispatch with version", loader: NewEmbeddedDispatchSchemaLoader(), fixture: "dispatch/test_status.json", withVersion: true},
+		{name: "dispatch without version", loader: NewEmbeddedDispatchSchemaLoader(), fixture: "dispatch/test_status.json", wantValid: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc map[string]any
+			if err := json.Unmarshal(loadFixture(t, "validation/schemas/3.0.0/examples/"+tc.fixture), &doc); err != nil {
+				t.Fatalf("unmarshal example: %v", err)
+			}
+			framework := map[string]any{"name": "veracity"}
+			if tc.withVersion {
+				framework["version"] = "0.2.0"
+			}
+			doc["framework"] = framework
+			data, err := json.Marshal(doc)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+
+			err = NewValidator(tc.loader).Validate(data, "3.0.0")
+			if tc.wantValid && err != nil {
+				t.Errorf("Validate() = %v, want valid", err)
+			}
+			if !tc.wantValid && err == nil {
+				t.Error("Validate() = nil, want a schema violation")
+			}
+		})
+	}
+}
+
 // TestValidate_FitnessPolicyExamples runs every policy example through the embedded
 // fitness policy schema, so the bundle and its embedding are tested, not only the source
 // schema.

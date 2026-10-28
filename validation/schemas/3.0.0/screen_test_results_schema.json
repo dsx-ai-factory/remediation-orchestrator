@@ -48,7 +48,15 @@
             "type": "string"
         },
         "framework": {
-            "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/framework.json"
+            "allOf": [
+                {
+                    "$ref": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/framework.json"
+                },
+                {
+                    "description": "A record names the version that ran, because a metric that shifts across runs cannot be explained without it.",
+                    "required": ["version"]
+                }
+            ]
         },
         "environment": {
             "description": "The environment these tests ran in. Declared once for the whole record: a single record covering more than one environment is not a case that arises, and allowing per-result overrides would invite records nobody can reason about.",

@@ -184,10 +184,10 @@ type RawResult struct {
 // Framework is the producer of the record, and Version is the version that ran.
 // Load-bearing: it is the provenance of every conclusion in the record, and it names the
 // capability schema the opaque payloads validate against. A dispatch may name the
-// framework it expects; this one says what actually ran.
+// framework it expects, by name only; a record says what actually ran, version included.
 type Framework struct {
 	Name    string `json:"name"`
-	Version string `json:"version"`
+	Version string `json:"version,omitempty"`
 }
 
 // Location is where the tested hardware physically sits. Unrelated to an Artifact's

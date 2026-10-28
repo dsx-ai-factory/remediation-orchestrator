@@ -236,26 +236,29 @@ def all_refs(node):
 
 
 def uses(node, found, counted=False):
-    """Every place a schema uses a shared type, with the fields that place excludes.
+    """Every place a schema uses a shared type, with the fields that place excludes or demands.
 
     definitions/ is shared, so a type carries the union of what every contract
     needs and each use site subtracts what does not apply to it, written as
     allOf[$ref type, not required field]. A bare $ref excludes nothing. The
     criterion is the case in 3.0.0: a dispatch and a policy exclude
     resolved_from, which only a record stamps, and metric, which does not exist
-    until one comes back.
+    until one comes back. A use site can also demand a field the type leaves
+    optional, written as allOf[$ref type, required field]. The framework is the
+    case in 3.0.0: a record demands version, and a dispatch excludes it.
 
-    found maps each type to one set of excluded fields per use. A field leaves
-    a diagram only when every use of its type in that contract excludes it: the
-    fitness decision reads criterion through a requirement, which excludes
-    metric, and through an evaluation, which requires it, so it keeps metric.
-    counted marks the allOf branch whose $ref has already been recorded with
-    its exclusions, so it is not recorded a second time as a bare use.
+    found maps each type to one (excluded, demanded) pair of field sets per
+    use. A field leaves a diagram only when every use of its type in that
+    contract excludes it: the fitness decision reads criterion through a
+    requirement, which excludes metric, and through an evaluation, which
+    requires it, so it keeps metric. Likewise a field is drawn as required only
+    when every use demands it. counted marks the allOf branch whose $ref has
+    already been recorded, so it is not recorded a second time as a bare use.
     """
     if isinstance(node, dict):
         ref = node.get("$ref")
         if isinstance(ref, str) and not counted:
-            found.setdefault(ref_name(ref), []).append(set())
+            found.setdefault(ref_name(ref), []).append((set(), set()))
         branches = node.get("allOf") if isinstance(node.get("allOf"), list) else []
         ref_branch = next((b for b in branches if isinstance(b, dict) and "$ref" in b), None)
         if ref_branch is not None:
@@ -265,7 +268,13 @@ def uses(node, found, counted=False):
                 if isinstance(b, dict) and isinstance(b.get("not"), dict)
                 for field in b["not"].get("required", [])
             }
-            found.setdefault(ref_name(ref_branch["$ref"]), []).append(excluded)
+            demanded = {
+                field
+                for b in branches
+                if isinstance(b, dict) and b is not ref_branch
+                for field in b.get("required", [])
+            }
+            found.setdefault(ref_name(ref_branch["$ref"]), []).append((excluded, demanded))
         for k, v in node.items():
             if k == "allOf" and v is branches:
                 for b in branches:
@@ -299,6 +308,14 @@ def subtract(schema, field):
     return schema
 
 
+def demand(schema, field):
+    """Mark a field required, as every use of the schema in this contract does."""
+    required = schema.setdefault("required", [])
+    if field in schema.get("properties", {}) and field not in required:
+        required.append(field)
+    return schema
+
+
 def reachable(root, on_disk):
     """Only what this root can actually reach, since definitions/ is shared."""
     defs, queue = {}, list(all_refs(root))
@@ -322,10 +339,12 @@ def load(root_file):
     found = uses(root, {})
     for schema in defs.values():
         uses(schema, found)
-    for owner, exclusions in found.items():
+    for owner, sites in found.items():
         if owner in defs:
-            for field in sorted(set.intersection(*exclusions)):
+            for field in sorted(set.intersection(*(excluded for excluded, _ in sites))):
                 subtract(defs[owner], field)
+            for field in sorted(set.intersection(*(demanded for _, demanded in sites))):
+                demand(defs[owner], field)
     # Subtracting can strand a type the excluded field was the only route to, so
     # walk again rather than keeping a class nothing points at.
     defs = reachable(root, {**on_disk, **defs})

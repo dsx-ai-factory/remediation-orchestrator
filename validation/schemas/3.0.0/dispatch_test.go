@@ -57,7 +57,7 @@ func TestDispatchInvocationMessageMatchesSchema(t *testing.T) {
 		},
 		{
 			name:      "optional dispatch fields and criteria",
-			framework: &v3.Framework{Name: "example-framework", Version: "1.0.0"},
+			framework: &v3.Framework{Name: "example-framework"},
 			body: v3.TestInvocationBody{
 				Invocations:     []v3.Invocation{invocation, withOptions},
 				Capture:         &v3.Capture{OutputSink: "s3://example-results/run-1/", Delivery: "AWAIT"},

@@ -2,9 +2,9 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "$id": "https://nvidia.com/schemas/screen-test-results/3.0.0/definitions/framework.json",
     "title": "Framework",
-    "description": "The test framework that produced a record, or the one a requester expects to answer a dispatch. Required on a record, and load-bearing there in two ways: it is the provenance of every conclusion in the record, and it names the capability schema that the record's opaque payloads validate against. Optional on a dispatch. A dispatch that names a test framework says which one the requester expects, and a record always names the one that actually ran, so a consumer can compare the two.",
+    "description": "The test framework that produced a record, or the one a requester expects to answer a dispatch. Required on a record, and load-bearing there in two ways: it is the provenance of every conclusion in the record, and it names the capability schema that the record's opaque payloads validate against. Optional on a dispatch. A dispatch that names a test framework says which one the requester expects, and a record always names the one that actually ran, so a consumer can compare the two. A record carries the version that ran; a dispatch names the test framework only.",
     "type": "object",
-    "required": ["name", "version"],
+    "required": ["name"],
     "properties": {
         "name": {
             "description": "Short, stable test framework name.",
@@ -12,7 +12,7 @@
             "examples": ["veracity", "valid8", "nccl-harness"]
         },
         "version": {
-            "description": "The test framework version: on a record, the one that ran; on a dispatch, the one the requester expects. When a metric shifts across runs, the first question is whether the hardware changed or the test framework did, and without this the record cannot answer it.",
+            "description": "The test framework version that ran. Carried on a record only. When a metric shifts across runs, the first question is whether the hardware changed or the test framework did, and without this the record cannot answer it.",
             "type": "string",
             "examples": ["0.2.0", "3.1.0"]
         }

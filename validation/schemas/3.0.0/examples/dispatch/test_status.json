@@ -3,8 +3,7 @@
     "message_id": "b7c1a2d3-0004",
     "correlation_id": "9f2c14e3-aa11",
     "framework": {
-        "name": "veracity",
-        "version": "0.2.0"
+        "name": "veracity"
     },
     "kind": "TEST_STATUS",
     "sender": "maestro/screentest",

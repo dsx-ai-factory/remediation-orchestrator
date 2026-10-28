@@ -74,7 +74,8 @@ leaves records without it as they were.
 now required. The rename is not cosmetic: `framework` names the capability
 schema that this record's opaque payloads validate against, and it is the same
 definition a dispatch uses to name the framework it expects, so a consumer can
-compare what was asked for with what ran.
+compare what was asked for with what ran. A record carries the version that ran;
+a dispatch names the framework only and cannot carry a version.
 
 #### `pass_criteria` becomes a criterion carried by its evaluation
 
