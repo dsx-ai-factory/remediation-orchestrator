@@ -231,16 +231,76 @@ A cluster serves one environment. Its methods:
   file for TOML text.
 - `cluster.node(node)` returns the node's `id`, `state` (as scontrol lists it,
   base state first), `reason`, `reservations` and `partitions`.
-- `cluster.on_command(node, substring, responses)` answers a node's commands
-  that contain `substring` with `responses`, a list of dicts with `stdout`,
-  `stderr`, `exit_code` and `disconnect`. They are served in order and the last
-  repeats; the longest matching substring wins, ties go to the one that sorts
-  first, and other commands reach the cluster. `{"disconnect": True}` drops the
-  SSH session; the `ssh` module retries the command, so the next response
-  answers the retry, and a command that is dropped every time fails the call.
-  Use the node `"mcs-scontrol"` for the `scontrol update` commands the `slurm`
-  module runs. The Slurm sync's `scontrol show` commands cannot be answered
-  this way.
+- `cluster.on_command(node, substring, responses)` answers matching commands
+  from a list of dicts with `stdout`, `stderr`, `exit_code` and `disconnect`.
+  Responses bypass MCS state changes, serve in order and repeat the last.
+  Static routes match the complete SSH input before execution, including grouped
+  scripts. `{"disconnect": True}` drops the session; SSH retries consume the
+  next response, and repeated disconnects fail the workflow call.
+- `cluster.on_render(node, substring, handler, nodes=None)` calls `handler(call)`
+  after MCS applies the command's state changes. Return `None` to try the next
+  matching render route, or a dict with `stdout`, `stderr` and `exit_code` (defaults:
+  `""`, `""`, `0`);
+  `disconnect` is unsupported. Custom responses override samples too.
+
+  `call` has `target`, `command`, per-route 1-based `sequence`, `mode`, `action`,
+  `node` and `nodes`. `action` has `matched`, `succeeded`, `outcome`, `name`,
+  `kind`, `from_state`, `to_state` and `scenario_id`.
+
+  `node` has `id`, `serial`, `state`, sorted `faults` and `failing_checks`,
+  `failed_details`, sorted `attempts`, and `scenario` (`id`, `total_checks`).
+  Faults have `id`, `kind`, `component`, `metadata`; failure details, keyed by
+  check name, have `name`, `error`, `errors`, `action`.
+  `nodes` contains these values keyed and inserted in node-ID order. The command
+  node's entry, when included, is `call.node`. Every node carries its own scenario
+  ID and configured check total; a node without a scenario has `id=""` and
+  `total_checks=0`.
+
+  `nodes=None` captures the whole cluster; a list captures only those node IDs
+  or serials. Invalid entries fail registration. `nodes=[]` leaves `call.nodes`
+  empty; `call.node` is always available. Select only the nodes the handler needs
+  to avoid copying the whole cluster. These values reflect state after the
+  command, and editing them does not change MCS.
+
+  Each executed primitive independently matches render routes, longest substring
+  first, then lexicographically for equal lengths. The first response wins; if
+  every matching handler returns `None`, normal Go rendering runs. Errors stop
+  the chain. Trying another handler never reapplies command effects.
+
+  `command` preserves original quoting. Within a grouped script, callbacks for
+  the same route share a `sequence` value; sequence numbers may have gaps.
+  Each handler sees only its configured `nodes`, without restricting command
+  execution or Go rendering.
+
+  Commands rejected before rendering, such as an invalid target or unsupported
+  script syntax, do not call a handler. Grouped-script primitive matching omits
+  shell redirection such as `>/dev/null` and error-handler syntax. A standalone
+  command retains its original text for matching.
+
+  For `mcs-scontrol`, `node` is the bridge's first node by ID, not necessarily
+  the updated node. Use explicit command targets and `nodes` for cross-node
+  reports; `action` describes the applied action.
+
+  Errors or invalid returns fail the command and test. Failed `assert.*` calls
+  record a failure but let the handler continue; `{"exit_code": 1}` fails only
+  the simulated command. Callback failures never roll back applied state changes.
+
+  Callbacks run serially while the test thread waits. They can inspect snapshots
+  and call `s3.put`, but creating/closing environments, starting workflows,
+  waiting for results, or synchronizing schedules/MCS state fails immediately
+  to prevent deadlock. Prepare those resources outside the renderer.
+
+  This cross-node renderer captures only the compute pair:
+
+  ```python
+  def cluster_probe(call):
+      failed = [node.id for node in call.nodes.values() if node.faults]
+      return {"stdout": ",".join(failed) + "\n"}
+
+  cluster.on_render("management", "pair-probe", cluster_probe,
+                    nodes=["node-01", "node-02"])
+  ```
+
 - `cluster.command(node, command)` runs a command on a node outside any
   script, as an out-of-band action such as a BMC reset would, then waits for a
   Slurm sync. It returns `stdout`, `stderr` and `exit_code`.
@@ -248,6 +308,14 @@ A cluster serves one environment. Its methods:
   is on, every idle, undrained node without a reservation is allocated a job
   after the next command the cluster applies, and adding an allocated node to a
   reservation fails with `Requested nodes are busy`.
+
+The initial whole-input choice across both route types uses the longest
+substring, then lexicographically first; an exact tie favors `on_command`.
+If a render route wins, execution uses the per-primitive renderer chain above.
+Unregistered commands keep normal MCS
+rendering. Use `"mcs-scontrol"` for the `slurm` module's `scontrol update`;
+Slurm sync's `scontrol show` cannot be overridden. `cluster.command` bypasses
+both route types.
 
 A `node` argument is the node's `id` or `serial`. scontrol commands name
 nodes by `id`, and an unknown name fails as it does in Slurm.
@@ -338,8 +406,9 @@ by default) and `labels`; label and hostname filters match as in Teleport. Set
 
 `test.s3(objects={...})` serves one in-memory bucket named `test`. A value is
 the object's body, or a dict with `body` and `size`, which object metadata
-reports instead of the body's length. `objects()` returns every object,
-including those scripts wrote, as a dict from key to body.
+reports instead of the body's length. `put(key, body)` writes or replaces an
+object while the test is running, and `objects()` returns every object,
+including those scripts or callbacks wrote, as a dict from key to body.
 
 ```python
 bucket = test.s3(objects={"logs/a.txt": "alpha"})

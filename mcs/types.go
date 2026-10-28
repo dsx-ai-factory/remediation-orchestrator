@@ -119,17 +119,21 @@ type HealthcheckFailure struct {
 }
 
 type NodeState struct {
-	ID          string
-	Serial      string
-	ScenarioID  string
-	State       StateID
-	Domain      string
-	Rack        string
-	SlurmState  SlurmState
-	SlurmFlags  map[SlurmFlag]bool
-	DrainReason string
-	Partitions  []string
-	Stale       bool
+	ID         string
+	Serial     string
+	ScenarioID string
+	// ScenarioTotalChecks is derived by ClusterState read and snapshot methods
+	// from this node's scenario. It is not scenario input; caller-constructed
+	// NodeState values leave it zero until read back through ClusterState.
+	ScenarioTotalChecks int
+	State               StateID
+	Domain              string
+	Rack                string
+	SlurmState          SlurmState
+	SlurmFlags          map[SlurmFlag]bool
+	DrainReason         string
+	Partitions          []string
+	Stale               bool
 	// PoweredOff is the chassis power state that ipmitool chassis power
 	// commands set. A powered-off node does not answer commands.
 	PoweredOff bool
@@ -156,9 +160,17 @@ func (n NodeState) Clone() NodeState {
 	n.Partitions = slices.Clone(n.Partitions)
 	n.SlurmFlags = maps.Clone(n.SlurmFlags)
 	n.Faults = maps.Clone(n.Faults)
+	for id, fault := range n.Faults {
+		fault.Metadata = maps.Clone(fault.Metadata)
+		n.Faults[id] = fault
+	}
 	n.FaultedGPUs = maps.Clone(n.FaultedGPUs)
 	n.FailingChecks = maps.Clone(n.FailingChecks)
 	n.FailedDetails = maps.Clone(n.FailedDetails)
+	for name, detail := range n.FailedDetails {
+		detail.Errors = slices.Clone(detail.Errors)
+		n.FailedDetails[name] = detail
+	}
 	n.Reservations = maps.Clone(n.Reservations)
 	n.Attempts = maps.Clone(n.Attempts)
 	n.actionProgress = maps.Clone(n.actionProgress)

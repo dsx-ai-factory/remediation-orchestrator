@@ -10,7 +10,7 @@ import (
 )
 
 // FormatCoverageReport renders recorded command-coverage entries into a human
-// readable report: per-outcome counts, the faithful-vs-gap split, and the
+// readable report: per-outcome counts, the faithful-vs-gap split, overrides, and the
 // distinct commands the simulator answered synthetically (fallback) or couldn't
 // handle (unmatched) -- the list of commands worth harvesting real samples for.
 func FormatCoverageReport(entries []CommandCoverageEntry) string {
@@ -21,7 +21,7 @@ func FormatCoverageReport(entries []CommandCoverageEntry) string {
 		return b.String()
 	}
 
-	counts := make(map[CommandOutcome]int, 5)
+	counts := make(map[CommandOutcome]int, 6)
 	for _, e := range entries {
 		counts[e.Outcome]++
 	}
@@ -32,6 +32,7 @@ func FormatCoverageReport(entries []CommandCoverageEntry) string {
 	}{
 		{OutcomeSample, "real captured output"},
 		{OutcomeRenderer, "state-driven renderer"},
+		{OutcomeOverride, "custom renderer override (not classified as faithful)"},
 		{OutcomeFallback, "synthetic passthrough  (harvest candidate)"},
 		{OutcomeUnmatched, "no handler             (harvest candidate)"},
 		{OutcomeSilentSuccess, "silent success"},
@@ -44,6 +45,7 @@ func FormatCoverageReport(entries []CommandCoverageEntry) string {
 	gap := counts[OutcomeFallback] + counts[OutcomeUnmatched]
 	fmt.Fprintf(&b, "\nfaithful (sample+renderer): %d%%\n", percent(faithful, total))
 	fmt.Fprintf(&b, "gap (fallback+unmatched):   %d%%\n", percent(gap, total))
+	fmt.Fprintf(&b, "override (custom renderer): %d%%\n", percent(counts[OutcomeOverride], total))
 
 	// Distinct commands the sim guessed or couldn't handle -- the harvest list.
 	firstSeen := make(map[string]CommandOutcome)

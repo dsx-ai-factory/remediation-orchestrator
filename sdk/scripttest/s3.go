@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"strings"
+	"sync"
 
 	"github.com/johannesboyne/gofakes3"
 	"github.com/johannesboyne/gofakes3/backend/s3mem"
@@ -24,10 +25,13 @@ const s3Bucket = "test"
 // a test can exercise size limits without large content.
 type s3Backend struct {
 	*s3mem.Backend
+	mu    sync.RWMutex
 	sizes map[string]int64
 }
 
 func (b *s3Backend) HeadObject(bucket, key string) (*gofakes3.Object, error) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	object, err := b.Backend.HeadObject(bucket, key)
 	if size, ok := b.sizes[key]; ok && err == nil {
 		object.Size = size
@@ -63,6 +67,7 @@ func (e *execution) s3(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tu
 	return starlarkstruct.FromStringDict(starlarkstruct.Default, starlark.StringDict{
 		"url":     starlark.String(server.URL),
 		"objects": starlark.NewBuiltin("s3.objects", backend.objects),
+		"put":     starlark.NewBuiltin("s3.put", backend.put),
 	}), nil
 }
 
@@ -127,4 +132,23 @@ func (b *s3Backend) objects(_ *starlark.Thread, _ *starlark.Builtin, args starla
 		}
 	}
 	return objects, nil
+}
+
+// put writes an object while a test is running, so callbacks can publish data
+// before the workflow command that consumes it returns.
+func (b *s3Backend) put(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var key, body string
+	if err := starlark.UnpackArgs("s3.put", args, kwargs, "key", &key, "body", &body); err != nil {
+		return nil, err
+	}
+	if key == "" {
+		return nil, errors.New("s3.put: key must be a non-empty string")
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, err := b.PutObject(s3Bucket, key, map[string]string{}, strings.NewReader(body), int64(len(body)), nil); err != nil {
+		return nil, err
+	}
+	delete(b.sizes, key)
+	return starlark.None, nil
 }

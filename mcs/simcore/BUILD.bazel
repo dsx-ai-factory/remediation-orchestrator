@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "simcore",
@@ -14,5 +15,15 @@ go_library(
     deps = [
         "//mcs",
         "@org_golang_x_crypto//ssh",
+    ],
+)
+
+go_test(
+    name = "simcore_test",
+    srcs = ["renderer_test.go"],
+    deps = [
+        ":simcore",
+        "//mcs",
+        "//mcs/render",
     ],
 )

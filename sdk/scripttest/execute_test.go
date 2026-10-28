@@ -143,6 +143,32 @@ def test_failure():
 	}
 }
 
+func TestRunCallbackReportsErrorBeforeReleasingTurn(t *testing.T) {
+	var output strings.Builder
+	state := &execution{Execution: Execution{Log: &output}, turn: make(chan struct{}, 1)}
+	state.turn <- struct{}{}
+	err := state.runCallback(t.Context(), "callback", func(thread *starlark.Thread) error {
+		_, err := starlark.ExecFileOptions(fileOptions, thread, "callback.star", "print(\"callback output\")\nfail(\"callback failed\")\n", nil)
+		return err
+	}, func(err error) error {
+		if len(state.turn) != 0 {
+			t.Error("callback released its turn before recording the error")
+		}
+		var evalErr *starlark.EvalError
+		if errors.As(err, &evalErr) {
+			t.Error("callback error was not converted to a backtrace")
+		}
+		state.Error(err)
+		return fmt.Errorf("callback: %w", err)
+	})
+	if err == nil || !strings.Contains(err.Error(), "callback.star:2") || !strings.Contains(err.Error(), "callback failed") {
+		t.Fatalf("callback error = %v, want source location and failure", err)
+	}
+	if len(state.assertions) != 1 || len(state.turn) != 1 || output.String() != "callback output\n" {
+		t.Fatalf("assertions = %v, turn tokens = %d, output = %q", state.assertions, len(state.turn), output.String())
+	}
+}
+
 func TestExecuteCannotCreateEnvironmentWhileLoading(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "bad_test.star", `load("maestro_test", "test")

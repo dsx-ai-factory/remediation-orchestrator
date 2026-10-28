@@ -21,6 +21,12 @@ type ClusterCommandHandler struct {
 	cluster *mcs.ClusterState
 }
 
+// RendererSelector limits snapshot copying to the renderer needed by an executed
+// primitive. The command retains its original quoting. A nil renderer uses the
+// normal Go path without a snapshot; nil node IDs include all nodes, while an
+// empty slice includes only the command node through RenderContext.Node.
+type RendererSelector func(command string) (mcs.RendererFunc, []string)
+
 // NewClusterCommandHandler returns a handler that runs commands on cluster.
 func NewClusterCommandHandler(cluster *mcs.ClusterState) *ClusterCommandHandler {
 	return &ClusterCommandHandler{cluster: cluster}
@@ -31,14 +37,26 @@ func NewClusterCommandHandler(cluster *mcs.ClusterState) *ClusterCommandHandler 
 // control commands. A script of grouped steps runs step by step through the same
 // path; see runScript
 func (h *ClusterCommandHandler) HandleCommand(nodeID, command string) *CommandResult {
-	if isGroupScript(command) {
-		return h.runScript(nodeID, command)
-	}
-	return h.handleSingle(nodeID, command)
+	return h.HandleCommandWithRendererSelector(nodeID, command, nil)
 }
 
-// handleSingle classifies command as one event
-func (h *ClusterCommandHandler) handleSingle(nodeID, command string) *CommandResult {
+// HandleCommandWithRendererSelector chooses a snapshot scope before each
+// primitive's effects so unrelated commands cannot expand its snapshot. Custom
+// renderers see completed effects; declining one never repeats them. Grouped
+// scripts preserve shell control flow and select only primitives they execute.
+func (h *ClusterCommandHandler) HandleCommandWithRendererSelector(nodeID, command string, selector RendererSelector) *CommandResult {
+	if isGroupScript(command) {
+		return h.runScript(nodeID, command, selector)
+	}
+	var renderer mcs.RendererFunc
+	var snapshotNodeIDs []string
+	if selector != nil {
+		renderer, snapshotNodeIDs = selector(command)
+	}
+	return h.handleSingleWithRenderer(nodeID, command, renderer, snapshotNodeIDs...)
+}
+
+func (h *ClusterCommandHandler) handleSingleWithRenderer(nodeID, command string, renderer mcs.RendererFunc, snapshotNodeIDs ...string) *CommandResult {
 	control := isDefaultBridgeNode(nodeID)
 	if control {
 		if fallbackNodeID, ok := h.cluster.FirstNodeID(); ok {
@@ -49,7 +67,7 @@ func (h *ClusterCommandHandler) handleSingle(nodeID, command string) *CommandRes
 	}
 	event := mcs.ClassifySSHCommand(nodeID, command)
 	event.Control = control
-	response, err := h.cluster.ResolveEvent(event)
+	response, err := h.cluster.ResolveEventWithRenderer(event, renderer, snapshotNodeIDs...)
 	if err != nil {
 		return &CommandResult{Stderr: err.Error() + "\n", ExitCode: 1}
 	}
@@ -108,12 +126,12 @@ func isGroupScript(command string) bool {
 	return len(lines) > 1 && slices.ContainsFunc(lines, func(line string) bool { return strings.TrimSpace(line) == "(" })
 }
 
-func (h *ClusterCommandHandler) runScript(nodeID, script string) *CommandResult {
+func (h *ClusterCommandHandler) runScript(nodeID, script string, selector RendererSelector) *CommandResult {
 	nodes, err := parseScript(script)
 	if err != nil {
 		return &CommandResult{Stderr: "mcs: unsupported script: " + err.Error() + "\n", ExitCode: 2}
 	}
-	run := &scriptRun{handler: h, nodeID: nodeID}
+	run := &scriptRun{handler: h, nodeID: nodeID, selector: selector}
 	for _, node := range nodes {
 		if run.run(node) {
 			break
@@ -275,12 +293,13 @@ func echoText(arg string) (string, error) {
 }
 
 type scriptRun struct {
-	handler *ClusterCommandHandler
-	nodeID  string
-	stdout  strings.Builder
-	stderr  strings.Builder
-	status  int
-	failure string
+	handler  *ClusterCommandHandler
+	nodeID   string
+	selector RendererSelector
+	stdout   strings.Builder
+	stderr   strings.Builder
+	status   int
+	failure  string
 }
 
 // run reports whether an `exit` ended the enclosing group or script
@@ -313,7 +332,21 @@ func (r *scriptRun) run(node scriptNode) bool {
 		r.failure = err.Error()
 		return true
 	}
-	result := r.handler.handleSingle(r.nodeID, renderWords(words))
+	var renderer mcs.RendererFunc
+	var snapshotNodeIDs []string
+	if r.selector != nil {
+		renderer, snapshotNodeIDs = r.selector(node.text)
+	}
+	if renderer != nil {
+		selected := renderer
+		renderer = func(ctx mcs.RenderContext) (mcs.CommandResponse, bool, error) {
+			// Route matching uses the original SSH text. Preserve that spelling
+			// for callbacks while normal renderers keep the canonical command.
+			ctx.Event.Command = node.text
+			return selected(ctx)
+		}
+	}
+	result := r.handler.handleSingleWithRenderer(r.nodeID, renderWords(words), renderer, snapshotNodeIDs...)
 	if !node.quiet {
 		r.stdout.WriteString(result.Stdout)
 	}

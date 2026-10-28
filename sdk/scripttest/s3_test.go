@@ -59,9 +59,20 @@ base_endpoint = "%s"
     assert.eq(env.call("store.star", "size", args={"path": "logs/big.bin"}).value, 5000000000)
     assert.eq(env.call("store.star", "copy", args={"path": "logs/a.txt", "prefix": "copies"}).value, "copies/a.txt")
     assert.eq(bucket.objects(), {"copies/a.txt": "alpha", "logs/a.txt": "alpha", "logs/big.bin": "x", "other/b.txt": "beta"})
+    # Uploaded objects carry metadata that initial fixture objects do not have.
+    bucket.put("copies/a.txt", "overwritten upload")
+    assert.eq(env.call("store.star", "size", args={"path": "copies/a.txt"}).value, 18)
+    assert.eq(env.call("store.star", "copy", args={"path": "copies/a.txt", "prefix": "verified"}).value, "verified/a.txt")
+    assert.eq(bucket.objects()["copies/a.txt"], "overwritten upload")
+    assert.eq(bucket.objects()["verified/a.txt"], "overwritten upload")
+    bucket.put("runtime/result.json", "published")
+    bucket.put("logs/big.bin", "replaced")
+    assert.eq(bucket.objects(), {"copies/a.txt": "overwritten upload", "logs/a.txt": "alpha", "logs/big.bin": "replaced", "other/b.txt": "beta", "runtime/result.json": "published", "verified/a.txt": "overwritten upload"})
+    assert.eq(env.call("store.star", "size", args={"path": "logs/big.bin"}).value, 8)
 
     assert.fails(lambda: test.s3(objects={"a": 1}), "must be a string or a dict")
     assert.fails(lambda: test.s3(objects={"a": {"length": 1}}), "unknown object field")
+    assert.fails(lambda: bucket.put("", "body"), "non-empty string")
 `)
 	err := Execute(t.Context(), Case{File: "s3_test.star", Name: "test_s3", Timeout: time.Minute}, Execution{Root: root, Directory: t.TempDir(), Log: io.Discard})
 	if err != nil {

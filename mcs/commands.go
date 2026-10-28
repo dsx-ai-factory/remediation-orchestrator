@@ -87,6 +87,7 @@ func (c RenderContext) Nodes() []NodeState {
 	return c.nodesSnapshot()
 }
 
+// NodesPage keeps live pagination independent of the callback's node snapshot.
 func (c RenderContext) NodesPage(afterNodeID string, limit int) ([]NodeState, int) {
 	if c.nodesPage == nil {
 		return nil, 0
@@ -94,6 +95,7 @@ func (c RenderContext) NodesPage(afterNodeID string, limit int) ([]NodeState, in
 	return c.nodesPage(afterNodeID, limit)
 }
 
+// Reservations caches its first read so node-only callbacks need no reservation copy.
 func (c RenderContext) Reservations() []Reservation {
 	if c.reservationsSnapshot == nil {
 		return nil
@@ -108,16 +110,47 @@ func (c *ClusterState) ResolveCommand(nodeID, command string) (CommandResponse, 
 }
 
 func (c *ClusterState) ResolveEvent(event Event) (CommandResponse, error) {
+	return c.ResolveEventWithRenderer(event, nil)
+}
+
+// ResolveEventWithRenderer lets callers customize responses without bypassing
+// the state machine. Node and Nodes form a post-action snapshot so custom
+// responses reflect this command's effects even if later commands change nodes.
+// Optional node IDs bound copying for callbacks that need only part of the
+// inventory. Nil captures all nodes; a non-nil empty slice captures none.
+// NodesPage keeps ordinary live pagination, and Reservations captures live state
+// on first access, so callbacks that only need nodes avoid copying either.
+// A declined callback always uses ordinary Go rendering with unfiltered, lazy
+// inventory and reservation access regardless of the callback's snapshot scope.
+// This preserves built-in renderer behavior without applying the command again.
+func (c *ClusterState) ResolveEventWithRenderer(event Event, renderer RendererFunc, snapshotNodeIDs ...string) (CommandResponse, error) {
 	if event.NodeID == "" {
 		return CommandResponse{}, fmt.Errorf("event node id is required")
 	}
 
-	result, ctx, registry, err := c.resolveEventContext(event)
+	result, ctx, registry, err := c.resolveEventContext(event, renderer != nil, snapshotNodeIDs)
 	if err != nil {
 		return CommandResponse{}, err
 	}
 
-	response, outcome, err := renderCommand(registry, ctx)
+	var response CommandResponse
+	var outcome CommandOutcome
+	if renderer != nil {
+		var handled bool
+		response, handled, err = renderer(ctx)
+		if err != nil {
+			return CommandResponse{}, err
+		}
+		if handled {
+			outcome = OutcomeOverride
+		} else {
+			ctx.nodesSnapshot = sync.OnceValue(c.ListNodes)
+			ctx.reservationsSnapshot = sync.OnceValue(c.reservationsSnapshot)
+			response, outcome, err = renderCommand(registry, ctx)
+		}
+	} else {
+		response, outcome, err = renderCommand(registry, ctx)
+	}
 	if err != nil {
 		return CommandResponse{}, err
 	}
@@ -131,23 +164,31 @@ func (c *ClusterState) ResolveEvent(event Event) (CommandResponse, error) {
 	return response, nil
 }
 
-func (c *ClusterState) resolveEventContext(event Event) (ActionResult, RenderContext, *RendererRegistry, error) {
+func (c *ClusterState) resolveEventContext(event Event, captureSnapshot bool, snapshotNodeIDs []string) (ActionResult, RenderContext, *RendererRegistry, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// Reject a bad scope before a command can change state but fail to render.
+	if captureSnapshot {
+		for _, nodeID := range snapshotNodeIDs {
+			if _, ok := c.nodes[nodeID]; !ok {
+				return ActionResult{}, RenderContext{}, nil, fmt.Errorf("snapshot node %q not found", nodeID)
+			}
+		}
+	}
 	now := c.clockNow()
 	result, err := c.applyEventLocked(event, now)
 	if err != nil {
 		return ActionResult{}, RenderContext{}, nil, err
 	}
-	ctx, registry, err := c.renderContextLocked(event, result, now)
+	ctx, registry, err := c.renderContextLocked(event, result, now, captureSnapshot, snapshotNodeIDs)
 	if err != nil {
 		return ActionResult{}, RenderContext{}, nil, err
 	}
 	return result, ctx, registry, nil
 }
 
-func (c *ClusterState) renderContextLocked(event Event, result ActionResult, now time.Time) (RenderContext, *RendererRegistry, error) {
+func (c *ClusterState) renderContextLocked(event Event, result ActionResult, now time.Time, captureSnapshot bool, snapshotNodeIDs []string) (RenderContext, *RendererRegistry, error) {
 	node, ok := c.nodes[event.NodeID]
 	if !ok {
 		return RenderContext{}, nil, fmt.Errorf("node %q not found", event.NodeID)
@@ -162,8 +203,8 @@ func (c *ClusterState) renderContextLocked(event Event, result ActionResult, now
 			mode = scenarioMode
 		}
 	}
-	return RenderContext{
-		Node:                 node.Clone(),
+	ctx := RenderContext{
+		Node:                 c.nodeSnapshotLocked(node),
 		nodesSnapshot:        sync.OnceValue(c.ListNodes),
 		nodesPage:            c.ListNodesPage,
 		reservationsSnapshot: sync.OnceValue(c.reservationsSnapshot),
@@ -177,31 +218,54 @@ func (c *ClusterState) renderContextLocked(event Event, result ActionResult, now
 		Action:               result,
 		Now:                  now,
 		ControllersDown:      c.controllersDown,
-	}, c.renderers, nil
+	}
+	if captureSnapshot {
+		var nodes []NodeState
+		if snapshotNodeIDs == nil {
+			nodes = c.nodesSnapshotLocked()
+		} else {
+			nodes = make([]NodeState, 0, len(snapshotNodeIDs))
+			seen := make(map[string]bool, len(snapshotNodeIDs))
+			for _, nodeID := range snapshotNodeIDs {
+				if seen[nodeID] {
+					continue
+				}
+				seen[nodeID] = true
+				nodes = append(nodes, c.nodeSnapshotLocked(c.nodes[nodeID]))
+			}
+		}
+		ctx.nodesSnapshot = func() []NodeState { return nodes }
+	}
+	return ctx, c.renderers, nil
+}
+
+func (c *ClusterState) nodeSnapshotLocked(node *NodeState) NodeState {
+	cloned := node.Clone()
+	cloned.Domain = c.nodeDomains[node.ID]
+	cloned.ScenarioTotalChecks = 0
+	if scenario := c.scenarios[node.ID]; scenario != nil {
+		cloned.ScenarioTotalChecks = scenario.TotalChecks
+	}
+	return cloned
 }
 
 func (c *ClusterState) nodesSnapshotLocked() []NodeState {
 	nodes := make([]NodeState, 0, len(c.nodes))
 	for _, node := range c.nodes {
-		cloned := node.Clone()
-		cloned.Domain = c.nodeDomains[node.ID]
-		nodes = append(nodes, cloned)
+		nodes = append(nodes, c.nodeSnapshotLocked(node))
 	}
 	return nodes
-}
-
-func (c *ClusterState) reservationsSnapshotLocked() []Reservation {
-	reservations := make([]Reservation, 0, len(c.reservations))
-	for _, reservation := range c.reservations {
-		reservations = append(reservations, reservation.Clone())
-	}
-	return reservations
 }
 
 func (c *ClusterState) reservationsSnapshot() []Reservation {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.reservationsSnapshotLocked()
+
+	reservations := make([]Reservation, 0, len(c.reservations))
+	for _, reservation := range c.reservations {
+		reservations = append(reservations, reservation.Clone())
+	}
+	return reservations
 }
 
 func renderCommand(registry *RendererRegistry, ctx RenderContext) (CommandResponse, CommandOutcome, error) {

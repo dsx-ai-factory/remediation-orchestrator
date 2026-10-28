@@ -17,6 +17,9 @@ const (
 	OutcomeSample CommandOutcome = "sample"
 	// OutcomeRenderer: served by a state-driven ActionKind renderer.
 	OutcomeRenderer CommandOutcome = "renderer"
+	// OutcomeOverride: served by an explicit per-command renderer callback.
+	// Custom responses are not assumed to model the command faithfully.
+	OutcomeOverride CommandOutcome = "override"
 	// OutcomeFallback: served by a fallback renderer (passthrough/veracity) --
 	// a generic synthetic answer, not state-driven. These are the prime
 	// candidates for harvesting real samples.

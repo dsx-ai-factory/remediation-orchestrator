@@ -32,9 +32,11 @@ type mcsCluster struct {
 	syncInterval string
 
 	mu sync.Mutex
-	// commands maps a node to the outputs a test set for commands containing
-	// each substring.
-	commands map[string]map[string]*commandResponses
+	// Scope routes by node and command substring to avoid intercepting unrelated
+	// commands. Keep static stubs separate: transport failures must bypass state
+	// changes, while renderers need the state after the command's effects.
+	commands  map[string]map[string]*commandResponses
+	renderers map[string]map[string]*commandRenderer
 }
 
 type commandResponses struct {
@@ -87,6 +89,7 @@ func (e *execution) mcs(_ *starlark.Thread, _ *starlark.Builtin, args starlark.T
 		test:         e,
 		syncInterval: syncInterval,
 		commands:     map[string]map[string]*commandResponses{},
+		renderers:    map[string]map[string]*commandRenderer{},
 	}, nil
 }
 
@@ -151,44 +154,24 @@ func (e *execution) testFile(name string) (string, error) {
 // sync runs a Slurm sync that starts after the latest MCS change. A sync
 // already running queues the new one behind it, and may have to run
 // env.on_activity callbacks before it can finish.
-func (c *mcsCluster) sync() error {
+func (c *mcsCluster) sync(thread *starlark.Thread) error {
 	if c.env == nil {
 		return nil
 	}
-	return c.test.waiting(func() error { return mcsenv.Sync(c.env.Context(), c.env.TemporalService.GetClient()) })
+	return c.test.waiting(thread, "synchronize MCS", func() error { return mcsenv.Sync(c.env.Context(), c.env.TemporalService.GetClient()) })
 }
 
-// HandleCommand answers from the outputs a test set with on_command, then
-// from the cluster.
-func (c *mcsCluster) HandleCommand(nodeID, command string) *simcore.CommandResult {
-	if result, ok := c.commandResponse(c.nodeKey(nodeID), command); ok {
+// HandleCommand preserves whole-command static overrides. Render routes compose
+// after each primitive's effects so scripts can use independent adapters.
+func (c *mcsCluster) HandleCommand(target, command string) *simcore.CommandResult {
+	result, invocation, ok := c.commandRoute(c.nodeKey(target), command)
+	if !ok {
+		return c.handler.HandleCommand(target, command)
+	}
+	if invocation == nil {
 		return &result
 	}
-	return c.handler.HandleCommand(nodeID, command)
-}
-
-func (c *mcsCluster) commandResponse(node, command string) (simcore.CommandResult, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	var match *commandResponses
-	var matched string
-	for substring, responses := range c.commands[node] {
-		if !strings.Contains(command, substring) {
-			continue
-		}
-		// Break length ties by substring so the choice does not follow map order.
-		if len(substring) > len(matched) || len(substring) == len(matched) && substring < matched {
-			match, matched = responses, substring
-		}
-	}
-	if match == nil {
-		return simcore.CommandResult{}, false
-	}
-	result := match.results[match.next]
-	if match.next < len(match.results)-1 {
-		match.next++
-	}
-	return result, true
+	return c.handleRenderCommand(target, command, invocation)
 }
 
 // nodeKey names a command target by its node ID, or keeps a target that is no
@@ -215,7 +198,7 @@ func (c *mcsCluster) Truth() starlark.Bool  { return starlark.True }
 func (c *mcsCluster) Hash() (uint32, error) { return 0, errors.New("unhashable type: mcs") }
 
 func (c *mcsCluster) AttrNames() []string {
-	return []string{"command", "inject", "node", "on_command", "queued_job_pressure", "scontrol"}
+	return []string{"command", "inject", "node", "on_command", "on_render", "queued_job_pressure", "scontrol"}
 }
 
 func (c *mcsCluster) Attr(name string) (starlark.Value, error) {
@@ -228,6 +211,8 @@ func (c *mcsCluster) Attr(name string) (starlark.Value, error) {
 		return starlark.NewBuiltin("mcs.node", c.node), nil
 	case "on_command":
 		return starlark.NewBuiltin("mcs.on_command", c.onCommand), nil
+	case "on_render":
+		return starlark.NewBuiltin("mcs.on_render", c.onRender), nil
 	case "command":
 		return starlark.NewBuiltin("mcs.command", c.command), nil
 	case "queued_job_pressure":
@@ -238,7 +223,10 @@ func (c *mcsCluster) Attr(name string) (starlark.Value, error) {
 
 // scontrol applies an scontrol command the way a script's own command would,
 // then syncs.
-func (c *mcsCluster) scontrol(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (c *mcsCluster) scontrol(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if err := checkRenderOperation(thread, "mcs.scontrol"); err != nil {
+		return nil, err
+	}
 	var command string
 	if err := starlark.UnpackArgs("mcs.scontrol", args, kwargs, "command", &command); err != nil {
 		return nil, err
@@ -247,13 +235,16 @@ func (c *mcsCluster) scontrol(_ *starlark.Thread, _ *starlark.Builtin, args star
 	if result.ExitCode != 0 {
 		return nil, fmt.Errorf("scontrol %s: %s", command, strings.TrimSpace(result.Stderr))
 	}
-	return starlark.None, c.sync()
+	return starlark.None, c.sync(thread)
 }
 
 // command runs a command on a node of the simulated cluster itself, ignoring
-// on_command responses, so out-of-band actions such as a BCM reset always
+// command and render routes, so out-of-band actions such as a BCM reset always
 // reach the cluster, then syncs.
-func (c *mcsCluster) command(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (c *mcsCluster) command(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if err := checkRenderOperation(thread, "mcs.command"); err != nil {
+		return nil, err
+	}
 	var target, command string
 	if err := starlark.UnpackArgs("mcs.command", args, kwargs, "node", &target, "command", &command); err != nil {
 		return nil, err
@@ -263,7 +254,7 @@ func (c *mcsCluster) command(_ *starlark.Thread, _ *starlark.Builtin, args starl
 		return nil, err
 	}
 	result := c.handler.HandleCommand(nodeID, command)
-	if err := c.sync(); err != nil {
+	if err := c.sync(thread); err != nil {
 		return nil, err
 	}
 	return starlarkstruct.FromStringDict(starlarkstruct.Default, starlark.StringDict{
@@ -283,7 +274,10 @@ func (c *mcsCluster) queuedJobPressure(_ *starlark.Thread, _ *starlark.Builtin, 
 }
 
 // inject starts a scenario on a node, then syncs.
-func (c *mcsCluster) inject(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (c *mcsCluster) inject(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if err := checkRenderOperation(thread, "mcs.inject"); err != nil {
+		return nil, err
+	}
 	var target, source string
 	if err := starlark.UnpackArgs("mcs.inject", args, kwargs, "node", &target, "scenario", &source); err != nil {
 		return nil, err
@@ -312,7 +306,7 @@ func (c *mcsCluster) inject(_ *starlark.Thread, _ *starlark.Builtin, args starla
 	if err := c.cluster.InjectScenario(nodeID, scenario); err != nil {
 		return nil, err
 	}
-	return starlark.None, c.sync()
+	return starlark.None, c.sync(thread)
 }
 
 // node returns a node's Slurm view: state as scontrol lists it, reason,
@@ -361,7 +355,7 @@ func (c *mcsCluster) onCommand(_ *starlark.Thread, _ *starlark.Builtin, args sta
 	for value := range responses.Elements() {
 		result, err := commandResult(value)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("mcs.on_command: %w", err)
 		}
 		results = append(results, result)
 	}
@@ -377,33 +371,30 @@ func (c *mcsCluster) onCommand(_ *starlark.Thread, _ *starlark.Builtin, args sta
 func commandResult(value starlark.Value) (simcore.CommandResult, error) {
 	fields, ok := value.(*starlark.Dict)
 	if !ok {
-		return simcore.CommandResult{}, fmt.Errorf("mcs.on_command responses must be dicts, got %s", value.Type())
+		return simcore.CommandResult{}, fmt.Errorf("responses must be dicts, got %s", value.Type())
 	}
 	var result simcore.CommandResult
+	// Separate the transport-only field without modifying caller-owned dictionaries,
+	// which may be frozen or reused across registrations.
+	responseFields := starlark.NewDict(fields.Len())
 	for key, field := range fields.Entries() {
-		ok := true
-		var err error
-		switch key {
-		case starlark.String("stdout"):
-			result.Stdout, ok = starlark.AsString(field)
-		case starlark.String("stderr"):
-			result.Stderr, ok = starlark.AsString(field)
-		case starlark.String("exit_code"):
-			result.ExitCode, err = starlark.AsInt32(field)
-		case starlark.String("disconnect"):
-			var disconnect starlark.Bool
-			disconnect, ok = field.(starlark.Bool)
+		if key == starlark.String("disconnect") {
+			disconnect, ok := field.(starlark.Bool)
+			if !ok {
+				return simcore.CommandResult{}, fmt.Errorf("response field %s has type %s", key, field.Type())
+			}
 			result.Disconnect = bool(disconnect)
-		default:
-			err = fmt.Errorf("unknown response field %s", key)
+			continue
 		}
-		if !ok {
-			err = fmt.Errorf("response field %s has type %s", key, field.Type())
-		}
-		if err != nil {
-			return simcore.CommandResult{}, fmt.Errorf("mcs.on_command: %w", err)
+		if err := responseFields.SetKey(key, field); err != nil {
+			return simcore.CommandResult{}, err
 		}
 	}
+	response, err := renderResponse(responseFields)
+	if err != nil {
+		return simcore.CommandResult{}, err
+	}
+	result.Stdout, result.Stderr, result.ExitCode = response.Stdout, response.Stderr, response.ExitCode
 	return result, nil
 }
 

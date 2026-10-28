@@ -55,27 +55,20 @@ func (c *activityCallbacks) hook(ctx context.Context, activity string, attempt i
 	if !ok {
 		return nil
 	}
-	// Starlark values are not safe to share between threads, so a callback
-	// runs only while the test thread waits on a workflow.
-	select {
-	case <-c.e.turn:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	defer func() { c.e.turn <- struct{}{} }()
-	err := c.call(ctx, callback.fn, activity, attempt, args)
-	var failure activityFailure
-	if errors.As(err, &failure) {
-		if !callback.retry {
-			return temporal.NewNonRetryableApplicationError(failure.Error(), "", nil)
+	return c.e.runCallback(ctx, "on_activity "+activity, func(thread *starlark.Thread) error {
+		return c.call(thread, callback.fn, activity, attempt, args)
+	}, func(err error) error {
+		var failure activityFailure
+		if errors.As(err, &failure) {
+			if !callback.retry {
+				return temporal.NewNonRetryableApplicationError(failure.Error(), "", nil)
+			}
+			return err
 		}
-		return err
-	}
-	if err != nil {
 		err = fmt.Errorf("env.on_activity %s: %w", activity, err)
 		c.e.Error(err)
-	}
-	return err
+		return err
+	})
 }
 
 // activityFailure is the error a callback asked the attempt to fail with.
@@ -83,11 +76,7 @@ type activityFailure string
 
 func (f activityFailure) Error() string { return string(f) }
 
-func (c *activityCallbacks) call(ctx context.Context, fn starlark.Callable, activity string, attempt int32, args []any) error {
-	thread := &starlark.Thread{Name: "on_activity " + activity, Print: func(_ *starlark.Thread, msg string) { fmt.Fprintln(c.e.Log, msg) }}
-	stop := context.AfterFunc(ctx, func() { thread.Cancel(ctx.Err().Error()) })
-	defer stop()
-	starlarktest.SetReporter(thread, c.e)
+func (c *activityCallbacks) call(thread *starlark.Thread, fn starlark.Callable, activity string, attempt int32, args []any) error {
 	values := make([]starlark.Value, len(args))
 	for i, arg := range args {
 		encoded, err := json.Marshal(arg)
@@ -102,9 +91,6 @@ func (c *activityCallbacks) call(ctx context.Context, fn starlark.Callable, acti
 		"activity": starlark.String(activity), "attempt": starlark.MakeInt(int(attempt)), "args": starlark.NewList(values),
 	})
 	result, err := starlark.Call(thread, fn, starlark.Tuple{call}, nil)
-	if evalErr, ok := err.(*starlark.EvalError); ok {
-		return errors.New(evalErr.Backtrace())
-	}
 	if err != nil {
 		return err
 	}
@@ -117,9 +103,36 @@ func (c *activityCallbacks) call(ctx context.Context, fn starlark.Callable, acti
 	return fmt.Errorf("callback must return None or a string, got %s", result.Type())
 }
 
+// runCallback serializes access to test-owned Starlark values and error reports
+// so callbacks cannot race with each other or the test thread.
+func (e *execution) runCallback(ctx context.Context, name string, call func(*starlark.Thread) error, handleError func(error) error) error {
+	select {
+	case <-e.turn:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { e.turn <- struct{}{} }()
+
+	thread := &starlark.Thread{Name: name, Print: func(_ *starlark.Thread, msg string) { fmt.Fprintln(e.Log, msg) }}
+	stop := context.AfterFunc(ctx, func() { thread.Cancel(ctx.Err().Error()) })
+	defer stop()
+	starlarktest.SetReporter(thread, e)
+	err := call(thread)
+	if evalErr, ok := err.(*starlark.EvalError); ok {
+		err = errors.New(evalErr.Backtrace())
+	}
+	if err != nil {
+		return handleError(err)
+	}
+	return nil
+}
+
 // waiting lets activity callbacks run while the test thread waits for fn, and
 // adds the backtraces of the scripts that failed it.
-func (e *execution) waiting(fn func() error) error {
+func (e *execution) waiting(thread *starlark.Thread, operation string, fn func() error) error {
+	if err := checkRenderOperation(thread, operation); err != nil {
+		return err
+	}
 	e.turn <- struct{}{}
 	defer func() { <-e.turn }()
 	return e.traces.annotate(fn())

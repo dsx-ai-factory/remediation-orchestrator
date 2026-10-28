@@ -35,7 +35,10 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlarkstruct"
 )
 
-func (e *execution) environment(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+func (e *execution) environment(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	if err := checkRenderOperation(thread, "test.environment"); err != nil {
+		return nil, err
+	}
 	if e.loading != 0 {
 		return nil, errors.New("create test environments inside test functions, not during module loading")
 	}
@@ -235,12 +238,12 @@ func (e *execution) environment(_ *starlark.Thread, _ *starlark.Builtin, args st
 	e.environments = append(e.environments, env)
 	if cluster != nil {
 		cluster.env = env
-		if err := cluster.sync(); err != nil {
+		if err := cluster.sync(thread); err != nil {
 			return nil, err
 		}
 	}
 	members := starlark.StringDict{}
-	members["call"] = starlark.NewBuiltin("env.call", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	members["call"] = starlark.NewBuiltin("env.call", func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		var script, function string
 		var arguments *starlark.Dict
 		if err := starlark.UnpackArgs("env.call", args, kwargs, "script", &script, "function", &function, "args?", &arguments); err != nil {
@@ -262,7 +265,7 @@ func (e *execution) environment(_ *starlark.Thread, _ *starlark.Builtin, args st
 		}
 		var result scriptrt.DurableValue
 		var run client.WorkflowRun
-		err := e.waiting(func() (err error) {
+		err := e.waiting(thread, "env.call", func() (err error) {
 			result, run, err = testenv.ExecuteStarlarkFunctionDurable(env, script, function, values)
 			return err
 		})
@@ -278,7 +281,10 @@ func (e *execution) environment(_ *starlark.Thread, _ *starlark.Builtin, args st
 			"replay": replayBuiltin(env, run),
 		}}, nil
 	})
-	members["start"] = starlark.NewBuiltin("env.start", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	members["start"] = starlark.NewBuiltin("env.start", func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		if err := checkRenderOperation(thread, "env.start"); err != nil {
+			return nil, err
+		}
 		var script, function, actor string
 		var arguments *starlark.Dict
 		if err := starlark.UnpackArgs("env.start", args, kwargs, "script", &script, "workflow", &function, "args?", &arguments, "actor?", &actor); err != nil {
@@ -308,18 +314,18 @@ func (e *execution) environment(_ *starlark.Thread, _ *starlark.Builtin, args st
 		}
 		return e.workflowRun(env, workflowID)
 	})
-	members["trigger_schedule"] = starlark.NewBuiltin("env.trigger_schedule", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	members["trigger_schedule"] = starlark.NewBuiltin("env.trigger_schedule", func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		var scheduleID string
 		if err := starlark.UnpackArgs("env.trigger_schedule", args, kwargs, "schedule_id", &scheduleID); err != nil {
 			return nil, err
 		}
-		if err := e.syncSchedules(env); err != nil {
+		if err := e.syncSchedules(thread, env); err != nil {
 			return nil, err
 		}
 		var run client.WorkflowRun
 		// The trigger waits for a run to start, which a running one may delay
 		// until its env.on_activity callbacks run.
-		if err := e.waiting(func() (err error) {
+		if err := e.waiting(thread, "env.trigger_schedule", func() (err error) {
 			run, err = temporaltest.TriggerScheduledWorkflow(env.Context(), env.TemporalService.GetClient(), scheduleID, client.ScheduleTriggerOptions{})
 			return err
 		}); err != nil {
@@ -327,11 +333,11 @@ func (e *execution) environment(_ *starlark.Thread, _ *starlark.Builtin, args st
 		}
 		return e.workflowRun(env, run.GetID())
 	})
-	members["schedules"] = starlark.NewBuiltin("env.schedules", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	members["schedules"] = starlark.NewBuiltin("env.schedules", func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		if err := starlark.UnpackArgs("env.schedules", args, kwargs); err != nil {
 			return nil, err
 		}
-		if err := e.syncSchedules(env); err != nil {
+		if err := e.syncSchedules(thread, env); err != nil {
 			return nil, err
 		}
 		return schedules(env)
@@ -400,7 +406,10 @@ func (e *execution) environment(_ *starlark.Thread, _ *starlark.Builtin, args st
 		}
 		return starlark.NewList(calls), nil
 	})
-	members["close"] = starlark.NewBuiltin("env.close", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	members["close"] = starlark.NewBuiltin("env.close", func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		if err := checkRenderOperation(thread, "env.close"); err != nil {
+			return nil, err
+		}
 		if err := starlark.UnpackArgs("env.close", args, kwargs); err != nil {
 			return nil, err
 		}
@@ -425,19 +434,19 @@ func (e *execution) workflowRun(env *testenv.Environment, workflowID string) (st
 	run := temporal.GetWorkflow(env.Context(), workflowID, runID)
 	return &starlarkstruct.Module{Name: "workflow_run", Members: starlark.StringDict{
 		"workflow_id": starlark.String(workflowID), "run_id": starlark.String(runID),
-		"wait": starlark.NewBuiltin("workflow_run.wait", func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+		"wait": starlark.NewBuiltin("workflow_run.wait", func(thread *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 			if err := starlark.UnpackArgs("workflow_run.wait", args, kwargs); err != nil {
 				return nil, err
 			}
-			return starlark.None, e.waiting(func() error { return run.Get(env.Context(), nil) })
+			return starlark.None, e.waiting(thread, "workflow_run.wait", func() error { return run.Get(env.Context(), nil) })
 		}),
 	}}, nil
 }
 
 // syncSchedules runs the module schedule reconciler, which creates script
 // schedules; its first run was before the environment added the scripts.
-func (e *execution) syncSchedules(env *testenv.Environment) error {
-	return e.waiting(func() error {
+func (e *execution) syncSchedules(thread *starlark.Thread, env *testenv.Environment) error {
+	return e.waiting(thread, "synchronize workflow schedules", func() error {
 		sync, err := temporaltest.TriggerScheduledWorkflow(env.Context(), env.TemporalService.GetClient(), moduleloader.SyncModuleSchedulesScheduleID, client.ScheduleTriggerOptions{})
 		if err != nil {
 			return err

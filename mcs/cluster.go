@@ -374,9 +374,7 @@ func (c *ClusterState) GetNode(nodeID string) (NodeState, bool) {
 	if !ok {
 		return NodeState{}, false
 	}
-	cloned := node.Clone()
-	cloned.Domain = c.nodeDomains[nodeID]
-	return cloned, true
+	return c.nodeSnapshotLocked(node), true
 }
 
 func (c *ClusterState) ListNodes() []NodeState {
@@ -412,9 +410,7 @@ func (c *ClusterState) ListNodesPage(afterNodeID string, limit int) ([]NodeState
 
 	nodes := make([]NodeState, 0, end-start)
 	for _, nodeID := range nodeIDs[start:end] {
-		node := c.nodes[nodeID].Clone()
-		node.Domain = c.nodeDomains[nodeID]
-		nodes = append(nodes, node)
+		nodes = append(nodes, c.nodeSnapshotLocked(c.nodes[nodeID]))
 	}
 	return nodes, start
 }
