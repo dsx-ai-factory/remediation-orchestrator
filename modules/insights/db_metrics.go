@@ -31,23 +31,24 @@ const countNVLDomainsQuery = `
 WITH params AS (
     SELECT
         @max_hosts_per_domain::int AS max_hosts_per_domain,
-        @tenant_uuid::uuid AS tenant_uuid,
-        now() AS ts
+        @tenant_uuid::uuid AS tenant_uuid
 ),
 
-facts_at AS (
+-- upper(valid_at) IS NULL matches the current-facts partial index. A
+-- valid_at @> now() scan also visits the old version of every closed fact
+-- until vacuum removes it.
+current_facts AS (
     SELECT
-        p.ts,
         kf.fact_id,
         hostname_prop.prop_value AS hostname
     FROM params p
     JOIN knowledgegraph_facts kf
-        ON kf.valid_at @> p.ts
+        ON kf.tenant_uuid = p.tenant_uuid
     JOIN knowledgegraph_properties hostname_prop
         ON hostname_prop.fact_id = kf.fact_id
         AND hostname_prop.prop_type = 'hostname'
     WHERE kf.system = 'slurm'
-        AND kf.tenant_uuid = p.tenant_uuid
+        AND upper(kf.valid_at) IS NULL
         AND hostname_prop.prop_value LIKE @hostname_like
 ),
 
@@ -55,28 +56,26 @@ facts_at AS (
 -- apply to every value rather than to a joined string.
 host_avail AS (
     SELECT
-        fa.ts,
         split_part(trim(fa.hostname), @group_delimiter, @group_part) AS nvl_domain,
         fa.hostname,
         NOT COALESCE(bool_or(
             (kp.prop_type = 'state' AND @unavailable_state_pattern <> '' AND kp.prop_value ~* @unavailable_state_pattern)
             OR (kp.prop_type = 'reservation' AND @unavailable_reservation_pattern <> '' AND kp.prop_value ~* @unavailable_reservation_pattern)
         ), FALSE) AS avail
-    FROM facts_at fa
+    FROM current_facts fa
     JOIN knowledgegraph_properties kp
         ON kp.fact_id = fa.fact_id
         AND kp.prop_type IN ('reservation','state')
-    GROUP BY fa.ts, fa.fact_id, fa.hostname
+    GROUP BY fa.fact_id, fa.hostname
 ),
 
 domain_counts AS MATERIALIZED (
     SELECT
-        ha.ts,
         ha.nvl_domain,
         COUNT(DISTINCT ha.hostname) AS existing_nodes,
         COUNT(DISTINCT ha.hostname) FILTER (WHERE ha.avail) AS available_nodes
     FROM host_avail ha
-    GROUP BY ha.ts, ha.nvl_domain
+    GROUP BY ha.nvl_domain
 )
 
 SELECT

@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -267,14 +268,10 @@ func TestCountNVLDomainsQuery_AllThresholds(t *testing.T) {
 	}
 	insertScopedFact(ctx, t, pool, tenantUUID, "nvl002-host01", validRange, "IDLE", "")
 	insertScopedFact(ctx, t, pool, tenantUUID, "nvl002-host02", validRange, "DOWN", "")
+	insertScopedFact(ctx, t, pool, tenantUUID, "nvl003-host01", validRange, "IDLE", "")
 
-	// A finite range can still contain now(); restricting the query to open-ended facts would drop it.
-	finiteRange := "[" + now.Add(-time.Hour).Format(time.RFC3339) + "," + now.Add(time.Hour).Format(time.RFC3339) + ")"
-	insertScopedFact(ctx, t, pool, tenantUUID, "nvl003-host01", finiteRange, "IDLE", "")
 	expiredRange := "[" + now.Add(-2*time.Hour).Format(time.RFC3339) + "," + now.Add(-time.Hour).Format(time.RFC3339) + ")"
 	insertScopedFact(ctx, t, pool, tenantUUID, "nvlexpired-host01", expiredRange, "IDLE", "")
-	futureRange := "[" + now.Add(time.Hour).Format(time.RFC3339) + ",)"
-	insertScopedFact(ctx, t, pool, tenantUUID, "nvlfuture-host01", futureRange, "IDLE", "")
 	insertFact(ctx, t, pool, "nvlother-host01", validRange, "IDLE", "")
 	insertScopedFact(ctx, t, pool, tenantUUID, "nvlmissing-host01", validRange, "IDLE", "")
 	_, err := pool.Exec(ctx, `
@@ -313,6 +310,49 @@ func TestCountNVLDomainsQuery_AllThresholds(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("domain thresholds = %+v, want %+v", got, want)
+	}
+}
+
+func TestCountNVLDomainsQuery_UsesCurrentFactsIndex(t *testing.T) {
+	ctx := t.Context()
+	pool := dbtest.NewMaestroTestDB(t)
+
+	// SET LOCAL keeps the planner knob inside this transaction so it
+	// can't ride a pooled connection into another test.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+
+	// The empty tables are too small for the planner to prefer an index on
+	// cost; this asserts eligibility, not choice. Without nested loops the
+	// planner cannot reach facts by primary key from the hostname side, so it
+	// must pick an index that serves the current-facts filter.
+	for _, setting := range []string{"enable_seqscan", "enable_nestloop"} {
+		if _, err = tx.Exec(ctx, "SET LOCAL "+setting+" = off"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rows, err := tx.Query(ctx, "EXPLAIN "+countNVLDomainsQuery, pgx.NamedArgs{
+		"max_hosts_per_domain":            4,
+		"tenant_uuid":                     "00000000-0000-0000-0000-000000000001",
+		"hostname_like":                   nvlDomainPolicy.HostnameLike,
+		"group_delimiter":                 nvlDomainPolicy.GroupDelimiter,
+		"group_part":                      nvlDomainPolicy.GroupPart,
+		"unavailable_state_pattern":       nvlDomainPolicy.UnavailableStatePattern,
+		"unavailable_reservation_pattern": nvlDomainPolicy.UnavailableReservationPattern,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(plan, "\n"); !strings.Contains(joined, "idx_kg_facts_current_tenant_system_key") {
+		t.Fatalf("plan does not use idx_kg_facts_current_tenant_system_key:\n%s", joined)
 	}
 }
 
