@@ -66,6 +66,7 @@ type chartRangeOption struct {
 
 type operatorDashboardPageData struct {
 	Title            string
+	Description      string
 	NodeCounts       nodeCounts
 	Gauges           operatorDashboardGauges
 	NodeRoutedSeries chartSeriesEnvelope[nodeRoutedSeriesPoint]
@@ -150,6 +151,10 @@ func resolveRange(raw string) (rangeSpec, string, []chartRangeOption) {
 
 func (d operatorDashboardPageData) PageTitle() string {
 	return d.Title
+}
+
+func (d operatorDashboardPageData) PageDescription() string {
+	return d.Description
 }
 
 func computeNodeCounts(determinations []*HostDetermination) nodeCounts {
@@ -270,8 +275,9 @@ func (mod *Module) uiOperatorDashboard(w http.ResponseWriter, r *http.Request) {
 	overdueNodes, withinThresholdNodes, totalWithProvider := computeOverdueProviderNodes(brokenNodes, now, time.Duration(thresholdHours)*time.Hour)
 
 	data := operatorDashboardPageData{
-		Title:      "Operator Dashboard",
-		NodeCounts: computeNodeCounts(determinations),
+		Title:       "Operator Dashboard",
+		Description: "Cluster health, node routing, and workflow performance",
+		NodeCounts:  computeNodeCounts(determinations),
 		Gauges: operatorDashboardGauges{
 			NodesRouted:      routedGauge,
 			DashboardMetrics: computeDashboardMetrics(determinations),

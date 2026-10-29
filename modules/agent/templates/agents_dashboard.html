@@ -1,31 +1,32 @@
-{{define "pageActions"}}
+{{define "pageDescriptionActions"}}
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-
-<nve-select
-    container="flat"
-    fit-content
+<time-range-picker
+    id="period-picker"
+    data-testid="time-range-picker"
+    quick-filters="7d,30d,90d,180d"
+    value="30d"
+    preset-only
+    hide-label
+    hx-get="/dashboards/agents?page=1"
+    hx-target="#table-content-agent-dashboard-table"
+    hx-trigger="period-changed"
+    hx-include=".filter-input"
+></time-range-picker>
+<input
+    id="period-input"
+    type="hidden"
+    name="period"
+    class="filter-input"
+    value="30d"
+/>
+{{end}} {{define "pageMetadata"}}
+<span
+    id="agent-dashboard-last-updated"
+    data-testid="agent-dashboard-last-updated"
+    nve-text="body sm muted"
+    >Last updated: {{renderTime .LastUpdated}}</span
 >
-    <select
-        id="period-select"
-        name="period"
-        class="filter-input"
-        aria-label="Time period"
-        hx-get="/dashboards/agents?page=1"
-        hx-target="#table-content-agent-dashboard-table"
-        hx-trigger="period-changed"
-        hx-include=".filter-input"
-    >
-        <option value="7d">Last 7 days</option>
-        <option
-            value="30d"
-            selected
-            >Last 30 days</option
-        >
-        <option value="90d">Last 90 days</option>
-        <option value="180d">Last 6 months</option>
-    </select>
-</nve-select>
 {{end}} {{define "content"}}
 
 <style>
@@ -36,30 +37,32 @@
     }
 </style>
 
-<!-- Duration Stats Chart -->
-<div
-    id="duration-chart"
-    style="width: 100%"
-></div>
-
-<!-- Choice Distribution Charts Row -->
-<div
-    nve-layout="row gap:sm"
-    style="width: 100%"
->
-    <!-- Choice Distribution Chart (Pie) -->
+<section nve-layout="column gap:xs align:horizontal-stretch">
+    <!-- Duration Stats Chart -->
     <div
-        id="choice-chart"
-        style="width: 450px; flex-shrink: 0"
+        id="duration-chart"
+        style="width: 100%"
     ></div>
-    <!-- Choice Distribution Over Time Chart (Bar) -->
-    <div
-        id="choice-over-time-chart"
-        style="flex: 1"
-    ></div>
-</div>
 
-{{.TableHTML}}
+    <!-- Choice Distribution Charts Row -->
+    <div
+        nve-layout="row gap:sm"
+        style="width: 100%"
+    >
+        <!-- Choice Distribution Chart (Pie) -->
+        <div
+            id="choice-chart"
+            style="width: 450px; flex-shrink: 0"
+        ></div>
+        <!-- Choice Distribution Over Time Chart (Bar) -->
+        <div
+            id="choice-over-time-chart"
+            style="flex: 1"
+        ></div>
+    </div>
+
+    {{.TableHTML}}
+</section>
 
 <script type="module">
     import { LineChart, PieChart, BarChart } from '{{staticBundle `charts/index.ts`}}'
@@ -85,19 +88,17 @@
             return periodConfig[p] ? p : '30d'
         }
 
-        const periodSelect = document.getElementById('period-select')
+        const periodPicker = document.getElementById('period-picker')
+        const periodInput = document.getElementById('period-input')
+        const lastUpdatedTime = document.getElementById('agent-dashboard-last-updated').querySelector('time-renderer')
 
-        // Set dropdown to match URL on load.
-        // Must update both .value AND the selected attribute so nve-select
-        // picks up the correct state when the web component upgrades.
+        // Set the picker and form value to match the URL on load.
         const initialPeriod = getInitialPeriod()
-        periodSelect.value = initialPeriod
-        for (const option of periodSelect.options) {
-            option.toggleAttribute('selected', option.value === initialPeriod)
-        }
+        periodPicker.setAttribute('value', initialPeriod)
+        periodInput.value = initialPeriod
 
         function getSelectedPeriod() {
-            return periodSelect.value
+            return periodInput.value
         }
 
         function getPeriodLabel() {
@@ -296,9 +297,10 @@
             choiceOverTimeChart.setSubtitle(label)
 
             // Trigger HTMX table refresh
-            htmx.trigger(periodSelect, 'period-changed')
+            htmx.trigger(periodPicker, 'period-changed')
 
             await Promise.all([updateDurationData(), updateChoiceData(), updateChoiceOverTimeData()])
+            lastUpdatedTime.setAttribute('timestamp', new Date().toISOString())
 
             // Chart updates re-render legends with new interestfor elements; rescan so nve-tooltip picks them up
             window.maestro.refreshSharedTooltips()
@@ -316,8 +318,11 @@
         updateChoiceData()
         updateChoiceOverTimeData()
 
-        // Wire up period dropdown
-        periodSelect.addEventListener('change', refreshAllData)
+        periodPicker.addEventListener('change', async function onPeriodChange(event) {
+            if (event.detail.type !== 'quick' || !event.detail.value) return
+            periodInput.value = event.detail.value
+            await refreshAllData()
+        })
 
         // Listen for timezone changes
         window.addEventListener('timezone-changed', refreshAllData)

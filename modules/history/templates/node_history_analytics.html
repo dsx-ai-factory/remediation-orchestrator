@@ -3,24 +3,15 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
 <nve-badge id="current-count"><span nve-text="body sm medium">--</span> Nodes in Break/Fix</nve-badge>
-{{end}} {{define "pageActions"}}
-<nve-select
-    container="flat"
-    fit-content
->
-    <select
-        id="time-range"
-        aria-label="Time range"
-    >
-        <option
-            value="24h"
-            selected
-            >Last 24 Hours</option
-        >
-        <option value="7d">Last 7 Days</option>
-        <option value="30d">Last 30 Days</option>
-    </select>
-</nve-select>
+{{end}} {{define "pageDescriptionActions"}}
+<time-range-picker
+    id="time-range-picker"
+    data-testid="time-range-picker"
+    quick-filters="1d,3d,7d,14d,30d"
+    value="1d"
+    preset-only
+    hide-label
+></time-range-picker>
 {{end}} {{define "pageMetadata"}}
 <span
     id="last-update"
@@ -82,10 +73,13 @@
 
         // Configuration
         const TIME_RANGES = {
-            '24h': { hours: 24, bucketSize: '30m', timeUnit: 'hour' },
+            '1d': { hours: 24, bucketSize: '30m', timeUnit: 'hour' },
+            '3d': { hours: 72, bucketSize: '1h', timeUnit: 'hour' },
             '7d': { hours: 168, bucketSize: '2h', timeUnit: 'day' },
+            '14d': { hours: 336, bucketSize: '3h', timeUnit: 'day' },
             '30d': { hours: 720, bucketSize: '6h', timeUnit: 'day' },
         }
+        let selectedTimeRange = '1d'
 
         // Get NVE colors from CSS custom properties
         // These colors align with GetEventTypeBadgeColor in ui.go
@@ -127,7 +121,9 @@
             await updateAllData()
 
             // Set up time range selector
-            document.getElementById('time-range').addEventListener('change', async () => {
+            document.getElementById('time-range-picker').addEventListener('change', async (event) => {
+                if (event.detail.type !== 'quick' || !TIME_RANGES[event.detail.value]) return
+                selectedTimeRange = event.detail.value
                 await updateAllData()
             })
 
@@ -175,8 +171,7 @@
 
         // Update main chart data from API
         async function updateMainChartData() {
-            const timeRange = document.getElementById('time-range').value
-            const config = TIME_RANGES[timeRange]
+            const config = TIME_RANGES[selectedTimeRange]
             const now = new Date()
             const from = new Date(now.getTime() - config.hours * 60 * 60 * 1000)
 
@@ -217,8 +212,7 @@
 
         // Update event type chart data from API
         async function updateEventTypeData(visibleEventTypes = defaultVisibleEventTypes) {
-            const timeRange = document.getElementById('time-range').value
-            const config = TIME_RANGES[timeRange]
+            const config = TIME_RANGES[selectedTimeRange]
             const now = new Date()
             const from = new Date(now.getTime() - config.hours * 60 * 60 * 1000)
 

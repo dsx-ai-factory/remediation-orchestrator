@@ -4,7 +4,10 @@
 
 <span nve-text="body sm muted">Last updated: {{renderTime .LastUpdated}}</span>
 {{end}} {{define "content"}}
-<main nve-layout="column gap:lg pad:lg">
+<main
+    nve-layout="column gap:lg pad:lg"
+    style="padding-top: 0"
+>
     {{/* ── Snapshot section ─────────────────────────────────────────── */}}
     <section
         nve-layout="row gap:md"
@@ -125,24 +128,18 @@
     <nve-divider></nve-divider>
 
     {{/* ── Time-range section ────────────────────────────────────────── */}}
-    <nve-button-group
-        behavior-select="single"
-        aria-label="Time range"
+    <time-range-picker
+        id="operator-time-range-picker"
+        data-testid="time-range-picker"
+        quick-filters="1d,3d,7d,14d,30d"
+        {{range
+        .ChartRanges}}{{if
+        .Active}}value="{{.Key}}"
+        {{end}}{{end}}
+        preset-only
+        hide-label
         style="align-self: flex-end"
-    >
-        {{range .ChartRanges}}
-        <nve-button
-            size="sm"
-            container="flat"
-            data-range-key="{{.Key}}"
-            {{if
-            .Active}}selected{{end}}
-            onclick="window.location.assign('?range={{.Key}}&tenant={{or (tenantID) (tenantUUID) | urlquery}}')"
-        >
-            {{.Label}}
-        </nve-button>
-        {{end}}
-    </nve-button-group>
+    ></time-range-picker>
 
     <section
         nve-layout="row gap:md"
@@ -229,6 +226,14 @@
     </section>
 
     <script type="module">
+        const timeRangePicker = document.getElementById('operator-time-range-picker')
+        timeRangePicker.addEventListener('change', function onTimeRangeChange(event) {
+            if (event.detail.type !== 'quick' || !event.detail.value) return
+            const url = new URL(window.location)
+            url.searchParams.set('range', event.detail.value)
+            window.location.assign(url)
+        })
+
         const tooltipIds = ['known-nodes-info', 'nodes-in-breakfix-info', 'nodes-with-provider-info', 'nodes-with-operator-info', 'mttr-line-chart-info']
         for (const id of tooltipIds) {
             window.maestro.useSharedTooltip({

@@ -602,6 +602,7 @@ func FormatEventTypeBadge(eventType string) template.HTML {
 func (mod *Module) uiAnalytics(w http.ResponseWriter, r *http.Request) {
 	templateData := htmlutil.MapPage{
 		"Title":              "Break/Fix Analytics",
+		"PageDescription":    "Break/Fix node and event trends over time",
 		"APIBasePath":        "", // Empty for relative paths
 		"TemporalUIBasePath": mod.uiBasePath,
 		"EventTypes":         GetEventTypeInfoList(),

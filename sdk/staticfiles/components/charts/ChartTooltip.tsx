@@ -21,6 +21,7 @@ export type HoverState = {
 } | null
 
 const DEFAULT_ANCHOR_OFFSET = { x: 12, y: 0 }
+const MANUAL_POPOVER_PROPS = { popover: 'manual' }
 
 type ChartTooltipProps = {
     hoverState: HoverState
@@ -46,7 +47,8 @@ export function ChartTooltip({
 }: ChartTooltipProps) {
     const anchorId = useId()
     const tooltipRef = useRef<NveTooltipElement | null>(null)
-    const isVisible = hoverState !== null
+    const hasContent = children !== null && children !== undefined
+    const isVisible = hoverState !== null && hasContent
 
     // Cache the last cursor position so the anchor keeps a layout box while
     // the popover plays its hide animation. Without this, the anchor flips
@@ -64,12 +66,6 @@ export function ChartTooltip({
     useEffect(() => {
         const tooltip = tooltipRef.current
         if (!tooltip) return
-        // `popover` is a global HTML attribute; the nve-tooltip JSX type
-        // doesn't surface it, so set it on the element directly before any
-        // showPopover() call.
-        if (tooltip.getAttribute('popover') !== 'manual') {
-            tooltip.setAttribute('popover', 'manual')
-        }
         if (isVisible) {
             if (!tooltip.matches(':popover-open')) tooltip.showPopover()
         } else {
@@ -91,10 +87,13 @@ export function ChartTooltip({
           }
         : { display: 'none' }
 
+    if (!hasContent) return null
+
     return createPortal(
         <>
             <div id={anchorId} style={anchorStyle} />
             <nve-tooltip
+                {...MANUAL_POPOVER_PROPS}
                 ref={tooltipRef}
                 anchor={anchorId}
                 position={position}

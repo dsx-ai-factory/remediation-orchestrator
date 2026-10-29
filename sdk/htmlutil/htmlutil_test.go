@@ -455,9 +455,11 @@ func TestPageDescription(t *testing.T) {
 
 func TestSharedPageHeader(t *testing.T) {
 	tests := []struct {
-		name        string
-		definitions string
-		want        []string
+		name                      string
+		definitions               string
+		want                      []string
+		wantTitleRowActions       bool
+		wantDescriptionRowActions bool
 	}{
 		{
 			name: "description badges and actions",
@@ -475,14 +477,22 @@ func TestSharedPageHeader(t *testing.T) {
 				`<span>Metadata</span>`,
 				`<p nve-text="body muted">Supporting copy</p>`,
 			},
+			wantTitleRowActions: true,
 		},
 		{
-			name: "legacy title widgets",
+			name: "description row actions keep metadata on title row",
 			definitions: `
 				{{define "content"}}Content{{end}}
-				{{define "titleWidgets"}}<nve-badge>Legacy</nve-badge>{{end}}
+				{{define "pageDescriptionActions"}}<nve-button>Action</nve-button>{{end}}
+				{{define "pageMetadata"}}<span>Metadata</span>{{end}}
 			`,
-			want: []string{`<nve-badge>Legacy</nve-badge>`},
+			want: []string{
+				`data-testid="page-title-row"`,
+				`data-testid="page-description-row"`,
+				`<nve-button>Action</nve-button>`,
+				`<span>Metadata</span>`,
+			},
+			wantDescriptionRowActions: true,
 		},
 	}
 
@@ -507,6 +517,32 @@ func TestSharedPageHeader(t *testing.T) {
 			for _, want := range tt.want {
 				if !strings.Contains(page.String(), want) {
 					t.Errorf("rendered page missing %q", want)
+				}
+			}
+			if strings.Contains(tt.definitions, `define "pageMetadata"`) {
+				metadataIndex := strings.Index(page.String(), `<span>Metadata</span>`)
+				descriptionRowIndex := strings.Index(page.String(), `data-testid="page-description-row"`)
+				if metadataIndex >= descriptionRowIndex {
+					t.Error("metadata rendered below the title row")
+				}
+				if count := strings.Count(page.String(), `<span>Metadata</span>`); count != 1 {
+					t.Errorf("metadata rendered %d times, want 1", count)
+				}
+			}
+			if tt.wantTitleRowActions {
+				titleRowIndex := strings.Index(page.String(), `data-testid="page-title-row"`)
+				actionIndex := strings.Index(page.String(), `<nve-button>Action</nve-button>`)
+				descriptionRowIndex := strings.Index(page.String(), `data-testid="page-description-row"`)
+				if titleRowIndex >= actionIndex || actionIndex >= descriptionRowIndex {
+					t.Errorf("title row actions rendered outside the title row")
+				}
+			}
+			if tt.wantDescriptionRowActions {
+				metadataIndex := strings.Index(page.String(), `<span>Metadata</span>`)
+				descriptionRowIndex := strings.Index(page.String(), `data-testid="page-description-row"`)
+				actionIndex := strings.Index(page.String(), `<nve-button>Action</nve-button>`)
+				if metadataIndex >= descriptionRowIndex || descriptionRowIndex >= actionIndex {
+					t.Errorf("metadata, description row, and actions rendered in the wrong order")
 				}
 			}
 		})

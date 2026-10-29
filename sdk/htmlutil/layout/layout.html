@@ -139,8 +139,14 @@
                 margin-left: auto;
             }
 
+            .page-description-actions {
+                justify-content: flex-end;
+                margin-left: auto;
+            }
+
             .page-title-actions:empty,
-            .page-title-metadata:empty {
+            .page-title-metadata:empty,
+            .page-description-actions:empty {
                 display: none;
             }
         </style>
@@ -330,31 +336,33 @@
             >
                 {{$description := pageDescription .}}
                 <header nve-layout="column gap:xxs align:horizontal-stretch">
-                    <div nve-layout="row gap:sm align:vertical-center align:wrap">
+                    <div
+                        data-testid="page-title-row"
+                        nve-layout="row gap:sm align:vertical-center align:wrap"
+                    >
                         <h1 nve-text="heading xl semibold">{{.Title}}</h1>
                         {{block "titleBadges" .}}{{end}}
-                        <!-- Temporary fallback for templates that have not migrated to titleBadges/pageActions. -->
-                        {{block "titleWidgets" .}}{{end}}
                         <div
                             class="page-title-actions"
                             nve-layout="row gap:sm align:vertical-center align:wrap"
                             >{{block "pageActions" .}}{{end}}</div
                         >
-                        {{if not $description}}
                         <div
                             class="page-title-metadata"
                             nve-layout="row gap:sm align:vertical-center align:wrap"
                             >{{template "pageMetadata" .}}</div
                         >
-                        {{end}}
                     </div>
                     {{with $description}}
-                    <div nve-layout="row gap:sm align:vertical-center align:wrap">
+                    <div
+                        data-testid="page-description-row"
+                        nve-layout="row gap:sm align:vertical-center align:wrap"
+                    >
                         <p nve-text="body muted">{{.}}</p>
                         <div
-                            class="page-title-metadata"
+                            class="page-description-actions"
                             nve-layout="row gap:sm align:vertical-center align:wrap"
-                            >{{template "pageMetadata" $}}</div
+                            >{{block "pageDescriptionActions" $}}{{end}}</div
                         >
                     </div>
                     {{end}}

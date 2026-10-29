@@ -604,13 +604,21 @@ function MetricExplorerApp() {
 
             <nve-card>
                 <nve-card-content>
-                    <FilterBar attentionTarget={attentionTarget}>
+                    <div
+                        style={{
+                            display: 'flex',
+                            justifyContent: 'flex-end',
+                            marginBottom: 'var(--nve-ref-space-md)',
+                        }}
+                    >
                         <TimeRangePicker
                             value={filters.timeRange}
                             onChange={(timeRange) =>
                                 setFilters((f) => ({ ...f, timeRange }))
                             }
                         />
+                    </div>
+                    <FilterBar attentionTarget={attentionTarget}>
                         <SelectFilter
                             label="Test Name"
                             testId="test-name-select"

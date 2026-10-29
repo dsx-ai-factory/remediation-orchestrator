@@ -117,6 +117,7 @@ filegroup(
         "temporal_button.test.ts",
         "tenant_fetch.test.ts",
         "tenant_switcher.test.ts",
+        "time_range_picker.test.ts",
         "timeline_event.test.ts",
         "tiny_timeline.test.ts",
         ":ts",

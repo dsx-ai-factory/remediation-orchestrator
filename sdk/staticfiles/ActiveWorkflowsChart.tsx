@@ -32,6 +32,7 @@ export type WorkflowNamePoint = {
 type ViewMode = 'script' | 'workflow'
 
 const DOUGHNUT_SIZE = 180
+const MANUAL_POPOVER_PROPS = { popover: 'manual' }
 
 type ActiveWorkflowsChartProps = {
     scriptData: WorkflowScriptPoint[]
@@ -85,17 +86,12 @@ function LegendTooltip({
         function syncPopover() {
             const tooltip = tooltipRef.current
             if (!tooltip) return
-            if (tooltip.getAttribute('popover') !== 'manual') {
-                tooltip.setAttribute('popover', 'manual')
-            }
-            if (isVisible) {
-                if (!tooltip.matches(':popover-open')) tooltip.showPopover()
-            } else {
-                if (tooltip.matches(':popover-open')) tooltip.hidePopover()
-            }
+            if (!tooltip.matches(':popover-open')) tooltip.showPopover()
         },
         [isVisible]
     )
+
+    if (label === null) return null
 
     return createPortal(
         <>
@@ -112,6 +108,7 @@ function LegendTooltip({
                 }}
             />
             <nve-tooltip
+                {...MANUAL_POPOVER_PROPS}
                 ref={tooltipRef}
                 anchor={anchorId}
                 position="top"
@@ -122,7 +119,7 @@ function LegendTooltip({
                     '--color': '#1a1a1a',
                 }}
             >
-                {label ?? ''}
+                {label}
             </nve-tooltip>
         </>,
         document.body

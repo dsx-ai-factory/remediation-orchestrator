@@ -270,8 +270,10 @@ func (mod *Module) getDashboardHandler(w http.ResponseWriter, r *http.Request) {
 
 	handler := table.CreateHandler(func(tableHTML template.HTML, r *http.Request) ([]byte, error) {
 		return htmlutil.RenderTemplateBytes(r.Context(), templateFS, "templates/agents_dashboard.html", htmlutil.MapPage{
-			"Title":     "Agent Dashboard",
-			"TableHTML": tableHTML,
+			"Title":           "Agent Dashboard",
+			"PageDescription": "Agent workflow performance and tool usage",
+			"TableHTML":       tableHTML,
+			"LastUpdated":     time.Now(),
 		})
 	})
 

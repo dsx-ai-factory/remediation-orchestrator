@@ -16,6 +16,8 @@
  *   - value: Active quick filter value (e.g., "7d"). Setting this clears any custom range.
  *   - from: ISO date string (YYYY-MM-DD) for the start of a custom range. Setting this clears the quick filter.
  *   - to: ISO date string (YYYY-MM-DD) for the end of a custom range. Setting this clears the quick filter.
+ *   - preset-only: Hides the custom date inputs when the consumer only supports preset ranges.
+ *   - hide-label: Hides the visible "Relative Timespan" label while retaining the accessible group label.
  *
  * Events:
  *   - change: Dispatched when the time range changes. Detail contains:
@@ -28,16 +30,19 @@
 type QuickFilterOption = {
     label: string
     value: string
-    days: number
+    durationMs: number
 }
 
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
+
 const DEFAULT_QUICK_FILTERS: QuickFilterOption[] = [
-    { label: '1d', value: '1d', days: 1 },
-    { label: '3d', value: '3d', days: 3 },
-    { label: '7d', value: '7d', days: 7 },
-    { label: '14d', value: '14d', days: 14 },
-    { label: '30d', value: '30d', days: 30 },
-    { label: '90d', value: '90d', days: 90 },
+    { label: '1d', value: '1d', durationMs: DAY_MS },
+    { label: '3d', value: '3d', durationMs: 3 * DAY_MS },
+    { label: '7d', value: '7d', durationMs: 7 * DAY_MS },
+    { label: '14d', value: '14d', durationMs: 14 * DAY_MS },
+    { label: '30d', value: '30d', durationMs: 30 * DAY_MS },
+    { label: '90d', value: '90d', durationMs: 90 * DAY_MS },
 ]
 
 const LEGACY_CUSTOM_RANGE_RE = /^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/
@@ -47,11 +52,13 @@ function parseQuickFilters(filterStr: string): QuickFilterOption[] {
 
     return filterStr.split(',').map((f) => {
         const trimmed = f.trim()
-        const days = parseInt(trimmed.replace('d', ''), 10)
+        const match = /^(\d+)([hd])$/.exec(trimmed)
+        const amount = Number(match?.[1])
+        const unitMs = match?.[2] === 'h' ? HOUR_MS : DAY_MS
         return {
             label: trimmed,
             value: trimmed,
-            days: isNaN(days) ? 7 : days,
+            durationMs: Number.isFinite(amount) ? amount * unitMs : 7 * DAY_MS,
         }
     })
 }
@@ -70,7 +77,14 @@ class TimeRangePicker extends HTMLElement {
     private _customDateDebounce: ReturnType<typeof setTimeout> | null = null
 
     static get observedAttributes(): string[] {
-        return ['quick-filters', 'value', 'from', 'to']
+        return [
+            'quick-filters',
+            'value',
+            'from',
+            'to',
+            'preset-only',
+            'hide-label',
+        ]
     }
 
     connectedCallback(): void {
@@ -150,9 +164,8 @@ class TimeRangePicker extends HTMLElement {
         const activeFilter = this._quickFilters.find(
             (f) => f.value === this._activeQuickFilter
         )
-        const days = activeFilter?.days ?? 7
-        const from = new Date()
-        from.setDate(now.getDate() - days)
+        const durationMs = activeFilter?.durationMs ?? 7 * DAY_MS
+        const from = new Date(now.getTime() - durationMs)
         return { from: formatDate(from), to: formatDate(now) }
     }
 
@@ -162,15 +175,15 @@ class TimeRangePicker extends HTMLElement {
         this.innerHTML = `
             <div class="time-range-picker" nve-layout="row gap:md wrap:wrap align:flex-end">
                 <div class="time-range-quick">
-                    <label class="time-range-label">Relative Timespan</label>
-                    <nve-button-group behavior-select="single" size="sm">
+                    ${this.hasAttribute('hide-label') ? '' : '<label class="time-range-label">Relative Timespan</label>'}
+                    <nve-button-group behavior-select="single" size="sm" aria-label="Relative timespan">
                         ${this._quickFilters
                             .map(
                                 (f) => `
                             <nve-button
                                 class="quick-filter-btn"
                                 data-value="${f.value}"
-                                data-days="${f.days}"
+                                data-duration-ms="${f.durationMs}"
                                 ${this._activeQuickFilter === f.value ? 'selected' : ''}
                             >${f.label}</nve-button>
                         `
@@ -179,7 +192,10 @@ class TimeRangePicker extends HTMLElement {
                     </nve-button-group>
                 </div>
 
-                <nve-divider orientation="vertical"></nve-divider>
+                ${
+                    this.hasAttribute('preset-only')
+                        ? ''
+                        : `<nve-divider orientation="vertical"></nve-divider>
 
                 <div class="time-range-custom" nve-layout="row gap:sm align:flex-end">
                     <nve-date layout="horizontal-inline">
@@ -200,7 +216,8 @@ class TimeRangePicker extends HTMLElement {
                             value="${to}"
                         />
                     </nve-date>
-                </div>
+                </div>`
+                }
             </div>
 
             <style>
@@ -236,15 +253,17 @@ class TimeRangePicker extends HTMLElement {
     private handleQuickFilterClick = (event: Event): void => {
         const btn = event.target as HTMLElement
         const value = btn.getAttribute('data-value')
-        const days = parseInt(btn.getAttribute('data-days') || '7', 10)
+        const durationMs = parseInt(
+            btn.getAttribute('data-duration-ms') || String(7 * DAY_MS),
+            10
+        )
 
         if (!value) return
 
         this._activeQuickFilter = value
 
         const now = new Date()
-        const fromDate = new Date()
-        fromDate.setDate(now.getDate() - days)
+        const fromDate = new Date(now.getTime() - durationMs)
 
         this.dispatchEvent(
             new CustomEvent('change', {
