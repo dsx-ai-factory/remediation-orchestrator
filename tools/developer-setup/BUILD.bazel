@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+py_binary(
+    name = "dev_setup",
+    srcs = ["dev_setup.py"],
+)
+
+py_test(
+    name = "dev_setup_test",
+    size = "small",
+    srcs = ["dev_setup_test.py"],
+    imports = ["."],
+    deps = [":dev_setup"],
+)
