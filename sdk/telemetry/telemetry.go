@@ -116,6 +116,7 @@ func newTraceProvider(ctx context.Context, endpoint string, res *resource.Resour
 	opts := []trace.TracerProviderOption{
 		trace.WithBatcher(traceExporter, trace.WithBatchTimeout(time.Second)),
 		trace.WithResource(res),
+		trace.WithIDGenerator(workflowIDGenerator{}),
 	}
 	if attrs != nil {
 		opts = append(opts, trace.WithSpanProcessor(contextAttributesSpanProcessor{attrs: attrs}))

@@ -484,7 +484,9 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	identityContextPropagator := identity.NewPropagator()
 
 	// Create client
-	tracingInterceptor, err := opentelemetry.NewTracingInterceptor(opentelemetry.TracerOptions{})
+	tracingInterceptor, err := opentelemetry.NewTracingInterceptor(opentelemetry.TracerOptions{
+		SpanStarter: telemetry.TemporalSpanStarter,
+	})
 	if err != nil {
 		return err
 	}
