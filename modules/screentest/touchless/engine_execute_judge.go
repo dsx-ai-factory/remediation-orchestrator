@@ -271,7 +271,7 @@ func (t *tickRun) judgeGroup(ctx workflow.Context, group GroupReadiness) (groupJ
 		}
 	}
 	// a park withholds launches only, so the planner's observation records still land here
-	observed, launches, launchErr := planPhaseLaunches(t.phase, group.Group, snapshots, reads, group.EffectiveQuorum, verdicts)
+	observed, launches, launchErr := planPhaseLaunches(t.phase, group.Group, snapshots, reads, group.EffectiveQuorum, verdicts, t.tick.repairingHoldsChange)
 	if launchErr != nil {
 		return groupJudgment{}, nil, launchErr
 	}

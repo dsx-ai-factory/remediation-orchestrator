@@ -238,6 +238,9 @@ type failureRoute struct {
 	destination role
 	onReturn    returnPolicy
 	routed      bool
+	// held says the member is under repair: the route is recorded with its
+	// outcome but plans nothing, so no path can move it or park it mid-repair
+	held bool
 }
 
 // awaitsReturn says the route lands where its nodes come back from
@@ -265,6 +268,9 @@ func failureRouteRole(spec *pipelineSpec, phase phaseSpec) (failureRoute, error)
 
 func failureActions(phase phaseSpec, node NodeRef, shape recordShape, settlement string, route failureRoute) ([]PlannedAction, error) {
 	nodes := []NodeRef{node}
+	if route.held {
+		return nil, nil
+	}
 	if !route.routed {
 		// unrouted: parked at this phase; reconcile writes the same row
 		// independently, and the two collapse into one only if byte-identical

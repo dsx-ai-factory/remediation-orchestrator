@@ -47,6 +47,10 @@ type TickContext struct {
 	// routed are the participants our own record last sent to breakfix, with
 	// the nodes routed away earlier this tick
 	routed []string
+	// repairingHoldsChange is the tick's one answer to the touchless_repairing_holds
+	// replay gate: false only on a tick recorded before it, which replays the old
+	// rule; deleted with the gate
+	repairingHoldsChange bool
 	// memo holds the tick's lazily filled reads and derived verdicts
 	memo tickMemo
 	log  tickLog
@@ -255,6 +259,7 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	}
 	tick.thresholdOverridesByPhase = overridesByPhase
 	tick.participation = map[string]runParticipant{}
+	tick.repairingHoldsChange = changeVersion(ctx, repairingHoldsChangeID) != workflow.DefaultVersion
 	for _, phase := range spec.Phases {
 		for _, test := range phase.Suites {
 			participants, readErr := tick.deps.Evidence.RunParticipants(ctx, tick.scope, test)

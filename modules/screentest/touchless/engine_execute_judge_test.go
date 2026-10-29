@@ -87,6 +87,146 @@ func TestExecuteTestRoundsRoutesExhaustedFailures(t *testing.T) {
 	}
 }
 
+// repairGroup seeds dom1 = n1..n3 in screening with n1 under repair in its own
+// role: n1 has spent n1Runs of its two attempts, the peers failed once and are
+// due, and breakfix entered n1 at entered after its last run at lastRun
+func repairGroup(cluster *fakeCluster, n1Runs int, entered, lastRun time.Time) {
+	cluster.withRole("screening", "n1", "n2", "n3")
+	for _, hostname := range []string{"n1", "n2", "n3"} {
+		cluster.groups[hostname] = "dom1"
+	}
+	for id, runs := range map[string]int{"d-n1": n1Runs, "d-n2": 1, "d-n3": 1} {
+		cluster.withTestStatus("st/snst", id, nodeTestStatus{LatestEvent: EventFailed, LastEventAt: lastRun, NumberOfRuns: runs, RunsByEvent: map[history.EventType]int{EventFailed: runs}})
+	}
+	cluster.seedParticipant("n1", "dom1", lastRun)
+	cluster.remediationByHostname = map[string]remediationEvents{"n1": {EnteredAt: entered}}
+}
+
+// a member under repair holds its group wherever it sits and is never routed:
+// exhausted or not, moved back before its exit or repaired in place, the due
+// peers wait with it
+func TestExecuteTestRoundsHoldsTheGroupOnAMemberUnderRepairInItsRole(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name  string
+		dict  func() map[string]any
+		runs  int
+		moved bool
+	}{
+		{"credit, exhausted, moved back before the exit", engineCreditDict, 2, true},
+		{"retest_phase, exhausted, moved back before the exit", engineRetestDict, 2, true},
+		{"credit, exhausted, repaired in place", engineCreditDict, 2, false},
+		{"retest_phase, exhausted, repaired in place", engineRetestDict, 2, false},
+		{"credit, attempts left, repaired in place", engineCreditDict, 1, false},
+		{"retest_phase, attempts left, repaired in place", engineRetestDict, 1, false},
+	} {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cluster := newFakeCluster()
+			round := runRetestRound(t, cluster, tt.dict(), func(now time.Time) {
+				repairGroup(cluster, tt.runs, now.Add(-2*time.Minute), now.Add(-5*time.Minute))
+				if tt.moved {
+					cluster.handoffs = map[string]pipeline.NodeTransitionType{"d-n1": pipeline.NodeTransitionRoutedToBreakfix}
+				}
+			})
+			if launched := cluster.launched(); len(launched) != 0 {
+				t.Errorf("launched = %v, want the group held while n1 is under repair", launched)
+			}
+			if round.outcome.RoutedOut["n1"] != "" || len(cluster.moved) != 0 {
+				t.Errorf("routed out = %v moves = %+v, want n1 left under repair", round.outcome.RoutedOut, cluster.moved)
+			}
+			if len(cluster.resetCalls) != 0 || recordWith(cluster.recorded, pipeline.NodeTransitionRoutedToBreakfix) != nil {
+				t.Errorf("resets = %+v recorded = %+v, want no reset and no routing receipt", cluster.resetCalls, cluster.recorded)
+			}
+		})
+	}
+}
+
+// an exhausted member under repair in its own role is settled out of the cohort
+// when it is drained or down; that path must not park it or route it either
+func TestExecuteTestRoundsWritesNothingForAnUnlaunchableMemberUnderRepair(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name          string
+		dict          func() map[string]any
+		launchability Launchability
+	}{
+		{"credit, drained", engineCreditDict, Resolving},
+		{"credit, down", engineCreditDict, NonLaunchable},
+		{"retest_phase, drained", engineRetestDict, Resolving},
+		{"retest_phase, down", engineRetestDict, NonLaunchable},
+	} {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cluster := newFakeCluster()
+			round := runRetestRound(t, cluster, tt.dict(), func(now time.Time) {
+				repairGroup(cluster, 2, now.Add(-2*time.Minute), now.Add(-5*time.Minute))
+				cluster.launchabilityByHost["n1"] = tt.launchability
+			})
+			if len(cluster.moved) != 0 || round.outcome.RoutedOut["n1"] != "" {
+				t.Errorf("moves = %+v routed out = %v, want n1 left under repair", cluster.moved, round.outcome.RoutedOut)
+			}
+			for _, record := range cluster.recorded {
+				if slices.ContainsFunc(record.Nodes, func(node NodeRef) bool { return node.Hostname == "n1" }) &&
+					(record.TransitionType == pipeline.NodeTransitionPhaseFailed || record.TransitionType == pipeline.NodeTransitionRoutedToBreakfix) {
+					t.Errorf("recorded %+v, want no failure park and no routing receipt over a repair", record)
+				}
+			}
+		})
+	}
+}
+
+// once its wait runs out the member is overdue and no longer holds the group
+func TestExecuteTestRoundsLaunchesAroundAMemberWhoseRepairRanOut(t *testing.T) {
+	t.Parallel()
+	cluster := newFakeCluster()
+	runRetestRound(t, cluster, engineCreditDict(), func(now time.Time) {
+		repairGroup(cluster, 1, now.Add(-100*time.Hour), now.Add(-200*time.Hour))
+	})
+	if launched := cluster.launched(); !slices.Equal(launched, []string{"n2", "n3"}) {
+		t.Errorf("launched = %v, want the peers launched without the overdue member", launched)
+	}
+}
+
+// a tick begun before the change judges the member as it always did: an
+// exhausted one routes and the peers launch around a member repairing in place
+func TestExecuteTestRoundsKeepsTheOldRuleBeforeTheRepairingHoldsChange(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name         string
+		runs         int
+		wantRouted   bool
+		wantLaunched []string
+	}{
+		{"exhausted member", 2, true, nil},
+		{"member with attempts left", 1, false, []string{"n2", "n3"}},
+	} {
+		for _, version := range []workflow.Version{workflow.DefaultVersion, 1} {
+			tt, version := tt, version
+			t.Run(fmt.Sprintf("%s at version %d", tt.name, version), func(t *testing.T) {
+				t.Parallel()
+				cluster := newFakeCluster()
+				round := runRetestRoundAtVersion(t, cluster, engineCreditDict(), &version, func(now time.Time) {
+					repairGroup(cluster, tt.runs, now.Add(-2*time.Minute), now.Add(-5*time.Minute))
+				})
+				old := version == workflow.DefaultVersion
+				if routed := round.outcome.RoutedOut["n1"] == "breakfix"; routed != (old && tt.wantRouted) {
+					t.Errorf("routed out = %v, want routed = %v", round.outcome.RoutedOut, old && tt.wantRouted)
+				}
+				want := tt.wantLaunched
+				if !old {
+					want = nil
+				}
+				if launched := cluster.launched(); !slices.Equal(launched, want) {
+					t.Errorf("launched = %v, want %v", launched, want)
+				}
+			})
+		}
+	}
+}
+
 func TestExecuteTestRoundsDefersPassGraduationWhileGroupOwesRuns(t *testing.T) {
 	// n1 failed with attempts left, n2 passed: the whole cohort relaunches —
 	// a multi-node test certifies the set — so n2's pass must not graduate
@@ -829,7 +969,7 @@ func TestExecuteDispositionSwitchesAreTotal(t *testing.T) {
 			}
 			for _, owes := range []bool{false, true} {
 				run := &tickRun{
-					phase: phase, failureRoute: testFailureRole(), outcome: newPhaseOutcome(),
+					tick: &TickContext{}, phase: phase, failureRoute: testFailureRole(), outcome: newPhaseOutcome(),
 					classificationByHostname: map[string]NodeClassification{snapshot.Hostname: {NodeRef: snapshot.NodeRef}},
 				}
 				verdict, verdictErr := evidenceVerdict(phase, snapshot.Hostname, snapshot.Disposition, superseded, testFailureRole())

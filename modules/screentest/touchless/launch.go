@@ -37,7 +37,7 @@ func canceledParkRecord(phase phaseSpec, node NodeRef) PlannedAction {
 // The park raises no condition of its own: the gate's review names it. An
 // unrouted park suppresses launches only — observations still return, since a
 // withheld group's evidence still needs recording
-func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnapshot, reads []testRead, quorum int, verdicts map[string]memberVerdict) (observations, launches []PlannedAction, err error) {
+func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnapshot, reads []testRead, quorum int, verdicts map[string]memberVerdict, repairingHoldsChange bool) (observations, launches []PlannedAction, err error) {
 	if group == "" {
 		return nil, nil, fmt.Errorf("phase %s launch planning got no group label; refusing a producer bug", phase.Name)
 	}
@@ -68,7 +68,11 @@ func planPhaseLaunches(phase phaseSpec, group string, snapshots []nodePhaseSnaps
 			switch verdict.Coming {
 			case comingRunning, comingRouted, comingRetest:
 				coming = true
-			case comingInFlight, comingRepairing, comingUpstream:
+			case comingRepairing:
+				// a member under repair holds its group as an away one does; the flag
+				// is the touchless_repairing_holds replay gate's answer
+				coming = coming || repairingHoldsChange
+			case comingInFlight, comingUpstream:
 			default:
 				return nil, nil, refuseState(snapshot.Hostname, verdict, "launch planning")
 			}

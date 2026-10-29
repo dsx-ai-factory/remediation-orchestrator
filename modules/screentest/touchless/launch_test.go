@@ -64,7 +64,7 @@ func launchesIn(actions []PlannedAction) []PlannedAction {
 func composedLaunchPlan(t *testing.T, phase phaseSpec, group string, members []NodeRef, reads []testRead, quorum int) []PlannedAction {
 	t.Helper()
 	_, routed := phase.OnFailEdges[string(groupingUnitNode)]
-	observations, launches, err := planPhaseLaunches(phase, group, mustSnapshots(t, phase, members, reads), reads, quorum, evidenceVerdicts(t, phase, failureRoute{routed: routed}, mustSnapshots(t, phase, members, reads), nil))
+	observations, launches, err := planPhaseLaunches(phase, group, mustSnapshots(t, phase, members, reads), reads, quorum, evidenceVerdicts(t, phase, failureRoute{routed: routed}, mustSnapshots(t, phase, members, reads), nil), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -416,7 +416,7 @@ func TestLaunchAndDispositionSwitchesAgree(t *testing.T) {
 			if event == EventNone {
 				reads = launchReads(nil, nil)
 			}
-			if _, _, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 2, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), nil)); err != nil {
+			if _, _, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 2, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), nil), true); err != nil {
 				t.Errorf("event %q (runs=%d): the launch planner refused a legal snapshot: %v", event, runs, err)
 			}
 		}
@@ -662,7 +662,7 @@ func TestPlanPhaseLaunchesMeetsEveryDisposition(t *testing.T) {
 		reads := launchReads(map[string]nodeTestStatus{
 			snapshot.DatacenterNodeID: {LatestEvent: snapshot.LatestEvent, NumberOfRuns: snapshot.NumberOfRuns},
 		}, nil)
-		if _, _, err := planPhaseLaunches(launchPhase(), "dom1", []nodePhaseSnapshot{snapshot}, reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, []nodePhaseSnapshot{snapshot}, nil)); err != nil {
+		if _, _, err := planPhaseLaunches(launchPhase(), "dom1", []nodePhaseSnapshot{snapshot}, reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, []nodePhaseSnapshot{snapshot}, nil), true); err != nil {
 			t.Errorf("class %s: the launch planner refused it: %v", class, err)
 		}
 	}
@@ -688,7 +688,7 @@ func TestPlanPhaseLaunchesSkipsSupersededExhaustion(t *testing.T) {
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
 	}, nil)
 	superseded := map[string]bool{"n1": true}
-	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded))
+	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -711,7 +711,7 @@ func TestPlanPhaseLaunchesSkipsSupersededCanceled(t *testing.T) {
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
 	}, nil)
 	superseded := map[string]bool{"n1": true}
-	observations, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded))
+	observations, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -738,7 +738,7 @@ func TestPlanPhaseLaunchesSkipsASupersededPass(t *testing.T) {
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
 	}, nil)
 	superseded := map[string]bool{"n1": true}
-	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded))
+	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -760,7 +760,7 @@ func TestPlanPhaseLaunchesUnsupersededExhaustionStillHolds(t *testing.T) {
 		"d1": {LatestEvent: EventFailed, NumberOfRuns: 3},
 		"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
 	}, nil)
-	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), nil))
+	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), nil), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -779,7 +779,7 @@ func TestPlanPhaseLaunchesSkipsMembersTheWalkSaysAreSuperseded(t *testing.T) {
 			"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
 		}, nil) // n1 carries no evidence at all: FIRST_LAUNCH
 		superseded := map[string]bool{"n1": true}
-		_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded))
+		_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
 		if err != nil {
 			t.Fatalf("planPhaseLaunches: %v", err)
 		}
@@ -799,7 +799,7 @@ func TestPlanPhaseLaunchesSkipsMembersTheWalkSaysAreSuperseded(t *testing.T) {
 			"d2": {LatestEvent: EventFailed, NumberOfRuns: 1},
 		}, nil)
 		superseded := map[string]bool{"n1": true}
-		_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded))
+		_, launches, err := planPhaseLaunches(launchPhase(), "dom1", mustSnapshots(t, launchPhase(), launchMembers(), reads), reads, 1, evidenceVerdicts(t, launchPhase(), failureRoute{}, mustSnapshots(t, launchPhase(), launchMembers(), reads), superseded), true)
 		if err != nil {
 			t.Fatalf("planPhaseLaunches: %v", err)
 		}
@@ -829,7 +829,7 @@ func TestPlanPhaseLaunchesCreditedMemberAccompaniesTheRetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("planPhaseEvidence: %v", err)
 	}
-	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", snapshots, reads, 2, evidenceVerdicts(t, launchPhase(), failureRoute{}, snapshots, nil))
+	_, launches, err := planPhaseLaunches(launchPhase(), "dom1", snapshots, reads, 2, evidenceVerdicts(t, launchPhase(), failureRoute{}, snapshots, nil), true)
 	if err != nil {
 		t.Fatalf("planPhaseLaunches: %v", err)
 	}
@@ -936,7 +936,7 @@ func TestPlanPhaseLaunchesHoldsOnRetestMembers(t *testing.T) {
 				"n1": verdict,
 				"n2": {State: stateDue, Owed: phase.Name},
 			}
-			_, launches, err := planPhaseLaunches(phase, "dom1", snapshots, reads, 1, verdicts)
+			_, launches, err := planPhaseLaunches(phase, "dom1", snapshots, reads, 1, verdicts, true)
 			if err != nil || len(launches) != 0 {
 				t.Errorf("launches = %+v, %v, want the cohort held", launches, err)
 			}

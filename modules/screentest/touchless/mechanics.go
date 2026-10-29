@@ -718,6 +718,8 @@ const (
 	// population reads carry only the node fields the engine judges, and the
 	// registry is asked once per hostname per tick
 	compactReadsChangeID = "touchless_compact_reads"
+	// a member under repair holds its group wherever it sits and is never routed
+	repairingHoldsChangeID = "touchless_repairing_holds"
 )
 
 // changeVersion takes the new behavior under a nil ctx, which engine unit
