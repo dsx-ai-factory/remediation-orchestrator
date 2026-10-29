@@ -164,10 +164,13 @@ func TestDispatchWorkflowNamingUsesSuiteAndPreservesRecordedNames(t *testing.T) 
 	}
 }
 
-func TestSharedDispatchValidatorRemainsGuardedUntilSuiteResets(t *testing.T) {
-	suites := map[string]suite{
-		"smoke": sharedValidatorTest("smoke"),
-		"full":  sharedValidatorTest("full"),
+// suites sharing a validator are unique by (script, workflow, suite) under
+// dispatch, which records the suite as the run's phase name, and by
+// (script, workflow) otherwise, whose runs record no suite to read apart by;
+// one validator never serves both kinds
+func TestSharedValidatorUniquenessFollowsEvidenceIdentity(t *testing.T) {
+	plain := func(suiteName string) suite {
+		return suite{SuiteName: suiteName, ScriptName: "example.star", WorkflowName: "dispatch"}
 	}
 	for _, layout := range []struct {
 		phases          []phaseSpec
@@ -176,8 +179,24 @@ func TestSharedDispatchValidatorRemainsGuardedUntilSuiteResets(t *testing.T) {
 		{[]phaseSpec{{Name: pipeline.PhaseSNST}}, [][]string{{"smoke", "full"}}},
 		{[]phaseSpec{{Name: pipeline.PhaseSNST}, {Name: pipeline.PhaseMNST}}, [][]string{{"smoke"}, {"full"}}},
 	} {
-		if err := validateSuiteCoverage("example", layout.phases, layout.phaseSuiteNames, suites); err == nil || !strings.Contains(err.Error(), "suite-aware resets are required") {
-			t.Fatalf("suites = %v, error = %v; want the outstanding reset limitation named", layout.phaseSuiteNames, err)
+		dispatch := map[string]suite{"smoke": sharedValidatorTest("smoke"), "full": sharedValidatorTest("full")}
+		if err := validateSuiteCoverage("example", layout.phases, layout.phaseSuiteNames, dispatch); err != nil {
+			t.Errorf("dispatch suites = %v: %v; want suites sharing a dispatch validator accepted", layout.phaseSuiteNames, err)
+		}
+		shared := map[string]suite{"smoke": plain("smoke"), "full": plain("full")}
+		if err := validateSuiteCoverage("example", layout.phases, layout.phaseSuiteNames, shared); err == nil {
+			t.Errorf("plain suites = %v: want a shared non-dispatch validator refused", layout.phaseSuiteNames)
+		}
+		// a non-dispatch read has no phase filter, so it would count the
+		// dispatch suite's runs; refused whichever suite comes first
+		for _, mixed := range []map[string]suite{
+			{"smoke": sharedValidatorTest("smoke"), "full": plain("full")},
+			{"smoke": plain("smoke"), "full": sharedValidatorTest("full")},
+		} {
+			err := validateSuiteCoverage("example", layout.phases, layout.phaseSuiteNames, mixed)
+			if err == nil || !strings.Contains(err.Error(), "needs its validator to itself") {
+				t.Errorf("mixed suites = %v: error = %v; want a validator shared across dispatch and non-dispatch refused", layout.phaseSuiteNames, err)
+			}
 		}
 	}
 }

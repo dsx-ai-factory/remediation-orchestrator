@@ -560,8 +560,8 @@ func TestParsePipelineSpecRefusesMerges(t *testing.T) {
 	}
 }
 
-// one suite at two phases would read as one evidence set: reads tell phases
-// apart by workflow name only
+// one suite at two phases would read as one evidence set: reads carry no
+// pipeline phase
 func TestParsePipelineSpecRefusesSuiteAtTwoPhases(t *testing.T) {
 	raw := rootDict()
 	raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"snst"}
@@ -686,7 +686,7 @@ func TestParsePipelineSpecRefusesSharedWorkflowAcrossPhases(t *testing.T) {
 	raw["suites"].(map[string]any)["beta"] = map[string]any{"script_name": "st", "workflow_name": "snst"}
 	raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"beta"}
 	_, err := parseTestSpec(raw)
-	if err == nil || !strings.Contains(err.Error(), "cannot tell the phases apart") {
+	if err == nil || !strings.Contains(err.Error(), "needs its validator to itself") {
 		t.Errorf("err = %v, want the cross-phase shared workflow refused", err)
 	}
 }

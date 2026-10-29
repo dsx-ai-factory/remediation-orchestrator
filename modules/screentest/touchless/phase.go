@@ -92,8 +92,8 @@ type phaseSpec struct {
 	// Suites are the phase's declared suites (e.g. "suites": ["mnst"]),
 	// resolved from their names, in declaration order. Resolved once at load,
 	// the same way NextPhaseRole is, since suite coverage is already a
-	// load-time refusal. One suite runs at one phase: evidence reads tell
-	// phases apart by workflow name only
+	// load-time refusal. One suite runs at one phase: evidence reads carry no
+	// pipeline phase, so a suite at two phases would read one evidence set
 	Suites []suite
 	// OnFailEdges maps a failure granularity to the edge a failing node
 	// takes. An absent entry means the node is held rather than routed,

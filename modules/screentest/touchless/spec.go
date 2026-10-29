@@ -178,20 +178,26 @@ func parsePhases(name string, raw map[string]any) ([]phaseSpec, [][]string, erro
 	return phases, phaseSuiteNames, nil
 }
 
-// validateSuiteCoverage cross-checks the phases' suite references (phaseSuites,
-// parallel to phases) against the declared tests: every reference resolves, no suite or test runs at two
-// phases, and no declared suite goes unconsumed
+// validateSuiteCoverage cross-checks the phases' suite references
+// (phaseSuiteNames, parallel to phases) against the declared suites: every
+// reference resolves, no suite runs at two phases, a non-dispatch suite has
+// its validator to itself, and no declared suite goes unconsumed
 //
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
 func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]string, suitesByName map[string]suite) error {
 	consumed := map[string]pipeline.PhaseType{}
-	// Test-scoped reset cutoffs still identify validators rather than suites,
-	// so suites sharing a validator would invalidate each other's evidence.
-	allPhaseTests := map[string]pipeline.PhaseType{}
+	// A dispatch suite's runs record the suite as their phase name, so dispatch
+	// suites sharing a validator read apart. A non-dispatch suite reads its
+	// validator with no phase filter, so any other suite on that validator,
+	// dispatch or not, would leak into its evidence.
+	type validatorUse struct {
+		suiteName string
+		dispatch  bool
+	}
+	validatorUses := map[string]validatorUse{}
 	for i, phase := range phases {
-		phaseTests := map[string]bool{}
 		for _, suiteName := range phaseSuiteNames[i] {
-			test, declared := suitesByName[suiteName]
+			s, declared := suitesByName[suiteName]
 			if !declared {
 				return fmt.Errorf("phase %s names suite %q, which the spec does not declare", phase.Name, suiteName)
 			}
@@ -201,21 +207,12 @@ func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]
 				return fmt.Errorf("suite %q runs at both %s and %s; evidence reads cannot tell the phases apart", suiteName, owner, phase.Name)
 			}
 			consumed[suiteName] = phase.Name
-			validator := test.validatorName()
-			if phaseTests[validator] {
-				if len(test.Invocations) > 0 {
-					return fmt.Errorf("phase %s shares dispatch validator %s across suites; suite-aware resets are required", phase.Name, validator)
-				}
-				return fmt.Errorf("phase %s runs test %s through more than one suite", phase.Name, validator)
+			dispatch := len(s.Invocations) > 0
+			validator := s.validatorName()
+			if use, taken := validatorUses[validator]; taken && (!use.dispatch || !dispatch) {
+				return fmt.Errorf("suites %q and %q both run validator %s; a non-dispatch suite needs its validator to itself, since its evidence reads cannot tell the suites apart", use.suiteName, suiteName, validator)
 			}
-			phaseTests[validator] = true
-			if owner, taken := allPhaseTests[validator]; taken && owner != phase.Name {
-				if len(test.Invocations) > 0 {
-					return fmt.Errorf("dispatch validator %s runs at both %s and %s; suite-aware resets are required", validator, owner, phase.Name)
-				}
-				return fmt.Errorf("test %s runs at both %s and %s; evidence reads cannot tell the phases apart", validator, owner, phase.Name)
-			}
-			allPhaseTests[validator] = phase.Name
+			validatorUses[validator] = validatorUse{suiteName: suiteName, dispatch: dispatch}
 		}
 	}
 	// an unconsumed suite is drift: it reads as coverage the pipeline does
