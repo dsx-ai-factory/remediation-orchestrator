@@ -20,6 +20,8 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/baggage"
+	semconv "go.opentelemetry.io/otel/semconv/v1.27.0"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
@@ -68,11 +70,26 @@ func WithRouteTags(httpMux *http.ServeMux) httpServeMuxWrapper {
 
 func (m httpServeMuxWrapper) Handle(pattern string, handler http.Handler) {
 	handler = demangleNVProxyPath(handler)
-	m.ServeMux.Handle(pattern, handler)
+	m.ServeMux.Handle(pattern, withRouteTelemetry(pattern, handler))
 }
 
 func (m httpServeMuxWrapper) HandleFunc(pattern string, handlerFunc func(http.ResponseWriter, *http.Request)) {
-	m.ServeMux.Handle(pattern, http.HandlerFunc(handlerFunc))
+	m.ServeMux.Handle(pattern, withRouteTelemetry(pattern, http.HandlerFunc(handlerFunc)))
+}
+
+// WithRequestContext uses WithContext to attach tenant and other request data,
+// copying the request. ServeMux sets Pattern on that copy, so the outer otelhttp
+// handler needs the route through the shared metric labeler and span instead.
+func withRouteTelemetry(pattern string, next http.Handler) http.Handler {
+	// ServeMux patterns can include a method and host; http.route is path-only.
+	route := semconv.HTTPRoute(pattern[strings.IndexByte(pattern, '/'):])
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if labeler, ok := otelhttp.LabelerFromContext(r.Context()); ok {
+			labeler.Add(route)
+		}
+		trace.SpanFromContext(r.Context()).SetAttributes(route)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // WithRecoveryHandler keeps the outer recovery boundary independent of request
