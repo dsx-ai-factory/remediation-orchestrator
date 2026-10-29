@@ -18,35 +18,6 @@ from pathlib import Path
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 TAG = re.compile(rf"v{VERSION}(?:-rc\.([1-9][0-9]*))?\Z")
 BRANCH = re.compile(rf"release/{VERSION}\Z")
-RUNTIME_PREFIXES = (
-    "cmd/maestro/",
-    "cmd/agent/",
-    "config/",
-    "sdk/",
-    "modules/",
-    "moduleloader/",
-    "schema/",
-    "third_party/",
-    "ui/",
-    "platforms/",
-    "rules/go/",
-    "rules/oci/",
-    "rules/swaggo/",
-    "shellwrapper/",
-    "validation/images/debian_curl/",
-)
-RUNTIME_FILES = {
-    ".bazelversion",
-    ".npmrc",
-    ".nvmrc",
-    "MODULE.bazel",
-    "MODULE.bazel.lock",
-    "go.mod",
-    "go.sum",
-    "package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-}
 
 
 def parse_tag(tag):
@@ -208,6 +179,7 @@ def check_candidate(api, tag):
             raise ValueError("RC tags must be sequential and follow the previous candidate")
     for workflow in (
         "ci.yml",
+        "helm.yml",
         "minislurm.yml",
         "license-check.yml",
         "license-headers.yml",
@@ -226,22 +198,6 @@ def promote(api, tag, expected_sha):
     stable = "v" + version
     api.ensure_ref("tags/" + stable, sha)
     return prepare(api, stable)
-
-
-def is_runtime_schema(path):
-    prefix = "validation/schemas/"
-    if not path.startswith(prefix):
-        return False
-    relative = Path(path.removeprefix(prefix))
-    if any(
-        part in {"examples", "testdata", "tests", "docs", "documentation", "vocabularies"} for part in relative.parts
-    ):
-        return False
-    if relative.name.endswith("_test.go"):
-        return False
-    if relative.parts[0] == "tools" and not path.startswith(prefix + "tools/bundle_schema/"):
-        return False
-    return relative.suffix in {".go", ".json"} or relative.name in {"BUILD", "BUILD.bazel"}
 
 
 def candidate(api, branch, sha):
@@ -265,34 +221,6 @@ def candidate(api, branch, sha):
     latest = max(tags, key=lambda item: item[1])
     previous_sha = api.ref("tags/" + latest[0])
     if not ancestor(previous_sha, sha):
-        return {}
-    is_patch = False
-    for revision in git("rev-list", f"{previous_sha}..{sha}").splitlines():
-        title = git("log", "-1", "--format=%s", revision)
-        message = git("log", "-1", "--format=%B", revision)
-        for pr in api.pages(f"/commits/{revision}/pulls"):
-            if pr["merged_at"] and pr["merge_commit_sha"] == revision and pr["base"]["ref"] == branch:
-                title = pr["title"]
-                message += "\n" + (pr["body"] or "")
-                break
-        match = re.match(r"([a-z]+)(?:\([^)]+\))?(!)?:\s+", title)
-        if "BREAKING CHANGE:" in message or (match and (match[2] or match[1] == "feat")):
-            raise ValueError("release branches only accept patch release candidates")
-        if match and match[1] in {"fix", "perf"}:
-            is_patch = True
-    if not is_patch:
-        return {}
-    files = git("diff", "--name-only", previous_sha, sha).splitlines()
-    # Include both sides of schema renames: removing a runtime input also affects the bundle.
-    schema_files = git(
-        "diff", "--name-only", "--no-renames", previous_sha, sha, "--", "validation/schemas/"
-    ).splitlines()
-    if not any(
-        not path.endswith("_test.go")
-        and "/testdata/" not in path
-        and (path in RUNTIME_FILES or path.startswith(RUNTIME_PREFIXES))
-        for path in files
-    ) and not any(is_runtime_schema(path) for path in schema_files):
         return {}
     number = latest[1] + 1
     tag = f"v{version}-rc.{number}"

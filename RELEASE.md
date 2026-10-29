@@ -8,8 +8,8 @@ reviews the candidate's check results, and publishes the approved revision.
 
 - Deploy the latest stable `vX.Y.Z` tag from the current minor release series.
 - Use `main` for ongoing development and `vX.Y.Z-rc.N` tags for candidate testing.
-- The first RC tag creates branch `release/X.Y.Z`. Eligible fixes on that branch
-  create subsequent RC tags and start candidate checks.
+- The first RC tag creates branch `release/X.Y.Z`. Subsequent pushes to that branch
+  create new RC tags and start candidate checks.
 - QA approval happens outside GitHub. Only manual promotion publishes a release.
 - Each patch version has its own branch. Published tags and branches stay fixed.
 - Only the current minor series receives patches. Publishing a new minor release
@@ -90,28 +90,28 @@ A new branch created automatically from an initial RC must start at a commit on
 `main`. Creating a maintenance branch first allows it to carry selected fixes
 from the previous stable revision instead.
 
-### Fixes During QA
+### Changes During QA
 
-Maintainers or agents manage cherry-picks and release-branch changes. Merge fixes
+Maintainers or agents manage cherry-picks and release-branch changes. Merge changes
 into `main` first where applicable. These workflows do not open backport PRs.
+Maintainers decide which changes belong in the release, including features and
+breaking changes, and review compatibility and migration needs before promotion.
 
-After `rc.1` exists, **Release candidate** creates the next sequential RC tag when
-the range since the previous RC contains a `fix:` or `perf:` commit and a net
-change to runtime/build inputs. For merged PRs, it also uses the PR title and
-body. Bulk pushes are evaluated as a whole, even when the tip commit only changes
-documentation. Test-only and documentation-only ranges do not generate RC tags.
-Feature or breaking changes anywhere in the range fail candidate validation;
-that failure does not undo a push or merge.
+After `rc.1` exists, **Release candidate** creates the next sequential RC tag for
+each new release-branch revision delivered by a push. Commit titles, PR metadata,
+and changed file paths do not determine eligibility. Documentation-only and
+test-only pushes also create candidates. A push containing several commits creates
+one candidate at its tip; retrying the same revision reuses its existing tag.
 
-Each generated tag starts candidate checks. For example, two eligible fixes
-merged separately can produce `v0.11.0-rc.2` and `v0.11.0-rc.3`. Maintainers may
+Each generated tag starts candidate checks. For example, two changes merged
+separately can produce `v0.11.0-rc.2` and `v0.11.0-rc.3`. Maintainers may
 also push RC tags explicitly. Candidate checks require the preceding RC number
 to exist and be an ancestor. An invalid sequence fails the workflow after the
 tag is pushed.
 
 ### Candidate Checks
 
-Every RC starts **CI**, **MiniSlurm**, **Dependency license check**,
+Every RC starts **CI**, **Helm**, **MiniSlurm**, **Dependency license check**,
 **Apache license headers**, **Secret Scan (Pulse)**, and **CodeQL**
 against its tag. Together these run the build, tests, Gazelle/tidy, license
 checks, secret scan, and CodeQL analysis on the candidate revision.
@@ -166,8 +166,9 @@ patch version's branch and candidate cycle.
 
 Follow [Governance](GOVERNANCE.md#releases) for versioning and migration guidance.
 Release notes identify breaking changes and explain migration when behavior or
-public interfaces change incompatibly. The candidate workflow rejects feature
-and breaking-change commits during release-branch stabilization.
+public interfaces change incompatibly. Maintainers review feature
+and breaking changes during release-branch stabilization; candidate automation
+does not infer compatibility from commit titles.
 
 [Deprecated public interfaces](GOVERNANCE.md#deprecation-and-project-retirement)
 receive migration guidance and a stated removal release. When practical, removal

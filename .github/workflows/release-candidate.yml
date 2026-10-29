@@ -20,7 +20,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      pull-requests: read
       actions: write
     concurrency:
       group: release-automation
