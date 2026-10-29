@@ -8,6 +8,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "modelrec",
     srcs = [
+        "init.go",
         "modelrec.go",
         "modelrec_activities.go",
         "modelrec_ui.go",
@@ -20,6 +21,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/llm",
         "//modules/objectstore",
         "//sdk/auth/authz",

@@ -16,12 +16,10 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
-	causalgraphmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/enroot"
@@ -30,14 +28,10 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
-	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/insights"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
@@ -47,13 +41,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/syncnoderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ociobjectstorage"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocisr"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/providerrecidivism"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/redfish"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
@@ -190,8 +179,9 @@ func resolveClusterID(p *ParsedTOMLConfig) string {
 // ValidateConfiguredModuleConfigs applies the same typed decoding and
 // ModuleConfig checks used by the runtime loader to every recognized
 // [modules] table. A module with a registered constructor validates through
-// the registry and the validator map covers the rest. Unknown tables are left
-// opaque for extension modules.
+// the registry, and the rest through staticModuleConfigValidators or
+// staticModulePrefixValidators. Unknown tables are left opaque for extension
+// modules.
 func ValidateConfiguredModuleConfigs(config *ParsedTOMLConfig) error {
 	names := make([]string, 0, len(config.modules))
 	for name := range config.modules {
@@ -218,10 +208,10 @@ type moduleConfigValidator func(*ParsedTOMLConfig, string) error
 // with a typed config to its validator, so onboarding rejects an invalid table
 // before the loader does.
 //
-// TODO: derive this map from the registry once every module registers through
-// RegisterConstruct. A table missing here is not validated at onboarding.
+// TODO: delete this map once every module registers through RegisterConstruct.
+// A table that is not registered and matches neither this map nor
+// staticModulePrefixValidators is not validated at onboarding.
 var staticModuleConfigValidators = map[string]moduleConfigValidator{
-	"lakehouse":                   validateModuleConfig[lakehouse.ModuleConfig],
 	"bcm":                         validateModuleConfig[bcm.ModuleConfig],
 	"signalstore":                 validateModuleConfig[signalstoremod.ModuleConfig],
 	"mqtt":                        validateModuleConfig[mqtt.ModuleConfig],
@@ -230,9 +220,7 @@ var staticModuleConfigValidators = map[string]moduleConfigValidator{
 	"testing":                     validateModuleConfig[scriptrt.TestingModuleConfig],
 	"noderegistry":                validateModuleConfig[noderegistry.ModuleConfig],
 	"kubernetes":                  validateModuleConfig[kubernetes.ModuleConfig],
-	"redfish":                     validateModuleConfig[redfish.ModuleConfig],
 	"command":                     validateModuleConfig[command.ModuleConfig],
-	"slack":                       validateModuleConfig[slack.ModuleConfig],
 	"history":                     validateModuleConfig[history.ModuleConfig],
 	"slurm":                       validateModuleConfig[slurm.ModuleConfig],
 	"recidivism":                  validateModuleConfig[recidivism.ModuleConfig],
@@ -244,20 +232,12 @@ var staticModuleConfigValidators = map[string]moduleConfigValidator{
 	"ocicompute":                  validateModuleConfig[ocicompute.ModuleConfig],
 	"nico":                        validateModuleConfig[nico.ModuleConfig],
 	"gcp":                         validateModuleConfig[gcp.ModuleConfig],
-	"ocisr":                       validateModuleConfig[ocisr.ModuleConfig],
-	"ociobjectstorage":            validateModuleConfig[ociobjectstorage.ModuleConfig],
 	"nautobot":                    validateModuleConfig[nautobot.ModuleConfig],
 	"scriptnoderegistrypopulator": validateModuleConfig[scriptnoderegistrypopulator.ModuleConfig],
 	"syncnoderegistry":            validateModuleConfig[syncnoderegistry.ModuleConfig],
 	"monitor":                     validateModuleConfig[monitor.ModuleConfig],
-	"causalgraph":                 validateModuleConfig[causalgraphmodule.ModuleConfig],
-	"modelrec":                    validateModuleConfig[modelrec.ModuleConfig],
-	"analysis":                    validateModuleConfig[analysis.ModuleConfig],
-	"providerrecidivism":          validateModuleConfig[providerrecidivism.ModuleConfig],
 	"agent":                       validateModuleConfig[agent.ModuleConfig],
 	"truant":                      validateModuleConfig[truant.ModuleConfig],
-	"http":                        validateModuleConfig[httpmodule.ModuleConfig],
-	"kv":                          validateModuleConfig[kv.ModuleConfig],
 	"jira":                        validateModuleConfig[jira.ModuleConfig],
 	"teleport":                    validateModuleConfig[teleport.ModuleConfig],
 	"maestro":                     validateModuleConfig[maestro.ModuleConfig],

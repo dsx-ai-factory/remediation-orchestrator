@@ -20,8 +20,8 @@ import (
 // — and that panic fires while loading the tenant config, taking down every
 // request on the deployment. The local
 // e2e rig runs the STATIC loader, which accepts looser shapes, so this test is
-// the only pre-deploy guard. It mirrors the dynamic loader's reflect checks
-// (which cannot be imported here: moduleloader depends on this package).
+// the only pre-deploy guard. It mirrors the dynamic loader's reflect checks,
+// which this test cannot call because capturingWorker is unexported.
 func TestDynamicLoaderWorkflowShapes(t *testing.T) {
 	mod := &Service{}
 	workflows := map[string]any{

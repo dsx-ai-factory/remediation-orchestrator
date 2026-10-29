@@ -6,10 +6,14 @@ load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "lakehouse",
-    srcs = ["module.go"],
+    srcs = [
+        "init.go",
+        "module.go",
+    ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/lakehouse/cdc",
         "//sdk/auth/authz",
         "//sdk/scriptrt",

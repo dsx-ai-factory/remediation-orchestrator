@@ -9,12 +9,14 @@ go_library(
     srcs = [
         "activities.go",
         "config.go",
+        "init.go",
         "module.go",
         "types.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/kv",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//sdk/scriptrt",
         "//sdk/temporalutil",
         "//sdk/tenant",

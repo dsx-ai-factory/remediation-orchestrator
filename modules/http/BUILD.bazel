@@ -11,6 +11,7 @@ go_library(
         "auth.go",
         "client.go",
         "config.go",
+        "init.go",
         "module.go",
         "poll_json.go",
         "post_file.go",
@@ -20,6 +21,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/http",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//sdk/scriptrt",
         "//sdk/secrets",
         "//sdk/temporalutil",

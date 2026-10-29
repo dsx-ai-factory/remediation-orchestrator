@@ -19,47 +19,61 @@ import (
 )
 
 const (
-	// metricConfiguredModuleSkippedTotal counts the modules a tenant build
-	// skipped as not configured although the tenant's config has their table.
-	// The HTTP mux build reports once per config version, so its series stay
-	// flat. Query for any series, since increase() reads a flat one as zero.
+	// metricConfiguredModuleSkippedTotal counts the tables in a tenant's
+	// config whose module the tenant build did not load, by kind. The HTTP mux
+	// build reports once per config version, so its series stay flat. Query
+	// for any series, since increase() reads a flat one as zero.
 	metricConfiguredModuleSkippedTotal = "maestro_configured_module_skipped_total"
 
-	// skippedModuleWarnInterval spaces the warning for one tenant's module.
+	// skippedModuleLogInterval spaces the error log for one tenant's module.
 	// The schedule sync finds the same skip on every run, and an hour keeps it
 	// in the logs without repeating it each run. The counter counts every one.
-	skippedModuleWarnInterval = time.Hour
+	skippedModuleLogInterval = time.Hour
 
 	skipSourceHTTPMux      = "http_mux"
 	skipSourceScheduleSync = "schedule_sync"
 
 	// skipKindNotConfigured is a skip nobody decided on, such as a missing
-	// dependency or setting. It is the kind the warning is for.
+	// dependency or setting.
 	skipKindNotConfigured = "not_configured"
 	// skipKindSingleTenantOnly is a module tenant runtimes skip by design,
-	// because it runs only under the single-tenant loader.
+	// because it runs only under the single-tenant loader. It is the one kind
+	// that is counted and not logged.
 	skipKindSingleTenantOnly = "single_tenant_only"
+	// skipKindUnrecognized is a table no spec in the binary has: a typo, a
+	// table left from a retired module, or a module whose package is not
+	// linked into the binary.
+	skipKindUnrecognized = "unrecognized"
 )
 
-// skippedModule is a module whose table a tenant's config has but which
-// LoadAll skipped because it read as not configured, for example because a
-// dependency it needs is not configured.
+// errUnrecognizedModuleTable is the reason reported for a table no spec has.
+// The tenant loader holds every spec the binary has, extension specs included,
+// so the fix is in the config or in the build.
+var errUnrecognizedModuleTable = errors.New("no module in this binary has this name; check the table name, remove the table if its module was retired, or link the module's package")
+
+// skippedModule is a table in a tenant's config whose module the build did
+// not load: LoadAll skipped the module as not configured, or no spec has the
+// table's name.
 type skippedModule struct {
 	name   string
 	reason error
 }
 
 func skipKind(reason error) string {
-	if errors.Is(reason, modules.ErrSingleTenantOnly) {
+	switch {
+	case errors.Is(reason, errUnrecognizedModuleTable):
+		return skipKindUnrecognized
+	case errors.Is(reason, modules.ErrSingleTenantOnly):
 		return skipKindSingleTenantOnly
+	default:
+		return skipKindNotConfigured
 	}
-	return skipKindNotConfigured
 }
 
-// configuredButSkipped returns, sorted by name, the modules with a table in
-// parsed that the loader did not build. LoadAll skips such a module without an
-// error, so this is the only trace that a tenant lost it. A table with no spec
-// belongs to an extension and is left out.
+// configuredButSkipped returns, sorted by name, the tables in parsed whose
+// module the build did not load. LoadAll skips a module that reads as not
+// configured without an error, and a table no spec has builds nothing, so
+// this is the only trace that a tenant lost either.
 func configuredButSkipped(l *modules.Loader, parsed *ParsedTOMLConfig, loaded []modules.ModuleFeatures) []skippedModule {
 	built := make(map[string]bool, len(loaded))
 	for _, features := range loaded {
@@ -67,39 +81,42 @@ func configuredButSkipped(l *modules.Loader, parsed *ParsedTOMLConfig, loaded []
 	}
 	var skipped []skippedModule
 	for _, name := range slices.Sorted(maps.Keys(parsed.modules)) {
-		if built[name] || !l.Has(name) {
+		if built[name] {
 			continue
 		}
-		// The loader caches the skip, so this returns the error it skipped on.
-		_, err := l.LoadByName(name)
-		skipped = append(skipped, skippedModule{name: name, reason: err})
+		reason := errUnrecognizedModuleTable
+		if l.Has(name) {
+			// The loader caches the skip, so this returns the error it skipped on.
+			_, reason = l.LoadByName(name)
+		}
+		skipped = append(skipped, skippedModule{name: name, reason: reason})
 	}
 	return skipped
 }
 
-type skipWarningKey struct{ tenant, module, source string }
+type skipLogKey struct{ tenant, module, source string }
 
 // skipReporter logs and counts the configured modules a tenant build skipped.
-// It counts every report, labelled by kind, and warns only about
-// not_configured skips, rate limited per tenant, module and source. A
-// single-tenant-only skip is by design, so it is counted and not warned about.
+// It counts every report, labelled by kind, and logs not_configured and
+// unrecognized skips at Error, rate limited per tenant, module and source. A
+// single-tenant-only skip is by design, so it is counted and not logged.
 type skipReporter struct {
 	logger     *slog.Logger
 	counter    metric.Int64Counter
 	now        func() time.Time
 	mu         sync.Mutex
-	lastWarned map[skipWarningKey]time.Time
+	lastLogged map[skipLogKey]time.Time
 }
 
 func newSkipReporter(logger *slog.Logger, meter metric.Meter) *skipReporter {
 	counter, err := meter.Int64Counter(
 		metricConfiguredModuleSkippedTotal,
-		metric.WithDescription("Modules a tenant build skipped as not configured although the tenant's config has their table."),
+		metric.WithDescription("Tables in a tenant's config whose module the tenant build did not load, by kind: not_configured, single_tenant_only or unrecognized."),
 	)
 	if err != nil {
 		logger.Warn("failed to register the skipped configured module counter", "error", err)
 	}
-	return &skipReporter{logger: logger, counter: counter, now: time.Now, lastWarned: map[skipWarningKey]time.Time{}}
+	return &skipReporter{logger: logger, counter: counter, now: time.Now, lastLogged: map[skipLogKey]time.Time{}}
 }
 
 // report records skipped for the tenant labelled metricTenant. source names
@@ -113,19 +130,21 @@ func (r *skipReporter) report(ctx context.Context, metricTenant, source string, 
 			attribute.String("source", source),
 			attribute.String("kind", kind),
 		))
-		if kind == skipKindNotConfigured && r.shouldWarn(skipWarningKey{tenant: metricTenant, module: s.name, source: source}) {
-			r.logger.Warn("configured module skipped for tenant", "tenant", metricTenant, "module", s.name, "source", source, "reason", s.reason)
+		if kind != skipKindSingleTenantOnly && r.shouldLog(skipLogKey{tenant: metricTenant, module: s.name, source: source}) {
+			// slog writes the call site under "source" when AddSource is on, so the
+			// build goes under skip_source.
+			r.logger.Error("configured module skipped for tenant", "tenant", metricTenant, "module", s.name, "skip_source", source, "kind", kind, "error", s.reason)
 		}
 	}
 }
 
-func (r *skipReporter) shouldWarn(key skipWarningKey) bool {
+func (r *skipReporter) shouldLog(key skipLogKey) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	if last, ok := r.lastWarned[key]; ok && now.Sub(last) < skippedModuleWarnInterval {
+	if last, ok := r.lastLogged[key]; ok && now.Sub(last) < skippedModuleLogInterval {
 		return false
 	}
-	r.lastWarned[key] = now
+	r.lastLogged[key] = now
 	return true
 }

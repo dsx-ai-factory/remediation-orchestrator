@@ -229,7 +229,7 @@ var ErrDependencyNotConfigured = errors.New("dependency not configured")
 
 // ErrSingleTenantOnly is the ErrDependencyNotConfigured of a module that runs
 // only under the single-tenant loader. LoadAll skips it like any other, and the
-// tenant skip report counts it as by design, without a warning.
+// tenant skip report counts it as by design and does not log it.
 var ErrSingleTenantOnly = fmt.Errorf("%w: runs only under the single-tenant loader", ErrDependencyNotConfigured)
 
 func LoadDependency[M scriptrt.Module](l *Loader, name string) (M, error) {

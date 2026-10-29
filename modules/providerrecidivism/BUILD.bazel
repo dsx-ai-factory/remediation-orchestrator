@@ -8,6 +8,7 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "providerrecidivism",
     srcs = [
+        "init.go",
         "module.go",
         "ui.go",
     ],
@@ -17,6 +18,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/providerrecidivism",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/slurm/slurmutil",
         "//sdk/auth/authz",
         "//sdk/auth/rbac",

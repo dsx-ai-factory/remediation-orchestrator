@@ -729,6 +729,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	// Register the module schedule reconciler.
 	msw := moduleloader.RegisterModuleScheduleSync(
 		temporalWorker,
+		logger,
 		tenantStore,
 		tenantManager,
 		pgxStore,

@@ -357,6 +357,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	// and additional module specs as the dynamic workflow/activity runtime.
 	msw := moduleloader.RegisterModuleScheduleSync(
 		env.TemporalWorker,
+		env.logger,
 		env.TenantStore,
 		env.TenantManager,
 		env.Store,

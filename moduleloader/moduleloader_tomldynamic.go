@@ -30,14 +30,12 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/builtins"
-	causalgraphmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/childworkflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
@@ -51,16 +49,12 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/healthmonitor"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
-	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/insights"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	maestromod "github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
@@ -70,14 +64,9 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/syncnoderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ociobjectstorage"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocisr"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/patterns"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/providerrecidivism"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/redfish"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/stringutils"
@@ -427,14 +416,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		return history.NewModule(cfg, parsed.moduleConfig.TemporalUIBaseURL, infra.Pool, w, infra.Logger)
 	}),
 
-	NewModuleSpec("http", func(cfg *httpmodule.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return httpmodule.NewModule(cfg, w)
-	}),
-
-	NewModuleSpec("kv", func(_ *kv.ModuleConfig, _ *ParsedTOMLConfig, infra ModuleInfra, _ *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return kv.NewModule(w, infra.Pool), nil
-	}),
-
 	NewModuleSpec(insights.ModuleName, func(cfg *insights.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		historyMod, err := modules.LoadDependency[*history.Module](l, "history")
 		if err != nil {
@@ -457,10 +438,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 			return nil, err
 		}
 		return insights.NewModule(cfg, infra.Pool, slurmMod, hostSummaries, historyMod, metricsMod, recidivismMod, w, infra.Logger)
-	}),
-
-	NewModuleSpec("slack", func(cfg *slack.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return slack.NewModule(cfg, w)
 	}),
 
 	NewModuleSpec("objectstore", func(cfg *objectstore.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
@@ -505,18 +482,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		return nico.NewModule(cfg, w, nico.WithTenantWorkflowExecutor(infra.TenantWorkflowExecutor), nico.WithCallHomeDispatcher(infra.NICoCallHomeDispatcher))
 	}),
 
-	NewModuleSpec("modelrec", func(cfg *modelrec.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		llmMod, err := modules.LoadDependency[*llm.Module](l, cfg.LLMModuleName)
-		if err != nil {
-			return nil, err
-		}
-		objectstoreMod, err := modules.LoadDependency[*objectstore.Module](l, "objectstore")
-		if err != nil {
-			return nil, err
-		}
-		return modelrec.NewModule(cfg, llmMod, objectstoreMod, infra.Pool, w)
-	}),
-
 	NewModuleSpec(agent.ModuleName, func(cfg *agent.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		llmMod, err := modules.LoadDependency[*llm.Module](l, llm.ModuleName)
 		if err != nil {
@@ -532,14 +497,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 			workflowName = agent.AgentWorkflowName
 		}
 		return agent.NewModule(*cfg, llmMod, infra.Runtime, infra.Logger, w, metricsMod, infra.Pool, infra.Store, parsed.moduleConfig.TemporalUIBaseURL, infra.TenantWorkflowExecutor, workflowName, infra.agentOptions...)
-	}),
-
-	NewModuleSpec(causalgraphmodule.ModuleName, func(cfg *causalgraphmodule.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		llmMod, err := modules.LoadDependency[*llm.Module](l, llm.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		return causalgraphmodule.NewModule(cfg.WithDefaults(), llmMod, infra.Pool, infra.Logger)
 	}),
 
 	// Runtime-only dynamic construction uses NoopModuleInfra, so signalstore
@@ -603,18 +560,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		// truant, grafana and forge single-tenant. The rest of the module works,
 		// so the spec stays.
 		return nautobot.NewModule(cfg, w, infra.Store, infra.Pool, w.TaskQueue(), executeWorkflow, executeFnForScript)
-	}),
-
-	NewModuleSpec(ocisr.ModuleName, func(cfg *ocisr.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		sig, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		return ocisr.NewModule(cfg, w, sig, infra.Pool)
-	}),
-
-	NewModuleSpec(ociobjectstorage.ModuleName, func(cfg *ociobjectstorage.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return ociobjectstorage.NewModule(cfg, w)
 	}),
 
 	// Knowledge graph sync (enable_knowledge_graph_sync) is not wired up here:
@@ -729,10 +674,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 			return nil, err
 		}
 		return monitor.NewModule(cfg, parsed.moduleConfig.Datacenter, historyMod, slurmMod, nrMod, parsed.moduleConfig.TemporalUIBaseURL, parsed.moduleConfig.WorkflowLogsBaseURL, infra.Logger)
-	}),
-
-	NewModuleSpec("lakehouse", func(cfg *lakehouse.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return lakehouse.NewModule(cfg, w, infra.Pool, infra.Logger, infra.TenantWorkflowExecutor)
 	}),
 
 	NewModuleSpec("scriptnoderegistrypopulator", func(cfg *scriptnoderegistrypopulator.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
@@ -862,46 +803,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 			activityWorker = w
 		}
 		return scriptrt.NewTestingModuleWithConfig(activityWorker, cfg), nil
-	}),
-
-	NewModuleSpec("redfish", func(cfg *redfish.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		// ssh only tunnels the Redfish queries; without a tunnel_host they go
-		// straight to the BMC. A tunnel_host without ssh, or a missing
-		// REDFISH_PASSWORD, reads as not configured, so the tenant's other
-		// modules still load.
-		sshMod, _, err := modules.LoadOptionalDependency[*ssh.Module](l, "ssh")
-		if err != nil {
-			return nil, err
-		}
-		if cfg.TunnelHost != "" && sshMod == nil {
-			return nil, fmt.Errorf("redfish tunnel_host requires ssh: %w", modules.ErrDependencyNotConfigured)
-		}
-		if cfg.Secrets["REDFISH_PASSWORD"] == "" {
-			return nil, fmt.Errorf("redfish requires REDFISH_PASSWORD: %w", modules.ErrDependencyNotConfigured)
-		}
-		// A nil credential provider selects the static REDFISH_PASSWORD secret,
-		// the same choice the static loader makes until a vault module exists.
-		return redfish.NewModule(cfg, w, sshMod, nil)
-	}),
-
-	NewModuleSpec("providerrecidivism", func(cfg *providerrecidivism.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return providerrecidivism.NewModule(w, infra.Logger, infra.Pool), nil
-	}),
-
-	NewModuleSpec("analysis", func(cfg *analysis.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		llmMod, err := modules.LoadDependency[*llm.Module](l, llm.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		causalGraphMod, causalGraphLoaded, err := modules.LoadOptionalDependency[*causalgraphmodule.Module](l, causalgraphmodule.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		options := []analysis.ModuleOption{analysis.WithDBPool(infra.Pool)}
-		if causalGraphLoaded {
-			options = append(options, analysis.WithCausalGraphBuilder(causalGraphMod.Builder()))
-		}
-		return analysis.NewModule(cfg.WithDefaults(), llmMod, infra.Runtime, infra.Logger, w, options...)
 	}),
 
 	// Config-less modules every runtime builds.
@@ -1194,8 +1095,8 @@ func ConstructDocsRuntimeFromTOML(logger *slog.Logger, configTOML string, opts .
 type DynamicMuxResult struct {
 	Mux                   *http.ServeMux
 	MaintenanceModeSetter func(ctx context.Context, enabled bool, updatedBy string) error
-	// skipped are the configured modules the build skipped, for the mux
-	// cache to report against the tenant it built for.
+	// skipped are the tables in the tenant's config whose module the build did
+	// not load, for the mux cache to report against the tenant it built for.
 	skipped []skippedModule
 }
 
@@ -1213,7 +1114,7 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 	}
 
 	parsedOpts := parseDynamicDefinitionOptions(opts...)
-	_, featuresByName, skipped, err := constructTenantRuntime(logger, parsed, infra, parsedOpts.additionalSpecs...)
+	tenantRuntime, err := constructTenantRuntime(logger, parsed, infra, parsedOpts.additionalSpecs...)
 	if err != nil {
 		return nil, err
 	}
@@ -1222,7 +1123,7 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 		authorizer = authz.NewAllowAllAuthorizer()
 	}
 	authMux := authz.NewAuthorizedMux(router.WithRouteTags(httpMux), authorizer)
-	mods := moduleMapFromFeatures(featuresByName)
+	mods := moduleMapFromFeatures(tenantRuntime.Features)
 	registerModuleScopes(mods)
 	registerModuleRoutes(authMux, mods)
 	registerDisabledModulePages(authMux, mods)
@@ -1234,11 +1135,11 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 	// is skipped in dynamic mode so this route is not shadowed.
 	mcpserver.NewMcpServer(mcpserver.NewModuleRegistryFromMap(mods)).RegisterRoutes(authMux)
 
-	result := &DynamicMuxResult{Mux: httpMux, skipped: skipped}
+	result := &DynamicMuxResult{Mux: httpMux, skipped: tenantRuntime.Skipped}
 	type maintenanceModeManager interface {
 		SetMaintenanceMode(ctx context.Context, enabled bool, updatedBy string) error
 	}
-	if ff, ok := featuresByName["featureflags"].Module.(maintenanceModeManager); ok {
+	if ff, ok := tenantRuntime.Features["featureflags"].Module.(maintenanceModeManager); ok {
 		result.MaintenanceModeSetter = ff.SetMaintenanceMode
 	}
 	return result, nil
@@ -1255,31 +1156,43 @@ func moduleMapFromFeatures(featuresByName map[string]modules.ModuleFeatures) map
 	return mods
 }
 
+// constructRuntimeFromParsedTOML is constructTenantRuntime for the callers
+// that do not report skips.
 func constructRuntimeFromParsedTOML(
 	logger *slog.Logger,
 	parsed *ParsedTOMLConfig,
 	infra ModuleInfra,
 	additionalModuleSpecConstructors ...ModuleSpecConstructor,
 ) (*scriptrt.Runtime, map[string]modules.ModuleFeatures, error) {
-	rt, featuresByName, _, err := constructTenantRuntime(logger, parsed, infra, additionalModuleSpecConstructors...)
-	return rt, featuresByName, err
+	tenantRuntime, err := constructTenantRuntime(logger, parsed, infra, additionalModuleSpecConstructors...)
+	return tenantRuntime.Runtime, tenantRuntime.Features, err
 }
 
-// constructTenantRuntime is constructRuntimeFromParsedTOML that also returns
-// the configured modules the build skipped.
+// tenantRuntimeResult is what a tenant runtime build produced.
+type tenantRuntimeResult struct {
+	Runtime *scriptrt.Runtime
+	// Features are the modules the build loaded, by name.
+	Features map[string]modules.ModuleFeatures
+	// Skipped are the tables in the tenant's config whose module the build
+	// did not load.
+	Skipped []skippedModule
+}
+
+// constructTenantRuntime builds a tenant's runtime from parsed and finds the
+// tables in parsed whose module the build did not load.
 func constructTenantRuntime(
 	logger *slog.Logger,
 	parsed *ParsedTOMLConfig,
 	infra ModuleInfra,
 	additionalModuleSpecConstructors ...ModuleSpecConstructor,
-) (*scriptrt.Runtime, map[string]modules.ModuleFeatures, []skippedModule, error) {
+) (tenantRuntimeResult, error) {
 	rt := scriptrt.NewRuntime(logger)
 	infra.Runtime = rt
 
 	l := modules.NewLoader(moduleSpecs(parsed, infra, additionalModuleSpecConstructors...)...)
 	loaded, err := l.LoadAll()
 	if err != nil {
-		return nil, nil, nil, err
+		return tenantRuntimeResult{}, err
 	}
 
 	featuresByName := map[string]modules.ModuleFeatures{}
@@ -1296,7 +1209,7 @@ func constructTenantRuntime(
 		}
 	}
 	rt.LoadModules(scriptrt.NewModules(moduleOpts...))
-	return rt, featuresByName, configuredButSkipped(l, parsed, loaded), nil
+	return tenantRuntimeResult{Runtime: rt, Features: featuresByName, Skipped: configuredButSkipped(l, parsed, loaded)}, nil
 }
 
 // BuildUIRegistryFromTOML constructs modules from TOML purely for UI metadata extraction.

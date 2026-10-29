@@ -37,9 +37,10 @@ type Infra struct {
 	// datacenter, CSP, hostnames. Constructors read it instead of the parsed
 	// file, which stays private to the loader.
 	Config Config
-	// Core is the process Maestro under the static loader and nil under the
-	// dynamic one. A module that needs the process Temporal client or task
-	// queue reads it and reports ErrSingleTenantOnly when it is nil.
+	// Core provides access to the process-level Remediation Orchestrator
+	// instance. The static loader supplies it, but the dynamic loader leaves
+	// it nil. A constructor that needs it calls RequireCore, which returns
+	// ErrSingleTenantOnly when it is nil.
 	Core *core.Maestro
 	// WarnUnresolvedName logs that a module name an operator set loads no
 	// module. The loader sets it for each build and leaves it nil when the
@@ -80,9 +81,9 @@ func (infra Infra) GetWorkflowArgs(ctx context.Context, workflowID, runID string
 
 // RequireCore gates the modules that only run under the static loader: they
 // hold the process Temporal client, start workflows from outside a workflow
-// on the process task queue, take the whole Maestro, or keep process-wide
-// state keyed by module name. Under the dynamic loader they read as not
-// configured, which LoadAll skips.
+// on the process task queue, take the whole core.Maestro, or keep process-wide
+// state keyed by module name. Without Core it returns ErrSingleTenantOnly, so
+// under the dynamic loader they read as not configured and LoadAll skips them.
 func (infra Infra) RequireCore(name string) error {
 	if infra.Core == nil {
 		return fmt.Errorf("%q: %w", name, ErrSingleTenantOnly)

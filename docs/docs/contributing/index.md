@@ -68,7 +68,7 @@ Follow `MODULE_DEVELOPMENT.md` for the full walkthrough. The shape of the work:
 1. Create `modules/<name>/` with a config struct that implements `Validate()`.
 2. Define Temporal activities and register them with `temporalutil.RegisterActivity`.
 3. Implement the `scriptrt.Module` interface to expose Starlark bindings.
-4. Register the module so Maestro can load it. This is two small hookups: declare its config in an `init.go` with `modules.RegisterModuleDescriptor`, and add a `NewModuleSpec` entry that constructs it in `moduleloader/moduleloader_tomldynamic.go`.
+4. Register the module so Remediation Orchestrator can load it. In an `init.go` in its package, call `modules.RegisterConstruct` with the module's name and a constructor that builds it from its config. Step 6 of `MODULE_DEVELOPMENT.md` shows the call. Onboarding knows the module only once you also call `modules.RegisterModuleDescriptor` with its config parser and form, as `modules/ssh/init.go` does.
 
 Prefer moving reusable, cross-environment behavior into Go modules and keeping environment-specific policy in Starlark. See the [Architecture](/docs/concepts/architecture) and [Concepts](/docs/concepts) pages for that trade-off.
 

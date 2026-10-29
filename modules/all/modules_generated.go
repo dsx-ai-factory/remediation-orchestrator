@@ -8,12 +8,23 @@
 package all
 
 import (
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/datainsight"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/firebird"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nebius"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ociobjectstorage"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocisr"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/providerrecidivism"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/redfish"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/runbooks"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/validation"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"

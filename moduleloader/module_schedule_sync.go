@@ -536,9 +536,11 @@ func (m *ModuleScheduleSyncWorkflow) syncModuleSchedules(wctx workflow.Context) 
 // on the given worker and returns the workflow holder used to create the bootstrap schedule.
 // Entrypoint-based schedules are synced directly via the store. Tenant module
 // schedules retain their existing static/dynamic sources. Materialized-view
-// declarations follow the configured module-loading mode.
+// declarations follow the configured module-loading mode. The configured
+// modules a tenant build skips are logged to logger.
 func RegisterModuleScheduleSync(
 	w worker.Worker,
+	logger *slog.Logger,
 	ts tenantstore.TenantStore,
 	dcg DynamicConfigGetter,
 	s store.Store,
@@ -561,7 +563,7 @@ func RegisterModuleScheduleSync(
 		materializedViewManager: materializedViewManager,
 		dynamicLoading:          dynamicLoading,
 		opts:                    opts,
-		skips:                   parsedOpts.skipReporterOrDefault(slog.Default()),
+		skips:                   parsedOpts.skipReporterOrDefault(logger),
 	}
 
 	msw := &ModuleScheduleSyncWorkflow{tenantWorkflowExecutor: tenantWorkflowExecutor}
