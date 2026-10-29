@@ -1698,6 +1698,19 @@ func (s *Store) GetTests(ctx context.Context, opts GetTestsOptions) (*GetTestsRe
 		timeFilterClause = "AND s.test_timestamp BETWEEN @from_time AND @to_time"
 	}
 
+	// Added only when set: the generic plan of a cached prepared statement cannot
+	// fold `@x = '' OR ...`, so it plans the whole tenant as a handful of rows.
+	textFilterClause := ""
+	if opts.HostnameFilter != "" {
+		textFilterClause += "AND n.hostname ~* @hostname\n\t\t  "
+	}
+	if opts.TestNameFilter != "" {
+		textFilterClause += "AND r.test_name ~* @test_name\n\t\t  "
+	}
+	if opts.RunIDFilter != "" {
+		textFilterClause += "AND s.run_id ~* @run_id\n\t\t  "
+	}
+
 	countQuery := fmt.Sprintf(`
 		WITH %s
 		SELECT COUNT(*)
@@ -1708,12 +1721,10 @@ func (s *Store) GetTests(ctx context.Context, opts GetTestsOptions) (*GetTestsRe
 		LEFT JOIN screentest_test_failures f ON f.result_id = r.id AND f.tenant_uuid = @tenant_uuid
 		WHERE n.tenant_uuid = @tenant_uuid
 		  AND %s
-		  AND (@hostname = '' OR n.hostname ~* @hostname)
-		  AND (@test_name = '' OR r.test_name ~* @test_name)
-		  AND (@run_id = '' OR s.run_id ~* @run_id)
 		  %s
 		  %s
-	`, parentWorkflowLookupCTE, statusFilterClause, timeFilterClause, tagFilterClause)
+		  %s
+	`, parentWorkflowLookupCTE, statusFilterClause, textFilterClause, timeFilterClause, tagFilterClause)
 
 	args := pgx.NamedArgs{
 		"tenant_uuid": tenantUUID,
@@ -1765,16 +1776,14 @@ func (s *Store) GetTests(ctx context.Context, opts GetTestsOptions) (*GetTestsRe
 		LEFT JOIN screentest_test_failures f ON f.result_id = r.id AND f.tenant_uuid = @tenant_uuid
 		WHERE n.tenant_uuid = @tenant_uuid
 		  AND %s
-		  AND (@hostname = '' OR n.hostname ~* @hostname)
-		  AND (@test_name = '' OR r.test_name ~* @test_name)
-		  AND (@run_id = '' OR s.run_id ~* @run_id)
+		  %s
 		  %s
 		  %s
 		-- Tiebreaker: the failures LEFT JOIN fans out to |nodes|x|failures| rows per result;
 		-- (r.id, n.id, f.id) is unique per output row because each is a bigserial PK.
 		ORDER BY %s %s, r.id ASC, n.id ASC, f.id ASC
 		LIMIT @limit OFFSET @offset
-	`, parentWorkflowLookupCTE, statusFilterClause, timeFilterClause, tagFilterClause, sortCol, sortDir)
+	`, parentWorkflowLookupCTE, statusFilterClause, textFilterClause, timeFilterClause, tagFilterClause, sortCol, sortDir)
 
 	rows, err := s.pool.Query(ctx, dataQuery, args)
 	if err != nil {
