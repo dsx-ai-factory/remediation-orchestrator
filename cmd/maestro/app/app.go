@@ -334,9 +334,10 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	// The environment ID comes from deployment configuration rather than tenant data,
 	// so it remains stable as tenants are onboarded or updated.
 	telemetry.SetupOTelSDK(context.Background(), telemetry.OTelConfig{
-		MetricsEndpoint: maestroConfig.OpenTelemetryMetricsDestination,
-		TracesEndpoint:  maestroConfig.OpenTelemetryTracesDestination,
-		EnvironmentID:   maestroConfig.EnvironmentID,
+		MetricsEndpoint:   maestroConfig.OpenTelemetryMetricsDestination,
+		TracesEndpoint:    maestroConfig.OpenTelemetryTracesDestination,
+		EnvironmentID:     maestroConfig.EnvironmentID,
+		ContextAttributes: tenantcontext.MetricAttributesFromContext,
 	})
 
 	tenantWorkflowExecutor := workflowexec.NewTenantExecutor(workflowexec.ModeForDynamicLoading(maestroConfig.EnableDynamicModules))
@@ -565,7 +566,12 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	temporalWorker := worker.NewTemporalWorker(
 		c,
 		core.ScriptWorkflowName,
-		worker.WithInterceptors(activityMetricsInterceptor),
+		worker.WithInterceptors(
+			activityMetricsInterceptor,
+			telemetry.NewMetricTagsInterceptor(
+				tenantcontext.MetricAttributesFromWorkflowContext,
+				tenantcontext.MetricAttributesFromContext),
+		),
 		worker.WithTuner(resourceBasedWorkerTuner),
 		worker.WithMaxConcurrentTaskPollers(maestroConfig.TemporalTaskPollerCount),
 		worker.WithEnableSessions(),

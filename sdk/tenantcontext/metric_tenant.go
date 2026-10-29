@@ -4,7 +4,11 @@
 package tenantcontext
 
 import (
+	"context"
 	"sync/atomic"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
@@ -44,6 +48,26 @@ func ResolveMetricTenant(tenantIdentity identity.TenantIdentity) string {
 		return *processMetricTenant.Load()
 	}
 	return tenantIdentity.TenantID
+}
+
+// MetricAttributesFromContext returns the tenant attribute derived from ctx,
+// or nil when ctx carries no tenant.
+func MetricAttributesFromContext(ctx context.Context) []attribute.KeyValue {
+	return metricAttributes(ExecutionTenantIdentityFromContext(ctx))
+}
+
+// MetricAttributesFromWorkflowContext returns the tenant attribute derived from
+// a workflow context, or nil when it carries no tenant.
+func MetricAttributesFromWorkflowContext(ctx workflow.Context) []attribute.KeyValue {
+	return metricAttributes(ExecutionTenantIdentityFromWorkflowContext(ctx))
+}
+
+func metricAttributes(tenantIdentity identity.TenantIdentity) []attribute.KeyValue {
+	label := ResolveMetricTenant(tenantIdentity)
+	if label == "" {
+		return nil
+	}
+	return []attribute.KeyValue{attribute.String("tenant", label)}
 }
 
 // IsDefaultMetricTenant reports whether the identity identifies the default

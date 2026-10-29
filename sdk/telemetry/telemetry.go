@@ -32,6 +32,9 @@ type OTelConfig struct {
 	MetricsEndpoint string
 	TracesEndpoint  string
 	EnvironmentID   string
+	// ContextAttributes adds attributes from the recording context to synchronous
+	// metric measurements and newly started spans.
+	ContextAttributes ExtractAttrs
 }
 
 // SetupOTelSDK bootstraps the OpenTelemetry pipeline.
@@ -63,7 +66,7 @@ func SetupOTelSDK(ctx context.Context, cfg OTelConfig) (shutdown func(context.Co
 	otel.SetTextMapPropagator(prop)
 
 	// Set up trace provider.
-	tracerProvider, err := newTraceProvider(ctx, cfg.TracesEndpoint, res)
+	tracerProvider, err := newTraceProvider(ctx, cfg.TracesEndpoint, res, cfg.ContextAttributes)
 	if err != nil {
 		handleErr(err)
 		return shutdown, h, err
@@ -78,7 +81,11 @@ func SetupOTelSDK(ctx context.Context, cfg OTelConfig) (shutdown func(context.Co
 		return shutdown, h, err
 	}
 	shutdownFuncs = append(shutdownFuncs, meterProvider.Shutdown)
-	otel.SetMeterProvider(meterProvider)
+	if cfg.ContextAttributes != nil {
+		otel.SetMeterProvider(WithContextAttributes(meterProvider, cfg.ContextAttributes))
+	} else {
+		otel.SetMeterProvider(meterProvider)
+	}
 
 	// Start runtime metrics collection
 	err = runtime.Start(runtime.WithMeterProvider(meterProvider))
@@ -100,16 +107,20 @@ func newPropagator() propagation.TextMapPropagator {
 	)
 }
 
-func newTraceProvider(ctx context.Context, endpoint string, res *resource.Resource) (*trace.TracerProvider, error) {
+func newTraceProvider(ctx context.Context, endpoint string, res *resource.Resource, attrs ExtractAttrs) (*trace.TracerProvider, error) {
 	traceExporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpoint(endpoint), otlptracehttp.WithInsecure())
 	if err != nil {
 		return nil, err
 	}
 
-	traceProvider := trace.NewTracerProvider(
+	opts := []trace.TracerProviderOption{
 		trace.WithBatcher(traceExporter, trace.WithBatchTimeout(time.Second)),
 		trace.WithResource(res),
-	)
+	}
+	if attrs != nil {
+		opts = append(opts, trace.WithSpanProcessor(contextAttributesSpanProcessor{attrs: attrs}))
+	}
+	traceProvider := trace.NewTracerProvider(opts...)
 	return traceProvider, nil
 }
 

@@ -4,7 +4,11 @@
 package tenantcontext
 
 import (
+	"context"
+	"slices"
 	"testing"
+
+	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
@@ -83,6 +87,41 @@ func TestResolveMetricTenant(t *testing.T) {
 			tenantIdentity := identity.TenantIdentity{TenantUUID: test.tenantUUID, TenantID: test.tenantID}
 			if got := ResolveMetricTenant(tenantIdentity); got != test.want {
 				t.Errorf("ResolveMetricTenant() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestMetricAttributesFromContext(t *testing.T) {
+	t.Cleanup(func() { ConfigureMetricTenant("", "", "") })
+	ConfigureMetricTenant("configured-default", "", "")
+
+	tests := []struct {
+		name string
+		ctx  context.Context
+		want []attribute.KeyValue
+	}{
+		{
+			name: "no tenant adds no attribute",
+			ctx:  context.Background(),
+			want: nil,
+		},
+		{
+			name: "tenant ID names the tenant",
+			ctx:  WithTenantIDInContext(context.Background(), "tenant-one"),
+			want: []attribute.KeyValue{attribute.String("tenant", "tenant-one")},
+		},
+		{
+			name: "default tenant uses the configured label",
+			ctx:  WithTenantUUIDInContext(context.Background(), tenant.DefaultTenantUUID.String()),
+			want: []attribute.KeyValue{attribute.String("tenant", "configured-default")},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := MetricAttributesFromContext(tt.ctx); !slices.Equal(got, tt.want) {
+				t.Fatalf("MetricAttributesFromContext() = %v, want %v", got, tt.want)
 			}
 		})
 	}
