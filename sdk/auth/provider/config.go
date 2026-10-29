@@ -28,18 +28,19 @@ type Config struct {
 	TeleportIssuer          string
 	TeleportAudience        string
 	TeleportJWKSURL         string
+	TrustedJWTIssuers       string
 }
 
-// Validate rejects provider combinations that rely on incompatible trust boundaries.
-// NVProxy and upstream-validated OIDC trust credentials verified by an ingress
-// proxy; direct Kubernetes callers must not be able to reach those providers.
+// Validate rejects provider combinations that rely on incompatible deployment contracts.
+// NVProxy and OIDC bearer authentication require a proxy to be the only path to
+// the service, while Kubernetes authentication requires callers to reach it directly.
 func (cfg Config) Validate() error {
 	if cfg.EnableKubernetes {
 		if !cfg.DisableNVProxy {
 			return fmt.Errorf("kubernetes authentication requires NVProxy authentication to be disabled")
 		}
 		if cfg.EnableOIDC {
-			return fmt.Errorf("kubernetes authentication cannot be combined with upstream-validated OIDC authentication")
+			return fmt.Errorf("kubernetes authentication cannot be combined with OIDC bearer authentication")
 		}
 	}
 	return nil
@@ -50,12 +51,22 @@ func (cfg Config) Validate() error {
 // through to another provider. When DexIssuerURL is set, Dex bearer-token
 // validation is enabled. When a SessionStore is also
 // provided, session-cookie authentication is prepended before Dex. The
-// upstream-validated OIDC provider is appended after Dex when EnableOIDC
+// OIDC bearer provider is appended after Dex when EnableOIDC
 // is true. The Teleport provider follows when EnableTeleport is true. NVProxy
-// is appended unless DisableNVProxy is true.
+// is appended unless DisableNVProxy is true. OIDC and NVProxy accept only
+// tokens that verify against TrustedJWTIssuers.
 func NewChain(ctx context.Context, cfg Config, logger *slog.Logger) (Chain, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+
+	var issuers trustedIssuers
+	if cfg.EnableOIDC || !cfg.DisableNVProxy {
+		var err error
+		issuers, err = newTrustedIssuers(cfg.TrustedJWTIssuers)
+		if err != nil {
+			return nil, fmt.Errorf("initialize trusted JWT issuers: %w", err)
+		}
 	}
 
 	chain := Chain{}
@@ -92,7 +103,7 @@ func NewChain(ctx context.Context, cfg Config, logger *slog.Logger) (Chain, erro
 	}
 
 	if cfg.EnableOIDC {
-		chain = append(chain, NewOIDC(logger))
+		chain = append(chain, newOIDCBearer(issuers, logger))
 		logger.Info("OIDC auth provider enabled")
 	}
 
@@ -110,7 +121,7 @@ func NewChain(ctx context.Context, cfg Config, logger *slog.Logger) (Chain, erro
 	}
 
 	if !cfg.DisableNVProxy {
-		chain = append(chain, NVProxy{})
+		chain = append(chain, nvProxy{issuers: issuers, logger: logger})
 	}
 	return chain, nil
 }

@@ -495,14 +495,18 @@ def check_authentication(stack):
     ).stdout
     ensure("proxy_pass http://custom-temporal-web:8080;" in custom, "UI service override lost")
     queries = {
-        "nvproxy": '.MAESTRO_DISABLE_NVPROXY_AUTH == "false" and .MAESTRO_REQUIRE_UI_AUTH == "true" and .MAESTRO_AUTHORIZATION_PROVIDER == "rbac" and .MAESTRO_DEX_ISSUER_URL == "" and .MAESTRO_DEX_BACKEND_URL == "" and .MAESTRO_SITE_ADMIN_GROUPS != ""',
-        "teleport": '.MAESTRO_ENABLE_TELEPORT_AUTH == "true" and .MAESTRO_TELEPORT_ISSUER == "teleport.example.org" and (.MAESTRO_TELEPORT_AUDIENCE | endswith(".svc.cluster.local:6787")) and .MAESTRO_DISABLE_NVPROXY_AUTH == "true" and .MAESTRO_REQUIRE_UI_AUTH == "true"',
-        "oidcProxy": '.MAESTRO_ENABLE_OIDC_AUTH == "true" and .MAESTRO_DISABLE_NVPROXY_AUTH == "false" and .MAESTRO_REQUIRE_UI_AUTH == "true" and .MAESTRO_AUTHORIZATION_PROVIDER == "rbac" and .MAESTRO_DEX_ISSUER_URL == ""',
+        "nvproxy": '.MAESTRO_DISABLE_NVPROXY_AUTH == "false" and .MAESTRO_REQUIRE_UI_AUTH == "true" and .MAESTRO_AUTHORIZATION_PROVIDER == "rbac" and .MAESTRO_DEX_ISSUER_URL == "" and .MAESTRO_DEX_BACKEND_URL == "" and .MAESTRO_SITE_ADMIN_GROUPS != "" and (.MAESTRO_TRUSTED_JWT_ISSUERS | fromjson | .[0].issuer) == "https://idp.example.org"',
+        "teleport": '.MAESTRO_ENABLE_TELEPORT_AUTH == "true" and .MAESTRO_TELEPORT_ISSUER == "teleport.example.org" and (.MAESTRO_TELEPORT_AUDIENCE | endswith(".svc.cluster.local:6787")) and .MAESTRO_DISABLE_NVPROXY_AUTH == "true" and .MAESTRO_REQUIRE_UI_AUTH == "true" and .MAESTRO_TRUSTED_JWT_ISSUERS == null',
+        "oidcProxy": '.MAESTRO_ENABLE_OIDC_AUTH == "true" and .MAESTRO_DISABLE_NVPROXY_AUTH == "false" and .MAESTRO_REQUIRE_UI_AUTH == "true" and .MAESTRO_AUTHORIZATION_PROVIDER == "rbac" and .MAESTRO_DEX_ISSUER_URL == "" and (.MAESTRO_TRUSTED_JWT_ISSUERS | fromjson | .[0].issuer) == "https://idp.example.org"',
     }
     for mode in ["nvproxy", "teleport", "oidcProxy"]:
         auth = {"mode": mode, "dex": {"backendUrl": "", "existingSecret": "", "grpcAddress": ""}}
         if mode == "teleport":
             auth["teleport"] = {"appName": "remediation-orchestrator", "issuer": "teleport.example.org"}
+        else:
+            auth["trustedJwtIssuers"] = [
+                {"issuer": "https://idp.example.org", "audience": "nro", "jwksUrl": "https://idp.example.org/keys"}
+            ]
         overlay = {
             "auth": auth,
             "remediation-orchestrator": {

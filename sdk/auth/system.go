@@ -36,7 +36,8 @@ type Config struct {
 	TeleportIssuer          string
 	TeleportAudience        string
 	TeleportJWKSURL         string
-	RequireUIAuth           bool // when true (and DexBackendURL is set), unauthenticated requests redirect to login
+	TrustedJWTIssuers       string // JSON array of {issuer, audience, jwksUrl}; required by NVProxy and OIDC
+	RequireUIAuth           bool   // when true (and DexBackendURL is set), unauthenticated requests redirect to login
 }
 
 // System holds the auth chain and session cleanup lifecycle.
@@ -96,6 +97,7 @@ func Setup(ctx context.Context, cfg Config, sessions session.Store, mux *http.Se
 		TeleportIssuer:          cfg.TeleportIssuer,
 		TeleportAudience:        cfg.TeleportAudience,
 		TeleportJWKSURL:         cfg.TeleportJWKSURL,
+		TrustedJWTIssuers:       cfg.TrustedJWTIssuers,
 	}
 	chain, err := authprovider.NewChain(ctx, chainCfg, logger)
 	if err != nil {

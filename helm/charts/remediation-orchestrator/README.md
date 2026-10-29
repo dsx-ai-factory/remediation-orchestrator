@@ -187,7 +187,7 @@ authentication, exposure and runtime options.
 | `temporal.auth.mode` | `none`, `apiKey` or `mtls`, with the matching Secret references. |
 | `temporal.uiUrl` | Link to the namespace in the Temporal UI; derived when the proxy is on. When set, use an absolute HTTP(S) URL with a host and no query or fragment. Its decoded path must end with `/namespaces/<temporal.namespace>/`, for example `https://temporal.example.org/namespaces/remediation-orchestrator/`, because NRO appends `workflows/<workflow ID>/<run ID>/history` to it. Percent-encoded namespace characters are accepted. |
 | `temporal.ui.service`, `temporal.uiProxy.enabled` | Temporal UI Service and the nginx `/temporal` proxy. `temporal.uiProxy.image` takes exactly one of tag or digest. |
-| `auth.mode`, `auth.dex.*`, `auth.teleport.*` | How users sign in: `dex` (default), `developmentNone`, `nvproxy`, `teleport` or `oidcProxy`. `auth.dex` and `auth.teleport` hold the settings of those two modes; see [Authentication modes](#authentication-modes). |
+| `auth.mode`, `auth.dex.*`, `auth.teleport.*`, `auth.trustedJwtIssuers` | How users sign in: `dex` (default), `developmentNone`, `nvproxy`, `teleport` or `oidcProxy`. `auth.dex` and `auth.teleport` hold the settings of those two modes, and `auth.trustedJwtIssuers` the token issuers of `nvproxy` and `oidcProxy`; see [Authentication modes](#authentication-modes). |
 | `auth.authorizationProvider`, `auth.siteAdminGroups`, `auth.allowEmptySiteAdminGroups` | Who administers NRO; see [Authorization](#authorization). |
 | `config.mode`, `config.toml`, `config.extraToml`, `config.existingConfigMap` | Tenant configuration source. |
 | `relatedEnvironments` | Links to other NRO environments, rendered as `[[environments]]`. |
@@ -230,9 +230,9 @@ proxy or Teleport. In oidcProxy mode it also names the HTTPRoute host when `http
 | --- | --- | --- |
 | `dex` (default) | Users sign in through an existing Dex | NRO, against Dex |
 | `developmentNone` | You run an isolated development cluster | Nobody |
-| `nvproxy` | A proxy forwards the token in the `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie | The proxy |
+| `nvproxy` | A proxy forwards the token in the `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie | The proxy, then NRO against `auth.trustedJwtIssuers` |
 | `teleport` | Teleport application access is the entry point | NRO, against the Teleport cluster's keys |
-| `oidcProxy` | An OIDC-terminating proxy forwards a standard bearer token | The proxy |
+| `oidcProxy` | An OIDC-terminating proxy forwards a standard bearer token | The proxy, then NRO against `auth.trustedJwtIssuers` |
 
 `dex` is the default; use it with an existing Dex. Behind a proxy, use `oidcProxy` for any
 proxy that forwards a standard bearer token; `nvproxy` applies only to a proxy that
@@ -302,7 +302,9 @@ selectors, because an `ipBlock` admits every workload in its range.
 
 `auth.mode: nvproxy` is for a proxy that authenticates users and forwards their identity
 token in the `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie.
-The proxy must set or strip both on every request it forwards. The chart sets
+The proxy must set or strip both on every request it forwards. NRO accepts the token only
+when it verifies against an `auth.trustedJwtIssuers` entry (see [Trusted JWT issuers](#trusted-jwt-issuers)).
+The chart sets
 `MAESTRO_DISABLE_NVPROXY_AUTH=false`,
 `MAESTRO_AUTHORIZATION_PROVIDER` from `auth.authorizationProvider` and
 `MAESTRO_SITE_ADMIN_GROUPS` (see [Authorization](#authorization)), and leaves every Dex
@@ -321,7 +323,7 @@ audience. The chart sets:
 | `MAESTRO_ENABLE_TELEPORT_AUTH` | `true` |
 | `MAESTRO_TELEPORT_ISSUER` | `auth.teleport.issuer` |
 | `MAESTRO_TELEPORT_AUDIENCE` | `auth.teleport.audience` (no surrounding whitespace; the binary rejects a blank value), else `http://<frontend Service>.<namespace>.svc.<auth.teleport.clusterDomain>:<port>` |
-| `MAESTRO_TELEPORT_JWKS_URL` | `auth.teleport.jwksUrl`, only when set: an `https://` URL, or `http://` on `localhost`, `127.0.0.1` or `[::1]` only, as the binary requires, with no user information, query or fragment; otherwise the binary uses `https://<issuer>/.well-known/jwks.json` |
+| `MAESTRO_TELEPORT_JWKS_URL` | `auth.teleport.jwksUrl`, only when set: an `https://` URL, or `http://` on `localhost`, `127.0.0.1`, `[::1]` or an in-cluster Service host ending in `.svc` or `.svc.cluster.local`, as the binary requires, with no user information, query or fragment; otherwise the binary uses `https://<issuer>/.well-known/jwks.json` |
 
 The frontend Service is the nginx proxy Service when `temporal.uiProxy.enabled` is true;
 otherwise, it is the NRO Service. The chart gives it the required annotation
@@ -345,7 +347,9 @@ NRO reads the claims of the first token it finds in the `Authorization` header, 
 `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie, in that order. The proxy must
 validate or strip all three before forwarding the request. An Envoy Gateway
 `SecurityPolicy` does this when its JWT provider extracts tokens from all three and its
-authorization denies requests without a valid token.
+authorization denies requests without a valid token. NRO also accepts each of these tokens
+only when it verifies against an `auth.trustedJwtIssuers` entry (see
+[Trusted JWT issuers](#trusted-jwt-issuers)).
 
 The NVProxy provider stays on because an OIDC proxy can carry a browser session in a cookie
 alone: an Envoy Gateway `SecurityPolicy` can name its ID-token cookie `nvproxyIdToken`, and
@@ -359,15 +363,34 @@ and is where a Gateway policy usually attaches; the chart does not require it. F
 Gateway, select the Envoy data plane pods in `ingressPeers`. The Temporal UI proxy is
 allowed; nginx forwards the cookie and `Authorization` header to the authorization check.
 
+### Trusted JWT issuers
+
+`nvproxy` and `oidcProxy` require at least one `auth.trustedJwtIssuers` entry; every other
+mode rejects the key. NRO accepts a forwarded token only when the entry for its issuer verifies
+its RS256 or ES256 signature with the keys at `jwksUrl`, its `issuer`, its `audience`, and its
+expiry. List every issuer whose tokens the proxy forwards, once each:
+
+```yaml
+auth:
+  trustedJwtIssuers:
+    - issuer: https://idp.example.org
+      audience: remediation-orchestrator
+      jwksUrl: https://idp.example.org/keys
+```
+
+`jwksUrl` must use `https://`, or `http://` on `localhost`, `127.0.0.1`, `[::1]` or an
+in-cluster Service host ending in `.svc` or `.svc.cluster.local`, with no user information,
+query or fragment. The chart passes the list to `MAESTRO_TRUSTED_JWT_ISSUERS` as JSON.
+
 ### Environment by mode
 
-| `auth.mode` | `MAESTRO_DISABLE_NVPROXY_AUTH` | `MAESTRO_ENABLE_OIDC_AUTH` | `MAESTRO_ENABLE_TELEPORT_AUTH` | `MAESTRO_REQUIRE_UI_AUTH` | `MAESTRO_AUTHORIZATION_PROVIDER` |
-| --- | --- | --- | --- | --- | --- |
-| `dex` | `true` | `false` | `false` | `true` | `auth.authorizationProvider` |
-| `developmentNone` | `true` | `false` | `false` | `false` | `none` |
-| `nvproxy` | `false` | `false` | `false` | `true` | `auth.authorizationProvider` |
-| `teleport` | `true` | `false` | `true` | `true` | `auth.authorizationProvider` |
-| `oidcProxy` | `false` | `true` | `false` | `true` | `auth.authorizationProvider` |
+| `auth.mode` | `MAESTRO_DISABLE_NVPROXY_AUTH` | `MAESTRO_ENABLE_OIDC_AUTH` | `MAESTRO_ENABLE_TELEPORT_AUTH` | `MAESTRO_TRUSTED_JWT_ISSUERS` | `MAESTRO_REQUIRE_UI_AUTH` | `MAESTRO_AUTHORIZATION_PROVIDER` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `dex` | `true` | `false` | `false` | unset | `true` | `auth.authorizationProvider` |
+| `developmentNone` | `true` | `false` | `false` | unset | `false` | `none` |
+| `nvproxy` | `false` | `false` | `false` | `auth.trustedJwtIssuers` | `true` | `auth.authorizationProvider` |
+| `teleport` | `true` | `false` | `true` | unset | `true` | `auth.authorizationProvider` |
+| `oidcProxy` | `false` | `true` | `false` | `auth.trustedJwtIssuers` | `true` | `auth.authorizationProvider` |
 
 `MAESTRO_REQUIRE_UI_AUTH=true` sends unauthenticated browsers to the Dex login only in dex
 mode; in the proxy modes its effect is that the REPL refuses a caller without an identity
@@ -648,7 +671,7 @@ peer routing or TLS work live.
 | Pod security | By default the pod runs non-root (UID 10001) with a read-only root filesystem, dropped capabilities, the RuntimeDefault seccomp profile and no service-account token; Module RBAC below mounts one. You may add fields, but the chart rejects `runAsNonRoot` other than true, a seccomp profile other than RuntimeDefault or Localhost, a writable root filesystem, privilege escalation and a `capabilities.drop` without `ALL`. | `podSecurityContext`, `securityContext` |
 | Module RBAC | `kubernetesAccess.enabled` adds a namespace-scoped Role and mounts the token. Rules are required; wildcards and nonResourceURLs are rejected, and no ClusterRole is made. | `kubernetesAccess` |
 | Disruption budget | `enabled: auto` creates the budget only when `replicaCount > 1`; `true` requires at least two replicas. Set exactly one of `minAvailable` and `maxUnavailable`, and the other to `null`. | `podDisruptionBudget` |
-| NetworkPolicy | Off by default. The [proxy modes](#the-proxy-modes) require it with `ingressPeers` and also check each peer. It needs a CNI that enforces NetworkPolicy. An empty `ingressPeers` allows all sources; extension ports follow it unless they set `ingressFrom: any` or `portPeers` ([Extensions](#extensions)). With `restrictEgress: true` an empty `egress` list denies all egress, so list DNS, PostgreSQL, Temporal, Dex, telemetry and module targets. Allow the helm test pod (`app.kubernetes.io/component: test`) as an ingress peer, and Prometheus when the ServiceMonitor is on. `/metrics` shares the HTTP port, so in the proxy modes a scrape peer also reaches the port the identity layer guards; the chart never adds one, so decide whether to admit Prometheus there. | `networkPolicy` |
+| NetworkPolicy | Off by default. The [proxy modes](#the-proxy-modes) require it with `ingressPeers` and also check each peer. It needs a CNI that enforces NetworkPolicy. An empty `ingressPeers` allows all sources; extension ports follow it unless they set `ingressFrom: any` or `portPeers` ([Extensions](#extensions)). With `restrictEgress: true` an empty `egress` list denies all egress, so list DNS, PostgreSQL, Temporal, Dex, trusted JWT issuer JWKS URLs, telemetry and module targets. Allow the helm test pod (`app.kubernetes.io/component: test`) as an ingress peer, and Prometheus when the ServiceMonitor is on. `/metrics` shares the HTTP port, so in the proxy modes a scrape peer also reaches the port the identity layer guards; the chart never adds one, so decide whether to admit Prometheus there. | `networkPolicy` |
 | Extra env and volumes | `extraEnvFrom` supplies module variables; explicit chart, extension and `extraEnv` entries take precedence over it. Database, Dex and Temporal credentials come from their dedicated Secret references, not `extraEnvFrom`. `extraEnv` names must be unique, cannot start with `MAESTRO_` and cannot repeat an extension's env name. `extraVolumes` cannot use `tmp`, `config`, `temporal-tls` or an extension's volume names, and `extraVolumeMounts` cannot overlap the chart's paths or an extension's mounts. | `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts` |
 | ServiceMonitor | Scrapes `GET /metrics` on the `http` port of the NRO Service. Requires the cluster (or `--api-versions`) to report `monitoring.coreos.com/v1/ServiceMonitor`; the bare group is not enough, and enabling it without that API fails the render. | `metrics.serviceMonitor` |
 | HTTPRoute | Requires the cluster (or `--api-versions`) to report `gateway.networking.k8s.io/v1/HTTPRoute`; enabling it without that API fails the render. | `httpRoute` |

@@ -113,7 +113,7 @@ These terms matter when you configure specific modules, connections or exposure.
 | Agent | The `agent` binary from the application source (`cmd/agent/`). It runs next to a NICo instance and relays NRO's requests to it |
 | Agent call-home | A mode in which the Agent dials NRO over mTLS gRPC instead of NRO dialing the data hall |
 | DSN | Data source name: a database connection string, such as a `postgresql://` URI |
-| JWKS | JSON Web Key Set: the public keys that verify a signed token. In `teleport` mode, NRO verifies tokens against the Teleport cluster's JWKS |
+| JWKS | JSON Web Key Set: the public keys that verify a signed token. In `teleport` mode, NRO verifies tokens against the Teleport cluster's JWKS, and in `nvproxy` and `oidcProxy` modes against each `auth.trustedJwtIssuers` entry's JWKS |
 | pgx | The Go PostgreSQL driver NRO uses. It accepts connection-string parameters that libpq tools such as `psql` reject |
 | REPL | NRO's interactive Starlark session (read-eval-print loop) |
 | SNI | Server Name Indication: the host name a TLS client sends in its handshake. A TLS-passthrough Gateway routes by it |

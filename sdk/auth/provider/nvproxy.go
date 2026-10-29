@@ -4,9 +4,8 @@
 package provider
 
 import (
+	"log/slog"
 	"net/http"
-
-	"github.com/golang-jwt/jwt/v4"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 )
@@ -14,27 +13,42 @@ import (
 // nameNVProxy identifies the NVProxy provider on the profile page.
 const nameNVProxy = "NVProxy"
 
-// NVProxy extracts identity from tokens forwarded by the NVProxy reverse
-// proxy. NVProxy handles verification; we do an unverified parse to read
-// claims only.
-type NVProxy struct{}
+// nvProxy reads identity from tokens forwarded by a trusted ingress proxy,
+// after verifying them against the trusted issuers.
+type nvProxy struct {
+	issuers trustedIssuers
+	logger  *slog.Logger
+}
 
-func (NVProxy) Authenticate(r *http.Request) (*token.Authentication, bool) {
+func (p nvProxy) Authenticate(r *http.Request) (*token.Authentication, bool) {
 	// API clients pass the proxy token in this header.
 	if t := r.Header.Get("X-Nvproxy-Auth-Token"); t != "" {
-		if c := claimsFromUnverifiedJWT(t); c != nil {
+		if c := p.verify(r, "header", t); c != nil {
 			return nvproxyAuthentication(c, t), true
 		}
 	}
 
 	// Cookie set by NVProxy for web UI sessions
 	if cookie, err := r.Cookie("nvproxyIdToken"); err == nil && cookie.Value != "" {
-		if c := claimsFromUnverifiedJWT(cookie.Value); c != nil {
+		if c := p.verify(r, "cookie", cookie.Value); c != nil {
 			return nvproxyAuthentication(c, cookie.Value), true
 		}
 	}
 
 	return nil, false
+}
+
+func (p nvProxy) verify(r *http.Request, location, raw string) *token.Claims {
+	claims, err := p.issuers.verify(r.Context(), raw)
+	if err != nil {
+		p.logger.Warn("nvproxy jwt validation failed",
+			slog.String("location", location),
+			slog.String("error", err.Error()),
+			slog.String("path", r.URL.Path),
+			slog.String("remote", r.RemoteAddr))
+		return nil
+	}
+	return claims
 }
 
 func nvproxyAuthentication(claims *token.Claims, rawToken string) *token.Authentication {
@@ -43,82 +57,5 @@ func nvproxyAuthentication(claims *token.Claims, rawToken string) *token.Authent
 		Mechanism:  nameNVProxy,
 		RawToken:   rawToken,
 		AuthHeader: "X-Nvproxy-Auth-Token: " + rawToken,
-	}
-}
-
-func claimsFromUnverifiedJWT(raw string) *token.Claims {
-	mapClaims := parseUnverifiedJWT(raw)
-	if mapClaims == nil {
-		return nil
-	}
-
-	authorizedParty, _ := mapClaims["azp"].(string)
-	applicationID, _ := mapClaims["appid"].(string)
-	email, _ := mapClaims["email"].(string)
-	if email == "" {
-		if authorizedParty != "" {
-			email = "azp:" + authorizedParty
-		} else if applicationID != "" {
-			email = "appid:" + applicationID
-		}
-	}
-	if email == "" {
-		return nil
-	}
-
-	name, _ := mapClaims["name"].(string)
-
-	return &token.Claims{
-		Email:           email,
-		Name:            name,
-		Groups:          stringSliceFromClaim(mapClaims["groups"]),
-		Roles:           stringSliceFromClaim(mapClaims["roles"]),
-		AuthorizedParty: authorizedParty,
-		ApplicationID:   applicationID,
-	}
-}
-
-func issuerFromUnverifiedJWT(raw string) string {
-	issuer, _ := parseUnverifiedJWT(raw)["iss"].(string)
-	return issuer
-}
-
-func parseUnverifiedJWT(raw string) jwt.MapClaims {
-	parser := &jwt.Parser{}
-	t, _, err := parser.ParseUnverified(raw, jwt.MapClaims{})
-	if err != nil {
-		return nil
-	}
-
-	mapClaims, ok := t.Claims.(jwt.MapClaims)
-	if !ok {
-		return nil
-	}
-	return mapClaims
-}
-
-func stringSliceFromClaim(raw any) []string {
-	switch values := raw.(type) {
-	case []any:
-		out := make([]string, 0, len(values))
-		for _, v := range values {
-			s, ok := v.(string)
-			if !ok || s == "" {
-				continue
-			}
-			out = append(out, s)
-		}
-		return out
-	case []string:
-		out := make([]string, 0, len(values))
-		for _, s := range values {
-			if s == "" {
-				continue
-			}
-			out = append(out, s)
-		}
-		return out
-	default:
-		return nil
 	}
 }

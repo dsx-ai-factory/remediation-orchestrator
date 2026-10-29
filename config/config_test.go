@@ -234,7 +234,7 @@ func TestNVProxyRequiresExplicitTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg := configFromArgs(t); !cfg.DisableNVProxyAuth {
-		t.Fatal("unverified proxy identities are enabled by default")
+		t.Fatal("NVProxy authentication is enabled by default")
 	}
 	if cfg := configFromArgs(t, "--disable-nvproxy-auth=false"); cfg.DisableNVProxyAuth {
 		t.Fatal("explicit validating-proxy opt-in was ignored")
@@ -242,12 +242,17 @@ func TestNVProxyRequiresExplicitTrust(t *testing.T) {
 }
 
 func TestOIDCAuthenticationConfiguration(t *testing.T) {
+	issuers := `[{"issuer":"https://issuer.example.org","audience":"maestro","jwksUrl":"https://issuer.example.org/keys"}]`
 	t.Setenv("MAESTRO_ENABLE_OIDC_AUTH", "true")
+	t.Setenv("MAESTRO_TRUSTED_JWT_ISSUERS", issuers)
 
 	cfg := configFromArgs(t)
 
 	if !cfg.EnableOIDCAuth {
 		t.Fatal("EnableOIDCAuth = false, want true")
+	}
+	if cfg.TrustedJWTIssuers != issuers {
+		t.Fatalf("TrustedJWTIssuers = %q, want %q", cfg.TrustedJWTIssuers, issuers)
 	}
 }
 

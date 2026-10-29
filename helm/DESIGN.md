@@ -295,7 +295,8 @@ The `helm/` directory is the Bazel module `nro_helm`; [BAZEL.md](BAZEL.md) shows
   ([Authorization](charts/remediation-orchestrator/README.md#authorization)).
 - In nvproxy, oidcProxy and teleport modes, the identity layer in front of NRO
   authenticates users. In teleport mode, NRO verifies a JWT that only the Teleport agent
-  is meant to present. The NRO chart requires an enabled NetworkPolicy with restricted
+  is meant to present. In nvproxy and oidcProxy modes, NRO also verifies the forwarded
+  token against `auth.trustedJwtIssuers`. The NRO chart requires an enabled NetworkPolicy with restricted
   peers and a ClusterIP Service. It rejects Ingress and requires REPL sessions to refuse
   requests without an identity
   ([the proxy modes](charts/remediation-orchestrator/README.md#the-proxy-modes)).

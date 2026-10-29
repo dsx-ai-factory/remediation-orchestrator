@@ -82,7 +82,7 @@ func TestConfigValidate(t *testing.T) {
 			name: "NVProxy without Kubernetes",
 		},
 		{
-			name:   "upstream-validated OIDC without Kubernetes",
+			name:   "OIDC bearer without Kubernetes",
 			config: Config{EnableOIDC: true, DisableNVProxy: true},
 		},
 		{
@@ -95,9 +95,9 @@ func TestConfigValidate(t *testing.T) {
 			wantErr: "kubernetes authentication requires NVProxy authentication to be disabled",
 		},
 		{
-			name:    "Kubernetes with upstream-validated OIDC",
+			name:    "Kubernetes with OIDC bearer",
 			config:  Config{EnableKubernetes: true, DisableNVProxy: true, EnableOIDC: true},
-			wantErr: "kubernetes authentication cannot be combined with upstream-validated OIDC authentication",
+			wantErr: "kubernetes authentication cannot be combined with OIDC bearer authentication",
 		},
 		{
 			name:    "Kubernetes with both proxy providers",
@@ -146,9 +146,9 @@ func TestNewChainRejectsUnsafeKubernetesProviderCombinations(t *testing.T) {
 			wantErr: "kubernetes authentication requires NVProxy authentication to be disabled",
 		},
 		{
-			name:    "upstream-validated OIDC",
+			name:    "OIDC bearer",
 			config:  Config{EnableKubernetes: true, DisableNVProxy: true, EnableOIDC: true},
-			wantErr: "kubernetes authentication cannot be combined with upstream-validated OIDC authentication",
+			wantErr: "kubernetes authentication cannot be combined with OIDC bearer authentication",
 		},
 	}
 	for _, tt := range tests {
@@ -175,6 +175,71 @@ func TestNewChainRequiresKubernetesVerificationConfiguration(t *testing.T) {
 	}
 }
 
+func TestNewChainTrustedJWTIssuers(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  Config
+		wantErr string
+	}{
+		{
+			name:    "NVProxy without issuers",
+			wantErr: "trusted JWT issuers are required",
+		},
+		{
+			name:    "OIDC without issuers",
+			config:  Config{DisableNVProxy: true, EnableOIDC: true},
+			wantErr: "trusted JWT issuers are required",
+		},
+		{
+			name:    "empty issuer list",
+			config:  Config{TrustedJWTIssuers: "[]"},
+			wantErr: "trusted JWT issuers are required",
+		},
+		{
+			name:    "malformed JSON",
+			config:  Config{TrustedJWTIssuers: `{"issuer":`},
+			wantErr: "parse trusted JWT issuers",
+		},
+		{
+			name:    "missing audience",
+			config:  Config{TrustedJWTIssuers: `[{"issuer":"https://issuer.example.org","jwksUrl":"https://issuer.example.org/keys"}]`},
+			wantErr: "issuer, audience and jwksUrl are required",
+		},
+		{
+			name:    "public HTTP JWKS URL",
+			config:  Config{TrustedJWTIssuers: `[{"issuer":"https://issuer.example.org","audience":"maestro","jwksUrl":"http://issuer.example.org/keys"}]`},
+			wantErr: "JWKS URL must use HTTPS",
+		},
+		{
+			name:   "in-cluster HTTP JWKS URL",
+			config: Config{TrustedJWTIssuers: `[{"issuer":"https://maestro.example.org/auth/dex","audience":"maestro","jwksUrl":"http://dex.maestro.svc:5556/auth/dex/keys"}]`},
+		},
+		{
+			name:    "duplicate issuer",
+			config:  Config{TrustedJWTIssuers: `[{"issuer":"https://issuer.example.org","audience":"maestro","jwksUrl":"https://issuer.example.org/keys"},{"issuer":"https://issuer.example.org","audience":"other","jwksUrl":"https://issuer.example.org/keys"}]`},
+			wantErr: `trusted JWT issuer 1: issuer "https://issuer.example.org" is already listed`,
+		},
+		{
+			name:   "ignored without NVProxy or OIDC",
+			config: Config{DisableNVProxy: true, TrustedJWTIssuers: `{"issuer":`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewChain(t.Context(), tt.config, slogt.New(t))
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("NewChain() error = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("NewChain() error = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestNewChainOIDCConfiguration(t *testing.T) {
 	t.Run("disabled", func(t *testing.T) {
 		chain, err := NewChain(t.Context(), Config{DisableNVProxy: true}, slogt.New(t))
@@ -187,53 +252,54 @@ func TestNewChainOIDCConfiguration(t *testing.T) {
 	})
 
 	t.Run("enabled before NVProxy", func(t *testing.T) {
-		chain, err := NewChain(t.Context(), Config{EnableOIDC: true}, slogt.New(t))
+		chain, err := NewChain(t.Context(), Config{
+			EnableOIDC:        true,
+			TrustedJWTIssuers: trustedIssuersJSON(t, newTestIssuer(t)),
+		}, slogt.New(t))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(chain) != 2 {
 			t.Fatalf("provider count = %d, want 2", len(chain))
 		}
-		if _, ok := chain[0].(*OIDC); !ok {
-			t.Fatalf("first provider = %T, want *OIDC", chain[0])
+		if _, ok := chain[0].(*oidcBearer); !ok {
+			t.Fatalf("first provider = %T, want *oidcBearer", chain[0])
 		}
-		if _, ok := chain[1].(NVProxy); !ok {
+		if _, ok := chain[1].(nvProxy); !ok {
 			t.Fatalf("second provider = %T, want NVProxy", chain[1])
 		}
 	})
 }
 
 func TestDexOIDCRouting(t *testing.T) {
-	newChain := func(t *testing.T, enableOIDC bool, logger *slog.Logger) (Chain, *mockoidc.Server) {
+	// The foreign issuer is the trusted OIDC issuer.
+	newChain := func(t *testing.T, enableOIDC bool, logger *slog.Logger) (Chain, *mockoidc.Server, *mockoidc.Server) {
 		t.Helper()
 
 		dex := mockoidc.New(mockoidc.Config{ClientID: "dex-client"})
 		t.Cleanup(dex.Close)
+		foreign := newTestIssuer(t)
 		chain, err := NewChain(t.Context(), Config{
-			DexIssuerURL:   dex.IssuerURL(),
-			DexClientID:    "dex-client",
-			DisableNVProxy: true,
-			EnableOIDC:     enableOIDC,
+			DexIssuerURL:      dex.IssuerURL(),
+			DexClientID:       "dex-client",
+			DisableNVProxy:    true,
+			EnableOIDC:        enableOIDC,
+			TrustedJWTIssuers: trustedIssuersJSON(t, foreign),
 		}, logger)
 		if err != nil {
 			t.Fatalf("NewChain() error = %v", err)
 		}
-		return chain, dex
+		return chain, dex, foreign
 	}
 
 	t.Run("foreign issuer bypasses Dex validation", func(t *testing.T) {
 		var logs bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		chain, dex := newChain(t, true, logger)
-		foreign := mockoidc.New(mockoidc.Config{})
-		t.Cleanup(foreign.Close)
-		rawToken, err := foreign.SignToken(jwt.MapClaims{
-			"iss":   foreign.IssuerURL(),
+		chain, dex, foreign := newChain(t, true, logger)
+		rawToken := makeTestToken(t, foreign, jwt.MapClaims{
 			"email": "service@example.com",
+			"exp":   time.Now().Add(time.Hour).Unix(),
 		})
-		if err != nil {
-			t.Fatalf("SignToken() error = %v", err)
-		}
 
 		for range 2 {
 			request := httptest.NewRequest(http.MethodGet, "/scripts", nil)
@@ -254,8 +320,27 @@ func TestDexOIDCRouting(t *testing.T) {
 		}
 	})
 
+	t.Run("unverified foreign token gets no identity", func(t *testing.T) {
+		chain, dex, foreign := newChain(t, true, slogt.New(t))
+		request := httptest.NewRequest(http.MethodGet, "/scripts", nil)
+		request.Header.Set("Authorization", "Bearer "+forgeTestToken(t, jwt.MapClaims{
+			"iss":    foreign.IssuerURL(),
+			"aud":    testTrustedAudience,
+			"email":  "admin@example.com",
+			"groups": []any{"site-admins"},
+			"exp":    time.Now().Add(time.Hour).Unix(),
+		}))
+
+		if authn := chain.Authenticate(request); authn != nil {
+			t.Fatalf("Authenticate() = %+v, want rejected credential", authn)
+		}
+		if got := dex.JWKSRequestCount(); got != 0 {
+			t.Errorf("Dex JWKS requests = %d, want 0", got)
+		}
+	})
+
 	t.Run("Dex issuer uses Dex validation", func(t *testing.T) {
-		chain, dex := newChain(t, true, slogt.New(t))
+		chain, dex, _ := newChain(t, true, slogt.New(t))
 		rawToken, err := dex.SignToken(jwt.MapClaims{
 			"iss":   dex.IssuerURL(),
 			"sub":   "user",
@@ -279,9 +364,7 @@ func TestDexOIDCRouting(t *testing.T) {
 	})
 
 	t.Run("Dex issuer validation failure does not fall through to OIDC", func(t *testing.T) {
-		chain, dex := newChain(t, true, slogt.New(t))
-		foreign := mockoidc.New(mockoidc.Config{})
-		t.Cleanup(foreign.Close)
+		chain, dex, foreign := newChain(t, true, slogt.New(t))
 		rawToken, err := foreign.SignToken(jwt.MapClaims{
 			"iss":   dex.IssuerURL(),
 			"email": "service@example.com",
@@ -303,7 +386,7 @@ func TestDexOIDCRouting(t *testing.T) {
 	t.Run("complete rejection logs one final warning", func(t *testing.T) {
 		var logs bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		chain, _ := newChain(t, true, logger)
+		chain, _, _ := newChain(t, true, logger)
 		request := httptest.NewRequest(http.MethodGet, "/scripts", nil)
 		request.Header.Set("Authorization", "Bearer not-a-jwt")
 
@@ -321,7 +404,7 @@ func TestDexOIDCRouting(t *testing.T) {
 	t.Run("Dex rejection without OIDC still warns", func(t *testing.T) {
 		var logs bytes.Buffer
 		logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		chain, _ := newChain(t, false, logger)
+		chain, _, _ := newChain(t, false, logger)
 		request := httptest.NewRequest(http.MethodGet, "/scripts", nil)
 		request.Header.Set("Authorization", "Bearer not-a-jwt")
 

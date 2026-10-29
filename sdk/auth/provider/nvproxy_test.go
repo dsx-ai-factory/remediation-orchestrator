@@ -10,20 +10,19 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v4"
+	"github.com/neilotoole/slogt"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/mockoidc"
 )
 
-func makeTestToken(t *testing.T, claims jwt.MapClaims) string {
+func newTestNVProxy(t *testing.T, issuers ...*mockoidc.Server) nvProxy {
 	t.Helper()
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	raw, err := token.SignedString([]byte("test-secret"))
-	if err != nil {
-		t.Fatalf("signing token: %v", err)
-	}
-	return raw
+	return nvProxy{issuers: newTestTrustedIssuers(t, issuers...), logger: slogt.New(t)}
 }
 
 func TestNVProxyAuthenticateHeader(t *testing.T) {
-	tok := makeTestToken(t, jwt.MapClaims{
+	issuer := newTestIssuer(t)
+	tok := makeTestToken(t, issuer, jwt.MapClaims{
 		"email": "user@nvidia.com",
 		"exp":   time.Now().Add(time.Hour).Unix(),
 	})
@@ -31,7 +30,7 @@ func TestNVProxyAuthenticateHeader(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("X-Nvproxy-Auth-Token", tok)
 
-	authn, _ := NVProxy{}.Authenticate(r)
+	authn, _ := newTestNVProxy(t, issuer).Authenticate(r)
 	if authn == nil {
 		t.Fatal("expected authentication, got nil")
 	}
@@ -50,7 +49,8 @@ func TestNVProxyAuthenticateHeader(t *testing.T) {
 }
 
 func TestNVProxyAuthenticateCookie(t *testing.T) {
-	token := makeTestToken(t, jwt.MapClaims{
+	issuer := newTestIssuer(t)
+	token := makeTestToken(t, issuer, jwt.MapClaims{
 		"email": "cookie@nvidia.com",
 		"exp":   time.Now().Add(time.Hour).Unix(),
 	})
@@ -58,7 +58,7 @@ func TestNVProxyAuthenticateCookie(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.AddCookie(&http.Cookie{Name: "nvproxyIdToken", Value: token})
 
-	authn, _ := NVProxy{}.Authenticate(r)
+	authn, _ := newTestNVProxy(t, issuer).Authenticate(r)
 	if authn == nil {
 		t.Fatal("expected authentication, got nil")
 	}
@@ -71,11 +71,12 @@ func TestNVProxyAuthenticateCookie(t *testing.T) {
 }
 
 func TestNVProxyAuthenticateHeaderPreferredOverCookie(t *testing.T) {
-	headerToken := makeTestToken(t, jwt.MapClaims{
+	issuer := newTestIssuer(t)
+	headerToken := makeTestToken(t, issuer, jwt.MapClaims{
 		"email": "header@nvidia.com",
 		"exp":   time.Now().Add(time.Hour).Unix(),
 	})
-	cookieToken := makeTestToken(t, jwt.MapClaims{
+	cookieToken := makeTestToken(t, issuer, jwt.MapClaims{
 		"email": "cookie@nvidia.com",
 		"exp":   time.Now().Add(time.Hour).Unix(),
 	})
@@ -84,7 +85,7 @@ func TestNVProxyAuthenticateHeaderPreferredOverCookie(t *testing.T) {
 	r.Header.Set("X-Nvproxy-Auth-Token", headerToken)
 	r.AddCookie(&http.Cookie{Name: "nvproxyIdToken", Value: cookieToken})
 
-	authn, _ := NVProxy{}.Authenticate(r)
+	authn, _ := newTestNVProxy(t, issuer).Authenticate(r)
 	if authn == nil {
 		t.Fatal("expected authentication, got nil")
 	}
@@ -97,7 +98,8 @@ func TestNVProxyAuthenticateHeaderPreferredOverCookie(t *testing.T) {
 }
 
 func TestNVProxyAuthenticateAZPFallback(t *testing.T) {
-	token := makeTestToken(t, jwt.MapClaims{
+	issuer := newTestIssuer(t)
+	token := makeTestToken(t, issuer, jwt.MapClaims{
 		"azp": "my-service",
 		"exp": time.Now().Add(time.Hour).Unix(),
 	})
@@ -105,7 +107,7 @@ func TestNVProxyAuthenticateAZPFallback(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("X-Nvproxy-Auth-Token", token)
 
-	authn, _ := NVProxy{}.Authenticate(r)
+	authn, _ := newTestNVProxy(t, issuer).Authenticate(r)
 	if authn == nil {
 		t.Fatal("expected authentication, got nil")
 	}
@@ -118,7 +120,8 @@ func TestNVProxyAuthenticateAZPFallback(t *testing.T) {
 }
 
 func TestNVProxyAuthenticateApplicationIDFallback(t *testing.T) {
-	rawToken := makeTestToken(t, jwt.MapClaims{
+	issuer := newTestIssuer(t)
+	rawToken := makeTestToken(t, issuer, jwt.MapClaims{
 		"appid": "legacy-service",
 		"exp":   time.Now().Add(time.Hour).Unix(),
 	})
@@ -126,7 +129,7 @@ func TestNVProxyAuthenticateApplicationIDFallback(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("X-Nvproxy-Auth-Token", rawToken)
 
-	authn, _ := NVProxy{}.Authenticate(r)
+	authn, _ := newTestNVProxy(t, issuer).Authenticate(r)
 	if authn == nil {
 		t.Fatal("expected authentication, got nil")
 	}
@@ -139,7 +142,8 @@ func TestNVProxyAuthenticateApplicationIDFallback(t *testing.T) {
 }
 
 func TestNVProxyAuthenticateCopiesGroups(t *testing.T) {
-	tok := makeTestToken(t, jwt.MapClaims{
+	issuer := newTestIssuer(t)
+	tok := makeTestToken(t, issuer, jwt.MapClaims{
 		"email":  "user@nvidia.com",
 		"groups": []any{"access-datacenter-automation-developers", "other-group"},
 		"exp":    time.Now().Add(time.Hour).Unix(),
@@ -148,7 +152,7 @@ func TestNVProxyAuthenticateCopiesGroups(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("X-Nvproxy-Auth-Token", tok)
 
-	authn, _ := NVProxy{}.Authenticate(r)
+	authn, _ := newTestNVProxy(t, issuer).Authenticate(r)
 	if authn == nil {
 		t.Fatal("expected authentication, got nil")
 	}
@@ -164,7 +168,8 @@ func TestNVProxyAuthenticateCopiesGroups(t *testing.T) {
 }
 
 func TestNVProxyAuthenticateMissingGroups(t *testing.T) {
-	tok := makeTestToken(t, jwt.MapClaims{
+	issuer := newTestIssuer(t)
+	tok := makeTestToken(t, issuer, jwt.MapClaims{
 		"email": "user@nvidia.com",
 		"exp":   time.Now().Add(time.Hour).Unix(),
 	})
@@ -172,7 +177,7 @@ func TestNVProxyAuthenticateMissingGroups(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("X-Nvproxy-Auth-Token", tok)
 
-	authn, _ := NVProxy{}.Authenticate(r)
+	authn, _ := newTestNVProxy(t, issuer).Authenticate(r)
 	if authn == nil {
 		t.Fatal("expected authentication, got nil")
 	}
@@ -183,7 +188,7 @@ func TestNVProxyAuthenticateMissingGroups(t *testing.T) {
 
 func TestNVProxyAuthenticateNoAuth(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	claims, _ := NVProxy{}.Authenticate(r)
+	claims, _ := newTestNVProxy(t, newTestIssuer(t)).Authenticate(r)
 	if claims != nil {
 		t.Errorf("expected nil, got %+v", claims)
 	}
@@ -192,8 +197,94 @@ func TestNVProxyAuthenticateNoAuth(t *testing.T) {
 func TestNVProxyAuthenticateGarbageToken(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.Header.Set("X-Nvproxy-Auth-Token", "not-a-jwt")
-	claims, _ := NVProxy{}.Authenticate(r)
+	claims, _ := newTestNVProxy(t, newTestIssuer(t)).Authenticate(r)
 	if claims != nil {
 		t.Errorf("expected nil for garbage token, got %+v", claims)
+	}
+}
+
+func TestNVProxyRejectsUnverifiedTokens(t *testing.T) {
+	issuer := newTestIssuer(t)
+	otherKey := newTestIssuer(t)
+	nvproxy := newTestNVProxy(t, issuer)
+	valid := func() jwt.MapClaims {
+		return jwt.MapClaims{
+			"iss":    issuer.IssuerURL(),
+			"aud":    testTrustedAudience,
+			"email":  "admin@example.com",
+			"groups": []any{"site-admins"},
+			"exp":    time.Now().Add(time.Hour).Unix(),
+		}
+	}
+	with := func(name string, value any) jwt.MapClaims {
+		claims := valid()
+		claims[name] = value
+		return claims
+	}
+
+	tokens := []struct {
+		name string
+		raw  string
+	}{
+		{name: "forged signature", raw: forgeTestToken(t, valid())},
+		{name: "untrusted key", raw: makeTestToken(t, otherKey, valid())},
+		{name: "untrusted issuer", raw: makeTestToken(t, issuer, with("iss", "https://issuer.example.org"))},
+		{name: "wrong audience", raw: makeTestToken(t, issuer, with("aud", "other-audience"))},
+		{name: "expired", raw: makeTestToken(t, issuer, with("exp", time.Now().Add(-time.Hour).Unix()))},
+	}
+	for _, tt := range tokens {
+		t.Run(tt.name+" header", func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Header.Set("X-Nvproxy-Auth-Token", tt.raw)
+			if authn, handled := nvproxy.Authenticate(r); authn != nil || handled {
+				t.Fatalf("Authenticate() = %+v, %t, want declined", authn, handled)
+			}
+		})
+		t.Run(tt.name+" cookie", func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.AddCookie(&http.Cookie{Name: "nvproxyIdToken", Value: tt.raw})
+			if authn, handled := nvproxy.Authenticate(r); authn != nil || handled {
+				t.Fatalf("Authenticate() = %+v, %t, want declined", authn, handled)
+			}
+		})
+	}
+}
+
+func TestNVProxyAcceptsEveryTrustedIssuer(t *testing.T) {
+	dex := newTestIssuer(t)
+	entra := newTestIssuer(t)
+	nvproxy := newTestNVProxy(t, dex, entra)
+
+	for _, issuer := range []*mockoidc.Server{dex, entra} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("X-Nvproxy-Auth-Token", makeTestToken(t, issuer, jwt.MapClaims{
+			"email": "user@example.com",
+			"exp":   time.Now().Add(time.Hour).Unix(),
+		}))
+		if authn, _ := nvproxy.Authenticate(r); authn == nil {
+			t.Fatalf("token from %s was not accepted", issuer.IssuerURL())
+		}
+	}
+}
+
+func TestNVProxyUnverifiedHeaderFallsBackToCookie(t *testing.T) {
+	issuer := newTestIssuer(t)
+	cookieToken := makeTestToken(t, issuer, jwt.MapClaims{
+		"email": "cookie@example.com",
+		"exp":   time.Now().Add(time.Hour).Unix(),
+	})
+
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Header.Set("X-Nvproxy-Auth-Token", forgeTestToken(t, jwt.MapClaims{
+		"iss":   issuer.IssuerURL(),
+		"aud":   testTrustedAudience,
+		"email": "header@example.com",
+		"exp":   time.Now().Add(time.Hour).Unix(),
+	}))
+	r.AddCookie(&http.Cookie{Name: "nvproxyIdToken", Value: cookieToken})
+
+	authn, _ := newTestNVProxy(t, issuer).Authenticate(r)
+	if authn == nil || authn.Claims.Email != "cookie@example.com" {
+		t.Fatalf("Authenticate() = %+v, want the cookie identity", authn)
 	}
 }

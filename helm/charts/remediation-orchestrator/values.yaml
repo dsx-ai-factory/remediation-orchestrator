@@ -308,6 +308,12 @@ auth:
   # allowEmptySiteAdminGroups is true. Must be empty with authorizationProvider none and in
   # developmentNone, which also rejects allowEmptySiteAdminGroups: true.
   siteAdminGroups: []
+  # Identity providers whose tokens the service accepts in nvproxy and oidcProxy modes, as
+  # {issuer, audience, jwksUrl} entries, one per issuer. The service verifies every forwarded
+  # token's signature, issuer, audience and expiry against its issuer's entry. jwksUrl uses
+  # https, or http to localhost or an in-cluster Service (*.svc or *.svc.cluster.local).
+  # Required in nvproxy and oidcProxy modes and must be empty in every other mode.
+  trustedJwtIssuers: []
   teleport:
     # teleport.dev/name on the frontend Service; required in teleport mode.
     appName: ""
@@ -490,7 +496,8 @@ networkPolicy:
   # (IPv4) or /32 to /128 (IPv6).
   ingressPeers: []
   # When true, only the rules in egress are allowed; an empty list denies all
-  # egress. Cover DNS, PostgreSQL, Temporal, Dex, telemetry and module targets.
+  # egress. Cover DNS, PostgreSQL, Temporal, Dex, trusted JWT issuer JWKS URLs, telemetry and
+  # module targets.
   restrictEgress: false
   egress: []
 

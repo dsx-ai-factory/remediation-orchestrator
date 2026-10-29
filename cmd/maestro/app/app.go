@@ -264,6 +264,7 @@ func authConfigFromMaestro(maestroConfig *config.Config) auth.Config {
 		TeleportIssuer:          maestroConfig.TeleportIssuer,
 		TeleportAudience:        maestroConfig.TeleportAudience,
 		TeleportJWKSURL:         maestroConfig.TeleportJWKSURL,
+		TrustedJWTIssuers:       maestroConfig.TrustedJWTIssuers,
 		RedirectURL:             maestroConfig.AuthRedirectURL,
 		RequireUIAuth:           maestroConfig.RequireUIAuth,
 	}

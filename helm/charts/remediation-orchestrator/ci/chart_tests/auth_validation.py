@@ -12,7 +12,7 @@ import json
 from nrotest.chart import LOCAL, PROD, ChartTest, has_env, merge_json, query
 from nrotest.helpers import has
 
-from .fixtures import NVPROXY, OIDC_PROXY, TELEPORT
+from .fixtures import NVPROXY, OIDC_PROXY, TELEPORT, TRUSTED_JWT_ISSUERS
 
 
 def test_invalid_development_and_dex_auth():
@@ -151,6 +151,62 @@ def test_invalid_proxy_auth():
         "development.allowUnauthenticated must be false when auth.mode=oidcProxy",
     )
 
+    # nvproxy and oidcProxy verify forwarded tokens against the trusted issuers; every other mode
+    # would ignore the list.
+    for mode, values in [("nvproxy", NVPROXY), ("oidcProxy", OIDC_PROXY)]:
+        s.neg(
+            merge_json(values, '{"auth":{"trustedJwtIssuers":[]}}'),
+            "auth.mode="
+            + mode
+            + " requires at least one auth.trustedJwtIssuers entry: the service verifies every forwarded token against them",
+        )
+    for mode, values in [("dex", "{}"), ("teleport", TELEPORT)]:
+        s.neg(
+            merge_json(values, '{"auth":{"trustedJwtIssuers":' + TRUSTED_JWT_ISSUERS + "}}"),
+            "auth.trustedJwtIssuers must be empty when auth.mode="
+            + mode
+            + ": only auth.mode=nvproxy and oidcProxy read it",
+        )
+    for entry, error in [
+        (
+            {"issuer": "https://idp.example.org", "audience": "nro", "jwksUrl": "http://idp.example.org/keys"},
+            "at '/auth/trustedJwtIssuers/0/jwksUrl': 'http://idp.example.org/keys' does not match pattern",
+        ),
+        (
+            {"issuer": "https://idp.example.org", "audience": "nro", "jwksUrl": "http://dex.svc.example.org/keys"},
+            "at '/auth/trustedJwtIssuers/0/jwksUrl': 'http://dex.svc.example.org/keys' does not match pattern",
+        ),
+        (
+            {"issuer": "", "audience": "nro", "jwksUrl": "https://idp.example.org/keys"},
+            "at '/auth/trustedJwtIssuers/0/issuer': '' does not match pattern",
+        ),
+        (
+            {"issuer": "https://idp.example.org", "jwksUrl": "https://idp.example.org/keys"},
+            "at '/auth/trustedJwtIssuers/0': missing property 'audience'",
+        ),
+        (
+            {
+                "issuer": "https://idp.example.org",
+                "audience": "nro",
+                "jwksUrl": "https://idp.example.org/keys",
+                "x": "",
+            },
+            "at '/auth/trustedJwtIssuers/0': additional properties 'x' not allowed",
+        ),
+    ]:
+        s.neg(merge_json(NVPROXY, json.dumps({"auth": {"trustedJwtIssuers": [entry]}})), error)
+    entry = {"issuer": "https://idp.example.org", "audience": "nro", "jwksUrl": "https://idp.example.org/keys"}
+    s.neg(
+        merge_json(NVPROXY, json.dumps({"auth": {"trustedJwtIssuers": [entry, dict(entry, audience="other")]}})),
+        "auth.trustedJwtIssuers lists issuer https://idp.example.org more than once: the service accepts one entry per issuer",
+    )
+    s.render(
+        merge_json(
+            OIDC_PROXY,
+            '{"auth":{"trustedJwtIssuers":[{"issuer":"https://nro.example.org/auth/dex","audience":"nro","jwksUrl":"http://dex.identity.svc:5556/auth/dex/keys"}]}}',
+        )
+    )
+
     # Every proxy mode: only dex reads the Dex keys, and a NodePort or LoadBalancer Service is a
     # second path to the pod that bypasses the identity layer.
     for mode, values in [("nvproxy", NVPROXY), ("teleport", TELEPORT), ("oidcProxy", OIDC_PROXY)]:
@@ -222,7 +278,8 @@ def test_invalid_temporal_ui_authorization():
 def test_invalid_teleport_identity():
     s = ChartTest()
     # The Teleport provider trims and rejects a blank audience and requires https for the JWKS URL,
-    # allowing http on a loopback host only. The JWKS URL takes no userinfo, query or fragment.
+    # allowing http on a loopback host or an in-cluster Service. The JWKS URL takes no userinfo,
+    # query or fragment.
     s.neg(
         merge_json(TELEPORT, '{"auth":{"teleport":{"audience":"  "}}}'),
         "at '/auth/teleport/audience': '  ' does not match pattern",
@@ -238,6 +295,7 @@ def test_invalid_teleport_identity():
         "https://teleport.example.org/.well-known/jwks.json?x=1",
         "https://teleport.example.org/.well-known/jwks.json#keys",
         "http://user@localhost:3080/.well-known/jwks.json",
+        "http://teleport.svc.example.org/.well-known/jwks.json",
     ]:
         s.neg(
             merge_json(TELEPORT, query(["jq", "-cn", "--arg", "url", url, "{auth: {teleport: {jwksUrl: $url}}}"])),
@@ -247,6 +305,11 @@ def test_invalid_teleport_identity():
         merge_json(
             TELEPORT,
             '{"auth":{"teleport":{"audience":"https://nro.example.org","jwksUrl":"http://localhost:3080/.well-known/jwks.json"}}}',
+        )
+    )
+    s.render(
+        merge_json(
+            TELEPORT, '{"auth":{"teleport":{"jwksUrl":"http://teleport.teleport.svc:3080/.well-known/jwks.json"}}}'
         )
     )
     s.render(

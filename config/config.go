@@ -69,7 +69,7 @@ type Config struct {
 	DexClientSecret                 string        // OAuth2 client secret
 	AuthRedirectURL                 string        // OAuth2 callback URL (e.g. https://maestro.example.com/auth/callback)
 	DisableNVProxyAuth              bool          // Remove NVProxy from chain
-	EnableOIDCAuth                  bool          // Trust OIDC bearer tokens validated by the ingress proxy
+	EnableOIDCAuth                  bool          // Accept OIDC bearer tokens from a trusted JWT issuer
 	EnableTeleportAuth              bool          // Add the validated Teleport-Jwt-Assertion provider to the chain
 	EnableKubernetesAuth            bool          // Validate ServiceAccount tokens using Kubernetes TokenReview
 	KubernetesAuthIssuer            string        // ServiceAccount token issuer used to select Kubernetes authentication
@@ -78,6 +78,7 @@ type Config struct {
 	TeleportIssuer                  string        // Expected Teleport JWT issuer
 	TeleportAudience                string        // Expected Teleport application audience
 	TeleportJWKSURL                 string        // Teleport JWKS URL; empty derives it from the issuer
+	TrustedJWTIssuers               string        // JSON array of {issuer, audience, jwksUrl} that NVProxy and OIDC tokens must verify against
 	EnablePprof                     bool          // Serve Go runtime profiles on the loopback interface
 	DisableStartupSchemaMigrations  bool          // Verify schema version instead of migrating during serving startup
 	UseStructuredLogging            bool          // Flag to use structured logging; ONLY FOR LOCAL DEVELOPMENT
@@ -455,6 +456,13 @@ func newConfigOptions(c *Config) configOptions {
 			flagName:     "teleport-jwks-url",
 			envName:      "MAESTRO_TELEPORT_JWKS_URL",
 		},
+		{
+			destination:  &c.TrustedJWTIssuers,
+			defaultValue: "",
+			description:  "JSON array of {issuer, audience, jwksUrl} objects, one per issuer; NVProxy and OIDC tokens must verify against their issuer's object",
+			flagName:     "trusted-jwt-issuers",
+			envName:      "MAESTRO_TRUSTED_JWT_ISSUERS",
+		},
 	}
 
 	boolOptions := []configOption[bool]{
@@ -545,14 +553,14 @@ func newConfigOptions(c *Config) configOptions {
 		{
 			destination:  &c.DisableNVProxyAuth,
 			defaultValue: true,
-			description:  "disable trusted-ingress NVProxy identity parsing (set false only behind an exclusive validating proxy)",
+			description:  "disable NVProxy tokens that verify against the trusted JWT issuers (set false only behind an exclusive validating proxy)",
 			flagName:     "disable-nvproxy-auth",
 			envName:      "MAESTRO_DISABLE_NVPROXY_AUTH",
 		},
 		{
 			destination:  &c.EnableOIDCAuth,
 			defaultValue: false,
-			description:  "trust OIDC bearer tokens already validated by the ingress proxy",
+			description:  "accept OIDC bearer tokens that verify against the trusted JWT issuers (set true only behind an exclusive validating proxy)",
 			flagName:     "enable-oidc-auth",
 			envName:      "MAESTRO_ENABLE_OIDC_AUTH",
 		},

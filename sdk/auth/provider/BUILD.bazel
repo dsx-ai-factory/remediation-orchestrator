@@ -9,6 +9,7 @@ go_library(
     srcs = [
         "config.go",
         "dex.go",
+        "jwt_verifier.go",
         "kubernetes.go",
         "nvproxy.go",
         "oidc.go",
@@ -35,6 +36,7 @@ go_test(
     name = "provider_test",
     srcs = [
         "dex_test.go",
+        "jwt_verifier_test.go",
         "kubernetes_test.go",
         "nvproxy_test.go",
         "oidc_test.go",

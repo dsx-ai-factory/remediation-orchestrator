@@ -210,7 +210,7 @@ Helmfile templates again at sync, so its form is checked whatever cnpg.install s
 {{- if $ref }}{{ $_ := tpl $check (dict "ref" $ref "name" (printf "upstreamImages.%s" $key)) }}{{ end -}}
 {{- end -}}
 {{- /* The NRO chart owns the auth rules that read only its values (the Dex and Teleport keys,
-site administrators, allowEmptySiteAdminGroups), so they report on template, diff and sync. */ -}}
+trusted JWT issuers, site administrators, allowEmptySiteAdminGroups), so they report on template, diff and sync. */ -}}
 {{- /* Deadlines. Helm waits readiness.timeoutSeconds for each release (nro-temporal 60 seconds more), the bootstrap Jobs
 included, and starts its clock before the Job's own. The bootstrap chart keeps 60 seconds of
 each Job for the migration after its readiness init container
