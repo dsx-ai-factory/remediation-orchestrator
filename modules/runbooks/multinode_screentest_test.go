@@ -26,19 +26,38 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
+// noExtendedResults stands for a harness that died before writing its report.
+const noExtendedResults = "<no file>"
+
 // mnstResultsJSONFor renders mnstResultsFromExtended for a command exiting with
-// exitCode and returns the contents of the results.json it writes.
+// exitCode, after the harness wrote extended ("{}" when empty, no file for
+// noExtendedResults), and returns the contents of the results.json it writes.
 //
 // It runs the production ToArgs escaper, then re-parses its output as a
 // double-quoted shell word, which is what consumes the backslashes. A change to
 // ToArgs' escaping fails this test. The re-parse only stands in for delivery,
 // so nothing here pins the ssh path itself.
-func mnstResultsJSONFor(t *testing.T, exitCode string) string {
+func mnstResultsJSONFor(t *testing.T, exitCode string, extended string) string {
 	t.Helper()
 
-	resultsPath := filepath.Join(t.TempDir(), "results.json")
-	snippet := strings.ReplaceAll(mnstResultsFromExtended, "/logs/results.json", `"`+resultsPath+`"`)
+	dir := t.TempDir()
+	resultsPath := filepath.Join(dir, "results.json")
+	extendedPath := filepath.Join(dir, "extended_results.json")
+	if extended == "" {
+		extended = "{}"
+	}
+	if extended != noExtendedResults {
+		if err := os.WriteFile(extendedPath, []byte(extended), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snippet := strings.ReplaceAll(mnstResultsFromExtended, "/logs/extended_results.json", `"`+extendedPath+`"`)
 	if snippet == mnstResultsFromExtended {
+		t.Fatal("extended results path substitution did not fire; the constant's path changed")
+	}
+	withExtended := snippet
+	snippet = strings.ReplaceAll(snippet, "/logs/results.json", `"`+resultsPath+`"`)
+	if snippet == withExtended {
 		t.Fatal("results path substitution did not fire; the constant's path changed")
 	}
 
@@ -93,15 +112,45 @@ func exitStatus(t *testing.T, err error) string {
 func TestMNSTResultsFromExtendedReportsExitCode(t *testing.T) {
 	t.Parallel()
 
+	// Shaped as the harness writes it: one line of JSON, so srun's newlines are
+	// the two characters \n.
+	const busy = `{"test_suites": [{"raw_data": {"stdout": "", "stderr": "srun: Required node not available (down, drained or reserved)\nsrun: job 1523797 queued and waiting for resources\nsrun: error: Unable to allocate resources: Requested nodes are busy\n", "return code": 1}}]}`
+	const missedLimit = `{"test_suites": [{"raw_data": {"stdout": "oop_busbw 590 below 600", "stderr": "", "return code": 1}}]}`
+
 	tests := []struct {
 		name     string
 		exitCode string
+		extended string
 		want     string
 	}{
 		{
 			name:     "failure carries the numeric exit code",
 			exitCode: "137",
 			want:     `{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code 137"}`,
+		},
+		{
+			name:     "an srun that never got the nodes carries Slurm's reason",
+			exitCode: "1",
+			extended: busy,
+			want:     `{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code 1: Unable to allocate resources: Requested nodes are busy"}`,
+		},
+		{
+			name:     "a test that ran and missed its limit keeps the bare exit code",
+			exitCode: "1",
+			extended: missedLimit,
+			want:     `{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code 1"}`,
+		},
+		{
+			name:     "a report that cannot be read is named, not taken for no error",
+			exitCode: "1",
+			extended: noExtendedResults,
+			want:     `{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code 1 (extended results unreadable, grep exit 2)"}`,
+		},
+		{
+			name:     "a pass stays a pass when one suite waited on srun",
+			exitCode: "0",
+			extended: busy,
+			want:     `{"result":"PASS","category":"SCREEN_TEST","message":""}`,
 		},
 		{
 			// A second, different code is what separates "expands the variable"
@@ -123,7 +172,7 @@ func TestMNSTResultsFromExtendedReportsExitCode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := mnstResultsJSONFor(t, tt.exitCode); got != tt.want {
+			if got := mnstResultsJSONFor(t, tt.exitCode, tt.extended); got != tt.want {
 				t.Errorf("results.json =\n  %s\nwant\n  %s", got, tt.want)
 			}
 		})

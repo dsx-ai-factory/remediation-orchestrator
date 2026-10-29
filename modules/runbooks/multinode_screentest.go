@@ -24,7 +24,14 @@ const defaultPlaceholder string = "default_placeholder"
 // Single quotes suppress expansion, so the exit code is spliced out of them and
 // back in — '"$_mnst_ec"' once the \$ escaping is consumed. Written inside, the
 // message records the variable name.
-const mnstResultsFromExtended = `; _mnst_ec=\$?; if [ \$_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"'"}' > /logs/results.json; fi; exit \$_mnst_ec`
+//
+// A failed exit code alone cannot tell a test that missed its limits from an
+// srun that never got the nodes, so Slurm's allocation error is carried over
+// from the harness output when there is one. The character class stops at the
+// backslash of the JSON-escaped newline and admits no quote, so the excerpt
+// needs no escaping to sit inside the message string. grep's own status is kept
+// so a report that could not be read is named rather than read as "no error".
+const mnstResultsFromExtended = `; _mnst_ec=\$?; _mnst_alloc=\$(grep -o 'Unable to allocate resources: [A-Za-z0-9 ,.()/_-]*' /logs/extended_results.json | head -n 1; exit \${PIPESTATUS[0]}); _mnst_grep=\$?; if [ \$_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ \$_mnst_grep -eq 0 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"': '"\$_mnst_alloc"'"}' > /logs/results.json; elif [ \$_mnst_grep -eq 1 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"'"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"' (extended results unreadable, grep exit '"\$_mnst_grep"')"}' > /logs/results.json; fi; exit \$_mnst_ec`
 
 type MNSTConfig struct {
 	Iperf    MNSTIperfConfig    `toml:"iperf"`
