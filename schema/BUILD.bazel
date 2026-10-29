@@ -283,6 +283,7 @@ go_library(
         "259_scope_claims_to_tenants.sql",
         "260_add_user_preferences.sql",
         "261_add_datacenter_nodes_tenant_hostname_index.sql",
+        "262_add_fitness_decision_records.sql",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/schema",
     visibility = ["//visibility:public"],
