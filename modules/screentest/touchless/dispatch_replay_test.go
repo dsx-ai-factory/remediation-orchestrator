@@ -89,7 +89,7 @@ func TestDispatchIDsReplayAndReset(t *testing.T) {
 				replayer.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
 					module := dispatchTestModule()
 					launcher := newScreentestLauncher(module, validBindings())
-					if err := launcher.ResolveTests(ctx, action.Phase, []suiteTest{{
+					if err := launcher.ResolveTests(ctx, action.Phase, []suite{{
 						SuiteName: action.SuiteName, ScriptName: action.TestScriptName,
 						WorkflowName: action.TestWorkflowName, Invocations: action.Invocations,
 					}}); err != nil {

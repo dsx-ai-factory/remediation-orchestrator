@@ -33,7 +33,7 @@ func TestSpecPhaseTestsConcatenateInDeclarationOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("phaseByName: %v", err)
 	}
-	tests := snst.Tests
+	tests := snst.Suites
 	if len(tests) != 3 {
 		t.Fatalf("tests = %+v, want one test per listed suite, in order", tests)
 	}

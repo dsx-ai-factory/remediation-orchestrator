@@ -152,9 +152,7 @@ func TestRunPipelinePerTestTagsReachLaunchNotEvidenceReads(t *testing.T) {
 
 	raw := engineRootDict()
 	raw["suites"] = map[string]any{
-		"snst": []any{
-			map[string]any{"script_name": "st", "workflow_name": "snst", "tags": []any{"per_test_tag"}},
-		},
+		"snst": map[string]any{"script_name": "st", "workflow_name": "snst", "tags": []any{"per_test_tag"}},
 	}
 
 	if _, err := module.runPipeline(nil, raw, liveScope(t), false); err != nil {

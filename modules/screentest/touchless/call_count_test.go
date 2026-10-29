@@ -30,9 +30,9 @@ func multiPhaseRootDict() map[string]any {
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}},
 		"bindings":    testBindings([]string{"screening", "multirack"}, []string{"breakfix", "healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
-			"mrst": []any{map[string]any{"script_name": "st", "workflow_name": "mrst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
+			"mrst": map[string]any{"script_name": "st", "workflow_name": "mrst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -265,8 +265,8 @@ func TestPhaseWithSeveralGroupsEvidenceReadsEqualTestCount(t *testing.T) {
 		return nil
 	})
 
-	if len(cluster.statusReads) != len(phase.Tests) {
-		t.Errorf("evidence reads = %d, want exactly %d (one per test, three groups notwithstanding)", len(cluster.statusReads), len(phase.Tests))
+	if len(cluster.statusReads) != len(phase.Suites) {
+		t.Errorf("evidence reads = %d, want exactly %d (one per test, three groups notwithstanding)", len(cluster.statusReads), len(phase.Suites))
 	}
 }
 

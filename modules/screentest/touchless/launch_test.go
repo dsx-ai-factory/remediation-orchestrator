@@ -33,8 +33,8 @@ func launchMembers() []NodeRef {
 // supplied by the caller
 func launchReads(required, advisory map[string]nodeTestStatus) []testRead {
 	return []testRead{
-		{Test: suiteTest{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}, Statuses: required},
-		{Test: suiteTest{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst_advisory", AdvisoryOnFailure: true}, Statuses: advisory},
+		{Test: suite{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}, Statuses: required},
+		{Test: suite{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst_advisory", AdvisoryOnFailure: true}, Statuses: advisory},
 	}
 }
 
@@ -128,14 +128,14 @@ func TestPlanPhaseLaunchesRelaunchesTheWholeCohort(t *testing.T) {
 func TestDispatchSuiteIdentitySurvivesBothLaunchPlanners(t *testing.T) {
 	for _, dispatch := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dispatch=%t", dispatch), func(t *testing.T) {
-			test := suiteTest{SuiteName: "smoke", ScriptName: "dispatch.star", WorkflowName: "dispatch", Tags: []string{"diagnostic"}}
+			test := suite{SuiteName: "smoke", ScriptName: "dispatch.star", WorkflowName: "dispatch", Tags: []string{"diagnostic"}}
 			if dispatch {
 				test.Invocations = []specInvocation{{}}
 			}
 			phase := launchPhase()
 			reads := []testRead{{Test: test}}
 			launches := launchesIn(composedLaunchPlan(t, phase, "dom1", launchMembers(), reads, 2))
-			batch, err := planDispatch(phase, []suiteTest{test}, []string{"dom1"}, []string{"dom1"}, map[string]*dueLaunches{
+			batch, err := planDispatch(phase, []suite{test}, []string{"dom1"}, []string{"dom1"}, map[string]*dueLaunches{
 				"dom1": {cohort: launchMembers(), testNames: map[string]bool{test.name(): true}},
 			}, 0)
 			if err != nil {
@@ -174,7 +174,7 @@ func TestPlanPhaseLaunchesPassedMembersDoNotStayForAnAdvisoryTest(t *testing.T) 
 func TestPlanPhaseLaunchesAdvisoryOnlyPhaseRunsItsAdvisoryTest(t *testing.T) {
 	phase := launchPhase()
 	reads := []testRead{
-		{Test: suiteTest{SuiteName: "beta", ScriptName: "st", WorkflowName: "beta_advisory", AdvisoryOnFailure: true}},
+		{Test: suite{SuiteName: "beta", ScriptName: "st", WorkflowName: "beta_advisory", AdvisoryOnFailure: true}},
 	}
 	actions := composedLaunchPlan(t, phase, "dom1", launchMembers(), reads, 2)
 	launches := launchesIn(actions)
@@ -976,7 +976,7 @@ func TestPlanRetestResetEmitsOneActionPerUnit(t *testing.T) {
 		Discovered: true, Live: &NodeClassification{Launchability: Launchable}, Evidence: dispositionRetestPending,
 	}
 	_, phase, members := retestUnitFixture(t, inRole)
-	phase.Tests = []suiteTest{{ScriptName: "st", WorkflowName: "a"}, {ScriptName: "st", WorkflowName: "b"}}
+	phase.Suites = []suite{{ScriptName: "st", WorkflowName: "a"}, {ScriptName: "st", WorkflowName: "b"}}
 	actions, err := planRetestReset(phase, members, 0)
 	if err != nil {
 		t.Fatalf("planRetestReset: %v", err)

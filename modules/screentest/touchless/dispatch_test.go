@@ -71,7 +71,7 @@ func executeDispatchLaunch(t *testing.T, module *fakeScreentest, input dispatchB
 	testWorkflow := func(ctx workflow.Context) error {
 		workflow.GetInfo(ctx).WorkflowExecution.RunID = dispatchTestRunID
 		launcher := newScreentestLauncher(module, validBindings())
-		if err := launcher.ResolveTests(ctx, action.Phase, []suiteTest{{
+		if err := launcher.ResolveTests(ctx, action.Phase, []suite{{
 			SuiteName: action.SuiteName, ScriptName: action.TestScriptName,
 			WorkflowName: action.TestWorkflowName, Invocations: action.Invocations,
 		}}); err != nil {
@@ -272,7 +272,7 @@ func TestLauncherDispatchSequenceCountsAttemptsButNotLegacyLaunches(t *testing.T
 				req.TestWorkflowName = "screen_contract_dispatch_phase"
 				req.SuiteName = "suite-a"
 				req.Invocations = validDispatchBuildInput().Invocations
-				if err := launcher.ResolveTests(ctx, req.Phase, []suiteTest{{
+				if err := launcher.ResolveTests(ctx, req.Phase, []suite{{
 					SuiteName: req.SuiteName, ScriptName: req.TestScriptName,
 					WorkflowName: req.TestWorkflowName, Invocations: req.Invocations,
 				}}); err != nil {
@@ -299,7 +299,7 @@ func TestLauncherDispatchSequenceCountsAttemptsButNotLegacyLaunches(t *testing.T
 				}
 				module.launchable, module.launchErr = nil, nil
 				legacy := launchRequest()
-				if err := launcher.ResolveTests(ctx, legacy.Phase, []suiteTest{{
+				if err := launcher.ResolveTests(ctx, legacy.Phase, []suite{{
 					ScriptName: legacy.TestScriptName, WorkflowName: legacy.TestWorkflowName,
 				}}); err != nil {
 					return err

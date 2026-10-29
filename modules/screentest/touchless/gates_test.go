@@ -1813,8 +1813,8 @@ func TestSelectReadyWrittenOffMemberInASharedRoleNeverHolds(t *testing.T) {
 		"hold_policy": map[string]any{"quarantine": "never"},
 		"bindings":    testBindings([]string{"screening"}, []string{"quarantine", "healthy"}),
 		"suites": map[string]any{
-			"a": []any{map[string]any{"script_name": "st", "workflow_name": "a"}},
-			"b": []any{map[string]any{"script_name": "st", "workflow_name": "b"}},
+			"a": map[string]any{"script_name": "st", "workflow_name": "a"},
+			"b": map[string]any{"script_name": "st", "workflow_name": "b"},
 		},
 		"phases": []any{
 			map[string]any{

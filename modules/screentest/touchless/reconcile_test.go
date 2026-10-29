@@ -34,8 +34,8 @@ func reconcileRootDict() map[string]any {
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}},
 		"bindings":    testBindings([]string{"screening", "multirack"}, []string{"breakfix", "healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"wlst": []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"wlst": map[string]any{"script_name": "st", "workflow_name": "wlst"},
 		},
 		"phases": []any{
 			map[string]any{

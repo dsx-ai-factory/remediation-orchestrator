@@ -23,7 +23,7 @@ import (
 
 var (
 	rootSpecKeys       = []string{"name", "suites", "phases", "hold_policy", "bindings"}
-	suiteTestKeys      = []string{"script_name", "workflow_name", "advisory_on_failure", "tags", "invocations"}
+	suiteKeys          = []string{"script_name", "workflow_name", "advisory_on_failure", "tags", "invocations"}
 	invocationKeys     = []string{"test_entry_point", "criteria"}
 	testEntryPointKeys = []string{"reference", "test_type"}
 	// metric and resolved_from stay out: a criterion going down in a dispatch
@@ -57,17 +57,18 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 		return nil, fmt.Errorf("pipeline spec name %q is not a legal identity; must match %s", name, phaseNamePattern)
 	}
 	spec := &pipelineSpec{Name: name}
-	var err error
-	if spec.SuiteTests, err = parseSuites(name, raw); err != nil {
+	suitesByName, err := parseSuites(name, raw)
+	if err != nil {
 		return nil, err
 	}
-	if spec.Phases, err = parsePhases(name, raw); err != nil {
+	var phaseSuiteNames [][]string
+	if spec.Phases, phaseSuiteNames, err = parsePhases(name, raw); err != nil {
 		return nil, err
 	}
-	if err = validateSuiteCoverage(name, spec.Phases, spec.SuiteTests); err != nil {
+	if err = validateSuiteCoverage(name, spec.Phases, phaseSuiteNames, suitesByName); err != nil {
 		return nil, err
 	}
-	spec.Phases = resolveTests(spec.Phases, spec.SuiteTests)
+	spec.Phases = resolveSuites(spec.Phases, phaseSuiteNames, suitesByName)
 	prerequisites, err := invertEdges(spec.Phases)
 	if err != nil {
 		return nil, err
@@ -104,11 +105,11 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 	return spec, nil
 }
 
-// parseSuites reads the declared suites, each resolved to its test entries
-// (one, unless it uses the deprecated list form), keys stored trimmed
+// parseSuites reads the declared suites, each resolved to its one test
+// entry, keys stored trimmed
 //
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
-func parseSuites(name string, raw map[string]any) (map[string][]suiteTest, error) {
+func parseSuites(name string, raw map[string]any) (map[string]suite, error) {
 	rawSuites, ok := raw["suites"].(map[string]any)
 	if !ok {
 		// a wrong-typed value is a typo, not an omission: reading it as "no
@@ -121,105 +122,107 @@ func parseSuites(name string, raw map[string]any) (map[string][]suiteTest, error
 	if len(rawSuites) == 0 {
 		return nil, fmt.Errorf("pipeline spec %s declares no suites; phases have nothing to run", name)
 	}
-	suiteTests := map[string][]suiteTest{}
+	suitesByName := map[string]suite{}
 	// sorted so a replay surfaces the same first error as the original run
 	suiteNames := make([]string, 0, len(rawSuites))
-	for suite := range rawSuites {
-		suiteNames = append(suiteNames, suite)
+	for suiteName := range rawSuites {
+		suiteNames = append(suiteNames, suiteName)
 	}
 	slices.Sort(suiteNames)
-	for _, suite := range suiteNames {
+	for _, suiteName := range suiteNames {
 		// stored trimmed, like the trimmed references and test names: a padded
 		// key would otherwise declare a suite no phase reference can resolve
-		trimmed := strings.TrimSpace(suite)
+		trimmed := strings.TrimSpace(suiteName)
 		if trimmed == "" {
 			return nil, fmt.Errorf("pipeline spec %s declares a suite with an empty name", name)
 		}
-		if _, taken := suiteTests[trimmed]; taken {
+		if _, taken := suitesByName[trimmed]; taken {
 			return nil, fmt.Errorf("pipeline spec %s declares suite %q twice", name, trimmed)
 		}
-		bundle, err := parseSuiteBundle(name, trimmed, rawSuites[suite])
+		test, err := parseSuite(name, trimmed, rawSuites[suiteName])
 		if err != nil {
 			return nil, err
 		}
-		suiteTests[trimmed] = bundle
+		suitesByName[trimmed] = test
 	}
-	return suiteTests, nil
+	return suitesByName, nil
 }
 
-// parsePhases reads each phase dict into its typed spec, in declaration order
-func parsePhases(name string, raw map[string]any) ([]phaseSpec, error) {
+// parsePhases reads each phase dict into its typed spec, in declaration order,
+// beside the suite names each phase runs; the names only matter until load
+// resolves them into the phase's Tests
+func parsePhases(name string, raw map[string]any) ([]phaseSpec, [][]string, error) {
 	rawPhases, ok := raw["phases"].([]any)
 	if !ok || len(rawPhases) == 0 {
 		// a wrong-typed value is a typo, not an omission: reading it as "no
 		// phases" would point the author at a key the spec does declare
 		if value, declared := raw["phases"]; declared && !ok {
-			return nil, fmt.Errorf("pipeline spec %s: phases must be a list of phase dicts, got %T", name, value)
+			return nil, nil, fmt.Errorf("pipeline spec %s: phases must be a list of phase dicts, got %T", name, value)
 		}
-		return nil, fmt.Errorf("pipeline spec %s declares no phases", name)
+		return nil, nil, fmt.Errorf("pipeline spec %s declares no phases", name)
 	}
 	phases := make([]phaseSpec, 0, len(rawPhases))
+	phaseSuiteNames := make([][]string, 0, len(rawPhases))
 	for _, rawPhase := range rawPhases {
 		dict, ok := rawPhase.(map[string]any)
 		if !ok {
-			return nil, fmt.Errorf("pipeline spec %s carries a phase that is not a dict", name)
+			return nil, nil, fmt.Errorf("pipeline spec %s carries a phase that is not a dict", name)
 		}
-		phase, err := parsePhaseSpec(dict)
+		phase, suites, err := parsePhaseSpec(dict)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		phases = append(phases, phase)
+		phaseSuiteNames = append(phaseSuiteNames, suites)
 	}
-	return phases, nil
+	return phases, phaseSuiteNames, nil
 }
 
-// validateSuiteCoverage cross-checks the phases' suite references against the
-// declared bundles: every reference resolves, no suite or test runs at two
+// validateSuiteCoverage cross-checks the phases' suite references (phaseSuites,
+// parallel to phases) against the declared tests: every reference resolves, no suite or test runs at two
 // phases, and no declared suite goes unconsumed
 //
 //workflowcheck:ignore iterates sorted suite names; no order is observable in the result
-func validateSuiteCoverage(name string, phases []phaseSpec, suiteTests map[string][]suiteTest) error {
+func validateSuiteCoverage(name string, phases []phaseSpec, phaseSuiteNames [][]string, suitesByName map[string]suite) error {
 	consumed := map[string]pipeline.PhaseType{}
 	// Test-scoped reset cutoffs still identify validators rather than suites,
 	// so suites sharing a validator would invalidate each other's evidence.
 	allPhaseTests := map[string]pipeline.PhaseType{}
-	for _, phase := range phases {
+	for i, phase := range phases {
 		phaseTests := map[string]bool{}
-		for _, suite := range phase.Suites {
-			bundle, declared := suiteTests[suite]
+		for _, suiteName := range phaseSuiteNames[i] {
+			test, declared := suitesByName[suiteName]
 			if !declared {
-				return fmt.Errorf("phase %s names suite %q, which the spec does not declare", phase.Name, suite)
+				return fmt.Errorf("phase %s names suite %q, which the spec does not declare", phase.Name, suiteName)
 			}
 			// A suite name does not distinguish two phases using that same
 			// suite; they would still share one evidence set.
-			if owner, taken := consumed[suite]; taken && owner != phase.Name {
-				return fmt.Errorf("suite %q runs at both %s and %s; evidence reads cannot tell the phases apart", suite, owner, phase.Name)
+			if owner, taken := consumed[suiteName]; taken && owner != phase.Name {
+				return fmt.Errorf("suite %q runs at both %s and %s; evidence reads cannot tell the phases apart", suiteName, owner, phase.Name)
 			}
-			consumed[suite] = phase.Name
-			for _, test := range bundle {
-				validator := test.validatorName()
-				if phaseTests[validator] {
-					if len(test.Invocations) > 0 {
-						return fmt.Errorf("phase %s shares dispatch validator %s across suites; suite-aware resets are required", phase.Name, validator)
-					}
-					return fmt.Errorf("phase %s runs test %s through more than one suite", phase.Name, validator)
+			consumed[suiteName] = phase.Name
+			validator := test.validatorName()
+			if phaseTests[validator] {
+				if len(test.Invocations) > 0 {
+					return fmt.Errorf("phase %s shares dispatch validator %s across suites; suite-aware resets are required", phase.Name, validator)
 				}
-				phaseTests[validator] = true
-				if owner, taken := allPhaseTests[validator]; taken && owner != phase.Name {
-					if len(test.Invocations) > 0 {
-						return fmt.Errorf("dispatch validator %s runs at both %s and %s; suite-aware resets are required", validator, owner, phase.Name)
-					}
-					return fmt.Errorf("test %s runs at both %s and %s; evidence reads cannot tell the phases apart", validator, owner, phase.Name)
-				}
-				allPhaseTests[validator] = phase.Name
+				return fmt.Errorf("phase %s runs test %s through more than one suite", phase.Name, validator)
 			}
+			phaseTests[validator] = true
+			if owner, taken := allPhaseTests[validator]; taken && owner != phase.Name {
+				if len(test.Invocations) > 0 {
+					return fmt.Errorf("dispatch validator %s runs at both %s and %s; suite-aware resets are required", validator, owner, phase.Name)
+				}
+				return fmt.Errorf("test %s runs at both %s and %s; evidence reads cannot tell the phases apart", validator, owner, phase.Name)
+			}
+			allPhaseTests[validator] = phase.Name
 		}
 	}
 	// an unconsumed suite is drift: it reads as coverage the pipeline does
 	// not actually run
-	for _, suite := range slices.Sorted(maps.Keys(suiteTests)) {
-		if _, ok := consumed[suite]; !ok {
-			return fmt.Errorf("pipeline spec %s declares suite %q, which no phase runs", name, suite)
+	for _, suiteName := range slices.Sorted(maps.Keys(suitesByName)) {
+		if _, ok := consumed[suiteName]; !ok {
+			return fmt.Errorf("pipeline spec %s declares suite %q, which no phase runs", name, suiteName)
 		}
 	}
 	return nil
@@ -268,7 +271,7 @@ var onFailGranularities = []groupingUnit{groupingUnitNode}
 // spec must never be read as "use the default".
 //
 //workflowcheck:ignore ranges a spec dict to populate named fields; no order is observable in the result
-func parsePhaseSpec(raw map[string]any) (phaseSpec, error) {
+func parsePhaseSpec(raw map[string]any) (phaseSpec, []string, error) {
 	spec := phaseSpec{
 		GroupingUnit:  groupingUnitDomain,
 		LaunchCombine: 1,
@@ -286,78 +289,79 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, error) {
 	// refused by name rather than as an unknown key, so the error says where
 	// the partial-cohort mode is declared now
 	if _, moved := raw["launch_mode"]; moved {
-		return spec, fmt.Errorf("%s: launch_mode moved to launch.mode", context)
+		return spec, nil, fmt.Errorf("%s: launch_mode moved to launch.mode", context)
 	}
 	if err := rejectUnknownKeys(raw, phaseSpecKeys, context); err != nil {
-		return spec, err
+		return spec, nil, err
 	}
 
 	if value, present := raw["name"]; present {
 		text, ok := value.(string)
 		if !ok {
-			return spec, fmt.Errorf("phase spec field name must be a string, got %T", value)
+			return spec, nil, fmt.Errorf("phase spec field name must be a string, got %T", value)
 		}
 		spec.Name = pipeline.NormalizePhaseToken(text)
 	}
 	if spec.Name == "" {
-		return spec, fmt.Errorf("phase spec is missing required field name")
+		return spec, nil, fmt.Errorf("phase spec is missing required field name")
 	}
 	if spec.Name == pipeline.PhaseNone {
-		return spec, fmt.Errorf("phase name %q is reserved as the universal no-phase value", spec.Name)
+		return spec, nil, fmt.Errorf("phase name %q is reserved as the universal no-phase value", spec.Name)
 	}
 	// phase names are vocabulary tokens: they become DB values, UI labels,
 	// and run tags, so they carry a token charset of their own
 	if !phaseNamePattern.MatchString(string(spec.Name)) {
-		return spec, fmt.Errorf("phase name %q must use only letters, digits, '_' '.' '-'", spec.Name)
+		return spec, nil, fmt.Errorf("phase name %q must use only letters, digits, '_' '.' '-'", spec.Name)
 	}
 	role, rolePresent, err := optionalString(raw, "role", spec.Name)
 	if err != nil {
-		return spec, err
+		return spec, nil, err
 	}
 	if !rolePresent {
-		return spec, fmt.Errorf("phase %q: missing required field role", spec.Name)
+		return spec, nil, fmt.Errorf("phase %q: missing required field role", spec.Name)
 	}
 	spec.Role = strings.TrimSpace(role)
 	// present-but-empty is its own story, like every sibling key: absence asks
 	// for the key, emptiness says the authored value carries no name
 	if spec.Role == "" {
-		return spec, fmt.Errorf("phase %q: role is empty; name the role", spec.Name)
+		return spec, nil, fmt.Errorf("phase %q: role is empty; name the role", spec.Name)
 	}
 
-	if spec.Suites, err = stringSlice(raw, "suites", fmt.Sprintf("phase %q", spec.Name)); err != nil {
-		return spec, err
+	suites, err := stringSlice(raw, "suites", fmt.Sprintf("phase %q", spec.Name))
+	if err != nil {
+		return spec, nil, err
 	}
 	// a phase exists to run its suites; without any, every tick would fail at
 	// the fold instead of the spec failing once at load
-	if len(spec.Suites) == 0 {
-		return spec, fmt.Errorf("phase %q declares no suites", spec.Name)
+	if len(suites) == 0 {
+		return spec, nil, fmt.Errorf("phase %q declares no suites", spec.Name)
 	}
 	if spec.MinNodes, err = intOr(raw, "min_nodes", 1, spec.Name); err != nil {
-		return spec, err
+		return spec, nil, err
 	}
 	if spec.MaxTestRuns, err = intOr(raw, "max_test_runs", 1, spec.Name); err != nil {
-		return spec, err
+		return spec, nil, err
 	}
 	staggerSeconds, err := intOr(raw, "stagger_seconds", 1, spec.Name)
 	if err != nil {
-		return spec, err
+		return spec, nil, err
 	}
 	if !fitsWholeSeconds(staggerSeconds) {
-		return spec, fmt.Errorf("phase %q: stagger_seconds %d does not fit in a duration; the magnitude cap is %d", spec.Name, staggerSeconds, maxWholeSeconds)
+		return spec, nil, fmt.Errorf("phase %q: stagger_seconds %d does not fit in a duration; the magnitude cap is %d", spec.Name, staggerSeconds, maxWholeSeconds)
 	}
 	spec.Stagger = time.Duration(staggerSeconds) * time.Second
 
 	grouping, groupingPresent, groupingErr := optionalDict(raw, "grouping", fmt.Sprintf("phase %q", spec.Name))
 	if groupingErr != nil {
-		return spec, groupingErr
+		return spec, nil, groupingErr
 	}
 	if groupingPresent {
 		if err = rejectUnknownKeys(grouping, groupingKeys, fmt.Sprintf("phase %q: grouping", spec.Name)); err != nil {
-			return spec, err
+			return spec, nil, err
 		}
 		unit, present, unitErr := parseUnit(grouping, "grouping", spec.Name)
 		if unitErr != nil {
-			return spec, unitErr
+			return spec, nil, unitErr
 		}
 		if present {
 			spec.GroupingUnit = unit
@@ -366,47 +370,47 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, error) {
 
 	launch, launchPresent, launchErr := optionalDict(raw, "launch", fmt.Sprintf("phase %q", spec.Name))
 	if launchErr != nil {
-		return spec, launchErr
+		return spec, nil, launchErr
 	}
 	if !launchPresent {
-		return spec, fmt.Errorf("phase %q: missing required launch; launch.unit names who is dispatched together in one run (%s)", spec.Name, joinTokens(unitsFineToCoarse))
+		return spec, nil, fmt.Errorf("phase %q: missing required launch; launch.unit names who is dispatched together in one run (%s)", spec.Name, joinTokens(unitsFineToCoarse))
 	}
 	if err = rejectUnknownKeys(launch, launchKeys, fmt.Sprintf("phase %q: launch", spec.Name)); err != nil {
-		return spec, err
+		return spec, nil, err
 	}
 	launchUnit, launchUnitPresent, err := parseUnit(launch, "launch", spec.Name)
 	if err != nil {
-		return spec, err
+		return spec, nil, err
 	}
 	if !launchUnitPresent {
-		return spec, fmt.Errorf("phase %q: launch.unit is required; name who is dispatched together in one run (%s)", spec.Name, joinTokens(unitsFineToCoarse))
+		return spec, nil, fmt.Errorf("phase %q: launch.unit is required; name who is dispatched together in one run (%s)", spec.Name, joinTokens(unitsFineToCoarse))
 	}
 	spec.LaunchUnit = launchUnit
 	// an omitted launch.mode keeps current behavior, like every spec knob
 	spec.LaunchMode = pipeline.LaunchModeAllOrNothing
 	mode, present, err := optionalString(launch, "mode", spec.Name)
 	if err != nil {
-		return spec, err
+		return spec, nil, err
 	}
 	switch {
 	case !present:
 	case !pipeline.LaunchMode(mode).Valid():
-		return spec, fmt.Errorf("phase %q: launch.mode %q must be %q or %q", spec.Name, mode, pipeline.LaunchModeAllOrNothing, pipeline.LaunchModeAvailable)
+		return spec, nil, fmt.Errorf("phase %q: launch.mode %q must be %q or %q", spec.Name, mode, pipeline.LaunchModeAllOrNothing, pipeline.LaunchModeAvailable)
 	default:
 		spec.LaunchMode = pipeline.LaunchMode(mode)
 	}
 	if _, present := launch["combine"]; present {
 		if spec.LaunchCombine, err = intOr(launch, "combine", 1, spec.Name); err != nil {
-			return spec, err
+			return spec, nil, err
 		}
 		if spec.LaunchCombine < 2 {
-			return spec, fmt.Errorf("phase %q: launch.combine %d must be at least 2; omit it to dispatch each launch unit alone", spec.Name, spec.LaunchCombine)
+			return spec, nil, fmt.Errorf("phase %q: launch.combine %d must be at least 2; omit it to dispatch each launch unit alone", spec.Name, spec.LaunchCombine)
 		}
 	}
 	// a group split across two dispatches would wait, hold and rerun as one
 	// while its members run apart, so no verdict could speak for the group
 	if spec.LaunchUnit.finerThan(spec.GroupingUnit) {
-		return spec, fmt.Errorf("phase %q: launch.unit %s is finer than grouping.unit %s; members judged together must launch together", spec.Name, spec.LaunchUnit, spec.GroupingUnit)
+		return spec, nil, fmt.Errorf("phase %q: launch.unit %s is finer than grouping.unit %s; members judged together must launch together", spec.Name, spec.LaunchUnit, spec.GroupingUnit)
 	}
 
 	// a group-scoped phase must declare its quorum: defaulting an omitted
@@ -414,76 +418,76 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, error) {
 	// what a group-scoped test is written for
 	if spec.GroupingUnit != groupingUnitNode {
 		if _, present := raw["min_nodes"]; !present {
-			return spec, fmt.Errorf("phase %q: %s-grouped phases must declare min_nodes explicitly", spec.Name, spec.GroupingUnit)
+			return spec, nil, fmt.Errorf("phase %q: %s-grouped phases must declare min_nodes explicitly", spec.Name, spec.GroupingUnit)
 		}
 	}
 	if spec.MinNodes < 1 {
-		return spec, fmt.Errorf("phase %q: min_nodes must be at least 1, got %d", spec.Name, spec.MinNodes)
+		return spec, nil, fmt.Errorf("phase %q: min_nodes must be at least 1, got %d", spec.Name, spec.MinNodes)
 	}
 	// combining composes launch units; a lone node has no combine semantics
 	// defined yet, so it is rejected rather than guessed at
 	if spec.LaunchCombine > 1 && spec.LaunchUnit == groupingUnitNode {
-		return spec, fmt.Errorf("phase %q: launch.combine is not defined for a node launch unit", spec.Name)
+		return spec, nil, fmt.Errorf("phase %q: launch.combine is not defined for a node launch unit", spec.Name)
 	}
 	// a quorum above 1 on a per-node phase can never be met by its group of
 	// one, so every group would silently wait forever
 	if spec.GroupingUnit == groupingUnitNode && spec.MinNodes > 1 {
-		return spec, fmt.Errorf("phase %q: min_nodes %d is impossible on a node-grouped phase", spec.Name, spec.MinNodes)
+		return spec, nil, fmt.Errorf("phase %q: min_nodes %d is impossible on a node-grouped phase", spec.Name, spec.MinNodes)
 	}
 	if spec.MaxTestRuns < 1 {
-		return spec, fmt.Errorf("phase %q: max_test_runs must be at least 1, got %d", spec.Name, spec.MaxTestRuns)
+		return spec, nil, fmt.Errorf("phase %q: max_test_runs must be at least 1, got %d", spec.Name, spec.MaxTestRuns)
 	}
 	// launches staggered by less than a second can mint duplicate Temporal workflow IDs
 	if spec.Stagger < time.Second {
-		return spec, fmt.Errorf("phase %q: stagger_seconds must be at least 1, got %d", spec.Name, int64(spec.Stagger/time.Second))
+		return spec, nil, fmt.Errorf("phase %q: stagger_seconds must be at least 1, got %d", spec.Name, int64(spec.Stagger/time.Second))
 	}
 
 	onPass, onPassPresent, onPassErr := optionalDict(raw, "on_pass", fmt.Sprintf("phase %q", spec.Name))
 	if onPassErr != nil {
-		return spec, onPassErr
+		return spec, nil, onPassErr
 	}
 	if onPassPresent {
 		if err := rejectUnknownKeys(onPass, onPassKeys, fmt.Sprintf("phase %q: on_pass", spec.Name)); err != nil {
-			return spec, err
+			return spec, nil, err
 		}
 		to, toPresent, err := optionalString(onPass, "to", spec.Name)
 		if err != nil {
-			return spec, err
+			return spec, nil, err
 		}
 		// an authored key must name its value: reading an empty destination
 		// as "the key was never written" would let a templating slip
 		// silently rewrite a graduation edge into a dead end (or a terminal
 		// into whatever the remaining keys happen to say)
 		if toPresent && strings.TrimSpace(to) == "" {
-			return spec, fmt.Errorf("phase %q: on_pass to is empty; name the destination phase or drop the key", spec.Name)
+			return spec, nil, fmt.Errorf("phase %q: on_pass to is empty; name the destination phase or drop the key", spec.Name)
 		}
 		spec.OnPassTo = pipeline.NormalizePhaseToken(to)
 		via, viaPresent, err := optionalString(onPass, "via", spec.Name)
 		if err != nil {
-			return spec, err
+			return spec, nil, err
 		}
 		if viaPresent && strings.TrimSpace(via) == "" {
-			return spec, fmt.Errorf("phase %q: on_pass via is empty; name the mechanism or drop the key", spec.Name)
+			return spec, nil, fmt.Errorf("phase %q: on_pass via is empty; name the mechanism or drop the key", spec.Name)
 		}
 		spec.OnPassMechanism = passMechanism(strings.TrimSpace(via))
 		toRole, toRolePresent, err := optionalString(onPass, "to_role", spec.Name)
 		if err != nil {
-			return spec, err
+			return spec, nil, err
 		}
 		if toRolePresent && strings.TrimSpace(toRole) == "" {
-			return spec, fmt.Errorf("phase %q: on_pass to_role is empty; name the terminal role or drop the key", spec.Name)
+			return spec, nil, fmt.Errorf("phase %q: on_pass to_role is empty; name the terminal role or drop the key", spec.Name)
 		}
 		spec.OnPassToGraduationRole = strings.TrimSpace(toRole)
 		// checked with the sibling key checks, so the contradiction is named
 		// before any derived-vocabulary refusal can claim the same shape
 		if spec.OnPassTo != "" && spec.OnPassToGraduationRole != "" {
-			return spec, fmt.Errorf("phase %q declares both an on_pass edge to %q and a terminal to_role %q; a phase graduates to a phase or to a terminal role, never both — to move while advancing, declare via: move on the edge and the node relocates to the next phase's role", spec.Name, spec.OnPassTo, spec.OnPassToGraduationRole)
+			return spec, nil, fmt.Errorf("phase %q declares both an on_pass edge to %q and a terminal to_role %q; a phase graduates to a phase or to a terminal role, never both — to move while advancing, declare via: move on the edge and the node relocates to the next phase's role", spec.Name, spec.OnPassTo, spec.OnPassToGraduationRole)
 		}
 	}
 
 	onFail, onFailPresent, onFailErr := optionalDict(raw, "on_fail", fmt.Sprintf("phase %q", spec.Name))
 	if onFailErr != nil {
-		return spec, onFailErr
+		return spec, nil, onFailErr
 	}
 	if onFailPresent {
 		// sorted so which of several bad levels gets named is stable on replay
@@ -495,18 +499,18 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, error) {
 		for _, granularity := range granularities {
 			entry := onFail[granularity]
 			if !slices.Contains(onFailGranularities, groupingUnit(granularity)) {
-				return spec, fmt.Errorf("phase %q: on_fail level %q is not an admitted level; known: %v", spec.Name, granularity, onFailGranularities)
+				return spec, nil, fmt.Errorf("phase %q: on_fail level %q is not an admitted level; known: %v", spec.Name, granularity, onFailGranularities)
 			}
 			table, ok := entry.(map[string]any)
 			if !ok {
-				return spec, fmt.Errorf("phase %q: on_fail[%q] must be a dict", spec.Name, granularity)
+				return spec, nil, fmt.Errorf("phase %q: on_fail[%q] must be a dict", spec.Name, granularity)
 			}
 			if err := rejectUnknownKeys(table, onFailEntryKeys, fmt.Sprintf("phase %q: on_fail[%q]", spec.Name, granularity)); err != nil {
-				return spec, err
+				return spec, nil, err
 			}
 			toRole, _, err := optionalString(table, "to_role", spec.Name)
 			if err != nil {
-				return spec, err
+				return spec, nil, err
 			}
 			toRole = strings.TrimSpace(toRole)
 			edge := onFailEdge{ToRole: toRole}
@@ -518,80 +522,40 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, error) {
 				returnValue, isString := rawReturn.(string)
 				edge.OnReturn = returnPolicy(strings.TrimSpace(returnValue))
 				if !isString || !slices.Contains(allReturnPolicies, edge.OnReturn) {
-					return spec, fmt.Errorf("phase %q: on_fail[%q] on_return must be one of %s, got %v", spec.Name, granularity, joinTokens(allReturnPolicies), rawReturn)
+					return spec, nil, fmt.Errorf("phase %q: on_fail[%q] on_return must be one of %s, got %v", spec.Name, granularity, joinTokens(allReturnPolicies), rawReturn)
 				}
 			}
 			// an authored entry must name its destination: reading an empty
 			// to_role as "hold in place" would let a typo silently rewrite
 			// the routing policy the author thought they declared
 			if toRole == "" {
-				return spec, fmt.Errorf("phase %q: on_fail[%q] declares no to_role; name the destination role or drop the entry", spec.Name, granularity)
+				return spec, nil, fmt.Errorf("phase %q: on_fail[%q] declares no to_role; name the destination role or drop the entry", spec.Name, granularity)
 			}
 			spec.OnFailEdges[granularity] = edge
 		}
 	}
 
-	return spec, nil
+	return spec, suites, nil
 }
 
-// parseSuiteBundle reads one suite: a single test dict, or the deprecated
-// list of test dicts that specs published before a suite meant one validator
-// invocation still carry. The list form stays until every environment has
-// republished its spec; ticks re-parse the spec, so refusing it would fail
-// every tick between the code deploy and the republish
-func parseSuiteBundle(spec, suite string, raw any) ([]suiteTest, error) {
-	switch value := raw.(type) {
-	case map[string]any:
-		test, err := parseSuiteTest(spec, suite, value)
-		if err != nil {
-			return nil, err
-		}
-		return []suiteTest{test}, nil
-	case []any:
-		return parseDeprecatedSuiteList(spec, suite, value)
-	default:
-		return nil, fmt.Errorf("pipeline spec %s suite %q must be a test dict (or a deprecated list of test dicts), got %T", spec, suite, raw)
-	}
-}
-
-// parseDeprecatedSuiteList reads the list form of a suite, unchanged from
-// before suites became single tests
-func parseDeprecatedSuiteList(spec, suite string, entries []any) ([]suiteTest, error) {
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("pipeline spec %s suite %q declares no tests", spec, suite)
-	}
-	bundle := make([]suiteTest, 0, len(entries))
-	seen := map[string]bool{}
-	for _, entry := range entries {
-		dict, ok := entry.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("pipeline spec %s suite %q carries a test that is not a dict", spec, suite)
-		}
-		test, err := parseSuiteTest(spec, suite, dict)
-		if err != nil {
-			return nil, err
-		}
-		if seen[test.validatorName()] {
-			return nil, fmt.Errorf("pipeline spec %s suite %q declares test %s twice", spec, suite, test.validatorName())
-		}
-		seen[test.validatorName()] = true
-		bundle = append(bundle, test)
-	}
-	return bundle, nil
-}
-
+// parseSuite reads one suite: a single test dict, one validator invocation
+//
 //workflowcheck:ignore ranges a suite dict to populate named fields; no order is observable in the result
-func parseSuiteTest(spec, suite string, dict map[string]any) (suiteTest, error) {
-	if err := rejectUnknownKeys(dict, suiteTestKeys, fmt.Sprintf("suite %q", suite)); err != nil {
-		return suiteTest{}, err
+func parseSuite(spec, suiteName string, raw any) (suite, error) {
+	dict, ok := raw.(map[string]any)
+	if !ok {
+		return suite{}, fmt.Errorf("pipeline spec %s suite %q must be a test dict, got %T", spec, suiteName, raw)
+	}
+	if err := rejectUnknownKeys(dict, suiteKeys, fmt.Sprintf("suite %q", suiteName)); err != nil {
+		return suite{}, err
 	}
 	script, scriptOK := dict["script_name"].(string)
 	wf, wfOK := dict["workflow_name"].(string)
 	if _, present := dict["script_name"]; present && !scriptOK {
-		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q: script_name must be a string, got %T", spec, suite, dict["script_name"])
+		return suite{}, fmt.Errorf("pipeline spec %s suite %q: script_name must be a string, got %T", spec, suiteName, dict["script_name"])
 	}
 	if _, present := dict["workflow_name"]; present && !wfOK {
-		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q: workflow_name must be a string, got %T", spec, suite, dict["workflow_name"])
+		return suite{}, fmt.Errorf("pipeline spec %s suite %q: workflow_name must be a string, got %T", spec, suiteName, dict["workflow_name"])
 	}
 	// the trimmed names are also the stored ones: evidence folds under
 	// this identity, and a stray space would mint a test no read matches
@@ -601,31 +565,31 @@ func parseSuiteTest(spec, suite string, dict map[string]any) (suiteTest, error) 
 	// fixes the right key instead of re-reading both
 	switch {
 	case script == "" && wf == "":
-		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q carries a test without script_name and workflow_name", spec, suite)
+		return suite{}, fmt.Errorf("pipeline spec %s suite %q carries a test without script_name and workflow_name", spec, suiteName)
 	case script == "":
-		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q carries a test without script_name", spec, suite)
+		return suite{}, fmt.Errorf("pipeline spec %s suite %q carries a test without script_name", spec, suiteName)
 	case wf == "":
-		return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q carries a test without workflow_name", spec, suite)
+		return suite{}, fmt.Errorf("pipeline spec %s suite %q carries a test without workflow_name", spec, suiteName)
 	}
 	advisory := false
 	if rawAdvisory, present := dict["advisory_on_failure"]; present {
 		var ok bool
 		if advisory, ok = rawAdvisory.(bool); !ok {
-			return suiteTest{}, fmt.Errorf("pipeline spec %s suite %q test %s/%s: advisory_on_failure must be a bool", spec, suite, script, wf)
+			return suite{}, fmt.Errorf("pipeline spec %s suite %q test %s/%s: advisory_on_failure must be a bool", spec, suiteName, script, wf)
 		}
 	}
 	// per-test tags ride only this test's own launches, never the read
 	// filters: reads key on script/workflow identity and the pipeline's
 	// own tags, so a per-test tag cannot narrow evidence out from under it
-	tags, tagErr := stringSlice(dict, "tags", fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suite, script, wf))
+	tags, tagErr := stringSlice(dict, "tags", fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suiteName, script, wf))
 	if tagErr != nil {
-		return suiteTest{}, tagErr
+		return suite{}, tagErr
 	}
-	invocations, invErr := parseInvocations(dict, fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suite, script, wf))
+	invocations, invErr := parseInvocations(dict, fmt.Sprintf("pipeline spec %s suite %q test %s/%s", spec, suiteName, script, wf))
 	if invErr != nil {
-		return suiteTest{}, invErr
+		return suite{}, invErr
 	}
-	return suiteTest{SuiteName: suite, ScriptName: script, WorkflowName: wf, AdvisoryOnFailure: advisory, Tags: tags, Invocations: invocations}, nil
+	return suite{SuiteName: suiteName, ScriptName: script, WorkflowName: wf, AdvisoryOnFailure: advisory, Tags: tags, Invocations: invocations}, nil
 }
 
 // parseInvocations reads a suite test's optional invocations: the tests its

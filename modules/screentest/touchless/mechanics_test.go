@@ -306,7 +306,7 @@ func discoveryPhase() phaseSpec {
 func discoveryTick(m *Module) *TickContext {
 	tick := bareTick(m)
 	walked := discoveryPhase()
-	walked.Tests, walked.MaxTestRuns, walked.OnPassToGraduationRole = []suiteTest{{SuiteName: "snst", ScriptName: "st", WorkflowName: "snst"}}, 1, "healthy"
+	walked.Suites, walked.MaxTestRuns, walked.OnPassToGraduationRole = []suite{{SuiteName: "snst", ScriptName: "st", WorkflowName: "snst"}}, 1, "healthy"
 	tick.spec = &pipelineSpec{
 		roles:  map[string]role{"screening": {name: "screening", class: roleClassTesting}},
 		Phases: []phaseSpec{walked},
@@ -874,7 +874,7 @@ func TestExecutorPerformsResetPhaseTest(t *testing.T) {
 	cluster := newFakeCluster()
 	e := newExecutor(cluster.deps())
 	nodes := []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}, {DatacenterNodeID: "d-n2", Hostname: "n2"}}
-	action := newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, nodes, []suiteTest{{ScriptName: "st", WorkflowName: "snst"}})
+	action := newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, nodes, []suite{{ScriptName: "st", WorkflowName: "snst"}})
 	if _, err := e.run(nil, liveScope(t), 1, []PlannedAction{action}, &launchPacing{}); err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -894,7 +894,7 @@ func TestExecutorReportsAFailedReset(t *testing.T) {
 	cluster.resetErr = errBoom
 	e := newExecutor(cluster.deps())
 	node := []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}}
-	_, err := e.runActions(nil, 1, []PlannedAction{newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, node, []suiteTest{{ScriptName: "st", WorkflowName: "snst"}})})
+	_, err := e.runActions(nil, 1, []PlannedAction{newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, node, []suite{{ScriptName: "st", WorkflowName: "snst"}})})
 	var failed *actionFailure
 	if !errors.As(err, &failed) || failed.action.Kind != ActionResetPhaseTest {
 		t.Errorf("err = %v, want the reset named as the failed action", err)
@@ -906,8 +906,8 @@ func TestValidatePlanChecksResetFields(t *testing.T) {
 	named := []NodeRef{{DatacenterNodeID: "d-n1", Hostname: "n1"}}
 	cases := map[string]PlannedAction{
 		"without tests":         {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST},
-		"without test identity": {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST, ResetTests: []suiteTest{{ScriptName: "st"}}},
-		"without a node id":     newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, []NodeRef{{Hostname: "n1"}}, []suiteTest{{ScriptName: "st", WorkflowName: "snst"}}),
+		"without test identity": {Kind: ActionResetPhaseTest, Nodes: named, Phase: pipeline.PhaseSNST, ResetTests: []suite{{ScriptName: "st"}}},
+		"without a node id":     newResetPhaseTestAction(pipeline.PhaseSNST, groupingUnitDomain, []NodeRef{{Hostname: "n1"}}, []suite{{ScriptName: "st", WorkflowName: "snst"}}),
 	}
 	for name, action := range cases {
 		t.Run(name, func(t *testing.T) {

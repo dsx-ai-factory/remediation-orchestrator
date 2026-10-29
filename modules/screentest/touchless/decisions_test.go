@@ -448,14 +448,14 @@ func TestDispositionVocabularyIsCanonical(t *testing.T) {
 // triage, a role no route targets
 func memberStateSpec(t *testing.T) *pipelineSpec {
 	t.Helper()
-	suite := func(name string) []any {
-		return []any{map[string]any{"script_name": "st", "workflow_name": name}}
+	suiteDict := func(name string) map[string]any {
+		return map[string]any{"script_name": "st", "workflow_name": name}
 	}
 	spec, err := New(newFakeCluster().deps()).resolveSpec(map[string]any{
 		"name":        "touchless",
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}, "triage": map[string]any{"wait_seconds": 3600}, "quarantine": "never"},
 		"bindings":    testBindings([]string{"r1", "r2", "r3"}, []string{"breakfix", "triage", "quarantine", "healthy"}),
-		"suites":      map[string]any{"a": suite("a"), "b": suite("b"), "c": suite("c")},
+		"suites":      map[string]any{"a": suiteDict("a"), "b": suiteDict("b"), "c": suiteDict("c")},
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "r1", "suites": []any{"a"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,

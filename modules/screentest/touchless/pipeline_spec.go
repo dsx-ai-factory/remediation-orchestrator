@@ -13,8 +13,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-// pipelineSpec is the loaded, validated whole: the root identity, the suite
-// bundles, and the phases with their graph already resolved. What loading
+// pipelineSpec is the loaded, validated whole: the root identity and the
+// phases with their suites and graph already resolved. What loading
 // derives from the phase list — each phase's prerequisite and successor
 // role, and the role records — is resolved here once.
 //
@@ -41,8 +41,6 @@ type pipelineSpec struct {
 	// pipeline's identity for every scoped read and write is the registered
 	// workflow the tick runs in, not this label
 	Name string
-	// SuiteTests resolves each declared suite bundle to its test entries
-	SuiteTests map[string][]suiteTest
 	// roles is each spec role's whole record, one entry per role, so a reader
 	// never joins parallel maps to learn what a role means. Derived once at
 	// load: deriveRoles classes the testing roles and graduation targets,
@@ -142,18 +140,18 @@ func (s *pipelineSpec) phaseAdvancesTo(from, to pipeline.PhaseType) bool {
 	return false
 }
 
-// resolveTests concatenates each phase's suite bundles in declaration order —
+// resolveSuites collects each phase's suites in declaration order —
 // the order evidence reads and launches happen in — once at load, since
 // validateSuiteCoverage has already refused any suite a phase names but the
 // spec does not declare
-func resolveTests(phases []phaseSpec, suiteTests map[string][]suiteTest) []phaseSpec {
+func resolveSuites(phases []phaseSpec, phaseSuiteNames [][]string, suitesByName map[string]suite) []phaseSpec {
 	resolved := make([]phaseSpec, 0, len(phases))
-	for _, phase := range phases {
-		tests := make([]suiteTest, 0, len(phase.Suites))
-		for _, suite := range phase.Suites {
-			tests = append(tests, suiteTests[suite]...)
+	for i, phase := range phases {
+		suites := make([]suite, 0, len(phaseSuiteNames[i]))
+		for _, suiteName := range phaseSuiteNames[i] {
+			suites = append(suites, suitesByName[suiteName])
 		}
-		phase.Tests = tests
+		phase.Suites = suites
 		resolved = append(resolved, phase)
 	}
 	return resolved

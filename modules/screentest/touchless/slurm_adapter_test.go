@@ -129,7 +129,7 @@ func TestAssembleSlurmWrappedPipelineWiresSpecBindings(t *testing.T) {
 			"notification_channel": "#pipeline-alerts",
 		},
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
 		},
 		"phases": []any{
 			map[string]any{

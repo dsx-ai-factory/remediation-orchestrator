@@ -29,8 +29,8 @@ SPEC = {
     },
     "hold_policy": {"breakfix": {"wait_seconds": 3 * 60 * 60}},
     "suites": {
-        "snst": [{"script_name": "st", "workflow_name": "snst"}],
-        "mnst": [{"script_name": "st", "workflow_name": "mnst"}],
+        "snst": {"script_name": "st", "workflow_name": "snst"},
+        "mnst": {"script_name": "st", "workflow_name": "mnst"},
     },
     "phases": [
         {
@@ -237,10 +237,10 @@ SPEC = {
     },
     "hold_policy": {"breakfix": {"wait_seconds": 3 * 60 * 60}},
     "suites": {
-        "snst": [{"script_name": "st", "workflow_name": "snst"}],
-        "mnst": [{"script_name": "st", "workflow_name": "mnst"}],
-        "mrst": [{"script_name": "st", "workflow_name": "mrst"}],
-        "wlst": [{"script_name": "st", "workflow_name": "wlst"}],
+        "snst": {"script_name": "st", "workflow_name": "snst"},
+        "mnst": {"script_name": "st", "workflow_name": "mnst"},
+        "mrst": {"script_name": "st", "workflow_name": "mrst"},
+        "wlst": {"script_name": "st", "workflow_name": "wlst"},
     },
     "phases": [
         {
@@ -489,9 +489,9 @@ SPEC = {
     },
     "hold_policy": {"breakfix": {"wait_seconds": 3 * 60 * 60}},
     "suites": {
-        "snst": [{"script_name": "st", "workflow_name": "snst"}],
-        "fast_in_rack": [{"script_name": "st", "workflow_name": "fast_in_rack"}],
-        "mnst": [{"script_name": "st", "workflow_name": "mnst"}],
+        "snst": {"script_name": "st", "workflow_name": "snst"},
+        "fast_in_rack": {"script_name": "st", "workflow_name": "fast_in_rack"},
+        "mnst": {"script_name": "st", "workflow_name": "mnst"},
     },
     "phases": [
         {

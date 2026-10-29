@@ -197,7 +197,7 @@ type PlannedAction struct {
 	// Unit is the grouping unit a reset spans
 	Unit groupingUnit
 	// ResetTests are the tests a reset clears, together
-	ResetTests []suiteTest
+	ResetTests []suite
 	// DomainName and RackName are the labels a reset's nodes share, blank when
 	// they differ, so a reader can tell a rack's reset from a domain's
 	DomainName string
@@ -231,7 +231,7 @@ type PlannedAction struct {
 // testName must match the evidence identity or paired-group planning can
 // dispatch a different suite from the one whose evidence is due.
 func (a PlannedAction) testName() string {
-	return suiteTest{
+	return suite{
 		ScriptName: a.TestScriptName, WorkflowName: a.TestWorkflowName,
 		SuiteName: a.SuiteName, Invocations: a.Invocations,
 	}.name()
@@ -250,7 +250,7 @@ func newRecordAction(phase pipeline.PhaseType, nodes []NodeRef, transition pipel
 
 // newResetPhaseTestAction plans the reset of a phase's tests for a whole grouping
 // unit: the rerun is the unit's, not the returnee's alone
-func newResetPhaseTestAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRef, tests []suiteTest) PlannedAction {
+func newResetPhaseTestAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRef, tests []suite) PlannedAction {
 	return PlannedAction{
 		Kind: ActionResetPhaseTest, Nodes: nodes, Phase: phase, Unit: unit, ResetTests: tests,
 		DomainName: onlyLabel(distinctNodeLabels(nodes, func(node NodeRef) string { return node.Domain })),
@@ -278,7 +278,7 @@ func newResumeAction(phase pipeline.PhaseType, nodes []NodeRef, reason string) P
 // newLaunchAction tags each run with its phase and locations as plain values
 // operators filter by (a blank one states nothing); the per-test tags name
 // the test, not the cohort
-func newLaunchAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRef, scriptName, workflowName, suite, group string, minLaunchable, staggerSeconds int, launchReasons map[string]string, testTags []string, invocations []specInvocation) PlannedAction {
+func newLaunchAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRef, scriptName, workflowName, suiteName, group string, minLaunchable, staggerSeconds int, launchReasons map[string]string, testTags []string, invocations []specInvocation) PlannedAction {
 	// run filters match tags exactly and expect the phase name in lowercase
 	tags := []string{strings.ToLower(string(phase))}
 	tags = append(tags, distinctNodeLabels(nodes, func(node NodeRef) string { return node.Domain })...)
@@ -286,7 +286,7 @@ func newLaunchAction(phase pipeline.PhaseType, unit groupingUnit, nodes []NodeRe
 	tags = append(tags, testTags...)
 	return PlannedAction{
 		Kind: ActionLaunch, Nodes: nodes, Phase: phase,
-		TestScriptName: scriptName, TestWorkflowName: workflowName, SuiteName: suite,
+		TestScriptName: scriptName, TestWorkflowName: workflowName, SuiteName: suiteName,
 		Group: group, StaggerSeconds: staggerSeconds, RunTags: tags,
 		MinLaunchable: minLaunchable, LaunchReasons: launchReasons,
 		Invocations: slices.Clone(invocations),

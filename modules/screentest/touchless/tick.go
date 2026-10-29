@@ -208,7 +208,7 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	// before any node work: a test the spec names but no script registers
 	// would otherwise surface only at launch, after discovery and gating
 	for _, phase := range spec.Phases {
-		if err = deps.ScreenTest.ResolveTests(ctx, phase.Name, phase.Tests); err != nil {
+		if err = deps.ScreenTest.ResolveTests(ctx, phase.Name, phase.Suites); err != nil {
 			return nil, fmt.Errorf("begin_tick: resolve tests: %w", err)
 		}
 	}
@@ -256,7 +256,7 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	tick.thresholdOverridesByPhase = overridesByPhase
 	tick.participation = map[string]runParticipant{}
 	for _, phase := range spec.Phases {
-		for _, test := range phase.Tests {
+		for _, test := range phase.Suites {
 			participants, readErr := tick.deps.Evidence.RunParticipants(ctx, tick.scope, test)
 			if readErr != nil {
 				return nil, readErr
@@ -382,7 +382,7 @@ func (m *Module) retestMarksFor(ctx workflow.Context, tick *TickContext, phase p
 // tick from the memo, so every consumer sees the same snapshot
 //
 //workflowcheck:ignore the map range only copies into a keyed map; no order is observable
-func (m *Module) phaseEvidenceRaw(ctx workflow.Context, tick *TickContext, tests []suiteTest, nodes []NodeRef) ([]testRead, error) {
+func (m *Module) phaseEvidenceRaw(ctx workflow.Context, tick *TickContext, tests []suite, nodes []NodeRef) ([]testRead, error) {
 	reads := make([]testRead, 0, len(tests))
 	for _, test := range tests {
 		memo := tick.memo.testStatuses[test.name()]
@@ -419,7 +419,7 @@ func (m *Module) phaseEvidenceRaw(ctx workflow.Context, tick *TickContext, tests
 }
 
 func (m *Module) readPhaseSnapshots(ctx workflow.Context, tick *TickContext, phase phaseSpec, members []NodeRef) ([]testRead, []nodePhaseSnapshot, error) {
-	reads, err := m.phaseEvidenceRaw(ctx, tick, phase.Tests, members)
+	reads, err := m.phaseEvidenceRaw(ctx, tick, phase.Suites, members)
 	if err != nil {
 		return nil, nil, err
 	}

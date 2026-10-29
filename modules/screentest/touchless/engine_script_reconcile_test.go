@@ -27,7 +27,7 @@ SPEC = {
         "notification_channel": "#pipeline-alerts",
     },
     "hold_policy": {"breakfix": {"wait_seconds": 3600}},
-    "suites": {"snst": [{"script_name": "st", "workflow_name": "snst"}], "mnst": [{"script_name": "st", "workflow_name": "mnst"}]},
+    "suites": {"snst": {"script_name": "st", "workflow_name": "snst"}, "mnst": {"script_name": "st", "workflow_name": "mnst"}},
     "phases": [{
         "name": "SNST", "role": "screening", "suites": ["snst"],
         "grouping": {"unit": "domain"}, "launch": {"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,

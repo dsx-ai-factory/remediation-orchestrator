@@ -92,7 +92,7 @@ func planDispatches(phase phaseSpec, dueGroups []string, labelOf map[string]stri
 	switch {
 	case phase.LaunchCombine == 1:
 		for _, label := range labels {
-			batch, batchErr := planDispatch(phase, phase.Tests, []string{label}, groupsByLabel[label], due, stagger)
+			batch, batchErr := planDispatch(phase, phase.Suites, []string{label}, groupsByLabel[label], due, stagger)
 			if batchErr != nil {
 				return nil, nil, batchErr
 			}
@@ -111,7 +111,7 @@ func planDispatches(phase phaseSpec, dueGroups []string, labelOf map[string]stri
 			for _, label := range set {
 				groups = append(groups, groupsByLabel[label]...)
 			}
-			batch, batchErr := planDispatch(phase, phase.Tests, set, groups, due, stagger)
+			batch, batchErr := planDispatch(phase, phase.Suites, set, groups, due, stagger)
 			if batchErr != nil {
 				return nil, nil, batchErr
 			}
@@ -126,7 +126,7 @@ func planDispatches(phase phaseSpec, dueGroups []string, labelOf map[string]stri
 // planDispatch decides one dispatch over the due groups of its launch units;
 // the launch reasons merge from the groups' disjoint maps. Pure — no
 // workflow.Context, no capability calls
-func planDispatch(phase phaseSpec, tests []suiteTest, labels, groups []string, due map[string]*dueLaunches, stagger int) (groupBatch, error) {
+func planDispatch(phase phaseSpec, tests []suite, labels, groups []string, due map[string]*dueLaunches, stagger int) (groupBatch, error) {
 	// the dispatch launches whole and fails whole — one batch, one flat
 	// node list (the platform re-derives groups from hostnames)
 	label := strings.Join(labels, engineLabelMarker)

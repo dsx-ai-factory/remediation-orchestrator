@@ -63,7 +63,7 @@ func TestParsePhaseSpecRejectsWrongTypes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parsePhaseSpec(tt.raw)
+			_, _, err := parsePhaseSpec(tt.raw)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want containing %q", err, tt.want)
 			}
@@ -72,7 +72,7 @@ func TestParsePhaseSpecRejectsWrongTypes(t *testing.T) {
 }
 
 func TestParsePhaseSpecDefaults(t *testing.T) {
-	spec, err := parsePhaseSpec(map[string]any{
+	spec, _, err := parsePhaseSpec(map[string]any{
 		"name": "snst", "role": "screening",
 		"suites":   []any{"s"},
 		"grouping": map[string]any{"unit": "node"},
@@ -90,7 +90,7 @@ func TestParsePhaseSpecDefaults(t *testing.T) {
 		t.Errorf("defaults = min %d, runs %d, want 1, 1", spec.MinNodes, spec.MaxTestRuns)
 	}
 
-	domainSpec, err := parsePhaseSpec(map[string]any{
+	domainSpec, _, err := parsePhaseSpec(map[string]any{
 		"name": "mnst", "role": "screening", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 12,
 	})
 	if err != nil {
@@ -120,7 +120,7 @@ func TestParsePhaseSpecRefusesEmptyOnPassDestinations(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parsePhaseSpec(map[string]any{
+			_, _, err := parsePhaseSpec(map[string]any{
 				"name": "snst", "role": "screening",
 				"suites":   []any{"s"},
 				"grouping": map[string]any{"unit": "node"},
@@ -143,7 +143,7 @@ func TestParsePhaseSpecRefusesOnFailWithoutDestination(t *testing.T) {
 		"whitespace to_role": {"to_role": " "},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := parsePhaseSpec(map[string]any{
+			_, _, err := parsePhaseSpec(map[string]any{
 				"name": "snst", "role": "r",
 				"suites":   []any{"s"},
 				"grouping": map[string]any{"unit": "node"},
@@ -161,13 +161,14 @@ func TestParsePhaseSpecRefusesOnFailWithoutDestination(t *testing.T) {
 // never be read as one of the known resets
 func TestParsePhaseSpecOnFailReturnPolicy(t *testing.T) {
 	parse := func(entry map[string]any) (phaseSpec, error) {
-		return parsePhaseSpec(map[string]any{
+		spec, _, err := parsePhaseSpec(map[string]any{
 			"name": "snst", "role": "r",
 			"suites":   []any{"s"},
 			"grouping": map[string]any{"unit": "node"},
 			"launch":   map[string]any{"unit": "node"},
 			"on_fail":  map[string]any{"node": entry},
 		})
+		return spec, err
 	}
 	spec, err := parse(map[string]any{"to_role": "breakfix", "on_return": "credit"})
 	if err != nil {
@@ -192,24 +193,24 @@ func TestParsePhaseSpecStaggerBounds(t *testing.T) {
 	base := func(stagger any) map[string]any {
 		return map[string]any{"name": "SNST", "role": "r", "suites": []any{"s"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "stagger_seconds": stagger}
 	}
-	if spec, err := parsePhaseSpec(base(int64(1))); err != nil || spec.Stagger != time.Second {
+	if spec, _, err := parsePhaseSpec(base(int64(1))); err != nil || spec.Stagger != time.Second {
 		t.Errorf("one-second stagger = (%v, %v), want it accepted", spec.Stagger, err)
 	}
 	omitted := base(nil)
 	delete(omitted, "stagger_seconds")
-	if spec, err := parsePhaseSpec(omitted); err != nil || spec.Stagger != time.Second {
+	if spec, _, err := parsePhaseSpec(omitted); err != nil || spec.Stagger != time.Second {
 		t.Errorf("omitted stagger = (%v, %v), want the one-second default", spec.Stagger, err)
 	}
-	spec, err := parsePhaseSpec(base(int64(maxWholeSeconds)))
+	spec, _, err := parsePhaseSpec(base(int64(maxWholeSeconds)))
 	if err != nil || spec.Stagger != time.Duration(maxWholeSeconds)*time.Second {
 		t.Errorf("boundary stagger = (%v, %v), want the cap itself accepted", spec.Stagger, err)
 	}
-	if _, err := parsePhaseSpec(base(int64(maxWholeSeconds + 1))); err == nil || !strings.Contains(err.Error(), "does not fit in a duration") {
+	if _, _, err := parsePhaseSpec(base(int64(maxWholeSeconds + 1))); err == nil || !strings.Contains(err.Error(), "does not fit in a duration") {
 		t.Errorf("err = %v, want the overflowing stagger refused by name", err)
 	}
 	// a giant negative would wrap positive on the multiply and dodge the
 	// plain negative check, which is why the magnitude cap is symmetric
-	if _, err := parsePhaseSpec(base(int64(-maxWholeSeconds - 1))); err == nil || !strings.Contains(err.Error(), "does not fit in a duration") {
+	if _, _, err := parsePhaseSpec(base(int64(-maxWholeSeconds - 1))); err == nil || !strings.Contains(err.Error(), "does not fit in a duration") {
 		t.Errorf("err = %v, want the wrapping negative stagger refused by name", err)
 	}
 }
@@ -249,7 +250,7 @@ func TestIntegerValue(t *testing.T) {
 
 // via is spec data like every other key: surrounding whitespace is not meaning
 func TestParsePhaseSpecTrimsVia(t *testing.T) {
-	spec, err := parsePhaseSpec(map[string]any{
+	spec, _, err := parsePhaseSpec(map[string]any{
 		"name": "snst", "role": "screening",
 		"suites":   []any{"s"},
 		"grouping": map[string]any{"unit": "node"},
@@ -270,7 +271,7 @@ func TestParsePhaseSpecLaunchMode(t *testing.T) {
 	launch := map[string]any{"unit": "domain"}
 	base := map[string]any{"name": "SNST", "role": "screening", "suites": []any{"snst"}, "launch": launch, "min_nodes": 16}
 
-	spec, err := parsePhaseSpec(base)
+	spec, _, err := parsePhaseSpec(base)
 	if err != nil {
 		t.Fatalf("parsePhaseSpec: %v", err)
 	}
@@ -279,25 +280,25 @@ func TestParsePhaseSpecLaunchMode(t *testing.T) {
 	}
 
 	launch["mode"] = "half_maybe"
-	if _, err = parsePhaseSpec(base); err == nil || !strings.Contains(err.Error(), `launch.mode "half_maybe" must be`) {
+	if _, _, err = parsePhaseSpec(base); err == nil || !strings.Contains(err.Error(), `launch.mode "half_maybe" must be`) {
 		t.Errorf("unknown mode = %v, want a rejection naming launch.mode", err)
 	}
 
 	// available is legal at any grouping: the launch floor restates the
 	// readiness gate's effective quorum
 	launch["mode"] = "available"
-	if spec, err := parsePhaseSpec(base); err != nil || spec.LaunchMode != pipeline.LaunchModeAvailable {
+	if spec, _, err := parsePhaseSpec(base); err != nil || spec.LaunchMode != pipeline.LaunchModeAvailable {
 		t.Errorf("available on a domain-grouped phase = (%q, %v), want it accepted", spec.LaunchMode, err)
 	}
 	base["grouping"] = map[string]any{"unit": "node"}
 	delete(base, "min_nodes")
-	if spec, err := parsePhaseSpec(base); err != nil || spec.LaunchMode != pipeline.LaunchModeAvailable {
+	if spec, _, err := parsePhaseSpec(base); err != nil || spec.LaunchMode != pipeline.LaunchModeAvailable {
 		t.Errorf("available on a node-grouped phase = (%q, %v), want it accepted", spec.LaunchMode, err)
 	}
 
 	// the phase-level key is refused by name, pointing at its new home
 	base["launch_mode"] = "available"
-	if _, err := parsePhaseSpec(base); err == nil || !strings.Contains(err.Error(), "launch_mode moved to launch.mode") {
+	if _, _, err := parsePhaseSpec(base); err == nil || !strings.Contains(err.Error(), "launch_mode moved to launch.mode") {
 		t.Errorf("phase-level launch_mode = %v, want it refused toward launch.mode", err)
 	}
 }
@@ -312,7 +313,7 @@ func TestParsePhaseSpecRejectsNonTokenNames(t *testing.T) {
 	}
 	// phase name with a space and punctuation would ride into run tags and
 	// the projection as an illegal token
-	if _, err := parsePhaseSpec(raw); err == nil || !strings.Contains(err.Error(), "letters, digits") {
+	if _, _, err := parsePhaseSpec(raw); err == nil || !strings.Contains(err.Error(), "letters, digits") {
 		t.Errorf("err = %v, want the non-token phase name rejected at parse", err)
 	}
 }
@@ -328,20 +329,20 @@ func TestParsePhaseSpecLaunchCombine(t *testing.T) {
 			"on_pass":   map[string]any{"to_role": "multi_rack"},
 		}
 	}
-	spec, err := parsePhaseSpec(base())
+	spec, _, err := parsePhaseSpec(base())
 	if err != nil || spec.LaunchCombine != 2 || spec.LaunchUnit != groupingUnitDomain {
 		t.Errorf("combine launch = (%q, %d, %v), want domain pairs accepted", spec.LaunchUnit, spec.LaunchCombine, err)
 	}
 
 	raw := base()
 	raw["launch"] = map[string]any{"unit": "domain", "combine": 8}
-	if spec, err := parsePhaseSpec(raw); err != nil || spec.LaunchCombine != 8 {
+	if spec, _, err := parsePhaseSpec(raw); err != nil || spec.LaunchCombine != 8 {
 		t.Errorf("combine 8 = (%d, %v), want sets of eight accepted", spec.LaunchCombine, err)
 	}
 
 	raw = base()
 	raw["launch"] = map[string]any{"unit": "domain"}
-	if spec, err := parsePhaseSpec(raw); err != nil || spec.LaunchCombine != 1 {
+	if spec, _, err := parsePhaseSpec(raw); err != nil || spec.LaunchCombine != 1 {
 		t.Errorf("omitted combine = (%d, %v), want 1", spec.LaunchCombine, err)
 	}
 
@@ -349,7 +350,7 @@ func TestParsePhaseSpecLaunchCombine(t *testing.T) {
 	raw["grouping"] = map[string]any{"unit": "node"}
 	raw["launch"] = map[string]any{"unit": "node", "combine": 2}
 	delete(raw, "min_nodes")
-	if _, err := parsePhaseSpec(raw); err == nil || !strings.Contains(err.Error(), "launch.combine is not defined for a node launch unit") {
+	if _, _, err := parsePhaseSpec(raw); err == nil || !strings.Contains(err.Error(), "launch.combine is not defined for a node launch unit") {
 		t.Errorf("combine over node launch units error = %v, want it refused; its semantics are undefined", err)
 	}
 }
@@ -394,7 +395,7 @@ func TestParsePhaseSpecLaunchLoadRules(t *testing.T) {
 	}
 	for _, tt := range refused {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parsePhaseSpec(phase(tt.grouping, tt.launch))
+			_, _, err := parsePhaseSpec(phase(tt.grouping, tt.launch))
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want containing %q", err, tt.want)
 			}
@@ -414,7 +415,7 @@ func TestParsePhaseSpecLaunchLoadRules(t *testing.T) {
 	}
 	for _, tt := range accepted {
 		t.Run(tt.name, func(t *testing.T) {
-			spec, err := parsePhaseSpec(phase(tt.grouping, tt.launch))
+			spec, _, err := parsePhaseSpec(phase(tt.grouping, tt.launch))
 			if err != nil || spec.GroupingUnit != tt.wantGroup || spec.LaunchUnit != tt.wantRun {
 				t.Errorf("parsed = (%q, %q, %v), want (%q, %q)", spec.GroupingUnit, spec.LaunchUnit, err, tt.wantGroup, tt.wantRun)
 			}
@@ -473,7 +474,7 @@ func TestParsePipelineSpecResolvesTheWhole(t *testing.T) {
 	if prereqErr != nil || prerequisite == nil || prerequisite.Name != "SNST" {
 		t.Errorf("prerequisite = (%+v, %v), want the phase MNST is owed", prerequisite, prereqErr)
 	}
-	tests := snst.Tests
+	tests := snst.Suites
 	if len(tests) != 2 {
 		t.Fatalf("tests = %+v, want one test per listed suite", tests)
 	}
@@ -488,8 +489,8 @@ func TestParsePipelineSpecRefusals(t *testing.T) {
 		mutate(raw)
 		return raw
 	}
-	suite := func(entries ...any) map[string]any {
-		return edit(func(raw map[string]any) { raw["suites"].(map[string]any)["snst"] = entries })
+	withSuite := func(entry any) map[string]any {
+		return edit(func(raw map[string]any) { raw["suites"].(map[string]any)["snst"] = entry })
 	}
 	tests := []struct {
 		name string
@@ -503,17 +504,13 @@ func TestParsePipelineSpecRefusals(t *testing.T) {
 		{"no suites", edit(func(raw map[string]any) { delete(raw, "suites") }), "no suites"},
 		// a wrong-typed value must read as a typo, never as an omission
 		{"wrong-typed suites value", edit(func(raw map[string]any) { raw["suites"] = "snst" }), "suites must be a dict of suite names to test dicts"},
-		{"empty suite bundle", suite(), "no tests"},
-		{"non-dict suite entry", suite("st"), "not a dict"},
-		{"test without workflow", suite(map[string]any{"script_name": "st"}), "without workflow_name"},
-		{"test without script", suite(map[string]any{"workflow_name": "w"}), "without script_name"},
-		{"test without either name", suite(map[string]any{"advisory_on_failure": true}), "without script_name and workflow_name"},
-		{"non-bool advisory", suite(map[string]any{"script_name": "st", "workflow_name": "w", "advisory_on_failure": "yes"}), "must be a bool"},
-		{"unknown suite test key", suite(map[string]any{"script_name": "st", "workflow_name": "w", "advisory": true}), `unknown key "advisory"`},
-		{"duplicate test in suite", suite(
-			map[string]any{"script_name": "st", "workflow_name": "w"},
-			map[string]any{"script_name": "st", "workflow_name": "w"},
-		), "twice"},
+		{"list suite", withSuite([]any{map[string]any{"script_name": "st", "workflow_name": "w"}}), "must be a test dict"},
+		{"non-dict suite", withSuite("st"), "must be a test dict"},
+		{"test without workflow", withSuite(map[string]any{"script_name": "st"}), "without workflow_name"},
+		{"test without script", withSuite(map[string]any{"workflow_name": "w"}), "without script_name"},
+		{"test without either name", withSuite(map[string]any{"advisory_on_failure": true}), "without script_name and workflow_name"},
+		{"non-bool advisory", withSuite(map[string]any{"script_name": "st", "workflow_name": "w", "advisory_on_failure": "yes"}), "must be a bool"},
+		{"unknown suite test key", withSuite(map[string]any{"script_name": "st", "workflow_name": "w", "advisory": true}), `unknown key "advisory"`},
 		{"no phases", edit(func(raw map[string]any) { raw["phases"] = []any{} }), "no phases"},
 		{"wrong-typed phases value", edit(func(raw map[string]any) { raw["phases"] = "SNST" }), "phases must be a list of phase dicts"},
 		{"non-dict phase", edit(func(raw map[string]any) { raw["phases"] = []any{"SNST"} }), "not a dict"},
@@ -521,7 +518,7 @@ func TestParsePipelineSpecRefusals(t *testing.T) {
 			raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"wlst"}
 		}), "does not declare"},
 		{"declared suite no phase runs", edit(func(raw map[string]any) {
-			raw["suites"].(map[string]any)["wlst"] = []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}}
+			raw["suites"].(map[string]any)["wlst"] = map[string]any{"script_name": "st", "workflow_name": "wlst"}
 		}), "no phase runs"},
 		// the mechanism vocabulary is closed at load, not at routing: an
 		// unknown via must never survive the parse to fail mid-tick
@@ -552,7 +549,7 @@ func TestParsePipelineSpecRefusals(t *testing.T) {
 // the load refuses it instead of silently judging one arm
 func TestParsePipelineSpecRefusesMerges(t *testing.T) {
 	raw := rootDict()
-	raw["suites"].(map[string]any)["wlst"] = []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}}
+	raw["suites"].(map[string]any)["wlst"] = map[string]any{"script_name": "st", "workflow_name": "wlst"}
 	raw["phases"] = append(raw["phases"].([]any), map[string]any{
 		"name": "WLST", "role": "screening",
 		"suites": []any{"wlst"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2,
@@ -607,13 +604,17 @@ func TestParsePipelineSpecTrimsSuiteKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parsePipelineSpec: %v", err)
 	}
-	if _, declared := spec.SuiteTests["mnst"]; !declared {
-		t.Errorf("suites = %v, want the padded key stored trimmed", spec.SuiteTests)
+	mnst, err := spec.phaseByName("MNST")
+	if err != nil {
+		t.Fatalf("phaseByName: %v", err)
+	}
+	if len(mnst.Suites) != 1 || mnst.Suites[0].SuiteName != "mnst" {
+		t.Errorf("MNST tests = %+v, want the padded key resolved trimmed", mnst.Suites)
 	}
 
-	// two keys landing on one trimmed name would silently keep one bundle
+	// two keys landing on one trimmed name would silently keep one suite
 	dup := rootDict()
-	dup["suites"].(map[string]any)[" mnst "] = []any{map[string]any{"script_name": "st", "workflow_name": "other"}}
+	dup["suites"].(map[string]any)[" mnst "] = map[string]any{"script_name": "st", "workflow_name": "other"}
 	if _, err := parseTestSpec(dup); err == nil || !strings.Contains(err.Error(), "twice") {
 		t.Errorf("err = %v, want the trim collision refused", err)
 	}
@@ -644,7 +645,7 @@ func TestEveryListedSpecKeyIsRead(t *testing.T) {
 		"onFailEntryKeys": {onFailEntryKeys, func(raw map[string]any, key string) {
 			raw["phases"].([]any)[0].(map[string]any)["on_fail"] = map[string]any{"node": map[string]any{key: junk{}}}
 		}},
-		"suiteTestKeys": {suiteTestKeys, func(raw map[string]any, key string) {
+		"suiteKeys": {suiteKeys, func(raw map[string]any, key string) {
 			raw["suites"].(map[string]any)["snst"].(map[string]any)[key] = junk{}
 		}},
 		"holdPolicyKeys": {holdPolicyKeys, func(raw map[string]any, key string) {
@@ -682,9 +683,7 @@ func TestEveryListedSpecKeyIsRead(t *testing.T) {
 // level down
 func TestParsePipelineSpecRefusesSharedWorkflowAcrossPhases(t *testing.T) {
 	raw := rootDict()
-	raw["suites"].(map[string]any)["beta"] = []any{
-		map[string]any{"script_name": "st", "workflow_name": "snst"},
-	}
+	raw["suites"].(map[string]any)["beta"] = map[string]any{"script_name": "st", "workflow_name": "snst"}
 	raw["phases"].([]any)[1].(map[string]any)["suites"] = []any{"beta"}
 	_, err := parseTestSpec(raw)
 	if err == nil || !strings.Contains(err.Error(), "cannot tell the phases apart") {
@@ -698,8 +697,8 @@ func TestParsePipelineSpecRefusesMultipleEntryPhases(t *testing.T) {
 	raw := map[string]any{
 		"name": "e2e_touchless_pipeline",
 		"suites": map[string]any{
-			"a": []any{map[string]any{"script_name": "st", "workflow_name": "a"}},
-			"b": []any{map[string]any{"script_name": "st", "workflow_name": "b"}},
+			"a": map[string]any{"script_name": "st", "workflow_name": "a"},
+			"b": map[string]any{"script_name": "st", "workflow_name": "b"},
 		},
 		"phases": []any{
 			map[string]any{"name": "SNST", "role": "r1", "suites": []any{"a"}, "grouping": map[string]any{"unit": "node"}, "launch": map[string]any{"unit": "node"}, "on_pass": map[string]any{"to_role": "r1"}},
@@ -711,104 +710,84 @@ func TestParsePipelineSpecRefusesMultipleEntryPhases(t *testing.T) {
 	}
 }
 
-// a suite is one test dict; the deprecated list form parses as it did before
-// suites became single tests, so specs already deployed keep loading until
-// they are republished
-func TestParseSuiteBundleShapes(t *testing.T) {
+// a suite is one test dict; any other shape, including a list of test
+// dicts, is refused at load
+func TestParseSuiteShapes(t *testing.T) {
 	entry := map[string]any{"script_name": "st", "workflow_name": "snst", "advisory_on_failure": true}
-	single, err := parseSuiteBundle("e2e", "snst", entry)
+	got, err := parseSuite("e2e", "snst", entry)
 	if err != nil {
-		t.Fatalf("parseSuiteBundle(dict): %v", err)
+		t.Fatalf("parseSuite: %v", err)
 	}
-	deprecated, err := parseSuiteBundle("e2e", "snst", []any{entry})
-	if err != nil {
-		t.Fatalf("parseSuiteBundle(list): %v", err)
+	want := suite{SuiteName: "snst", ScriptName: "st", WorkflowName: "snst", AdvisoryOnFailure: true}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("suite = %+v, want %+v", got, want)
 	}
-	want := []suiteTest{{SuiteName: "snst", ScriptName: "st", WorkflowName: "snst", AdvisoryOnFailure: true}}
-	if !reflect.DeepEqual(single, want) || !reflect.DeepEqual(deprecated, want) {
-		t.Errorf("dict = %+v, list = %+v, want both %+v", single, deprecated, want)
+	for _, raw := range []any{"st/snst", []any{entry}} {
+		if _, err := parseSuite("e2e", "snst", raw); err == nil || !strings.Contains(err.Error(), "must be a test dict") {
+			t.Errorf("raw = %#v: error = %v, want a suite that is not a dict refused", raw, err)
+		}
 	}
-	if _, err := parseSuiteBundle("e2e", "snst", "st/snst"); err == nil || !strings.Contains(err.Error(), "must be a test dict") {
-		t.Errorf("error = %v, want a suite that is neither a dict nor a list refused", err)
-	}
-	if _, err := parseSuiteBundle("e2e", "snst", map[string]any{"script_name": "st"}); err == nil || !strings.Contains(err.Error(), "without workflow_name") {
-		t.Errorf("error = %v, want a dict suite held to the same test contract as a list entry", err)
-	}
-}
-
-// a spec mid-migration mixes both forms; each suite resolves on its own
-func TestParsePipelineSpecMixedSuiteShapes(t *testing.T) {
-	raw := rootDict()
-	raw["suites"].(map[string]any)["mnst"] = []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}}
-	spec, err := parseTestSpec(raw)
-	if err != nil {
-		t.Fatalf("parseTestSpec: %v", err)
-	}
-	mnst, err := spec.phaseByName("MNST")
-	if err != nil {
-		t.Fatalf("phaseByName: %v", err)
-	}
-	if len(mnst.Tests) != 1 || mnst.Tests[0].name() != "st/mnst" {
-		t.Errorf("MNST tests = %+v, want the deprecated list suite resolved", mnst.Tests)
+	if _, err := parseSuite("e2e", "snst", map[string]any{"script_name": "st"}); err == nil || !strings.Contains(err.Error(), "without workflow_name") {
+		t.Errorf("error = %v, want a dict missing workflow_name refused", err)
 	}
 }
 
 // a wrong-typed test name is its own named error, and legal names are
 // stored trimmed: a stray space would mint a test no evidence row matches
-func TestParseSuiteBundleNameContracts(t *testing.T) {
-	if _, err := parseSuiteBundle("e2e", "snst", []any{map[string]any{"script_name": 42, "workflow_name": "snst"}}); err == nil ||
+func TestParseSuiteNameContracts(t *testing.T) {
+	if _, err := parseSuite("e2e", "snst", map[string]any{"script_name": 42, "workflow_name": "snst"}); err == nil ||
 		!strings.Contains(err.Error(), "script_name must be a string") {
 		t.Errorf("error = %v, want the wrong-typed script_name named", err)
 	}
-	if _, err := parseSuiteBundle("e2e", "snst", []any{map[string]any{"script_name": "st", "workflow_name": true}}); err == nil ||
+	if _, err := parseSuite("e2e", "snst", map[string]any{"script_name": "st", "workflow_name": true}); err == nil ||
 		!strings.Contains(err.Error(), "workflow_name must be a string") {
 		t.Errorf("error = %v, want the wrong-typed workflow_name named", err)
 	}
-	bundle, err := parseSuiteBundle("e2e", "snst", []any{map[string]any{"script_name": " st ", "workflow_name": " snst "}})
+	test, err := parseSuite("e2e", "snst", map[string]any{"script_name": " st ", "workflow_name": " snst "})
 	if err != nil {
-		t.Fatalf("parseSuiteBundle: %v", err)
+		t.Fatalf("parseSuite: %v", err)
 	}
-	if len(bundle) != 1 || bundle[0].ScriptName != "st" || bundle[0].WorkflowName != "snst" {
-		t.Errorf("bundle = %+v, want the trimmed names stored", bundle)
+	if test.ScriptName != "st" || test.WorkflowName != "snst" {
+		t.Errorf("suite = %+v, want the trimmed names stored", test)
 	}
 }
 
 // a suite test's own tags are optional, parsed with the same trimmed,
 // no-typo list contract as every other spec list
-func TestParseSuiteBundleTags(t *testing.T) {
-	bundle, err := parseSuiteBundle("e2e", "wlst", []any{
-		map[string]any{"script_name": "st", "workflow_name": "with_tags", "tags": []any{" custom-workload "}},
-		map[string]any{"script_name": "st", "workflow_name": "without_tags"},
-	})
+func TestParseSuiteTags(t *testing.T) {
+	tagged, err := parseSuite("e2e", "wlst", map[string]any{"script_name": "st", "workflow_name": "with_tags", "tags": []any{" custom-workload "}})
 	if err != nil {
-		t.Fatalf("parseSuiteBundle: %v", err)
+		t.Fatalf("parseSuite: %v", err)
 	}
-	if len(bundle) != 2 || !slices.Equal(bundle[0].Tags, []string{"custom-workload"}) {
-		t.Errorf("bundle[0].Tags = %v, want the trimmed tag stored", bundle[0].Tags)
+	if !slices.Equal(tagged.Tags, []string{"custom-workload"}) {
+		t.Errorf("tags = %v, want the trimmed tag stored", tagged.Tags)
 	}
-	if len(bundle[1].Tags) != 0 {
-		t.Errorf("bundle[1].Tags = %v, want no tags for a test that declares none", bundle[1].Tags)
+	untagged, err := parseSuite("e2e", "wlst", map[string]any{"script_name": "st", "workflow_name": "without_tags"})
+	if err != nil {
+		t.Fatalf("parseSuite: %v", err)
 	}
-	if _, err := parseSuiteBundle("e2e", "wlst", []any{
-		map[string]any{"script_name": "st", "workflow_name": "w", "tags": "custom-workload"},
-	}); err == nil || !strings.Contains(err.Error(), "tags must be a list of strings") {
+	if len(untagged.Tags) != 0 {
+		t.Errorf("tags = %v, want no tags for a test that declares none", untagged.Tags)
+	}
+	if _, err := parseSuite("e2e", "wlst", map[string]any{"script_name": "st", "workflow_name": "w", "tags": "custom-workload"}); err == nil || !strings.Contains(err.Error(), "tags must be a list of strings") {
 		t.Errorf("error = %v, want a wrong-typed tags value refused as a load error", err)
 	}
 }
 
 // Catalog entries share one dispatch-suite identity; individual invocations
 // do not split the suite's verdict or its retry budget.
-func TestParseSuiteBundleInvocations(t *testing.T) {
-	bundle, err := parseSuiteBundle("e2e", "snst", []any{
-		map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
-			map[string]any{"test_entry_point": map[string]any{"reference": " fast-nccl:single_node ", "test_type": " SNST "}},
-			map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
-			map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
-		}},
-		map[string]any{"script_name": "st", "workflow_name": "plain"},
-	})
+func TestParseSuiteInvocations(t *testing.T) {
+	dispatch, err := parseSuite("e2e", "snst", map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
+		map[string]any{"test_entry_point": map[string]any{"reference": " fast-nccl:single_node ", "test_type": " SNST "}},
+		map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
+		map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
+	}})
 	if err != nil {
-		t.Fatalf("parseSuiteBundle: %v", err)
+		t.Fatalf("parseSuite: %v", err)
+	}
+	plain, err := parseSuite("e2e", "snst", map[string]any{"script_name": "st", "workflow_name": "plain"})
+	if err != nil {
+		t.Fatalf("parseSuite: %v", err)
 	}
 	want := []specInvocation{
 		{TestEntryPoint: v3.TestEntryPoint{Reference: "fast-nccl:single_node", TestType: "SNST"}},
@@ -816,45 +795,45 @@ func TestParseSuiteBundleInvocations(t *testing.T) {
 		// a repeated reference is kept: the contract allows one test under several bars
 		{TestEntryPoint: v3.TestEntryPoint{Reference: "dcgm:diag_r3", TestType: "SNST"}},
 	}
-	if len(bundle) != 2 || !reflect.DeepEqual(bundle[0].Invocations, want) {
-		t.Errorf("bundle[0].Invocations = %+v, want %+v", bundle[0].Invocations, want)
+	if !reflect.DeepEqual(dispatch.Invocations, want) {
+		t.Errorf("invocations = %+v, want %+v", dispatch.Invocations, want)
 	}
-	if bundle[0].name() != `st/dispatch[phase="snst"]` {
-		t.Errorf("bundle[0].name() = %q, want the dispatch suite's scoped identity", bundle[0].name())
+	if dispatch.name() != `st/dispatch[phase="snst"]` {
+		t.Errorf("name() = %q, want the dispatch suite's scoped identity", dispatch.name())
 	}
-	if len(bundle[1].Invocations) != 0 {
-		t.Errorf("bundle[1].Invocations = %+v, want none for a test that declares none", bundle[1].Invocations)
+	if len(plain.Invocations) != 0 {
+		t.Errorf("invocations = %+v, want none for a test that declares none", plain.Invocations)
 	}
 }
 
 func TestDispatchSuiteNamesNeedNoTagTransformation(t *testing.T) {
-	for _, suite := range []string{"SMOKE", "two words", "x:y", "...", strings.Repeat("x", 123)} {
-		t.Run(suite, func(t *testing.T) {
+	for _, suiteName := range []string{"SMOKE", "two words", "x:y", "...", strings.Repeat("x", 123)} {
+		t.Run(suiteName, func(t *testing.T) {
 			entry := map[string]any{
 				"script_name": "st", "workflow_name": "dispatch", "tags": []any{"suite:diagnostic"},
 				"invocations": []any{map[string]any{"test_entry_point": map[string]any{"reference": "diag:smoke", "test_type": "smoke"}}},
 			}
-			bundle, err := parseSuiteBundle("pipe", suite, []any{entry})
+			test, err := parseSuite("pipe", suiteName, entry)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(bundle) != 1 || bundle[0].evidencePhaseName() != suite {
-				t.Fatalf("bundle = %+v, want unchanged suite %q", bundle, suite)
+			if test.evidencePhaseName() != suiteName {
+				t.Fatalf("suite = %+v, want unchanged suite %q", test, suiteName)
 			}
 		})
 	}
 }
 
-func TestParseSuiteBundleInvocationsRefusals(t *testing.T) {
-	entry := func(invocations any) []any {
-		return []any{map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": invocations}}
+func TestParseSuiteInvocationsRefusals(t *testing.T) {
+	entry := func(invocations any) map[string]any {
+		return map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": invocations}
 	}
 	point := func(reference, testType any) map[string]any {
 		return map[string]any{"test_entry_point": map[string]any{"reference": reference, "test_type": testType}}
 	}
 	tests := []struct {
 		name string
-		raw  []any
+		raw  map[string]any
 		want string
 	}{
 		{"not a list", entry("fast-nccl:single_node"), "invocations must be a list"},
@@ -890,7 +869,7 @@ func TestParseSuiteBundleInvocationsRefusals(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseSuiteBundle("e2e", "snst", tt.raw)
+			_, err := parseSuite("e2e", "snst", tt.raw)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want it to contain %q", err, tt.want)
 			}
@@ -900,25 +879,23 @@ func TestParseSuiteBundleInvocationsRefusals(t *testing.T) {
 
 // criteria travel down in a dispatch, so they carry the request half of the
 // 3.0.0 criterion: a named metric and a bar, never a measurement
-func TestParseSuiteBundleInvocationCriteria(t *testing.T) {
-	bundle, err := parseSuiteBundle("e2e", "snst", []any{
-		map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
-			map[string]any{
-				"test_entry_point": map[string]any{"reference": "fast-nccl:single_node", "test_type": "SNST"},
-				"criteria": []any{
-					map[string]any{
-						"criterion_id": " nccl.algbw.floor.v1 ", "metric_name": " algbw ", "operation": "GE", "limit": 240,
-						"level": "BLOCKING", "source": "hardware_owner", "version": "v1.3.0",
-					},
-					map[string]any{"criterion_id": "fabric.ok", "metric_name": "fabric_ok", "operation": "EQ", "limit": true},
-					map[string]any{"criterion_id": "temp.band", "metric_name": "gpu_temp", "operation": "IN", "min": 20, "max": 85.5},
+func TestParseSuiteInvocationCriteria(t *testing.T) {
+	test, err := parseSuite("e2e", "snst", map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
+		map[string]any{
+			"test_entry_point": map[string]any{"reference": "fast-nccl:single_node", "test_type": "SNST"},
+			"criteria": []any{
+				map[string]any{
+					"criterion_id": " nccl.algbw.floor.v1 ", "metric_name": " algbw ", "operation": "GE", "limit": 240,
+					"level": "BLOCKING", "source": "hardware_owner", "version": "v1.3.0",
 				},
+				map[string]any{"criterion_id": "fabric.ok", "metric_name": "fabric_ok", "operation": "EQ", "limit": true},
+				map[string]any{"criterion_id": "temp.band", "metric_name": "gpu_temp", "operation": "IN", "min": 20, "max": 85.5},
 			},
-			map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
-		}},
-	})
+		},
+		map[string]any{"test_entry_point": map[string]any{"reference": "dcgm:diag_r3", "test_type": "SNST"}},
+	}})
 	if err != nil {
-		t.Fatalf("parseSuiteBundle: %v", err)
+		t.Fatalf("parseSuite: %v", err)
 	}
 	minTemp, maxTemp := 20.0, 85.5
 	want := []v3.Criterion{
@@ -929,22 +906,22 @@ func TestParseSuiteBundleInvocationCriteria(t *testing.T) {
 		{CriterionID: "fabric.ok", MetricName: "fabric_ok", Operation: "EQ", Limit: true},
 		{CriterionID: "temp.band", MetricName: "gpu_temp", Operation: "IN", Min: &minTemp, Max: &maxTemp},
 	}
-	if got := bundle[0].Invocations[0].Criteria; !reflect.DeepEqual(got, want) {
+	if got := test.Invocations[0].Criteria; !reflect.DeepEqual(got, want) {
 		t.Errorf("criteria = %+v, want %+v", got, want)
 	}
-	if got := bundle[0].Invocations[1].Criteria; got != nil {
+	if got := test.Invocations[1].Criteria; got != nil {
 		t.Errorf("criteria = %+v, want none for an invocation that declares none", got)
 	}
 }
 
-func TestParseSuiteBundleInvocationCriteriaRefusals(t *testing.T) {
-	withCriteria := func(criteria any) []any {
-		return []any{map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
+func TestParseSuiteInvocationCriteriaRefusals(t *testing.T) {
+	withCriteria := func(criteria any) map[string]any {
+		return map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
 			map[string]any{
 				"test_entry_point": map[string]any{"reference": "r", "test_type": "SNST"},
 				"criteria":         criteria,
 			},
-		}}}
+		}}
 	}
 	criterion := func(overrides map[string]any) []any {
 		base := map[string]any{"criterion_id": "c", "metric_name": "m", "operation": "GE", "limit": 1}
@@ -959,7 +936,7 @@ func TestParseSuiteBundleInvocationCriteriaRefusals(t *testing.T) {
 	}
 	tests := []struct {
 		name string
-		raw  []any
+		raw  map[string]any
 		want string
 	}{
 		{"not a list", withCriteria("c"), "criteria must be a list of dicts"},
@@ -1011,7 +988,7 @@ func TestParseSuiteBundleInvocationCriteriaRefusals(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseSuiteBundle("e2e", "snst", tt.raw)
+			_, err := parseSuite("e2e", "snst", tt.raw)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("error = %v, want it to contain %q", err, tt.want)
 			}
@@ -1019,7 +996,7 @@ func TestParseSuiteBundleInvocationCriteriaRefusals(t *testing.T) {
 	}
 }
 
-func TestParseSuiteBundleInvocationCriterionThresholdValues(t *testing.T) {
+func TestParseSuiteInvocationCriterionThresholdValues(t *testing.T) {
 	zero, one := 0.0, 1.0
 	tests := []struct {
 		name       string
@@ -1045,19 +1022,17 @@ func TestParseSuiteBundleInvocationCriterionThresholdValues(t *testing.T) {
 			for key, value := range tt.thresholds {
 				criterion[key] = value
 			}
-			bundle, err := parseSuiteBundle("e2e", "snst", []any{
-				map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
-					map[string]any{
-						"test_entry_point": map[string]any{"reference": "r", "test_type": "SNST"},
-						"criteria":         []any{criterion},
-					},
-				}},
-			})
+			test, err := parseSuite("e2e", "snst", map[string]any{"script_name": "st", "workflow_name": "dispatch", "invocations": []any{
+				map[string]any{
+					"test_entry_point": map[string]any{"reference": "r", "test_type": "SNST"},
+					"criteria":         []any{criterion},
+				},
+			}})
 			if err != nil {
-				t.Fatalf("parseSuiteBundle: %v", err)
+				t.Fatalf("parseSuite: %v", err)
 			}
 			want := []v3.Criterion{{CriterionID: "c", MetricName: "m", Operation: tt.operation, Limit: tt.limit, Min: tt.min, Max: tt.max}}
-			if got := bundle[0].Invocations[0].Criteria; !reflect.DeepEqual(got, want) {
+			if got := test.Invocations[0].Criteria; !reflect.DeepEqual(got, want) {
 				t.Errorf("criteria = %+v, want %+v", got, want)
 			}
 		})

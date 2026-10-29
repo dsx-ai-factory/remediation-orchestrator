@@ -21,7 +21,7 @@ import (
 // and its test set is the union either partner still owes
 func TestPlanDispatchPairFloorAndTestUnion(t *testing.T) {
 	phase := phaseSpec{Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2}
-	tests := []suiteTest{
+	tests := []suite{
 		{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"},
 		{SuiteName: "mnst2", ScriptName: "st", WorkflowName: "mnst2"},
 	}
@@ -66,7 +66,7 @@ func TestPlanDispatchPairFloorAndTestUnion(t *testing.T) {
 // a test neither partner owes never launches for the pair
 func TestPlanDispatchPairSkipsUnownedTest(t *testing.T) {
 	phase := phaseSpec{Name: "MNST", Role: "screening", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 2}
-	tests := []suiteTest{{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}}
+	tests := []suite{{SuiteName: "mnst", ScriptName: "st", WorkflowName: "mnst"}}
 	first := &dueLaunches{cohort: []NodeRef{{Hostname: "n1"}}, testNames: map[string]bool{}}
 	second := &dueLaunches{cohort: []NodeRef{{Hostname: "n2"}}, testNames: map[string]bool{}}
 
@@ -331,13 +331,13 @@ func TestExecuteTestRoundsLateNodeDispatchesAlone(t *testing.T) {
 // composition reads labels only: a rack-labeled launch unit batches and
 // pairs through the same step with no unit named anywhere
 func TestPlanDispatchesComposesAnyLabel(t *testing.T) {
-	tests := []suiteTest{{SuiteName: "fast_in_rack", ScriptName: "st", WorkflowName: "fast_in_rack"}}
+	tests := []suite{{SuiteName: "fast_in_rack", ScriptName: "st", WorkflowName: "fast_in_rack"}}
 	due := map[string]*dueLaunches{}
 	for _, group := range []string{"g1", "g2", "g3"} {
 		due[group] = &dueLaunches{cohort: []NodeRef{{Hostname: "h-" + group, Rack: "rk-" + group}}, testNames: map[string]bool{tests[0].name(): true}}
 	}
 	labelOf := map[string]string{"g1": "rack-r1", "g2": "rack-r1", "g3": "rack-r2"}
-	phase := phaseSpec{Name: "FAST_IN_RACK", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 1, LaunchUnit: groupingUnitRack, Tests: tests}
+	phase := phaseSpec{Name: "FAST_IN_RACK", LaunchMode: pipeline.LaunchModeAvailable, LaunchCombine: 1, LaunchUnit: groupingUnitRack, Suites: tests}
 
 	batches, waiting, err := planDispatches(phase, []string{"g3", "g2", "g1"}, labelOf, due, 1)
 	if err != nil {
@@ -373,7 +373,7 @@ func TestPlanDispatchesComposesAnyLabel(t *testing.T) {
 // a batched test runs only on the groups owing it, so batching never reruns
 // a settled test; a paired test still runs over the whole pair
 func TestPlanDispatchCarriesATestOnlyToItsOwners(t *testing.T) {
-	tests := []suiteTest{
+	tests := []suite{
 		{
 			SuiteName: "snst", ScriptName: "st", WorkflowName: "t1",
 			Invocations: []specInvocation{{

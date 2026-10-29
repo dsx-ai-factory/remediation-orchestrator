@@ -26,8 +26,8 @@ func engineTwoPhaseDict() map[string]any {
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}},
 		"bindings":    testBindings([]string{"screening"}, []string{"breakfix", "healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -460,8 +460,8 @@ func TestSelectReadyHoldsGroupOnWalkOwedOccupant(t *testing.T) {
 		"name":     "touchless",
 		"bindings": testBindings([]string{"screening", "multirack"}, nil),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"wlst": []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"wlst": map[string]any{"script_name": "st", "workflow_name": "wlst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -512,8 +512,8 @@ func TestAbsentMembersFindsWalkOwedOccupant(t *testing.T) {
 		"name":     "touchless",
 		"bindings": testBindings([]string{"screening", "multirack"}, nil),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"wlst": []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"wlst": map[string]any{"script_name": "st", "workflow_name": "wlst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -574,8 +574,8 @@ func TestSelectReadyAbsentCanceledPeerRaisesOnlyReview(t *testing.T) {
 		"hold_policy": map[string]any{},
 		"bindings":    testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -641,8 +641,8 @@ func TestSelectReadyGraduatedRunOnlyPeersFileUnderTheirDomain(t *testing.T) {
 		"hold_policy": map[string]any{},
 		"bindings":    testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -690,8 +690,8 @@ func TestSelectReadyGraduatedRunOnlyPeersFileUnderTheirDomain(t *testing.T) {
 // singleResDict is the production single-reservation shape as a dict: four
 // phases in role screening, chained on history, with no failure route
 func singleResDict() map[string]any {
-	suite := func(name string) []any {
-		return []any{map[string]any{"script_name": "st", "workflow_name": name}}
+	suiteDict := func(name string) map[string]any {
+		return map[string]any{"script_name": "st", "workflow_name": name}
 	}
 	phase := func(name, next string, minNodes, maxRuns int) map[string]any {
 		out := map[string]any{
@@ -713,7 +713,7 @@ func singleResDict() map[string]any {
 			"role_bindings":        map[string]any{"screening": "r-screening"},
 			"notification_channel": "#pipeline-alerts",
 		},
-		"suites": map[string]any{"snst": suite("snst"), "mnst": suite("mnst"), "mrst": suite("mrst"), "wlst": suite("wlst")},
+		"suites": map[string]any{"snst": suiteDict("snst"), "mnst": suiteDict("mnst"), "mrst": suiteDict("mrst"), "wlst": suiteDict("wlst")},
 		"phases": []any{phase("SNST", "MNST", 4, 1), phase("MNST", "MRST", 4, 3), mrst, phase("WLST", "", 4, 1)},
 	}
 }
@@ -783,14 +783,14 @@ func TestSelectReadyParkHoldsWhateverLiveStateSays(t *testing.T) {
 // the same rule two phases downstream: n3 canceled at SNST blocks dom1 at WLST
 // too, and only SNST speaks
 func TestSelectReadyParkUpstreamSilencesEveryBlockedPhase(t *testing.T) {
-	suite := func(name string) []any {
-		return []any{map[string]any{"script_name": "st", "workflow_name": name}}
+	suiteDict := func(name string) map[string]any {
+		return map[string]any{"script_name": "st", "workflow_name": name}
 	}
 	root := map[string]any{
 		"name":        "touchless",
 		"hold_policy": map[string]any{},
 		"bindings":    testBindings([]string{"r1", "r2", "r3"}, []string{"healthy"}),
-		"suites":      map[string]any{"a": suite("a"), "b": suite("b"), "c": suite("c")},
+		"suites":      map[string]any{"a": suiteDict("a"), "b": suiteDict("b"), "c": suiteDict("c")},
 		"phases": []any{
 			map[string]any{
 				"name": "SNST", "role": "r1", "suites": []any{"a"}, "launch": map[string]any{"unit": "domain"}, "min_nodes": 2, "max_test_runs": 2,
@@ -837,8 +837,8 @@ func TestSelectReadyStrandedRelaunchDoesNotBlockPeersDownstream(t *testing.T) {
 		"name":     "touchless",
 		"bindings": testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -887,8 +887,8 @@ func TestSelectReadyStrandedMemberIsStrandedInEitherRole(t *testing.T) {
 		"name":     "touchless",
 		"bindings": testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -942,8 +942,8 @@ func TestSelectReadyFailingInTheSameRunIsNotStranded(t *testing.T) {
 		"name":     "touchless",
 		"bindings": testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -998,8 +998,8 @@ func TestSelectReadyPeersPastFilesLocatedNomineeByItsPlace(t *testing.T) {
 		"name":     "touchless",
 		"bindings": testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -1070,9 +1070,9 @@ func TestSelectReadyStrandedAcrossThreePhasesPostsOneReviewOnly(t *testing.T) {
 		"name":     "touchless",
 		"bindings": testBindings([]string{"r1", "r2", "r3"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"a": []any{map[string]any{"script_name": "st", "workflow_name": "a"}},
-			"b": []any{map[string]any{"script_name": "st", "workflow_name": "b"}},
-			"c": []any{map[string]any{"script_name": "st", "workflow_name": "c"}},
+			"a": map[string]any{"script_name": "st", "workflow_name": "a"},
+			"b": map[string]any{"script_name": "st", "workflow_name": "b"},
+			"c": map[string]any{"script_name": "st", "workflow_name": "c"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -1134,8 +1134,8 @@ func TestSelectReadyFreshPassClearsStrandedReview(t *testing.T) {
 		"name":     "touchless",
 		"bindings": testBindings([]string{"r1", "r2"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"a": []any{map[string]any{"script_name": "st", "workflow_name": "a"}},
-			"b": []any{map[string]any{"script_name": "st", "workflow_name": "b"}},
+			"a": map[string]any{"script_name": "st", "workflow_name": "a"},
+			"b": map[string]any{"script_name": "st", "workflow_name": "b"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -1198,8 +1198,8 @@ func newStrandedTwoDomainFixture(t *testing.T) (*fakeCluster, *Module, *pipeline
 		"name":     "touchless",
 		"bindings": testBindings([]string{"r1", "r2"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"a": []any{map[string]any{"script_name": "st", "workflow_name": "a"}},
-			"b": []any{map[string]any{"script_name": "st", "workflow_name": "b"}},
+			"a": map[string]any{"script_name": "st", "workflow_name": "a"},
+			"b": map[string]any{"script_name": "st", "workflow_name": "b"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -1295,8 +1295,8 @@ func TestSelectReadyNodeGroupedPrerequisiteRelaunchStillHoldsMNST(t *testing.T) 
 		"name":     "touchless",
 		"bindings": testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -1508,9 +1508,9 @@ func TestSelectReadyClearsAnUpstreamComingGroupsStandingShortfall(t *testing.T) 
 		"bindings":    testBindings([]string{"screening"}, []string{"breakfix", "healthy"}),
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}},
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
-			"wlst": []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
+			"wlst": map[string]any{"script_name": "st", "workflow_name": "wlst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -2515,8 +2515,8 @@ func TestSelectReadyDrainedParkStillRaisesOneReview(t *testing.T) {
 		"hold_policy": map[string]any{},
 		"bindings":    testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -2660,9 +2660,9 @@ func TestSelectReadyStrandedAtAnyDepthKeepsLaterPhasesSilent(t *testing.T) {
 				"name":     "touchless",
 				"bindings": testBindings([]string{"r1", "r2", "r3"}, []string{"healthy"}),
 				"suites": map[string]any{
-					"a": []any{map[string]any{"script_name": "st", "workflow_name": "a"}},
-					"b": []any{map[string]any{"script_name": "st", "workflow_name": "b"}},
-					"c": []any{map[string]any{"script_name": "st", "workflow_name": "c"}},
+					"a": map[string]any{"script_name": "st", "workflow_name": "a"},
+					"b": map[string]any{"script_name": "st", "workflow_name": "b"},
+					"c": map[string]any{"script_name": "st", "workflow_name": "c"},
 				},
 				"phases": []any{
 					map[string]any{

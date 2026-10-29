@@ -19,8 +19,8 @@ func readerPhase() phaseSpec {
 	return phaseSpec{Name: "MNST", Role: "screening", GroupingUnit: groupingUnitDomain, MinNodes: 2, MaxTestRuns: 3}
 }
 
-func readerTests() []suiteTest {
-	return []suiteTest{
+func readerTests() []suite {
+	return []suite{
 		{SuiteName: "mnst", ScriptName: "screentest", WorkflowName: "mnst"},
 		{SuiteName: "mnst", ScriptName: "screentest", WorkflowName: "mnst_advisory", AdvisoryOnFailure: true},
 	}

@@ -557,10 +557,8 @@ func TestRetestFailedParksOnAnOlderTripBehindTheNewestReset(t *testing.T) {
 func TestRetestFailedIgnoresAnAdvisoryPass(t *testing.T) {
 	cluster := newFakeCluster()
 	dict := engineRetestDict()
-	dict["suites"].(map[string]any)["snst"] = []any{
-		map[string]any{"script_name": "st", "workflow_name": "snst"},
-		map[string]any{"script_name": "st", "workflow_name": "snst_adv", "advisory_on_failure": true},
-	}
+	dict["suites"].(map[string]any)["snst_adv"] = map[string]any{"script_name": "st", "workflow_name": "snst_adv", "advisory_on_failure": true}
+	dict["phases"].([]any)[0].(map[string]any)["suites"] = []any{"snst", "snst_adv"}
 	round := runRetestRound(t, cluster, dict, func(now time.Time) {
 		retestFailedUnit(cluster, now)
 		cluster.withTestStatus("st/snst_adv", "d-n1", nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1, RunsByEvent: map[history.EventType]int{EventPassed: 1}})
@@ -579,10 +577,8 @@ func TestRetestFailedIgnoresAnAdvisoryPass(t *testing.T) {
 func TestRetestFailedIgnoresAPassOnAnotherRequiredTest(t *testing.T) {
 	cluster := newFakeCluster()
 	dict := engineRetestDict()
-	dict["suites"].(map[string]any)["snst"] = []any{
-		map[string]any{"script_name": "st", "workflow_name": "snst"},
-		map[string]any{"script_name": "st", "workflow_name": "snst_b"},
-	}
+	dict["suites"].(map[string]any)["snst_b"] = map[string]any{"script_name": "st", "workflow_name": "snst_b"}
+	dict["phases"].([]any)[0].(map[string]any)["suites"] = []any{"snst", "snst_b"}
 	round := runRetestRound(t, cluster, dict, func(now time.Time) {
 		retestFailedUnit(cluster, now)
 		cluster.withTestStatus("st/snst_b", "d-n1", nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1, RunsByEvent: map[history.EventType]int{EventPassed: 1}})

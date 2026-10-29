@@ -194,7 +194,7 @@ func planRetestReset(phase phaseSpec, members []retestCandidate, waiting int) ([
 	if !returned {
 		return nil, nil
 	}
-	return []PlannedAction{newResetPhaseTestAction(phase.Name, phase.GroupingUnit, unit, phase.Tests)}, nil
+	return []PlannedAction{newResetPhaseTestAction(phase.Name, phase.GroupingUnit, unit, phase.Suites)}, nil
 }
 
 // keepsCampaignOpen reports a member whose work at the phase it owes is
@@ -272,7 +272,7 @@ func planLaunchSets(candidates []string, combine int, round int64) (sets [][]str
 // required test owes runs until a non-blocking outcome or the cap. The
 // blocking judgment derives from the fold's declaration lists so the two can
 // never disagree
-func testNeedsRun(test suiteTest, statuses map[string]nodeTestStatus, cohort []NodeRef, maxTestRuns int) bool {
+func testNeedsRun(test suite, statuses map[string]nodeTestStatus, cohort []NodeRef, maxTestRuns int) bool {
 	for _, node := range cohort {
 		status, recorded := statuses[node.DatacenterNodeID]
 		if !recorded {

@@ -966,9 +966,9 @@ func TestExecuteTestRoundsUpstreamComingMemberRaisesNoInsufficientNodes(t *testi
 		"bindings":    testBindings([]string{"screening"}, []string{"breakfix", "healthy", "rma"}),
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}, "rma": "never"},
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
-			"wlst": []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
+			"wlst": map[string]any{"script_name": "st", "workflow_name": "wlst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -1170,9 +1170,9 @@ func TestExecuteTestRoundsAllParkedWithUpstreamComingMemberRaisesNoInsufficientN
 		"bindings":    testBindings([]string{"screening"}, []string{"breakfix", "healthy", "rma"}),
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}, "rma": "never"},
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
-			"wlst": []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
+			"wlst": map[string]any{"script_name": "st", "workflow_name": "wlst"},
 		},
 		"phases": []any{
 			map[string]any{

@@ -211,7 +211,7 @@ func TestParsePipelineSpecRefusesRetestPhaseWithoutAWholeUnit(t *testing.T) {
 // retest phase is none of its unit's business
 func TestParsePipelineSpecRetestScopeIgnoresEarlierPhases(t *testing.T) {
 	raw := handoffSpec()
-	raw["suites"].(map[string]any)["wlst"] = []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}}
+	raw["suites"].(map[string]any)["wlst"] = map[string]any{"script_name": "st", "workflow_name": "wlst"}
 	raw["bindings"] = testBindings([]string{"screening"}, []string{"breakfix", "healthy"})
 	raw["phases"] = []any{
 		map[string]any{

@@ -536,7 +536,7 @@ func (f *fakeCluster) ReadLockHolders(_ workflow.Context, hostnames []string) (m
 // ReadTestStatuses answers for exactly the requested nodes, production's
 // shape: a node with no seeded status reads as no recorded history, and a
 // status seeded for an unrequested node never leaks into another read
-func (f *fakeCluster) ReadTestStatuses(_ workflow.Context, _ pipeline.ResolvedScope, test suiteTest, nodes []NodeRef) (map[string]nodeTestStatus, error) {
+func (f *fakeCluster) ReadTestStatuses(_ workflow.Context, _ pipeline.ResolvedScope, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error) {
 	f.statusReads = append(f.statusReads, test.name())
 	if f.evidenceErr != nil {
 		return nil, f.evidenceErr
@@ -550,7 +550,7 @@ func (f *fakeCluster) ReadTestStatuses(_ workflow.Context, _ pipeline.ResolvedSc
 	return statuses, nil
 }
 
-func (f *fakeCluster) RunParticipants(_ workflow.Context, _ pipeline.ResolvedScope, _ suiteTest) ([]runParticipant, error) {
+func (f *fakeCluster) RunParticipants(_ workflow.Context, _ pipeline.ResolvedScope, _ suite) ([]runParticipant, error) {
 	if f.participationErr != nil {
 		return nil, f.participationErr
 	}
@@ -905,7 +905,7 @@ func (f *fakeCluster) launchShouldFail(nodes []NodeRef) bool {
 	return false
 }
 
-func (f *fakeCluster) ResolveTests(_ workflow.Context, phase pipeline.PhaseType, tests []suiteTest) error {
+func (f *fakeCluster) ResolveTests(_ workflow.Context, phase pipeline.PhaseType, tests []suite) error {
 	if f.resolveErr != nil {
 		return f.resolveErr
 	}
@@ -933,7 +933,7 @@ func (f *fakeCluster) Launch(ctx workflow.Context, scope pipeline.ResolvedScope,
 	for _, node := range req.Nodes {
 		hostnames = append(hostnames, node.Hostname)
 	}
-	f.log("launch:" + strings.Join(hostnames, ",") + ":" + suiteTest{ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName}.name())
+	f.log("launch:" + strings.Join(hostnames, ",") + ":" + suite{ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName}.name())
 	f.launchFloors = append(f.launchFloors, req.MinLaunchable)
 	f.launchTags = append(f.launchTags, append([]string(nil), req.RunTags...))
 	if f.outcomelessLaunches {

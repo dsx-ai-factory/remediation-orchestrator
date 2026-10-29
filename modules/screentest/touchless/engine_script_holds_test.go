@@ -28,13 +28,11 @@ SPEC = {
     },
     "hold_policy": {"breakfix": {"wait_seconds": 3600}},
     "suites": {
-        "snst": [{"script_name": "st", "workflow_name": "snst"}],
-        "mnst": [
-            {"script_name": "st", "workflow_name": "mnst"},
-            {"script_name": "st", "workflow_name": "mnst_advisory", "advisory_on_failure": True},
-        ],
-        "mrst": [{"script_name": "st", "workflow_name": "mrst"}],
-        "wlst": [{"script_name": "st", "workflow_name": "wlst"}],
+        "snst": {"script_name": "st", "workflow_name": "snst"},
+        "mnst": {"script_name": "st", "workflow_name": "mnst"},
+        "mnst_advisory": {"script_name": "st", "workflow_name": "mnst_advisory", "advisory_on_failure": True},
+        "mrst": {"script_name": "st", "workflow_name": "mrst"},
+        "wlst": {"script_name": "st", "workflow_name": "wlst"},
     },
     "phases": [
         {
@@ -51,7 +49,7 @@ SPEC = {
         {
             "name": "MNST",
             "role": "screening",
-            "suites": ["mnst"],
+            "suites": ["mnst", "mnst_advisory"],
             "grouping": {"unit": "domain"},
             "launch": {"unit": "domain"},
             "min_nodes": 2,
@@ -401,8 +399,8 @@ SPEC = {
     },
     "hold_policy": {"breakfix": {"wait_seconds": 3600}},
     "suites": {
-        "snst": [{"script_name": "st", "workflow_name": "snst"}],
-        "mnst": [{"script_name": "st", "workflow_name": "mnst"}],
+        "snst": {"script_name": "st", "workflow_name": "snst"},
+        "mnst": {"script_name": "st", "workflow_name": "mnst"},
     },
     "phases": [
         {

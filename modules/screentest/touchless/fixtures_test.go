@@ -105,7 +105,7 @@ func parseAllPhases(t *testing.T, raws []map[string]any) []phaseSpec {
 	t.Helper()
 	phases := make([]phaseSpec, 0, len(raws))
 	for _, raw := range raws {
-		spec, err := parsePhaseSpec(raw)
+		spec, _, err := parsePhaseSpec(raw)
 		if err != nil {
 			t.Fatalf("parsePhaseSpec(%v): %v", raw["name"], err)
 		}

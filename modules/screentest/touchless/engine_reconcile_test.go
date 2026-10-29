@@ -27,8 +27,8 @@ func twoRoleDict() map[string]any {
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}},
 		"bindings":    testBindings([]string{"snst_role", "mnst_role"}, []string{"breakfix", "healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -286,9 +286,9 @@ func threeRoleDict() map[string]any {
 		"bindings":    testBindings([]string{"snst_role", "mnst_role", "wlst_role"}, []string{"breakfix", "healthy"}),
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}},
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
-			"wlst": []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
+			"wlst": map[string]any{"script_name": "st", "workflow_name": "wlst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -390,8 +390,8 @@ func TestExecuteTestRoundsExcludesOnlyAtTheOwedPhase(t *testing.T) {
 		"bindings":    testBindings([]string{"screening"}, []string{"healthy"}),
 		"hold_policy": map[string]any{},
 		"suites": map[string]any{
-			"mrst": []any{map[string]any{"script_name": "st", "workflow_name": "mrst"}},
-			"wlst": []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}},
+			"mrst": map[string]any{"script_name": "st", "workflow_name": "mrst"},
+			"wlst": map[string]any{"script_name": "st", "workflow_name": "wlst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -445,8 +445,8 @@ func TestStrayPassDeferredCountsPeersOutsideTheRoleCensus(t *testing.T) {
 		"name":     "touchless",
 		"bindings": testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
 		"suites": map[string]any{
-			"snst": []any{map[string]any{"script_name": "st", "workflow_name": "snst"}},
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
+			"snst": map[string]any{"script_name": "st", "workflow_name": "snst"},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
 		},
 		"phases": []any{
 			map[string]any{
@@ -584,8 +584,8 @@ func overdueGroupDict() map[string]any {
 		"bindings":    testBindings([]string{"multinode", "workload"}, []string{"breakfix", "healthy"}),
 		"hold_policy": map[string]any{"breakfix": map[string]any{"wait_seconds": 3600}},
 		"suites": map[string]any{
-			"mnst": []any{map[string]any{"script_name": "st", "workflow_name": "mnst"}},
-			"wlst": []any{map[string]any{"script_name": "st", "workflow_name": "wlst"}},
+			"mnst": map[string]any{"script_name": "st", "workflow_name": "mnst"},
+			"wlst": map[string]any{"script_name": "st", "workflow_name": "wlst"},
 		},
 		"phases": []any{
 			map[string]any{

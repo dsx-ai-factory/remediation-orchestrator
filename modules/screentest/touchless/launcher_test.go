@@ -24,8 +24,8 @@ func launchInWorkflow(t *testing.T, l *screentestLauncher, req LaunchRequest) (*
 	var launchErr error
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	testWf := func(ctx workflow.Context) error {
-		test := suiteTest{SuiteName: req.SuiteName, ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName, Invocations: req.Invocations}
-		if err := l.ResolveTests(ctx, req.Phase, []suiteTest{test}); err != nil {
+		test := suite{SuiteName: req.SuiteName, ScriptName: req.TestScriptName, WorkflowName: req.TestWorkflowName, Invocations: req.Invocations}
+		if err := l.ResolveTests(ctx, req.Phase, []suite{test}); err != nil {
 			return err
 		}
 		outcome, launchErr = l.Launch(ctx, liveScope(t), req)
@@ -199,14 +199,14 @@ func TestLauncherPropagatesLaunchErrors(t *testing.T) {
 func TestLauncherResolvesEachTestOncePerTick(t *testing.T) {
 	fake := &fakeScreentest{}
 	launcher := newScreentestLauncher(fake, validBindings())
-	snst := suiteTest{ScriptName: "screen_test", WorkflowName: "snst"}
-	mnst := suiteTest{ScriptName: "screen_test", WorkflowName: "mnst"}
+	snst := suite{ScriptName: "screen_test", WorkflowName: "snst"}
+	mnst := suite{ScriptName: "screen_test", WorkflowName: "mnst"}
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	testWf := func(ctx workflow.Context) error {
-		if err := launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suiteTest{snst, mnst}); err != nil {
+		if err := launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suite{snst, mnst}); err != nil {
 			return err
 		}
-		if err := launcher.ResolveTests(ctx, pipeline.PhaseMNST, []suiteTest{mnst}); err != nil {
+		if err := launcher.ResolveTests(ctx, pipeline.PhaseMNST, []suite{mnst}); err != nil {
 			return err
 		}
 		for range 3 {
@@ -262,7 +262,7 @@ func TestLauncherPropagatesResolveErrors(t *testing.T) {
 	var resolveErr error
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 	testWf := func(ctx workflow.Context) error {
-		resolveErr = launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suiteTest{{ScriptName: "screen_test", WorkflowName: "snst"}})
+		resolveErr = launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suite{{ScriptName: "screen_test", WorkflowName: "snst"}})
 		return nil
 	}
 	env.RegisterWorkflow(testWf)
@@ -307,7 +307,7 @@ func TestLauncherValidatesDispatchContractBindingBeforeLaunch(t *testing.T) {
 				declaredLaunchArgs: map[testIdentity][]string{identity: tc.declaredLaunchArgs},
 			}
 			launcher := newScreentestLauncher(fake, validBindings())
-			test := suiteTest{
+			test := suite{
 				SuiteName:    "suite-a",
 				ScriptName:   identity.scriptName,
 				WorkflowName: identity.workflowName,
@@ -316,7 +316,7 @@ func TestLauncherValidatesDispatchContractBindingBeforeLaunch(t *testing.T) {
 			var resolveErr error
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
 			testWf := func(ctx workflow.Context) error {
-				resolveErr = launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suiteTest{test})
+				resolveErr = launcher.ResolveTests(ctx, pipeline.PhaseSNST, []suite{test})
 				return nil
 			}
 			env.RegisterWorkflow(testWf)
@@ -349,7 +349,7 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 	var resetErr error
 	wf := func(ctx workflow.Context) error {
 		resetErr = launcher.ResetPhaseTest(ctx, liveScope(t), ResetPhaseTestRequest{
-			Phase: pipeline.PhaseSNST, Tests: []suiteTest{{ScriptName: "st", WorkflowName: "snst"}},
+			Phase: pipeline.PhaseSNST, Tests: []suite{{ScriptName: "st", WorkflowName: "snst"}},
 			Nodes: []NodeRef{
 				{DatacenterNodeID: "d-n1", Hostname: "n1", Domain: "dom1", Rack: "r1"},
 				{DatacenterNodeID: "d-n2", Hostname: "n2", Domain: "dom1", Rack: "r1"},

@@ -46,7 +46,7 @@ func newScreentestLauncher(module screentestModule, bindings pipelineBindings) *
 
 // ResolveTests looks each test up once per tick; a test two phases share
 // resolves at the first
-func (l *screentestLauncher) ResolveTests(ctx workflow.Context, phase pipeline.PhaseType, tests []suiteTest) error {
+func (l *screentestLauncher) ResolveTests(ctx workflow.Context, phase pipeline.PhaseType, tests []suite) error {
 	for _, test := range tests {
 		identity := testIdentity{scriptName: test.ScriptName, workflowName: test.WorkflowName}
 		resolved, done := l.resolved[identity]
@@ -70,7 +70,7 @@ func (l *screentestLauncher) ResolveTests(ctx workflow.Context, phase pipeline.P
 // validateDispatchContractBinding keeps the suite and validator declarations
 // paired. Otherwise a deterministic configuration error would surface only
 // after can_launch and repeat on every tick.
-func validateDispatchContractBinding(phase pipeline.PhaseType, test suiteTest, resolved ResolvedScreenTest) error {
+func validateDispatchContractBinding(phase pipeline.PhaseType, test suite, resolved ResolvedScreenTest) error {
 	hasInvocations := len(test.Invocations) > 0
 	declaresContract := resolved.DeclaresLaunchArg(dispatchContractLaunchArg)
 	if hasInvocations == declaresContract {

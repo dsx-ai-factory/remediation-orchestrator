@@ -48,7 +48,7 @@ func newPipelineEvidence(module screentestModule, historyMod historyModule, loca
 }
 
 //workflowcheck:ignore the map range only copies into a keyed map; no order is observable
-func (e *pipelineEvidence) ReadTestStatuses(ctx workflow.Context, scope pipeline.ResolvedScope, test suiteTest, nodes []NodeRef) (map[string]nodeTestStatus, error) {
+func (e *pipelineEvidence) ReadTestStatuses(ctx workflow.Context, scope pipeline.ResolvedScope, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error) {
 	if len(nodes) == 0 {
 		return nil, nil
 	}
@@ -185,7 +185,7 @@ func (e *pipelineEvidence) RoutedNodes(ctx workflow.Context, scope pipeline.Reso
 	return routed, nil
 }
 
-func (e *pipelineEvidence) RunParticipants(ctx workflow.Context, scope pipeline.ResolvedScope, test suiteTest) ([]runParticipant, error) {
+func (e *pipelineEvidence) RunParticipants(ctx workflow.Context, scope pipeline.ResolvedScope, test suite) ([]runParticipant, error) {
 	// the identity tags scope the read to runs this pipeline (or a launcher
 	// it shares evidence with) started, like every other evidence read
 	rows, err := e.screentest.GetTestRunParticipants(ctx, pipeline.GetPipelineRunParticipantsArgs{

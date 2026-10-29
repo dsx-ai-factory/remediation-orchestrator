@@ -139,7 +139,7 @@ func TestActionKindVocabularyIsCanonical(t *testing.T) {
 		case ActionQuiesce:
 			action = PlannedAction{Kind: ActionQuiesce, Nodes: node, Phase: "SNST", Reason: "quiesced"}
 		case ActionResetPhaseTest:
-			action = newResetPhaseTestAction("SNST", groupingUnitDomain, node, []suiteTest{{ScriptName: "script", WorkflowName: "workflow"}})
+			action = newResetPhaseTestAction("SNST", groupingUnitDomain, node, []suite{{ScriptName: "script", WorkflowName: "workflow"}})
 		default:
 			t.Fatalf("kind %s has no constructor wired into the tripwire", kind)
 		}
@@ -170,7 +170,7 @@ func TestNewResetPhaseTestActionNamesTheUnit(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			action := newResetPhaseTestAction(pipeline.PhaseSNST, tc.unit, tc.nodes, []suiteTest{{ScriptName: "st", WorkflowName: "snst"}})
+			action := newResetPhaseTestAction(pipeline.PhaseSNST, tc.unit, tc.nodes, []suite{{ScriptName: "st", WorkflowName: "snst"}})
 			if action.DomainName != tc.domain || action.RackName != tc.rack {
 				t.Errorf("action = domain %q rack %q, want domain %q rack %q", action.DomainName, action.RackName, tc.domain, tc.rack)
 			}

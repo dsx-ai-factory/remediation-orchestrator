@@ -34,8 +34,8 @@ func (w testsuiteWorker) RegisterActivity(name string, act any) {
 // the engine prints by activity name, so nothing but this test would notice
 // builtins renaming its print activity or its input field
 func TestPrinterRunsTheBuiltinsPrintActivity(t *testing.T) {
-	var suite testsuite.WorkflowTestSuite
-	env := suite.NewTestWorkflowEnvironment()
+	var suiteName testsuite.WorkflowTestSuite
+	env := suiteName.NewTestWorkflowEnvironment()
 	if _, err := builtins.NewModule(builtins.BuiltinModuleConfig{}, testsuiteWorker{env: env}); err != nil {
 		t.Fatalf("builtins.NewModule: %v", err)
 	}

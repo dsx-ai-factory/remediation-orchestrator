@@ -223,10 +223,8 @@ func TestExecuteTestRoundsRecordsWithheldGroupObservations(t *testing.T) {
 
 func TestExecuteTestRoundsFlagsUnrunAdvisoryGraduations(t *testing.T) {
 	root := engineRootDict()
-	root["suites"].(map[string]any)["snst"] = []any{
-		map[string]any{"script_name": "st", "workflow_name": "snst"},
-		map[string]any{"script_name": "st", "workflow_name": "snst_advisory", "advisory_on_failure": true},
-	}
+	root["suites"].(map[string]any)["snst_advisory"] = map[string]any{"script_name": "st", "workflow_name": "snst_advisory", "advisory_on_failure": true}
+	root["phases"].([]any)[0].(map[string]any)["suites"] = []any{"snst", "snst_advisory"}
 	cluster := newFakeCluster().
 		withTestStatus("st/snst", "d-n1", nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1}).
 		withTestStatus("st/snst", "d-n2", nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1}).
@@ -1023,7 +1021,7 @@ func TestBlockingTestNamesCoversEveryBlockingEvent(t *testing.T) {
 	for _, test := range tests {
 		t.Run(string(test.event), func(t *testing.T) {
 			reads := []testRead{{
-				Test:     suiteTest{ScriptName: "st", WorkflowName: "mnst"},
+				Test:     suite{ScriptName: "st", WorkflowName: "mnst"},
 				Statuses: map[string]nodeTestStatus{"d-n1": {LatestEvent: test.event, NumberOfRuns: 1}},
 			}}
 			names := blockingTestNames(reads, "d-n1")
@@ -1511,10 +1509,8 @@ func TestExecuteTestRoundsNeverLaunchesOnAMemberDispatchedThisTick(t *testing.T)
 // test, the shape a cancel beside an exhaustion needs
 func engineTwoTestCreditDict() map[string]any {
 	raw := engineCreditDict()
-	raw["suites"].(map[string]any)["snst"] = []any{
-		map[string]any{"script_name": "st", "workflow_name": "snst"},
-		map[string]any{"script_name": "st", "workflow_name": "snst2"},
-	}
+	raw["suites"].(map[string]any)["snst2"] = map[string]any{"script_name": "st", "workflow_name": "snst2"}
+	raw["phases"].([]any)[0].(map[string]any)["suites"] = []any{"snst", "snst2"}
 	return raw
 }
 

@@ -188,7 +188,7 @@ type ScreenTestCapability interface {
 	// ResolveTests resolves a phase's tests before any node work, so a test
 	// the spec names but no script registers refuses the tick up front.
 	// Launch dispatches only tests resolved this way
-	ResolveTests(ctx workflow.Context, phase pipeline.PhaseType, tests []suiteTest) error
+	ResolveTests(ctx workflow.Context, phase pipeline.PhaseType, tests []suite) error
 
 	Launch(ctx workflow.Context, scope pipeline.ResolvedScope, req LaunchRequest) (*LaunchOutcome, error)
 
@@ -203,7 +203,7 @@ type ScreenTestCapability interface {
 // ResetPhaseTestRequest is one unit-wide test reset
 type ResetPhaseTestRequest struct {
 	Phase      pipeline.PhaseType
-	Tests      []suiteTest
+	Tests      []suite
 	Nodes      []NodeRef
 	DomainName string
 	RackName   string
@@ -284,7 +284,7 @@ type EvidenceCapability interface {
 	// ReadTestStatuses takes node identities, never bare hostnames: the
 	// engine already resolved each one's datacenter_node_id, and a status
 	// read must not make its own registry call to re-resolve it
-	ReadTestStatuses(ctx workflow.Context, scope pipeline.ResolvedScope, test suiteTest, nodes []NodeRef) (map[string]nodeTestStatus, error)
+	ReadTestStatuses(ctx workflow.Context, scope pipeline.ResolvedScope, test suite, nodes []NodeRef) (map[string]nodeTestStatus, error)
 	RecordedStories(ctx workflow.Context, scope pipeline.ResolvedScope, datacenterNodeIDs []string) (map[string]RecordedStory, error)
 	// RoutedNodes returns which of the nodes our own record last handed to
 	// breakfix, ignoring the holds written since; no story payload crosses
@@ -293,7 +293,7 @@ type EvidenceCapability interface {
 	// fleet-shaped evidence that can nominate a node no placement still
 	// holds, e.g. one that ran last week and left the cluster since.
 	// Reset epochs apply: a reset node's old runs never nominate it
-	RunParticipants(ctx workflow.Context, scope pipeline.ResolvedScope, test suiteTest) ([]runParticipant, error)
+	RunParticipants(ctx workflow.Context, scope pipeline.ResolvedScope, test suite) ([]runParticipant, error)
 	// RemediationEvents reads the newest breakfix-entry and breakfix-exit
 	// attestation per hostname: the one history read the on_return fold takes
 	// per tick

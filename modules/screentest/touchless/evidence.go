@@ -16,10 +16,10 @@ import (
 	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
 
-// suiteTest identifies one test within a phase's suites; the engine resolves
-// suite names into this list, so the reader holds no catalog knowledge. An
-// advisory test's failure never blocks the phase
-type suiteTest struct {
+// suite is one declared suite: the one validator it runs, resolved from its
+// name at load so the reader holds no catalog knowledge. An advisory suite's
+// failure never blocks the phase
+type suite struct {
 	SuiteName         string
 	ScriptName        string
 	WorkflowName      string
@@ -33,7 +33,7 @@ type suiteTest struct {
 }
 
 // evidencePhaseName isolates dispatch suites sharing a validator without changing legacy reads.
-func (t suiteTest) evidencePhaseName() string {
+func (t suite) evidencePhaseName() string {
 	if len(t.Invocations) == 0 {
 		return ""
 	}
@@ -49,7 +49,7 @@ type specInvocation struct {
 
 // name keeps dispatch suites separate in tick caches and launch plans even
 // when they resolve to the same validator. Legacy evidence remains unscoped.
-func (t suiteTest) name() string {
+func (t suite) name() string {
 	name := t.validatorName()
 	if phaseName := t.evidencePhaseName(); phaseName != "" {
 		return fmt.Sprintf("%s[phase=%q]", name, phaseName)
@@ -57,7 +57,7 @@ func (t suiteTest) name() string {
 	return name
 }
 
-func (t suiteTest) validatorName() string {
+func (t suite) validatorName() string {
 	return t.ScriptName + "/" + t.WorkflowName
 }
 
@@ -192,7 +192,7 @@ func mapTestEvent(eventType string, runs int) (history.EventType, int, error) {
 // testRead pairs one test with its read statuses keyed by node identity, so
 // a read can never be attributed to the wrong test or the wrong node
 type testRead struct {
-	Test     suiteTest
+	Test     suite
 	Statuses map[string]nodeTestStatus
 }
 

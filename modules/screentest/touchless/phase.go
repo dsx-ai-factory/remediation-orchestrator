@@ -60,12 +60,7 @@ type phaseSpec struct {
 	// Role is a spec-side placement name (e.g. "screening"); each cluster's
 	// config binds it to whatever addresses placement there — a reservation,
 	// a label set, a tenant scope
-	Role string
-	// Suites lists catalog suite names, e.g. ["mnst"] — each resolving to one
-	// test entry (several under the deprecated list form), not phases. One
-	// suite runs at one phase: evidence reads tell phases apart by workflow
-	// name only
-	Suites       []string
+	Role         string
 	GroupingUnit groupingUnit
 	// MinNodes is the quorum a group needs to launch. MaxTestRuns is how many
 	// total attempts a node gets at this phase before its evidence is settled
@@ -94,10 +89,12 @@ type phaseSpec struct {
 	// know it and re-deriving it at every routing decision would mean carrying
 	// the whole phase list into a per-node function
 	NextPhaseRole string
-	// Tests is Suites concatenated to their resolved bundles, in declaration
-	// order. Resolved once at load, the same way NextPhaseRole is, since
-	// suite coverage is already a load-time refusal
-	Tests []suiteTest
+	// Suites are the phase's declared suites (e.g. "suites": ["mnst"]),
+	// resolved from their names, in declaration order. Resolved once at load,
+	// the same way NextPhaseRole is, since suite coverage is already a
+	// load-time refusal. One suite runs at one phase: evidence reads tell
+	// phases apart by workflow name only
+	Suites []suite
 	// OnFailEdges maps a failure granularity to the edge a failing node
 	// takes. An absent entry means the node is held rather than routed,
 	// which is why routing is spec data and not an engine rule
