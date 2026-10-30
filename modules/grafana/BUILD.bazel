@@ -8,6 +8,7 @@ go_library(
     name = "grafana",
     srcs = [
         "config.go",
+        "init.go",
         "metrics.go",
         "module.go",
         "on_alert.go",
@@ -17,12 +18,14 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/workflows",
         "//sdk/auth/authz",
         "//sdk/core",
         "//sdk/scriptrt",
         "//sdk/store",
         "//sdk/wfutil",
+        "//sdk/worker",
         "//third_party/starlark-go/starlark",
         "@io_opentelemetry_go_otel//:otel",
         "@io_opentelemetry_go_otel//attribute",

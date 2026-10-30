@@ -254,13 +254,11 @@ func NewTestingModuleWithConfig(w worker.Worker, config *TestingModuleConfig) Mo
 		w.RegisterActivity("create_large_file", createLargeFileActivity)
 	}
 
+	// The loaders register the file sources from FileSourceSpecs: the static
+	// one process-wide, a tenant build in that tenant's registry. Registering
+	// them here as well would put a tenant's sources in the process registry.
 	var fileSources []FileSourceSpec
-	// Register memory file source if configured
 	if config != nil && config.RegisterMemoryFileSource {
-		// Register our memory file source with the key "test_files"
-		RegisterFileSource("test_files", memoryFileSource)
-		// Register pattern file source for large files
-		RegisterFileSource("test_files_pattern", patternFileSource)
 		fileSources = append(fileSources,
 			FileSourceSpec{Name: "test_files", Source: memoryFileSource},
 			FileSourceSpec{Name: "test_files_pattern", Source: patternFileSource},
@@ -269,7 +267,6 @@ func NewTestingModuleWithConfig(w worker.Worker, config *TestingModuleConfig) Mo
 
 	if config != nil && config.RegisterDiskFileSource {
 		diskFileSource := FileSourceFromFS(os.DirFS("/"))
-		RegisterFileSource("test_files_disk", diskFileSource)
 		fileSources = append(fileSources, FileSourceSpec{Name: "test_files_disk", Source: diskFileSource})
 	}
 

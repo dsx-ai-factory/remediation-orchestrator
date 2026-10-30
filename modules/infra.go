@@ -39,7 +39,8 @@ type Infra struct {
 	Config Config
 	// Core provides access to the process-level Remediation Orchestrator
 	// instance. The static loader supplies it, but the dynamic loader leaves
-	// it nil. A constructor that needs it calls RequireCore, which returns
+	// it nil. A registered module that needs it declares SingleTenantOnly on
+	// its config, and any other constructor calls RequireCore, which returns
 	// ErrSingleTenantOnly when it is nil.
 	Core *core.Maestro
 	// WarnUnresolvedName logs that a module name an operator set loads no

@@ -50,6 +50,10 @@ func (m ModuleConfig) Validate() error {
 	return nil
 }
 
+// SingleTenantOnly keeps maestro out of tenant runtimes, since its constructor
+// takes the whole process Maestro. Nothing in the module itself needs more.
+func (ModuleConfig) SingleTenantOnly() bool { return true }
+
 type (
 	getWorkflowArgs struct {
 		Name   string

@@ -40,6 +40,14 @@ type ProcessRuntime interface {
 	ProcessRuntime() bool
 }
 
+// SingleTenantOnly marks a config whose module only the static loader builds,
+// since the module needs Infra.Core. A tenant build still decodes and
+// validates the module's table, then reads the module as not configured with
+// ErrSingleTenantOnly, which the tenant skip report counts as by design.
+type SingleTenantOnly interface {
+	SingleTenantOnly() bool
+}
+
 // Submodule marks a config whose module loads whenever the named parent's
 // table is present, whether or not it has a table of its own.
 type Submodule interface {
@@ -105,11 +113,12 @@ type Registered struct {
 	Construct                 Constructor
 	GlobalPersistentWorkflows []temporalutil.PersistentWorkflowSpec
 	// The fields below mirror AutoLoader, Builtin, ProcessRuntime,
-	// Submodule, LegacyWorkflowNamer and PageServer on the config type, read
-	// once at lookup so loaders do not type-assert.
+	// SingleTenantOnly, Submodule, LegacyWorkflowNamer and PageServer on the
+	// config type, read once at lookup so loaders do not type-assert.
 	AutoLoad            bool
 	Builtin             bool
 	ProcessRuntime      bool
+	SingleTenantOnly    bool
 	Parent              string
 	LegacyWorkflowNames []string
 	PagePrefix          string
@@ -159,6 +168,9 @@ func describe(name string, reg ModuleRegistration) Registered {
 	}
 	if p, ok := cfg.(ProcessRuntime); ok {
 		r.ProcessRuntime = p.ProcessRuntime()
+	}
+	if s, ok := cfg.(SingleTenantOnly); ok {
+		r.SingleTenantOnly = s.SingleTenantOnly()
 	}
 	if s, ok := cfg.(Submodule); ok {
 		r.Parent = s.ParentModule()

@@ -76,6 +76,13 @@ func (config ModuleConfig) Validate() error {
 	return nil
 }
 
+// SingleTenantOnly keeps truant out of tenant runtimes. The
+// trigger_on_fact_check_* activities start callback workflows client-side on
+// the task queue captured at construction, which the capturing worker leaves
+// empty. A tenant build needs them to read the queue from their activity
+// context first.
+func (ModuleConfig) SingleTenantOnly() bool { return true }
+
 func (config FactCheckActionHandlerConfig) Validate() error {
 	if config.ScheduleSpec == "" {
 		return errors.New("Schedule spec is required")

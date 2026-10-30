@@ -6,12 +6,14 @@ load("@rules_go//go:def.bzl", "go_library")
 go_library(
     name = "maestro",
     srcs = [
+        "init.go",
         "maestro.go",
         "workflow.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/signalstore",
         "//sdk/core",
         "//sdk/scriptrt",

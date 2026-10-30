@@ -15,15 +15,11 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -86,7 +82,6 @@ type ModuleLoadResult struct {
 
 type moduleLoadOptions struct {
 	constructors           map[string]modules.Constructor
-	agentOptions           []agent.ModuleOption
 	nicoCallHomeDispatcher nico.CallHomeDispatcher
 }
 
@@ -107,14 +102,6 @@ func WithConstructorForTest[T any, PT interface {
 			loadOptions.constructors = map[string]modules.Constructor{}
 		}
 		loadOptions.constructors[name] = modules.NewConstructor(name, construct)
-	}
-}
-
-// WithAgentOptionsForTest supplies agent dependencies used only by tests.
-// Production callers do not pass this option.
-func WithAgentOptionsForTest(opts ...agent.ModuleOption) ModuleLoadOption {
-	return func(loadOptions *moduleLoadOptions) {
-		loadOptions.agentOptions = append(loadOptions.agentOptions, opts...)
 	}
 }
 
@@ -174,13 +161,8 @@ type moduleConfigValidator func(*ParsedTOMLConfig, string) error
 var staticModuleConfigValidators = map[string]moduleConfigValidator{
 	"mqtt":         validateModuleConfig[mqtt.ModuleConfig],
 	"claim":        validateModuleConfig[claim.ModuleConfig],
-	"testing":      validateModuleConfig[scriptrt.TestingModuleConfig],
 	"noderegistry": validateModuleConfig[noderegistry.ModuleConfig],
-	"grafana":      validateModuleConfig[grafana.ModuleConfig],
 	"nico":         validateModuleConfig[nico.ModuleConfig],
-	"agent":        validateModuleConfig[agent.ModuleConfig],
-	"truant":       validateModuleConfig[truant.ModuleConfig],
-	"maestro":      validateModuleConfig[maestro.ModuleConfig],
 }
 
 func validateConfiguredModuleConfig(config *ParsedTOMLConfig, name string) error {
@@ -274,7 +256,6 @@ func NewModulesFromParsedTOMLConfig(
 		},
 		NICoCallHomeDispatcher: loadOptions.nicoCallHomeDispatcher,
 		constructors:           loadOptions.constructors,
-		agentOptions:           loadOptions.agentOptions,
 	}
 
 	specs := moduleSpecs(parsedTOMLConfig, infra)

@@ -241,7 +241,7 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	staticModuleLoadResult, err := func() (*moduleloader.ModuleLoadResult, error) {
 		defer meterProviderMu.Unlock()
 		// Agent tool code runs in its own session, which needs the call recorder too.
-		loadOptions := append(slices.Clone(env.Config.ModuleLoadOptions), moduleloader.WithAgentOptionsForTest(agent.WithFunctionHooksForTest(env.recordCall)))
+		loadOptions := append(slices.Clone(env.Config.ModuleLoadOptions), moduleloader.WithConstructorForTest(agent.ModuleName, agent.ConstructForTest(agent.WithFunctionHooksForTest(env.recordCall))))
 		return moduleloader.NewModulesFromParsedTOMLConfig(env.ctx, moduleConfigParsed, env.AuthMux, env.Pool, env.logger, maestro, loadOptions...)
 	}()
 	if err != nil {

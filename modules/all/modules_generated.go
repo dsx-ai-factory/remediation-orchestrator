@@ -8,6 +8,7 @@
 package all
 
 import (
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
@@ -27,6 +28,8 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/firebird"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/globals"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/healthmonitor"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/insights"
@@ -34,6 +37,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec"
@@ -52,6 +56,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/redfish"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/runbooks"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/scripttesting"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
@@ -59,6 +64,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/stringutils"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/temporal"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/validation"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 )

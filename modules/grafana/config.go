@@ -29,6 +29,12 @@ func (mc ModuleConfig) Validate() error {
 	return nil
 }
 
+// SingleTenantOnly keeps grafana out of tenant runtimes. The webhook handler
+// starts workflows client-side on the task queue captured at construction,
+// which the capturing worker leaves empty, and an HTTP handler has no
+// activity context to recover the queue from.
+func (ModuleConfig) SingleTenantOnly() bool { return true }
+
 // GetWebhookPath returns the webhook path, using the default if not set.
 func (mc *ModuleConfig) GetWebhookPath() string {
 	if mc.WebhookPath == "" {

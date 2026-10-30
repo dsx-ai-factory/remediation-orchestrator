@@ -26,23 +26,15 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/healthmonitor"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
-	maestromod "github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/hostinventory"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/mcpserver"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
@@ -53,7 +45,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflownames"
 )
 
 // DynamicConfigGetter fetches dynamic module configuration for a tenant.
@@ -96,7 +87,6 @@ type ModuleInfra struct {
 	tenantID string
 	// Construction-only dependencies tests inject; see ModuleLoadOption.
 	constructors map[string]modules.Constructor
-	agentOptions []agent.ModuleOption
 }
 
 // NoopModuleInfra returns a ModuleInfra with safe defaults for fields that are
@@ -229,23 +219,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		return nico.NewModule(cfg, w, nico.WithTenantWorkflowExecutor(infra.TenantWorkflowExecutor), nico.WithCallHomeDispatcher(infra.NICoCallHomeDispatcher))
 	}),
 
-	NewModuleSpec(agent.ModuleName, func(cfg *agent.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		llmMod, err := modules.LoadDependency[*llm.Module](l, llm.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
-		if err != nil {
-			return nil, err
-		}
-		workflowName := workflownames.DynamicAgentWorkflow
-		if infra.Core != nil {
-			// Single-tenant histories recorded the bare name; keep them replayable.
-			workflowName = agent.AgentWorkflowName
-		}
-		return agent.NewModule(*cfg, llmMod, infra.Runtime, infra.Logger, w, metricsMod, infra.Pool, infra.Store, parsed.moduleConfig.TemporalUIBaseURL, infra.TenantWorkflowExecutor, workflowName, infra.agentOptions...)
-	}),
-
 	NewModuleSpec("mqtt", func(cfg *mqtt.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		signalstoreModule, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
 		if err != nil {
@@ -279,80 +252,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 			return nil, err
 		}
 		return noderegistry.NewModule(w, infra.Pool, metricsMod, infra.Store, knowledge.New(infra.Pool), nrCfg, resolveClusterID(parsed), infra.NodeRegistrySyncRunBuffers, infra.TenantWorkflowExecutor)
-	}),
-
-	// read_file, read_file_content and create_large_file dispatch bare,
-	// multi-argument activities the dynamic router can neither route (no
-	// module prefix) nor invoke (not a single struct argument). Without Core
-	// the spec passes no worker, which drops both the registrations and the
-	// bindings, so a call to one fails as an undefined attribute when it runs
-	// instead of dispatching to an activity nobody serves. With Core they
-	// register on the process worker, which serves them. The file sources and
-	// create_file need no activity and work either way.
-	NewModuleSpec("testing", func(cfg *scriptrt.TestingModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		var activityWorker worker.Worker
-		if infra.Core != nil {
-			activityWorker = w
-		}
-		return scriptrt.NewTestingModuleWithConfig(activityWorker, cfg), nil
-	}),
-
-	NewAlwaysLoadedModuleSpec("healthmonitor", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if err := infra.RequireCore("healthmonitor"); err != nil {
-			return nil, err
-		}
-		m := infra.Core
-		return healthmonitor.NewModule(
-			w,
-			m.Client,
-			infra.Store,
-			m.GetEntrypoints,
-			m.ExecuteChildWorkflow,
-			m.QueryWorkflowResult,
-			infra.Logger,
-			parsed.moduleConfig.TemporalUIBaseURL,
-			infra.TenantWorkflowExecutor,
-			identity.TenantIdentity{
-				TenantUUID: tenant.DefaultTenantUUID.String(),
-				TenantID:   tenant.DefaultTenantID,
-			},
-		)
-	}),
-
-	NewModuleSpec("grafana", func(cfg *grafana.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if err := infra.RequireCore("grafana"); err != nil {
-			return nil, err
-		}
-		return grafana.NewModule(cfg, infra.Store, w.TaskQueue(), infra.Core.ExecuteWorkflow)
-	}),
-
-	NewModuleSpec("truant", func(cfg *truant.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if err := infra.RequireCore("truant"); err != nil {
-			return nil, err
-		}
-		slurmMod, _, err := modules.LoadOptionalDependency[*slurm.Module](l, "slurm")
-		if err != nil {
-			return nil, err
-		}
-		if fc := cfg.FactCheckActionHandlerConfig; fc != nil && fc.Enabled && slurmMod != nil && fc.ClusterID != slurmMod.GetClusterID() {
-			return nil, fmt.Errorf("truant fact_check cluster_id (%s) must match the slurm module cluster ID (%s)", fc.ClusterID, slurmMod.GetClusterID())
-		}
-		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
-		if err != nil {
-			return nil, err
-		}
-		return truant.NewModule(cfg, w, infra.Store, w.TaskQueue(), infra.Core.ExecuteWorkflow, slurmMod, metricsMod, parsed.moduleConfig.Datacenter)
-	}),
-
-	NewModuleSpec("maestro", func(cfg *maestromod.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if err := infra.RequireCore("maestro"); err != nil {
-			return nil, err
-		}
-		signalstoreMod, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		return maestromod.NewModule(cfg, infra.Store, w, signalstoreMod, infra.Core)
 	}),
 }
 

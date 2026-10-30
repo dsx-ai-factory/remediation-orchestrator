@@ -61,6 +61,13 @@ func registryModuleSpec(r modules.Registered) ModuleSpecConstructor {
 		if err != nil {
 			return nil, err
 		}
+		// The gate follows registryConfig, so a tenant whose table is invalid
+		// hears about the table and not about the loader mode.
+		if r.SingleTenantOnly {
+			if err := infra.RequireCore(r.Name); err != nil {
+				return nil, err
+			}
+		}
 		platform := infra.Infra
 		platform.Config = parsed.moduleConfig
 		return r.Construct(cfg, l, platform, w)

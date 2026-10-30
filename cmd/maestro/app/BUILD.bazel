@@ -92,7 +92,10 @@ go_library(
 
 go_test(
     name = "app_test",
-    srcs = ["app_test.go"],
+    srcs = [
+        "app_test.go",
+        "modules_link_test.go",
+    ],
     embed = [":app"],
     tags = [
         "cpu:2",
@@ -100,6 +103,7 @@ go_test(
     ],
     deps = [
         "//config",
+        "//modules/all",
         "//sdk/auth",
         "//sdk/dbtest",
         "//sdk/scriptrt",

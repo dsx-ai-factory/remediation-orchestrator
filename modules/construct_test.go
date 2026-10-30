@@ -40,6 +40,7 @@ func (pagesConfig) Validate() error               { return nil }
 func (pagesConfig) LegacyWorkflowNames() []string { return []string{"bare_workflow"} }
 func (pagesConfig) PagePrefix() string            { return "/pages" }
 func (pagesConfig) PageName() string              { return "Pages" }
+func (pagesConfig) SingleTenantOnly() bool        { return true }
 
 type stubModule struct{ scriptrt.Module }
 
@@ -175,8 +176,11 @@ func TestRegisteredReadsTheLoadingShape(t *testing.T) {
 		return stubModule{}, nil
 	})
 	pages, _ := LookupConstruct("shape-pages")
-	if !slices.Equal(pages.LegacyWorkflowNames, []string{"bare_workflow"}) || pages.PagePrefix != "/pages" || pages.PageName != "Pages" {
-		t.Fatalf("shape-pages = %+v, want its legacy workflow names and page", pages)
+	if !slices.Equal(pages.LegacyWorkflowNames, []string{"bare_workflow"}) || pages.PagePrefix != "/pages" || pages.PageName != "Pages" || !pages.SingleTenantOnly {
+		t.Fatalf("shape-pages = %+v, want its legacy workflow names, page and SingleTenantOnly", pages)
+	}
+	if auto.SingleTenantOnly || child.SingleTenantOnly {
+		t.Fatalf("SingleTenantOnly set without the marker: shape-auto = %t, shape-child = %t", auto.SingleTenantOnly, child.SingleTenantOnly)
 	}
 
 	var names []string
