@@ -542,12 +542,6 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		c.Close()
 	}()
 
-	// Add activity metrics interceptor
-	activityMetricsInterceptor, err := telemetry.NewActivityMetricsInterceptor()
-	if err != nil {
-		return fmt.Errorf("failed to create activity metrics interceptor: %w", err)
-	}
-
 	// Using a worker tuner allows the Temporal worker to more dynamically decide on how many tasks
 	// to process at a time. Specifically, using a resource-based tuner allows the Temporal worker
 	// to optimize towards a certain target memory and CPU usage. This optimizes the Temporal worker
@@ -570,7 +564,6 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		c,
 		core.ScriptWorkflowName,
 		worker.WithInterceptors(
-			activityMetricsInterceptor,
 			telemetry.NewMetricTagsInterceptor(
 				tenantcontext.MetricAttributesFromWorkflowContext,
 				tenantcontext.MetricAttributesFromContext),

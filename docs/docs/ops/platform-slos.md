@@ -27,14 +27,6 @@ Key signals to alert on:
 
 Temporal is the durable execution runtime for all Remediation Orchestrator workflows. The key signal is `temporal_workflow_task_execution_failed`. Remediation Orchestrator code in several modules surfaces non-retryable failures on this metric specifically for Grafana alerting.
 
-Remediation Orchestrator also emits its own Temporal payload metrics via `/metrics`:
-
-| Metric | Description |
-|--------|-------------|
-| `maestro_temporal_activity_args_size_bytes` | Histogram of activity argument payload sizes |
-| `maestro_temporal_activity_result_size_bytes` | Histogram of activity result payload sizes |
-| `maestro_temporal_activity_size_alerts_total` | Counter of oversize payload events, tagged by severity (`warning` at 256 KB, `critical_warning` at 1 MB, `error` at 2 MB) |
-
 The Temporal UI is proxied through Remediation Orchestrator at `/temporal/`. If it is unreachable, operators lose visibility into running workflows.
 
 Monitor the Temporal host key metrics such as CPU, memory, and I/O etc. Any of these directly slows workflow task dispatch and history.
