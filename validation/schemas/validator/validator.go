@@ -42,30 +42,24 @@ func NewValidator(loader SchemaLoader) *Validator {
 
 // Validate validates JSON data against the specified schema version
 func (v *Validator) Validate(data []byte, version string) error {
-	if len(data) == 0 {
-		return fmt.Errorf("data cannot be nil or empty")
-	}
-	schema, err := v.getOrCompileSchema(version)
+	errs, err := v.SchemaErrors(data, version)
 	if err != nil {
-		return fmt.Errorf("failed to load schema for version %s: %w", version, err)
+		return err
 	}
+	return SchemaFailure(errs)
+}
 
-	documentLoader := gojsonschema.NewBytesLoader(data)
-	result, err := schema.schema.Validate(documentLoader)
-	if err != nil {
-		return fmt.Errorf("validation error: %w", err)
+// SchemaFailure returns nil when errs is empty. Otherwise it returns an error that
+// lists each SchemaError, starting with "schema validation failed:".
+func SchemaFailure(errs []SchemaError) error {
+	if len(errs) == 0 {
+		return nil
 	}
-
-	if !result.Valid() {
-		var errs []string
-		for _, desc := range result.Errors() {
-			errs = append(errs, desc.String())
-		}
-		return fmt.Errorf("schema validation failed:\n  - %s",
-			strings.Join(errs, "\n  - "))
+	resultErrorMessages := make([]string, len(errs))
+	for i, schemaErr := range errs {
+		resultErrorMessages[i] = schemaErr.resultErrorMessage
 	}
-
-	return nil
+	return fmt.Errorf("schema validation failed:\n  - %s", strings.Join(resultErrorMessages, "\n  - "))
 }
 
 // SchemaError represents one place a document does not match its schema.
@@ -75,8 +69,9 @@ type SchemaError struct {
 	Type string
 	// Path is a JSON pointer (RFC 6901) to the value that failed. For a missing required
 	// member it points at where that member belongs.
-	Path    string
-	Message string
+	Path               string
+	Message            string
+	resultErrorMessage string
 }
 
 // SchemaErrors reports every place data does not match the schema for version. It returns
@@ -120,7 +115,7 @@ func schemaErrors(schema *compiledSchema, data []byte) ([]SchemaError, error) {
 		if property, ok := e.Details()["property"].(string); ok && e.Type() == "required" {
 			path += "/" + escapePointerToken(property)
 		}
-		errs = append(errs, SchemaError{Type: e.Type(), Path: path, Message: e.Description()})
+		errs = append(errs, SchemaError{Type: e.Type(), Path: path, Message: e.Description(), resultErrorMessage: e.String()})
 	}
 	return errs, nil
 }
