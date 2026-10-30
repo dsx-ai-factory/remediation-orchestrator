@@ -7,9 +7,19 @@ import (
 	"encoding/json"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func init() {
+	modules.RegisterConstruct("featureflags", func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
+		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
+		if err != nil {
+			return nil, err
+		}
+		return NewModule(cfg, w, infra.Store, metricsMod, infra.Logger)
+	})
 	modules.RegisterModuleDescriptor("featureflags", modules.ModuleRegistration{
 		ParseConfig: func(raw json.RawMessage) (modules.ModuleConfig, error) {
 			var c ModuleConfig

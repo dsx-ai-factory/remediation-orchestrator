@@ -21,30 +21,20 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/enroot"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/insights"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/syncnoderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
-	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
@@ -213,20 +203,13 @@ type moduleConfigValidator func(*ParsedTOMLConfig, string) error
 // staticModulePrefixValidators is not validated at onboarding.
 var staticModuleConfigValidators = map[string]moduleConfigValidator{
 	"bcm":                         validateModuleConfig[bcm.ModuleConfig],
-	"signalstore":                 validateModuleConfig[signalstoremod.ModuleConfig],
 	"mqtt":                        validateModuleConfig[mqtt.ModuleConfig],
-	"featureflags":                validateModuleConfig[featureflags.ModuleConfig],
 	"claim":                       validateModuleConfig[claim.ModuleConfig],
 	"testing":                     validateModuleConfig[scriptrt.TestingModuleConfig],
 	"noderegistry":                validateModuleConfig[noderegistry.ModuleConfig],
 	"kubernetes":                  validateModuleConfig[kubernetes.ModuleConfig],
-	"command":                     validateModuleConfig[command.ModuleConfig],
-	"history":                     validateModuleConfig[history.ModuleConfig],
 	"slurm":                       validateModuleConfig[slurm.ModuleConfig],
-	"recidivism":                  validateModuleConfig[recidivism.ModuleConfig],
 	"objectstore":                 validateModuleConfig[objectstore.ModuleConfig],
-	"filetransfer":                validateModuleConfig[filetransfer.ModuleConfig],
-	"enroot":                      validateModuleConfig[enroot.ModuleConfig],
 	"insights":                    validateModuleConfig[insights.ModuleConfig],
 	"grafana":                     validateModuleConfig[grafana.ModuleConfig],
 	"ocicompute":                  validateModuleConfig[ocicompute.ModuleConfig],
@@ -234,12 +217,9 @@ var staticModuleConfigValidators = map[string]moduleConfigValidator{
 	"gcp":                         validateModuleConfig[gcp.ModuleConfig],
 	"nautobot":                    validateModuleConfig[nautobot.ModuleConfig],
 	"scriptnoderegistrypopulator": validateModuleConfig[scriptnoderegistrypopulator.ModuleConfig],
-	"syncnoderegistry":            validateModuleConfig[syncnoderegistry.ModuleConfig],
-	"monitor":                     validateModuleConfig[monitor.ModuleConfig],
 	"agent":                       validateModuleConfig[agent.ModuleConfig],
 	"truant":                      validateModuleConfig[truant.ModuleConfig],
 	"jira":                        validateModuleConfig[jira.ModuleConfig],
-	"teleport":                    validateModuleConfig[teleport.ModuleConfig],
 	"maestro":                     validateModuleConfig[maestro.ModuleConfig],
 }
 

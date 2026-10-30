@@ -9,6 +9,7 @@ go_library(
     srcs = [
         "activities.go",
         "config.go",
+        "init.go",
         "metrics.go",
         "module.go",
         "topology.go",
@@ -16,6 +17,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/history",
         "//modules/noderegistry",
         "//sdk/pgxutil",

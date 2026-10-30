@@ -10,6 +10,7 @@ go_library(
     name = "monitor",
     srcs = [
         "helpers.go",
+        "init.go",
         "monitor.go",
         "node.go",
         "overview.go",
@@ -24,6 +25,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/history",
         "//modules/noderegistry",
         "//modules/slurm",
@@ -35,6 +37,7 @@ go_library(
         "//sdk/scriptrt",
         "//sdk/store",
         "//sdk/tenant",
+        "//sdk/worker",
     ],
 )
 

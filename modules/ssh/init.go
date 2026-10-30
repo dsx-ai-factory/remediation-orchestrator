@@ -7,11 +7,16 @@ import (
 	"encoding/json"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
+
+// command cannot import ssh, so it loads ssh through an interface. This line
+// makes the build check that ssh satisfies it.
+var _ command.CommandExecutor = (*Module)(nil)
 
 func init() {
 	modules.RegisterConstruct("ssh", func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {

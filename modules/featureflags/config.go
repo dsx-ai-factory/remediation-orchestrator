@@ -17,6 +17,10 @@ func (mc ModuleConfig) Validate() error {
 	return nil
 }
 
+// AutoLoad loads featureflags on every tenant, because several modules load it
+// as a hard dependency and call it without a nil check.
+func (*ModuleConfig) AutoLoad() bool { return true }
+
 func (mc *ModuleConfig) GetUseAmbientFeatureFlags(ctx workflow.Context) (bool, error) {
 	var useAmbientFeatureFlags bool
 	encoded := workflow.SideEffect(ctx, func(ctx workflow.Context) interface{} {

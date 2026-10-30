@@ -7,9 +7,14 @@ import (
 	"encoding/json"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func init() {
+	modules.RegisterConstruct("history", func(cfg *ModuleConfig, _ *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
+		return NewModule(cfg, infra.Config.TemporalUIBaseURL, infra.Pool, w, infra.Logger)
+	})
 	modules.RegisterModuleDescriptor("history", modules.ModuleRegistration{
 		ParseConfig: func(raw json.RawMessage) (modules.ModuleConfig, error) {
 			var c ModuleConfig

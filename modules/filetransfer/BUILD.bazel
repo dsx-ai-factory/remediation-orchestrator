@@ -29,6 +29,7 @@ go_library(
     name = "filetransfer",
     srcs = [
         "filetransfer.go",
+        "init.go",
         "upload_directory.go",
         "upload_verified_gzip.go",
     ],
@@ -40,9 +41,11 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/command",
         "//modules/objectstore",
         "//sdk/scriptrt",
+        "//sdk/worker",
         "@io_temporal_go_sdk//workflow",
     ],
 )
