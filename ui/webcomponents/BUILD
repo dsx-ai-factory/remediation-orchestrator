@@ -120,6 +120,7 @@ filegroup(
         "time_range_picker.test.ts",
         "timeline_event.test.ts",
         "tiny_timeline.test.ts",
+        "tz_controls.test.ts",
         ":ts",
     ],
 )

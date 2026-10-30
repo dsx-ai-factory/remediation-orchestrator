@@ -269,20 +269,36 @@ class TimeRenderer extends HTMLElement {
 
             // Build tooltip content with hidden div for shared tooltip
             // Show both absolute and relative time in tooltip
-            const tooltipContent = `
-                <div nve-layout="column" nve-text="body sm">
-                    <span><strong>Time:</strong> ${formattedWithTZ}</span>
-                    <span><strong>Relative:</strong> ${relativeTime}</span>
-                    <span><strong>Timezone:</strong> ${this._timezone}</span>
-                    <span><strong>Original:</strong> ${this._timestamp}</span>
-                </div>
-            `
+            const tooltipContent = document.createElement('div')
+            tooltipContent.setAttribute('nve-layout', 'column')
+            tooltipContent.setAttribute('nve-text', 'body sm')
+            for (const [label, value] of [
+                ['Time', formattedWithTZ],
+                ['Relative', relativeTime],
+                ['Timezone', this._timezone],
+                ['Original', this._timestamp],
+            ]) {
+                const row = document.createElement('span')
+                const heading = document.createElement('strong')
+                heading.textContent = `${label}:`
+                // Valid dates can contain comments with markup; keep values as text.
+                row.textContent = ` ${value}`
+                row.prepend(heading)
+                tooltipContent.appendChild(row)
+            }
 
-            // Render with hidden tooltip content and popovertarget
-            this.innerHTML = `
-                <div id="${this._contentId}" style="display: none;">${tooltipContent}</div>
-                <span interestfor="${TIME_RENDERER_TOOLTIP_ID}" data-tooltip-content-id="${this._contentId}" style="cursor: help;">${displayText}</span>
-            `
+            // Render with hidden tooltip content and a shared tooltip trigger
+            const hiddenContent = document.createElement('div')
+            hiddenContent.id = this._contentId
+            hiddenContent.style.display = 'none'
+            hiddenContent.appendChild(tooltipContent)
+
+            const display = document.createElement('span')
+            display.setAttribute('interestfor', TIME_RENDERER_TOOLTIP_ID)
+            display.setAttribute('data-tooltip-content-id', this._contentId)
+            display.style.cursor = 'help'
+            display.textContent = displayText
+            this.replaceChildren(hiddenContent, display)
         } catch (error) {
             console.error('Error rendering time:', error)
             this.innerHTML =
