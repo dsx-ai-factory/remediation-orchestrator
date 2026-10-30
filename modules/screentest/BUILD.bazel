@@ -10,6 +10,7 @@ go_library(
     name = "screentest",
     srcs = [
         "agent_classification_fanout_workflow.go",
+        "claimed_nodes.go",
         "classification_agent_runner.go",
         "classification_agent_runner_shadow.go",
         "classification_corrections.go",
@@ -140,6 +141,7 @@ go_library(
         "//modules/kv",
         "//modules/metrics",
         "//modules/nautobot",
+        "//modules/nico",
         "//modules/noderegistry",
         "//modules/objectstore",
         "//modules/screentest/domainnotes",
@@ -229,6 +231,7 @@ go_test(
     timeout = "eternal",
     srcs = [
         "agent_classification_fanout_workflow_test.go",
+        "claimed_nodes_test.go",
         "classification_agent_runner_test.go",
         "classification_corrections_test.go",
         "classification_tenant_isolation_test.go",
@@ -332,6 +335,7 @@ go_test(
         "//modules",
         "//modules/agent",
         "//modules/history",
+        "//modules/nico",
         "//modules/noderegistry",
         "//modules/objectstore",
         "//modules/screentest/domainnotes",

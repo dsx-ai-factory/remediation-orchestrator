@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -205,6 +206,11 @@ type NodeSelectionConfig struct {
 
 	// NodeRegistry-based selection (mutually exclusive with Slurm reservation path)
 	Categories []string `json:"categories"` // Select nodes by noderegistry category (OR logic)
+
+	// DataHall is a selection mode of its own: every node currently claimed
+	// into this data hall's break-fix VPC (DSX), hostnames resolved from the
+	// node registry by serial. It is mutually exclusive with every other mode.
+	DataHall string `json:"data_hall"`
 }
 
 // needsSlurm reports whether the selection carries slurm-only filters
@@ -217,7 +223,7 @@ func (n *NodeSelectionConfig) needsSlurm() bool {
 // hostname_regex is a filter over a mode's result, not a mode itself, and
 // there is no fetch-all default, so a mode-less selection selects nothing.
 func (n *NodeSelectionConfig) hasSelectionMode() bool {
-	return n.needsSlurm() || len(n.Categories) > 0 || len(n.ExplicitNodes) > 0
+	return n.needsSlurm() || len(n.Categories) > 0 || len(n.ExplicitNodes) > 0 || n.DataHall != ""
 }
 
 // Validate rejects mode-less selections and selections that combine
@@ -225,12 +231,63 @@ func (n *NodeSelectionConfig) hasSelectionMode() bool {
 // registry, so the two cannot be composed. explicit_nodes can combine with
 // either side (intersection). The Starlark node_selection_config constructor
 // calls this, so scripts fail at construction rather than at start.
+// Deployment-dependent rules (whether claim scoping applies) live in
+// Module.validateNodeSelection; this covers only self-contained ones.
 func (n *NodeSelectionConfig) Validate() error {
 	if !n.hasSelectionMode() {
-		return fmt.Errorf("no node selection specified; provide explicit_nodes, categories, slurm_reservation, or node_states")
+		return fmt.Errorf("no node selection specified; provide explicit_nodes, categories, data_hall, slurm_reservation, or node_states")
 	}
 	if n.needsSlurm() && len(n.Categories) > 0 {
 		return fmt.Errorf("categories are mutually exclusive with slurm_reservation and node_states: reservation and state filtering require slurm, categories resolve through the node registry")
+	}
+	if n.DataHall != "" && (n.needsSlurm() || len(n.Categories) > 0 || len(n.ExplicitNodes) > 0) {
+		return fmt.Errorf("data_hall is a selection mode of its own (every node claimed into the hall) and cannot be combined with explicit_nodes, categories, slurm_reservation, or node_states")
+	}
+	return nil
+}
+
+// claimScoped reports whether node selection is scoped to NICo-claimed
+// nodes. It is an explicit config opt-in rather than nico-module presence,
+// because a tenant can load nico for break-fix alone and still screen
+// through slurm; NewModule rejects the flag without the nico module.
+func (m *Module) claimScoped() bool {
+	return m.claimScopedSelectionEnabled && m.nicoProvider != nil
+}
+
+// availableDataHalls returns the halls the data-hall selection mode may name,
+// or nil on deployments without a claimed-node source.
+func (m *Module) availableDataHalls() []string {
+	if !m.claimScoped() {
+		return nil
+	}
+	return m.nicoProvider.DataHalls()
+}
+
+// validateNodeSelection layers the deployment-dependent rules over
+// NodeSelectionConfig.Validate: the data-hall mode and claim scoping exist
+// exactly when this deployment has a claimed-node source (the nico module) —
+// a config cannot know that on its own. Every "is this selection allowed on
+// this deployment" rule lives here so the fetchers just fetch.
+func (m *Module) validateNodeSelection(n *NodeSelectionConfig) error {
+	if err := n.Validate(); err != nil {
+		return err
+	}
+	// Slurm candidates never intersect the claimed set, so on a claim-scoped
+	// (DSX) deployment that path must not run at all.
+	if n.needsSlurm() && m.claimScoped() {
+		return fmt.Errorf("slurm_reservation and node_states cannot be used on this deployment: node selection is scoped to claimed nodes, which slurm does not track")
+	}
+	if n.DataHall == "" {
+		return nil
+	}
+	if !m.claimScoped() {
+		return fmt.Errorf("data_hall %q was set but this deployment is not claim-scoped (claim_scoped_selection_enabled plus the nico module); remove data_hall from the node selection", n.DataHall)
+	}
+	// Reject unknown halls here so an arbitrary POSTed or scripted value gets
+	// a clear selection error instead of a not-found failure layers deeper.
+	halls := m.availableDataHalls()
+	if !slices.Contains(halls, n.DataHall) {
+		return fmt.Errorf("data_hall %q is not a configured data hall (available: %s)", n.DataHall, strings.Join(halls, ", "))
 	}
 	return nil
 }
@@ -244,6 +301,7 @@ func (n *NodeSelectionConfig) Attrs() scriptrt.StarDict {
 		"regex_group_index": scriptrt.MakeStarValue("the regex group index to use", n.RegexGroupIndex),
 		"target_groups":     scriptrt.MakeStarValue("the target groups to use", n.TargetGroups),
 		"categories":        scriptrt.MakeStarValue("noderegistry categories to select nodes from (OR logic)", n.Categories),
+		"data_hall":         scriptrt.MakeStarValue("data hall whose claimed break-fix VPC nodes are selected", n.DataHall),
 	}
 }
 

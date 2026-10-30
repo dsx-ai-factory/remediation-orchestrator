@@ -23,6 +23,7 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
@@ -629,7 +630,7 @@ func (sta *screentestActivities) fetchCandidateNodes(ctx context.Context, args f
 		nodeSelection = &NodeSelectionConfig{}
 	}
 
-	if err := nodeSelection.Validate(); err != nil {
+	if err := sta.module.validateNodeSelection(nodeSelection); err != nil {
 		return nil, invalidNodeSelectionError("invalid node selection: %v", err)
 	}
 
@@ -639,7 +640,8 @@ func (sta *screentestActivities) fetchCandidateNodes(ctx context.Context, args f
 		logger.Debug("Fetching candidate nodes",
 			"reservation", nodeSelection.SlurmReservation,
 			"explicit_nodes", nodeSelection.ExplicitNodes,
-			"categories", nodeSelection.Categories)
+			"categories", nodeSelection.Categories,
+			"data_hall", nodeSelection.DataHall)
 	}
 
 	hasCategories := len(nodeSelection.Categories) > 0
@@ -650,6 +652,8 @@ func (sta *screentestActivities) fetchCandidateNodes(ctx context.Context, args f
 	switch {
 	case nodeSelection.needsSlurm():
 		result, err = sta.fetchCandidateNodesFromSlurm(ctx, nodeSelection)
+	case nodeSelection.DataHall != "":
+		result, err = sta.fetchCandidateNodesByDataHall(ctx, nodeSelection)
 	case hasCategories:
 		result, err = sta.fetchCandidateNodesByCategory(ctx, nodeSelection)
 	case hasExplicit:
@@ -657,7 +661,7 @@ func (sta *screentestActivities) fetchCandidateNodes(ctx context.Context, args f
 	default:
 		// Unreachable: Validate above rejects mode-less selections. Kept so a
 		// Validate regression cannot fall through to an accidental fetch-all.
-		return nil, invalidNodeSelectionError("no node selection specified; provide explicit_nodes, categories, slurm_reservation, or node_states")
+		return nil, invalidNodeSelectionError("no node selection specified; provide explicit_nodes, categories, data_hall, slurm_reservation, or node_states")
 	}
 	if err != nil {
 		return nil, err
@@ -689,12 +693,34 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 		return nil, invalidNodeSelectionError("categories not allowed for node selection: %s", strings.Join(ignoredCats, ", "))
 	}
 
+	// On a claim-scoped deployment the serials claimed across every hall are
+	// pushed down into the registry query, so the intersection happens in SQL
+	// and the cap applies to the joined result rather than the
+	// datacenter-wide match count.
+	var claimedSerials []string
+	if sta.module.claimScoped() {
+		claimed, claimedErr := sta.module.getClaimedNodes(ctx, "", nico.InstanceStatusReady)
+		if claimedErr != nil {
+			return nil, claimedErr
+		}
+		for _, claim := range claimed {
+			claimedSerials = append(claimedSerials, claim.Serial)
+		}
+		// Zero claims means nothing to test; an empty filter would read as
+		// unfiltered and escape the claimed set.
+		if len(claimedSerials) == 0 {
+			sta.module.logger.Info("screentest: no nodes are currently claimed; category selection is empty")
+			return &fetchCandidateNodesResult{}, nil
+		}
+	}
+
 	result, err := sta.module.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
-		Categories:           availableCats,
-		ExactHostnamesFilter: nodeSelection.ExplicitNodes,
-		Page:                 1,
-		PageSize:             nodeSelectionPageSize + 1,
-		SyncStatus:           noderegistry.SyncStatusCurrent,
+		Categories:                   availableCats,
+		ExactHostnamesFilter:         nodeSelection.ExplicitNodes,
+		ExactDatacenterNodeIDsFilter: claimedSerials,
+		Page:                         1,
+		PageSize:                     nodeSelectionPageSize + 1,
+		SyncStatus:                   noderegistry.SyncStatusCurrent,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch nodes from noderegistry by category: %w", err)
@@ -703,7 +729,10 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 	if len(result.Nodes) > nodeSelectionPageSize {
 		return nil, invalidNodeSelectionError("category node fetch matched more than the maximum of %d nodes; narrow your category selection to proceed", nodeSelectionPageSize)
 	}
-
+	if claimedSerials != nil {
+		sta.module.logger.Info("screentest: scoped category selection to the claimed set",
+			"claimed", len(claimedSerials), "selected", len(result.Nodes))
+	}
 	return &fetchCandidateNodesResult{Nodes: dedupeHostnames(result.Nodes)}, nil
 }
 
@@ -724,15 +753,21 @@ func dedupeHostnames(nodes []*noderegistry.DatacenterNode) []string {
 	return hostnames
 }
 
-// fetchCandidateNodesByHostnames fetches nodes from noderegistry by explicit hostname
-// list. Every hostname must resolve to a current registry node; anything less fails
-// loudly rather than silently testing a subset.
+// fetchCandidateNodesByHostnames resolves an explicit hostname list. On a
+// claim-scoped deployment the names resolve against the validated claimed
+// set, whose hostnames come from the node registry joined on each claim's
+// serial; elsewhere every hostname must resolve to a current registry node.
+// Either way an unmatched name fails loudly rather than silently testing a
+// subset.
 func (sta *screentestActivities) fetchCandidateNodesByHostnames(ctx context.Context, nodeSelection *NodeSelectionConfig) (*fetchCandidateNodesResult, error) {
-	if sta.module.nodeRegistryProvider == nil {
-		return nil, temporal.NewNonRetryableApplicationError("node registry lookup is not set", "MissingDependency", nil, nil)
-	}
 	if len(nodeSelection.ExplicitNodes) > nodeSelectionPageSize {
 		return nil, invalidNodeSelectionError("too many explicit nodes (%d requested, maximum %d)", len(nodeSelection.ExplicitNodes), nodeSelectionPageSize)
+	}
+	if sta.module.claimScoped() {
+		return sta.resolveExplicitNodesFromClaims(ctx, nodeSelection)
+	}
+	if sta.module.nodeRegistryProvider == nil {
+		return nil, temporal.NewNonRetryableApplicationError("node registry lookup is not set", "MissingDependency", nil, nil)
 	}
 	// Query one row past the cap: duplicate-hostname rows can push the row count
 	// past the input count, and a truncated page would misreport the dropped

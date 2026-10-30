@@ -1,0 +1,557 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package screentest
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/neilotoole/slogt"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
+)
+
+// Compile check: the nico module satisfies NicoProvider.
+var _ NicoProvider = (*nico.Module)(nil)
+
+// mockNicoProvider serves per-hall claimed nodes keyed by hall name; DataHalls
+// returns the halls in the order given.
+type mockNicoProvider struct {
+	halls       []string
+	nodes       map[string][]nico.ClaimedNode
+	err         error
+	gotHalls    []string
+	gotStatuses []string
+}
+
+func (m *mockNicoProvider) DataHalls() []string {
+	return m.halls
+}
+
+func (m *mockNicoProvider) ListClaimedNodesCtx(_ context.Context, dataHall, status string) ([]nico.ClaimedNode, error) {
+	m.gotHalls = append(m.gotHalls, dataHall)
+	m.gotStatuses = append(m.gotStatuses, status)
+	if m.err != nil {
+		return nil, m.err
+	}
+	return m.nodes[dataHall], nil
+}
+
+func claimedNode(serial, hostname string) nico.ClaimedNode {
+	node := nico.ClaimedNode{
+		Serial:     serial,
+		MachineID:  "m-" + serial,
+		InstanceID: "i-" + serial,
+		Status:     nico.InstanceStatusReady,
+		OverlayIP:  netip.MustParseAddr("10.0.0.1"),
+		DataHall:   "dh1",
+	}
+	if hostname != "" {
+		node.Labels = map[string]string{
+			ClaimLabelExternalValidationRequestID: "req-" + hostname,
+			ClaimLabelExternalValidationHoldID:    "hold-" + hostname,
+		}
+	}
+	return node
+}
+
+// Any instance whose projection is not fully valid — identity, dialability,
+// Ready status, or any claim label missing — is logged and omitted, and the
+// listing always asks NICo for Ready instances.
+func TestClaimedNodesDropsIncompleteInstances(t *testing.T) {
+	broken := []struct {
+		reason string
+		mutate func(*nico.ClaimedNode)
+	}{
+		{"no serial", func(n *nico.ClaimedNode) { n.Serial = "" }},
+		{"no machine ID", func(n *nico.ClaimedNode) { n.MachineID = "" }},
+		{"no instance ID", func(n *nico.ClaimedNode) { n.InstanceID = "" }},
+		{"no overlay IP", func(n *nico.ClaimedNode) { n.OverlayIP = netip.Addr{} }},
+		{"not Ready", func(n *nico.ClaimedNode) { n.Status = "Creating" }},
+		{"no request ID label", func(n *nico.ClaimedNode) { delete(n.Labels, ClaimLabelExternalValidationRequestID) }},
+		{"whitespace request ID label", func(n *nico.ClaimedNode) { n.Labels[ClaimLabelExternalValidationRequestID] = "  " }},
+		{"no hold ID label", func(n *nico.ClaimedNode) { delete(n.Labels, ClaimLabelExternalValidationHoldID) }},
+		{"no data hall", func(n *nico.ClaimedNode) { n.DataHall = "" }},
+	}
+	nodes := []nico.ClaimedNode{claimedNode("S3", "node-3")}
+	for i, b := range broken {
+		node := claimedNode(fmt.Sprintf("S9%02d", i), fmt.Sprintf("node-9%02d", i))
+		b.mutate(&node)
+		nodes = append(nodes, node)
+	}
+	claims := &mockNicoProvider{
+		halls: []string{"dh1"},
+		nodes: map[string][]nico.ClaimedNode{"dh1": nodes},
+	}
+	m := dsxModule(t, claims)
+
+	claimed, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err != nil {
+		t.Fatalf("claimedNodes returned error: %v", err)
+	}
+	if len(claimed) != 1 || claimed[0].Hostname != "node-3" {
+		t.Fatalf("claimed = %+v, want only node-3", claimed)
+	}
+	if len(claims.gotStatuses) != 1 || claims.gotStatuses[0] != nico.InstanceStatusReady {
+		t.Fatalf("statuses requested = %v, want only %q", claims.gotStatuses, nico.InstanceStatusReady)
+	}
+}
+
+func TestProjectClaimedNodePromotesContractLabels(t *testing.T) {
+	got := projectClaimedNode(nico.ClaimedNode{
+		Serial: "S1",
+		Labels: map[string]string{
+			ClaimLabelExternalValidationRequestID: "req-1",
+			ClaimLabelExternalValidationHoldID:    "hold-1",
+			"unrelated":                           "dropped",
+		},
+	})
+	if got.ExternalValidationRequestID != "req-1" || got.ExternalValidationHoldID != "hold-1" {
+		t.Fatalf("projection = %+v, want the validation claim labels promoted to fields", got)
+	}
+	if got.Hostname != "" {
+		t.Fatalf("hostname = %q, want empty: hostnames come from the registry, never the label", got.Hostname)
+	}
+}
+
+// Hostnames come from the registry row for each serial; a serial without a
+// current row is dropped, and the hostname label is never trusted.
+func TestClaimedNodesResolveHostnamesFromRegistry(t *testing.T) {
+	registry := newMockNodeRegistryProvider()
+	registry.AddNodeWithCategories("node-1", "S1", nil)
+	registry.AddNodeWithCategories("node-renamed", "S2", nil) // label says node-2
+	claims := &mockNicoProvider{
+		halls: []string{"dh1"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {
+				claimedNode("S1", "node-1"),
+				claimedNode("S2", "node-2"), // registry wins
+				claimedNode("S3", "node-3"), // no registry row
+			},
+		},
+	}
+	m := &Module{logger: slogt.New(t), nicoProvider: claims, nodeRegistryProvider: registry, claimScopedSelectionEnabled: true}
+
+	claimed, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err != nil {
+		t.Fatalf("claimedNodes returned error: %v", err)
+	}
+	if len(claimed) != 2 || claimed[0].Hostname != "node-1" || claimed[1].Hostname != "node-renamed" {
+		t.Fatalf("claimed = %+v, want registry hostnames node-1 and node-renamed", claimed)
+	}
+}
+
+// An empty status keeps every claimed status and waives the Ready and
+// overlay-IP checks, so a consumer can classify nodes mid-repair or still
+// converging.
+func TestClaimedNodesEmptyStatusKeepsEveryStatus(t *testing.T) {
+	repairing := claimedNode("S2", "node-2")
+	repairing.Status = nico.InstanceStatusRepairing
+	repairing.OverlayIP = netip.Addr{}
+	claims := &mockNicoProvider{
+		halls: []string{"dh1"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {claimedNode("S1", "node-1"), repairing},
+		},
+	}
+	m := dsxModule(t, claims)
+
+	claimed, err := m.getClaimedNodes(context.Background(), "dh1", "")
+	if err != nil {
+		t.Fatalf("claimedNodes returned error: %v", err)
+	}
+	if len(claimed) != 2 || claimed[1].Status != nico.InstanceStatusRepairing {
+		t.Fatalf("claimed = %+v, want both nodes including the Repairing one", claimed)
+	}
+	if len(claims.gotStatuses) != 1 || claims.gotStatuses[0] != "" {
+		t.Fatalf("statuses requested = %v, want one unfiltered listing", claims.gotStatuses)
+	}
+}
+
+// Two instances reporting one serial are ambiguous (one serial is one
+// machine): both are dropped from the listing, the rest survive.
+func TestClaimedNodesDropsDuplicateSerials(t *testing.T) {
+	first := claimedNode("S1", "node-1")
+	second := claimedNode("S1", "node-1")
+	second.InstanceID = "i-S1-second"
+	claims := &mockNicoProvider{
+		halls: []string{"dh1"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {first, second, claimedNode("S3", "node-3")},
+		},
+	}
+	m := dsxModule(t, claims)
+
+	claimed, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err != nil {
+		t.Fatalf("claimedNodes returned error: %v", err)
+	}
+	if len(claimed) != 1 || claimed[0].Serial != "S3" {
+		t.Fatalf("claimed = %+v, want only S3 with the duplicate-serial pair dropped", claimed)
+	}
+}
+
+// Loading nico alone does not claim-scope a deployment: without the config
+// flag, slurm selection stays allowed and claimed-node selection is refused.
+func TestClaimScopingRequiresConfigFlag(t *testing.T) {
+	m := &Module{logger: slogt.New(t), nicoProvider: &mockNicoProvider{halls: []string{"dh1"}}}
+	if m.claimScoped() {
+		t.Fatal("claimScoped() = true with claim_scoped_selection_enabled unset")
+	}
+	if err := m.validateNodeSelection(&NodeSelectionConfig{SlurmReservation: "res-1"}); err != nil {
+		t.Fatalf("slurm selection rejected without the flag: %v", err)
+	}
+	_, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err == nil || !strings.Contains(err.Error(), "claim_scoped_selection_enabled") {
+		t.Fatalf("claimedNodes error = %v, want the config-flag error", err)
+	}
+}
+
+func TestClaimedNodesRequiresNodeRegistry(t *testing.T) {
+	claims := &mockNicoProvider{halls: []string{"dh1"}, nodes: map[string][]nico.ClaimedNode{}}
+	m := &Module{logger: slogt.New(t), nicoProvider: claims, claimScopedSelectionEnabled: true}
+	_, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err == nil || !strings.Contains(err.Error(), "node registry") {
+		t.Fatalf("claimedNodes error = %v, want missing node registry error", err)
+	}
+}
+
+// dsxModule builds a claim-scoped module whose registry mirrors the provider's
+// claims: one current row per (serial, hostname-label) pair, since production
+// hostnames come from the registry joined on serial. The hostname for each
+// row is recovered from the fixture's "req-<hostname>" request label, since
+// claimedNode encodes it there and instances carry no hostname label.
+func dsxModule(t *testing.T, provider *mockNicoProvider) *Module {
+	t.Helper()
+	registry := newMockNodeRegistryProvider()
+	for _, nodes := range provider.nodes {
+		for _, node := range nodes {
+			hostname := strings.TrimPrefix(node.Labels[ClaimLabelExternalValidationRequestID], "req-")
+			if hostname != "" && node.Serial != "" {
+				registry.AddNodeWithCategories(hostname, node.Serial, nil)
+			}
+		}
+	}
+	return &Module{logger: slogt.New(t), nicoProvider: provider, nodeRegistryProvider: registry, claimScopedSelectionEnabled: true}
+}
+
+func TestFetchCandidateNodesByDataHallSelectsClaimedHostnames(t *testing.T) {
+	claims := &mockNicoProvider{
+		halls: []string{"dh1", "dh2"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {
+				claimedNode("S1", "node-1"),
+				claimedNode("S2", "node-2"),
+				claimedNode("S3", ""), // not claimed by the claim workflow
+			},
+			"dh2": {claimedNode("S9", "node-9")},
+		},
+	}
+	sta := &screentestActivities{module: dsxModule(t, claims)}
+
+	result, err := sta.fetchCandidateNodesByDataHall(context.Background(), &NodeSelectionConfig{DataHall: "dh1"})
+	if err != nil {
+		t.Fatalf("fetchCandidateNodesByDataHall returned error: %v", err)
+	}
+	if len(result.Nodes) != 2 || result.Nodes[0] != "node-1" || result.Nodes[1] != "node-2" {
+		t.Fatalf("nodes = %v, want [node-1 node-2]", result.Nodes)
+	}
+	if len(claims.gotHalls) != 1 || claims.gotHalls[0] != "dh1" {
+		t.Fatalf("halls queried = %v, want only dh1", claims.gotHalls)
+	}
+}
+
+// An empty hall is not an error: there is just nothing to test.
+func TestFetchCandidateNodesByDataHallEmptyHall(t *testing.T) {
+	claims := &mockNicoProvider{halls: []string{"dh1"}, nodes: map[string][]nico.ClaimedNode{}}
+	sta := &screentestActivities{module: dsxModule(t, claims)}
+	result, err := sta.fetchCandidateNodesByDataHall(context.Background(), &NodeSelectionConfig{DataHall: "dh1"})
+	if err != nil {
+		t.Fatalf("fetchCandidateNodesByDataHall returned error: %v", err)
+	}
+	if len(result.Nodes) != 0 {
+		t.Fatalf("nodes = %v, want none", result.Nodes)
+	}
+}
+
+// Zero claims on a claim-scoped deployment selects nothing; it must not fall
+// back to an unfiltered registry query.
+func TestFetchCandidateNodesByCategoryEmptyClaims(t *testing.T) {
+	registry := newMockNodeRegistryProvider()
+	registry.AddNodeWithCategories("node-1", "S1", []string{"gpu"})
+	claims := &mockNicoProvider{halls: []string{"dh1"}, nodes: map[string][]nico.ClaimedNode{}}
+	sta := &screentestActivities{module: &Module{
+		logger:                      slogt.New(t),
+		nicoProvider:                claims,
+		claimScopedSelectionEnabled: true,
+		nodeRegistryProvider:        registry,
+		categorySelectionEnabled:    true,
+	}}
+	result, err := sta.fetchCandidateNodesByCategory(context.Background(), &NodeSelectionConfig{Categories: []string{"gpu"}})
+	if err != nil {
+		t.Fatalf("fetchCandidateNodesByCategory returned error: %v", err)
+	}
+	if len(result.Nodes) != 0 {
+		t.Fatalf("nodes = %v, want none", result.Nodes)
+	}
+}
+
+func TestClaimedNodesRequiresNico(t *testing.T) {
+	m := &Module{}
+	_, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err == nil || !strings.Contains(err.Error(), "nico") {
+		t.Fatalf("claimedNodes error = %v, want missing nico module error", err)
+	}
+}
+
+func TestClaimedNodesEmptyHallSweepsAllHalls(t *testing.T) {
+	claims := &mockNicoProvider{
+		halls: []string{"dh1", "dh2"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {claimedNode("S1", "node-1")},
+			"dh2": {claimedNode("S2", "node-2")},
+		},
+	}
+	m := dsxModule(t, claims)
+	claimed, err := m.getClaimedNodes(context.Background(), "", nico.InstanceStatusReady)
+	if err != nil {
+		t.Fatalf("getClaimedNodes returned error: %v", err)
+	}
+	if len(claimed) != 2 || claimed[0].Serial != "S1" || claimed[1].Serial != "S2" {
+		t.Fatalf("claimed = %+v, want serials [S1 S2]", claimed)
+	}
+	if len(claims.gotHalls) != 2 {
+		t.Fatalf("halls queried = %v, want both halls", claims.gotHalls)
+	}
+}
+
+// Without claim scoping the category path never reads claims and queries the
+// registry unfiltered.
+func TestFetchCandidateNodesByCategoryUnscopedWithoutFlag(t *testing.T) {
+	registry := newMockNodeRegistryProvider()
+	registry.AddNodeWithCategories("node-1", "S1", []string{"gpu"})
+	registry.AddNodeWithCategories("node-2", "S2", []string{"gpu"})
+	sta := &screentestActivities{module: &Module{
+		logger:                   slogt.New(t),
+		nodeRegistryProvider:     registry,
+		categorySelectionEnabled: true,
+	}}
+	result, err := sta.fetchCandidateNodesByCategory(context.Background(), &NodeSelectionConfig{Categories: []string{"gpu"}})
+	if err != nil {
+		t.Fatalf("fetchCandidateNodesByCategory returned error: %v", err)
+	}
+	if len(result.Nodes) != 2 {
+		t.Fatalf("nodes = %v, want both registry nodes unscoped", result.Nodes)
+	}
+}
+
+// A claim-scoped category selection pushes the across-halls claimed serials
+// into the registry query, so only claimed rows count against the cap.
+func TestFetchCandidateNodesByCategoryScopesToClaims(t *testing.T) {
+	registry := newMockNodeRegistryProvider()
+	registry.AddNodeWithCategories("node-1", "S1", []string{"gpu"})
+	registry.AddNodeWithCategories("node-2", "S2", []string{"gpu"})
+	registry.AddNodeWithCategories("node-3", "S3", []string{"gpu"}) // not claimed
+	claims := &mockNicoProvider{
+		halls: []string{"dh1", "dh2"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {claimedNode("S1", "node-1")},
+			"dh2": {claimedNode("S2", "node-2")},
+		},
+	}
+	sta := &screentestActivities{module: &Module{
+		logger:                      slogt.New(t),
+		nicoProvider:                claims,
+		claimScopedSelectionEnabled: true,
+		nodeRegistryProvider:        registry,
+		categorySelectionEnabled:    true,
+	}}
+
+	result, err := sta.fetchCandidateNodesByCategory(context.Background(), &NodeSelectionConfig{Categories: []string{"gpu"}})
+	if err != nil {
+		t.Fatalf("fetchCandidateNodesByCategory returned error: %v", err)
+	}
+	if len(result.Nodes) != 2 || result.Nodes[0] != "node-1" || result.Nodes[1] != "node-2" {
+		t.Fatalf("nodes = %v, want [node-1 node-2]", result.Nodes)
+	}
+}
+
+// Explicitly named nodes on a claim-scoped deployment resolve from the claim
+// labels across halls — no registry — and an unclaimed name fails loudly.
+func TestFetchCandidateNodesByHostnamesResolvesFromClaims(t *testing.T) {
+	claims := &mockNicoProvider{
+		halls: []string{"dh1", "dh2"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {claimedNode("S1", "node-1")},
+			"dh2": {claimedNode("S2", "node-2")},
+		},
+	}
+	sta := &screentestActivities{module: dsxModule(t, claims)}
+
+	result, err := sta.fetchCandidateNodesByHostnames(context.Background(), &NodeSelectionConfig{ExplicitNodes: []string{"node-1", "node-2"}})
+	if err != nil {
+		t.Fatalf("fetchCandidateNodesByHostnames returned error: %v", err)
+	}
+	if len(result.Nodes) != 2 {
+		t.Fatalf("nodes = %v, want both claimed nodes", result.Nodes)
+	}
+
+	_, err = sta.fetchCandidateNodesByHostnames(context.Background(), &NodeSelectionConfig{ExplicitNodes: []string{"node-1", "node-7"}})
+	if err == nil || !strings.Contains(err.Error(), "not in the validated claimed set") || !strings.Contains(err.Error(), "node-7") {
+		t.Fatalf("error = %v, want node-7 named as not claimed", err)
+	}
+}
+
+// stubSlurmProvider fails the test if the slurm path runs at all: on a
+// claim-scoped deployment the backstop must reject before any slurm call.
+type stubSlurmProvider struct{ t *testing.T }
+
+func (s *stubSlurmProvider) GetNodesCtx(context.Context, slurm.PaginationArgs, slurm.NodeFilters) (*slurm.PaginatedNodes, error) {
+	s.t.Fatal("slurm GetNodesCtx called on a claim-scoped deployment")
+	return nil, nil
+}
+
+func (s *stubSlurmProvider) GetActiveReservationsCtx(context.Context) ([]*slurm.Reservation, error) {
+	s.t.Fatal("slurm GetActiveReservationsCtx called on a claim-scoped deployment")
+	return nil, nil
+}
+
+func TestFetchCandidateNodesFromSlurmRejectedOnClaimScoped(t *testing.T) {
+	sta := &screentestActivities{module: &Module{
+		nicoProvider:                &mockNicoProvider{},
+		claimScopedSelectionEnabled: true,
+		slurmProvider:               &stubSlurmProvider{t: t},
+	}}
+	_, err := sta.fetchCandidateNodes(context.Background(), fetchCandidateNodesArgs{
+		Options: ScreenTestOptions{NodeSelection: &NodeSelectionConfig{SlurmReservation: "res-1"}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "claimed nodes") {
+		t.Fatalf("fetchCandidateNodes error = %v, want claim-scoped rejection", err)
+	}
+}
+
+// Two claims resolving to one registry hostname are ambiguous to launch by:
+// both are dropped from the selection, the rest proceed.
+func TestClaimedSelectionDropsDuplicateHostnames(t *testing.T) {
+	claims := &mockNicoProvider{
+		halls: []string{"dh1"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {claimedNode("S1", "node-1"), claimedNode("S2", "node-1"), claimedNode("S3", "node-3")},
+		},
+	}
+	sta := &screentestActivities{module: dsxModule(t, claims)}
+	result, err := sta.fetchCandidateNodesByDataHall(context.Background(), &NodeSelectionConfig{DataHall: "dh1"})
+	if err != nil {
+		t.Fatalf("fetchCandidateNodesByDataHall returned error: %v", err)
+	}
+	if len(result.Nodes) != 1 || result.Nodes[0] != "node-3" {
+		t.Fatalf("nodes = %v, want only node-3 with the colliding pair dropped", result.Nodes)
+	}
+}
+
+// The listing activity returns the validated claimed nodes with registry
+// hostnames, for the pipeline's hostname-to-overlay-IP mapping at connect time.
+func TestListClaimedNodesActivity(t *testing.T) {
+	claims := &mockNicoProvider{
+		halls: []string{"dh1", "dh2"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {claimedNode("S1", "node-1")},
+			"dh2": {claimedNode("S2", "node-2")},
+		},
+	}
+	sta := &screentestActivities{module: dsxModule(t, claims)}
+
+	result, err := sta.listClaimedNodes(context.Background(), ListClaimedNodesArgs{})
+	if err != nil {
+		t.Fatalf("listClaimedNodes returned error: %v", err)
+	}
+	if result.Count != 2 || result.Nodes[0].Hostname != "node-1" || !result.Nodes[0].OverlayIP.IsValid() {
+		t.Fatalf("result = %+v, want both claimed nodes with hostnames and overlay IPs", result)
+	}
+
+	result, err = sta.listClaimedNodes(context.Background(), ListClaimedNodesArgs{DataHall: "dh2"})
+	if err != nil {
+		t.Fatalf("listClaimedNodes(dh2) returned error: %v", err)
+	}
+	if result.Count != 1 || result.Nodes[0].Hostname != "node-2" {
+		t.Fatalf("result = %+v, want only dh2's claimed node", result)
+	}
+}
+
+func TestNodeSelectionConfigValidateDataHallMode(t *testing.T) {
+	if err := (&NodeSelectionConfig{DataHall: "dh1"}).Validate(); err != nil {
+		t.Fatalf("Validate returned error for data_hall-only selection: %v", err)
+	}
+	for _, cfg := range []*NodeSelectionConfig{
+		{DataHall: "dh1", ExplicitNodes: []string{"node-1"}},
+		{DataHall: "dh1", Categories: []string{"gpu"}},
+		{DataHall: "dh1", SlurmReservation: "res-1"},
+	} {
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "data_hall") {
+			t.Fatalf("Validate(%+v) error = %v, want data_hall exclusivity error", cfg, err)
+		}
+	}
+}
+
+func TestValidateNodeSelectionDataHallRules(t *testing.T) {
+	dsx := dsxModule(t, &mockNicoProvider{halls: []string{"dh1"}})
+	nonDSX := &Module{}
+
+	// Hall-less selections stay valid everywhere; claim scoping is applied at
+	// fetch time, not required up front.
+	sel := &NodeSelectionConfig{ExplicitNodes: []string{"node-1"}}
+	if err := nonDSX.validateNodeSelection(sel); err != nil {
+		t.Fatalf("non-DSX validateNodeSelection returned error: %v", err)
+	}
+	if err := dsx.validateNodeSelection(sel); err != nil {
+		t.Fatalf("DSX validateNodeSelection returned error: %v", err)
+	}
+
+	hall := &NodeSelectionConfig{DataHall: "dh1"}
+	if err := dsx.validateNodeSelection(hall); err != nil {
+		t.Fatalf("DSX validateNodeSelection with data_hall returned error: %v", err)
+	}
+	if err := nonDSX.validateNodeSelection(hall); err == nil || !strings.Contains(err.Error(), "nico") {
+		t.Fatalf("non-DSX validateNodeSelection error = %v, want rejection of data_hall without nico", err)
+	}
+
+	hall.DataHall = "dh9"
+	if err := dsx.validateNodeSelection(hall); err == nil || !strings.Contains(err.Error(), "not a configured data hall") {
+		t.Fatalf("DSX validateNodeSelection with unknown hall error = %v, want membership rejection", err)
+	}
+}
+
+// Keeps the selection cap honest at scale: more category matches than the cap
+// datacenter-wide, but only the claimed subset counts.
+func TestFetchCandidateNodesByCategoryClaimScopePastCap(t *testing.T) {
+	registry := newMockNodeRegistryProvider()
+	for i := 0; i < nodeSelectionPageSize+1; i++ {
+		registry.AddNodeWithCategories(fmt.Sprintf("node-%05d", i), fmt.Sprintf("S%05d", i), []string{"gpu"})
+	}
+	claims := &mockNicoProvider{
+		halls: []string{"dh1"},
+		nodes: map[string][]nico.ClaimedNode{
+			"dh1": {claimedNode("S00003", "node-00003"), claimedNode(fmt.Sprintf("S%05d", nodeSelectionPageSize), fmt.Sprintf("node-%05d", nodeSelectionPageSize))},
+		},
+	}
+	sta := &screentestActivities{module: &Module{
+		logger:                      slogt.New(t),
+		nicoProvider:                claims,
+		claimScopedSelectionEnabled: true,
+		nodeRegistryProvider:        registry,
+		categorySelectionEnabled:    true,
+	}}
+
+	result, err := sta.fetchCandidateNodesByCategory(context.Background(), &NodeSelectionConfig{Categories: []string{"gpu"}})
+	if err != nil {
+		t.Fatalf("fetchCandidateNodesByCategory returned error: %v", err)
+	}
+	if len(result.Nodes) != 2 {
+		t.Fatalf("nodes = %v, want the two claimed nodes", result.Nodes)
+	}
+}

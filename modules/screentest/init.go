@@ -15,6 +15,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
@@ -102,6 +103,14 @@ func init() {
 					},
 				},
 				{
+					Label: "Node Selection",
+					Rows: []modules.FormRow{
+						{Fields: []modules.FormField{
+							{ID: "screentest-claim-scoped-selection-enabled", JSONPath: "claim_scoped_selection_enabled", Label: "Claim-Scoped Node Selection", Type: "checkbox", HelpText: "Scope every node selection to nodes claimed through NICo external validation (DSX-class deployments). Requires the nico module; loading nico alone does not enable this."},
+						}},
+					},
+				},
+				{
 					Label: "Thresholds",
 					Rows: []modules.FormRow{
 						{Fields: []modules.FormField{
@@ -158,6 +167,19 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	var nodePresenceProvider NodePresenceProvider
 	if historyMod != nil {
 		nodePresenceProvider = historyMod
+	}
+
+	// Optional: only data-hall-scoped (DSX) node selection reads the claimed
+	// set; selections without a data_hall never touch it.
+	nicoMod, nicoConfigured, err := modules.LoadOptionalDependency[*nico.Module](l, "nico")
+	if err != nil {
+		return nil, err
+	}
+	// Assign only when nico is configured: a nil *nico.Module stored in the
+	// interface would be non-nil at the interface level.
+	var nicoProvider NicoProvider
+	if nicoConfigured {
+		nicoProvider = nicoMod
 	}
 
 	objectstoreMod, _, err := modules.LoadOptionalDependency[*objectstore.Module](l, "objectstore")
@@ -224,6 +246,7 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 		infra.Store,
 		nrMod,
 		nodePresenceProvider,
+		nicoProvider,
 		infra.Config.Datacenter,
 		infra.Config.MaestroHostname,
 		objectstoreMod,

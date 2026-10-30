@@ -109,9 +109,15 @@ func (m *Module) DataHalls() []string {
 // serial is skipped with a warning: nothing downstream can identify it, but
 // one broken relation must not stop the hall from being listed.
 //
-// It performs live NICo I/O and must not be called from workflow code.
+// It performs live NICo I/O and must not be called from workflow code. Errors
+// come back classified, so a caller's activity can return them directly and
+// inherit the right retry behavior.
 func (m *Module) ListClaimedNodesCtx(ctx context.Context, dataHall, status string) ([]ClaimedNode, error) {
-	return m.activities.listClaimedNodes(ctx, dataHall, status)
+	nodes, err := m.activities.listClaimedNodes(ctx, dataHall, status)
+	if err != nil {
+		return nil, classifyNICoActivityError(err)
+	}
+	return nodes, nil
 }
 
 // listClaimedNodesActivity backs the nico.list_claimed_nodes Starlark binding:

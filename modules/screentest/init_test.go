@@ -22,6 +22,7 @@ func TestParseConfig_RoundTrip(t *testing.T) {
 		"retry_attempts": 5,
 		"node_lock_cleanup_interval": "15m",
 		"sync_node_health_history_enabled": true,
+		"claim_scoped_selection_enabled": true,
 		"sync_node_health_history_interval": "45m",
 		"sync_node_health_history_base_url": "http://maestro:8080",
 		"min_samples_for_threshold": 100,
@@ -57,6 +58,9 @@ func TestParseConfig_RoundTrip(t *testing.T) {
 	}
 	if !cfg.SyncNodeHealthHistoryEnabled {
 		t.Error("SyncNodeHealthHistoryEnabled = false, want true")
+	}
+	if !cfg.ClaimScopedSelectionEnabled {
+		t.Error("ClaimScopedSelectionEnabled = false, want true")
 	}
 	if cfg.SyncNodeHealthHistoryInterval != 45*time.Minute {
 		t.Errorf("SyncNodeHealthHistoryInterval = %s, want 45m", cfg.SyncNodeHealthHistoryInterval)

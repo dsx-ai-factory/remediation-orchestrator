@@ -606,6 +606,8 @@ type ListNodesWithFiltersArgs struct {
 	ClusterIDs []string
 	// ExactHostnamesFilter restricts results to nodes whose hostname is in this list (exact match). If empty, no hostname filtering is applied.
 	ExactHostnamesFilter []string
+	// ExactDatacenterNodeIDsFilter restricts results to nodes whose datacenter_node_id is in this list (exact match). If empty, no datacenter node ID filtering is applied.
+	ExactDatacenterNodeIDsFilter []string
 	// Page is the page number (1-based). Must be >= 1.
 	Page int
 	// PageSize is the number of nodes per page. Must be >= 1.
@@ -621,14 +623,15 @@ type ListNodesWithFiltersResult struct {
 
 func (n *Module) ListNodesWithFilters(ctx workflow.Context, args ListNodesWithFiltersArgs) (*ListNodesWithFiltersResult, error) {
 	result, err := n.listNodesWithPaginationFn(ctx, listNodesWithPaginationArgs{
-		Page:                 args.Page,
-		PageSize:             args.PageSize,
-		ExactTags:            args.Tags,
-		ExactCategories:      args.Categories,
-		SyncStatus:           args.SyncStatus,
-		ExactClusterIDs:      args.ClusterIDs,
-		ExactHostnamesFilter: args.ExactHostnamesFilter,
-		Randomize:            args.Randomize,
+		Page:                         args.Page,
+		PageSize:                     args.PageSize,
+		ExactTags:                    args.Tags,
+		ExactCategories:              args.Categories,
+		SyncStatus:                   args.SyncStatus,
+		ExactClusterIDs:              args.ClusterIDs,
+		ExactHostnamesFilter:         args.ExactHostnamesFilter,
+		ExactDatacenterNodeIDsFilter: args.ExactDatacenterNodeIDsFilter,
+		Randomize:                    args.Randomize,
 	}).Get(ctx)
 	if err != nil {
 		return &ListNodesWithFiltersResult{}, err
@@ -674,14 +677,15 @@ func (n *Module) ListNodesWithFiltersCtx(ctx context.Context, args ListNodesWith
 		return nil, fmt.Errorf("node registry store is not initialized")
 	}
 	result, err := n.store.listNodesWithPagination(ctx, listNodesWithPaginationArgs{
-		Page:                 args.Page,
-		PageSize:             args.PageSize,
-		ExactTags:            args.Tags,
-		ExactCategories:      args.Categories,
-		SyncStatus:           args.SyncStatus,
-		ExactClusterIDs:      args.ClusterIDs,
-		ExactHostnamesFilter: args.ExactHostnamesFilter,
-		Randomize:            args.Randomize,
+		Page:                         args.Page,
+		PageSize:                     args.PageSize,
+		ExactTags:                    args.Tags,
+		ExactCategories:              args.Categories,
+		SyncStatus:                   args.SyncStatus,
+		ExactClusterIDs:              args.ClusterIDs,
+		ExactHostnamesFilter:         args.ExactHostnamesFilter,
+		ExactDatacenterNodeIDsFilter: args.ExactDatacenterNodeIDsFilter,
+		Randomize:                    args.Randomize,
 	})
 	if err != nil {
 		return &ListNodesWithFiltersResult{}, err

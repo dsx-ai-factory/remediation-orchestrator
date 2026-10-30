@@ -131,6 +131,10 @@ func (m *mockNodeRegistryProvider) ListNodesWithFiltersCtx(ctx context.Context, 
 	for _, c := range args.Categories {
 		categorySet[c] = struct{}{}
 	}
+	nodeIDSet := make(map[string]struct{})
+	for _, id := range args.ExactDatacenterNodeIDsFilter {
+		nodeIDSet[id] = struct{}{}
+	}
 	keys := make([]string, 0, len(m.nodes))
 	for k := range m.nodes {
 		keys = append(keys, k)
@@ -146,6 +150,11 @@ func (m *mockNodeRegistryProvider) ListNodesWithFiltersCtx(ctx context.Context, 
 		}
 		if len(hostnameSet) > 0 {
 			if _, ok := hostnameSet[node.Hostname]; !ok {
+				continue
+			}
+		}
+		if len(nodeIDSet) > 0 {
+			if _, ok := nodeIDSet[node.DatacenterNodeID]; !ok {
 				continue
 			}
 		}

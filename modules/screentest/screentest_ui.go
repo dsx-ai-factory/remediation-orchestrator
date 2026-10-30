@@ -1055,7 +1055,7 @@ func (m *Module) handleScreenTestStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(result.Nodes) == 0 {
-		http.Error(w, "No nodes were found for your node selection. Check your explicit nodes, SLURM reservation, categories, or node states and try again", http.StatusBadRequest)
+		http.Error(w, "No nodes were found for your node selection. Check your explicit nodes, SLURM reservation, categories, node states, or data hall and try again", http.StatusBadRequest)
 		return
 	}
 

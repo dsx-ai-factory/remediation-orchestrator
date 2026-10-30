@@ -135,6 +135,20 @@ func (m *MockNodeRegistry) ListNodesWithFilters(ctx workflow.Context, args ListN
 			}
 		}
 
+		// Check exact datacenter node ID filter
+		if len(args.ExactDatacenterNodeIDsFilter) > 0 {
+			found := false
+			for _, id := range args.ExactDatacenterNodeIDsFilter {
+				if node.DatacenterNodeID == id {
+					found = true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+
 		// Check exact hostnames filter
 		if len(args.ExactHostnamesFilter) > 0 {
 			found := false

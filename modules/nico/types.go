@@ -55,6 +55,7 @@ const (
 	InstanceStatusReady        = "Ready"
 	InstanceStatusUpdating     = "Updating"
 	InstanceStatusRebooting    = "Rebooting"
+	InstanceStatusRepairing    = "Repairing"
 	InstanceStatusTerminating  = "Terminating"
 	InstanceStatusError        = "Error"
 )

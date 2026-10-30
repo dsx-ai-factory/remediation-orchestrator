@@ -29,6 +29,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
 	nodehistory "github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
@@ -157,6 +158,15 @@ type NodeRegistryProvider interface {
 	ListCategoryNamesCtx(ctx context.Context) ([]string, error)
 	GetNodeByHostnameCtx(ctx context.Context, clusterID, hostname string) (*noderegistry.DatacenterNode, error)
 	WaitForNodeRegistryUpdate(ctx workflow.Context) error
+}
+
+// NicoProvider reports which nodes are currently claimed into a data
+// hall's break-fix VPC, keyed by hardware serial and carrying the overlay IP
+// Maestro can reach them on. Satisfied by the nico module.
+type NicoProvider interface {
+	ListClaimedNodesCtx(ctx context.Context, dataHall, status string) ([]nico.ClaimedNode, error)
+	// DataHalls returns the data hall labels a selection may scope to.
+	DataHalls() []string
 }
 
 // PresignedURLProvider generates time-limited download URLs for S3 objects.
@@ -453,6 +463,14 @@ type ModuleConfig struct {
 	// the module, so its presence no longer implies that category selection
 	// should be offered.
 	CategorySelectionEnabled bool `toml:"category_selection_enabled" json:"category_selection_enabled,omitempty"`
+
+	// ClaimScopedSelectionEnabled scopes every node selection to the set of
+	// nodes claimed through NICo external validation (DSX-class deployments,
+	// where screening capacity is provisioned by the claim workflow). It is an
+	// explicit flag because loading the nico module is not a marker for this:
+	// a tenant can use nico for break-fix alone and still screen through
+	// slurm. Defaults to false; requires the nico module when set.
+	ClaimScopedSelectionEnabled bool `toml:"claim_scoped_selection_enabled" json:"claim_scoped_selection_enabled,omitempty"`
 
 	// SharedResultStorePublisher configures publication of Go pipeline dispatches and
 	// decision records. Nil disables publication.
@@ -776,13 +794,16 @@ type Module struct {
 	slurmProvider            SlurmProvider
 	categoryIgnoreList       []string
 	categorySelectionEnabled bool
-	temporalUIBaseURL        string
-	workflowLogsBaseURL      string
-	pool                     *pgxpool.Pool
-	mainStore                store.Store
-	temporalStore            *temporalindexer.TemporalStore
-	nodeRegistryProvider     NodeRegistryProvider
-	nodePresenceProvider     NodePresenceProvider
+
+	claimScopedSelectionEnabled bool
+	temporalUIBaseURL           string
+	workflowLogsBaseURL         string
+	pool                        *pgxpool.Pool
+	mainStore                   store.Store
+	temporalStore               *temporalindexer.TemporalStore
+	nodeRegistryProvider        NodeRegistryProvider
+	nicoProvider                NicoProvider
+	nodePresenceProvider        NodePresenceProvider
 
 	kg                     knowledge.Graph
 	slackSender            SlackSender
@@ -810,6 +831,7 @@ type Module struct {
 	executeScreenTestCanLaunchFn      temporalutil.ExecuteActivityFunc[executeScreenTestCanLaunchFnArgs, executeScreenTestCanLaunchFnResult]
 	resolveScreenTestOptionsFn        temporalutil.ExecuteActivityFunc[resolveScreenTestOptionsArgs, screenTestOptions]
 	fetchCandidateNodesFn             temporalutil.ExecuteActivityFunc[fetchCandidateNodesArgs, fetchCandidateNodesResult]
+	listClaimedNodesFn                temporalutil.ExecuteActivityFunc[ListClaimedNodesArgs, ListClaimedNodesResult]
 	createRunRecordFn                 temporalutil.ExecuteActivityFunc[createRunRecordArgs, createRunRecordResult]
 	checkpointScreentestRunFn         temporalutil.ExecuteActivityFunc[checkpointScreentestRunArgs, checkpointScreentestRunResult]
 	sendCompletionNotificationV2Fn    temporalutil.ExecuteActivityFunc[checkpointScreentestRunArgs, sendCompletionNotificationV2Result]
@@ -1275,6 +1297,7 @@ func NewModule(
 	mainStore store.Store,
 	nodeRegistry NodeRegistryProvider,
 	nodePresence NodePresenceProvider,
+	nicoProvider NicoProvider,
 	datacenter string,
 	maestroHostname string,
 	objectstoreModule *objectstore.Module,
@@ -1322,6 +1345,12 @@ func NewModule(
 		return nil, fmt.Errorf("notification_slack_channel_v2 is configured but Slack sender does not support direct sends")
 	}
 
+	// A typo'd module list must not silently screen unscoped: the flag
+	// promises claim scoping, so missing nico is a configuration error.
+	if config.ClaimScopedSelectionEnabled && nicoProvider == nil {
+		return nil, fmt.Errorf("claim_scoped_selection_enabled is set but the nico module is not loaded")
+	}
+
 	thresholdGenerator := results.NewThresholdGenerator(resultsModule.Store(), config.MinSamplesForThreshold)
 	if config.SharedResultStorePublisher != nil && httpModule == nil {
 		return nil, fmt.Errorf("shared_result_store_publisher requires the http module")
@@ -1332,39 +1361,41 @@ func NewModule(
 	}
 
 	hm := &Module{
-		config:                   config,
-		logger:                   logger,
-		Runtime:                  rt,
-		Worker:                   w,
-		topologyProvider:         topologyProvider,
-		slurmProvider:            slurmProvider,
-		temporalUIBaseURL:        temporalUIBaseURL,
-		workflowLogsBaseURL:      workflowLogsBaseURL,
-		pool:                     pool,
-		mainStore:                mainStore,
-		temporalStore:            temporalindexer.NewTemporalStore(mainStore, pool, ""),
-		nodeRegistryProvider:     nodeRegistry,
-		nodePresenceProvider:     nodePresence,
-		categoryIgnoreList:       config.CategoryIgnoreList,
-		categorySelectionEnabled: config.CategorySelectionEnabled,
-		metrics:                  stMetrics,
-		datacenter:               datacenter,
-		maestroURL:               resolveMaestroURL(maestroHostname),
-		resultsModule:            resultsModule,
-		thresholdGenerator:       thresholdGenerator,
-		resultsStore:             resultsModule.Store(),
-		classificationStore:      NewFailureClassificationStore(pool),
-		runAnalysisStore:         NewRunAnalysisStore(pool),
-		agentIndexStore:          agent.NewAgentIndexStore(pool),
-		syncHTTPClient:           newSyncClient(config),
-		artifactViewClient:       newArtifactViewClient(config),
-		objectstoreModule:        objectstoreModule,
-		sharedResultStore:        sharedResultStore,
-		kg:                       knowledge.New(pool),
-		slackSender:              slackSender,
-		slackDirectSender:        slackDirectSender,
-		wfOps:                    wfOps,
-		tenantWorkflowExecutor:   tenantWorkflowExecutor,
+		config:                      config,
+		logger:                      logger,
+		Runtime:                     rt,
+		Worker:                      w,
+		topologyProvider:            topologyProvider,
+		slurmProvider:               slurmProvider,
+		temporalUIBaseURL:           temporalUIBaseURL,
+		workflowLogsBaseURL:         workflowLogsBaseURL,
+		pool:                        pool,
+		mainStore:                   mainStore,
+		temporalStore:               temporalindexer.NewTemporalStore(mainStore, pool, ""),
+		nodeRegistryProvider:        nodeRegistry,
+		nicoProvider:                nicoProvider,
+		nodePresenceProvider:        nodePresence,
+		categoryIgnoreList:          config.CategoryIgnoreList,
+		categorySelectionEnabled:    config.CategorySelectionEnabled,
+		claimScopedSelectionEnabled: config.ClaimScopedSelectionEnabled,
+		metrics:                     stMetrics,
+		datacenter:                  datacenter,
+		maestroURL:                  resolveMaestroURL(maestroHostname),
+		resultsModule:               resultsModule,
+		thresholdGenerator:          thresholdGenerator,
+		resultsStore:                resultsModule.Store(),
+		classificationStore:         NewFailureClassificationStore(pool),
+		runAnalysisStore:            NewRunAnalysisStore(pool),
+		agentIndexStore:             agent.NewAgentIndexStore(pool),
+		syncHTTPClient:              newSyncClient(config),
+		artifactViewClient:          newArtifactViewClient(config),
+		objectstoreModule:           objectstoreModule,
+		sharedResultStore:           sharedResultStore,
+		kg:                          knowledge.New(pool),
+		slackSender:                 slackSender,
+		slackDirectSender:           slackDirectSender,
+		wfOps:                       wfOps,
+		tenantWorkflowExecutor:      tenantWorkflowExecutor,
 	}
 	if objectstoreModule != nil {
 		hm.presignedURLProvider = objectstoreModule
@@ -1372,8 +1403,13 @@ func NewModule(
 
 	// Register activities
 	ha := &screentestActivities{module: hm}
+	// Both activities can sweep every configured data hall serially (a fully
+	// paginated NICo read per hall plus the registry join), so they get the
+	// slow budget rather than DefaultFastTimeout's one-minute StartToClose.
 	hm.fetchCandidateNodesFn = temporalutil.RegisterActivity(w, "screentest", "fetch_candidate_nodes",
-		ha.fetchCandidateNodes, temporalutil.DefaultFastTimeout)
+		ha.fetchCandidateNodes, temporalutil.DefaultSlowTimeout)
+	hm.listClaimedNodesFn = temporalutil.RegisterActivity(w, "screentest", "list_claimed_nodes",
+		ha.listClaimedNodes, temporalutil.DefaultSlowTimeout)
 	hm.getTopologyFn = temporalutil.RegisterActivity(w, "screentest", "get_topology",
 		ha.getTopology, temporalutil.DefaultFastTimeout)
 	hm.getHostnamesInDomainFn = temporalutil.RegisterActivity(w, "screentest", "get_hostnames_in_domain",
@@ -1641,6 +1677,27 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		"NODE_LOCK_MODE_NONE": scriptrt.MakeStarValue(
 			"node_lock_mode: skip locking entirely; all candidate nodes proceed (relies on Slurm for exclusivity)",
 			string(NodeLockNone),
+		),
+
+		"list_claimed_nodes": scriptrt.MakeStarFn(
+			"List the validated claimed nodes screening may use: Ready instances with the "+
+				"external-validation claim labels, hostname resolved from the node registry by serial, "+
+				"and the overlay IP the machine is reachable on while claimed. The screening pipeline "+
+				"uses this to map selected hostnames to overlay IPs (and serials) at connect time. "+
+				"Example: r = screentest.list_claimed_nodes(); "+
+				"ip_by_host = {n.hostname: n.overlay_ip for n in r.nodes}",
+			[]scriptrt.Param{
+				{Name: "data_hall", Doc: "Limit the listing to one data hall; empty sweeps every configured hall.", Optional: true, Default: ""},
+				{Name: "status", Doc: "Keep only nodes whose instance status matches (Ready also requires a dialable overlay IP); empty keeps every status so a caller can classify nodes mid-repair or still converging.", Optional: true, Default: nico.InstanceStatusReady},
+			},
+			[]scriptrt.Return{{Name: "result", Doc: "ListClaimedNodesResult with the validated claimed nodes."}},
+			func(ctx workflow.Context, dataHall, status string) (*ListClaimedNodesResult, error) {
+				result, err := m.listClaimedNodesFn(ctx, ListClaimedNodesArgs{DataHall: dataHall, Status: status}).Get(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("list_claimed_nodes activity failed: %w", err)
+				}
+				return result, nil
+			},
 		),
 
 		"pipeline_node_transition_args": scriptrt.MakeStarFn(
@@ -2044,7 +2101,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					return "", "", fmt.Errorf("failed to fetch nodes: %w", err)
 				}
 				if len(result.Nodes) == 0 {
-					return "", "", fmt.Errorf("no nodes were found for your node selection. Check your slurm_reservation, explicit_nodes, categories, or node_states and try again")
+					return "", "", fmt.Errorf("no nodes were found for your node selection. Check your slurm_reservation, explicit_nodes, categories, node_states, or data_hall and try again")
 				}
 
 				// Validate that none of the candidate nodes are locked, unless this
@@ -3045,11 +3102,15 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "regex_group_index", Doc: "Which capture group contains the grouping key (1-based)", Optional: true, Default: 0},
 				{Name: "target_groups", Doc: "Which groups to include (e.g., rack IDs)", Optional: true, Default: []string{}},
 				{Name: "categories", Doc: "NodeRegistry categories to select nodes from (OR logic). Requires category_selection_enabled in the screentest module config.", Optional: true, Default: []string{}},
+				{Name: "data_hall", Doc: "Select every node currently claimed into this data hall's break-fix VPC. Only Ready instances with the external-validation claim labels and a current node registry row are selected (hostnames come from the registry); others are skipped with a logged reason. Requires the nico module.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "config", Doc: "The NodeSelectionConfig instance"},
 			},
-			func(t *starlark.Thread, slurmReservation string, nodeStates []string, explicitNodes []string, hostnameRegex string, regexGroupIndex int, targetGroups []string, categories []string) (*NodeSelectionConfig, error) {
+			// A workflow.Context first parameter would make the binder reject
+			// calls outside a live workflow (REPL, top-level script load);
+			// this constructor does no I/O, so it keeps the thread form.
+			func(_ *starlark.Thread, slurmReservation string, nodeStates []string, explicitNodes []string, hostnameRegex string, regexGroupIndex int, targetGroups []string, categories []string, dataHall string) (*NodeSelectionConfig, error) {
 				cfg := &NodeSelectionConfig{
 					SlurmReservation: slurmReservation,
 					NodeStates:       nodeStates,
@@ -3058,7 +3119,12 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					RegexGroupIndex:  regexGroupIndex,
 					TargetGroups:     targetGroups,
 					Categories:       categories,
+					DataHall:         dataHall,
 				}
+				// Only the self-contained rules run here: this executes inside
+				// workflow code, and the deployment-dependent checks read nico
+				// module config, which can change between a run and its replay.
+				// The fetch-candidate-nodes activity enforces the full set.
 				if err := cfg.Validate(); err != nil {
 					return nil, err
 				}
@@ -3300,6 +3366,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 func (m *Module) StarTypes() []scriptrt.StarType {
 	types := []scriptrt.StarType{
 		scriptrt.MakeStarType("A node group to be validated", &NodeGroup{}),
+		scriptrt.MakeStarType("A claimed node screening may use", &ClaimedNode{}),
+		scriptrt.MakeStarType("Result of screentest.list_claimed_nodes()", &ListClaimedNodesResult{}),
 		scriptrt.MakeStarType("A keyword argument definition", &LaunchArgDefinition{}),
 		scriptrt.MakeStarType("Configuration for selecting nodes to test", &NodeSelectionConfig{}),
 		scriptrt.MakeStarType("Configuration for a fixed phase in screen testing", &FixedPhaseConfig{}),
