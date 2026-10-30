@@ -9,10 +9,14 @@ go_library(
     srcs = [
         "config.go",
         "domains.go",
+        "init.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/domains",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
+        "//modules/kubernetes",
+        "//modules/slurm",
         "//sdk/core",
         "//sdk/scriptrt",
         "//sdk/temporalutil",

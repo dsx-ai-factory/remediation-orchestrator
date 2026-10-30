@@ -7,14 +7,17 @@ go_library(
     name = "childworkflows",
     srcs = [
         "config.go",
+        "init.go",
         "module.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/childworkflows",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/patterns",
         "//sdk/core",
         "//sdk/scriptrt",
+        "//sdk/worker",
         "@io_temporal_go_sdk//temporal",
         "@io_temporal_go_sdk//workflow",
     ],

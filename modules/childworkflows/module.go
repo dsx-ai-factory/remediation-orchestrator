@@ -29,9 +29,6 @@ func New(m *core.Maestro, taskQueue string) *Module {
 	}
 }
 
-// TaskQueue is the queue children start on; empty inherits the parent's.
-func (m *Module) TaskQueue() string { return m.taskQueue }
-
 func (m *Module) Doc() string {
 	return "Launch child workflows. Returns a handle that can be awaited directly via get() or used as an event source with patterns.select()."
 }

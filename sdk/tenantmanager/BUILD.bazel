@@ -29,11 +29,13 @@ go_test(
     srcs = [
         "lifecycle_server_test.go",
         "manager_test.go",
+        "modules_link_test.go",
     ],
     embed = [":tenantmanager"],
     deps = [
         "//moduleloader",
         "//modules",
+        "//modules/all",
         "//sdk/auth/authz",
         "//sdk/auth/token",
         "//sdk/router",

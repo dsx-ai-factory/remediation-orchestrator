@@ -10,3 +10,7 @@ type ModuleConfig struct{}
 // Validate implements modules.ModuleConfig on the value type, as every module
 // config does.
 func (ModuleConfig) Validate() error { return nil }
+
+// AutoLoad builds cycletracker on every tenant: it has no settings, so no table
+// would turn it on.
+func (ModuleConfig) AutoLoad() bool { return true }

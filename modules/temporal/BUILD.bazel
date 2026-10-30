@@ -11,6 +11,7 @@ go_library(
     srcs = [
         "activities.go",
         "config.go",
+        "init.go",
         "schedules_ui.go",
         "temporal.go",
         "temporal_ui.go",
@@ -19,6 +20,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/temporal",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/workflows",
         "//sdk/auth/authz",
         "//sdk/auth/rbac",
@@ -68,10 +70,12 @@ go_test(
     name = "temporal_test",
     srcs = [
         "activities_test.go",
+        "init_test.go",
         "schedules_ui_test.go",
     ],
     embed = [":temporal"],
     deps = [
+        "//modules",
         "//modules/workflows",
         "//sdk/core",
         "//sdk/htmlutil",

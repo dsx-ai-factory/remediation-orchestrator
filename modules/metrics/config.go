@@ -20,3 +20,7 @@ func (mc ModuleConfig) Validate() error {
 // AutoLoad marks metrics as present on every tenant, because dependents load
 // it as a hard dependency.
 func (ModuleConfig) AutoLoad() bool { return true }
+
+// ProcessRuntime builds metrics into the process-wide runtime as well, so its
+// activities register on the process worker.
+func (ModuleConfig) ProcessRuntime() bool { return true }

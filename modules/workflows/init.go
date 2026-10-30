@@ -15,8 +15,8 @@ type ModuleConfig struct{}
 
 func (ModuleConfig) Validate() error { return nil }
 
-// AutoLoad and Builtin together say: present on every tenant, with
-// register_workflow at the top level of the script rather than under a name.
+// AutoLoad and Builtin put register_workflow at the top level on every tenant
+// and in the runtime that compiles scripts before any tenant is known.
 func (ModuleConfig) AutoLoad() bool { return true }
 func (ModuleConfig) Builtin() bool  { return true }
 

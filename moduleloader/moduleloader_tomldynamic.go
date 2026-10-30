@@ -27,28 +27,17 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/builtins"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/childworkflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/cycletracker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/domains"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/globals"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/healthmonitor"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	maestromod "github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/patterns"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/stringutils"
-	temporalmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/temporal"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -230,14 +219,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		return claim.New(cfg, w, infra.Pool, infra.Logger)
 	}),
 
-	NewAlwaysLoadedModuleSpec("temporal", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return temporalmod.NewModule(
-			parsed.moduleConfig.TemporalUIBaseURL,
-			parsed.moduleConfig.MaestroHostname,
-			w,
-		)
-	}),
-
 	NewModuleSpec("nico", func(cfg *nico.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		if infra.NICoCallHomeDispatcher == nil {
 			if infra.metadataOnly {
@@ -280,62 +261,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		return mqtt.NewModule(cfg, w, signalstoreModule, infra.Logger, opts...)
 	}),
 
-	// Skipped when neither slurm nor kubernetes is loaded: domains.NewModule
-	// returns no module without a topology source, and binding that nil would
-	// panic on the first call. A configured provider is a hard dependency, so
-	// a broken one fails domains instead of quietly dropping the topology.
-	NewAlwaysLoadedModuleSpec("domains", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		var topology domains.TopologyProvider
-		var clusterIDFn func() string
-		slurmMod, slurmLoaded, err := loadIfConfigured[*slurm.Module](l, parsed, "slurm")
-		if err != nil {
-			return nil, err
-		}
-		k8sMod, k8sLoaded, err := loadIfConfigured[*kubernetes.Module](l, parsed, kubernetes.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		switch {
-		case slurmLoaded:
-			topology = slurmDomainsTopologyAdapter{sm: slurmMod}
-			clusterIDFn = slurmMod.GetClusterID
-		case k8sLoaded:
-			topology = k8sMod.GetActivities()
-		default:
-			return nil, fmt.Errorf("%w: domains requires slurm or kubernetes", modules.ErrDependencyNotConfigured)
-		}
-		return domains.NewModule(topology, clusterIDFn, w, infra.Maestro(w).JoinCoordinator, infra.Pool)
-	}),
-
-	NewAlwaysLoadedBuiltinSpec("builtins", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		// GetClusterID handles a nil receiver and answers "" without slurm,
-		// so a deployment without slurm gets an empty cluster ID.
-		var slurmMod *slurm.Module
-		if mod, loaded, err := modules.LoadOptionalDependency[*slurm.Module](l, "slurm"); err != nil {
-			return nil, err
-		} else if loaded {
-			slurmMod = mod
-		}
-		return builtins.NewModule(builtins.BuiltinModuleConfig{ClusterIdGetter: slurmMod.GetClusterID}, w)
-	}),
-	NewAlwaysLoadedModuleSpec("stringutils", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return stringutils.NewModule(), nil
-	}),
-	NewAlwaysLoadedModuleSpec("globals", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return globals.NewModule(), nil
-	}),
-	// Under the dynamic loader the worker has no task queue, and an empty child
-	// queue inherits the parent's, so children land on the tenant's worker.
-	NewAlwaysLoadedModuleSpec("childworkflow", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return childworkflows.New(infra.Maestro(w), w.TaskQueue()), nil
-	}),
-	NewAlwaysLoadedModuleSpec("patterns", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return patterns.New(), nil
-	}),
-	NewAlwaysLoadedModuleSpec("messaging", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return messaging.New(), nil
-	}),
-
 	// A single-tenant deployment always builds noderegistry: ssh, slurm and
 	// most hardware modules depend on it, and its table only tunes it. A
 	// tenant opts in with the table, since the module adds a navigation entry.
@@ -370,15 +295,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 			activityWorker = w
 		}
 		return scriptrt.NewTestingModuleWithConfig(activityWorker, cfg), nil
-	}),
-
-	// Config-less modules every runtime builds.
-	NewAlwaysLoadedModuleSpec("archive", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return archive.NewModule(w), nil
-	}),
-
-	NewAlwaysLoadedModuleSpec("cycletracker", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return cycletracker.NewModule(), nil
 	}),
 
 	NewAlwaysLoadedModuleSpec("healthmonitor", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
@@ -464,17 +380,6 @@ func NewAlwaysLoadedModuleSpec(
 	return newModuleSpec(name, false, true, construct)
 }
 
-// NewAlwaysLoadedBuiltinSpec is like NewAlwaysLoadedModuleSpec but marks the
-// resulting module as a builtin: its Starlark functions are exposed at the
-// top level (e.g. register_workflow) rather than under the module name. Use
-// this for modules that the static loader registers via scriptrt.WithBuiltin.
-func NewAlwaysLoadedBuiltinSpec(
-	name string,
-	construct func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error),
-) ModuleSpecConstructor {
-	return newModuleSpec(name, true, true, construct)
-}
-
 func newModuleSpec(
 	name string,
 	isBuiltin bool,
@@ -482,8 +387,10 @@ func newModuleSpec(
 	construct func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error),
 ) ModuleSpecConstructor {
 	return func(parsed *ParsedTOMLConfig, infra ModuleInfra) modules.ModuleSpec {
+		_, configured := parsed.modules[name]
 		return modules.ModuleSpec{
-			Name: name,
+			Name:       name,
+			Configured: configured,
 			Load: func(l *modules.Loader) (modules.ModuleFeatures, error) {
 				if infra.Core != nil {
 					// Static path: registrations go straight to the process worker,
@@ -587,21 +494,6 @@ func loadHostInventoryProvider(l *modules.Loader, names []string) (hostinventory
 		return nil, fmt.Errorf("modules %s all implement hostinventory.Provider; load only one", strings.Join(loaded, ", "))
 	}
 	return provider, nil
-}
-
-// loadIfConfigured resolves a dependency as hard when its table is present
-// and as absent when it is not, so a configured but broken provider fails the
-// dependent module instead of silently degrading it.
-func loadIfConfigured[M scriptrt.Module](l *modules.Loader, parsed *ParsedTOMLConfig, name string) (M, bool, error) {
-	var zero M
-	if _, ok := parsed.modules[name]; !ok {
-		return zero, false, nil
-	}
-	mod, err := modules.LoadDependency[M](l, name)
-	if err != nil {
-		return zero, false, err
-	}
-	return mod, true, nil
 }
 
 func NewModuleSpec[MC modules.ModuleConfig](

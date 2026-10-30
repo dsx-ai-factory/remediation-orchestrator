@@ -31,6 +31,15 @@ type Builtin interface {
 	Builtin() bool
 }
 
+// ProcessRuntime marks a config whose module the static loader builds under
+// DynamicLoading too, into the process-wide runtime that compiles scripts
+// before any tenant is known. A builtin joins without it, since scripts call
+// a builtin's functions by bare name. The marker is for any other module the
+// runtime needs to compile scripts.
+type ProcessRuntime interface {
+	ProcessRuntime() bool
+}
+
 // Submodule marks a config whose module loads whenever the named parent's
 // table is present, whether or not it has a table of its own.
 type Submodule interface {
@@ -95,11 +104,12 @@ type Registered struct {
 	Name                      string
 	Construct                 Constructor
 	GlobalPersistentWorkflows []temporalutil.PersistentWorkflowSpec
-	// The fields below mirror AutoLoader, Builtin, Submodule,
-	// LegacyWorkflowNamer and PageServer on the config type, read once at
-	// lookup so loaders do not type-assert.
+	// The fields below mirror AutoLoader, Builtin, ProcessRuntime,
+	// Submodule, LegacyWorkflowNamer and PageServer on the config type, read
+	// once at lookup so loaders do not type-assert.
 	AutoLoad            bool
 	Builtin             bool
+	ProcessRuntime      bool
 	Parent              string
 	LegacyWorkflowNames []string
 	PagePrefix          string
@@ -146,6 +156,9 @@ func describe(name string, reg ModuleRegistration) Registered {
 	}
 	if b, ok := cfg.(Builtin); ok {
 		r.Builtin = b.Builtin()
+	}
+	if p, ok := cfg.(ProcessRuntime); ok {
+		r.ProcessRuntime = p.ProcessRuntime()
 	}
 	if s, ok := cfg.(Submodule); ok {
 		r.Parent = s.ParentModule()

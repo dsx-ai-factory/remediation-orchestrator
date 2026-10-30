@@ -133,6 +133,10 @@ type ModuleFeatures struct {
 type ModuleSpec struct {
 	Name string
 	Load func(*Loader) (ModuleFeatures, error)
+	// Configured reports that the tenant's TOML has a [modules.<Name>] table.
+	// LoadIfConfigured reads it, so a dependent can tell an absent provider
+	// from a broken one.
+	Configured bool
 }
 
 // Has reports whether a spec is registered under name. Callers resolving a
@@ -267,6 +271,22 @@ func LoadConfiguredNamed[M scriptrt.Module](l *Loader, infra Infra, setting, nam
 		infra.WarnUnresolvedName(setting, name)
 	}
 	return mod, ok, err
+}
+
+// LoadIfConfigured loads name as a hard dependency when its table is present
+// and reads it as absent otherwise, so a configured but broken provider fails
+// the dependent instead of quietly dropping out. A name with no spec reads as
+// absent.
+func LoadIfConfigured[M scriptrt.Module](l *Loader, name string) (M, bool, error) {
+	var zero M
+	if spec, ok := l.specByName[name]; !ok || !spec.Configured {
+		return zero, false, nil
+	}
+	mod, err := LoadDependency[M](l, name)
+	if err != nil {
+		return zero, false, err
+	}
+	return mod, true, nil
 }
 
 func LoadOptionalDependency[M scriptrt.Module](l *Loader, name string) (M, bool, error) {

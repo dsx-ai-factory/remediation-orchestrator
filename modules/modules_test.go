@@ -224,6 +224,40 @@ func TestLoaderMemoizesFailures(t *testing.T) {
 	}
 }
 
+// A configured provider is a hard dependency, so its load error reaches the
+// dependent. An absent one is never loaded, whatever its spec would do.
+func TestLoadIfConfiguredIsHardOnlyWhenConfigured(t *testing.T) {
+	t.Parallel()
+	brokenLoads := 0
+	broken := ModuleSpec{Name: "broken", Configured: true, Load: func(*Loader) (ModuleFeatures, error) {
+		brokenLoads++
+		return ModuleFeatures{}, ErrDependencyNotConfigured
+	}}
+	working := depSpec()
+	working.Configured = true
+	absentLoads := 0
+	absent := ModuleSpec{Name: "absent", Load: func(*Loader) (ModuleFeatures, error) {
+		absentLoads++
+		return ModuleFeatures{Name: "absent", Module: &depTestModule{}}, nil
+	}}
+	l := NewLoader(broken, working, absent)
+
+	if _, loaded, err := LoadIfConfigured[*depTestModule](l, "broken"); !errors.Is(err, ErrDependencyNotConfigured) || loaded || brokenLoads != 1 {
+		t.Fatalf("configured but broken: loaded=%t err=%v loads=%d, want the load error surfaced", loaded, err, brokenLoads)
+	}
+	mod, loaded, err := LoadIfConfigured[*depTestModule](l, "dep")
+	if err != nil || !loaded || mod == nil {
+		t.Fatalf("configured and working: mod=%v loaded=%t err=%v, want it loaded", mod, loaded, err)
+	}
+	mod, loaded, err = LoadIfConfigured[*depTestModule](l, "absent")
+	if err != nil || loaded || mod != nil || absentLoads != 0 {
+		t.Fatalf("absent table: mod=%v loaded=%t err=%v loads=%d, want zero, false, nil and no load", mod, loaded, err, absentLoads)
+	}
+	if mod, loaded, err := LoadIfConfigured[*depTestModule](l, "unknown"); err != nil || loaded || mod != nil {
+		t.Fatalf("no spec: mod=%v loaded=%t err=%v, want absent", mod, loaded, err)
+	}
+}
+
 func TestActivitiesNamesListsEveryRegisteredActivity(t *testing.T) {
 	t.Parallel()
 	got := NewActivities(map[string]any{"get": nil, "put": nil}).Names()

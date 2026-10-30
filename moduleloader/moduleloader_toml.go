@@ -31,7 +31,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
@@ -127,23 +126,6 @@ func WithNICoCallHomeDispatcher(dispatcher nico.CallHomeDispatcher) ModuleLoadOp
 	}
 }
 
-// slurmDomainsTopologyAdapter satisfies domains.TopologyProvider with the slurm
-// module, which resolves the deployment cluster ID internally. The clusterID
-// parameter stays on the interface because the kubernetes implementation needs
-// it as a per-call kubeconfig context selector.
-// TODO: delete this adapter once the kubernetes side of the interface settles
-type slurmDomainsTopologyAdapter struct {
-	sm *slurm.Module
-}
-
-func (a slurmDomainsTopologyAdapter) GetHostnamesInDomain(ctx context.Context, _, hostname string) ([]string, error) {
-	return a.sm.GetHostnamesInDomain(ctx, hostname)
-}
-
-func (a slurmDomainsTopologyAdapter) GetTopologyHierarchyCtx(ctx context.Context) (*topology.Hierarchy, error) {
-	return a.sm.GetTopologyHierarchyCtx(ctx)
-}
-
 // resolveClusterID returns the deployment cluster ID from the parsed slurm config,
 // falling back to the override when there is no slurm section.
 func resolveClusterID(p *ParsedTOMLConfig) string {
@@ -227,26 +209,14 @@ func validateRegistered(config *ParsedTOMLConfig, r modules.Registered) error {
 	return nil
 }
 
-// processRuntimeModules are the modules the static loader builds even when
-// tenants load their own: the process-wide Starlark runtime that compiles
-// scripts before any tenant is known. Registered builtins join through
-// inProcessRuntime and are not listed. Everything else is per tenant.
-// TODO: replace the list with a process-runtime marker on the module config,
-// read into modules.Registered like Builtin. metrics registers already, and
-// the others take the marker as they register.
-var processRuntimeModules = map[string]bool{
-	"archive": true, "builtins": true, "globals": true, "messaging": true,
-	"metrics": true, "patterns": true, "stringutils": true,
-}
-
 // inProcessRuntime reports whether the static loader builds name under
-// DynamicLoading. A registered builtin always qualifies: scripts call its
-// functions by bare name, so the runtime that compiles them needs it.
+// DynamicLoading, into the process-wide runtime that compiles scripts before
+// any tenant is known. A builtin always joins, since scripts call its
+// functions by bare name. Any other module joins by declaring ProcessRuntime
+// on its config. Everything else is per tenant.
 func inProcessRuntime(name string) bool {
-	if r, ok := modules.LookupConstruct(name); ok && r.Builtin {
-		return true
-	}
-	return processRuntimeModules[name]
+	r, ok := modules.LookupConstruct(name)
+	return ok && (r.Builtin || r.ProcessRuntime)
 }
 
 // loadStaticModules loads specs and returns the load error of any registered

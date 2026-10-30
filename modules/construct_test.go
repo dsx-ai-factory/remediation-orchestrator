@@ -24,9 +24,10 @@ func (plainConfig) Validate() error { return nil }
 
 type autoBuiltinConfig struct{}
 
-func (autoBuiltinConfig) Validate() error { return nil }
-func (autoBuiltinConfig) AutoLoad() bool  { return true }
-func (autoBuiltinConfig) Builtin() bool   { return true }
+func (autoBuiltinConfig) Validate() error      { return nil }
+func (autoBuiltinConfig) AutoLoad() bool       { return true }
+func (autoBuiltinConfig) Builtin() bool        { return true }
+func (autoBuiltinConfig) ProcessRuntime() bool { return true }
 
 type childConfig struct{}
 
@@ -163,11 +164,11 @@ func TestRegisteredReadsTheLoadingShape(t *testing.T) {
 	})
 
 	auto, _ := LookupConstruct("shape-auto")
-	if !auto.AutoLoad || !auto.Builtin || auto.Parent != "" {
-		t.Fatalf("shape-auto = %+v, want AutoLoad and Builtin", auto)
+	if !auto.AutoLoad || !auto.Builtin || !auto.ProcessRuntime || auto.Parent != "" {
+		t.Fatalf("shape-auto = %+v, want AutoLoad, Builtin and ProcessRuntime", auto)
 	}
 	child, _ := LookupConstruct("shape-child")
-	if child.AutoLoad || child.Builtin || child.Parent != "parent" || child.LegacyWorkflowNames != nil || child.PagePrefix != "" {
+	if child.AutoLoad || child.Builtin || child.ProcessRuntime || child.Parent != "parent" || child.LegacyWorkflowNames != nil || child.PagePrefix != "" {
 		t.Fatalf("shape-child = %+v, want Parent=parent only", child)
 	}
 	registerConstructForTest(t, "shape-pages", func(_ *pagesConfig, _ *Loader, _ Infra, _ worker.Worker) (scriptrt.Module, error) {
