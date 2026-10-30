@@ -247,6 +247,8 @@ func (s *ScriptStore) GetIndexerRun(ctx context.Context, workflowID, runID strin
 
 // runsToIndexWhereClause is the shared WHERE clause for identifying workflows that need indexing.
 // @running_cooldown_cutoff limits how often RUNNING workflows are re-analyzed.
+// Changes here need a matching change to idx_script_workflow_runs_index_candidates, or the
+// candidate lookup stops using it.
 const runsToIndexWhereClause = `
 		-- Exclude workflows marked to skip indexing (e.g., high-frequency internal workflows)
 		-- Note: Manual re-indexing from the UI bypasses this filter
@@ -261,26 +263,24 @@ const runsToIndexWhereClause = `
 		AND (
 			last_analyzed_at IS NULL
 			OR (status = 'RUNNING' AND last_analyzed_at < @running_cooldown_cutoff)
-			OR (status IN ('COMPLETED', 'FAILED', 'TERMINATED', 'CANCELED', 'TIMED_OUT', 'CONTINUED_AS_NEW')
-			    AND completed_at IS NOT NULL
-			    AND (last_analyzed_at IS NULL OR completed_at > last_analyzed_at))
+			OR completed_at > last_analyzed_at
 		)`
 
-func (s *ScriptStore) GetRunsToIndex(ctx context.Context, limit int, runningCooldownCutoff time.Time) ([]*indexer.IndexerRun, error) {
-	query := `
+const runsToIndexQuery = `
 		SELECT id, tenant_uuid, workflow_id, run_id, script_name, status, started_at, completed_at, created_by,
 		       last_analyzed_at, indexed_by_version, indexing_error, indexing_retries, skip_indexing
 		FROM script_workflow_runs ` + runsToIndexWhereClause + `
 		ORDER BY last_analyzed_at ASC NULLS FIRST
 		LIMIT @limit`
 
+func (s *ScriptStore) GetRunsToIndex(ctx context.Context, limit int, runningCooldownCutoff time.Time) ([]*indexer.IndexerRun, error) {
 	args := pgx.NamedArgs{
 		"limit":                   limit,
 		"max_retries":             indexer.MaxRetryAttempts,
 		"running_cooldown_cutoff": runningCooldownCutoff,
 	}
 
-	rows, err := s.pool.Query(ctx, query, args)
+	rows, err := s.pool.Query(ctx, runsToIndexQuery, args)
 	if err != nil {
 		return nil, err
 	}
