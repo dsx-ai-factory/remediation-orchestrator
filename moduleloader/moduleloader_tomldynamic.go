@@ -23,15 +23,11 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/google/uuid"
 	"go.temporal.io/sdk/client"
-
-	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
@@ -42,26 +38,20 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/cycletracker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/domains"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/globals"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/healthmonitor"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/insights"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	maestromod "github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/patterns"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/recidivism"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
@@ -329,66 +319,12 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 	// sentinel rather than a lookup failure; llm* siblings come from families.
 	llmModuleSpec(llm.ModuleName),
 
-	NewModuleSpec("gcp", func(cfg *gcp.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		var bcmModule *bcm.Module
-		if cfg.BCMModuleName != "" {
-			var err error
-			bcmModule, _, err = modules.LoadConfiguredNamed[*bcm.Module](l, infra.Infra, "modules.gcp.bcm_module_name", cfg.BCMModuleName)
-			if err != nil {
-				return nil, err
-			}
-		}
-
-		m := infra.Maestro(w)
-		cspStore := cspdiscovereddomainsstore.NewPgxCSPDiscoveredDomainsStore(infra.Pool)
-		var kg knowledge.Graph
-		if infra.Pool != nil {
-			kg = knowledge.New(infra.Pool)
-		}
-		return gcp.NewModule(cfg, w, m.GetEntrypoints, m.ExecuteWorkflowFromWorkflow, bcmModule, cspStore, kg)
-	}),
-
 	NewAlwaysLoadedModuleSpec("temporal", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		return temporalmod.NewModule(
 			parsed.moduleConfig.TemporalUIBaseURL,
 			parsed.moduleConfig.MaestroHostname,
 			w,
 		)
-	}),
-
-	NewModuleSpec(kubernetes.ModuleName, func(cfg *kubernetes.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		ssMod, _, err := modules.LoadOptionalDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
-			return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
-		}
-		return kubernetes.NewModule(cfg, w, infra.Store, executeWorkflow, infra.Pool, ssMod, infra.TenantWorkflowExecutor)
-	}),
-
-	NewModuleSpec(insights.ModuleName, func(cfg *insights.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		historyMod, err := modules.LoadDependency[*history.Module](l, "history")
-		if err != nil {
-			return nil, err
-		}
-		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
-		if err != nil {
-			return nil, err
-		}
-		slurmMod, _, err := modules.LoadOptionalDependency[*slurm.Module](l, "slurm")
-		if err != nil {
-			return nil, err
-		}
-		hostSummaries, err := loadHostInventoryProvider(l, hostinventory.Providers())
-		if err != nil {
-			return nil, err
-		}
-		recidivismMod, _, err := modules.LoadOptionalDependency[*recidivism.Module](l, "recidivism")
-		if err != nil {
-			return nil, err
-		}
-		return insights.NewModule(cfg, infra.Pool, slurmMod, hostSummaries, historyMod, metricsMod, recidivismMod, w, infra.Logger)
 	}),
 
 	NewModuleSpec("objectstore", func(cfg *objectstore.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
@@ -437,84 +373,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		return mqtt.NewModule(cfg, w, signalstoreModule, infra.Logger, opts...)
 	}),
 
-	NewModuleSpec(jira.ModuleName, func(cfg *jira.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		signalstoreModule, _, err := modules.LoadOptionalDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		m := infra.Maestro(w)
-		return jira.New(infra.Store, w, *cfg, signalstoreModule, m.GetEntrypoints, m.ExecuteWorkflowFromWorkflow)
-	}),
-
-	NewModuleSpec(ocicompute.ModuleName, func(cfg *ocicompute.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		sig, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		m := infra.Maestro(w)
-		temporalName := ocicompute.ModuleName
-		if infra.Core != nil {
-			// Single-tenant histories recorded the legacy name; keep them replayable.
-			temporalName = ocicompute.LegacyTemporalModuleName
-		}
-		return ocicompute.NewModule(cfg, w, infra.Runtime, sig, m.GetEntrypoints, m.ExecuteWorkflowFromWorkflow, temporalName)
-	}),
-
-	NewModuleSpec("nautobot", func(cfg *nautobot.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
-			return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
-		}
-		executeFnForScript := func(ctx context.Context, scriptID uuid.UUID, fn *starlark.Function, args map[string]any) (*scriptrt.ExecuteHandle, error) {
-			return infra.MaestroCtx(ctx, w).ExecuteFnForScript(ctx, scriptID, fn, args)
-		}
-		// TODO: give nautobot's callback launcher an activity-context task queue
-		// fallback. w.TaskQueue() is empty under the capturing worker and the
-		// launcher uses it for client-side workflow starts, the defect that keeps
-		// truant, grafana and forge single-tenant. The rest of the module works,
-		// so the spec stays.
-		return nautobot.NewModule(cfg, w, infra.Store, infra.Pool, w.TaskQueue(), executeWorkflow, executeFnForScript)
-	}),
-
-	NewModuleSpec("slurm", func(cfg *slurm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		historyMod, err := modules.LoadDependency[*history.Module](l, "history")
-		if err != nil {
-			return nil, err
-		}
-		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
-		if err != nil {
-			return nil, err
-		}
-		commandMod, err := modules.LoadDependency[*command.Module](l, "command")
-		if err != nil {
-			return nil, err
-		}
-		nrMod, err := modules.LoadDependency[*noderegistry.Module](l, "noderegistry")
-		if err != nil {
-			return nil, err
-		}
-		sshMod, err := modules.LoadDependency[*ssh.Module](l, "ssh")
-		if err != nil {
-			return nil, err
-		}
-		executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
-			return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
-		}
-		executeFnForScript := func(ctx context.Context, scriptID uuid.UUID, fn *starlark.Function, args map[string]any) (*scriptrt.ExecuteHandle, error) {
-			return infra.MaestroCtx(ctx, w).ExecuteFnForScript(ctx, scriptID, fn, args)
-		}
-		return slurm.NewModule(
-			cfg,
-			w,
-			infra.Store,
-			executeWorkflow,
-			executeFnForScript,
-			infra.Pool,
-			historyMod, metricsMod, commandMod, nrMod,
-			knowledge.New(infra.Pool),
-			sshMod,
-		)
-	}),
-
 	// Skipped when neither slurm nor kubernetes is loaded: domains.NewModule
 	// returns no module without a topology source, and binding that nil would
 	// panic on the first call. A configured provider is a hard dependency, so
@@ -540,28 +398,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 			return nil, fmt.Errorf("%w: domains requires slurm or kubernetes", modules.ErrDependencyNotConfigured)
 		}
 		return domains.NewModule(topology, clusterIDFn, w, infra.Maestro(w).JoinCoordinator, infra.Pool)
-	}),
-
-	NewModuleSpec("scriptnoderegistrypopulator", func(cfg *scriptnoderegistrypopulator.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		m := infra.Maestro(w)
-		executeChildWorkflow := func(ctx workflow.Context, req core.WorkflowExecutionRequest) (*core.ChildWorkflowResult, error) {
-			return m.ExecuteChildWorkflow(ctx, req)
-		}
-		queryWorkflowResult := func(ctx workflow.Context, workflowID, runID, workflowName, queryName string, failOnUnknownQueryError bool) (any, error) {
-			return m.QueryWorkflowResult(ctx, workflowID, runID, workflowName, queryName, failOnUnknownQueryError)
-		}
-		getEntrypoints := func(ctx workflow.Context, et scriptrt.EntrypointType) ([]*scriptrt.Entrypoint, error) {
-			return m.GetEntrypoints(ctx, et)
-		}
-
-		return scriptnoderegistrypopulator.NewModule(
-			cfg,
-			w.TaskQueue(),
-			executeChildWorkflow,
-			queryWorkflowResult,
-			getEntrypoints,
-			core.RegisterEntrypoint,
-		)
 	}),
 
 	NewAlwaysLoadedBuiltinSpec("builtins", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {

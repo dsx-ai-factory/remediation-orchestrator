@@ -15,6 +15,7 @@ go_library(
         "connection.go",
         "connection_impl.go",
         "helpers.go",
+        "init.go",
         "jira.go",
         "jira_legacy.go",
         "jira_sm.go",
@@ -36,6 +37,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/atlassian",
         "//modules/messaging",
         "//modules/patterns",

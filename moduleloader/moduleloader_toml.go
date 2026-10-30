@@ -16,24 +16,17 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/insights"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/scriptnoderegistrypopulator"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
@@ -202,25 +195,17 @@ type moduleConfigValidator func(*ParsedTOMLConfig, string) error
 // A table that is not registered and matches neither this map nor
 // staticModulePrefixValidators is not validated at onboarding.
 var staticModuleConfigValidators = map[string]moduleConfigValidator{
-	"bcm":                         validateModuleConfig[bcm.ModuleConfig],
-	"mqtt":                        validateModuleConfig[mqtt.ModuleConfig],
-	"claim":                       validateModuleConfig[claim.ModuleConfig],
-	"testing":                     validateModuleConfig[scriptrt.TestingModuleConfig],
-	"noderegistry":                validateModuleConfig[noderegistry.ModuleConfig],
-	"kubernetes":                  validateModuleConfig[kubernetes.ModuleConfig],
-	"slurm":                       validateModuleConfig[slurm.ModuleConfig],
-	"objectstore":                 validateModuleConfig[objectstore.ModuleConfig],
-	"insights":                    validateModuleConfig[insights.ModuleConfig],
-	"grafana":                     validateModuleConfig[grafana.ModuleConfig],
-	"ocicompute":                  validateModuleConfig[ocicompute.ModuleConfig],
-	"nico":                        validateModuleConfig[nico.ModuleConfig],
-	"gcp":                         validateModuleConfig[gcp.ModuleConfig],
-	"nautobot":                    validateModuleConfig[nautobot.ModuleConfig],
-	"scriptnoderegistrypopulator": validateModuleConfig[scriptnoderegistrypopulator.ModuleConfig],
-	"agent":                       validateModuleConfig[agent.ModuleConfig],
-	"truant":                      validateModuleConfig[truant.ModuleConfig],
-	"jira":                        validateModuleConfig[jira.ModuleConfig],
-	"maestro":                     validateModuleConfig[maestro.ModuleConfig],
+	"bcm":          validateModuleConfig[bcm.ModuleConfig],
+	"mqtt":         validateModuleConfig[mqtt.ModuleConfig],
+	"claim":        validateModuleConfig[claim.ModuleConfig],
+	"testing":      validateModuleConfig[scriptrt.TestingModuleConfig],
+	"noderegistry": validateModuleConfig[noderegistry.ModuleConfig],
+	"objectstore":  validateModuleConfig[objectstore.ModuleConfig],
+	"grafana":      validateModuleConfig[grafana.ModuleConfig],
+	"nico":         validateModuleConfig[nico.ModuleConfig],
+	"agent":        validateModuleConfig[agent.ModuleConfig],
+	"truant":       validateModuleConfig[truant.ModuleConfig],
+	"maestro":      validateModuleConfig[maestro.ModuleConfig],
 }
 
 // staticModulePrefixValidators covers the named-instance families

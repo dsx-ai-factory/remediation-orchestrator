@@ -11,10 +11,12 @@ go_library(
         "gcp.go",
         "gcp_activities.go",
         "gcp_client_provider.go",
+        "init.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/bcm",
         "//modules/workflows",
         "//sdk/core",
