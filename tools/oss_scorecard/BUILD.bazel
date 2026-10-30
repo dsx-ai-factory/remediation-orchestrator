@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+py_library(
+    name = "coverage",
+    srcs = ["coverage.py"],
+)
+
+py_test(
+    name = "coverage_test",
+    size = "small",
+    srcs = ["coverage_test.py"],
+    deps = [":coverage"],
+)
+
+py_library(
+    name = "runner",
+    srcs = [
+        "run.py",
+        "runtime.py",
+    ],
+    deps = [":coverage"],
+)
+
+py_binary(
+    name = "run",
+    srcs = ["cli.py"],
+    main = "cli.py",
+    deps = [":runner"],
+)
+
+py_test(
+    name = "run_test",
+    size = "small",
+    srcs = ["run_test.py"],
+    deps = [":runner"],
+)
+
+py_test(
+    name = "runtime_integration_test",
+    size = "small",
+    srcs = ["runtime_integration_test.py"],
+    deps = [
+        ":preflight",
+        ":runner",
+    ],
+)
+
+py_library(
+    name = "preflight",
+    srcs = ["preflight.py"],
+    deps = [":runner"],
+)
+
+py_test(
+    name = "preflight_test",
+    size = "small",
+    srcs = ["preflight_test.py"],
+    deps = [":preflight"],
+)
