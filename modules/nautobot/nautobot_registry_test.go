@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -30,7 +29,7 @@ func newRegistryTestModule(t *testing.T, mock *NautobotMockServer, rc *RegistryC
 		&ModuleConfig{URL: server.URL, Token: testToken, Vlans: []string{"vlan-a"}, RegistryConfig: rc},
 		mockW, mockS, nil, mockW.TaskQueue(),
 		func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error) { return nil, nil },
-		func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
+		func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
 			return nil, nil
 		},
 	)

@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/google/uuid"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
@@ -227,8 +225,8 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 		GetEntrypointsByScriptIDFn: m.GetEntrypointsByScriptID,
 		// context.Context ops cannot bind to the workflow-bound core instance;
 		// they go through core.NewMinimal at call time, mirroring slurm.
-		ExecuteFnForScriptFn: func(ctx context.Context, id uuid.UUID, fn *starlark.Function, args map[string]any) (*scriptrt.ExecuteHandle, error) {
-			return infra.MaestroCtx(ctx, w).ExecuteFnForScript(ctx, id, fn, args)
+		ExecuteFnFn: func(ctx context.Context, fn *starlark.Function, args map[string]any) (*scriptrt.ExecuteHandle, error) {
+			return infra.MaestroCtx(ctx, w).ExecuteFn(ctx, fn, args)
 		},
 		GetWorkflowArgsFn: infra.GetWorkflowArgs,
 	}

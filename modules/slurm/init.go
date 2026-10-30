@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/google/uuid"
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
@@ -48,15 +47,15 @@ func init() {
 		executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
 			return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
 		}
-		executeFnForScript := func(ctx context.Context, scriptID uuid.UUID, fn *starlark.Function, args map[string]any) (*scriptrt.ExecuteHandle, error) {
-			return infra.MaestroCtx(ctx, w).ExecuteFnForScript(ctx, scriptID, fn, args)
+		executeFn := func(ctx context.Context, fn *starlark.Function, args map[string]any) (*scriptrt.ExecuteHandle, error) {
+			return infra.MaestroCtx(ctx, w).ExecuteFn(ctx, fn, args)
 		}
 		return NewModule(
 			cfg,
 			w,
 			infra.Store,
 			executeWorkflow,
-			executeFnForScript,
+			executeFn,
 			infra.Pool,
 			historyMod, metricsMod, commandMod, nrMod,
 			knowledge.New(infra.Pool),

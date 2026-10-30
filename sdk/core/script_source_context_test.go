@@ -7,13 +7,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/neilotoole/slogt"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/contrib/opentelemetry"
+	"go.temporal.io/sdk/testsuite"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -104,18 +111,6 @@ testmod.register(child)
 			_, err := m.prepareWorkflowExecutionFromScript(ctx, root, "child", "child-id", nil, tenant.ConfigRef{})
 			return err
 		}, 2},
-		{"function execution", func(ctx context.Context, m *Maestro) error {
-			session, err := rt.LoadScript(&scriptrt.Script{Name: "callback.star", Contents: "def callback(): return None\n"})
-			if err != nil {
-				return err
-			}
-			fn, err := session.GetGlobal("callback")
-			if err != nil {
-				return err
-			}
-			_, err = m.ExecuteFnForScript(ctx, root.ID, fn.(*starlark.Function), nil)
-			return err
-		}, 3},
 	}
 
 	for _, conflictTenant := range []uuid.UUID{tenant.DefaultTenantUUID, otherTenant} {
@@ -161,6 +156,84 @@ testmod.register(child)
 					}
 				})
 			}
+		}
+	}
+}
+
+func TestExecuteFnDoesNotReloadTheScript(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	var suite testsuite.WorkflowTestSuite
+	suite.SetMetricsHandler(opentelemetry.NewMetricsHandler(opentelemetry.MetricsHandlerOptions{
+		Meter: sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"),
+	}))
+	env := suite.NewTestActivityEnvironment()
+
+	rt := scriptrt.NewRuntime(slogt.New(t))
+	session, err := rt.LoadScript(
+		&scriptrt.Script{Name: "callback.star", Contents: "load(\"verification.star\", \"verify\")\ndef callback():\n    return verify()\ndef failing_callback():\n    fail(\"callback failed\")\n"},
+		scriptrt.WithDependencyScripts(map[string]*scriptrt.Script{
+			"verification.star": {Name: "verification.star", Contents: "def verify():\n    return \"dependency-result\"\n"},
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The nil Store fails the call on any script read.
+	m := &Maestro{Runtime: rt}
+	env.RegisterActivityWithOptions(func(ctx context.Context, name string) (any, error) {
+		fn, globalErr := session.GetGlobal(name)
+		if globalErr != nil {
+			return nil, globalErr
+		}
+		handle, executeErr := m.ExecuteFn(ctx, fn.(*starlark.Function), nil)
+		if executeErr != nil {
+			return nil, executeErr
+		}
+		return handle.Value(), nil
+	}, activity.RegisterOptions{Name: "execute_fn"})
+
+	value, err := env.ExecuteActivity("execute_fn", "callback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := value.Get(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "dependency-result" {
+		t.Errorf("result = %q, want %q", got, "dependency-result")
+	}
+	if _, failErr := env.ExecuteActivity("execute_fn", "failing_callback"); failErr == nil || !strings.Contains(failErr.Error(), "runtime: failed to call function") {
+		t.Errorf("failing_callback error = %v, want a function call failure", failErr)
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]int64{
+		scriptrt.MetricStarlarkFunctionCallsTotal:  {"callback": 1, "failing_callback": 1},
+		scriptrt.MetricStarlarkFunctionCallsFailed: {"failing_callback": 1},
+	}
+	calls := map[string]map[string]int64{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, metric := range sm.Metrics {
+			sum, ok := metric.Data.(metricdata.Sum[int64])
+			if _, wanted := want[metric.Name]; !ok || !wanted {
+				continue
+			}
+			if calls[metric.Name] == nil {
+				calls[metric.Name] = map[string]int64{}
+			}
+			for _, dp := range sum.DataPoints {
+				function, _ := dp.Attributes.Value("function")
+				calls[metric.Name][function.AsString()] += dp.Value
+			}
+		}
+	}
+	for name, wantCalls := range want {
+		if !maps.Equal(calls[name], wantCalls) {
+			t.Errorf("%s by function = %v, want %v", name, calls[name], wantCalls)
 		}
 	}
 }

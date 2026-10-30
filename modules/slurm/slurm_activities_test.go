@@ -3556,7 +3556,7 @@ func TestTriggerOnReserveNodeCallbacksRetriesWrappedGRPCWorkflowStartDeadlineBef
 		defaultErr: fmt.Errorf("failed to execute workflow reserve: %w", status.Error(codes.DeadlineExceeded, "temporal start timed out")),
 	}
 	handlerCalls := 0
-	sa, node := testSlurmCallbackActivities(t, testReserveCallbackScript(true, "callback"), executor, func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
+	sa, node := testSlurmCallbackActivities(t, testReserveCallbackScript(true, "callback"), executor, func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
 		handlerCalls++
 		return nil, nil
 	})
@@ -3574,7 +3574,7 @@ func TestTriggerOnReserveNodeCallbacksRetriesWrappedGRPCWorkflowStartDeadlineBef
 func TestTriggerOnReserveNodeCallbackKeepsErrorHandlerForUnknownWorkflowStartError(t *testing.T) {
 	executor := &fakeSlurmCallbackWorkflowExecutor{defaultErr: errors.New("workflow start failed")}
 	handlerCalls := 0
-	sa, node := testSlurmCallbackActivities(t, testReserveCallbackScript(true, "callback"), executor, func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
+	sa, node := testSlurmCallbackActivities(t, testReserveCallbackScript(true, "callback"), executor, func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
 		handlerCalls++
 		return nil, nil
 	})
@@ -3792,7 +3792,7 @@ func testSlurmCallbackActivities(
 	t *testing.T,
 	script scriptrt.Script,
 	executor *fakeSlurmCallbackWorkflowExecutor,
-	executeFnForScript func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error),
+	executeFn func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error),
 ) (*slurmActivities, *Node) {
 	t.Helper()
 
@@ -3836,15 +3836,15 @@ func testSlurmCallbackActivities(
 		}
 	}
 
-	if executeFnForScript == nil {
-		executeFnForScript = core.NewMinimal(t.Context(), store, rt, worker.NewMockWorker(), nil).ExecuteFnForScript
+	if executeFn == nil {
+		executeFn = core.NewMinimal(t.Context(), store, rt, worker.NewMockWorker(), nil).ExecuteFn
 	}
 
 	return &slurmActivities{
-		store:              store,
-		pool:               pool,
-		executeWorkflow:    executor.executeWorkflow,
-		executeFnForScript: executeFnForScript,
+		store:           store,
+		pool:            pool,
+		executeWorkflow: executor.executeWorkflow,
+		executeFn:       executeFn,
 	}, node
 }
 

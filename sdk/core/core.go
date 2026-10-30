@@ -5,7 +5,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -70,7 +69,7 @@ type Maestro struct {
 }
 
 // NewMinimal returns a *Maestro suitable for invoking ExecuteWorkflow and
-// ExecuteFnForScript from a context that carries a Temporal client.
+// ExecuteFn from a context that carries a Temporal client.
 // Activity-registered closures (executeWorkflowFn, etc.) are unset, which is
 // fine because those are only used by the workflow-context paths
 // (ExecuteWorkflowFromWorkflow, ExecuteChildWorkflow).
@@ -572,45 +571,14 @@ func CreateOrUpdateWorkflowSchedule(ctx context.Context, tc client.Client, tenan
 	})
 }
 
-// ExecuteFnForScript executes a function within a given script.
-func (m *Maestro) ExecuteFnForScript(ctx context.Context, scriptID uuid.UUID, fn *starlark.Function, argsMap map[string]any) (*scriptrt.ExecuteHandle, error) {
-	script, err := m.Store.GetScript(ctx, scriptID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get script with ID %s: %w", scriptID, err)
-	}
-
+// ExecuteFn calls fn from an activity in the calling tenant's runtime.
+func (m *Maestro) ExecuteFn(ctx context.Context, fn *starlark.Function, argsMap map[string]any) (*scriptrt.ExecuteHandle, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID).String()
 	rt, err := m.runtimeForTenant(ctx, tenantUUID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve runtime for tenant %q: %w", tenantUUID, err)
 	}
-
-	session, err := rt.LoadScript(
-		script,
-		scriptrt.WithScriptSource(func(_ context.Context, scriptName string) (*scriptrt.Script, error) {
-			return m.Store.GetLatestVersionOfScript(ctx, scriptName)
-		}),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load script: %w", err)
-	}
-
-	rawArgs, err := scriptrt.NewArgsFromMap(rt, fn, argsMap)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create args for function %s: %w", fn.Name(), err)
-	}
-
-	// JSON-ify args so that they are passed in the same way as by the script server.
-	jsonArgs, err := json.Marshal(rawArgs)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal args for function %s: %w", fn.Name(), err)
-	}
-	var args *scriptrt.Args
-	if err = json.Unmarshal(jsonArgs, &args); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal args for function %s: %w", fn.Name(), err)
-	}
-
-	return session.Execute(fn, args)
+	return scriptrt.ExecuteFnInActivity(ctx, rt, fn, argsMap)
 }
 
 const (

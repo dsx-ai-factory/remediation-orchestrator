@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/testsuite"
@@ -109,7 +108,7 @@ func TestNautobot_NewModule(t *testing.T) {
 			mockS := mockstore.NewMockStore(mockstore.MockStoreData{})
 			m, err := NewModule(cfg, mockW, mockS, nil, mockW.TaskQueue(),
 				func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error) { return nil, nil },
-				func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
+				func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
 					return nil, nil
 				},
 			)
@@ -180,7 +179,7 @@ func TestNautobot_Workflows_Passing(t *testing.T) {
 	cfg.URL = server.URL
 
 	mod, err := NewModule(cfg, maestro.Worker, maestro.Store, nil, maestro.Worker.TaskQueue(), maestro.ExecuteWorkflow,
-		maestro.ExecuteFnForScript,
+		maestro.ExecuteFn,
 	)
 	if err != nil {
 		t.Fatalf("failed to create module: %v", err)
@@ -277,7 +276,7 @@ func TestNautobot_Workflows_Failing(t *testing.T) {
 	mock := &mockErrorActivities{}
 	mod, err := NewModule(cfg, mockW, nil, nil, mockW.TaskQueue(),
 		func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error) { return nil, nil },
-		func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
+		func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
 			return nil, nil
 		},
 	)

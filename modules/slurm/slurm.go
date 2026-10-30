@@ -25,7 +25,6 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -342,7 +341,7 @@ func meterScontrolRetry(ctx workflow.Context, errorClass string) {
 
 func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 	executeWorkflow func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error),
-	executeFnForScript func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error),
+	executeFn func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error),
 	p *pgxpool.Pool,
 	history *history.Module,
 	metrics *metrics.Module, command *command.Module, noderegistry *noderegistry.Module,
@@ -374,12 +373,12 @@ func NewModule(slurmCfg *ModuleConfig, w worker.Worker, s store.Store,
 	syncInterval, _ := time.ParseDuration(slurmCfg.SyncInterval)
 
 	sa := &slurmActivities{
-		store:              s,
-		executeWorkflow:    executeWorkflow,
-		executeFnForScript: executeFnForScript,
-		pool:               p,
-		metrics:            metrics,
-		breakfixPolicies:   slurmCfg.BreakfixPolicies,
+		store:            s,
+		executeWorkflow:  executeWorkflow,
+		executeFn:        executeFn,
+		pool:             p,
+		metrics:          metrics,
+		breakfixPolicies: slurmCfg.BreakfixPolicies,
 	}
 	syncWriter := &slurmSyncWriter{
 		pool:                            p,

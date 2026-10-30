@@ -16,6 +16,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/sourcegraph/conc/panics"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
@@ -862,8 +865,21 @@ func (s *Session) Script() *Script {
 }
 
 func ExecuteFn(wctx workflow.Context, rt *Runtime, fn *starlark.Function, argsMap map[string]any) (*ExecuteHandle, error) {
-	logger := workflow.GetLogger(wctx)
-	mh := workflow.GetMetricsHandler(wctx)
+	return executeFn(workflow.GetLogger(wctx), workflow.GetMetricsHandler(wctx), rt, fn, argsMap, WithTemporalThreadModifier(wctx))
+}
+
+// ExecuteFnInActivity calls fn from an activity. fn keeps the globals of the
+// session that loaded it, so its script is not loaded again.
+func ExecuteFnInActivity(ctx context.Context, rt *Runtime, fn *starlark.Function, argsMap map[string]any) (*ExecuteHandle, error) {
+	logger := activity.GetLogger(ctx)
+	return executeFn(logger, activity.GetMetricsHandler(ctx), rt, fn, argsMap, func(t *starlark.Thread) {
+		t.Print = func(_ *starlark.Thread, msg string) {
+			logger.Info(msg, "script_filename", fn.Position().Filename())
+		}
+	})
+}
+
+func executeFn(logger log.Logger, mh client.MetricsHandler, rt *Runtime, fn *starlark.Function, argsMap map[string]any, threadModifier ThreadModifier) (*ExecuteHandle, error) {
 	fnMetrics := mh.WithTags(map[string]string{"function": fn.Name()})
 
 	fnArgs, err := NewArgsFromMap(rt, fn, argsMap)
@@ -892,7 +908,7 @@ func ExecuteFn(wctx workflow.Context, rt *Runtime, fn *starlark.Function, argsMa
 		fnMetrics.Counter(MetricStarlarkFunctionCallsTotal).Inc(1)
 
 		t := &starlark.Thread{}
-		WithTemporalThreadModifier(wctx)(t)
+		threadModifier(t)
 
 		res, err = starlark.Call(t, fn, starArgs, starKwargs)
 		if err != nil {

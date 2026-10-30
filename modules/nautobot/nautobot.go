@@ -15,7 +15,6 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
@@ -177,7 +176,7 @@ func (art authRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 	return art.rt.RoundTrip(r)
 }
 
-func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, dbPool *pgxpool.Pool, taskQueue string, executeWorkflow func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error), executeFnForScript func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error)) (*Module, error) {
+func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, dbPool *pgxpool.Pool, taskQueue string, executeWorkflow func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error), executeFn func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error)) (*Module, error) {
 	if mc == nil {
 		return nil, errors.New("nautobot config is required")
 	}
@@ -205,12 +204,12 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, dbPool *pgxpool
 	}
 
 	a := &nautobotActivities{
-		client:             httpClient,
-		store:              s,
-		taskQueue:          taskQueue,
-		executeWorkflow:    executeWorkflow,
-		executeFnForScript: executeFnForScript,
-		url:                parsedURL.Scheme + "://" + parsedURL.Host,
+		client:          httpClient,
+		store:           s,
+		taskQueue:       taskQueue,
+		executeWorkflow: executeWorkflow,
+		executeFn:       executeFn,
+		url:             parsedURL.Scheme + "://" + parsedURL.Host,
 	}
 
 	m := &Module{activities: a}

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -85,13 +84,13 @@ query ($vlans: [String]) {
 }`
 
 type nautobotActivities struct {
-	url                string
-	client             *http.Client
-	pollInterval       time.Duration
-	store              store.Store
-	taskQueue          string
-	executeWorkflow    func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error)
-	executeFnForScript func(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error)
+	url             string
+	client          *http.Client
+	pollInterval    time.Duration
+	store           store.Store
+	taskQueue       string
+	executeWorkflow func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error)
+	executeFn       func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error)
 
 	addTagFn       temporalutil.ExecuteActivityFunc[tagArgs, tagResult]
 	removeTagFn    temporalutil.ExecuteActivityFunc[tagArgs, tagResult]
@@ -688,7 +687,7 @@ func (a *nautobotActivities) processCallback(ctx context.Context, filterable Fil
 		return fmt.Errorf("filter function is nil for callback %s", callback.Name())
 	}
 
-	handle, err := a.executeFnForScript(ctx, callback.ScriptID(), opts.FilterFn, map[string]any{"target": filterable})
+	handle, err := a.executeFn(ctx, opts.FilterFn, map[string]any{"target": filterable})
 	if err != nil {
 		return fmt.Errorf("failed to filter target for callback %s: %w", callback.Name(), err)
 	}

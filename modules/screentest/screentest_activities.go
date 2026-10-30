@@ -572,7 +572,7 @@ func (sta *screentestActivities) executeScreenTestCanLaunchFn(ctx context.Contex
 		return &executeScreenTestCanLaunchFnResult{Hostnames: args.Hostnames}, nil
 	}
 
-	handle, err := sta.module.wfOps.ExecuteFnForScript(ctx, entrypoint.ScriptID(), *canLaunchFn, map[string]any{
+	handle, err := sta.module.wfOps.ExecuteFn(ctx, *canLaunchFn, map[string]any{
 		"hostnames": args.Hostnames,
 	})
 	if err != nil {

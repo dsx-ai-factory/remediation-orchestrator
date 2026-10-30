@@ -94,8 +94,8 @@ func (s *stubScreentestWorkflowOps) GetEntrypoint(workflow.Context, scriptrt.Ent
 	return nil, errors.New("GetEntrypoint not used in this test")
 }
 
-func (s *stubScreentestWorkflowOps) ExecuteFnForScript(context.Context, uuid.UUID, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
-	return nil, errors.New("ExecuteFnForScript not used in this test")
+func (s *stubScreentestWorkflowOps) ExecuteFn(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
+	return nil, errors.New("ExecuteFn not used in this test")
 }
 
 func (s *stubScreentestWorkflowOps) GetEntrypointsByScriptID(workflow.Context, uuid.UUID, scriptrt.EntrypointType) ([]*scriptrt.Entrypoint, error) {

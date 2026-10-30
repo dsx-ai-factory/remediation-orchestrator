@@ -151,7 +151,7 @@ func TestProcessDeviceCallbacks(t *testing.T) {
 	activities.store = m.Store
 	activities.taskQueue = m.Worker.TaskQueue()
 	activities.executeWorkflow = m.ExecuteWorkflow
-	activities.executeFnForScript = m.ExecuteFnForScript
+	activities.executeFn = m.ExecuteFn
 
 	// Test processing callbacks
 	result, err := activities.processCallbacks(ctx, processCallbacksArgs{})
