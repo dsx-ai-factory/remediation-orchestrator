@@ -4,16 +4,22 @@
 package moduleloader
 
 import (
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
-// The spec list reads modules.RegisteredConstructs before its hand-written
-// specs. A name in both fails the load, because a silent winner would hide
-// which constructor and config the module got.
+// The spec list merges the hand-written specs with the registry's: one per
+// registered constructor and one per configured member of a registered
+// family. A name that a hand-written spec and RegisterConstruct both define
+// fails the load, because a silent winner would hide which constructor and
+// config the module got. Family members never collide, since an exact spec
+// keeps its table out of every family.
 
 // registryConfig decodes the module's table for a registered constructor the
 // way getConfig does for a hand-written spec: PrimitiveDecode into the
@@ -75,6 +81,10 @@ func registrySpecs(parsed *ParsedTOMLConfig, infra ModuleInfra) []modules.Module
 	return specs
 }
 
+// errDefinedTwice is a sentinel so tests can tell a module defined in two
+// places from any other load failure with errors.Is.
+var errDefinedTwice = errors.New("registered through RegisterConstruct and still listed in the loader")
+
 // mergeSpecs combines the hand-written specs with the registry's. A name
 // present in both becomes a spec that fails to load naming both sources, so
 // the collision surfaces in LoadAll and in the full-config test instead of
@@ -90,7 +100,7 @@ func mergeSpecs(hand, registry []modules.ModuleSpec) []modules.ModuleSpec {
 		if i, dup := byName[s.Name]; dup {
 			name := s.Name
 			out[i] = modules.ModuleSpec{Name: name, Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
-				return modules.ModuleFeatures{}, fmt.Errorf("module %q is registered through RegisterConstruct and still listed in the loader; remove the hand-written spec", name)
+				return modules.ModuleFeatures{}, fmt.Errorf("module %q is %w; remove the hand-written spec", name, errDefinedTwice)
 			}}
 			continue
 		}
@@ -98,4 +108,36 @@ func mergeSpecs(hand, registry []modules.ModuleSpec) []modules.ModuleSpec {
 		out = append(out, s)
 	}
 	return out
+}
+
+// registeredFamilySpecs returns a spec per configured table that belongs to a
+// registered family, in name order. A table with an exact spec is never a
+// member, so a plain table such as llm keeps its own spec although its
+// family's prefix matches it. WithConstructorForTest does not reach a member.
+func registeredFamilySpecs(parsed *ParsedTOMLConfig, infra ModuleInfra, exact map[string]bool) []modules.ModuleSpec {
+	names := make([]string, 0, len(parsed.modules))
+	for name := range parsed.modules {
+		if !exact[name] {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	var specs []modules.ModuleSpec
+	for _, name := range names {
+		if family, ok := familyFor(name); ok {
+			specs = append(specs, registryModuleSpec(family.Instance(name))(parsed, infra))
+		}
+	}
+	return specs
+}
+
+// familyFor returns the registered family whose prefix begins name.
+// RegisterFamily refuses overlapping prefixes, so at most one family matches.
+func familyFor(name string) (modules.Family, bool) {
+	for _, family := range modules.RegisteredFamilies() {
+		if strings.HasPrefix(name, family.Prefix) {
+			return family, true
+		}
+	}
+	return modules.Family{}, false
 }

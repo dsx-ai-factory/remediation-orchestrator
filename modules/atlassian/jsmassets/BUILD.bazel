@@ -7,6 +7,7 @@ go_library(
     name = "jsmassets",
     srcs = [
         "constants.go",
+        "init.go",
         "jsmassets.go",
         "moduleconfig.go",
         "object.go",
@@ -15,6 +16,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/atlassian",
         "//sdk/scriptrt",
         "//sdk/temporalutil",

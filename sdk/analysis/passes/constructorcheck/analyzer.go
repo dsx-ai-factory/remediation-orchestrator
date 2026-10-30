@@ -40,7 +40,7 @@ const modulesPkgPath = "github.com/dsx-ai-factory/remediation-orchestrator/modul
 // registrationFuncs take a module constructor as an argument. The loader calls
 // that constructor after init returns, so without this table the walker would
 // read it as an inert callback.
-var registrationFuncs = map[string]bool{"RegisterConstruct": true}
+var registrationFuncs = map[string]bool{"RegisterConstruct": true, "RegisterFamily": true}
 
 // IsRegistrationFunc reports whether name is a modules function that takes a
 // module constructor. Tools that find registrations by name read it, so the
@@ -49,7 +49,7 @@ func IsRegistrationFunc(name string) bool { return registrationFuncs[name] }
 
 var Analyzer = &analysis.Analyzer{
 	Name:      "constructorcheck",
-	Doc:       "reports side effects in module constructors: functions named NewModule, New or init, and functions passed to modules.RegisterConstruct",
+	Doc:       "reports side effects in module constructors: functions named NewModule, New or init, and functions passed to modules.RegisterConstruct or modules.RegisterFamily",
 	Run:       run,
 	FactTypes: []analysis.Fact{&SideEffectFact{}},
 }

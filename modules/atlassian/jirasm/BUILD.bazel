@@ -10,6 +10,7 @@ go_library(
         "comment.go",
         "constants.go",
         "doc.go",
+        "init.go",
         "jirasm.go",
         "metrics.go",
         "moduleconfig.go",
@@ -19,6 +20,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/atlassian",
         "//modules/signalstore",
         "//modules/workflows",

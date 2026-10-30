@@ -8,11 +8,13 @@ go_library(
     name = "llm",
     srcs = [
         "config.go",
+        "init.go",
         "module.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/llm",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//sdk/llmclient",
         "//sdk/scriptrt",
         "//sdk/worker",

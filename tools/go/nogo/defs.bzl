@@ -108,7 +108,6 @@ def nogo_config(name, out, prefix = "", default = {}, override = {}):
     module_override = {
         "constructorcheck": {
             "exclude_files": {
-                prefix + "modules/atlassian/jirasm/": "deprecated JiraSM module",
                 prefix + "modules/.*_test\\.go$": "module tests",
             },
             "only_files": {

@@ -16,17 +16,12 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
@@ -101,8 +96,9 @@ type ModuleLoadOption func(*moduleLoadOptions)
 
 // WithConstructorForTest builds the named registered module with construct
 // instead of its registered constructor, for a dependency its config cannot
-// carry, such as a simulator transport. Production callers do not pass this
-// option.
+// carry, such as a simulator transport. It matches exact registrations only,
+// so a family member keeps its family's constructor. Production callers do
+// not pass this option.
 func WithConstructorForTest[T any, PT interface {
 	*T
 	modules.ModuleConfig
@@ -161,10 +157,9 @@ func resolveClusterID(p *ParsedTOMLConfig) string {
 
 // ValidateConfiguredModuleConfigs applies the same typed decoding and
 // ModuleConfig checks used by the runtime loader to every recognized
-// [modules] table. A module with a registered constructor validates through
-// the registry, and the rest through staticModuleConfigValidators or
-// staticModulePrefixValidators. Unknown tables are left opaque for extension
-// modules.
+// [modules] table. A table with a registered constructor, or a member of a
+// registered family, validates through the registry, and the validator map
+// covers the rest. Unknown tables are left opaque for extension modules.
 func ValidateConfiguredModuleConfigs(config *ParsedTOMLConfig) error {
 	names := make([]string, 0, len(config.modules))
 	for name := range config.modules {
@@ -192,15 +187,13 @@ type moduleConfigValidator func(*ParsedTOMLConfig, string) error
 // before the loader does.
 //
 // TODO: delete this map once every module registers through RegisterConstruct.
-// A table that is not registered and matches neither this map nor
-// staticModulePrefixValidators is not validated at onboarding.
+// A table that is neither registered, a member of a registered family, nor in
+// this map is not validated at onboarding.
 var staticModuleConfigValidators = map[string]moduleConfigValidator{
-	"bcm":          validateModuleConfig[bcm.ModuleConfig],
 	"mqtt":         validateModuleConfig[mqtt.ModuleConfig],
 	"claim":        validateModuleConfig[claim.ModuleConfig],
 	"testing":      validateModuleConfig[scriptrt.TestingModuleConfig],
 	"noderegistry": validateModuleConfig[noderegistry.ModuleConfig],
-	"objectstore":  validateModuleConfig[objectstore.ModuleConfig],
 	"grafana":      validateModuleConfig[grafana.ModuleConfig],
 	"nico":         validateModuleConfig[nico.ModuleConfig],
 	"agent":        validateModuleConfig[agent.ModuleConfig],
@@ -208,41 +201,28 @@ var staticModuleConfigValidators = map[string]moduleConfigValidator{
 	"maestro":      validateModuleConfig[maestro.ModuleConfig],
 }
 
-// staticModulePrefixValidators covers the named-instance families
-// (objectstore_reports, bcm_primary, ...). Consulted only when no exact
-// name matches; the first matching prefix wins.
-var staticModulePrefixValidators = []struct {
-	prefix   string
-	validate moduleConfigValidator
-}{
-	{prefix: "objectstore_", validate: validateModuleConfig[objectstore.ModuleConfig]},
-	{prefix: "jirasm_", validate: validateModuleConfig[jirasm.ModuleConfig]},
-	{prefix: "jsmassets_", validate: validateModuleConfig[jsmassets.ModuleConfig]},
-	{prefix: "bcm_", validate: validateModuleConfig[bcm.ModuleConfig]},
-	{prefix: "llm", validate: validateModuleConfig[llm.ModuleConfig]},
-}
-
 func validateConfiguredModuleConfig(config *ParsedTOMLConfig, name string) error {
 	if r, ok := modules.LookupConstruct(name); ok {
-		if _, err := registryConfig(config, r); err != nil {
-			return fmt.Errorf("module config %q: %w", name, err)
-		}
-		return nil
+		return validateRegistered(config, r)
 	}
 	validate, ok := staticModuleConfigValidators[name]
 	if !ok {
-		for _, family := range staticModulePrefixValidators {
-			if strings.HasPrefix(name, family.prefix) {
-				validate = family.validate
-				break
-			}
+		if family, isMember := familyFor(name); isMember {
+			return validateRegistered(config, family.Instance(name))
 		}
-	}
-	if validate == nil {
 		return nil
 	}
 	if err := validate(config, name); err != nil {
 		return fmt.Errorf("module config %q: %w", name, err)
+	}
+	return nil
+}
+
+// validateRegistered decodes and validates r's table the way the loader does
+// before it builds r.
+func validateRegistered(config *ParsedTOMLConfig, r modules.Registered) error {
+	if _, err := registryConfig(config, r); err != nil {
+		return fmt.Errorf("module config %q: %w", r.Name, err)
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ go_library(
     srcs = [
         "config_encode.go",
         "construct.go",
+        "family.go",
         "form.go",
         "infra.go",
         "modules.go",
@@ -36,6 +37,7 @@ go_test(
     srcs = [
         "config_encode_test.go",
         "construct_test.go",
+        "family_test.go",
         "infra_test.go",
         "modules_test.go",
         "registry_test.go",

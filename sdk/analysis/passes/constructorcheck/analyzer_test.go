@@ -2614,9 +2614,9 @@ func checkFakePkg(t *testing.T, path, src string) *types.Package {
 
 const fakeModulesPath = "github.com/dsx-ai-factory/remediation-orchestrator/modules"
 
-// fakeModulesPkg stands in for package modules: RegisterConstruct with its real
-// type constraint, LoadDependency, and Other, which takes a callback but
-// registers nothing.
+// fakeModulesPkg stands in for package modules: RegisterConstruct and
+// RegisterFamily with their real type constraints, LoadDependency, and Other,
+// which takes a callback but registers nothing.
 func fakeModulesPkg(t *testing.T) map[string]*types.Package {
 	t.Helper()
 	return map[string]*types.Package{fakeModulesPath: checkFakePkg(t, fakeModulesPath, `package modules
@@ -2630,6 +2630,12 @@ func RegisterConstruct[T any, PT interface {
 	*T
 	ModuleConfig
 }](name string, construct func(cfg PT, l *Loader, infra Infra) (Module, error)) {
+}
+
+func RegisterFamily[T any, PT interface {
+	*T
+	ModuleConfig
+}](prefix string, construct func(cfg PT, name string, l *Loader, infra Infra) (Module, error)) {
 }
 
 func LoadDependency[M Module](l *Loader, name string) (M, error) {
@@ -2706,6 +2712,16 @@ import "github.com/dsx-ai-factory/remediation-orchestrator/modules"
 ` + registeredModuleHeader + `
 func register() {
 	modules.RegisterConstruct("x", func(cfg *Config, l *modules.Loader, infra modules.Infra) (modules.Module, error) {
+		go func() {}()
+		return nil, nil
+	})
+}
+`,
+		"family literal": `package reg
+import "github.com/dsx-ai-factory/remediation-orchestrator/modules"
+` + registeredModuleHeader + `
+func init() {
+	modules.RegisterFamily("x_", func(cfg *Config, name string, l *modules.Loader, infra modules.Infra) (modules.Module, error) {
 		go func() {}()
 		return nil, nil
 	})
@@ -3044,6 +3060,7 @@ func init() {
 func TestIsRegistrationFunc(t *testing.T) {
 	for name, want := range map[string]bool{
 		"RegisterConstruct":        true,
+		"RegisterFamily":           true,
 		"RegisterModuleDescriptor": false,
 	} {
 		if got := constructorcheck.IsRegistrationFunc(name); got != want {

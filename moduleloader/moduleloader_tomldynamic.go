@@ -28,16 +28,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/builtins"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/childworkflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/cycletracker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/domains"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/globals"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/healthmonitor"
@@ -49,18 +44,14 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci/ocicompute"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/patterns"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/ssh"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/stringutils"
 	temporalmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/temporal"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/cspdiscovereddomainsstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/hostinventory"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
@@ -193,9 +184,9 @@ func parseDynamicDefinitionOptions(opts ...DynamicDefinitionOption) dynamicDefin
 	return parsedOpts
 }
 
-// moduleSpecs takes the default ModuleSpecConstructors, as well as any additionally
-// specified ones, and uses the provided config and infra to return a slice of
-// modules.ModuleSpec.
+// moduleSpecs returns the specs for one config: the default and additional
+// hand-written specs, one per registered constructor, and one per configured
+// table of a registered family that has no exact spec.
 func moduleSpecs(
 	parsed *ParsedTOMLConfig,
 	infra ModuleInfra,
@@ -206,101 +197,27 @@ func moduleSpecs(
 		parsed.SetMaestroHostname(processHostname)
 	}
 
-	// mergeSpecs refuses a name that is both listed here and registered
-	// through RegisterConstruct.
 	infra.WarnUnresolvedName = infra.unresolvedNameWarning(parsed)
 
 	moduleSpecs := []modules.ModuleSpec{}
 	for _, msc := range slices.Concat(defaultModuleSpecConstructors, additionalModuleSpecConstructors) {
 		moduleSpecs = append(moduleSpecs, msc(parsed, infra))
 	}
-	moduleSpecs = append(moduleSpecs, familySpecs(parsed, infra, moduleSpecs)...)
-	return mergeSpecs(moduleSpecs, registrySpecs(parsed, infra))
-}
-
-// moduleFamilies are the module kinds a deployment instantiates more than
-// once, one table per instance, named by prefix. "llm" has no separator by
-// history: the plain [modules.llm] table is one member of its own family.
-var moduleFamilies = []struct {
-	prefix string
-	spec   func(name string) ModuleSpecConstructor
-}{
-	{"objectstore_", func(name string) ModuleSpecConstructor {
-		return NewModuleSpec(name, func(cfg *objectstore.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-			return objectstore.NewModule(name, cfg, w)
-		})
-	}},
-	{"bcm_", bcmModuleSpec},
-	{"llm", llmModuleSpec},
-	// jirasm and jsmassets keep each instance in a process-wide map keyed by
-	// module name, which reattaches clients to objects that crossed an
-	// activity boundary. Built per tenant, a second tenant with the same table
-	// name would replace the first one's entry, and the per-activity rebuilds
-	// would write the map concurrently.
-	// TODO: build them per tenant once that map is keyed by tenant and config
-	// instance and safe for concurrent use.
-	{"jirasm_", func(name string) ModuleSpecConstructor {
-		return NewModuleSpec(name, func(cfg *jirasm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-			if err := infra.RequireCore(name); err != nil {
-				return nil, err
-			}
-			sm, sw, err := cfg.JiraClients()
-			if err != nil {
-				return nil, err
-			}
-			signalstoreMod, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
-			if err != nil {
-				return nil, err
-			}
-			m := infra.Maestro(w)
-			return jirasm.New(cfg, name, infra.Store, w, sm, sw, signalstoreMod, parsed.moduleConfig.Datacenter, m.GetEntrypoints, m.ExecuteWorkflowFromWorkflow)
-		})
-	}},
-	{"jsmassets_", func(name string) ModuleSpecConstructor {
-		return NewModuleSpec(name, func(cfg *jsmassets.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-			if err := infra.RequireCore(name); err != nil {
-				return nil, err
-			}
-			jsma, err := cfg.JiraAssetsClient()
-			if err != nil {
-				return nil, err
-			}
-			return jsmassets.New(cfg, name, w, jsma), nil
-		})
-	}},
-}
-
-// familySpecs returns one spec per configured table that belongs to a family,
-// in a stable order, skipping names the list already has ("bcm", "llm") so
-// those are never defined twice.
-func familySpecs(parsed *ParsedTOMLConfig, infra ModuleInfra, listed []modules.ModuleSpec) []modules.ModuleSpec {
-	have := make(map[string]bool, len(listed))
-	for _, spec := range listed {
-		have[spec.Name] = true
+	registry := registrySpecs(parsed, infra)
+	exact := make(map[string]bool, len(moduleSpecs)+len(registry))
+	for _, spec := range slices.Concat(moduleSpecs, registry) {
+		exact[spec.Name] = true
 	}
-	names := make([]string, 0, len(parsed.modules))
-	for name := range parsed.modules {
-		if !have[name] {
-			names = append(names, name)
-		}
-	}
-	slices.Sort(names)
-	var specs []modules.ModuleSpec
-	for _, name := range names {
-		for _, family := range moduleFamilies {
-			if strings.HasPrefix(name, family.prefix) {
-				specs = append(specs, family.spec(name)(parsed, infra))
-				break
-			}
-		}
-	}
-	return specs
+	registry = append(registry, registeredFamilySpecs(parsed, infra, exact)...)
+	// mergeSpecs refuses a name that is both listed here and registered
+	// through RegisterConstruct.
+	return mergeSpecs(moduleSpecs, registry)
 }
 
 // defaultModuleSpecConstructors builds the modules that do not register
 // themselves. Both loaders read it and merge the registry's specs in after it.
 // ModuleInfra carries what differs between them.
-// TODO: delete once every module registers through modules.RegisterConstruct.
+// TODO: delete once every module registers itself.
 var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 	NewModuleSpec("claim", func(cfg *claim.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		// Metadata extraction never executes claim activities. Keep the pool
@@ -313,22 +230,12 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		return claim.New(cfg, w, infra.Pool, infra.Logger)
 	}),
 
-	bcmModuleSpec("bcm"),
-
-	// The exact table stays listed so a dependent without it gets the skip
-	// sentinel rather than a lookup failure; llm* siblings come from families.
-	llmModuleSpec(llm.ModuleName),
-
 	NewAlwaysLoadedModuleSpec("temporal", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		return temporalmod.NewModule(
 			parsed.moduleConfig.TemporalUIBaseURL,
 			parsed.moduleConfig.MaestroHostname,
 			w,
 		)
-	}),
-
-	NewModuleSpec("objectstore", func(cfg *objectstore.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return objectstore.NewModule("objectstore", cfg, w)
 	}),
 
 	NewModuleSpec("nico", func(cfg *nico.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
@@ -1383,67 +1290,4 @@ func validateErrorReturn(fnType reflect.Type, index int, ordinal string) error {
 		return fmt.Errorf("expected %s return value to be error", ordinal)
 	}
 	return nil
-}
-
-// bcmModuleSpec builds one BCM instance under the given name. The plain
-// "bcm" table and every bcm_* table go through it.
-func bcmModuleSpec(name string) ModuleSpecConstructor {
-	return NewModuleSpec(name, func(cfg *bcm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		// Assign only when loaded: a nil *ocicompute.Module stored in the
-		// interface would pass bcm's nil checks and panic on first use.
-		var ociComputeModule bcm.OciComputeProvider
-		if cfg.EnableOciBCM {
-			ociMod, loaded, err := modules.LoadOptionalDependency[*ocicompute.Module](l, "ocicompute")
-			if err != nil {
-				return nil, err
-			}
-			if loaded {
-				ociComputeModule = ociMod
-			}
-		}
-
-		featureFlagsModule, err := modules.LoadDependency[*featureflags.Module](l, "featureflags")
-		if err != nil {
-			return nil, err
-		}
-		commandModule, _, err := modules.LoadOptionalDependency[*command.Module](l, "command")
-		if err != nil {
-			return nil, err
-		}
-		sshModule, _, err := modules.LoadOptionalDependency[*ssh.Module](l, "ssh")
-		if err != nil {
-			return nil, err
-		}
-
-		m := infra.Maestro(w)
-		cspStore := cspdiscovereddomainsstore.NewPgxCSPDiscoveredDomainsStore(infra.Pool)
-		var kg knowledge.Graph
-		if infra.Pool != nil {
-			kg = knowledge.New(infra.Pool)
-		}
-		return bcm.NewModule(
-			name,
-			cfg,
-			w,
-			infra.Store,
-			infra.Runtime,
-			m.GetEntrypoints,
-			m.ExecuteWorkflowFromWorkflow,
-			ociComputeModule,
-			featureFlagsModule,
-			commandModule,
-			sshModule,
-			parsed.moduleConfig.Datacenter,
-			cspStore,
-			kg,
-		)
-	})
-}
-
-// llmModuleSpec builds one LLM client under the given name; the plain "llm"
-// table and every llm* table go through it.
-func llmModuleSpec(name string) ModuleSpecConstructor {
-	return NewModuleSpec(name, func(cfg *llm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		return llm.NewModule(*cfg, name, w)
-	})
 }

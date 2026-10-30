@@ -11,6 +11,7 @@ go_library(
         "bcm_activities.go",
         "bcm_responses.go",
         "discover_oci_fabrics.go",
+        "init.go",
         "logger.go",
         "metrics.go",
         "mock_logger.go",
@@ -19,7 +20,9 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/command",
+        "//modules/featureflags",
         "//modules/oci/ocicompute",
         "//modules/ssh",
         "//modules/workflows",

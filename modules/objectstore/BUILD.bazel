@@ -11,6 +11,7 @@ go_library(
         "filesource.go",
         "gcs_provider.go",
         "immutable.go",
+        "init.go",
         "lazy_provider.go",
         "objectstore.go",
         "provider.go",
@@ -20,6 +21,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//sdk/scriptrt",
         "//sdk/temporalutil",
         "//sdk/tenant",

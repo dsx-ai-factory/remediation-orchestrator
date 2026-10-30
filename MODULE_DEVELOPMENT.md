@@ -128,4 +128,6 @@ A binary builds a registered module only when the module's package is linked int
 
 The constructor loads the modules it depends on with `modules.LoadDependency`, as [ssh/init.go](./modules/ssh/init.go) does. A module that loads without a TOML table implements `AutoLoad() bool` on its config, as [metrics](./modules/metrics/config.go) does.
 
+A module that a deployment configures once per table, under table names the operator picks, registers a family instead. `modules.RegisterFamily("objectstore_", construct)` builds one module for each `[modules.objectstore_*]` table, named after the table, and `construct` takes that name after the config. A table with an exact registration is never a family member, so a module can also register its plain table through `RegisterConstruct`.
+
 Keep the constructor free of I/O and goroutines. The loader builds a tenant's modules for each dispatch, and a lint check fails the build when a registered constructor starts a goroutine or calls an external service.
