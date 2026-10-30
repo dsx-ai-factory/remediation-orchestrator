@@ -29,7 +29,7 @@ func getTicketPrefixURLMap(mc *ModuleConfig) map[string]ticketSettings {
 			IsProvider: false,
 		}
 	}
-	if mc.ProviderIssuePrefix != "" {
+	if mc.ProviderIssuePrefix != "" || mc.ProviderIssueBaseURL != "" {
 		ticketMap[mc.ProviderIssuePrefix] = history.TicketSettings{
 			Prefix:     mc.ProviderIssuePrefix,
 			BaseURL:    mc.ProviderIssueBaseURL,
@@ -348,15 +348,14 @@ func eventTypeFormatter(value any) template.HTML {
 }
 
 func makeTicketKeyFormatter(ticketMap map[string]ticketSettings) htmlutil.FieldFormatter {
+	ticketURLResolver := history.NewTicketURLResolver(ticketMap)
 	return func(value any) template.HTML {
 		val, ok := value.(string)
 		if !ok || val == "" {
 			return ""
 		}
-		for prefix, config := range ticketMap {
-			if href := history.TicketURL(config.BaseURL, val); strings.HasPrefix(val, prefix) && href != "" {
-				return template.HTML(fmt.Sprintf(`<a href="%s" nve-text="link" target="_blank" rel="noopener noreferrer">%s</a>`, html.EscapeString(href), html.EscapeString(val)))
-			}
+		if href := ticketURLResolver.URL(val); href != "" {
+			return template.HTML(fmt.Sprintf(`<a href="%s" nve-text="link" target="_blank" rel="noopener noreferrer">%s</a>`, html.EscapeString(href), html.EscapeString(val)))
 		}
 		return template.HTML(fmt.Sprintf(`<span>%s</span>`, html.EscapeString(val)))
 	}

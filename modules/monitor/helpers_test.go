@@ -104,7 +104,11 @@ func TestHistoryFormattersKeepMarkupAsData(t *testing.T) {
 		{"tags", tagsFormatter(map[string]string{key: value}), key + ": " + value, "title", key + ": " + value},
 		{"invalid ticket", makeTicketKeyFormatter(map[string]ticketSettings{"ISSUE-": {BaseURL: baseURL}})(ticket), ticket, "", ""},
 		{"unlinked ticket", makeTicketKeyFormatter(nil)(ticket), ticket, "", ""},
+		{"missing base URL", makeTicketKeyFormatter(map[string]ticketSettings{"": {}})("123456"), "123456", "", ""},
+		{"missing ticket ID", makeTicketKeyFormatter(map[string]ticketSettings{"": {BaseURL: baseURL}})(""), "", "", ""},
 		{"ordinary ticket", makeTicketKeyFormatter(map[string]ticketSettings{"ISSUE-": {BaseURL: baseURL}})("ISSUE-42"), "ISSUE-42", "href", baseURL + "ISSUE-42"},
+		{"numeric provider ticket", makeTicketKeyFormatter(map[string]ticketSettings{"": {BaseURL: baseURL}})("123456"), "123456", "href", baseURL + "123456"},
+		{"UUID provider ticket", makeTicketKeyFormatter(map[string]ticketSettings{"": {BaseURL: baseURL}})("123e4567-e89b-12d3-a456-426614174000"), "123e4567-e89b-12d3-a456-426614174000", "href", baseURL + "123e4567-e89b-12d3-a456-426614174000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc, err := html.Parse(strings.NewReader(string(tc.html)))
@@ -151,6 +155,18 @@ func TestHistoryFormattersKeepMarkupAsData(t *testing.T) {
 				t.Errorf("got %d %s attributes, want one", attrCount, tc.attr)
 			}
 		})
+	}
+}
+
+func TestGetTicketPrefixURLMapIncludesUnprefixedProvider(t *testing.T) {
+	providerBaseURL := "https://provider.example.com/tickets/"
+	ticketMap := getTicketPrefixURLMap(&ModuleConfig{ProviderIssueBaseURL: providerBaseURL})
+	settings, ok := ticketMap[""]
+	if !ok {
+		t.Fatal("unprefixed provider mapping is missing")
+	}
+	if settings.BaseURL != providerBaseURL || !settings.IsProvider {
+		t.Errorf("provider settings = %+v", settings)
 	}
 }
 

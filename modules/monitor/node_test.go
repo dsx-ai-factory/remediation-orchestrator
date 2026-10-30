@@ -240,6 +240,7 @@ func TestGetNodeHistory(t *testing.T) {
 
 func TestParseNodeIssues(t *testing.T) {
 	jiraBase := "https://jira.example.com/browse/"
+	providerBase := "https://provider.example.com/tickets/"
 	tests := []struct {
 		name   string
 		events []NodeHistoryEntry
@@ -282,6 +283,42 @@ func TestParseNodeIssues(t *testing.T) {
 			}},
 		},
 		{
+			name: "numeric provider issue",
+			events: []NodeHistoryEntry{{
+				IssueKey: "123456",
+				Status:   "Open",
+			}},
+			want: []NodeJiraIssue{{
+				IssueKey: "123456",
+				Status:   "Open",
+				URL:      providerBase + "123456",
+			}},
+		},
+		{
+			name: "UUID provider issue",
+			events: []NodeHistoryEntry{{
+				IssueKey: "123e4567-e89b-12d3-a456-426614174000",
+				Status:   "Open",
+			}},
+			want: []NodeJiraIssue{{
+				IssueKey: "123e4567-e89b-12d3-a456-426614174000",
+				Status:   "Open",
+				URL:      providerBase + "123e4567-e89b-12d3-a456-426614174000",
+			}},
+		},
+		{
+			name: "prefixed provider issue",
+			events: []NodeHistoryEntry{{
+				IssueKey: "VENDOR-789",
+				Status:   "Open",
+			}},
+			want: []NodeJiraIssue{{
+				IssueKey: "VENDOR-789",
+				Status:   "Open",
+				URL:      providerBase + "VENDOR-789",
+			}},
+		},
+		{
 			name: "empty IssueKey",
 			events: []NodeHistoryEntry{{
 				IssueKey: "",
@@ -291,8 +328,10 @@ func TestParseNodeIssues(t *testing.T) {
 	}
 
 	m := &Module{ticketPrefixURLMap: map[string]ticketSettings{
+		"":         {BaseURL: providerBase, IsProvider: true},
 		"OPS":      {BaseURL: jiraBase, Prefix: "OPS"},
 		"PLATFORM": {BaseURL: jiraBase, Prefix: "PLATFORM"},
+		"VENDOR-":  {BaseURL: providerBase, Prefix: "VENDOR-", IsProvider: true},
 	}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

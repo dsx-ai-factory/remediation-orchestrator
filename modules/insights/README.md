@@ -149,6 +149,7 @@ jira_issue_base_url = "https://tracker.example.com/browse/"
 jira_issue_projects = ["OPS"]
 provider_issue_base_url = "https://provider.example.com/tickets/"
 provider_issue_prefix = "PROV"
+# Leave the prefix empty when provider ticket IDs are numeric or UUIDs.
 # Domain availability metric: hosts per complete domain and GPUs per host. 0 disables it.
 nvl_hosts_per_domain = 18
 nvl_gpu_per_host = 4

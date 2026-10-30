@@ -24,7 +24,7 @@ proxy_address = "teleport.example.com:443"
 identifier_key = "teleport"
 ```
 
-The issue fields configure ticket and queue links. `dashboard_links` are displayed in their declared order; omitting the list hides the Cluster Health card. Dashboard URLs must be absolute HTTP(S) URLs. They may contain the literal `{datacenter}` token in query-parameter values, where it is replaced with the URL-escaped request datacenter. The value comes from the top-level `datacenter` field in the Remediation Orchestrator deployment configuration. Other placeholders and token locations are rejected. URLs without the token are unchanged.
+The issue fields configure ticket and queue links. Leave `provider_issue_prefix` empty when the provider uses numeric or UUID ticket IDs. Explicit Jira and provider prefixes take precedence over this unprefixed provider fallback. `dashboard_links` are displayed in their declared order; omitting the list hides the Cluster Health card. Dashboard URLs must be absolute HTTP(S) URLs. They may contain the literal `{datacenter}` token in query-parameter values, where it is replaced with the URL-escaped request datacenter. The value comes from the top-level `datacenter` field in the Remediation Orchestrator deployment configuration. Other placeholders and token locations are rejected. URLs without the token are unchanged.
 
 The hostname fields optionally group rows on the overview page. Both Teleport fields must be set to enable console links, and the configured identifier must exist in Node Registry.
 

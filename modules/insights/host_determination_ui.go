@@ -140,19 +140,8 @@ type hostDeterminationPage struct {
 
 // getHostDeterminationTable creates and configures the nodes table
 func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap map[string]history.TicketSettings) (*htmlutil.Table, error) {
+	ticketURLResolver := history.NewTicketURLResolver(ticketPrefixURLMap)
 	fieldFormatters := map[string]htmlutil.FieldFormatter{
-		"ticket": func(value any) template.HTML {
-			val, ok := value.(string)
-			if !ok || val == "" {
-				return ""
-			}
-			for prefix, config := range ticketPrefixURLMap {
-				if href := history.TicketURL(config.BaseURL, val); strings.HasPrefix(val, prefix) && href != "" {
-					return template.HTML(fmt.Sprintf(`<a nve-text="link" href="%s" target="_blank" rel="noopener noreferrer">%s</a>`, template.HTMLEscapeString(href), template.HTMLEscapeString(val)))
-				}
-			}
-			return template.HTML(template.HTMLEscapeString(val))
-		},
 		"determination": func(value any) template.HTML {
 			if determinations, ok := value.([]string); ok {
 				return formatDetermination(determinations)
@@ -302,6 +291,18 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 					Field:      "ticket",
 					Filterable: true,
 					FilterType: "text",
+					Href: func(row any) string {
+						rowMap, ok := row.(map[string]any)
+						if !ok {
+							return ""
+						}
+						ticket, ok := rowMap["ticket"].(string)
+						if !ok || ticket == "" {
+							return ""
+						}
+						return ticketURLResolver.URL(ticket)
+					},
+					HrefTarget: "_blank",
 				},
 			},
 			DefaultSort: &htmlutil.SortOption{

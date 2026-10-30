@@ -16,18 +16,24 @@ import (
 func TestHostDeterminationTicketMarkupIsText(t *testing.T) {
 	baseURL := `https://tickets.example.com/view?id=`
 	for _, tc := range []struct {
-		name, ticket string
-		linked       bool
+		name, ticket  string
+		unprefixedMap bool
+		linked        bool
 	}{
-		{"markup", `ISSUE-1"><img src=x onerror="alert(1)"> & 'quoted'`, false},
-		{"path traversal", "ISSUE-1/../../other", false},
-		{"ordinary ticket", "ISSUE-42", true},
+		{name: "markup", ticket: `ISSUE-1"><img src=x onerror="alert(1)"> & 'quoted'`},
+		{name: "path traversal", ticket: "ISSUE-1/../../other"},
+		{name: "ordinary ticket", ticket: "ISSUE-42", linked: true},
+		{name: "numeric provider ticket", ticket: "123456", unprefixedMap: true, linked: true},
+		{name: "UUID provider ticket", ticket: "123e4567-e89b-12d3-a456-426614174000", unprefixedMap: true, linked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ticket := tc.ticket
 			page := &hostDeterminationPage{determinationData: []*HostDetermination{{Hostname: "example-node", Ticket: ticket}}}
-			ticketMap := make(map[string]history.TicketSettings)
-			ticketMap["ISSUE-"] = history.TicketSettings{BaseURL: baseURL}
+			prefix := "ISSUE-"
+			if tc.unprefixedMap {
+				prefix = ""
+			}
+			ticketMap := map[string]history.TicketSettings{prefix: {BaseURL: baseURL}}
 			table, err := page.getHostDeterminationTable(ticketMap)
 			if err != nil {
 				t.Fatal(err)

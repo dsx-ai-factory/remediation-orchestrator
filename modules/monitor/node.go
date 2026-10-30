@@ -216,35 +216,12 @@ func (m *Module) getNodeHistory(ctx context.Context, nodeID string) (*Node, erro
 // parseNodeIssues parses the node history to get the jira issues
 func (m *Module) parseNodeIssues(events []NodeHistoryEntry) ([]NodeJiraIssue, error) {
 	issues := make([]NodeJiraIssue, 0)
+	ticketURLResolver := history.NewTicketURLResolver(m.ticketPrefixURLMap)
 	for _, event := range events {
 		if event.IssueKey != "" {
-			var url string
-			var status string
-
-			// Check if the issue key matches any prefix in the ticket map
-			// iterate in deterministic order – longest prefix first
-			keys := make([]string, 0, len(m.ticketPrefixURLMap))
-			for prefix := range m.ticketPrefixURLMap {
-				keys = append(keys, prefix)
-			}
-			sort.Slice(keys, func(i, j int) bool {
-				return len(keys[i]) > len(keys[j])
-			})
-
-			found := false
-			for _, key := range keys {
-				config := m.ticketPrefixURLMap[key]
-				if strings.HasPrefix(event.IssueKey, key) {
-					url = history.TicketURL(config.BaseURL, event.IssueKey)
-					status = event.Status
-					found = true
-					break
-				}
-			}
-
-			// If no matching prefix found, use default behavior
-			if !found {
-				url = ""
+			url := ticketURLResolver.URL(event.IssueKey)
+			status := event.Status
+			if url == "" {
 				status = fmt.Sprintf("Resolved: %s", event.Resolved)
 			}
 
@@ -410,7 +387,7 @@ func getNodeHistoryTable(r *http.Request, cfg NodeHistoryTableConfig) (*htmlutil
 
 	// Create sub-row formatter for tags using the shared function from history module
 	// Exclude tags that are already displayed in table columns or are redundant
-	subRowFormatter := history.CreateTagsSubRowFormatterWithExclusions(cfg.ticketMap, []string{
+	subRowFormatter := history.CreateTagsSubRowFormatterWithExclusions([]string{
 		"ticket",   // Displayed in Ticket column
 		"status",   // Displayed in Ticket Status column
 		"reason",   // Displayed in Details column

@@ -362,7 +362,7 @@ func (mod *Module) createNodeHistoryTable(ctx context.Context) (*htmlutil.Table,
 		eventTypeOptions[s] = s
 	}
 	// Create sub-row formatter for tags, excluding tags that are already shown in columns
-	subRowFormatter := CreateTagsSubRowFormatterWithExclusions(mod.ticketPrefixURLMap, excludedTagKeys)
+	subRowFormatter := CreateTagsSubRowFormatterWithExclusions(excludedTagKeys)
 
 	columns := []htmlutil.Column{
 		{
@@ -437,7 +437,7 @@ func (mod *Module) createNodeHistoryTable(ctx context.Context) (*htmlutil.Table,
 		if slices.Contains(excludedTagKeys, key) || dbColumnMap[key] != "" {
 			continue
 		}
-		columns = append(columns, htmlutil.Column{
+		column := htmlutil.Column{
 			ID:                                   "tag_" + strings.ReplaceAll(key, "-", "_"),
 			Header:                               "Tag: " + strings.Title(strings.ReplaceAll(key, "_", " ")),
 			Field:                                "tag_" + key,
@@ -446,7 +446,12 @@ func (mod *Module) createNodeHistoryTable(ctx context.Context) (*htmlutil.Table,
 			HiddenByDefault:                      true,
 			Filterable:                           true,
 			FilterType:                           "text",
-		})
+		}
+		if key == "ticket" {
+			column.Href = makeTicketHrefFormatter(mod.ticketPrefixURLMap)
+			column.HrefTarget = "_blank"
+		}
+		columns = append(columns, column)
 	}
 
 	// Create our table
@@ -620,15 +625,30 @@ func (mod *Module) uiAnalytics(w http.ResponseWriter, r *http.Request) {
 	w.Write(output)
 }
 
+func makeTicketHrefFormatter(ticketMap map[string]TicketSettings) htmlutil.HrefFormatter {
+	ticketURLResolver := NewTicketURLResolver(ticketMap)
+	return func(row any) string {
+		rowMap, ok := row.(map[string]any)
+		if !ok {
+			return ""
+		}
+		val, ok := rowMap["tag_ticket"].(string)
+		if !ok || val == "" {
+			return ""
+		}
+		return ticketURLResolver.URL(val)
+	}
+}
+
 // CreateTagsSubRowFormatter creates a sub-row formatter for displaying tags using nve-badge elements.
 // This is used by both the history events table and the node page history table.
-func CreateTagsSubRowFormatter(ticketMap map[string]TicketSettings) htmlutil.SubRowFormatter {
-	return CreateTagsSubRowFormatterWithExclusions(ticketMap, nil)
+func CreateTagsSubRowFormatter() htmlutil.SubRowFormatter {
+	return CreateTagsSubRowFormatterWithExclusions(nil)
 }
 
 // CreateTagsSubRowFormatterWithExclusions creates a sub-row formatter that excludes specified tag keys.
 // Use this when certain tags are already displayed in table columns and would be redundant.
-func CreateTagsSubRowFormatterWithExclusions(ticketMap map[string]TicketSettings, excludeKeys []string) htmlutil.SubRowFormatter {
+func CreateTagsSubRowFormatterWithExclusions(excludeKeys []string) htmlutil.SubRowFormatter {
 	// Build a set of excluded keys for fast lookup
 	excludeSet := make(map[string]bool)
 	for _, key := range excludeKeys {
@@ -669,19 +689,6 @@ func CreateTagsSubRowFormatterWithExclusions(ticketMap map[string]TicketSettings
 			// Style for truncating long tag content
 			tagStyle := `style="max-width: 400px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"`
 
-			// Check if this is a ticket tag and if it matches any configured ticket prefix
-			if key == "ticket" {
-				parts := strings.Split(val, "-")
-				if len(parts) > 0 {
-					prefix := parts[0]
-					if settings, ok := ticketMap[prefix]; ok && TicketURL(settings.BaseURL, val) != "" {
-						// Wrap nve-badge in anchor for clickable ticket links
-						tags = append(tags, fmt.Sprintf(`<a href="%s" target="_blank" rel="noopener noreferrer" style="text-decoration: none;"><nve-badge color="purple-plum" %s title="%s">%s</nve-badge></a>`,
-							html.EscapeString(TicketURL(settings.BaseURL, val)), tagStyle, tagContent, tagContent))
-						continue
-					}
-				}
-			}
 			tags = append(tags, fmt.Sprintf(`<nve-badge color="purple-plum" %s title="%s">%s</nve-badge>`,
 				tagStyle, tagContent, tagContent))
 		}

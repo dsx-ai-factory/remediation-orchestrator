@@ -45,7 +45,7 @@ func init() {
 								Label:       "Provider Issue Prefix",
 								Type:        "text",
 								Placeholder: "e.g. SDO-",
-								HelpText:    "Prefix prepended to issue IDs when constructing links",
+								HelpText:    "Optional ticket prefix; leave blank for numeric or UUID provider ticket IDs",
 							},
 						}},
 					},

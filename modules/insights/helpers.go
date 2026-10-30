@@ -19,7 +19,7 @@ func getTicketPrefixURLMap(mc *ModuleConfig) map[string]history.TicketSettings {
 	}
 
 	// Add provider issues
-	if mc.ProviderIssuePrefix != "" {
+	if mc.ProviderIssuePrefix != "" || mc.ProviderIssueBaseURL != "" {
 		ticketMap[mc.ProviderIssuePrefix] = history.TicketSettings{
 			Prefix:     mc.ProviderIssuePrefix,
 			BaseURL:    mc.ProviderIssueBaseURL,
