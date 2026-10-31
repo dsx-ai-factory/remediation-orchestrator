@@ -80,9 +80,11 @@ func NewConfigFromTOMLForWorkflow(input string) (*ParsedTOMLConfig, error) {
 }
 
 // SetClusterIDOverride sets the deployment cluster ID used when the config has
-// no slurm section (integration tests that mock slurm).
+// no slurm section (integration tests that mock slurm), and re-resolves the
+// Config().ClusterID that module constructors read.
 func (pt *ParsedTOMLConfig) SetClusterIDOverride(clusterID string) {
 	pt.clusterIDOverride = clusterID
+	pt.moduleConfig.ClusterID = resolveClusterID(pt)
 }
 
 func newConfigFromTOML(input string, opts configFromTOMLOptions) (*ParsedTOMLConfig, error) {
@@ -139,7 +141,7 @@ func newConfigFromTOML(input string, opts configFromTOMLOptions) (*ParsedTOMLCon
 		}
 	}
 
-	return &ParsedTOMLConfig{
+	parsed := &ParsedTOMLConfig{
 		moduleConfig: modules.Config{
 			CSP:                      config.CSP,
 			Datacenter:               config.Datacenter,
@@ -155,7 +157,9 @@ func newConfigFromTOML(input string, opts configFromTOMLOptions) (*ParsedTOMLCon
 		secrets:                   config.Secrets,
 		logPathLevelOverrides:     config.LogLevels.PathOverrides,
 		logFunctionLevelOverrides: config.LogLevels.FunctionOverrides,
-	}, nil
+	}
+	parsed.moduleConfig.ClusterID = resolveClusterID(parsed)
+	return parsed, nil
 }
 
 // LogPathLevelOverrides returns the source-path -> minimum-level map

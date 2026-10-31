@@ -230,9 +230,10 @@ type Module struct {
 	config          *ModuleConfig
 	entrypointStore store.Store
 
-	// clusterID is the deployment cluster ID, resolved at construction from the
-	// slurm config; empty for non-slurm deployments, where the lookup queries
-	// skip cluster_id filtering and scope by tenant_uuid alone.
+	// clusterID is the deployment cluster ID the loader resolved, see
+	// modules.Config.ClusterID. It is empty for non-slurm deployments, where
+	// the lookup queries skip cluster_id filtering and scope by tenant_uuid
+	// alone.
 	clusterID string
 
 	getNodeByIDFn                         temporalutil.ExecuteActivityFunc[getNodeByIDArgs, getNodeByIDResult]

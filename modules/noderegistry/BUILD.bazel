@@ -59,6 +59,7 @@ go_library(
 go_test(
     name = "noderegistry_test",
     srcs = [
+        "init_test.go",
         "knowledge_graph_test.go",
         "noderegistry_metrics_test.go",
         "noderegistry_seed_test.go",
@@ -73,6 +74,7 @@ go_test(
         "no-remote",
     ],
     deps = [
+        "//modules",
         "//modules/metrics",
         "//sdk/auth/authz",
         "//sdk/dbtest",

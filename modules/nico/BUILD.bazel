@@ -28,6 +28,7 @@ go_library(
         "dpu_recovery_policy.go",
         "dpu_safety.go",
         "healthreport.go",
+        "init.go",
         "machinevalidation.go",
         "module.go",
         "network_activities.go",
@@ -64,6 +65,7 @@ go_library(
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico",
     visibility = ["//visibility:public"],
     deps = [
+        "//modules",
         "//modules/nico/common",
         "//modules/nico/grpc",
         "//modules/nico/rest",
@@ -125,6 +127,7 @@ go_test(
         "dpu_safety_test.go",
         "dynamic_breakfix_peering_test.go",
         "healthreport_test.go",
+        "init_test.go",
         "instances_test.go",
         "module_test.go",
         "network_test.go",
@@ -157,6 +160,7 @@ go_test(
     ],
     deps = [
         "//integration/sim/sshdockersim",
+        "//modules",
         "//modules/claim",
         "//sdk/agentrelay",
         "//sdk/agentrelay/callhome",

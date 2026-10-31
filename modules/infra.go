@@ -34,8 +34,9 @@ type Infra struct {
 	// NoopInfra sets a single-tenant one.
 	TenantWorkflowExecutor *workflowexec.TenantExecutor
 	// Config is the top-level, module-independent part of the tenant's TOML:
-	// datacenter, CSP, hostnames. Constructors read it instead of the parsed
-	// file, which stays private to the loader.
+	// datacenter, CSP, hostnames, plus the cluster ID the loader resolves.
+	// Constructors read it instead of the parsed file, which stays private to
+	// the loader.
 	Config Config
 	// Core provides access to the process-level Remediation Orchestrator
 	// instance. The static loader supplies it, but the dynamic loader leaves
@@ -47,6 +48,10 @@ type Infra struct {
 	// module. The loader sets it for each build and leaves it nil when the
 	// build does not run modules. LoadConfiguredNamed calls it.
 	WarnUnresolvedName func(setting, name string)
+	// MetadataOnly marks a build that reads registrations and bindings and
+	// never runs an activity. A constructor may then skip a dependency only
+	// activities use, as claim does with the pool.
+	MetadataOnly bool
 }
 
 // Maestro is the workflow-flavoured Maestro a constructor hands its module:

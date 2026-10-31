@@ -23,6 +23,10 @@ type Config struct {
 	WorkflowLogsBaseURL      string
 	MaestroHostname          string
 	Environments             []tenant.Environment
+	// ClusterID is the deployment's cluster ID: the slurm table's cluster_id,
+	// or its only managed cluster, else the ID a test environment sets
+	// because it mocks slurm. It is empty when none of those name one.
+	ClusterID string
 }
 
 // ModuleConfig is an interface that should be satisfied by the configuration that is defined

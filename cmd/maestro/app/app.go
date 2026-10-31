@@ -49,6 +49,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm/slurmseed"
@@ -591,7 +592,6 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	maestro := core.New(maestroStore, rt, temporalWorker, c, tenantWorkflowExecutor)
 
 	var callHomeServer *maestroCallHomeServer
-	var moduleLoadOptions []moduleloader.ModuleLoadOption
 	if maestroConfig.EnableAgentCallHome {
 		callHomeListenAddress := net.JoinHostPort(maestroConfig.AgentCallHomeListenAddress, strconv.Itoa(maestroConfig.AgentCallHomeListenPort))
 		var callHomeListener net.Listener
@@ -609,7 +609,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 				logger.Warn("failed to close Agent call-home runtime", slog.Any("error", closeErr))
 			}
 		}()
-		moduleLoadOptions = append(moduleLoadOptions, moduleloader.WithNICoCallHomeDispatcher(callHomeServer.runtime))
+		nico.SetCallHomeDispatcher(callHomeServer.runtime)
 	}
 
 	moduleloader.DynamicLoading = maestroConfig.EnableDynamicModules
@@ -620,7 +620,6 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		pgxStore.Pool(),
 		logger,
 		maestro,
-		moduleLoadOptions...,
 	)
 	if err != nil {
 		return err
@@ -642,9 +641,6 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		dynamicModuleInfra.Authorizer = authorizer
 		dynamicModuleInfra.TenantWorkflowExecutor = tenantWorkflowExecutor
 		dynamicModuleInfra.Config.MaestroHostname = maestroConfig.MaestroHostname
-		if callHomeServer != nil {
-			dynamicModuleInfra.NICoCallHomeDispatcher = callHomeServer.runtime
-		}
 		tmOpts = append(tmOpts, tenantmanager.WithDynamicUIBuilder())
 		tmOpts = append(tmOpts, tenantmanager.WithFileSourceRegistryBuilder(func(configTOML string) (*scriptrt.FileSourceRegistry, error) {
 			return moduleloader.BuildFileSourceRegistryFromTOML(configTOML, dynamicModuleInfra)
@@ -993,8 +989,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 				Logger:                 logger,
 				TenantWorkflowExecutor: tenantWorkflowExecutor,
 			},
-			Authorizer:             authorizer,
-			NICoCallHomeDispatcher: dynamicModuleInfra.NICoCallHomeDispatcher,
+			Authorizer: authorizer,
 		})
 		tenantMuxResolver = moduleloader.NewTenantMuxResolver(dynamicMuxBuilder)
 	}

@@ -26,16 +26,11 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/hostinventory"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/mcpserver"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -67,18 +62,15 @@ type DynamicActivityTenantResolver interface {
 type ModuleSpecConstructor func(*ParsedTOMLConfig, ModuleInfra) modules.ModuleSpec
 
 // ModuleInfra is modules.Infra plus what stays private to the loader. That is
-// the authorizer, the singletons whose types live in module packages, the
-// metadata-only flag and the construction options tests inject. A new platform
-// service goes on modules.Infra. A field here needs a reason a module must not
-// see it.
+// the authorizer, the tenant a build is for and the construction options
+// tests inject. A new platform service goes on modules.Infra, and a singleton
+// one module owns stays in that module's package. A field here needs a reason
+// a module must not see it.
 type ModuleInfra struct {
 	modules.Infra
 	// Authorizer wraps each tenant mux into its AuthorizedMux. Modules never
 	// see it, since their routes carry scopes through RegisterAuthorizedRoutes.
-	Authorizer                 authz.Authorizer
-	NodeRegistrySyncRunBuffers *noderegistry.SyncRunBuffers
-	NICoCallHomeDispatcher     nico.CallHomeDispatcher
-	metadataOnly               bool
+	Authorizer authz.Authorizer
 	// tenantID names the tenant a build is for and labels the loader's own
 	// warnings. Activity dispatch and the HTTP mux cache set it on their
 	// per-build copy, and the static loader leaves it empty. A module must not
@@ -94,7 +86,9 @@ type ModuleInfra struct {
 // produce valid starlark bindings; actual work is dispatched via activities to
 // the Temporal worker where real infra is available.
 func NoopModuleInfra() ModuleInfra {
-	return ModuleInfra{Infra: modules.NoopInfra(), metadataOnly: true}
+	infra := ModuleInfra{Infra: modules.NoopInfra()}
+	infra.MetadataOnly = true
+	return infra
 }
 
 type DynamicDefinitionOption func(*dynamicDefinitionOptions)
@@ -198,27 +192,6 @@ func moduleSpecs(
 // ModuleInfra carries what differs between them.
 // TODO: delete once every module registers itself.
 var defaultModuleSpecConstructors = []ModuleSpecConstructor{
-	NewModuleSpec("claim", func(cfg *claim.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		// Metadata extraction never executes claim activities. Keep the pool
-		// requirement for runtime construction without changing the parsed config.
-		if infra.metadataOnly && cfg != nil {
-			metadataConfig := *cfg
-			metadataConfig.EnableDurableClaims = false
-			cfg = &metadataConfig
-		}
-		return claim.New(cfg, w, infra.Pool, infra.Logger)
-	}),
-
-	NewModuleSpec("nico", func(cfg *nico.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if infra.NICoCallHomeDispatcher == nil {
-			if infra.metadataOnly {
-				return nico.NewModule(cfg, w, nico.WithTenantWorkflowExecutor(infra.TenantWorkflowExecutor), nico.WithCallHomeBindingsOnly())
-			}
-			return nico.NewModule(cfg, w, nico.WithTenantWorkflowExecutor(infra.TenantWorkflowExecutor))
-		}
-		return nico.NewModule(cfg, w, nico.WithTenantWorkflowExecutor(infra.TenantWorkflowExecutor), nico.WithCallHomeDispatcher(infra.NICoCallHomeDispatcher))
-	}),
-
 	NewModuleSpec("mqtt", func(cfg *mqtt.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		signalstoreModule, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
 		if err != nil {
@@ -232,26 +205,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 			opts = append(opts, mqtt.WithMachineStateWorkflowStarter(infra.Store, w.TaskQueue(), executeWorkflow))
 		}
 		return mqtt.NewModule(cfg, w, signalstoreModule, infra.Logger, opts...)
-	}),
-
-	// A single-tenant deployment always builds noderegistry: ssh, slurm and
-	// most hardware modules depend on it, and its table only tunes it. A
-	// tenant opts in with the table, since the module adds a navigation entry.
-	NewAlwaysLoadedModuleSpec("noderegistry", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		nrCfg, err := getConfig[noderegistry.ModuleConfig](parsed, "noderegistry")
-		switch {
-		case errors.Is(err, ErrModuleNotFound) && infra.Core == nil:
-			return nil, fmt.Errorf("%w: %q", modules.ErrDependencyNotConfigured, "noderegistry")
-		case errors.Is(err, ErrModuleNotFound):
-			// No table on a single-tenant deployment: NewModule applies the defaults.
-		case err != nil:
-			return nil, err
-		}
-		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
-		if err != nil {
-			return nil, err
-		}
-		return noderegistry.NewModule(w, infra.Pool, metricsMod, infra.Store, knowledge.New(infra.Pool), nrCfg, resolveClusterID(parsed), infra.NodeRegistrySyncRunBuffers, infra.TenantWorkflowExecutor)
 	}),
 }
 
@@ -343,7 +296,7 @@ func configuredButUnloadable(parsed *ParsedTOMLConfig, name string, err error) e
 // build. Only builds that run modules log: metadata-only builds mostly hold a
 // discard logger and would use up the one warning.
 func (infra ModuleInfra) unresolvedNameWarning(parsed *ParsedTOMLConfig) func(setting, name string) {
-	if infra.metadataOnly {
+	if infra.MetadataOnly {
 		return nil
 	}
 	return func(setting, name string) {
@@ -662,13 +615,9 @@ const (
 
 // activityDispatchInfra is the infra activity dispatch builds modules with.
 // Activities execute module I/O, so construction must reject missing process
-// dependencies even when infra originated from NoopModuleInfra. The sync-run
-// buffers are set once here, so every dispatch shares them.
+// dependencies even when infra originated from NoopModuleInfra.
 func activityDispatchInfra(infra ModuleInfra) ModuleInfra {
-	infra.metadataOnly = false
-	if infra.NodeRegistrySyncRunBuffers == nil {
-		infra.NodeRegistrySyncRunBuffers = noderegistry.NewSyncRunBuffers()
-	}
+	infra.MetadataOnly = false
 	return infra
 }
 

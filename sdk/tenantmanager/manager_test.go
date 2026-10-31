@@ -903,7 +903,8 @@ func TestTenantManager_StaticUIRegistry(t *testing.T) {
 
 		names := moduleNamesWithoutCore(info.UIRegistry)
 		slices.Sort(names)
-		wantNames := []string{"dynamic-mod", "featureflags"}
+		// featureflags and noderegistry load on every tenant.
+		wantNames := []string{"dynamic-mod", "featureflags", "noderegistry"}
 		if !slices.Equal(names, wantNames) {
 			t.Errorf("got module names %v, want %v", names, wantNames)
 		}

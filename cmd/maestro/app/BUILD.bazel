@@ -17,6 +17,7 @@ go_library(
         "//moduleloader",
         "//modules",
         "//modules/history",
+        "//modules/nico",
         "//modules/noderegistry",
         "//modules/slurm",
         "//modules/slurm/slurmseed",

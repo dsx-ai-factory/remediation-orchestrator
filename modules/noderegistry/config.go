@@ -12,3 +12,8 @@ type ModuleConfig struct {
 func (mc ModuleConfig) Validate() error {
 	return nil
 }
+
+// AutoLoad marks noderegistry as present on every tenant: ssh, slurm and
+// most hardware modules load it as a hard dependency, and its table only
+// tunes it.
+func (ModuleConfig) AutoLoad() bool { return true }

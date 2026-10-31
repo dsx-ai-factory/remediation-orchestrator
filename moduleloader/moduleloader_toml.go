@@ -15,10 +15,7 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
@@ -81,8 +78,7 @@ type ModuleLoadResult struct {
 }
 
 type moduleLoadOptions struct {
-	constructors           map[string]modules.Constructor
-	nicoCallHomeDispatcher nico.CallHomeDispatcher
+	constructors map[string]modules.Constructor
 }
 
 // ModuleLoadOption supplies construction-only module dependencies.
@@ -102,14 +98,6 @@ func WithConstructorForTest[T any, PT interface {
 			loadOptions.constructors = map[string]modules.Constructor{}
 		}
 		loadOptions.constructors[name] = modules.NewConstructor(name, construct)
-	}
-}
-
-// WithNICoCallHomeDispatcher supplies the process-level Agent session router
-// to NICo modules that opt into outbound Agent connections.
-func WithNICoCallHomeDispatcher(dispatcher nico.CallHomeDispatcher) ModuleLoadOption {
-	return func(loadOptions *moduleLoadOptions) {
-		loadOptions.nicoCallHomeDispatcher = dispatcher
 	}
 }
 
@@ -159,10 +147,7 @@ type moduleConfigValidator func(*ParsedTOMLConfig, string) error
 // A table that is neither registered, a member of a registered family, nor in
 // this map is not validated at onboarding.
 var staticModuleConfigValidators = map[string]moduleConfigValidator{
-	"mqtt":         validateModuleConfig[mqtt.ModuleConfig],
-	"claim":        validateModuleConfig[claim.ModuleConfig],
-	"noderegistry": validateModuleConfig[noderegistry.ModuleConfig],
-	"nico":         validateModuleConfig[nico.ModuleConfig],
+	"mqtt": validateModuleConfig[mqtt.ModuleConfig],
 }
 
 func validateConfiguredModuleConfig(config *ParsedTOMLConfig, name string) error {
@@ -254,8 +239,7 @@ func NewModulesFromParsedTOMLConfig(
 			Config:                 c,
 			Core:                   m,
 		},
-		NICoCallHomeDispatcher: loadOptions.nicoCallHomeDispatcher,
-		constructors:           loadOptions.constructors,
+		constructors: loadOptions.constructors,
 	}
 
 	specs := moduleSpecs(parsedTOMLConfig, infra)
