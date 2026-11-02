@@ -46,7 +46,15 @@ func TestMain(m *testing.M) {
 			<-ctx.Done()
 			os.Exit(1)
 		}
-		if err := Worker(ctx, os.Args[2:], os.Stderr, nil); err != nil {
+		preparePostgreSQL := func(context.Context, io.Writer) error {
+			// Preparing twice would violate the shared template's synchronization.
+			marker, err := os.OpenFile(filepath.Join(os.Args[8], "prepared"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return err
+			}
+			return marker.Close()
+		}
+		if err := Worker(ctx, os.Args[2:], os.Stderr, nil, preparePostgreSQL); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)

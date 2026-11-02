@@ -30,6 +30,11 @@ func (e *execution) migratedTemplate() (string, error) {
 	if path, readErr := os.ReadFile(ready); !errors.Is(readErr, os.ErrNotExist) {
 		return string(path), readErr
 	}
+	if e.PreparePostgreSQL != nil {
+		if err = e.PreparePostgreSQL(e.ctx, e.Log); err != nil {
+			return "", err
+		}
+	}
 	instance, err := postgres.Start(e.ctx, postgres.Config{BinariesPath: e.PostgreSQLBinaries, TempDir: e.PostgreSQLTemplates})
 	if err != nil {
 		return "", err

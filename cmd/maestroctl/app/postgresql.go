@@ -48,6 +48,23 @@ func postgreSQLDirectory(cacheRoot string) string {
 	return filepath.Join(cacheRoot, "maestroctl", "postgresql-"+postgreSQLVersion+"-"+runtime.GOOS+"-"+runtime.GOARCH)
 }
 
+func preparePostgreSQL(ctx context.Context, stderr io.Writer) error {
+	pin, ok := postgreSQLPins[runtime.GOOS+"/"+runtime.GOARCH]
+	if !ok {
+		return fmt.Errorf("scripts test does not support PostgreSQL on %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	repository := os.Getenv("MAESTROCTL_POSTGRESQL_REPOSITORY")
+	if repository == "" {
+		repository = defaultPostgreSQLRepository
+	}
+	cacheRoot, err := os.UserCacheDir()
+	if err != nil {
+		return err
+	}
+	_, err = installPostgreSQL(ctx, stderr, repository, cacheRoot, pin)
+	return err
+}
+
 // installPostgreSQL returns the cached PostgreSQL tree, downloading the pinned
 // jar from a Maven repository only when the tree is not cached yet. The tree is
 // renamed into place, so it exists only when complete.

@@ -130,6 +130,8 @@ def test_database():
     env.sql.execute("insert into marker values (42)")
     assert.eq(env.sql.query("select value from marker"), [{"value": 42}])
     env.call("example.star", "answer").replay()
+def test_database_two():
+    test_database()
 `,
 	} {
 		path := filepath.Join(root, filepath.FromSlash(name))
@@ -150,7 +152,7 @@ def test_database():
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}
-	for _, id := range []string{"tests/postgresql_test.star::test_plain", "tests/postgresql_test.star::test_database"} {
+	for _, id := range []string{"tests/postgresql_test.star::test_plain", "tests/postgresql_test.star::test_database", "tests/postgresql_test.star::test_database_two"} {
 		if !strings.Contains(string(output), "PASS "+id) {
 			t.Fatalf("%s did not pass:\n%s", id, output)
 		}

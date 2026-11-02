@@ -32,7 +32,10 @@ type Execution struct {
 	// first case that needs a database migrates one for the others to copy.
 	// Empty migrates each database.
 	PostgreSQLTemplates string
-	Log                 io.Writer
+	// PreparePostgreSQL installs binaries on demand, under the template lock
+	// when cases share a migrated database.
+	PreparePostgreSQL func(context.Context, io.Writer) error
+	Log               io.Writer
 	// GRPCFakes lists the modules test.environment can point at a
 	// test.grpc_fake through its grpc_fakes argument.
 	GRPCFakes GRPCFakes
@@ -162,7 +165,7 @@ func (e *execution) Error(args ...interface{}) {
 
 // Worker writes a result only after cleanup has finished. stdout is not a
 // protocol: scripts, native services, and loggers may all write to it.
-func Worker(ctx context.Context, args []string, log io.Writer, grpcFakes GRPCFakes) error {
+func Worker(ctx context.Context, args []string, log io.Writer, grpcFakes GRPCFakes, preparePostgreSQL func(context.Context, io.Writer) error) error {
 	if len(args) != 8 {
 		return errors.New("invalid internal script-test invocation")
 	}
@@ -174,7 +177,10 @@ func Worker(ctx context.Context, args []string, log io.Writer, grpcFakes GRPCFak
 		return errors.New("invalid case timeout")
 	}
 	test := Case{File: args[1], Name: args[2], Timeout: timeout}
-	err = Execute(ctx, test, Execution{Root: args[0], Directory: args[4], PostgreSQLBinaries: args[5], PostgreSQLTemplates: args[6], Log: log, GRPCFakes: grpcFakes})
+	err = Execute(ctx, test, Execution{
+		Root: args[0], Directory: args[4], PostgreSQLBinaries: args[5], PostgreSQLTemplates: args[6],
+		PreparePostgreSQL: preparePostgreSQL, Log: log, GRPCFakes: grpcFakes,
+	})
 	outcome := caseOutcome{}
 	if err != nil {
 		outcome.Error = err.Error()

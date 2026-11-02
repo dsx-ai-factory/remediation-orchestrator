@@ -194,6 +194,10 @@ func (e *execution) environment(thread *starlark.Thread, _ *starlark.Builtin, ar
 		if template, err = e.migratedTemplate(); err != nil {
 			return nil, err
 		}
+	} else if !mockDB && e.PreparePostgreSQL != nil {
+		if err := e.PreparePostgreSQL(e.ctx, e.Log); err != nil {
+			return nil, err
+		}
 	}
 	timeout := defaultTimeout
 	if deadline, ok := e.ctx.Deadline(); ok {

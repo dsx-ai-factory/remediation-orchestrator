@@ -30,7 +30,7 @@ func Run(grpcFakes scripttest.GRPCFakes) {
 
 	var err error
 	if len(os.Args) > 1 && os.Args[1] == "__script-test-case" {
-		err = scripttest.Worker(ctx, os.Args[2:], os.Stderr, grpcFakes)
+		err = scripttest.Worker(ctx, os.Args[2:], os.Stderr, grpcFakes, preparePostgreSQL)
 	} else {
 		err = run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	}

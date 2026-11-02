@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -27,8 +26,9 @@ func newTestCommand(stdout, stderr io.Writer) *ffcli.Command {
 	return &ffcli.Command{
 		Name: "test", ShortUsage: "maestroctl scripts test [flags] [test-file-or-directory ...]",
 		ShortHelp: "Run Starlark script tests in isolated processes.", FlagSet: flags,
-		LongHelp: `The first run downloads PostgreSQL into the user cache directory from the
-Maven repository in MAESTROCTL_POSTGRESQL_REPOSITORY (default Maven Central).
+		LongHelp: `Tests that request a real database download PostgreSQL into the user cache
+directory from MAESTROCTL_POSTGRESQL_REPOSITORY (default Maven Central).
+Tests using mock_db=True or no database do not download PostgreSQL.
 
 EXAMPLES
   # Every test in the repository
@@ -53,25 +53,13 @@ EXAMPLES
 			if err != nil {
 				return err
 			}
-			pin, ok := postgreSQLPins[runtime.GOOS+"/"+runtime.GOARCH]
-			if !ok {
-				return fmt.Errorf("scripts test does not support %s/%s", runtime.GOOS, runtime.GOARCH)
-			}
-			repository := os.Getenv("MAESTROCTL_POSTGRESQL_REPOSITORY")
-			if repository == "" {
-				repository = defaultPostgreSQLRepository
-			}
 			cacheRoot, err := os.UserCacheDir()
-			if err != nil {
-				return err
-			}
-			assets, err := installPostgreSQL(ctx, stderr, repository, cacheRoot, pin)
 			if err != nil {
 				return err
 			}
 			return scripttest.Run(ctx, scripttest.Options{
 				Root: *root, Paths: args, Filter: *filter, Timeout: *timeout,
-				Jobs: *jobs, JUnit: *junit, Executable: executable, PostgreSQLBinaries: assets,
+				Jobs: *jobs, JUnit: *junit, Executable: executable, PostgreSQLBinaries: postgreSQLDirectory(cacheRoot),
 			}, stdout)
 		},
 	}

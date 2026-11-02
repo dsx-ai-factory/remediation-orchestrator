@@ -22,8 +22,12 @@ rejected. Directory discovery does not follow symlinked directories. Explicitly
 named `.star` files need not have the `_test.star` suffix. No selected tests is
 an error.
 
-The first run downloads the pinned PostgreSQL 16.8.0 jar, even when no selected
-test uses a database. It comes from the Maven repository in
+Tests using `mock_db=True` or no database do not download PostgreSQL. The first
+test environment requesting a real database downloads the pinned PostgreSQL
+16.8.0 jar. Preparation uses the shared database template lock, so concurrent
+tests reuse the installed binaries and migrated template.
+The requesting test's timeout includes binary preparation.
+The jar comes from the Maven repository in
 `MAESTROCTL_POSTGRESQL_REPOSITORY` (default `https://repo1.maven.org/maven2`).
 The command checks its SHA-256 and unpacks it under the user cache directory
 (`maestroctl/postgresql-16.8.0-<os>-<arch>`), and later runs reuse that tree. For

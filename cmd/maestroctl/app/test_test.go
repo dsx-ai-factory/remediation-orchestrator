@@ -20,25 +20,28 @@ func TestMain(m *testing.M) {
 }
 
 func TestRunScriptTests(t *testing.T) {
-	// A cached tree skips the download; these cases never start PostgreSQL.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	// Mocked and filtered-out database tests must not consult the repository.
+	t.Setenv("MAESTROCTL_POSTGRESQL_REPOSITORY", ":invalid")
 	cacheRoot, err := os.UserCacheDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	pgCtl := filepath.Join(postgreSQLDirectory(cacheRoot), "bin", "pg_ctl")
-	if err = os.MkdirAll(filepath.Dir(pgCtl), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(pgCtl, nil, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
 	root := t.TempDir()
 	file := filepath.Join(root, "example_test.star")
-	source := "load(\"maestro_test\", \"assert\")\ndef test_pass():\n    print(\"pass log\")\n    assert.eq(1, 1)\ndef test_fail():\n    print(\"fail log\")\n    assert.eq(1, 2)\n"
+	source := `load("maestro_test", "test", "assert")
+def test_pass():
+    print("pass log")
+    env = test.environment(mock_db=True, scripts={"example.star": "def answer():\n    return 42\n"})
+    assert.eq(env.call("example.star", "answer").value, 42)
+def test_fail():
+    print("fail log")
+    assert.eq(1, 2)
+def test_database():
+    test.environment(scripts={"example.star": "def answer():\n    return 42\n"})
+`
 	if err := os.WriteFile(file, []byte(source), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +64,9 @@ func TestRunScriptTests(t *testing.T) {
 		if strings.Contains(output, "pass log") || !strings.Contains(output, "fail log") {
 			t.Fatalf("want only the failing case's log:\n%s", output)
 		}
+		if !strings.Contains(output, "MAESTROCTL_POSTGRESQL_REPOSITORY is not a valid URL") {
+			t.Fatalf("missing database preparation failure:\n%s", output)
+		}
 	}
 	for _, flags := range [][]string{{"--jobs", "0"}, {"--timeout", "0"}, {"--timeout", "-1s"}, {"--filter", "["}} {
 		args := append([]string{"scripts", "test", "--repository", root}, flags...)
@@ -68,5 +74,8 @@ func TestRunScriptTests(t *testing.T) {
 		if err := run(t.Context(), args, &stdout, &stderr); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
+	}
+	if _, err := os.Stat(postgreSQLDirectory(cacheRoot)); !os.IsNotExist(err) {
+		t.Fatalf("PostgreSQL cache was created: %v", err)
 	}
 }
