@@ -63,6 +63,9 @@ type applier struct {
 	cFloor    uint64
 	pollEvery time.Duration
 	logger    *slog.Logger
+	// maxRecordBytes is cdc_max_record_bytes: every change's record goes
+	// through fitRecord (cdc_record_size.go) before ingest. 0 = no cap.
+	maxRecordBytes int64
 
 	// openStream opens the ingest stream for a delta table; nil means zb.OpenStream.
 	openStream func(deltaTable string) (ingestStream, error)
@@ -505,7 +508,8 @@ func (a *applier) applySegment(ctx context.Context, key string, data []byte) (in
 }
 
 // applyChanges ingests one transaction's changes in order, returning how many
-// were ingested (out-of-scope tables and NULL-key rows are skipped).
+// were ingested (out-of-scope tables and NULL-key rows are skipped; a record
+// over maxRecordBytes is shrunk by fitRecord and still counts).
 func (a *applier) applyChanges(ctx context.Context, changes []decodedChange) (int, error) {
 	applied := 0
 	for _, ch := range changes {
@@ -533,9 +537,12 @@ func (a *applier) applyChanges(ctx context.Context, changes []decodedChange) (in
 			}
 			a.ensured[plan.deltaTable] = true
 		}
-		payload, mErr := json.Marshal(rec)
+		payload, oversized, mErr := fitRecord(rec, plan.keyCols, a.maxRecordBytes)
 		if mErr != nil {
-			return applied, fmt.Errorf("marshal change: %w", mErr)
+			return applied, fmt.Errorf("marshal change for %s: %w", ch.Table, mErr)
+		}
+		if oversized != nil {
+			logOversizedRecord(a.logger, "stream", ch.Table, rec, plan.keyCols, oversized, a.maxRecordBytes)
 		}
 		if _, iErr := st.IngestRecordOffset(string(payload)); iErr != nil {
 			return applied, fmt.Errorf("ingest change into %s: %w", plan.deltaTable, iErr)

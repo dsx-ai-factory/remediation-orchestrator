@@ -255,7 +255,7 @@ func (c *cdcController) bootstrapSeed(ctx context.Context) error {
 		return fmt.Errorf("RO seed pool: %w", err)
 	}
 	defer seedPool.Close()
-	sd := &seeder{zb: zb, logger: c.logger, maxFlushBytes: c.mc.CDCSeedMaxFlushBytes, systemID: m.SystemID}
+	sd := &seeder{zb: zb, logger: c.logger, maxFlushBytes: c.mc.CDCSeedMaxFlushBytes, maxRecordBytes: c.mc.CDCMaxRecordBytes, systemID: m.SystemID}
 	// Seed checkpoints live in THIS RUN's namespace (cdc_seed_ckpt.go): run GC
 	// cleans them with everything else and a fresh run starts clean. Fail-open
 	// end to end — if the change-log cannot be opened, seed without
@@ -428,9 +428,10 @@ func (c *cdcController) applierRun(ctx context.Context) error {
 	}
 	ap := &applier{
 		cl: cl, zb: zb, sm: sm, plans: planByTable,
-		cFloor:    uint64(consistent),
-		pollEvery: time.Duration(max(c.mc.CDCPollSeconds, 1)) * time.Second,
-		logger:    c.logger,
+		cFloor:         uint64(consistent),
+		pollEvery:      time.Duration(max(c.mc.CDCPollSeconds, 1)) * time.Second,
+		logger:         c.logger,
+		maxRecordBytes: c.mc.CDCMaxRecordBytes,
 	}
 	c.logger.Info("CDC applier running", slog.String("run_id", m.RunID), slog.String("C", m.ConsistentLSN))
 	return ap.run(ctx)

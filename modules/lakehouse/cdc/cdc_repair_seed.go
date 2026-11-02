@@ -16,7 +16,6 @@ package cdc
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -133,7 +132,7 @@ func (s *seeder) seedTableIncremental(ctx context.Context, roPool *pgxpool.Pool,
 			if noDeadline {
 				deadline = time.Time{}
 			}
-			n, cut, ierr = s.ingestRows(rows, stream, c, pass, deadline)
+			n, cut, ierr = s.ingestRows(p, rows, stream, c, pass, deadline)
 			rows.Close()
 		}
 		_ = tx.Rollback(ctx) // read-only; release the snapshot promptly
@@ -193,10 +192,10 @@ func (s *seeder) seedTableIncremental(ctx context.Context, roPool *pgxpool.Pool,
 	return count, nil
 }
 
-// ingestRows drains rows into stream as seed records stamped at c with the
-// read's pass number. cut reports that the deadline expired before the rows
-// were exhausted.
-func (s *seeder) ingestRows(rows pgx.Rows, stream ingestStream, c uint64, pass int, deadline time.Time) (int, bool, error) {
+// ingestRows drains rows of table p into stream as seed records stamped at c
+// with the read's pass number. cut reports that the deadline expired before
+// the rows were exhausted.
+func (s *seeder) ingestRows(p *tablePlan, rows pgx.Rows, stream ingestStream, c uint64, pass int, deadline time.Time) (int, bool, error) {
 	fields := rows.FieldDescriptions()
 	n := 0
 	var flushBytes int64
@@ -214,9 +213,13 @@ func (s *seeder) ingestRows(rows pgx.Rows, stream ingestStream, c uint64, pass i
 			}
 			src[f.Name] = cdcFormatValueOID(vals[i], f.DataTypeOID)
 		}
-		payload, merr := json.Marshal(recordFromSeedPass(src, c, pass))
+		rec := recordFromSeedPass(src, c, pass)
+		payload, oversized, merr := fitRecord(rec, p.keyCols, s.maxRecordBytes)
 		if merr != nil {
 			return n, false, fmt.Errorf("marshal seed row: %w", merr)
+		}
+		if oversized != nil {
+			logOversizedRecord(s.logger, "repair-seed", p.srcTable, rec, p.keyCols, oversized, s.maxRecordBytes)
 		}
 		if _, ierr := stream.IngestRecordOffset(string(payload)); ierr != nil {
 			return n, false, fmt.Errorf("ingest seed row: %w", ierr)

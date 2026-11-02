@@ -57,6 +57,16 @@ type ModuleConfig struct {
 	// keyset chunk and at the end of every table.
 	CDCSeedMaxFlushBytes int64 `toml:"cdc_seed_max_flush_bytes"`
 
+	// Serialized-record cap for every Zerobus ingest (stream, seed, repair
+	// seed). The transport rejects a record above its 10 MiB message limit,
+	// and the rejection is permanent: the applier would retry the same
+	// segment for ever and replication for the whole environment would stop
+	// behind one oversized row. A record above the cap is shrunk instead
+	// (cdc_record_size.go): its largest non-key column values become NULL and
+	// the drop is logged with the row's key. 0 = default (9 MiB); keep it
+	// below the transport limit.
+	CDCMaxRecordBytes int64 `toml:"cdc_max_record_bytes"`
+
 	// Delta target schema for ALL CDC writes (raw tables, views, seed, the
 	// bootstrap TRUNCATE). Empty = share databricks_schema (local dev). Real
 	// environments MUST set a separate schema (values derive lakehouse_cdc_<env>).
@@ -146,6 +156,9 @@ func (mc *ModuleConfig) InitDefaults() {
 		if mc.CDCSlotMaxIdleSeconds == 0 {
 			mc.CDCSlotMaxIdleSeconds = 900 // notify when the slot hasn't confirmed for 15 min
 		}
+		if mc.CDCMaxRecordBytes == 0 {
+			mc.CDCMaxRecordBytes = cdcDefaultMaxRecordBytes
+		}
 		if mc.CDCChangeLogBackend == "" {
 			mc.CDCChangeLogBackend = "s3"
 		}
@@ -212,6 +225,9 @@ func (mc ModuleConfig) Validate() error {
 		}
 		if mc.CDCSlotBudgetBytes < 0 {
 			return fmt.Errorf("cdc_slot_budget_bytes must be >= 0, got %d", mc.CDCSlotBudgetBytes)
+		}
+		if mc.CDCMaxRecordBytes < 0 {
+			return fmt.Errorf("cdc_max_record_bytes must be >= 0 (0 = default %d), got %d", cdcDefaultMaxRecordBytes, mc.CDCMaxRecordBytes)
 		}
 	}
 	return nil

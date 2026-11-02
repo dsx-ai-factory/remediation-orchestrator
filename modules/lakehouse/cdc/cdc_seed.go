@@ -28,7 +28,6 @@ package cdc
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -62,6 +61,9 @@ type seeder struct {
 	zb            *zerobusClient
 	logger        *slog.Logger
 	maxFlushBytes int64 // if > 0, flush the Zerobus stream after every maxFlushBytes of ingested JSON within a read
+	// maxRecordBytes is cdc_max_record_bytes: every seed row's record goes
+	// through fitRecord (cdc_record_size.go) before ingest. 0 = no cap.
+	maxRecordBytes int64
 	// systemID is the source cluster's identity from the manifest; every seed
 	// snapshot asserts it (beginAssertedSeedTx). Empty for legacy manifests
 	// written before the identity was recorded — the compare is then skipped.
@@ -221,9 +223,12 @@ func (s *seeder) seedTable(ctx context.Context, roPool *pgxpool.Pool, c uint64, 
 				src[f.Name] = cdcFormatValueOID(vals[i], f.DataTypeOID)
 			}
 			rec := recordFromSeed(src, c)
-			payload, merr := json.Marshal(rec)
+			payload, oversized, merr := fitRecord(rec, p.keyCols, s.maxRecordBytes)
 			if merr != nil {
 				return n, lastKey, fmt.Errorf("marshal seed row: %w", merr)
+			}
+			if oversized != nil {
+				logOversizedRecord(s.logger, "seed", p.srcTable, rec, p.keyCols, oversized, s.maxRecordBytes)
 			}
 			if _, ierr := stream.IngestRecordOffset(string(payload)); ierr != nil {
 				return n, lastKey, fmt.Errorf("ingest seed row: %w", ierr)
