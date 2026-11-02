@@ -1151,6 +1151,9 @@ func (ms *MockStore) GetAllFeatureFlagsWithDetails(ctx context.Context, args *st
 		if flag.TenantUUID != tenantUUID || flag.DeletedAt != nil {
 			continue
 		}
+		if args.ExactFlagNameFilter != "" && flag.FlagName != args.ExactFlagNameFilter {
+			continue
+		}
 		if args.PartialFlagNameFilter != "" && !strings.Contains(strings.ToLower(flag.FlagName), strings.ToLower(args.PartialFlagNameFilter)) {
 			continue
 		}

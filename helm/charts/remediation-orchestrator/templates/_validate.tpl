@@ -176,6 +176,17 @@ value would be silently ignored. */ -}}
 {{- if $v.development.allowInsecureHttp }}{{ fail (printf "development.allowInsecureHttp applies only to auth.mode=dex; set it to false when auth.mode=%s" $v.auth.mode) }}{{ end }}
 {{- end }}
 
+{{- /* Only nvproxy and oidcProxy verify forwarded tokens; in another mode a set value would be
+silently ignored. */ -}}
+{{- if has $v.auth.mode (list "nvproxy" "oidcProxy") }}
+{{- if not $v.auth.trustedJwtIssuers }}{{ fail (printf "auth.mode=%s requires at least one auth.trustedJwtIssuers entry: the service verifies every forwarded token against them" $v.auth.mode) }}{{ end }}
+{{- $issuers := dict }}
+{{- range $v.auth.trustedJwtIssuers }}
+{{- if hasKey $issuers .issuer }}{{ fail (printf "auth.trustedJwtIssuers lists issuer %s more than once: the service accepts one entry per issuer" .issuer) }}{{ end }}
+{{- $_ := set $issuers .issuer true }}
+{{- end }}
+{{- else if $v.auth.trustedJwtIssuers }}{{ fail (printf "auth.trustedJwtIssuers must be empty when auth.mode=%s: only auth.mode=nvproxy and oidcProxy read it" $v.auth.mode) }}{{ end }}
+
 {{- /* Authorization. developmentNone renders none whatever authorizationProvider says, and its own
 checks above already keep siteAdminGroups empty and allowEmptySiteAdminGroups false. The empty-admin
 case is an explicit opt-in, and the flag must go once groups are set so it never lingers. */ -}}

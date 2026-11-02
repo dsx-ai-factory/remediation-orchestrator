@@ -82,7 +82,9 @@ remediation-orchestrator:
 
 The [Teleport reference](../../charts/remediation-orchestrator/README.md#teleport) lists
 the optional Teleport settings. For nvproxy or oidcProxy, set `auth.mode` to that mode,
-remove the `teleport` block and select the proxy's pods in `ingressPeers`. The proxy must
+remove the `teleport` block, list the issuers whose tokens the proxy forwards in
+`auth.trustedJwtIssuers` ([trusted JWT issuers](../../charts/remediation-orchestrator/README.md#trusted-jwt-issuers))
+and select the proxy's pods in `ingressPeers`. The proxy must
 authenticate every request and set or strip every credential that NRO reads in that mode
 ([proxy credential requirements](../../charts/remediation-orchestrator/README.md#oidcproxy)).
 The chart cannot check the proxy's policy.

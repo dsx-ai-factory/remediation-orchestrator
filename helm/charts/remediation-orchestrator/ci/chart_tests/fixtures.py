@@ -11,9 +11,11 @@ from nrotest.chart import merge_json
 
 # A proxy auth mode with its NetworkPolicy peer and the Dex keys BASE sets cleared.
 PROXY_COMMON = '{"networkPolicy":{"enabled":true,"ingressPeers":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"edge"}}}]},"auth":{"dex":{"backendUrl":"","existingSecret":""}}}'
-NVPROXY = merge_json(PROXY_COMMON, '{"auth":{"mode":"nvproxy"}}')
+# The token issuers that nvproxy and oidcProxy require.
+TRUSTED_JWT_ISSUERS = '[{"issuer":"https://idp.example.org","audience":"remediation-orchestrator","jwksUrl":"https://idp.example.org/keys"}]'
+NVPROXY = merge_json(PROXY_COMMON, '{"auth":{"mode":"nvproxy","trustedJwtIssuers":' + TRUSTED_JWT_ISSUERS + "}}")
 TELEPORT = merge_json(
     PROXY_COMMON,
     '{"auth":{"mode":"teleport","teleport":{"appName":"remediation-orchestrator","issuer":"teleport.example.org"}}}',
 )
-OIDC_PROXY = merge_json(PROXY_COMMON, '{"auth":{"mode":"oidcProxy"}}')
+OIDC_PROXY = merge_json(PROXY_COMMON, '{"auth":{"mode":"oidcProxy","trustedJwtIssuers":' + TRUSTED_JWT_ISSUERS + "}}")

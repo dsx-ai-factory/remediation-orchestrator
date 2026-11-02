@@ -376,6 +376,7 @@
                 "allowEmptySiteAdminGroups",
                 "mode",
                 "siteAdminGroups",
+                "trustedJwtIssuers",
                 "teleport",
                 "dex"
             ],
@@ -405,6 +406,28 @@
                         "pattern": "^[^,\\s]([^,]*[^,\\s])?$"
                     }
                 },
+                "trustedJwtIssuers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["issuer", "audience", "jwksUrl"],
+                        "properties": {
+                            "issuer": {
+                                "type": "string",
+                                "pattern": "^\\S+$"
+                            },
+                            "audience": {
+                                "type": "string",
+                                "pattern": "^\\S+$"
+                            },
+                            "jwksUrl": {
+                                "type": "string",
+                                "pattern": "^https://[^\\s/?#@]+(/[^\\s?#]*)?$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\]|[^\\s/?#@:]+\\.svc(\\.cluster\\.local)?)(:[0-9]+)?(/[^\\s?#]*)?$"
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
                 "teleport": {
                     "type": "object",
                     "required": [
@@ -432,7 +455,7 @@
                         },
                         "jwksUrl": {
                             "type": "string",
-                            "pattern": "^$|^https://[^\\s/?#@]+(/[^\\s?#]*)?$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]+)?(/[^\\s?#]*)?$"
+                            "pattern": "^$|^https://[^\\s/?#@]+(/[^\\s?#]*)?$|^http://(localhost|127\\.0\\.0\\.1|\\[::1\\]|[^\\s/?#@:]+\\.svc(\\.cluster\\.local)?)(:[0-9]+)?(/[^\\s?#]*)?$"
                         },
                         "clusterDomain": {
                             "type": "string",

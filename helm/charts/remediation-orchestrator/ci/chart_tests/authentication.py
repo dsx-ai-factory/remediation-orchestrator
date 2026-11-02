@@ -12,6 +12,9 @@ from nrotest.helpers import check, has, lacks
 
 from .fixtures import NVPROXY, OIDC_PROXY, TELEPORT
 
+# auth.trustedJwtIssuers as the chart renders it: toJson sorts the keys and the value is quoted.
+TRUSTED_JWT_ISSUERS_ENV = '[{\\"audience\\":\\"remediation-orchestrator\\",\\"issuer\\":\\"https://idp.example.org\\",\\"jwksUrl\\":\\"https://idp.example.org/keys\\"}]'
+
 NRO_SVC = "custom-remediation-orchestrator"
 NGINX_SVC = "custom-remediation-orchestrator-nginx"
 
@@ -54,6 +57,7 @@ def test_nvproxy_and_teleport_modes():
         "MAESTRO_DEX_GRPC_ADDR=",
         "MAESTRO_AUTH_REDIRECT_URL=",
         "MAESTRO_DEX_CLIENT_SECRET=",
+        "MAESTRO_TRUSTED_JWT_ISSUERS=" + TRUSTED_JWT_ISSUERS_ENV,
     ]:
         name, value = pair.split("=", 1)
         has_env(nvproxy, name, value)
@@ -192,7 +196,7 @@ it migrates the schema and prepares Temporal.""",
     lacks(s.out, "WARNING")
     has(s.out, "port-forward --address 127.0.0.1 service/custom-remediation-orchestrator 6787:6787")
 
-    # oidcProxy: the proxy validates the token; OIDC bearer and the NVProxy cookie are trusted.
+    # oidcProxy: the OIDC bearer token, the NVProxy header and the cookie are verified against the trusted issuers.
     oidc_proxy = s.render(OIDC_PROXY)
     for pair in [
         "MAESTRO_ENABLE_OIDC_AUTH=true",
@@ -207,6 +211,7 @@ it migrates the schema and prepares Temporal.""",
         "MAESTRO_DEX_GRPC_ADDR=",
         "MAESTRO_AUTH_REDIRECT_URL=",
         "MAESTRO_DEX_CLIENT_SECRET=",
+        "MAESTRO_TRUSTED_JWT_ISSUERS=" + TRUSTED_JWT_ISSUERS_ENV,
     ]:
         name, value = pair.split("=", 1)
         has_env(oidc_proxy, name, value)
@@ -235,9 +240,11 @@ and X-Nvproxy-Auth-Token headers and the nvproxyIdToken cookie on every request.
     has(s.out, "The service answers users only through Teleport;")
     lacks(s.out, "port-forward --address")
 
-    # Other modes keep OIDC off.
+    # Other modes keep OIDC off, and only the modes that verify forwarded tokens get issuers.
     for out in [base, nvproxy, teleport, local_out]:
         has_env(out, "MAESTRO_ENABLE_OIDC_AUTH", "false")
+    for out in [base, teleport, local_out]:
+        lacks(out, "MAESTRO_TRUSTED_JWT_ISSUERS")
 
     # The proxy's policy attaches to the HTTPRoute, and the Temporal UI proxy may sit behind it.
     s.render(OIDC_PROXY, files=ROUTE)

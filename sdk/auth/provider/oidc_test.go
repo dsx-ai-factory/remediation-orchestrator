@@ -16,7 +16,8 @@ import (
 )
 
 func TestOIDCAuthenticate(t *testing.T) {
-	rawToken := makeTestToken(t, jwt.MapClaims{
+	issuer := newTestIssuer(t)
+	rawToken := makeTestToken(t, issuer, jwt.MapClaims{
 		"azp":    "script-manager",
 		"email":  "service@example.com",
 		"groups": []any{"script-operators"},
@@ -26,7 +27,7 @@ func TestOIDCAuthenticate(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	request.Header.Set("Authorization", "Bearer "+rawToken)
 
-	authn, handled := NewOIDC(slogt.New(t)).Authenticate(request)
+	authn, handled := newOIDCBearer(newTestTrustedIssuers(t, issuer), slogt.New(t)).Authenticate(request)
 
 	if !handled || authn == nil {
 		t.Fatal("expected OIDC authentication")
@@ -61,6 +62,13 @@ func TestOIDCAuthenticate(t *testing.T) {
 }
 
 func TestOIDCCredentialHandling(t *testing.T) {
+	issuer := newTestIssuer(t)
+	validClaims := jwt.MapClaims{
+		"iss":   issuer.IssuerURL(),
+		"aud":   testTrustedAudience,
+		"email": "admin@example.com",
+		"exp":   time.Now().Add(time.Hour).Unix(),
+	}
 	tests := []struct {
 		name        string
 		header      string
@@ -72,9 +80,11 @@ func TestOIDCCredentialHandling(t *testing.T) {
 		{name: "malformed bearer", header: "Bearer not-a-jwt", wantHandled: true},
 		{
 			name:        "bearer without identity",
-			header:      "Bearer " + makeTestToken(t, jwt.MapClaims{"exp": time.Now().Add(time.Hour).Unix()}),
+			header:      "Bearer " + makeTestToken(t, issuer, jwt.MapClaims{"exp": time.Now().Add(time.Hour).Unix()}),
 			wantHandled: true,
 		},
+		{name: "forged bearer", header: "Bearer " + forgeTestToken(t, validClaims), wantHandled: true},
+		{name: "untrusted key", header: "Bearer " + makeTestToken(t, newTestIssuer(t), validClaims), wantHandled: true},
 	}
 
 	for _, tt := range tests {
@@ -84,7 +94,7 @@ func TestOIDCCredentialHandling(t *testing.T) {
 				request.Header.Set("Authorization", tt.header)
 			}
 
-			authn, handled := NewOIDC(slogt.New(t)).Authenticate(request)
+			authn, handled := newOIDCBearer(newTestTrustedIssuers(t, issuer), slogt.New(t)).Authenticate(request)
 
 			if authn != nil {
 				t.Fatalf("Authenticate() = %+v, want nil", authn)
@@ -98,7 +108,7 @@ func TestOIDCCredentialHandling(t *testing.T) {
 
 func TestOIDCMalformedCredentialStopsProviderFallback(t *testing.T) {
 	chain := Chain{
-		NewOIDC(slogt.New(t)),
+		newOIDCBearer(newTestTrustedIssuers(t, newTestIssuer(t)), slogt.New(t)),
 		stubProvider{auth: authWithEmail("fallback@example.com"), recognized: true},
 	}
 	request := httptest.NewRequest(http.MethodGet, "/", nil)

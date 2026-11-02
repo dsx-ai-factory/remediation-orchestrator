@@ -269,6 +269,7 @@ func TestNewMaestroCallHomeServerRegistersServices(t *testing.T) {
 
 func TestTeleportAuthenticationWiring(t *testing.T) {
 	maestroConfig := &config.Config{
+		DisableNVProxyAuth: true,
 		EnableTeleportAuth: true,
 		TeleportIssuer:     "teleport.example.com",
 		TeleportAudience:   "http://maestro.example.com:80",
@@ -292,10 +293,16 @@ func TestTeleportAuthenticationWiring(t *testing.T) {
 }
 
 func TestOIDCAuthenticationWiring(t *testing.T) {
-	maestroConfig := &config.Config{EnableOIDCAuth: true}
+	maestroConfig := &config.Config{
+		EnableOIDCAuth:    true,
+		TrustedJWTIssuers: `[{"issuer":"https://issuer.example.org","audience":"maestro","jwksUrl":"https://issuer.example.org/keys"}]`,
+	}
 	authConfig := authConfigFromMaestro(maestroConfig)
 	if !authConfig.EnableOIDC {
 		t.Fatal("EnableOIDC = false, want true")
+	}
+	if authConfig.TrustedJWTIssuers != maestroConfig.TrustedJWTIssuers {
+		t.Fatalf("TrustedJWTIssuers = %q, want %q", authConfig.TrustedJWTIssuers, maestroConfig.TrustedJWTIssuers)
 	}
 
 	system, err := auth.Setup(t.Context(), authConfig, nil, http.NewServeMux(), slogt.New(t))

@@ -63,10 +63,13 @@ func (args DpuRecoveryArgs) validate() error {
 	}
 	if args.Action == "firmware" {
 		r := args.FirmwareRequest
-		if r == nil || r.Mode != dpuReprovisionSet || r.Cluster != args.DataHall || r.SiteID != args.SiteID ||
+		if r == nil || (r.Mode != dpuReprovisionSet && (r.Mode != "Restart" || r.Preservation == nil)) || r.Cluster != args.DataHall || r.SiteID != args.SiteID ||
 			r.HostMachineID != args.HostMachineID || r.IncidentKey != args.IncidentKey || !slices.Contains(args.DpuMachineIDs, r.DpuMachineID) ||
 			r.SubmittedAt.IsZero() || r.AcceptedAt.Before(r.SubmittedAt) {
 			return fmt.Errorf("firmware recovery requires the accepted Set receipt for this host, site, and data hall")
+		}
+		if r.Preservation != nil && (r.Mode != "Restart" || len(r.RepairPending) != len(args.DpuMachineIDs)) {
+			return fmt.Errorf("preserving recovery requires the complete accepted Restart request set")
 		}
 	}
 	if args.Action == "restart" && args.FirmwareRequest != nil {
@@ -156,15 +159,37 @@ func (a *activities) ReadDpuRecoveryActivity(ctx context.Context, args DpuRecove
 	if hostREST == nil || hostREST.ID != args.HostMachineID || hostREST.SiteID != args.SiteID {
 		return nil, dpuSafetyError("REST recovery host identity or site is mismatched")
 	}
-	if hostREST.Instance != nil || hostREST.InstanceID != "" || hostREST.TenantID != "" {
+	var preservation *DpuPreservationContract
+	if args.FirmwareRequest != nil {
+		preservation = args.FirmwareRequest.Preservation
+	}
+	if preservation == nil && (hostREST.Instance != nil || hostREST.InstanceID != "" || hostREST.TenantID != "") {
 		return nil, dpuSafetyError("assigned-host recovery requires an approved owning-tenant contract")
 	}
 	instances, err := admin.forge.FindInstanceByMachineID(ctx, &nicopb.MachineId{Id: args.HostMachineID})
 	if err != nil {
 		return nil, classifyDpuRecoveryReadError(err)
 	}
-	if instances == nil || len(instances.GetInstances()) != 0 {
+	if preservation == nil && (instances == nil || len(instances.GetInstances()) != 0) {
 		return nil, dpuSafetyError("attached or ambiguous recovery instance identity")
+	}
+	if preservation != nil {
+		if !strings.HasPrefix(host.GetState(), "Assigned/") {
+			return nil, dpuSafetyError("preserving recovery host left the assigned lifecycle")
+		}
+		if contractErr := preservation.validate(time.Now()); contractErr != nil {
+			return nil, dpuSafetyError(contractErr.Error())
+		}
+		version, versionErr := admin.forge.Version(ctx, &nicopb.VersionRequest{})
+		if versionErr != nil {
+			return nil, classifyDpuRecoveryReadError(versionErr)
+		}
+		if version.GetBuildVersion() != preservation.CoreBuildVersion {
+			return nil, dpuSafetyError("Core build differs from the qualified preservation contract")
+		}
+		if validationErr := validatePreservingInstance(hostREST, instances, preservation, args.HostMachineID); validationErr != nil {
+			return nil, validationErr
+		}
 	}
 	protected := false
 	if hostREST.Health != nil {
@@ -207,7 +232,12 @@ func (a *activities) ReadDpuRecoveryActivity(ctx context.Context, args DpuRecove
 		if inventory == nil || inventory.ID != id || inventory.HostMachineID != args.HostMachineID || inventory.SiteID != args.SiteID {
 			return nil, dpuSafetyError("recovery DPU inventory identity is mismatched")
 		}
-		reports, err := rest.MachineHealthReports(ctx, id)
+		var reports []*MachineHealthReport
+		if preservation != nil {
+			reports, err = admin.preservingHealthReports(ctx, id)
+		} else {
+			reports, err = rest.MachineHealthReports(ctx, id)
+		}
 		if err != nil {
 			return nil, classifyDpuRecoveryReadError(err)
 		}
@@ -225,12 +255,16 @@ func (a *activities) ReadDpuRecoveryActivity(ctx context.Context, args DpuRecove
 		}
 		request := pendingIDs[id]
 		requestedAt := time.Time{}
+		initiatedAt := time.Time{}
 		if timestamp := request.GetRequestedAt(); timestamp != nil && timestamp.CheckValid() == nil {
 			requestedAt = timestamp.AsTime()
 		}
+		if timestamp := request.GetInitiatedAt(); timestamp != nil && timestamp.CheckValid() == nil {
+			initiatedAt = timestamp.AsTime()
+		}
 		sample.Dpus = append(sample.Dpus, DpuRecoveryDpu{
 			ID: id, State: machine.GetState(), ObservedAt: observed,
-			Pending: request != nil, PendingRequestedAt: requestedAt, PendingFirmware: request.GetUpdateFirmware(), HealthReports: reports, Versions: versions,
+			Pending: request != nil, PendingRequestedAt: requestedAt, PendingInitiatedAt: initiatedAt, PendingFirmware: request.GetUpdateFirmware(), HealthReports: reports, Versions: versions,
 		})
 	}
 	// An upgrade on another DPU affects the same host; do not declare a restart

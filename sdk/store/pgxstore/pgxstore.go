@@ -517,6 +517,10 @@ func (p *PGXStore) GetAllFeatureFlagsWithDetails(ctx context.Context, args *stor
 		"offset":      (page - 1) * pageSize,
 	}
 
+	if args.ExactFlagNameFilter != "" {
+		whereConditions = append(whereConditions, "flag_name = @exact_flag_name")
+		namedArgs["exact_flag_name"] = args.ExactFlagNameFilter
+	}
 	if args.PartialFlagNameFilter != "" {
 		whereConditions = append(whereConditions, "flag_name ~* @partial_flag_name")
 		namedArgs["partial_flag_name"] = args.PartialFlagNameFilter

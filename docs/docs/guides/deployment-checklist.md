@@ -237,9 +237,9 @@ the service on a trusted network until they are configured.
 
 The legacy proxy-auth provider is disabled by default
 (`MAESTRO_DISABLE_NVPROXY_AUTH=true`). When explicitly enabled, it reads identity
-claims from the `X-Nvproxy-Auth-Token` header and `nvproxyIdToken` cookie
-without verifying their signatures. RBAC does not make unverified identity claims
-trustworthy.
+claims from the `X-Nvproxy-Auth-Token` header and `nvproxyIdToken` cookie, and
+accepts a token only when it verifies against an entry of
+`MAESTRO_TRUSTED_JWT_ISSUERS`.
 
 Enable this adapter only when a trusted validating proxy is the only reachable
 ingress and strips caller-supplied copies of both credentials before issuing
@@ -248,13 +248,20 @@ Teleport, and Kubernetes authentication profiles, as well as direct access.
 
 :::
 
-**Migration: NVProxy authentication is now opt-in.**
+**Migration: legacy proxy authentication is now opt-in.**
 
-Before upgrading a deployment that relies on NVProxy authentication, explicitly
-set `MAESTRO_DISABLE_NVPROXY_AUTH=false` or `--disable-nvproxy-auth=false` only
-when the ingress guarantee above is met. The adapter trusts the proxy's identity
-information; opting in does not add cryptographic verification. Otherwise, leave
-it disabled and configure another authentication provider before rollout.
+Configure another authentication provider, such as Dex, OIDC ingress or
+Teleport, before upgrading. A deployment that still relies on legacy proxy
+authentication must set `MAESTRO_DISABLE_NVPROXY_AUTH=false` or
+`--disable-nvproxy-auth=false`, only when the ingress guarantee above is met,
+and set `MAESTRO_TRUSTED_JWT_ISSUERS` to the issuers whose tokens the proxy
+forwards.
+
+**Migration: OIDC bearer tokens are now verified.**
+
+Before upgrading a deployment that sets `MAESTRO_ENABLE_OIDC_AUTH=true`, set
+`MAESTRO_TRUSTED_JWT_ISSUERS` to the issuers whose tokens the ingress forwards.
+Without it, Remediation Orchestrator fails at startup.
 
 For a standalone deployment, configure Dex, require UI authentication,
 disable proxy-trusting authentication, and enable built-in RBAC.
@@ -274,6 +281,7 @@ Authentication-related variables (including the built-in Dex profile):
 | `MAESTRO_REQUIRE_UI_AUTH` | `true` to enforce login; has no effect unless `MAESTRO_DEX_BACKEND_URL` is also set |
 | `MAESTRO_DISABLE_NVPROXY_AUTH` | Default `true`; set `false` only when the sole ingress is the trusted validating proxy described above |
 | `MAESTRO_ENABLE_OIDC_AUTH` | `true` only when the sole ingress validates OIDC bearer tokens |
+| `MAESTRO_TRUSTED_JWT_ISSUERS` | JSON array of `{issuer, audience, jwksUrl}`; required when legacy proxy or OIDC authentication is enabled |
 | `MAESTRO_ENABLE_TELEPORT_AUTH` | `true` only when Teleport's app proxy is the sole ingress |
 
 Authorization-related variables:

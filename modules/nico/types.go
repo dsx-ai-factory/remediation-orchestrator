@@ -30,6 +30,7 @@ type Machine struct {
 	SerialNumber        string            `json:"serialNumber,omitempty"`
 	SiteID              string            `json:"siteId,omitempty"`
 	TenantID            string            `json:"tenantId,omitempty"`
+	Tenant              *TenantSummary    `json:"tenant,omitempty"`
 	InstanceID          string            `json:"instanceId,omitempty"`
 	Instance            *Instance         `json:"instance,omitempty"`
 	Health              *Health           `json:"health,omitempty"`
@@ -38,6 +39,11 @@ type Machine struct {
 	// DataHall is set by the module after retrieval to identify which
 	// data hall cluster this machine belongs to.
 	DataHall string `json:"dataHall,omitempty"`
+}
+
+// TenantSummary links the REST tenant UUID to Core's organization identity.
+type TenantSummary struct {
+	Org string `json:"org"`
 }
 
 // Instance status as NICo reports it on the object. Ready means provisioned
@@ -357,6 +363,10 @@ func (c *Capability) Attrs() scriptrt.StarDict {
 // Attrs makes Machine printable in the Starlark REPL; nested structs have
 // their own Attrs, so users can write m.health.alerts[0].id directly.
 func (m *Machine) Attrs() scriptrt.StarDict {
+	tenantOrg := ""
+	if m.Tenant != nil {
+		tenantOrg = m.Tenant.Org
+	}
 	alerts := alertsAsStarValue(m.Health)
 	caps := make([]interface{}, len(m.MachineCapabilities))
 	for i := range m.MachineCapabilities {
@@ -371,6 +381,7 @@ func (m *Machine) Attrs() scriptrt.StarDict {
 		"serial_number": scriptrt.MakeStarValue("Hardware serial number", m.SerialNumber),
 		"site_id":       scriptrt.MakeStarValue("Site UUID", m.SiteID),
 		"tenant_id":     scriptrt.MakeStarValue("Tenant UUID", m.TenantID),
+		"tenant_org":    scriptrt.MakeStarValue("Tenant organization from REST tenant metadata", tenantOrg),
 		"data_hall":     scriptrt.MakeStarValue("Data hall cluster label", m.DataHall),
 		"instance_id":   scriptrt.MakeStarValue("Attached instance UUID (empty if unallocated)", m.InstanceID),
 		"instance":      scriptrt.MakeStarValue("Attached instance block (or None)", m.Instance),

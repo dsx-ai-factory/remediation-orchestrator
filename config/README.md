@@ -147,9 +147,13 @@ See [`sdk/auth/README.md`](../sdk/auth/README.md#teleport-authentication) for va
 
 - `enable-oidc-auth` (env: `MAESTRO_ENABLE_OIDC_AUTH`)
   - Default: false
-  - Description: Trust an OIDC bearer token already validated by the ingress proxy. Enable only when that proxy is Remediation Orchestrator's sole ingress.
+  - Description: Accept an OIDC bearer token that verifies against `trusted-jwt-issuers`. Enable only when a validating proxy is Remediation Orchestrator's sole ingress.
 
-See [`sdk/auth/README.md`](../sdk/auth/README.md#oidc-authentication) for trust-boundary details.
+- `trusted-jwt-issuers` (env: `MAESTRO_TRUSTED_JWT_ISSUERS`)
+  - Default: ""
+  - Description: JSON array of `{issuer, audience, jwksUrl}` objects, one per issuer. Required when OIDC or NVProxy authentication is enabled; their tokens must verify against their issuer's entry.
+
+See [`sdk/auth/README.md`](../sdk/auth/README.md#oidc-authentication) for verification details.
 
 - `populate-slurm-db` (env: `MAESTRO_POPULATE_SLURM_DB`)
   - Default: false

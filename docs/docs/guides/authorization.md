@@ -75,8 +75,8 @@ Scopes identify the permission required by an action. The following table lists 
 | Tenants | `tenant:read` | Operator | View tenant information. |
 | Tenants | `tenant:write` | Admin | Update an existing tenant's configuration. |
 | Feature flags | `featureflag:read` | Viewer | View feature flags. |
-| Feature flags | `featureflag:update` | Operator | Update an existing feature flag. |
-| Feature flags | `featureflag:admin` | Maintainer | Create or delete feature flags. |
+| Feature flags | `featureflag:update` | Operator | Update an existing non-system feature flag. |
+| Feature flags | `featureflag:admin` | Maintainer | Create or delete non-system feature flags, and update system flags such as `maintenance_mode` (also requires `featureflag:update`). |
 | Signals | `signals:read` | Viewer | View signals. |
 | Signals | `signals:write` | Maintainer | Reset or delete signals. |
 | Slurm | `slurm:view` | Viewer | View Slurm node information. |

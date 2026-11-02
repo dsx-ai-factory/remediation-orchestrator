@@ -113,8 +113,7 @@ func Handler(logger *slog.Logger, authorizer authz.Authorizer) http.HandlerFunc 
 // omitted: a caller verifying a credential it already holds gains nothing from
 // having it echoed back.
 //
-// Authenticated means a provider resolved a raw token. NVProxy trusts the
-// upstream proxy's validation; the other token providers validate locally.
+// Authenticated means a provider resolved and validated a raw token.
 type profileJSON struct {
 	Authenticated bool   `json:"authenticated"`
 	AuthProvider  string `json:"auth_provider,omitempty"`

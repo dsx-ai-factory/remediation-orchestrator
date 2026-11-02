@@ -48,7 +48,7 @@ func (ui *featureFlagsUI) registerRoutes(mux *authz.AuthorizedMux) {
 	mux.HandleFunc("GET /system/feature-flags", rbac.ScopeFeatureFlagRead, ui.handleFeatureFlagsPage)
 
 	mux.HandleFunc("POST /api/v1/feature-flags", rbac.ScopeFeatureFlagAdmin, ui.handleCreateFeatureFlag)
-	mux.HandleFunc("PUT /api/v1/feature-flags/{flag_name}", rbac.ScopeFeatureFlagUpdate, ui.handleUpdateFeatureFlag)
+	mux.HandleFunc("PUT /api/v1/feature-flags/{flag_name}", rbac.ScopeFeatureFlagUpdate, ui.authorizeFeatureFlagUpdate(mux.Authorizer()))
 	mux.HandleFunc("DELETE /api/v1/feature-flags/{flag_name}", rbac.ScopeFeatureFlagAdmin, ui.handleDeleteFeatureFlag)
 
 	mux.HandleFunc("GET /api/v1/feature-flags/ambient-state/{workflow_id}", rbac.ScopeFeatureFlagRead, ui.handleGetAmbientState)
@@ -174,6 +174,29 @@ func (ui *featureFlagsUI) handleCreateFeatureFlag(w http.ResponseWriter, r *http
 		"created_by": flag.UpdatedBy,
 		"created_at": flag.UpdatedAt.Format(time.RFC3339Nano),
 	})
+}
+
+func (ui *featureFlagsUI) authorizeFeatureFlagUpdate(authorizer authz.Authorizer) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		flags, err := ui.store.GetAllFeatureFlagsWithDetails(r.Context(), &store.FeatureFlagsWithDetailsArgs{
+			ExactFlagNameFilter: r.PathValue("flag_name"),
+			PageSize:            1,
+		})
+		if err != nil {
+			ui.logger.Error("failed to load feature flag for authorization", slog.Any("error", err))
+			http.Error(w, "Failed to load feature flag", http.StatusInternalServerError)
+			return
+		}
+		if len(flags.Flags) == 0 {
+			http.Error(w, "Feature flag not found", http.StatusNotFound)
+			return
+		}
+		handler := ui.handleUpdateFeatureFlag
+		if flags.Flags[0].IsSystem {
+			handler = authz.RequireFunc(authorizer, rbac.ScopeFeatureFlagAdmin, handler)
+		}
+		handler(w, r)
+	}
 }
 
 // handleUpdateFeatureFlag handles PUT requests to update a feature flag value
@@ -454,7 +477,11 @@ func (ui *featureFlagsUI) createFeatureFlagsTable(ctx context.Context) (*htmluti
 	// Custom formatter for the toggle switch using the nve-switch element
 	// nve-switch wraps a native checkbox input, similar to how nve-select wraps a native select
 	canUpdate := rbac.Allowed(ctx, rbac.ScopeFeatureFlagUpdate)
+	canAdmin := rbac.Allowed(ctx, rbac.ScopeFeatureFlagAdmin)
 	toggleFormatter := func(value any) template.HTML {
+		if data, ok := value.(toggleData); ok && data.IsSystem {
+			return formatFeatureFlagToggle(value, canUpdate && canAdmin)
+		}
 		return formatFeatureFlagToggle(value, canUpdate)
 	}
 

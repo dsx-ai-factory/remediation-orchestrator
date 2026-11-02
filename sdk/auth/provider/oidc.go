@@ -10,38 +10,43 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 )
 
-// OIDC reads bearer tokens after a trusted ingress proxy has validated them.
-// It must only be enabled when that proxy is Remediation Orchestrator's sole ingress.
-type OIDC struct {
-	logger *slog.Logger
+// oidcBearer reads identity from bearer tokens after verifying them against the
+// trusted issuers.
+type oidcBearer struct {
+	issuers trustedIssuers
+	logger  *slog.Logger
 }
 
-// NewOIDC creates a provider for bearer tokens validated by the ingress proxy.
-func NewOIDC(logger *slog.Logger) *OIDC {
-	return &OIDC{logger: logger}
+// newOIDCBearer creates a provider for bearer tokens issued by a trusted issuer.
+func newOIDCBearer(issuers trustedIssuers, logger *slog.Logger) *oidcBearer {
+	return &oidcBearer{issuers: issuers, logger: logger}
 }
 
 // nameOIDCBearer distinguishes upstream bearer authentication from an OIDC
 // browser session on the profile page.
 const nameOIDCBearer = "OIDC Bearer"
 
-func (o *OIDC) Authenticate(r *http.Request) (*token.Authentication, bool) {
+func (o *oidcBearer) Authenticate(r *http.Request) (*token.Authentication, bool) {
 	if r.Header.Get("Authorization") == "" {
 		return nil, false
 	}
 
 	rawToken := extractBearerToken(r)
-	if rawToken != "" {
-		if claims := claimsFromUnverifiedJWT(rawToken); claims != nil {
-			return &token.Authentication{
-				Claims:     claims,
-				Mechanism:  nameOIDCBearer,
-				RawToken:   rawToken,
-				AuthHeader: "Authorization: Bearer " + rawToken,
-			}, true
-		}
+	if rawToken == "" {
+		o.logger.Warn("OIDC bearer authentication failed", slog.String("path", r.URL.Path))
+		return nil, true
 	}
-
-	o.logger.Warn("OIDC bearer authentication failed", slog.String("path", r.URL.Path))
-	return nil, true
+	claims, err := o.issuers.verify(r.Context(), rawToken)
+	if err != nil {
+		o.logger.Warn("OIDC bearer authentication failed",
+			slog.String("error", err.Error()),
+			slog.String("path", r.URL.Path))
+		return nil, true
+	}
+	return &token.Authentication{
+		Claims:     claims,
+		Mechanism:  nameOIDCBearer,
+		RawToken:   rawToken,
+		AuthHeader: "Authorization: Bearer " + rawToken,
+	}, true
 }

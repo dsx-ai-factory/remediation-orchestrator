@@ -594,13 +594,14 @@ func runRoutingScript(t *testing.T, mod *Module, env *testsuite.TestWorkflowEnvi
 // nonRoutedBindings are pure value constructors registered alongside the
 // NICo-backed functions; they perform no I/O and take no route.
 var nonRoutedBindings = map[string]bool{
-	"firmware_operation":      true,
-	"phase_policy_percentage": true,
-	"phase_policy_count":      true,
-	"phase_policy_equal":      true,
-	"failure_count_gate":      true,
-	"failure_rate_gate":       true,
-	"dpu_recovery_policy":     true,
+	"firmware_operation":        true,
+	"phase_policy_percentage":   true,
+	"phase_policy_count":        true,
+	"phase_policy_equal":        true,
+	"failure_count_gate":        true,
+	"failure_rate_gate":         true,
+	"dpu_recovery_policy":       true,
+	"dpu_preservation_contract": true,
 }
 
 // A1: every NICo-backed binding leads with a required data_hall that maps to
@@ -637,8 +638,8 @@ func TestEveryNICoBindingLeadsWithRequiredDataHall(t *testing.T) {
 			t.Fatalf("%s closure = %s, want (workflow.Context, dataHall string, ...)", name, closure)
 		}
 	}
-	if routed != 73 {
-		t.Fatalf("routed bindings = %d, want 73", routed)
+	if routed != 74 {
+		t.Fatalf("routed bindings = %d, want 74", routed)
 	}
 }
 

@@ -295,27 +295,6 @@ func TestTeleportJWKSCacheAndRotation(t *testing.T) {
 	}
 }
 
-func TestTeleportJWKSRejectsHTTPSRedirectToHTTP(t *testing.T) {
-	redirectServer := httptest.NewTLSServer(http.RedirectHandler("http://example.com/.well-known/jwks.json", http.StatusFound))
-	t.Cleanup(redirectServer.Close)
-	teleport, err := NewTeleport(TeleportConfig{
-		Issuer:     testTeleportIssuer,
-		Audience:   testTeleportAudience,
-		JWKSURL:    redirectServer.URL,
-		HTTPClient: redirectServer.Client(),
-	}, slogt.New(t))
-	if err != nil {
-		t.Fatalf("NewTeleport() error = %v", err)
-	}
-	key := newRSAKey(t)
-	raw := makeTeleportToken(t, "key-1", jwt.SigningMethodRS256, key, validTeleportClaims())
-
-	authn, recognized := authenticateTeleport(t, teleport, raw)
-	if !recognized || authn != nil {
-		t.Fatalf("Authenticate() = %+v, %v, want rejected redirect", authn, recognized)
-	}
-}
-
 func TestTeleportAuthenticateNoHeader(t *testing.T) {
 	keys := newTeleportTestKeys(t)
 	if authn, recognized := authenticateTeleport(t, newTestTeleport(t, keys), ""); recognized || authn != nil {

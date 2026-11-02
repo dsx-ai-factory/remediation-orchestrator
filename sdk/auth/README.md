@@ -1,18 +1,31 @@
 # sdk/auth
 
-Auth system for Remediation Orchestrator. Supports browser sessions (OIDC via Dex), bearer tokens, validated Teleport application assertions, NVProxy forwarding, and OIDC bearer tokens validated by an ingress proxy.
+Auth system for Remediation Orchestrator. Supports browser sessions (OIDC via Dex), bearer tokens, validated Teleport application assertions, NVProxy forwarding, and OIDC bearer tokens, each verified against its issuer.
 
 ## OIDC authentication
 
-Set `MAESTRO_ENABLE_OIDC_AUTH=true` only when an ingress proxy validates OIDC
-bearer tokens and is Remediation Orchestrator's sole ingress. Remediation Orchestrator then reads the already-
-validated `Authorization: Bearer` token without verifying it again. Dex
-validation remains earlier in the provider chain, so valid Dex bearer tokens
-continue to use the Dex provider.
+`MAESTRO_ENABLE_OIDC_AUTH=true` accepts `Authorization: Bearer` tokens.
+`MAESTRO_DISABLE_NVPROXY_AUTH=false` accepts the `X-Nvproxy-Auth-Token` header
+and the `nvproxyIdToken` cookie. Both verify every token against
+`MAESTRO_TRUSTED_JWT_ISSUERS`, a JSON array with one entry per trusted issuer:
 
-This setting establishes a trust boundary. Never enable it on a deployment
-where a client can connect directly to Remediation Orchestrator without passing through the
-validating proxy.
+```text
+MAESTRO_TRUSTED_JWT_ISSUERS=[{"issuer":"https://idp.example.org","audience":"maestro","jwksUrl":"https://idp.example.org/keys"}]
+```
+
+A token passes when the entry for its issuer verifies its RS256 or ES256
+signature with the entry's JWKS, its issuer, its audience, its expiration and its not-before time.
+Remediation Orchestrator refuses to start when either provider is enabled
+without an entry. A JWKS URL must use HTTPS, or plain HTTP to a loopback host
+or an in-cluster service (`*.svc` or `*.svc.cluster.local`).
+
+Never enable either provider on a deployment where a client can connect
+directly to Remediation Orchestrator without passing through the validating
+proxy. The proxy can enforce access rules, such as authorized roles, that these
+checks do not.
+
+Dex validation remains earlier in the provider chain, so valid Dex bearer tokens
+continue to use the Dex provider.
 
 ## Teleport authentication
 

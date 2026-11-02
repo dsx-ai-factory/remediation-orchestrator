@@ -456,7 +456,9 @@
             maestro.displayNotification({ title: 'Error creating flag', description: error.message, type: 'error' })
         }
     })
-
+</script>
+{{end}} {{if hasPermission `featureflag:update`}}
+<script>
     // Handle feature flag switch changes
     async function handleSwitchChange(toggle) {
         const flagName = toggle.dataset.flagName
@@ -520,7 +522,9 @@
             handleSwitchChange(toggle)
         }
     })
-
+</script>
+{{end}} {{if hasPermission `featureflag:admin`}}
+<script>
     // Handle feature flag deletion
     async function handleDeleteFlag(event) {
         const button = event.currentTarget
