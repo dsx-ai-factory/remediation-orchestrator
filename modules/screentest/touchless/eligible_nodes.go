@@ -73,3 +73,25 @@ func resolveEligibleNodes(filter string, kind eligibleScope) (eligibleNodes, err
 	}
 	return scope, nil
 }
+
+// matcher says which hostnames the scope admits, for a platform that cannot
+// filter its read: a listed scope matches its names exactly, a lone name as a
+// substring
+func (s eligibleNodes) matcher() (func(hostname string) bool, error) {
+	if s.kind != eligibleNamed {
+		return func(string) bool { return true }, nil
+	}
+	match, err := pipeline.EligibleQuery(s.names, s.exactNames)
+	if err != nil {
+		return nil, err
+	}
+	if match.Substring != nil {
+		return match.Substring.Matches, nil
+	}
+	// a set, since scanning the list per hostname costs scope size times hall size
+	listed := make(map[string]bool, len(match.Exact))
+	for _, hostname := range match.Exact {
+		listed[hostname] = true
+	}
+	return func(hostname string) bool { return listed[hostname] }, nil
+}

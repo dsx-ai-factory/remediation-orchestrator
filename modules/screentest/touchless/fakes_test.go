@@ -159,6 +159,11 @@ func (f *fakeScreentest) GetLockedNodes(_ workflow.Context, _ []string) ([]pipel
 	return f.lockedNodes, nil
 }
 
+// ListClaimedNodes answers an empty hall; NICo tests wrap the fake to seed claims
+func (f *fakeScreentest) ListClaimedNodes(_ workflow.Context, _, _ string) ([]pipeline.ClaimedNode, error) {
+	return nil, nil
+}
+
 func (f *fakeScreentest) GetOrCreatePipelineRun(_ workflow.Context, _ pipeline.PipelineScope) (int64, error) {
 	if f.pipelineRunErr != nil {
 		return 0, f.pipelineRunErr

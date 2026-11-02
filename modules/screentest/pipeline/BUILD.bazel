@@ -9,6 +9,7 @@ go_library(
     srcs = [
         "activities.go",
         "catalog.go",
+        "claimed_node.go",
         "launch_args.go",
         "models.go",
         "phases.go",

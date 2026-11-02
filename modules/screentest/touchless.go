@@ -74,6 +74,22 @@ func (s TouchlessSeam) GetOrCreatePipelineRun(ctx workflow.Context, scope pipeli
 	return s.Module.GetOrCreatePipelineRun(ctx, scope)
 }
 
+// ListClaimedNodes converts the module's claimed-node projection into the
+// pipeline contract type, which the touchless package can name
+func (s TouchlessSeam) ListClaimedNodes(ctx workflow.Context, dataHall, status string) ([]pipeline.ClaimedNode, error) {
+	claimed, err := s.Module.ListClaimedNodes(ctx, dataHall, status)
+	if err != nil {
+		return nil, err
+	}
+	nodes := make([]pipeline.ClaimedNode, len(claimed))
+	for i, node := range claimed {
+		// Conversion rather than field copying, so a field added to one side
+		// fails to compile until the other follows
+		nodes[i] = pipeline.ClaimedNode(node)
+	}
+	return nodes, nil
+}
+
 // touchless registers here because it reaches screentest only through this
 // seam, which keeps the touchless package free of the screentest module.
 func init() {

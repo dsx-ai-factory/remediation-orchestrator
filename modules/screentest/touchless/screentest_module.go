@@ -114,4 +114,8 @@ type screentestModule interface {
 
 	// GetPipelineRetestMarks reads each node's newest reset at one phase and its newest routing out of it
 	GetPipelineRetestMarks(ctx workflow.Context, args pipeline.GetPipelineRetestMarksArgs) (*pipeline.GetPipelineRetestMarksResult, error)
+
+	// ListClaimedNodes reads the validated claimed instances of one data hall
+	// with registry-resolved hostnames; an empty status keeps every one
+	ListClaimedNodes(ctx workflow.Context, dataHall, status string) ([]pipeline.ClaimedNode, error)
 }

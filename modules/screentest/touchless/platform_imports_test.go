@@ -45,6 +45,7 @@ func TestEmbeddedSourcesCoverTheBuild(t *testing.T) {
 // prefix allowed to import it
 var platformImportPrefixes = map[string]string{
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm": "slurm_",
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico":  "nico_",
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm":   "bcm_",
 }
 
@@ -128,7 +129,7 @@ var nonPlannerFiles = []string{
 	"engine_reconcile_marked.go", "engine_reconcile_strays.go",
 	"engine_select.go", "engine_walk.go",
 	"launcher.go", "mechanics.go", "metrics.go",
-	"module.go", "notifier.go", "printer.go", "recorder.go", "registry.go",
+	"module.go", "nico_adapter.go", "nico_bindings.go", "nico_classification.go", "nico_placement.go", "notifier.go", "printer.go", "recorder.go", "registry.go",
 	"screentest_module.go", "screentest_reads.go", "slurm_adapter.go",
 	"slurm_bindings.go", "slurm_classification.go", "slurm_placement.go", "operator_inputs.go",
 	"sim_assembly.go", "slurm_sim_api.go",

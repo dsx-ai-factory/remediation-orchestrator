@@ -19,6 +19,9 @@ import (
 // PlatformSlurm selects the slurm_-prefixed wrapper set
 const PlatformSlurm = "slurm"
 
+// PlatformNico selects the nico_-prefixed wrapper set
+const PlatformNico = "nico"
+
 // PlatformDeps are the platform-neutral modules every wrapper set is built over
 type PlatformDeps struct {
 	ScreenTest screentestModule
@@ -46,11 +49,19 @@ var platforms = map[string]platformEntry{
 		},
 		assemble: assembleSlurm,
 	},
+	PlatformNico: {
+		module: "nico",
+		parseBindings: func(block map[string]any, specName string, bound pipelineBindings) (any, error) {
+			return parseNicoBindings(block, specName, bound)
+		},
+		assemble: assembleNico,
+	},
 }
 
 // ModuleConfig carries the touchless module's per-cluster wiring choices
 type ModuleConfig struct {
 	// Platform selects which wrapper set backs the capability interfaces
+	// platforms own node membership, readiness and exits for this pipeline
 	Platform string `toml:"platform"`
 
 	// BCMModule names the module instance backing the cluster-manager
