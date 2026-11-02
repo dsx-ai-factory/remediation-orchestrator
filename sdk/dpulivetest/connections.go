@@ -270,7 +270,13 @@ func appendRecoveryActivities(tc Case, combined, events []*historypb.HistoryEven
 
 func (l *Live) Claim(ctx context.Context, tc Case) (ClaimState, error) {
 	var c ClaimState
-	err := l.database.QueryRow(ctx, `SELECT workflow_id, run_id, incident_key, identity, last_completed_workflow_id, last_completed_run_id, last_completed_incident_key, attempts, cooldown_until FROM durable_claims WHERE pool_name = @pool`, pgx.NamedArgs{"pool": "nico-host/" + tc.HostID}).Scan(&c.WorkflowID, &c.RunID, &c.Incident, &c.Identity, &c.CompletedWorkflowID, &c.CompletedRunID, &c.CompletedIncident, &c.Attempts, &c.CooldownUntil)
+	rows, err := l.database.Query(ctx, `SELECT workflow_id, run_id, incident_key, identity, last_completed_workflow_id, last_completed_run_id, last_completed_incident_key, attempts, cooldown_until FROM durable_claims WHERE tenant_uuid = @tenant AND pool_name = @pool`, pgx.NamedArgs{"tenant": tc.TenantUUID, "pool": "nico-host/" + tc.HostID})
+	if err != nil {
+		return c, errors.New("read durable claim failed")
+	}
+	_, err = pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (struct{}, error) {
+		return struct{}{}, row.Scan(&c.WorkflowID, &c.RunID, &c.Incident, &c.Identity, &c.CompletedWorkflowID, &c.CompletedRunID, &c.CompletedIncident, &c.Attempts, &c.CooldownUntil)
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, nil
 	}

@@ -103,7 +103,7 @@ func (m *Module) scheduledCleanupWorkflow(ctx workflow.Context) error {
 	logger := workflow.GetLogger(ctx)
 	logger.Info("Starting claim cleanup workflow")
 
-	// 1. List all claims
+	// 1. List this tenant's claims
 	listResult, err := m.listClaimsFn(ctx, listClaimsArgs{Limit: 1000}).Get(ctx)
 	if err != nil {
 		logger.Error("Failed to list claims", "error", err)
@@ -167,7 +167,7 @@ func (m *Module) scheduledCleanupWorkflow(ctx workflow.Context) error {
 
 // Doc returns module documentation
 func (m *Module) Doc() string {
-	return "Resource claim management. Counter claims have automatic cleanup; opt-in durable claims remain held until verified completion."
+	return "Tenant-scoped resource claim management. Counter claims have automatic cleanup; opt-in durable claims remain held until verified completion."
 }
 
 // StarTypes exposes the recovery result type to Starlark so workflows can pass

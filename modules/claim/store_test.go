@@ -21,6 +21,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
@@ -249,6 +250,67 @@ func TestDurableClaimsShareCounterPoolAndSurviveRelease(t *testing.T) {
 	}
 	if got, err := store.tryAcquire(t.Context(), counter, other); err != nil || got != claimBusy {
 		t.Fatalf("counter acquisition during cooldown: %s, %v", got, err)
+	}
+}
+
+func TestClaimPoolsAreTenantScoped(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	store := &claimStore{pool: pool}
+	m, moduleErr := New(&ModuleConfig{EnableDurableClaims: true}, worker.NewMockWorker(), pool, slogt.New(t))
+	if moduleErr != nil {
+		t.Fatal(moduleErr)
+	}
+	ctxA := tenantcontext.WithTenantUUIDInContext(t.Context(), "00000000-0000-0000-0000-0000000000aa")
+	tenantB := "00000000-0000-0000-0000-0000000000bb"
+	ctxB := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantB)
+	ctxC := tenantcontext.WithTenantUUIDInContext(t.Context(), "00000000-0000-0000-0000-0000000000cc")
+	ownerA := claimOwner{WorkflowID: "workflow-a", RunID: "run-a"}
+	ownerB := claimOwner{WorkflowID: "workflow-b", RunID: "run-b"}
+
+	counter := upToArgs{Limit: 1, Pool: "default"}
+	if got, err := store.tryAcquire(ctxA, counter, ownerA); err != nil || got != claimAcquired {
+		t.Fatalf("tenant A counter claim: %s, %v", got, err)
+	}
+	if got, err := store.tryAcquire(ctxB, counter, ownerB); err != nil || got != claimAcquired {
+		t.Fatalf("tenant B counter claim on tenant A's pool name: %s, %v", got, err)
+	}
+	if got, err := store.tryAcquire(ctxA, counter, claimOwner{WorkflowID: "workflow-a2", RunID: "run-a2"}); err != nil || got != claimBusy {
+		t.Fatalf("second tenant A counter claim: %s, %v; want busy", got, err)
+	}
+	listed, err := m.listClaimsActivity(ctxA, listClaimsArgs{})
+	if err != nil || len(listed.Claims) != 1 || listed.Claims[0].WorkflowID != ownerA.WorkflowID {
+		t.Fatalf("tenant A cleanup listed %+v, %v; want only its own claim", listed, err)
+	}
+
+	policy := claimPolicy{MaxAttempts: 2, AttemptWindow: time.Hour, Cooldown: time.Minute}
+	durableA := durableClaimArgs{Pool: "nico-host/host-a", Identity: "hall-a/site-a", IncidentKey: "incident-a"}
+	durableB := durableClaimArgs{Pool: "nico-host/host-a", Identity: "hall-b/site-b", IncidentKey: "incident-b"}
+	if got, err := tryAcquireDurable(store, ctxA, durableA, ownerA, policy); err != nil || got != claimAcquired {
+		t.Fatalf("tenant A durable claim: %s, %v", got, err)
+	}
+	if got, err := store.tryAcquire(ctxC, upToArgs{Limit: 1, Pool: durableA.Pool}, claimOwner{WorkflowID: "workflow-c", RunID: "run-c"}); err != nil || got != claimAcquired {
+		t.Fatalf("tenant C counter claim beside tenant A's durable claim: %s, %v", got, err)
+	}
+	if got, err := tryAcquireDurable(store, ctxB, durableB, ownerB, policy); err != nil || got != claimAcquired {
+		t.Fatalf("tenant B durable claim beside tenant A's and tenant C's claims: %s, %v", got, err)
+	}
+	if err := store.complete(ctxB, durableB, ownerB, time.Now().Add(-time.Minute), time.Now().Add(time.Minute)); err != nil {
+		t.Fatalf("tenant B durable completion: %v", err)
+	}
+	if got, err := tryAcquireDurable(store, ctxA, durableA, claimOwner{WorkflowID: "other", RunID: "other-run"}, policy); err != nil || got != claimBusy {
+		t.Fatalf("tenant A durable claim after tenant B completion: %s, %v; want busy", got, err)
+	}
+	if _, err := pool.Exec(t.Context(),
+		"UPDATE durable_claims SET cooldown_until = clock_timestamp() - interval '1 second' WHERE tenant_uuid = @tenant AND pool_name = @pool",
+		pgx.NamedArgs{"tenant": tenantB, "pool": durableB.Pool},
+	); err != nil {
+		t.Fatalf("expire tenant B cooldown: %v", err)
+	}
+	if got, err := tryAcquireDurable(store, ctxB, durableB, claimOwner{WorkflowID: "workflow-b2", RunID: "run-b2"}, policy); err != nil || got != claimAcquired {
+		t.Fatalf("tenant B durable claim after cooldown: %s, %v", got, err)
+	}
+	if err := store.complete(ctxA, durableA, ownerA, time.Now().Add(-time.Minute), time.Now().Add(time.Minute)); err != nil {
+		t.Fatalf("tenant A durable completion after tenant B re-acquired: %v", err)
 	}
 }
 

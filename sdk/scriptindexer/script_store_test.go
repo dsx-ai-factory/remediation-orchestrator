@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/indexer"
@@ -1376,6 +1377,40 @@ func TestStore_GetRunsToIndex_ReturnsAllTenants(t *testing.T) {
 	}
 	if len(runs) < 2 {
 		t.Errorf("Expected at least 2 runs to index across tenants, got %d", len(runs))
+	}
+}
+
+func TestRunsToIndexQuery_UsesCandidateIndex(t *testing.T) {
+	ctx := t.Context()
+	pool := dbtest.NewMaestroTestDB(t)
+
+	// SET LOCAL keeps the planner knob inside this transaction so it
+	// can't ride a pooled connection into another test.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+
+	// The empty table is too small for the planner to prefer an index on
+	// cost; this asserts eligibility, not choice.
+	if _, err = tx.Exec(ctx, "SET LOCAL enable_seqscan = off"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(ctx, "EXPLAIN "+runsToIndexQuery, pgx.NamedArgs{
+		"limit":                   10,
+		"max_retries":             indexer.MaxRetryAttempts,
+		"running_cooldown_cutoff": time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined := strings.Join(plan, "\n"); !strings.Contains(joined, "idx_script_workflow_runs_index_candidates") {
+		t.Fatalf("plan does not use idx_script_workflow_runs_index_candidates:\n%s", joined)
 	}
 }
 

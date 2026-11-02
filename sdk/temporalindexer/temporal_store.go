@@ -66,6 +66,8 @@ func (r *temporalRunRow) toIndexerRun() *indexer.IndexerRun {
 // temporalRunsWhereClause is the shared WHERE clause for identifying temporal_runs that need indexing.
 // @running_cooldown_cutoff limits how often RUNNING workflows are re-checked; already-analyzed
 // RUNNING rows are skipped until last_analyzed_at falls before the cutoff.
+// Changes here need a matching change to idx_temporal_runs_index_candidates, or the
+// candidate lookup stops using it.
 const temporalRunsWhereClause = `
 		WHERE workflow_type = @workflow_type
 		AND (
@@ -75,19 +77,17 @@ const temporalRunsWhereClause = `
 		AND (
 			last_analyzed_at IS NULL
 			OR (status = 'RUNNING' AND last_analyzed_at < @running_cooldown_cutoff)
-			OR (status IN ('COMPLETED', 'FAILED', 'TERMINATED', 'CANCELED', 'TIMED_OUT', 'CONTINUED_AS_NEW')
-			    AND completed_at IS NOT NULL
-			    AND (last_analyzed_at IS NULL OR completed_at > last_analyzed_at))
+			OR completed_at > last_analyzed_at
 		)`
 
-func (ts *TemporalStore) GetRunsToIndex(ctx context.Context, limit int, runningCooldownCutoff time.Time) ([]*indexer.IndexerRun, error) {
-	query := `
+const temporalRunsToIndexQuery = `
 		SELECT tenant_uuid, workflow_id, run_id, workflow_type, status, started_at, completed_at,
 		       last_analyzed_at, indexed_by_version, indexing_error, indexing_retries
 		FROM temporal_runs` + temporalRunsWhereClause + `
 		ORDER BY last_analyzed_at ASC NULLS FIRST
 		LIMIT @limit`
 
+func (ts *TemporalStore) GetRunsToIndex(ctx context.Context, limit int, runningCooldownCutoff time.Time) ([]*indexer.IndexerRun, error) {
 	args := pgx.NamedArgs{
 		"workflow_type":           ts.workflowType,
 		"max_retries":             indexer.MaxRetryAttempts,
@@ -95,7 +95,7 @@ func (ts *TemporalStore) GetRunsToIndex(ctx context.Context, limit int, runningC
 		"running_cooldown_cutoff": runningCooldownCutoff,
 	}
 
-	rows, err := ts.pool.Query(ctx, query, args)
+	rows, err := ts.pool.Query(ctx, temporalRunsToIndexQuery, args)
 	if err != nil {
 		return nil, err
 	}

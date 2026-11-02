@@ -11,8 +11,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 type durableClaimArgs struct {
@@ -72,16 +76,17 @@ func (s *claimStore) tryAcquire(ctx context.Context, args upToArgs, owner claimO
 	if s.pool == nil {
 		return "", errors.New("durable claim database is unavailable")
 	}
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return "", fmt.Errorf("begin durable claim transaction: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(@lock)", pgx.NamedArgs{"lock": hashPoolName(args.Pool)}); err != nil {
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(@lock)", pgx.NamedArgs{"lock": hashPoolName(tenantUUID.String() + "/" + args.Pool)}); err != nil {
 		return "", fmt.Errorf("lock claim pool: %w", err)
 	}
 	if args.Durable == nil {
-		return s.acquireCounter(ctx, tx, args, owner)
+		return s.acquireCounter(ctx, tx, tenantUUID, args, owner)
 	}
 	claim := *args.Durable
 	policy := claim.Policy
@@ -92,7 +97,7 @@ func (s *claimStore) tryAcquire(ctx context.Context, args upToArgs, owner claimO
 	if err = validateClaim(claim, owner, policy); err != nil {
 		return "", err
 	}
-	rows, err := tx.Query(ctx, "SELECT count(*) FROM allocations WHERE pool_name = @pool", pgx.NamedArgs{"pool": args.Pool})
+	rows, err := tx.Query(ctx, "SELECT count(*) FROM allocations WHERE tenant_uuid = @tenant AND pool_name = @pool", pgx.NamedArgs{"tenant": tenantUUID, "pool": args.Pool})
 	if err != nil {
 		return "", fmt.Errorf("count pool allocations: %w", err)
 	}
@@ -107,13 +112,13 @@ func (s *claimStore) tryAcquire(ctx context.Context, args upToArgs, owner claimO
 
 	inserted, err := tx.Exec(ctx, `
 		INSERT INTO durable_claims (
-			pool_name, identity, workflow_id, run_id, incident_key,
+			tenant_uuid, pool_name, identity, workflow_id, run_id, incident_key,
 			attempts, attempt_window_started_at, max_attempts, attempt_window_us, cooldown_us
 		) VALUES (
-			@pool, @identity, @workflow, @run, @incident,
+			@tenant, @pool, @identity, @workflow, @run, @incident,
 			1, clock_timestamp(), @max_attempts, @window_us, @cooldown_us
-		) ON CONFLICT (pool_name) DO NOTHING`, pgx.NamedArgs{
-		"pool": args.Pool, "identity": argsClaim.Identity,
+		) ON CONFLICT (tenant_uuid, pool_name) DO NOTHING`, pgx.NamedArgs{
+		"tenant": tenantUUID, "pool": args.Pool, "identity": argsClaim.Identity,
 		"workflow": owner.WorkflowID, "run": owner.RunID, "incident": argsClaim.IncidentKey,
 		"max_attempts": policy.MaxAttempts, "window_us": policy.AttemptWindow.Microseconds(),
 		"cooldown_us": policy.Cooldown.Microseconds(),
@@ -139,7 +144,7 @@ func (s *claimStore) tryAcquire(ctx context.Context, args upToArgs, owner claimO
 			attempts, attempt_window_started_at, max_attempts, attempt_window_us,
 			cooldown_us, cooldown_until
 		FROM durable_claims
-		WHERE pool_name = @pool FOR UPDATE`, pgx.NamedArgs{"pool": args.Pool})
+		WHERE tenant_uuid = @tenant AND pool_name = @pool FOR UPDATE`, pgx.NamedArgs{"tenant": tenantUUID, "pool": args.Pool})
 	if err != nil {
 		return "", fmt.Errorf("query durable claim: %w", err)
 	}
@@ -189,8 +194,8 @@ func (s *claimStore) tryAcquire(ctx context.Context, args upToArgs, owner claimO
 			attempts = @attempts, attempt_window_started_at = @window_start,
 			max_attempts = @max_attempts, attempt_window_us = @window_us,
 			cooldown_us = @cooldown_us, updated_at = clock_timestamp()
-		WHERE pool_name = @pool`, pgx.NamedArgs{
-		"pool": args.Pool, "workflow": owner.WorkflowID, "run": owner.RunID,
+		WHERE tenant_uuid = @tenant AND pool_name = @pool`, pgx.NamedArgs{
+		"tenant": tenantUUID, "pool": args.Pool, "workflow": owner.WorkflowID, "run": owner.RunID,
 		"incident": argsClaim.IncidentKey, "attempts": attempts + 1, "window_start": windowStarted,
 		"max_attempts": limit, "window_us": window.Microseconds(), "cooldown_us": cooldown.Microseconds(),
 	})
@@ -213,6 +218,7 @@ func (s *claimStore) complete(ctx context.Context, args durableClaimArgs, owner 
 	if s.pool == nil {
 		return errors.New("durable claim database is unavailable")
 	}
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin durable claim completion: %w", err)
@@ -224,7 +230,7 @@ func (s *claimStore) complete(ctx context.Context, args durableClaimArgs, owner 
 		SELECT identity, workflow_id, run_id, incident_key,
 			last_completed_workflow_id, last_completed_run_id, last_completed_incident_key, cooldown_us
 		FROM durable_claims
-		WHERE pool_name = @pool FOR UPDATE`, pgx.NamedArgs{"pool": args.Pool})
+		WHERE tenant_uuid = @tenant AND pool_name = @pool FOR UPDATE`, pgx.NamedArgs{"tenant": tenantUUID, "pool": args.Pool})
 	if err != nil {
 		return fmt.Errorf("query durable claim for completion: %w", err)
 	}
@@ -250,8 +256,8 @@ func (s *claimStore) complete(ctx context.Context, args durableClaimArgs, owner 
 			last_completed_workflow_id = @workflow, last_completed_run_id = @run,
 			last_completed_incident_key = @incident,
 			cooldown_until = clock_timestamp() + @cooldown_us * interval '1 microsecond', updated_at = clock_timestamp()
-		WHERE pool_name = @pool AND clock_timestamp() >= @valid_from AND clock_timestamp() < @valid_until`, pgx.NamedArgs{
-		"pool": args.Pool, "workflow": owner.WorkflowID, "run": owner.RunID, "incident": args.IncidentKey,
+		WHERE tenant_uuid = @tenant AND pool_name = @pool AND clock_timestamp() >= @valid_from AND clock_timestamp() < @valid_until`, pgx.NamedArgs{
+		"tenant": tenantUUID, "pool": args.Pool, "workflow": owner.WorkflowID, "run": owner.RunID, "incident": args.IncidentKey,
 		"cooldown_us": cooldownUS, "valid_from": validFrom, "valid_until": validUntil,
 	})
 	if err != nil {
@@ -268,13 +274,13 @@ func (s *claimStore) complete(ctx context.Context, args durableClaimArgs, owner 
 }
 
 // acquireCounter shares the transaction and pool lock with durable acquisitions.
-func (s *claimStore) acquireCounter(ctx context.Context, tx pgx.Tx, args upToArgs, owner claimOwner) (claimDecision, error) {
+func (s *claimStore) acquireCounter(ctx context.Context, tx pgx.Tx, tenantUUID uuid.UUID, args upToArgs, owner claimOwner) (claimDecision, error) {
 	rows, err := tx.Query(ctx, `SELECT
-  (SELECT count(*) FROM allocations WHERE pool_name = @pool),
-  EXISTS (SELECT 1 FROM durable_claims WHERE pool_name = @pool AND (
+  (SELECT count(*) FROM allocations WHERE tenant_uuid = @tenant AND pool_name = @pool),
+  EXISTS (SELECT 1 FROM durable_claims WHERE tenant_uuid = @tenant AND pool_name = @pool AND (
     workflow_id <> '' OR cooldown_until > clock_timestamp() OR
     (attempts >= max_attempts AND attempt_window_started_at + attempt_window_us * interval '1 microsecond' > clock_timestamp())
-  ))`, pgx.NamedArgs{"pool": args.Pool})
+  ))`, pgx.NamedArgs{"tenant": tenantUUID, "pool": args.Pool})
 	if err != nil {
 		return "", fmt.Errorf("count claim pool: %w", err)
 	}
@@ -290,8 +296,8 @@ func (s *claimStore) acquireCounter(ctx context.Context, tx pgx.Tx, args upToArg
 	if durableHold || currentCount >= args.Limit {
 		return claimBusy, nil
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO allocations (pool_name, workflow_id, run_id, count, created_at)
- VALUES (@pool, @workflow, @run, 1, now())`, pgx.NamedArgs{"pool": args.Pool, "workflow": owner.WorkflowID, "run": owner.RunID})
+	_, err = tx.Exec(ctx, `INSERT INTO allocations (tenant_uuid, pool_name, workflow_id, run_id, count, created_at)
+ VALUES (@tenant, @pool, @workflow, @run, 1, now())`, pgx.NamedArgs{"tenant": tenantUUID, "pool": args.Pool, "workflow": owner.WorkflowID, "run": owner.RunID})
 	if err != nil {
 		return "", fmt.Errorf("insert allocation: %w", err)
 	}
