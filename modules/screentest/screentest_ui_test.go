@@ -3779,7 +3779,7 @@ func TestGetEntrypointWithScriptID(t *testing.T) {
 
 type stubResultsStore struct {
 	getSummariesFn             func(ctx context.Context, workflowID string, page, pageSize int) ([]*results.ScreentestRunSummary, int, error)
-	getResultPathFn            func(summaryID int64) (string, error)
+	getSummaryFn               func(summaryID int64) (*results.ScreentestRunSummary, error)
 	getArtifactPathFn          func(resultID int64) (string, error)
 	getArtifactsForSummariesFn func(summaryIDs []int64) (map[int64][]*results.ScreentestRunArtifact, error)
 	getArtifactFn              func(id int64) (*results.ScreentestRunArtifact, error)
@@ -3917,11 +3917,11 @@ func (s *stubResultsStore) GetFailedTestNamesForSummaries(_ context.Context, _ [
 	return nil, nil
 }
 
-func (s *stubResultsStore) GetResultPathBySummaryID(_ context.Context, summaryID int64) (string, error) {
-	if s.getResultPathFn != nil {
-		return s.getResultPathFn(summaryID)
+func (s *stubResultsStore) GetSummaryByID(_ context.Context, summaryID int64) (*results.ScreentestRunSummary, error) {
+	if s.getSummaryFn != nil {
+		return s.getSummaryFn(summaryID)
 	}
-	return "", nil
+	return &results.ScreentestRunSummary{}, nil
 }
 
 func (s *stubResultsStore) GetArtifactPathByResultID(_ context.Context, resultID int64) (string, error) {
@@ -4480,8 +4480,8 @@ func TestHandleResultJSON(t *testing.T) {
 		m := &Module{
 			logger: logger,
 			resultsStore: &stubResultsStore{
-				getResultPathFn: func(_ int64) (string, error) {
-					return "", fmt.Errorf("%w: summary_id 99", results.ErrSummaryNotFound)
+				getSummaryFn: func(_ int64) (*results.ScreentestRunSummary, error) {
+					return nil, fmt.Errorf("%w: summary_id 99", results.ErrSummaryNotFound)
 				},
 			},
 			presignedURLProvider: &stubPresignedURLProvider{url: "https://s3.example.com/obj"},
@@ -4499,7 +4499,9 @@ func TestHandleResultJSON(t *testing.T) {
 		m := &Module{
 			logger: logger,
 			resultsStore: &stubResultsStore{
-				getResultPathFn: func(_ int64) (string, error) { return "", nil },
+				getSummaryFn: func(_ int64) (*results.ScreentestRunSummary, error) {
+					return &results.ScreentestRunSummary{}, nil
+				},
 			},
 			presignedURLProvider: &stubPresignedURLProvider{url: "https://s3.example.com/obj"},
 		}
@@ -4512,25 +4514,58 @@ func TestHandleResultJSON(t *testing.T) {
 		}
 	})
 
-	t.Run("happy path redirects", func(t *testing.T) {
-		m := &Module{
-			logger: logger,
-			resultsStore: &stubResultsStore{
-				getResultPathFn: func(_ int64) (string, error) { return "screen-tests/results.json", nil },
-			},
-			presignedURLProvider: &stubPresignedURLProvider{url: "https://s3.example.com/presigned"},
-		}
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest("GET", "/screen-test/results/1/json", nil)
-		r.SetPathValue("summaryID", "1")
-		m.handleResultJSON(w, r)
-		if w.Code != http.StatusFound {
-			t.Errorf("got %d, want %d", w.Code, http.StatusFound)
-		}
-		if loc := w.Header().Get("Location"); loc != "https://s3.example.com/presigned" {
-			t.Errorf("Location = %q, want %q", loc, "https://s3.example.com/presigned")
-		}
-	})
+	const body = "{\"schema_version\": \"2.1.0\",\n    \"unknown\": 1}\n"
+	for _, tc := range []struct {
+		name          string
+		header        http.Header
+		contentLength string
+		chunked       bool
+		wantStatus    int
+		wantBody      string
+	}{
+		{name: "happy path streams the stored bytes", header: http.Header{"X-Signed": {"yes"}}, wantStatus: http.StatusOK, wantBody: body},
+		{name: "upstream failure returns 502", wantStatus: http.StatusBadGateway, wantBody: "failed to fetch result JSON from storage\n"},
+		{name: "oversized result returns 502", header: http.Header{"X-Signed": {"yes"}}, contentLength: fmt.Sprint(results.MaxResultFileSizeBytes + 1), wantStatus: http.StatusBadGateway, wantBody: "result JSON exceeds the size limit\n"},
+		{name: "unknown result size returns 502", header: http.Header{"X-Signed": {"yes"}}, chunked: true, wantStatus: http.StatusBadGateway, wantBody: "result JSON size is unavailable\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("X-Signed") != "yes" {
+					http.Error(w, "private upstream failure", http.StatusForbidden)
+					return
+				}
+				if tc.contentLength != "" {
+					w.Header().Set("Content-Length", tc.contentLength)
+				}
+				if tc.chunked {
+					w.(http.Flusher).Flush()
+				}
+				fmt.Fprint(w, body)
+			}))
+			defer upstream.Close()
+			m := newViewTestModule(logger,
+				&stubResultsStore{
+					getSummaryFn: func(_ int64) (*results.ScreentestRunSummary, error) {
+						return &results.ScreentestRunSummary{ParsedSummary: parser.ParsedSummary{ResultPath: "screen-tests/results.json"}}, nil
+					},
+				},
+				&stubPresignedURLProvider{url: upstream.URL, header: tc.header},
+			)
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("GET", "/screen-test/results/1/json", nil)
+			r.SetPathValue("summaryID", "1")
+			m.handleResultJSON(w, r)
+			if w.Code != tc.wantStatus {
+				t.Fatalf("got %d, want %d", w.Code, tc.wantStatus)
+			}
+			if got := w.Body.String(); got != tc.wantBody {
+				t.Errorf("body = %q, want %q", got, tc.wantBody)
+			}
+			if w.Code == http.StatusOK && w.Header().Get("Content-Type") != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", w.Header().Get("Content-Type"))
+			}
+		})
+	}
 }
 
 func TestHandleArtifactDownload(t *testing.T) {

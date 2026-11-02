@@ -212,10 +212,10 @@ func (a *Activities) ParseAndStoreResultsActivity(ctx context.Context, args Pars
 	return result, nil
 }
 
-// maxResultFileSizeBytes is the maximum allowed size for result files.
+// MaxResultFileSizeBytes is the maximum allowed size for result files.
 // This limit prevents memory exhaustion from malicious or buggy aggregation.
 // Production files are typically 720KB-1.4MB, so 100MB provides a comfortable safety margin.
-const maxResultFileSizeBytes = 100 * 1024 * 1024
+const MaxResultFileSizeBytes = 100 * 1024 * 1024
 
 // fetchFile retrieves file contents from object store.
 // Returns non-retryable errors for size violations and empty files.
@@ -244,16 +244,16 @@ func (a *Activities) fetchFile(ctx context.Context, file *scriptrt.File) ([]byte
 	}()
 
 	// Check file size if available - fail fast for oversized files
-	if file.Size > maxResultFileSizeBytes {
+	if file.Size > MaxResultFileSizeBytes {
 		return nil, temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("file too large: %d bytes (max %d)", file.Size, maxResultFileSizeBytes),
+			fmt.Sprintf("file too large: %d bytes (max %d)", file.Size, MaxResultFileSizeBytes),
 			"FileTooLarge",
 			nil,
 		)
 	}
 
 	// Use LimitReader as safety net (file.Size metadata may be unreliable)
-	limitedReader := io.LimitReader(reader, maxResultFileSizeBytes+1)
+	limitedReader := io.LimitReader(reader, MaxResultFileSizeBytes+1)
 	data, err := io.ReadAll(limitedReader)
 	if err != nil {
 		// I/O error during read - retryable
@@ -261,9 +261,9 @@ func (a *Activities) fetchFile(ctx context.Context, file *scriptrt.File) ([]byte
 	}
 
 	// Double-check size after reading
-	if int64(len(data)) > maxResultFileSizeBytes {
+	if int64(len(data)) > MaxResultFileSizeBytes {
 		return nil, temporal.NewNonRetryableApplicationError(
-			fmt.Sprintf("file exceeds maximum size of %d bytes", maxResultFileSizeBytes),
+			fmt.Sprintf("file exceeds maximum size of %d bytes", MaxResultFileSizeBytes),
 			"FileTooLarge",
 			nil,
 		)

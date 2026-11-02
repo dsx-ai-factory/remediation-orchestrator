@@ -913,6 +913,35 @@ func (s *Store) UpsertNodeHealth(ctx context.Context, records []*NodeHealthHisto
 // Additional query methods for UI and reporting
 // =============================================================================
 
+// GetSummariesForExecution returns every summary of one orchestration
+// execution, oldest first, or an empty slice when it has produced none.
+func (s *Store) GetSummariesForExecution(ctx context.Context, workflowID, runID string) ([]*ScreentestRunSummary, error) {
+	if workflowID == "" || runID == "" {
+		return nil, fmt.Errorf("%w: workflowID and runID are required", ErrInvalidInput)
+	}
+	rows, err := s.pool.Query(ctx, executionChildRunsCTE+`
+		SELECT s.id, s.run_id, s.test_timestamp, s.schema_version, s.test_type, s.result_path,
+		       s.overall_passed, s.overridden, s.total_tests, s.passed_tests, s.failed_tests,
+		       s.skipped_tests, s.extensions, s.created_at, s.updated_at
+		FROM screentest_run_summaries s
+		JOIN child_runs cr ON cr.run_id = s.run_id
+		WHERE s.tenant_uuid = @tenant_uuid
+		ORDER BY s.test_timestamp, s.id`,
+		pgx.NamedArgs{
+			"tenant_uuid":               tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
+			"orchestration_workflow_id": workflowID,
+			"orchestration_run_id":      runID,
+		})
+	if err != nil {
+		return nil, fmt.Errorf("querying the summaries of execution %s: %w", runID, err)
+	}
+	summaries, err := pgx.CollectRows(rows, pgx.RowToAddrOfStructByName[ScreentestRunSummary])
+	if err != nil {
+		return nil, fmt.Errorf("reading the summaries of execution %s: %w", runID, err)
+	}
+	return summaries, nil
+}
+
 // GetSummariesForWorkflow retrieves test summaries for a parent orchestration workflow,
 // identified by the orchestration workflow ID (not a script workflow ID).
 // Uses screentest_history as a bridge to find child workflow run_ids via orchestration_id.
@@ -1324,7 +1353,8 @@ func (s *Store) GetFailedTestNamesForSummaries(ctx context.Context, summaryIDs [
 }
 
 // GetResults batch-fetches all test results for multiple summaries.
-// Returns map[summary_id][]*ScreentestRunResult. Summaries with no results are absent from the map.
+// Results within each summary follow the production writer's insertion order.
+// Summaries with no results are absent from the returned map.
 func (s *Store) GetResults(ctx context.Context, summaryIDs []int64) (map[int64][]*ScreentestRunResult, error) {
 	if len(summaryIDs) == 0 {
 		return map[int64][]*ScreentestRunResult{}, nil
@@ -1339,13 +1369,15 @@ func (s *Store) GetResults(ctx context.Context, summaryIDs []int64) (map[int64][
 	}
 
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	rows, err := s.pool.Query(ctx, `
+	query := `
 		SELECT id, summary_id, test_name, artifact_path, status, overridden,
 		       retry_count, retry_eligible,
 		       start_time, end_time, created_at, updated_at
 		FROM screentest_run_results
 		WHERE tenant_uuid = @tenant_uuid
-		  AND summary_id = ANY(@summary_ids)`,
+		  AND summary_id = ANY(@summary_ids)
+		ORDER BY summary_id, id`
+	rows, err := s.pool.Query(ctx, query,
 		pgx.NamedArgs{
 			"tenant_uuid": tenantUUID,
 			"summary_ids": validIDs,
@@ -2182,23 +2214,29 @@ func (s *Store) GetScreenTestProcessStatuses(ctx context.Context, datacenterNode
 	return statuses, nil
 }
 
-func (s *Store) GetResultPathBySummaryID(ctx context.Context, summaryID int64) (string, error) {
-	// Scope to the tenant so a user can't pull another tenant's result JSON by guessing summary IDs.
+// GetSummaryByID returns the summary in the context's tenant and wraps
+// ErrSummaryNotFound when that tenant has no matching ID.
+func (s *Store) GetSummaryByID(ctx context.Context, summaryID int64) (*ScreentestRunSummary, error) {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	var resultPath string
-	err := s.pool.QueryRow(ctx,
-		`SELECT COALESCE(result_path, '')
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, run_id, test_timestamp, schema_version, test_type, result_path,
+		       overall_passed, overridden, total_tests, passed_tests, failed_tests,
+		       skipped_tests, extensions, created_at, updated_at
 		FROM screentest_run_summaries
 		WHERE id = @summaryID AND tenant_uuid = @tenant_uuid`,
 		pgx.NamedArgs{"summaryID": summaryID, "tenant_uuid": tenantUUID},
-	).Scan(&resultPath)
+	)
+	if err != nil {
+		return nil, fmt.Errorf("querying summary %d: %w", summaryID, err)
+	}
+	summary, err := pgx.CollectExactlyOneRow(rows, pgx.RowToAddrOfStructByName[ScreentestRunSummary])
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("%w: summary_id %d", ErrSummaryNotFound, summaryID)
+		return nil, fmt.Errorf("%w: summary_id %d", ErrSummaryNotFound, summaryID)
 	}
 	if err != nil {
-		return "", fmt.Errorf("querying result_path for summary %d: %w", summaryID, err)
+		return nil, fmt.Errorf("reading summary %d: %w", summaryID, err)
 	}
-	return resultPath, nil
+	return summary, nil
 }
 
 func (s *Store) GetArtifactPathByResultID(ctx context.Context, resultID int64) (string, error) {

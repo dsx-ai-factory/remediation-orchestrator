@@ -622,8 +622,8 @@ func TestStore_ServingLookups_TenantScoped(t *testing.T) {
 	if p, err := store.GetArtifactPathByResultID(ctx, resultID); err != nil || p == "" {
 		t.Errorf("same-tenant GetArtifactPathByResultID: path=%q err=%v", p, err)
 	}
-	if p, err := store.GetResultPathBySummaryID(ctx, summaryID); err != nil || p == "" {
-		t.Errorf("same-tenant GetResultPathBySummaryID: path=%q err=%v", p, err)
+	if got, err := store.GetSummaryByID(ctx, summaryID); err != nil || got.ID != summaryID || got.ResultPath == "" {
+		t.Errorf("same-tenant GetSummaryByID: summary=%+v err=%v", got, err)
 	}
 	if _, err := store.GetArtifactByID(ctx, artifactPK); err != nil {
 		t.Errorf("same-tenant GetArtifactByID: err=%v", err)
@@ -639,8 +639,8 @@ func TestStore_ServingLookups_TenantScoped(t *testing.T) {
 	if _, err := store.GetArtifactPathByResultID(otherTenant, resultID); !errors.Is(err, ErrResultNotFound) {
 		t.Errorf("cross-tenant GetArtifactPathByResultID: want ErrResultNotFound, got %v", err)
 	}
-	if _, err := store.GetResultPathBySummaryID(otherTenant, summaryID); !errors.Is(err, ErrSummaryNotFound) {
-		t.Errorf("cross-tenant GetResultPathBySummaryID: want ErrSummaryNotFound, got %v", err)
+	if _, err := store.GetSummaryByID(otherTenant, summaryID); !errors.Is(err, ErrSummaryNotFound) {
+		t.Errorf("cross-tenant GetSummaryByID: want ErrSummaryNotFound, got %v", err)
 	}
 	if _, err := store.GetArtifactByID(otherTenant, artifactPK); !errors.Is(err, ErrArtifactNotFound) {
 		t.Errorf("cross-tenant GetArtifactByID: want ErrArtifactNotFound, got %v", err)

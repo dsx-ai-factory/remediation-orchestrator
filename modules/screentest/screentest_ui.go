@@ -697,7 +697,7 @@ func (m *Module) RegisterAuthorizedRoutes(r *authz.AuthorizedMux) {
 	r.HandleFunc("GET /screen-test/node/{hostname}", ScopeScreentestView, m.handleScreenTestNode)
 	// Get a list of entrypoints by ID
 	r.HandleFunc("GET /screen-test/scripts/{scriptID}/entrypoints", ScopeScreentestView, m.handleGetEntrypointsByScriptID)
-	// Presigned URL redirects for result JSON and artifacts
+	// Keep result JSON on the application origin so report previews can read it.
 	r.HandleFunc("GET /screen-test/results/{summaryID}/json", ScopeScreentestView, m.handleResultJSON)
 	r.HandleFunc("GET /screen-test/results/{resultID}/artifacts", ScopeScreentestView, m.handleArtifactDownload)
 	r.HandleFunc("GET /screen-test/results/{resultID}/artifacts/view", ScopeScreentestView, m.handleArtifactView)
@@ -2290,22 +2290,44 @@ func (m *Module) handleResultJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resultPath, err := m.resultsStore.GetResultPathBySummaryID(r.Context(), summaryID)
+	summary, err := m.resultsStore.GetSummaryByID(r.Context(), summaryID)
 	if errors.Is(err, results.ErrSummaryNotFound) {
 		http.Error(w, "summary not found", http.StatusNotFound)
 		return
 	}
 	if err != nil {
-		m.logger.Error("failed to get result path", "error", err, "summary_id", summaryID)
+		m.logger.Error("failed to get summary", "error", err, "summary_id", summaryID)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if resultPath == "" {
+	if summary.ResultPath == "" {
 		http.Error(w, "no result JSON available for this summary", http.StatusNotFound)
 		return
 	}
 
-	m.redirectToPresignedURL(w, r, resultPath)
+	// Stream rather than redirect, so the report page can read the original
+	// bytes from its own origin.
+	resp, err := m.fetchRunArtifactByLocation(r.Context(), summary.ResultPath)
+	if err != nil {
+		m.logger.Error("failed to fetch result JSON from object storage", "error", err, "summary_id", summaryID)
+		http.Error(w, "failed to fetch result JSON from storage", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	// An unknown length would require buffering to reject oversized JSON before streaming.
+	if resp.ContentLength < 0 {
+		m.logger.Warn("result JSON size is unavailable", "summary_id", summaryID)
+		http.Error(w, "result JSON size is unavailable", http.StatusBadGateway)
+		return
+	}
+	if resp.ContentLength > results.MaxResultFileSizeBytes {
+		m.logger.Warn("result JSON exceeds the size limit", "summary_id", summaryID, "size_bytes", resp.ContentLength)
+		http.Error(w, "result JSON exceeds the size limit", http.StatusBadGateway)
+		return
+	}
+
+	m.streamArtifact(w, resp, path.Base(summary.ResultPath), "inline")
 }
 
 func (m *Module) handleArtifactDownload(w http.ResponseWriter, r *http.Request) {

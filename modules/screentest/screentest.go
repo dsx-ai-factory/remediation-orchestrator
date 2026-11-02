@@ -118,8 +118,8 @@ type ResultsStoreProvider interface {
 	GetFailures(ctx context.Context, summaryIDs []int64) (map[int64][]*results.ScreentestTestFailure, error)
 	// GetFailuresForWorkflow retrieves one page of an orchestration's failures, for the JSON API.
 	GetFailuresForWorkflow(ctx context.Context, orchestrationWorkflowID string, page, pageSize int) (*results.GetFailuresForWorkflowPage, error)
-	// GetResultPathBySummaryID returns the S3 object key for the result JSON of a summary.
-	GetResultPathBySummaryID(ctx context.Context, summaryID int64) (string, error)
+	// GetSummaryByID returns one summary of the caller's tenant.
+	GetSummaryByID(ctx context.Context, summaryID int64) (*results.ScreentestRunSummary, error)
 	// GetArtifactPathByResultID returns the S3 object key for the artifact of a test result.
 	GetArtifactPathByResultID(ctx context.Context, resultID int64) (string, error)
 	// GetArtifactsForSummaries batch-fetches v2 run-level artifacts for multiple summaries.
