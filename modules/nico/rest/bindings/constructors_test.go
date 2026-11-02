@@ -89,6 +89,38 @@ func TestPaginationRequestFieldsAndOmission(t *testing.T) {
 	}
 }
 
+func TestConstructorsValidateOneOfAlternatives(t *testing.T) {
+	runtime := newBindingsRuntime(t)
+	const requiredFields = `issuer="https://issuer.example.test", defaultAudience="test", tokenTtlSeconds=3600`
+
+	for _, tc := range []struct {
+		name, arguments string
+		wantError       bool
+	}{
+		{name: "rotation omitted", arguments: requiredFields},
+		{name: "rotation disabled", arguments: requiredFields + `, rotateKey=False`},
+		{name: "rotation enabled", arguments: requiredFields + `, rotateKey=True, signingKeyOverlapSeconds=3600`},
+		{name: "missing rotation overlap", arguments: requiredFields + `, rotateKey=True`, wantError: true},
+		{name: "invalid rotation overlap", arguments: requiredFields + `, rotateKey=True, signingKeyOverlapSeconds=0`, wantError: true},
+		{name: "invalid rotation type", arguments: requiredFields + `, rotateKey="false"`, wantError: true},
+		{name: "missing required field", arguments: `issuer="https://issuer.example.test", tokenTtlSeconds=3600, rotateKey=False`, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := "nico.rest.TenantIdentityConfigCreateOrUpdateRequest(" + tc.arguments + ")"
+			_, _, err := scriptrt.NewREPLSession(runtime, nil).Execute(script)
+			if tc.wantError {
+				if err == nil {
+					t.Fatal("constructor accepted an invalid request")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("constructor rejected a valid alternative: %v", err)
+			}
+		})
+	}
+}
+
 func TestConstructorsRejectInvalidFields(t *testing.T) {
 	runtime := newBindingsRuntime(t)
 	for _, tc := range []struct{ script, want string }{

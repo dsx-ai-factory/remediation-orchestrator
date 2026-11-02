@@ -72,7 +72,6 @@ func (c *constructor) MarshalJSON() ([]byte, error) {
 func (c *constructor) ToStarValue(rt *scriptrt.Runtime, name string) (starlark.Value, error) {
 	return starlark.NewBuiltin(name, func(_ *starlark.Thread, _ *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 		s := c.catalog.Schemas[c.name]
-		fields := c.catalog.fields(s)
 		required := c.catalog.required(s)
 		names := c.parameterNames()
 
@@ -98,12 +97,10 @@ func (c *constructor) ToStarValue(rt *scriptrt.Runtime, name string) (starlark.V
 			if err != nil {
 				return nil, fmt.Errorf("%s.%s: %w", name, key, err)
 			}
-			if err = c.catalog.validate(fields[key], v); err != nil {
-				return nil, fmt.Errorf("%s.%s: %w", name, key, err)
-			}
 			data[key] = v
 		}
 
+		// Validate the complete object so each alternative keeps its own field constraints.
 		if err := c.catalog.validate(s, data); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
