@@ -22,6 +22,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundleplan"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 )
 
@@ -159,14 +160,14 @@ func TestPlanServerErrors(t *testing.T) {
 		resolver   *fakeTenantResolver
 		planner    *fakeBundlePlanner
 		wantStatus int
-		wantCode   ErrorCode
+		wantCode   tenantapi.ErrorCode
 	}{
 		{
 			name:       "tenant not found",
 			resolver:   &fakeTenantResolver{err: tenantstore.ErrTenantNotFound},
 			planner:    &fakeBundlePlanner{},
 			wantStatus: http.StatusNotFound,
-			wantCode:   ErrorCodeTenantNotFound,
+			wantCode:   tenantapi.ErrorCodeTenantNotFound,
 		},
 		{
 			name: "tenant deleted during planning",
@@ -177,7 +178,7 @@ func TestPlanServerErrors(t *testing.T) {
 				err: fmt.Errorf("read tenant script state: %w", tenantstore.ErrTenantNotFound),
 			},
 			wantStatus: http.StatusNotFound,
-			wantCode:   ErrorCodeTenantNotFound,
+			wantCode:   tenantapi.ErrorCodeTenantNotFound,
 		},
 		{
 			name: "invalid bundle",
@@ -207,7 +208,7 @@ func TestPlanServerErrors(t *testing.T) {
 				t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 			}
 			var envelope struct {
-				Error APIError `json:"error"`
+				Error tenantapi.APIError `json:"error"`
 			}
 			if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
 				t.Fatal(err)
@@ -327,7 +328,7 @@ func TestPlanServerAllowsMappedScriptUploader(t *testing.T) {
 
 func newPlanTestHandler(
 	t *testing.T,
-	resolver TenantResolver,
+	resolver tenantapi.TenantResolver,
 	planner BundlePlanner,
 ) http.Handler {
 	return newPlanTestHandlerWithAuthorizer(t, resolver, planner, nil)
@@ -335,7 +336,7 @@ func newPlanTestHandler(
 
 func newPlanTestHandlerWithAuthorizer(
 	t *testing.T,
-	resolver TenantResolver,
+	resolver tenantapi.TenantResolver,
 	planner BundlePlanner,
 	authorizer authz.Authorizer,
 ) http.Handler {

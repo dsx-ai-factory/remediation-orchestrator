@@ -23,6 +23,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundleplan"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundlerelease"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 )
 
@@ -141,13 +142,13 @@ func TestBundleEditorRejectsInvalidRequests(t *testing.T) {
 		planErr, deployErr     error
 		stalePlan, invalidPlan bool
 		status                 int
-		code                   ErrorCode
+		code                   tenantapi.ErrorCode
 	}{
-		{name: "missing generation", body: `{}`, status: 428, code: ErrorCodePreconditionRequired},
-		{name: "bad generation", body: `{}`, etag: "7", status: 400, code: ErrorCodeInvalidIfMatch},
-		{name: "source cannot be supplied", body: `{"source":1}`, etag: GenerationETag(7), status: 400, code: ErrorCodeInvalidJSON},
-		{name: "trailing JSON", body: `{} {}`, etag: GenerationETag(7), status: 400, code: ErrorCodeInvalidJSON},
-		{name: "malformed JSON", body: `{`, etag: GenerationETag(7), status: 400, code: ErrorCodeInvalidJSON},
+		{name: "missing generation", body: `{}`, status: 428, code: tenantapi.ErrorCodePreconditionRequired},
+		{name: "bad generation", body: `{}`, etag: "7", status: 400, code: tenantapi.ErrorCodeInvalidIfMatch},
+		{name: "source cannot be supplied", body: `{"source":1}`, etag: GenerationETag(7), status: 400, code: tenantapi.ErrorCodeInvalidJSON},
+		{name: "trailing JSON", body: `{} {}`, etag: GenerationETag(7), status: 400, code: tenantapi.ErrorCodeInvalidJSON},
+		{name: "malformed JSON", body: `{`, etag: GenerationETag(7), status: 400, code: tenantapi.ErrorCodeInvalidJSON},
 		{name: "invalid bundle", body: `{}`, etag: GenerationETag(7), planErr: scriptbundleplan.ErrInvalidBundle, status: 422, code: ErrorCodeInvalidBundle},
 		{name: "invalid metadata", body: `{}`, etag: GenerationETag(7), invalidPlan: true, status: 422, code: ErrorCodeInvalidBundle},
 		{name: "stale plan", body: `{}`, etag: GenerationETag(7), stalePlan: true, status: 412, code: ErrorCodeStaleGeneration},
@@ -167,7 +168,9 @@ func TestBundleEditorRejectsInvalidRequests(t *testing.T) {
 			}
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, request)
-			var envelope errorEnvelope
+			var envelope struct {
+				Error tenantapi.APIError `json:"error"`
+			}
 			if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
 				t.Fatal(err)
 			}

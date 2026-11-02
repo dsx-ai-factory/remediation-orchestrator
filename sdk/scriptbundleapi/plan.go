@@ -5,7 +5,6 @@ package scriptbundleapi
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net/http"
 
@@ -13,23 +12,17 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundleplan"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundlerelease"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantapi"
 )
 
 // The cap covers encoding/json's sixfold escaping of valid script bytes such as
 // '<' while bounding the bundle's 16 MiB of decoded script content.
 const maxPlanRequestBytes = 128 << 20
-
-// TenantResolver resolves an active tenant from the request path.
-type TenantResolver interface {
-	ResolveTenant(context.Context, string) (*tenant.TenantInfo, error)
-}
 
 // BundlePlanner is the read-only planning operation used by the HTTP handler.
 type BundlePlanner interface {
@@ -66,7 +59,7 @@ type BundleReleaseService interface {
 // Server serves script bundle planning and deployment.
 type Server struct {
 	logger         *slog.Logger
-	tenantResolver TenantResolver
+	tenantResolver tenantapi.TenantResolver
 	planner        BundlePlanner
 	releaser       BundleReleaseService
 	reader         BundleReader
@@ -76,7 +69,7 @@ type Server struct {
 // NewServer returns a script bundle server.
 func NewServer(
 	logger *slog.Logger,
-	tenantResolver TenantResolver,
+	tenantResolver tenantapi.TenantResolver,
 	planner BundlePlanner,
 	releaser BundleReleaseService,
 	reader BundleReader,
@@ -99,12 +92,12 @@ func NewServer(
 func (s *Server) RegisterRoutes(mux router.ServeMux) {
 	authorized := authz.NewAuthorizedMux(mux, s.authorizer)
 	// Like onboarding's edit routes, these defer scope checks until the path
-	// tenant is resolved. withPathTenant authenticates and authorizes each request.
-	authorized.HandlePublicFunc("GET /api/v1/tenant/{tenantID}/edit/bundle", withPathTenant(s.logger, s.tenantResolver, s.authorizer, rbac.ScopeScriptRead, s.readBundle))
-	authorized.HandlePublicFunc("PUT /api/v1/tenant/{tenantID}/edit/bundle", withPathTenant(s.logger, s.tenantResolver, s.authorizer, rbac.ScopeScriptWrite, s.editBundle))
+	// tenant is resolved. WithPathTenant authenticates and authorizes each request.
+	authorized.HandlePublicFunc("GET /api/v1/tenant/{tenantID}/edit/bundle", tenantapi.WithPathTenant(s.logger, s.tenantResolver, s.authorizer, rbac.ScopeScriptRead, s.readBundle))
+	authorized.HandlePublicFunc("PUT /api/v1/tenant/{tenantID}/edit/bundle", tenantapi.WithPathTenant(s.logger, s.tenantResolver, s.authorizer, rbac.ScopeScriptWrite, s.editBundle))
 	mux.HandleFunc(
 		"POST /api/v1/tenant/{tenantID}/bundle/plan",
-		withPathTenant(
+		tenantapi.WithPathTenant(
 			s.logger,
 			s.tenantResolver,
 			s.authorizer,
@@ -114,7 +107,7 @@ func (s *Server) RegisterRoutes(mux router.ServeMux) {
 	)
 	mux.HandleFunc(
 		"PUT /api/v1/tenant/{tenantID}/bundle",
-		withPathTenant(
+		tenantapi.WithPathTenant(
 			s.logger,
 			s.tenantResolver,
 			s.authorizer,
@@ -128,8 +121,8 @@ func (s *Server) RegisterRoutes(mux router.ServeMux) {
 func (s *Server) plan(w http.ResponseWriter, r *http.Request, info *tenant.TenantInfo) {
 	tenantID := r.PathValue("tenantID")
 	var payload scriptbundle.ScriptBundlePayload
-	if apiErr := DecodeJSONBody(w, r, maxPlanRequestBytes, &payload); apiErr != nil {
-		WriteError(w, apiErr)
+	if apiErr := tenantapi.DecodeJSONBody(w, r, maxPlanRequestBytes, &payload); apiErr != nil {
+		tenantapi.WriteError(w, apiErr)
 		return
 	}
 	plan, err := s.planner.PlanUpload(r.Context(), scriptbundleplan.Target{
@@ -144,69 +137,7 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request, info *tenant.Tenan
 	}
 
 	SetGenerationETag(w, plan.BaseGeneration)
-	if err = WriteJSON(w, http.StatusOK, plan); err != nil {
+	if err = tenantapi.WriteJSON(w, http.StatusOK, plan); err != nil {
 		s.logger.Error("failed to write script bundle plan", "tenantID", tenantID, "error", err)
-	}
-}
-
-type pathTenantHandler func(http.ResponseWriter, *http.Request, *tenant.TenantInfo)
-
-func withPathTenant(
-	logger *slog.Logger,
-	resolver TenantResolver,
-	authorizer authz.Authorizer,
-	scope string,
-	next pathTenantHandler,
-) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		// Reject an unauthenticated request before looking up a tenant. The
-		// target tenant is needed for the later role check.
-		if authorizer.IsEnforced() && token.ClaimsFromContext(r.Context()) == nil {
-			authz.RequireFunc(authorizer, scope, func(http.ResponseWriter, *http.Request) {})(w, r)
-			return
-		}
-
-		tenantID := r.PathValue("tenantID")
-		info, err := resolver.ResolveTenant(r.Context(), tenantID)
-		if err != nil {
-			if errors.Is(err, tenantstore.ErrTenantNotFound) {
-				WriteError(w, tenantNotFoundError())
-				return
-			}
-			logger.Error("failed to resolve bundle tenant", "tenantID", tenantID, "error", err)
-			WriteError(w, internalError())
-			return
-		}
-		ctx := tenant.NewContext(r.Context(), &tenant.TenantContext{
-			SelectedTenants: []uuid.UUID{info.Tenant.UUID},
-			TenantInfos: map[uuid.UUID]*tenant.TenantInfo{
-				info.Tenant.UUID: info,
-			},
-			TenantID: tenantID,
-		})
-		if authorizer.IsEnforced() {
-			role := tenant.RoleMappingFromParsedConfig(info.ParsedConfig).
-				ResolveRole(token.ClaimsFromContext(ctx))
-			ctx = rbac.ContextWithRole(ctx, role)
-		}
-		authz.RequireFunc(authorizer, scope, func(w http.ResponseWriter, r *http.Request) {
-			next(w, r, info)
-		})(w, r.WithContext(ctx))
-	}
-}
-
-func tenantNotFoundError() *APIError {
-	return &APIError{
-		Status:  http.StatusNotFound,
-		Code:    ErrorCodeTenantNotFound,
-		Message: "tenant was not found",
-	}
-}
-
-func internalError() *APIError {
-	return &APIError{
-		Status:  http.StatusInternalServerError,
-		Code:    ErrorCodeInternal,
-		Message: "the request could not be completed",
 	}
 }

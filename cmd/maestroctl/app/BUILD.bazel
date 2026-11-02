@@ -26,6 +26,7 @@ go_library(
         "//sdk/scriptbundleplan",
         "//sdk/scriptprepare",
         "//sdk/scripttest",
+        "//sdk/tenantapi",
         "//sdk/version",
         "//third_party/starlark-go/syntax",
         "@com_github_bazelbuild_buildtools//build",

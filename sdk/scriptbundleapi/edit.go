@@ -19,6 +19,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundleplan"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundlerelease"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantapi"
 )
 
 // BundleReader supplies visible contents and their generation from one snapshot.
@@ -35,7 +36,7 @@ func (s *Server) readBundle(w http.ResponseWriter, r *http.Request, info *tenant
 		return
 	}
 	SetGenerationETag(w, generation)
-	if err = WriteJSON(w, http.StatusOK, payload); err != nil {
+	if err = tenantapi.WriteJSON(w, http.StatusOK, payload); err != nil {
 		s.logger.Error("failed to write script bundle snapshot", "tenantID", r.PathValue("tenantID"), "error", err)
 	}
 }
@@ -46,12 +47,12 @@ func (s *Server) editBundle(w http.ResponseWriter, r *http.Request, info *tenant
 	r = r.WithContext(ctx)
 	generation, apiErr := IfMatchGeneration(r)
 	if apiErr != nil {
-		WriteError(w, apiErr)
+		tenantapi.WriteError(w, apiErr)
 		return
 	}
 	var payload scriptbundle.ScriptBundlePayload
-	if apiErr = DecodeJSONBody(w, r, maxPlanRequestBytes, &payload); apiErr != nil {
-		WriteError(w, apiErr)
+	if apiErr = tenantapi.DecodeJSONBody(w, r, maxPlanRequestBytes, &payload); apiErr != nil {
+		tenantapi.WriteError(w, apiErr)
 		return
 	}
 	plan, err := s.planner.Plan(ctx, scriptbundleplan.Target{

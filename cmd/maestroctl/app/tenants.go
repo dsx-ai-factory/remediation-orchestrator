@@ -13,23 +13,32 @@ import (
 	"sync"
 )
 
-// tenant is one tenant manifest of a matched deployment.
+// tenant is one tenant directory of a matched deployment and the file that
+// defines it: maestro.yaml for scripts, configuration.toml for config.
 type tenant struct {
 	deployment *deployment
 	id         string
-	manifest   string
+	file       string
 }
 
-// runTenants runs operation for every tenant of the given deployments in
-// parallel, then prints each tenant's output in order. A failing tenant does
-// not stop the others.
-func runTenants(stdout, stderr io.Writer, deployments []deployment, operation string, run func(tenant, io.Writer) error) error {
+// scriptTenants returns one tenant per script bundle manifest.
+func scriptTenants(deployments []deployment) []tenant {
+	return tenantsOf(deployments, func(deployment *deployment) []string { return deployment.manifests })
+}
+
+func tenantsOf(deployments []deployment, files func(*deployment) []string) []tenant {
 	var tenants []tenant
 	for i := range deployments {
-		for _, manifest := range deployments[i].manifests {
-			tenants = append(tenants, tenant{deployment: &deployments[i], id: path.Base(path.Dir(manifest)), manifest: manifest})
+		for _, file := range files(&deployments[i]) {
+			tenants = append(tenants, tenant{deployment: &deployments[i], id: path.Base(path.Dir(file)), file: file})
 		}
 	}
+	return tenants
+}
+
+// runTenants runs operation for every tenant in parallel, then prints each
+// tenant's output in order. A failing tenant does not stop the others.
+func runTenants(stdout, stderr io.Writer, tenants []tenant, operation string, run func(tenant, io.Writer) error) error {
 	if len(tenants) == 0 {
 		_, err := fmt.Fprintf(stdout, "No tenants to %s\n", operation)
 		return err

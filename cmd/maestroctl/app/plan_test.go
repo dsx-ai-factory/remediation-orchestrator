@@ -242,7 +242,7 @@ func TestPlanEndpointRejectsCleartextRemoteServer(t *testing.T) {
 	}
 }
 
-func TestBundleHTTPClientHasTimeoutAndRejectsRedirect(t *testing.T) {
+func TestAPIHTTPClientHasTimeoutAndRejectsRedirect(t *testing.T) {
 	destinationReached := atomic.Bool{}
 	destination := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		destinationReached.Store(true)
@@ -253,13 +253,13 @@ func TestBundleHTTPClientHasTimeoutAndRejectsRedirect(t *testing.T) {
 	}))
 	t.Cleanup(source.Close)
 
-	client := newBundleHTTPClient()
+	client := newAPIHTTPClient()
 	client.Transport = source.Client().Transport
-	if client.Timeout != bundleRequestTimeout {
-		t.Fatalf("client timeout = %s, want %s", client.Timeout, bundleRequestTimeout)
+	if client.Timeout != apiRequestTimeout {
+		t.Fatalf("client timeout = %s, want %s", client.Timeout, apiRequestTimeout)
 	}
-	_, err := requestBundlePlan(t.Context(), client, source.URL, bundleRequestAuth{}, []byte("{}"))
-	if !errors.Is(err, errBundlePlanRedirect) {
+	_, err := requestBundlePlan(t.Context(), client, source.URL, requestAuth{}, []byte("{}"))
+	if !errors.Is(err, errAPIRedirect) {
 		t.Fatalf("requestBundlePlan() error = %v, want redirect rejection", err)
 	}
 	if destinationReached.Load() {
@@ -275,7 +275,7 @@ func TestRequestBundlePlanReturnsServerError(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	_, err := requestBundlePlan(t.Context(), server.Client(), server.URL, bundleRequestAuth{}, []byte("{}"))
+	_, err := requestBundlePlan(t.Context(), server.Client(), server.URL, requestAuth{}, []byte("{}"))
 	if err == nil || !strings.Contains(err.Error(), "bundle is invalid") {
 		t.Fatalf("requestBundlePlan error = %v", err)
 	}

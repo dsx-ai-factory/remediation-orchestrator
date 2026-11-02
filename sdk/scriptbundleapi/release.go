@@ -12,6 +12,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundlerelease"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantapi"
 )
 
 const previewActorIssuer = "maestro-preview"
@@ -26,12 +27,12 @@ type DeploymentResponse struct {
 func (s *Server) deploy(w http.ResponseWriter, r *http.Request, info *tenant.TenantInfo) {
 	baseGeneration, apiErr := IfMatchGeneration(r)
 	if apiErr != nil {
-		WriteError(w, apiErr)
+		tenantapi.WriteError(w, apiErr)
 		return
 	}
 	var payload scriptbundle.ScriptBundlePayload
-	if apiErr = DecodeJSONBody(w, r, maxPlanRequestBytes, &payload); apiErr != nil {
-		WriteError(w, apiErr)
+	if apiErr = tenantapi.DecodeJSONBody(w, r, maxPlanRequestBytes, &payload); apiErr != nil {
+		tenantapi.WriteError(w, apiErr)
 		return
 	}
 	deploy := func(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +69,7 @@ func (s *Server) writeDeployment(w http.ResponseWriter, tenantID string, deploym
 		TenantID:   tenantID,
 		Generation: deployment.Generation,
 	}
-	if err := WriteJSON(w, http.StatusOK, response); err != nil {
+	if err := tenantapi.WriteJSON(w, http.StatusOK, response); err != nil {
 		s.logger.Error("failed to write bundle deployment", "tenantID", tenantID, "error", err)
 	}
 }

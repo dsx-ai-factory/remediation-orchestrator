@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "tenantapi",
+    srcs = [
+        "errors.go",
+        "etag.go",
+        "http.go",
+        "pathtenant.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantapi",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//sdk/auth/authz",
+        "//sdk/auth/rbac",
+        "//sdk/auth/token",
+        "//sdk/tenant",
+        "//sdk/tenantstore",
+        "@com_github_google_uuid//:uuid",
+    ],
+)
+
+go_test(
+    name = "tenantapi_test",
+    srcs = [
+        "etag_test.go",
+        "http_test.go",
+    ],
+    embed = [":tenantapi"],
+)

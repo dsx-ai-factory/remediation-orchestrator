@@ -24,6 +24,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptbundlerelease"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 )
 
@@ -103,12 +104,12 @@ func TestBundleServerReportsDeploymentErrors(t *testing.T) {
 		err        error
 		ifMatch    string
 		wantStatus int
-		wantCode   ErrorCode
+		wantCode   tenantapi.ErrorCode
 	}{
 		{
 			name:       "missing generation",
 			wantStatus: http.StatusPreconditionRequired,
-			wantCode:   ErrorCodePreconditionRequired,
+			wantCode:   tenantapi.ErrorCodePreconditionRequired,
 		},
 		{
 			name:       "stale generation",
@@ -129,7 +130,7 @@ func TestBundleServerReportsDeploymentErrors(t *testing.T) {
 			err:        context.DeadlineExceeded,
 			ifMatch:    GenerationETag(1),
 			wantStatus: http.StatusGatewayTimeout,
-			wantCode:   ErrorCodeRequestTimeout,
+			wantCode:   tenantapi.ErrorCodeRequestTimeout,
 		},
 	}
 	for _, tt := range tests {
@@ -153,7 +154,7 @@ func TestBundleServerReportsDeploymentErrors(t *testing.T) {
 				t.Fatalf("status = %d, body = %s", response.Code, response.Body.String())
 			}
 			var envelope struct {
-				Error APIError `json:"error"`
+				Error tenantapi.APIError `json:"error"`
 			}
 			if err := json.Unmarshal(response.Body.Bytes(), &envelope); err != nil {
 				t.Fatal(err)

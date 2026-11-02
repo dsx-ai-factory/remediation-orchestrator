@@ -24,7 +24,8 @@ import (
 
 var teleportAppPattern = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]*[a-z0-9])?$`)
 
-// deployment is a deployments/<name>/deployment.yaml matched by -deployments.
+// deployment is a deployments/<name>/deployment.yaml matched by -deployments,
+// with its tenants' script bundle manifests.
 type deployment struct {
 	name      string
 	file      string
@@ -55,6 +56,37 @@ func findDeployments(root, pattern string) ([]deployment, error) {
 	if err := scriptbundle.CheckRepository(root); err != nil {
 		return nil, err
 	}
+	deployments, err := matchDeployments(root, pattern)
+	if err != nil {
+		return nil, err
+	}
+	for i := range deployments {
+		directories, err := tenantDirectories(root, deployments[i].file)
+		if err != nil {
+			return nil, err
+		}
+		for _, directory := range directories {
+			manifest := path.Join(directory, scriptbundle.ManifestFilename)
+			if !scriptprepare.ValidManifest(manifest) {
+				return nil, fmt.Errorf("manifest %q must be deployments/<deployment>/tenants/<tenant>/maestro.yaml", manifest)
+			}
+			if _, statErr := scriptprepare.LstatWithoutSymlinks(root, manifest); errors.Is(statErr, fs.ErrNotExist) {
+				return nil, fmt.Errorf("tenant directory %s has no %s", directory, scriptbundle.ManifestFilename)
+			} else if statErr != nil {
+				return nil, statErr
+			}
+			deployments[i].manifests = append(deployments[i].manifests, manifest)
+		}
+	}
+	return deployments, nil
+}
+
+// matchDeployments returns the deployments whose deployment.yaml matches
+// pattern, relative to root, without their tenants.
+func matchDeployments(root, pattern string) ([]deployment, error) {
+	if pattern == "" {
+		return nil, errors.New("-deployments is required")
+	}
 	matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
 	if err != nil {
 		return nil, fmt.Errorf("invalid -deployments pattern %q: %w", pattern, err)
@@ -74,29 +106,32 @@ func findDeployments(root, pattern string) ([]deployment, error) {
 		if err != nil {
 			return nil, fmt.Errorf("deployment %s: %w", file, err)
 		}
-		tenants, err := os.ReadDir(filepath.Join(filepath.Dir(match), "tenants"))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
-		manifests := make([]string, 0, len(tenants))
-		for _, tenant := range tenants {
-			if tenant.Type().IsRegular() {
-				continue
-			}
-			manifest := path.Join(path.Dir(file), "tenants", tenant.Name(), scriptbundle.ManifestFilename)
-			if !scriptprepare.ValidManifest(manifest) {
-				return nil, fmt.Errorf("manifest %q must be deployments/<deployment>/tenants/<tenant>/maestro.yaml", manifest)
-			}
-			if _, statErr := scriptprepare.LstatWithoutSymlinks(root, manifest); errors.Is(statErr, fs.ErrNotExist) {
-				return nil, fmt.Errorf("tenant directory %s has no %s", path.Dir(manifest), scriptbundle.ManifestFilename)
-			} else if statErr != nil {
-				return nil, statErr
-			}
-			manifests = append(manifests, manifest)
-		}
-		deployments = append(deployments, deployment{name: parts[1], file: file, config: config, manifests: manifests})
+		deployments = append(deployments, deployment{name: parts[1], file: file, config: config})
 	}
 	return deployments, nil
+}
+
+// tenantDirectories lists the deployments/<deployment>/tenants/<tenant>
+// entries beside a deployment.yaml. Regular files are not tenants, and a
+// deployment without a tenants directory has none. Symlinked entries are
+// listed so that reading their files fails instead of skipping them.
+func tenantDirectories(root, deploymentFile string) ([]string, error) {
+	tenants := path.Join(path.Dir(deploymentFile), "tenants")
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(tenants)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	directories := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			continue
+		}
+		directories = append(directories, path.Join(tenants, entry.Name()))
+	}
+	return directories, nil
 }
 
 func readDeploymentConfig(file string) (deploymentConfig, error) {

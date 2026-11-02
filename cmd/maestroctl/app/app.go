@@ -70,14 +70,14 @@ func newRootCommand(stdout, stderr io.Writer) *ffcli.Command {
 			if err != nil {
 				return err
 			}
-			return runTenants(stdout, stderr, deployments, "validate", func(tenant tenant, output io.Writer) error {
+			return runTenants(stdout, stderr, scriptTenants(deployments), "validate", func(tenant tenant, output io.Writer) error {
 				return validateBundle(ctx, output, *validateRoot, *validateResults, tenant)
 			})
 		},
 	}
-	bundleClient := newBundleHTTPClient()
-	planCommand := newPlanCommand(stdout, stderr, bundleClient)
-	deployCommand := newDeployCommand(stdout, stderr, bundleClient)
+	client := newAPIHTTPClient()
+	planCommand := newPlanCommand(stdout, stderr, client)
+	deployCommand := newDeployCommand(stdout, stderr, client)
 
 	scriptsFlags := newFlagSet("maestroctl scripts", stderr)
 	scriptsCommand := &ffcli.Command{
@@ -130,7 +130,7 @@ type validationOutput struct {
 }
 
 func validateBundle(ctx context.Context, output io.Writer, root, results string, tenant tenant) error {
-	bundle, err := scriptbundle.LoadFromManifest(ctx, root, filepath.Join(root, filepath.FromSlash(tenant.manifest)))
+	bundle, err := scriptbundle.LoadFromManifest(ctx, root, filepath.Join(root, filepath.FromSlash(tenant.file)))
 	if err != nil {
 		return err
 	}
