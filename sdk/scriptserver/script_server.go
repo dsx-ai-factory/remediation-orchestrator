@@ -905,6 +905,14 @@ func (ss *ScriptServer) executeScriptEntrypoint(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// Reject null numeric HTTP inputs before the runtime can coerce them to zero.
+	for name, argType := range entrypoint.ArgTypes().Args {
+		if value, provided := rawArgs[name]; provided && value == nil && (argType.Type == "int" || argType.Type == "float") {
+			http.Error(w, fmt.Sprintf("argument %s must be %s, got null", name, argType.Type), http.StatusBadRequest)
+			return
+		}
+	}
+
 	clusterID := r.Header.Get("X-Maestro-Cluster-ID")
 	datacenterID := r.Header.Get("X-Maestro-Datacenter-ID")
 	userID := router.UserFromRequest(r)

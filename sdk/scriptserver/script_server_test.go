@@ -878,6 +878,98 @@ func TestAddNewScriptsBatch_IdenticalToCurrentScriptIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestExecuteScriptEntrypointNullNumericArgs(t *testing.T) {
+	ss, _, mux := setupScriptServerTest(t)
+	script := `
+def main(seconds, ratio=1.0, payload=None):
+    """Return the supplied arguments.
+
+    Args:
+        seconds: int, requested duration.
+
+    Kwargs:
+        ratio: float, scaling factor.
+        payload: any, optional data.
+    """
+    return {"seconds": seconds, "ratio": ratio, "payload": payload}
+
+register_workflow(main)
+`
+	uploadReq := httptest.NewRequest(http.MethodPost, "/api/v1/script/numeric_args.star", strings.NewReader(script))
+	uploadRec := httptest.NewRecorder()
+	mux.ServeHTTP(uploadRec, uploadReq)
+	if uploadRec.Code != http.StatusOK {
+		t.Fatalf("upload status = %d, want %d: %s", uploadRec.Code, http.StatusOK, uploadRec.Body.String())
+	}
+
+	for _, test := range []struct {
+		name       string
+		body       string
+		wantStatus int
+		wantError  string
+	}{
+		{
+			name:       "null integer is rejected",
+			body:       `{"seconds":null}`,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "argument seconds must be int, got null",
+		},
+		{
+			name:       "null optional float is rejected",
+			body:       `{"seconds":1,"ratio":null}`,
+			wantStatus: http.StatusBadRequest,
+			wantError:  "argument ratio must be float, got null",
+		},
+		{
+			name:       "valid numbers are accepted",
+			body:       `{"seconds":1,"ratio":0.5}`,
+			wantStatus: http.StatusAccepted,
+		},
+		{
+			name:       "zero numbers are accepted",
+			body:       `{"seconds":0,"ratio":0}`,
+			wantStatus: http.StatusAccepted,
+		},
+		{
+			name:       "omitted optional arguments are accepted",
+			body:       `{"seconds":1}`,
+			wantStatus: http.StatusAccepted,
+		},
+		{
+			name:       "null any is accepted",
+			body:       `{"seconds":1,"payload":null}`,
+			wantStatus: http.StatusAccepted,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			temporalClient := &fakeLaunchClient{}
+			ss.m.Client = temporalClient
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/script/numeric_args.star/main", strings.NewReader(test.body))
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != test.wantStatus {
+				t.Errorf("status = %d, want %d: %s", rec.Code, test.wantStatus, rec.Body.String())
+			}
+			if test.wantStatus == http.StatusAccepted {
+				if temporalClient.launchArgs == nil {
+					t.Fatal("valid request did not start a workflow")
+				}
+			} else {
+				if temporalClient.launchArgs != nil {
+					t.Error("invalid request started a workflow")
+				}
+				if strings.Contains(rec.Body.String(), `"workflow_id"`) {
+					t.Error("invalid request returned a workflow ID")
+				}
+				if got := strings.TrimSpace(rec.Body.String()); got != test.wantError {
+					t.Errorf("error = %q, want %q", got, test.wantError)
+				}
+			}
+		})
+	}
+}
+
 func TestExecuteScriptEntrypointBodyLimit(t *testing.T) {
 	ss, _, mux := setupScriptServerTest(t)
 	ss.m.Client = &fakeLaunchClient{}
