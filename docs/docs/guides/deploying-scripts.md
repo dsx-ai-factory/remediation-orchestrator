@@ -135,9 +135,9 @@ Maestro uses its own in-cluster credentials to call TokenReview and needs
 Kubernetes RBAC permission to `create` `authentication.k8s.io/tokenreviews`.
 
 Set `MAESTRO_DISABLE_NVPROXY_AUTH=true` and leave `MAESTRO_ENABLE_OIDC_AUTH`
-disabled. These providers require a proxy to be the only path to Maestro, so
-they cannot be combined with Kubernetes authentication, whose callers reach
-Maestro directly. Dex and Teleport authentication remain supported.
+disabled. The provider chain rejects Kubernetes authentication combined with
+NVProxy or OIDC bearer authentication. Dex and Teleport authentication remain
+supported.
 
 The provider authenticates identity only. With Maestro RBAC enabled, configure
 the caller's permissions in each tenant, for example:

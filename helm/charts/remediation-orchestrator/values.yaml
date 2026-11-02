@@ -308,11 +308,11 @@ auth:
   # allowEmptySiteAdminGroups is true. Must be empty with authorizationProvider none and in
   # developmentNone, which also rejects allowEmptySiteAdminGroups: true.
   siteAdminGroups: []
-  # Identity providers whose tokens the service accepts in nvproxy and oidcProxy modes, as
-  # {issuer, audience, jwksUrl} entries, one per issuer. The service verifies every forwarded
-  # token's signature, issuer, audience and expiry against its issuer's entry. jwksUrl uses
-  # https, or http to localhost or an in-cluster Service (*.svc or *.svc.cluster.local).
-  # Required in nvproxy and oidcProxy modes and must be empty in every other mode.
+  # Identity providers whose tokens the service accepts in dex, nvproxy and
+  # oidcProxy modes, as {issuer, audience, jwksUrl} entries, one per issuer. The service
+  # verifies each token's signature, issuer, audience and expiry against its issuer's entry.
+  # jwksUrl uses https, or http to localhost or an in-cluster Service (*.svc or *.svc.cluster.local).
+  # Required in nvproxy and oidcProxy, optional in dex, empty in every other mode.
   trustedJwtIssuers: []
   teleport:
     # teleport.dev/name on the frontend Service; required in teleport mode.

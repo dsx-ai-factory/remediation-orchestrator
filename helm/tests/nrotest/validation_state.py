@@ -494,6 +494,31 @@ def check_authentication(stack):
         NRO_TEMPLATE,
     ).stdout
     ensure("proxy_pass http://custom-temporal-web:8080;" in custom, "UI service override lost")
+    dex_tokens = stack.overlay(
+        "auth-dex-verified-nvproxy",
+        {
+            "auth": {
+                "trustedJwtIssuers": [
+                    {
+                        "issuer": "https://idp.example.org",
+                        "audience": "nro",
+                        "jwksUrl": "https://idp.example.org/keys",
+                    }
+                ]
+            }
+        },
+        NRO_TEMPLATE,
+    ).stdout
+    stack.nro_env_check(
+        dex_tokens,
+        '.MAESTRO_DISABLE_NVPROXY_AUTH == "false" and .MAESTRO_ENABLE_OIDC_AUTH == "false" and .MAESTRO_DEX_BACKEND_URL != "" and (.MAESTRO_TRUSTED_JWT_ISSUERS | fromjson | .[0].issuer) == "https://idp.example.org"',
+        "Dex with verified NVProxy issuers lost an authentication path",
+    )
+    stack.manifest_check(
+        dex_tokens,
+        '.[] | select(.kind == "Deployment" and .metadata.name == "remediation-orchestrator") | .spec.template.spec.containers[0].env[] | select(.name == "MAESTRO_DEX_CLIENT_SECRET") | .valueFrom.secretKeyRef.name == "remediation-orchestrator-dex-client"',
+        "Dex client Secret was lost when NVProxy was enabled",
+    )
     queries = {
         "nvproxy": '.MAESTRO_DISABLE_NVPROXY_AUTH == "false" and .MAESTRO_REQUIRE_UI_AUTH == "true" and .MAESTRO_AUTHORIZATION_PROVIDER == "rbac" and .MAESTRO_DEX_ISSUER_URL == "" and .MAESTRO_DEX_BACKEND_URL == "" and .MAESTRO_SITE_ADMIN_GROUPS != "" and (.MAESTRO_TRUSTED_JWT_ISSUERS | fromjson | .[0].issuer) == "https://idp.example.org"',
         "teleport": '.MAESTRO_ENABLE_TELEPORT_AUTH == "true" and .MAESTRO_TELEPORT_ISSUER == "teleport.example.org" and (.MAESTRO_TELEPORT_AUDIENCE | endswith(".svc.cluster.local:6787")) and .MAESTRO_DISABLE_NVPROXY_AUTH == "true" and .MAESTRO_REQUIRE_UI_AUTH == "true" and .MAESTRO_TRUSTED_JWT_ISSUERS == null',

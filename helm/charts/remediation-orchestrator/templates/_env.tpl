@@ -11,6 +11,7 @@ validation, so validation sees exactly the names this configuration renders.
 {{- $authMode := .Values.auth.mode -}}
 {{- $dex := eq $authMode "dex" -}}
 {{- $teleport := eq $authMode "teleport" -}}
+{{- $verifiedNVProxy := or (has $authMode (list "nvproxy" "oidcProxy")) (and $dex (not (empty .Values.auth.trustedJwtIssuers))) -}}
 {{- /* oidcProxy reads the forwarded bearer token and keeps NVProxy on: an OIDC proxy such as an Envoy
 Gateway SecurityPolicy can name its ID-token cookie nvproxyIdToken, and browser requests then carry
 the token only in that cookie. The service verifies Authorization, X-Nvproxy-Auth-Token and that
@@ -31,7 +32,7 @@ Every other mode requires UI auth, which refuses REPL sessions to a caller witho
   "MAESTRO_TEMPORAL_URI" .Values.temporal.address
   "MAESTRO_TEMPORAL_NAMESPACE" .Values.temporal.namespace
   "MAESTRO_DISABLE_STARTUP_SCHEMA_MIGRATIONS" (toString (not .Values.database.migrateOnStartup))
-  "MAESTRO_DISABLE_NVPROXY_AUTH" (toString (not (has $authMode (list "nvproxy" "oidcProxy"))))
+  "MAESTRO_DISABLE_NVPROXY_AUTH" (toString (not $verifiedNVProxy))
   "MAESTRO_ENABLE_OIDC_AUTH" (toString $oidcProxy)
   "MAESTRO_ENABLE_TELEPORT_AUTH" (toString $teleport)
   "MAESTRO_ENABLE_PPROF" "false"
@@ -59,8 +60,8 @@ Every other mode requires UI auth, which refuses REPL sessions to a caller witho
 {{- $_ := set $env "MAESTRO_TELEPORT_ISSUER" .Values.auth.teleport.issuer }}
 {{- $_ := set $env "MAESTRO_TELEPORT_AUDIENCE" (include "remediation-orchestrator.teleportAudience" .) }}
 {{- end }}
-{{- /* Trusted JWT issuers, set only in the modes that verify forwarded tokens. */ -}}
-{{- if has $authMode (list "nvproxy" "oidcProxy") }}
+{{- /* The same issuer list enables verified NVProxy tokens alongside Dex when nonempty. */ -}}
+{{- if $verifiedNVProxy }}
 {{- $_ := set $env "MAESTRO_TRUSTED_JWT_ISSUERS" (toJson .Values.auth.trustedJwtIssuers) }}
 {{- end }}
 {{- /* Optional variables: left unset so the binary default applies. */ -}}

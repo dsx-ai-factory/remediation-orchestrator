@@ -553,7 +553,7 @@ func newConfigOptions(c *Config) configOptions {
 		{
 			destination:  &c.DisableNVProxyAuth,
 			defaultValue: true,
-			description:  "disable NVProxy tokens that verify against the trusted JWT issuers (set false only behind an exclusive validating proxy)",
+			description:  "disable NVProxy header and cookie authentication (false requires trusted JWT issuers)",
 			flagName:     "disable-nvproxy-auth",
 			envName:      "MAESTRO_DISABLE_NVPROXY_AUTH",
 		},
