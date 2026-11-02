@@ -39,6 +39,7 @@ go_test(
     deps = [
         "//sdk/auth/token",
         "//sdk/tenantstore",
+        "//sdk/version",
         "@com_github_google_uuid//:uuid",
     ],
 )
