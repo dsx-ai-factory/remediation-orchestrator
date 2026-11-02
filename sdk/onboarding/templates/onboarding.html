@@ -1156,6 +1156,9 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
         // tables and recurse to arbitrary depth, so deeply-nested maps (e.g.
         // ssh.client_options.default.identity_file) emit a proper
         // [ssh.client_options.default] header instead of a stringified object.
+        // Arrays of objects (e.g. syncnoderegistry.hardcoded_nodes) get one
+        // [[...]] header per item for the same reason, since tomlScalarLiteral
+        // has no object form.
         // tomlKeyLiteral renders a table key. Bare keys (letters, digits, _, -)
         // stay unquoted; anything else (e.g. a hostname_tag_patterns tag like
         // "nvidia.com/gpu" or "gpu.node") is quoted so the '.' does not create a
@@ -1165,20 +1168,28 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
             return '"' + tomlEscapeString(key) + '"'
         }
 
-        function emitTOMLTable(lines, header, obj) {
-            lines.push('[' + header + ']')
+        function isTOMLTable(value) {
+            return value !== null && typeof value === 'object' && !Array.isArray(value)
+        }
+
+        function emitTOMLTable(lines, header, obj, arrayItem) {
+            lines.push(arrayItem ? '[[' + header + ']]' : '[' + header + ']')
             var nested = []
             Object.keys(obj).forEach(function (key) {
                 var v = obj[key]
-                if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+                if (isTOMLTable(v) || (Array.isArray(v) && v.length > 0 && v.every(isTOMLTable))) {
                     nested.push({ key: key, value: v })
                     return
                 }
                 lines.push(tomlKeyLiteral(key) + ' = ' + tomlScalarLiteral(v))
             })
             nested.forEach(function (n) {
-                lines.push('')
-                emitTOMLTable(lines, header + '.' + tomlKeyLiteral(n.key), n.value)
+                var childHeader = header + '.' + tomlKeyLiteral(n.key)
+                var tables = Array.isArray(n.value) ? n.value : [n.value]
+                tables.forEach(function emitNestedTable(table) {
+                    lines.push('')
+                    emitTOMLTable(lines, childHeader, table, Array.isArray(n.value))
+                })
             })
         }
 
