@@ -143,6 +143,16 @@ func temporalCloudOptions(apiKey string) (client.Credentials, *tls.Config) {
 	return client.NewAPIKeyStaticCredentials(apiKey), &tls.Config{}
 }
 
+// temporalGrpcCompression leaves compression to the payload codec when it is on.
+// The frontend answers in the request's encoding, so gzip would deflate every
+// codec-compressed payload again on both sides of each call.
+func temporalGrpcCompression(payloadCompression bool) client.GrpcCompression {
+	if payloadCompression {
+		return &client.GrpcCompressionNone{}
+	}
+	return &client.GrpcCompressionGzip{}
+}
+
 func temporalMTLSConfig(certFile, keyFile, caFile, serverName string) (*tls.Config, error) {
 	tlsCfg := &tls.Config{
 		ServerName: serverName,
@@ -512,7 +522,8 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		Interceptors:       []interceptor.ClientInterceptor{tracingInterceptor},
 		ContextPropagators: []workflow.ContextPropagator{secretsContextPropagator, tenantContextPropagator, identityContextPropagator},
 		ConnectionOptions: client.ConnectionOptions{
-			TLS: tlsConfig,
+			TLS:             tlsConfig,
+			GrpcCompression: temporalGrpcCompression(maestroConfig.TemporalPayloadCompression),
 			DialOptions: []grpc.DialOption{
 				// Emit OTEL trace spans for Temporal client calls, but only
 				// when we already have an active trace context, such as in an

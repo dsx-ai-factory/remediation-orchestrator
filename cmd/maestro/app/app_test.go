@@ -30,6 +30,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/tern/v2/migrate"
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/config"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth"
@@ -114,6 +115,15 @@ func TestTemporalCloudOptions(t *testing.T) {
 	}
 	if tlsConfig == nil {
 		t.Fatal("expected TLS to be set when API key is present")
+	}
+}
+
+func TestTemporalGrpcCompression(t *testing.T) {
+	if _, ok := temporalGrpcCompression(true).(*client.GrpcCompressionNone); !ok {
+		t.Fatal("expected no gRPC compression when the payload codec compresses")
+	}
+	if _, ok := temporalGrpcCompression(false).(*client.GrpcCompressionGzip); !ok {
+		t.Fatal("expected gRPC gzip when payloads are not compressed")
 	}
 }
 
