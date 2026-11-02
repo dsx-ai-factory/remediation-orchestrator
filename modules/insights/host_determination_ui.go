@@ -188,9 +188,10 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 
 	table, err := htmlutil.NewTable(
 		htmlutil.TableOptions{
-			ID:              "host-determination",
-			BasePath:        "/insights/host-determination",
-			FieldFormatters: fieldFormatters,
+			ID:               "host-determination",
+			BasePath:         "/insights/host-determination",
+			ResizableColumns: true,
+			FieldFormatters:  fieldFormatters,
 			Columns: []htmlutil.Column{
 				{
 					ID:                "hostname",
@@ -200,6 +201,7 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 					Filterable:        true,
 					FilterType:        "text",
 					FilterDescription: slurmutil.NodeListFilterDescription,
+					Width:             "165px",
 					Href: func(row any) string {
 						if m, ok := row.(map[string]any); ok {
 							if hostname, ok := m["hostname"].(string); ok && hostname != "" {
@@ -218,6 +220,7 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 					Filterable:  true,
 					FilterType:  "select",
 					WrapContent: true,
+					Width:       "165px",
 					EnumOptions: func() map[string]string {
 						// Use constants from host_determination.go for primary determinations
 						options := append([]string{}, AllPrimaryDeterminations...)
@@ -238,6 +241,7 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 					Filterable:  true,
 					FilterType:  "select",
 					EnumOptions: hp.getSubDeterminationEnumOptions(),
+					Width:       "165px",
 				},
 				{
 					ID:          "irregularity",
@@ -247,6 +251,7 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 					Filterable:  true,
 					FilterType:  "select",
 					EnumOptions: hp.getIrregularityEnumOptions(),
+					Width:       "165px",
 					CopyValue: func(value any) string {
 						if m, ok := value.(map[string]string); ok {
 							return m["type"]
@@ -261,6 +266,7 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 					Filterable:  true,
 					FilterType:  "text",
 					WrapContent: true,
+					Width:       "165px",
 				},
 				{
 					ID:          "reservations",
@@ -275,6 +281,7 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 						{Label: "Multiple", FilterValue: ">1"},
 					},
 					WrapContent: true,
+					Width:       "165px",
 				},
 				{
 					ID:              "drain_reason",
@@ -284,6 +291,7 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 					FilterType:      "text",
 					WrapContent:     true,
 					HiddenByDefault: true,
+					Width:           "280px",
 				},
 				{
 					ID:         "ticket",
@@ -291,6 +299,7 @@ func (hp *hostDeterminationPage) getHostDeterminationTable(ticketPrefixURLMap ma
 					Field:      "ticket",
 					Filterable: true,
 					FilterType: "text",
+					Width:      "165px",
 					Href: func(row any) string {
 						rowMap, ok := row.(map[string]any)
 						if !ok {
@@ -408,33 +417,30 @@ func (hp *hostDeterminationPage) getBadges() template.HTML {
 	counters.irregular = len(hp.irregularData)
 	counters.recidivist = len(hp.recidivismData)
 
-	// Use nve-badge so the badges match Remediation Orchestrator's tag system; tooltip delegation
-	// (interestfor + data-tooltip-content-id) is set up by useSharedTooltip in
-	// determination.html. nve-badge has no built-in outline variant, so
+	// Use nve-badge so the filters match Remediation Orchestrator's tag system; the template
+	// delegates click and keyboard activation through data-determination-filter. Tooltip
+	// delegation is also set up there. nve-badge has no built-in outline variant, so
 	// Irregular/Recidivist override --background/--color/--border to mimic the
 	// old Tailwind nv-badge--kind-outline styling.
 	const tooltipID = "host-det-badge-tooltip"
 	const sizeStyle = "--font-size: var(--nve-ref-font-size-200); --padding: 0 var(--nve-ref-size-300); --height: var(--nve-ref-size-800);"
 	type badge struct {
-		contentID, color, label, tooltip string
-		count                            int
-		outline                          bool
+		contentID, color, label, tooltip, filter string
+		count                                    int
+		outline                                  bool
 	}
 	badges := []badge{
-		{"host-det-tip-broken", "purple-plum", "Broken", "", counters.broken, false},
-		{"host-det-tip-healthy", "teal-cyan", "Healthy", "", counters.healthy, false},
-		{"host-det-tip-unattended", "gray-slate", "Unattended", "The table only shows unattended nodes with irregularity. Check <code>/api/v1/insights/host_determination</code> for the full list of nodes.", counters.unattended, false},
-		{"host-det-tip-irregular", "red-cardinal", "Irregular", "Check <code>/api/v1/insights/irregular_hosts</code> for the full list of nodes.", counters.irregular, true},
-		{"host-det-tip-recidivist", "gray-slate", "Recidivist", "Recidivists may not show in the table if the nodes are excluded from Breakfix. Check <code>/api/v1/insights/recidivous_hosts</code> for the full list of nodes.", counters.recidivist, true},
+		{"host-det-tip-broken", "purple-plum", "Broken", "", DeterminationBroken, counters.broken, false},
+		{"host-det-tip-healthy", "teal-cyan", "Healthy", "", DeterminationHealthy, counters.healthy, false},
+		{"host-det-tip-unattended", "gray-slate", "Unattended", "The table only shows unattended nodes with irregularity. Check <code>/api/v1/insights/host_determination</code> for the full list of nodes.", DeterminationUnattended, counters.unattended, false},
+		{"host-det-tip-irregular", "red-cardinal", "Irregular", "Check <code>/api/v1/insights/irregular_hosts</code> for the full list of nodes.", "IRREGULAR", counters.irregular, true},
+		{"host-det-tip-recidivist", "gray-slate", "Recidivist", "Recidivists may not show in the table if the nodes are excluded from Breakfix. Check <code>/api/v1/insights/recidivous_hosts</code> for the full list of nodes.", "RECIDIVIST", counters.recidivist, true},
 	}
 
 	var sb strings.Builder
 	for _, b := range badges {
 		hasTooltip := b.tooltip != ""
-		style := sizeStyle
-		if hasTooltip {
-			style = "cursor: help; " + style
-		}
+		style := "cursor: pointer; " + sizeStyle
 		if b.outline {
 			// Match the colored-text-and-border look the old nv-badge--kind-outline gave us.
 			style += fmt.Sprintf(
@@ -445,19 +451,19 @@ func (hp *hostDeterminationPage) getBadges() template.HTML {
 		if hasTooltip {
 			fmt.Fprintf(&sb, `
 				<div id="%[2]s" style="display: none;">%[7]s</div>
-				<nve-badge color="%[3]s" interestfor="%[1]s" data-tooltip-content-id="%[2]s" style="%[4]s">
+				<nve-badge color="%[3]s" data-shared-tooltip-id="%[1]s" data-tooltip-content-id="%[2]s" style="%[4]s" role="button" tabindex="0" data-determination-filter="%[8]s" aria-label="Filter table by %[6]s determination">
 					%[5]d %[6]s
 				</nve-badge>
 			`,
-				tooltipID, b.contentID, b.color, style, b.count, b.label, b.tooltip,
+				tooltipID, b.contentID, b.color, style, b.count, b.label, b.tooltip, b.filter,
 			)
 		} else {
 			fmt.Fprintf(&sb, `
-				<nve-badge color="%[1]s" style="%[2]s">
+				<nve-badge color="%[1]s" style="%[2]s" role="button" tabindex="0" data-determination-filter="%[5]s" aria-label="Filter table by %[4]s determination">
 					%[3]d %[4]s
 				</nve-badge>
 			`,
-				b.color, style, b.count, b.label,
+				b.color, style, b.count, b.label, b.filter,
 			)
 		}
 	}

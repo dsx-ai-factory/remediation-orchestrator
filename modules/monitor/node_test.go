@@ -117,6 +117,36 @@ func TestGetNode(t *testing.T) {
 	}
 }
 
+func TestNodeTemplateDataFreshnessBadge(t *testing.T) {
+	templateData, err := templateFS.ReadFile("templates/node.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	markup := string(templateData)
+	for _, want := range []string{
+		`data-shared-tooltip-id="node-data-freshness-tooltip"`,
+		`data-tooltip-content-id="node-data-freshness-tooltip-content-{{.Node.NodeID}}"`,
+		`role="button"`,
+		`aria-label="Show data freshness details"`,
+		`nve-layout="column gap:md align:stretch"`,
+		`window.maestro.useSharedTooltip({ id: 'node-data-freshness-tooltip', contentMaxWidth: 'min(480px, 90vw)' })`,
+	} {
+		if !strings.Contains(markup, want) {
+			t.Errorf("node template does not contain %q", want)
+		}
+	}
+
+	reasonUpdated := strings.Index(markup, `>Reason Updated</dt>`)
+	badge := strings.Index(markup, `aria-label="Show data freshness details"`)
+	if reasonUpdated < 0 || badge < reasonUpdated {
+		t.Fatal("data freshness badge is not after the Reason Updated label")
+	}
+	if reasonUpdatedEnd := strings.Index(markup[reasonUpdated:], `</dd>`); reasonUpdatedEnd < 0 || badge > reasonUpdated+reasonUpdatedEnd {
+		t.Error("data freshness badge is not in the Reason Updated row")
+	}
+}
+
 func TestGetNodeHistory(t *testing.T) {
 	ctx := context.Background()
 

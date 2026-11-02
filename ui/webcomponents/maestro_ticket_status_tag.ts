@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // maestro-ticket-status-tag component
-// Displays ticket statuses with appropriate colors (no tooltip)
+// Displays ticket statuses with appropriate colors and live-status guidance.
 
 import { MaestroTagWithTooltip } from './maestro_tag_with_tooltip'
 import type { ElementsTagColor } from './types'
@@ -12,9 +12,10 @@ type TicketStatusConfig = {
     label: string
 }
 
+const TICKET_STATUS_TOOLTIP_ID = 'maestro-ticket-status-tooltip'
+
 class MaestroTicketStatusTag extends MaestroTagWithTooltip {
     private _ticketId: string | null = null
-    private _toggletipId = ''
 
     override connectedCallback(): void {
         const value = this.getAttribute('status') || ''
@@ -26,7 +27,7 @@ class MaestroTicketStatusTag extends MaestroTagWithTooltip {
         this._color = config.color
         this._label = config.label
         this._ticketId = this.getAttribute('ticket-id')
-        this._toggletipId = `maestro-ticket-toggletip-${this._ticketId}`
+        this._useSharedTooltip = false
         super.connectedCallback()
     }
 
@@ -37,34 +38,47 @@ class MaestroTicketStatusTag extends MaestroTagWithTooltip {
             return
         }
 
-        const toggletip = document.createElement('nve-toggletip')
-        toggletip.id = this._toggletipId
-        toggletip.setAttribute('position', 'top')
-        toggletip.setAttribute('arrow', '')
-        toggletip.style.cssText = '--width: 320px;'
+        window.maestro.useSharedTooltip({
+            id: TICKET_STATUS_TOOLTIP_ID,
+            contentMaxWidth: 'min(480px, 90vw)',
+            position: 'top',
+        })
 
         const content = document.createElement('div')
-        content.setAttribute('nve-layout', 'column gap:sm')
-        content.innerHTML = `
-            <span>Ticket status may be out of date if it was updated outside of Remediation Orchestrator.</span>
-            <span>Run in REPL to check the live status:</span>
+        content.id = `${this._contentId}-ticket-status`
+        content.style.display = 'none'
+        const details = document.createElement('div')
+        details.setAttribute('nve-layout', 'column gap:sm')
+        details.innerHTML = `
+            <span>Status may be stale if changed outside Remediation Orchestrator.</span>
+            <span>Check the live status in REPL with your Jira module:</span>
         `
         const pre = document.createElement('pre')
         pre.style.cssText =
             'margin: 0; font-size: var(--nve-ref-font-size-100); white-space: pre-wrap;'
-        pre.textContent = `ticket = jirasm_cwdfw.get_request("${this._ticketId}")\nprint("Status: %s" % ticket.status())`
-        content.appendChild(pre)
-        toggletip.appendChild(content)
+        pre.textContent = `ticket = <jira_module>.get_request("${this._ticketId}")\nprint("Status: %s" % ticket.status())`
+        details.appendChild(pre)
+        content.appendChild(details)
 
-        const iconButton = document.createElement('nve-icon-button')
-        iconButton.setAttribute('icon-name', 'information-circle-stroke')
-        iconButton.setAttribute('container', 'inline')
-        iconButton.setAttribute('size', 'sm')
-        iconButton.setAttribute('popovertarget', this._toggletipId)
-        iconButton.style.verticalAlign = 'middle'
+        const badge = this.querySelector<HTMLElement>('nve-badge')
+        if (!badge) {
+            throw new Error('Ticket status badge failed to render')
+        }
 
-        this.insertBefore(toggletip, this.firstChild)
-        this.appendChild(iconButton)
+        this.prepend(content)
+        badge.setAttribute('data-shared-tooltip-id', TICKET_STATUS_TOOLTIP_ID)
+        badge.setAttribute('data-tooltip-content-id', content.id)
+        badge.setAttribute('tabindex', '0')
+        badge.setAttribute(
+            'aria-label',
+            `Show live status details for ${this._ticketId}`
+        )
+        badge.style.cursor = 'help'
+
+        const infoIcon = document.createElement('nve-icon')
+        infoIcon.setAttribute('name', 'information-circle-stroke')
+        infoIcon.setAttribute('size', 'sm')
+        badge.prepend(infoIcon)
     }
 }
 

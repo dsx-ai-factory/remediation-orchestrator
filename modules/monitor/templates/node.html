@@ -643,29 +643,40 @@ ${initialBashCommandScriptLine}`
     <dd
         nve-text="body sm{{if .Node.ReasonChangedAt.IsZero}} muted{{end}}"
         style="margin: 0"
-        >{{if not .Node.ReasonChangedAt.IsZero}}{{renderTime .Node.ReasonChangedAt}}{{else}}N/A{{end}}</dd
     >
-</dl>
-{{if .Node.SlurmDataAge}}
-<div style="width: fit-content; margin-top: var(--nve-ref-space-sm)">
-    <nve-alert-group>
-        <nve-alert>
-            <span nve-text="label sm emphasis">Data Freshness</span>
-            <div
-                slot="content"
-                nve-text="body sm muted"
-                nve-layout="column gap:xxs align:stretch"
-            >
+        <span>{{if not .Node.ReasonChangedAt.IsZero}}{{renderTime .Node.ReasonChangedAt}}{{else}}N/A{{end}}</span>
+        {{if .Node.SlurmDataAge}}
+        <div
+            id="node-data-freshness-tooltip-content-{{.Node.NodeID}}"
+            hidden
+        >
+            <div nve-layout="column gap:md align:stretch">
                 <p nve-text="body sm"
                     ><strong>Cache age:</strong> {{.Node.SlurmDataAge}}{{if .Node.SlurmSyncInterval}} (syncs every {{.Node.SlurmSyncInterval}}){{end}}</p
                 >
                 <p nve-text="body sm">For real-time state: <code nve-text="code sm">scontrol show node {{.Node.NodeID}}</code></p>
             </div>
-        </nve-alert>
-    </nve-alert-group>
-</div>
-{{end}}
+        </div>
+        <nve-badge
+            color="gray-slate"
+            data-shared-tooltip-id="node-data-freshness-tooltip"
+            data-tooltip-content-id="node-data-freshness-tooltip-content-{{.Node.NodeID}}"
+            role="button"
+            tabindex="0"
+            aria-label="Show data freshness details"
+            style="cursor: pointer"
+        >
+            <nve-icon
+                name="information-circle-stroke"
+                size="sm"
+            ></nve-icon>
+            Data Freshness
+        </nve-badge>
+        {{end}}
+    </dd>
+</dl>
 <script type="module">
+    window.maestro.useSharedTooltip({ id: 'node-data-freshness-tooltip', contentMaxWidth: 'min(480px, 90vw)' })
     window.maestro.useSharedTooltip({
         id: 'slurm-reason-tooltip',
         contentMaxWidth: 'min(560px, 90vw)',

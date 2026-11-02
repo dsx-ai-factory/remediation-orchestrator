@@ -79,3 +79,59 @@ func TestHostDeterminationTicketMarkupIsText(t *testing.T) {
 		})
 	}
 }
+
+func TestHostDeterminationBadgesFilterTable(t *testing.T) {
+	page := &hostDeterminationPage{
+		determinationData: []*HostDetermination{
+			{Determination: DeterminationBroken},
+			{Determination: DeterminationHealthy},
+			{Determination: DeterminationUnattended},
+		},
+		irregularData:  []*IrregularHost{{}},
+		recidivismData: []*RecidivousHost{{}},
+	}
+
+	badges := string(page.getBadges())
+	for _, filter := range []string{
+		DeterminationBroken,
+		DeterminationHealthy,
+		DeterminationUnattended,
+		"IRREGULAR",
+		"RECIDIVIST",
+	} {
+		if !strings.Contains(badges, `data-determination-filter="`+filter+`"`) {
+			t.Errorf("badges do not expose determination filter %q", filter)
+		}
+	}
+	if got, want := strings.Count(badges, `role="button" tabindex="0"`), 5; got != want {
+		t.Errorf("keyboard-accessible badge count = %d, want %d", got, want)
+	}
+	if got, want := strings.Count(badges, `data-shared-tooltip-id="host-det-badge-tooltip"`), 3; got != want {
+		t.Errorf("delegated tooltip badge count = %d, want %d", got, want)
+	}
+	if strings.Contains(badges, `interestfor=`) {
+		t.Error("determination badges use invalid interestfor invokers")
+	}
+}
+
+func TestHostDeterminationTableHasResizableColumns(t *testing.T) {
+	page := &hostDeterminationPage{
+		determinationData: []*HostDetermination{{Hostname: "example-node"}},
+	}
+	table, err := page.getHostDeterminationTable(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := table.RenderWithRequest(httptest.NewRequest("GET", "/insights/host-determination", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	markup := string(rendered)
+	if !strings.Contains(markup, "data-resizable-columns") {
+		t.Error("table does not enable resizable columns")
+	}
+	if !strings.Contains(markup, "data-col-resize-handle") {
+		t.Error("table does not render column resize handles")
+	}
+}

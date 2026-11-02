@@ -1,40 +1,39 @@
-{{define "content"}}
+{{define "titleBadges"}}
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-<main nve-layout="column gap:lg align:horizontal-stretch">
-    <!-- Data Freshness Banner -->
-    {{ if or .SlurmDataAge .HistoryDataAge }}
-    <div style="width: fit-content">
-        <nve-alert-group>
-            <nve-alert>
-                <span nve-text="label sm emphasis">Data Freshness</span>
-                <div
-                    slot="content"
-                    nve-text="body sm muted"
-                    nve-layout="column gap:xxs align:stretch"
-                >
-                    {{ if .SlurmDataAge }}
-                    <p nve-text="body sm muted">
-                        <strong>SLURM data:</strong> Last synced <strong>{{ .SlurmDataAge }}</strong> ago{{ if .SlurmSyncInterval }} (syncs every {{
-                        .SlurmSyncInterval }}) {{ end }}
-                    </p>
-                    {{ end }} {{ if .HistoryDataAge }}
-                    <p nve-text="body sm muted"
-                        ><strong>History data:</strong> Last event recorded <strong>{{ .HistoryDataAge }}</strong> ago (real-time updates)</p
-                    >
-                    {{ end }}
-                    <p
-                        nve-text="body sm muted"
-                        class="opacity-75"
-                        >Host determination is calculated using the SLURM and History data.</p
-                    >
-                </div>
-            </nve-alert>
-        </nve-alert-group>
-    </div>
-    {{ end }}
-    <div nve-layout="row gap:sm align:vertical-center align:right align:wrap"> {{ .Badges}} </div>
+{{if or .SlurmDataAge .HistoryDataAge}}
+<div
+    id="host-det-tip-data-freshness"
+    nve-layout="column gap:xs align:stretch"
+    style="display: none"
+>
+    {{if .SlurmDataAge}}
+    <p nve-text="body sm">
+        <strong>SLURM data:</strong> Last synced <strong>{{.SlurmDataAge}}</strong> ago{{if .SlurmSyncInterval}} (syncs every {{.SlurmSyncInterval}}){{end}}.
+    </p>
+    {{end}} {{if .HistoryDataAge}}
+    <p nve-text="body sm"><strong>History data:</strong> Last event recorded <strong>{{.HistoryDataAge}}</strong> ago (real-time updates).</p>
+    {{end}}
+    <p nve-text="body sm">Host determination is calculated using the SLURM and History data.</p>
+</div>
+<nve-badge
+    color="gray-slate"
+    data-shared-tooltip-id="host-det-badge-tooltip"
+    data-tooltip-content-id="host-det-tip-data-freshness"
+    tabindex="0"
+    aria-describedby="host-det-tip-data-freshness"
+    style="cursor: help; --font-size: var(--nve-ref-font-size-200); --padding: 0 var(--nve-ref-size-300); --height: var(--nve-ref-size-800)"
+>
+    <nve-icon
+        name="information-circle-stroke"
+        size="sm"
+    ></nve-icon>
+    Data Freshness
+</nve-badge>
+{{end}} {{end}} {{define "content"}}
+<main nve-layout="column gap:sm align:horizontal-stretch">
+    <div nve-layout="row gap:xs align:right align:wrap">{{.Badges}}</div>
     {{ .Table }}
 </main>
 
@@ -148,12 +147,40 @@
         dialog.showPopover()
     }
 
-    document.addEventListener('DOMContentLoaded', function () {
-        // Spans don't fire native interest events; delegate via shared tooltip.
-        window.maestro?.useSharedTooltip?.({
+    function applyDeterminationFilter(badge) {
+        const filter = document.getElementById('filter_dropdown_host-determination_determination')
+        filter.value = badge.dataset.determinationFilter
+        window.htmx.trigger(filter, 'change')
+    }
+
+    function determinationBadgeFromEvent(event) {
+        return event.target.closest('[data-determination-filter]')
+    }
+
+    document.addEventListener('click', function handleDeterminationBadgeClick(event) {
+        const badge = determinationBadgeFromEvent(event)
+        if (badge) {
+            applyDeterminationFilter(badge)
+        }
+    })
+
+    document.addEventListener('keydown', function handleDeterminationBadgeKeydown(event) {
+        if (event.key !== 'Enter' && event.key !== ' ') {
+            return
+        }
+        const badge = determinationBadgeFromEvent(event)
+        if (badge) {
+            event.preventDefault()
+            applyDeterminationFilter(badge)
+        }
+    })
+
+    document.addEventListener('DOMContentLoaded', function initializeHostDeterminationTooltips() {
+        // Badge tooltips share one delegated Elements tooltip instance.
+        window.maestro.useSharedTooltip({
             id: 'host-det-badge-tooltip',
-            position: 'top',
-            contentMaxWidth: '320px',
+            position: 'bottom',
+            contentMaxWidth: 'min(480px, 90vw)',
         })
     })
 </script>
