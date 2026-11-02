@@ -5,6 +5,11 @@ defined, zero-argument `test_*` function in a fresh process. It uses Remediation
 Starlark interpreter and, when requested, its real test environment and Temporal
 execution. It does not contact a deployed Remediation Orchestrator instance.
 
+The runner lists selected files and the discovered test count, prints `PASS` or
+`FAIL` as each test finishes, and ends with a summary.
+Parallel tests report results in completion order; JUnit reports retain discovery
+order.
+
 ```sh
 maestroctl scripts test
 maestroctl scripts test --filter 'test_repair$' tests/repair_test.star

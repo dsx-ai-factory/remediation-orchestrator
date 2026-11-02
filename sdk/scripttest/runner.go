@@ -46,7 +46,7 @@ type caseOutcome struct {
 	Error string `json:"error"`
 }
 
-// Run executes every selected case, keeping result order independent of scheduling.
+// Run streams progress for selected cases and keeps JUnit results in discovery order.
 func Run(ctx context.Context, opts Options, output io.Writer) (resultErr error) {
 	if opts.Jobs <= 0 {
 		return errors.New("jobs must be positive")
@@ -60,6 +60,17 @@ func Run(ctx context.Context, opts Options, output io.Writer) (resultErr error) 
 	if err != nil {
 		reportErr := writeJUnit(opts.JUnit, []Result{{Case: Case{File: "discovery", Name: "selection"}, Error: err.Error()}})
 		return errors.Join(err, reportErr)
+	}
+	start := time.Now()
+	var files []string
+	for _, test := range cases {
+		if len(files) == 0 || files[len(files)-1] != test.File {
+			files = append(files, test.File)
+		}
+	}
+	fmt.Fprintf(output, "Discovered tests: %d; files: %d\n", len(cases), len(files))
+	for _, file := range files {
+		fmt.Fprintf(output, "FILE %s\n", file)
 	}
 	var template string
 	if opts.PostgreSQLBinaries != "" && len(cases) > 0 {
@@ -79,10 +90,14 @@ func Run(ctx context.Context, opts Options, output io.Writer) (resultErr error) 
 	results := make([]Result, len(cases))
 	queue := make(chan int)
 	var workers sync.WaitGroup
+	var outputMu sync.Mutex
 	for range min(opts.Jobs, len(cases)) {
 		workers.Go(func() {
 			for index := range queue {
 				results[index] = runCaseProcess(ctx, opts, template, cases[index])
+				outputMu.Lock()
+				writeResult(output, results[index])
+				outputMu.Unlock()
 			}
 		})
 	}
@@ -93,21 +108,27 @@ func Run(ctx context.Context, opts Options, output io.Writer) (resultErr error) 
 	workers.Wait()
 	var failures int
 	for _, result := range results {
-		if result.Error == "" {
-			fmt.Fprintf(output, "PASS %s (%s)\n", result.Case.ID(), result.Duration.Round(time.Millisecond))
-			continue
-		}
-		failures++
-		fmt.Fprintf(output, "FAIL %s (%s): %s\n", result.Case.ID(), result.Duration.Round(time.Millisecond), result.Error)
-		if result.Log != "" {
-			fmt.Fprintln(output, result.Log)
+		if result.Error != "" {
+			failures++
 		}
 	}
+	fmt.Fprintf(output, "Tests: %d passed, %d failed (%s)\n", len(cases)-failures, failures, time.Since(start).Round(time.Millisecond))
 	reportErr := writeJUnit(opts.JUnit, results)
 	if failures > 0 {
 		return errors.Join(fmt.Errorf("%d of %d script tests failed", failures, len(cases)), reportErr)
 	}
 	return reportErr
+}
+
+func writeResult(output io.Writer, result Result) {
+	if result.Error == "" {
+		fmt.Fprintf(output, "PASS %s (%s)\n", result.Case.ID(), result.Duration.Round(time.Millisecond))
+		return
+	}
+	fmt.Fprintf(output, "FAIL %s (%s): %s\n", result.Case.ID(), result.Duration.Round(time.Millisecond), result.Error)
+	if result.Log != "" {
+		fmt.Fprintln(output, result.Log)
+	}
 }
 
 func runCaseProcess(ctx context.Context, opts Options, template string, test Case) (result Result) {

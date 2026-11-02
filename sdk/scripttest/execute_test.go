@@ -4,6 +4,7 @@
 package scripttest
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,10 @@ func TestMain(m *testing.M) {
 		}
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
+		if len(os.Args) > 4 && os.Args[4] == "test_wait_for_cancellation" {
+			<-ctx.Done()
+			os.Exit(1)
+		}
 		if err := Worker(ctx, os.Args[2:], os.Stderr, nil); err != nil {
 			os.Exit(1)
 		}
@@ -291,6 +296,11 @@ def test_crash():
 	if err == nil || !strings.Contains(err.Error(), "2 of 4") {
 		t.Fatalf("%v\n%s", err, output.String())
 	}
+	for _, want := range []string{"Discovered tests: 4; files: 1", "FAIL tests/example_test.star::test_bad", "Tests: 2 passed, 2 failed"} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("missing %q in output:\n%s", want, output.String())
+		}
+	}
 	contents, err := os.ReadFile(report)
 	if err != nil {
 		t.Fatal(err)
@@ -298,6 +308,54 @@ def test_crash():
 	if !strings.Contains(string(contents), `failures="2"`) || !strings.Contains(output.String(), "PASS tests/example_test.star::test_one") {
 		t.Fatal(string(contents), output.String())
 	}
+}
+
+func TestRunStreamsResultsBeforeSuiteFinishes(t *testing.T) {
+	root := t.TempDir()
+	// Buffered output makes the waiting case time out instead of being cancelled.
+	writeFixture(t, root, "tests/progress_test.star", `def test_fast():
+    pass
+def test_wait_for_cancellation():
+    pass
+`)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	done := make(chan error, 1)
+	go func() {
+		err := Run(ctx, Options{Root: root, Jobs: 2, Timeout: 15 * time.Second, Executable: executable}, writer)
+		_ = writer.Close()
+		done <- err
+	}()
+	var output strings.Builder
+	scanner := bufio.NewScanner(reader)
+	for scanner.Scan() {
+		line := scanner.Text()
+		fmt.Fprintln(&output, line)
+		if strings.HasPrefix(line, "PASS tests/progress_test.star::test_fast ") {
+			cancel()
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "1 of 2 script tests failed") {
+		t.Fatalf("%v\n%s", err, output.String())
+	}
+	for _, want := range []string{"Discovered tests: 2; files: 1", "FILE tests/progress_test.star", "FAIL tests/progress_test.star::test_wait_for_cancellation", context.Canceled.Error(), "Tests: 1 passed, 1 failed"} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("missing %q in output:\n%s", want, output.String())
+		}
+	}
+	if strings.Contains(output.String(), "RUN  ") {
+		t.Fatalf("unexpected test-start output:\n%s", output.String())
+	}
+	t.Log(output.String())
 }
 
 func TestRunTimesOutAndWritesReport(t *testing.T) {
