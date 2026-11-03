@@ -19,13 +19,13 @@ Remediation Orchestrator refuses to start when either provider is enabled
 without an entry. A JWKS URL must use HTTPS, or plain HTTP to a loopback host
 or an in-cluster service (`*.svc` or `*.svc.cluster.local`).
 
-Never enable either provider on a deployment where a client can connect
-directly to Remediation Orchestrator without passing through the validating
-proxy. The proxy can enforce access rules, such as authorized roles, that these
-checks do not.
-
-Dex validation remains earlier in the provider chain, so valid Dex bearer tokens
-continue to use the Dex provider.
+Clients can supply NVProxy header or cookie tokens directly. Trust issuers and
+audiences for intended callers, and use built-in RBAC to limit their access.
+With authorization set to `none`, every authenticated caller has full access.
+If a proxy enforces additional access rules, block paths that bypass it; token
+verification does not enforce those rules. OIDC bearer authentication requires
+a validating proxy as the sole ingress. Dex validation remains earlier in the
+provider chain, so valid Dex bearer tokens continue to use the Dex provider.
 
 ## Teleport authentication
 

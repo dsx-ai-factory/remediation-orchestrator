@@ -228,7 +228,7 @@ proxy or Teleport. In oidcProxy mode it also names the HTTPRoute host when `http
 
 | `auth.mode` | Use it when | Who verifies the identity |
 | --- | --- | --- |
-| `dex` (default) | Users sign in through an existing Dex | NRO, against Dex |
+| `dex` (default) | Users sign in through an existing Dex; optionally accept verified NVProxy tokens | NRO, against Dex or configured trusted JWT issuers |
 | `developmentNone` | You run an isolated development cluster | Nobody |
 | `nvproxy` | A proxy forwards the token in the `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie | The proxy, then NRO against `auth.trustedJwtIssuers` |
 | `teleport` | Teleport application access is the entry point | NRO, against the Teleport cluster's keys |
@@ -251,6 +251,13 @@ connector. Although the chart accepts an empty address, the current application
 has no generic sign-in fallback; an empty address or failed connector request can
 leave login unavailable. The client uses plaintext gRPC, so keep that port on a
 protected network.
+
+To accept verified NVProxy header or cookie tokens alongside Dex browser login,
+set a nonempty `auth.trustedJwtIssuers` list. Dex and its client Secret remain
+configured. Any client that reaches NRO can present a token, so select issuers
+and audiences for intended callers and use RBAC to limit access. With
+`auth.authorizationProvider: none`, every verified caller has full access.
+Leave the list empty for Dex-only. This does not enable OIDC bearer-token mode.
 
 Configure Dex's issuer as `publicUrl` + `/auth/dex` and leave `auth.dex.issuerUrl`
 empty for the supplied routing. The current application rewrites discovered
@@ -365,10 +372,12 @@ allowed; nginx forwards the cookie and `Authorization` header to the authorizati
 
 ### Trusted JWT issuers
 
-`nvproxy` and `oidcProxy` require at least one `auth.trustedJwtIssuers` entry; every other
-mode rejects the key. NRO accepts a forwarded token only when the entry for its issuer verifies
-its RS256 or ES256 signature with the keys at `jwksUrl`, its `issuer`, its `audience`, and its
-expiry. List every issuer whose tokens the proxy forwards, once each:
+`nvproxy` and `oidcProxy` require at least one `auth.trustedJwtIssuers` entry; `dex` accepts
+an optional nonempty list to enable verified NVProxy tokens alongside browser login.
+`teleport` and `developmentNone` reject a nonempty list. NRO accepts a token only
+when the entry for its issuer verifies its RS256 or ES256 signature with the keys at
+`jwksUrl`, its `issuer`, its `audience`, and its expiry. List each issuer whose
+tokens NRO should accept, once each:
 
 ```yaml
 auth:
@@ -386,7 +395,7 @@ query or fragment. The chart passes the list to `MAESTRO_TRUSTED_JWT_ISSUERS` as
 
 | `auth.mode` | `MAESTRO_DISABLE_NVPROXY_AUTH` | `MAESTRO_ENABLE_OIDC_AUTH` | `MAESTRO_ENABLE_TELEPORT_AUTH` | `MAESTRO_TRUSTED_JWT_ISSUERS` | `MAESTRO_REQUIRE_UI_AUTH` | `MAESTRO_AUTHORIZATION_PROVIDER` |
 | --- | --- | --- | --- | --- | --- | --- |
-| `dex` | `true` | `false` | `false` | unset | `true` | `auth.authorizationProvider` |
+| `dex` | `true` when issuers empty; otherwise `false` | `false` | `false` | unset when empty; otherwise `auth.trustedJwtIssuers` | `true` | `auth.authorizationProvider` |
 | `developmentNone` | `true` | `false` | `false` | unset | `false` | `none` |
 | `nvproxy` | `false` | `false` | `false` | `auth.trustedJwtIssuers` | `true` | `auth.authorizationProvider` |
 | `teleport` | `true` | `false` | `true` | unset | `true` | `auth.authorizationProvider` |

@@ -10,7 +10,7 @@ metadata and operator notes, complementing the invalid-input checks in auth_vali
 from nrotest.chart import LOCAL, PROD, ROUTE, ChartTest, has_env, has_kind, merge_json, query
 from nrotest.helpers import check, has, lacks
 
-from .fixtures import NVPROXY, OIDC_PROXY, TELEPORT
+from .fixtures import DEX_WITH_NVPROXY, NVPROXY, OIDC_PROXY, TELEPORT
 
 # auth.trustedJwtIssuers as the chart renders it: toJson sorts the keys and the value is quoted.
 TRUSTED_JWT_ISSUERS_ENV = '[{\\"audience\\":\\"remediation-orchestrator\\",\\"issuer\\":\\"https://idp.example.org\\",\\"jwksUrl\\":\\"https://idp.example.org/keys\\"}]'
@@ -39,6 +39,18 @@ def service_meta_check(text, name, filter):
 def test_nvproxy_and_teleport_modes():
     s = ChartTest()
     base = s.render()
+    has_env(base, "MAESTRO_DISABLE_NVPROXY_AUTH", "true")
+    lacks(base, "MAESTRO_TRUSTED_JWT_ISSUERS")
+    dex_with_nvproxy = s.render(DEX_WITH_NVPROXY)
+    for name, value in [
+        ("MAESTRO_DISABLE_NVPROXY_AUTH", "false"),
+        ("MAESTRO_TRUSTED_JWT_ISSUERS", TRUSTED_JWT_ISSUERS_ENV),
+        ("MAESTRO_ENABLE_OIDC_AUTH", "false"),
+        ("MAESTRO_REQUIRE_UI_AUTH", "true"),
+        ("MAESTRO_DEX_BACKEND_URL", "http://dex.identity.svc:5556"),
+    ]:
+        has_env(dex_with_nvproxy, name, value)
+    has(dex_with_nvproxy, "remediation-orchestrator-dex-client")
 
     # Both trust the identity layer in front of the service, so they need the NetworkPolicy and
     # leave exposure to that layer. Only dex reads the Dex keys BASE sets, so the proxy fixtures

@@ -317,6 +317,12 @@ AUTH_CHART_KEY_VALUES = '{"auth":{"teleport":"nro"}}'
 # Rows: name, expected error, overlay payload, then the Helmfile command.
 REJECT_OVERLAYS = [
     [
+        "auth-dex-invalid-issuer",
+        "at '/auth/trustedJwtIssuers/0': missing property 'jwksUrl'",
+        '{"auth":{"trustedJwtIssuers":[{"issuer":"https://idp.example.org","audience":"nro"}]}}',
+        *NRO_TEMPLATE,
+    ],
+    [
         "owned-identity-divergent",
         "Set database.existingSecret at the top level",
         '{"database":{"mode":"external","existingSecret":"database-a"},"temporal":{"mode":"external","address":"temporal-a.example.invalid:7233","namespace":"namespace-a","web":false},"telemetry":{"collector":"none"},\n"remediation-orchestrator":{"database":{"existingSecret":"database-b"},"temporal":{"address":"temporal-b.example.invalid:7233","namespace":"namespace-b"}}}',

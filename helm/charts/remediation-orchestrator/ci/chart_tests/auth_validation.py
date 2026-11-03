@@ -9,10 +9,10 @@ with nearby valid cases to distinguish input validation from rendering coverage.
 
 import json
 
-from nrotest.chart import LOCAL, PROD, ChartTest, has_env, merge_json, query
+from nrotest.chart import BASE, LOCAL, PROD, ChartTest, has_env, merge_json, query
 from nrotest.helpers import has
 
-from .fixtures import NVPROXY, OIDC_PROXY, TELEPORT, TRUSTED_JWT_ISSUERS
+from .fixtures import DEX_WITH_NVPROXY, NVPROXY, OIDC_PROXY, TELEPORT, TRUSTED_JWT_ISSUERS
 
 
 def test_invalid_development_and_dex_auth():
@@ -151,8 +151,7 @@ def test_invalid_proxy_auth():
         "development.allowUnauthenticated must be false when auth.mode=oidcProxy",
     )
 
-    # nvproxy and oidcProxy verify forwarded tokens against the trusted issuers; every other mode
-    # would ignore the list.
+    # Proxy modes require issuers; Dex accepts them only when explicitly configured.
     for mode, values in [("nvproxy", NVPROXY), ("oidcProxy", OIDC_PROXY)]:
         s.neg(
             merge_json(values, '{"auth":{"trustedJwtIssuers":[]}}'),
@@ -160,13 +159,15 @@ def test_invalid_proxy_auth():
             + mode
             + " requires at least one auth.trustedJwtIssuers entry: the service verifies every forwarded token against them",
         )
-    for mode, values in [("dex", "{}"), ("teleport", TELEPORT)]:
+    for mode, values, files in [("developmentNone", "{}", LOCAL), ("teleport", TELEPORT, BASE)]:
         s.neg(
             merge_json(values, '{"auth":{"trustedJwtIssuers":' + TRUSTED_JWT_ISSUERS + "}}"),
             "auth.trustedJwtIssuers must be empty when auth.mode="
             + mode
-            + ": only auth.mode=nvproxy and oidcProxy read it",
+            + ": only auth.mode=dex, nvproxy and oidcProxy read it",
+            files=files,
         )
+    s.render(DEX_WITH_NVPROXY)
     for entry, error in [
         (
             {"issuer": "https://idp.example.org", "audience": "nro", "jwksUrl": "http://idp.example.org/keys"},
@@ -194,12 +195,14 @@ def test_invalid_proxy_auth():
             "at '/auth/trustedJwtIssuers/0': additional properties 'x' not allowed",
         ),
     ]:
-        s.neg(merge_json(NVPROXY, json.dumps({"auth": {"trustedJwtIssuers": [entry]}})), error)
+        for values in [NVPROXY, DEX_WITH_NVPROXY]:
+            s.neg(merge_json(values, json.dumps({"auth": {"trustedJwtIssuers": [entry]}})), error)
     entry = {"issuer": "https://idp.example.org", "audience": "nro", "jwksUrl": "https://idp.example.org/keys"}
-    s.neg(
-        merge_json(NVPROXY, json.dumps({"auth": {"trustedJwtIssuers": [entry, dict(entry, audience="other")]}})),
-        "auth.trustedJwtIssuers lists issuer https://idp.example.org more than once: the service accepts one entry per issuer",
-    )
+    for values in [NVPROXY, DEX_WITH_NVPROXY]:
+        s.neg(
+            merge_json(values, json.dumps({"auth": {"trustedJwtIssuers": [entry, dict(entry, audience="other")]}})),
+            "auth.trustedJwtIssuers lists issuer https://idp.example.org more than once: the service accepts one entry per issuer",
+        )
     s.render(
         merge_json(
             OIDC_PROXY,

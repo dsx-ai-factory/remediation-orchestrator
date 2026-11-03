@@ -28,7 +28,10 @@ Every mode except `developmentNone` also needs administrator groups in
 [chart's mode table](../../charts/remediation-orchestrator/README.md#authentication-modes)
 says who verifies the identity in each mode and what each one requires.
 For `dex`, follow the [Dex sign-in](../quick-start/shared-k8s.md#dex-sign-in) step of the
-Shared K8s quick start; for the other modes, use the next section.
+Shared K8s quick start. To accept verified NVProxy tokens alongside Dex, set
+`auth.trustedJwtIssuers` at the top level of your state file as described in the
+[chart's Dex configuration](../../charts/remediation-orchestrator/README.md#dex).
+For the other modes, use the next section.
 
 ## Authenticate through a proxy or Teleport
 

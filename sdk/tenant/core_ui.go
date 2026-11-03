@@ -79,6 +79,10 @@ func CoreUI() *ModuleUI {
 func buildInfoNavItem(NavItem) template.HTML {
 	committed := renderTimeHTML(parseVersionTimestamp(version.CommitTimestamp))
 	built := renderTimeHTML(parseVersionTimestamp(version.Date))
+	displayRevision := version.Revision
+	if len(displayRevision) > 12 {
+		displayRevision = displayRevision[:12]
+	}
 	return template.HTML(fmt.Sprintf(`<nve-divider></nve-divider>
 <nve-menu-item readonly>
     <div class="flex flex-col pointer-events-none">
@@ -86,6 +90,10 @@ func buildInfoNavItem(NavItem) template.HTML {
         <div class="mt-density-sm space-y-density-sm">
             <div nve-text="muted" class="flex items-center justify-between whitespace-nowrap">
                 <span class="select-none">Version:</span>
+                <span class="ml-2 select-none">%s</span>
+            </div>
+            <div nve-text="muted" class="flex items-center justify-between whitespace-nowrap">
+                <span class="select-none">Commit:</span>
                 <a href="https://%s/-/tree/%s" nve-text="link" target="_blank" rel="noopener noreferrer" class="ml-2 pointer-events-auto">%s</a>
             </div>
             <div nve-text="muted" class="flex justify-between select-none whitespace-nowrap">
@@ -99,9 +107,10 @@ func buildInfoNavItem(NavItem) template.HTML {
         </div>
     </div>
 </nve-menu-item>`,
+		template.HTMLEscapeString(version.Version),
 		template.HTMLEscapeString(version.Module),
 		template.HTMLEscapeString(version.Revision),
-		template.HTMLEscapeString(version.Version),
+		template.HTMLEscapeString(displayRevision),
 		committed,
 		built,
 	))

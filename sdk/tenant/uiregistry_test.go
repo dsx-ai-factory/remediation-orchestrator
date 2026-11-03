@@ -6,11 +6,13 @@ package tenant
 import (
 	"html/template"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/version"
 )
 
 // navItemIDs returns the IDs of the top-level items (children are not flattened).
@@ -485,6 +487,27 @@ func TestUIRegistry_GetNavItems_ReturnsRegisteredNavigation(t *testing.T) {
 	got = navItemIDs(r.GetNavItems(nil))
 	if !slices.Equal(got, want) {
 		t.Errorf("nil tenant context got %v, want %v", got, want)
+	}
+}
+
+func TestCoreUIBuildInfoSeparatesVersionAndCommit(t *testing.T) {
+	originalVersion, originalRevision := version.Version, version.Revision
+	t.Cleanup(func() { version.Version, version.Revision = originalVersion, originalRevision })
+	version.Version, version.Revision = "0.11.0-rc.1", "1234567890abcdef1234567890abcdef12345678"
+	markup := string(buildInfoNavItem(NavItem{}))
+	if !strings.Contains(markup, `<span class="select-none">Version:</span>
+                <span class="ml-2 select-none">0.11.0-rc.1</span>`) ||
+		!strings.Contains(markup, `<span class="select-none">Commit:</span>
+                <a href="https://`+version.Module+`/-/tree/`+version.Revision+`"`) ||
+		!strings.Contains(markup, `>1234567890ab</a>`) ||
+		strings.Contains(markup, `>`+version.Revision+`</a>`) {
+		t.Fatalf("build info does not show the release version and abbreviated commit with a full-SHA link: %s", markup)
+	}
+
+	version.Revision = "abc1234"
+	markup = string(buildInfoNavItem(NavItem{}))
+	if !strings.Contains(markup, `/tree/abc1234"`) || !strings.Contains(markup, `>abc1234</a>`) {
+		t.Fatalf("build info changed a revision shorter than 12 characters: %s", markup)
 	}
 }
 

@@ -13,8 +13,6 @@ import (
 // nameNVProxy identifies the NVProxy provider on the profile page.
 const nameNVProxy = "NVProxy"
 
-// nvProxy reads identity from tokens forwarded by a trusted ingress proxy,
-// after verifying them against the trusted issuers.
 type nvProxy struct {
 	issuers trustedIssuers
 	logger  *slog.Logger

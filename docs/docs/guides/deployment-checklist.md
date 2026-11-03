@@ -241,21 +241,19 @@ claims from the `X-Nvproxy-Auth-Token` header and `nvproxyIdToken` cookie, and
 accepts a token only when it verifies against an entry of
 `MAESTRO_TRUSTED_JWT_ISSUERS`.
 
-Enable this adapter only when a trusted validating proxy is the only reachable
-ingress and strips caller-supplied copies of both credentials before issuing
-verified identity tokens. This requirement applies to Dex, OIDC ingress,
-Teleport, and Kubernetes authentication profiles, as well as direct access.
+Clients can supply NVProxy tokens directly, including when Dex handles browser
+login. Use built-in RBAC to limit permissions. If your deployment relies on
+additional rules enforced only by a proxy, block paths that bypass it; token
+verification does not enforce those rules.
 
 :::
 
 **Migration: legacy proxy authentication is now opt-in.**
 
-Configure another authentication provider, such as Dex, OIDC ingress or
-Teleport, before upgrading. A deployment that still relies on legacy proxy
-authentication must set `MAESTRO_DISABLE_NVPROXY_AUTH=false` or
-`--disable-nvproxy-auth=false`, only when the ingress guarantee above is met,
-and set `MAESTRO_TRUSTED_JWT_ISSUERS` to the issuers whose tokens the proxy
-forwards.
+For browser login, configure Dex, OIDC ingress or Teleport before upgrading.
+To keep accepting NVProxy tokens, set `MAESTRO_DISABLE_NVPROXY_AUTH=false` or
+`--disable-nvproxy-auth=false` and configure `MAESTRO_TRUSTED_JWT_ISSUERS`.
+Dex browser login can remain enabled.
 
 **Migration: OIDC bearer tokens are now verified.**
 
@@ -279,7 +277,7 @@ Authentication-related variables (including the built-in Dex profile):
 | `MAESTRO_DEX_GRPC_ADDR` | Optional Dex gRPC address for listing SSO connectors on the login page |
 | `MAESTRO_AUTH_REDIRECT_URL` | Exact external callback URL ending in `/auth/callback` |
 | `MAESTRO_REQUIRE_UI_AUTH` | `true` to enforce login; has no effect unless `MAESTRO_DEX_BACKEND_URL` is also set |
-| `MAESTRO_DISABLE_NVPROXY_AUTH` | Default `true`; set `false` only when the sole ingress is the trusted validating proxy described above |
+| `MAESTRO_DISABLE_NVPROXY_AUTH` | Default `true`; set `false` with trusted JWT issuers to accept verified NVProxy header or cookie tokens |
 | `MAESTRO_ENABLE_OIDC_AUTH` | `true` only when the sole ingress validates OIDC bearer tokens |
 | `MAESTRO_TRUSTED_JWT_ISSUERS` | JSON array of `{issuer, audience, jwksUrl}`; required when legacy proxy or OIDC authentication is enabled |
 | `MAESTRO_ENABLE_TELEPORT_AUTH` | `true` only when Teleport's app proxy is the sole ingress |

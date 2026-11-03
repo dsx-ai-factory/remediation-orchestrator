@@ -31,9 +31,6 @@ type Config struct {
 	TrustedJWTIssuers       string
 }
 
-// Validate rejects provider combinations that rely on incompatible deployment contracts.
-// NVProxy and OIDC bearer authentication require a proxy to be the only path to
-// the service, while Kubernetes authentication requires callers to reach it directly.
 func (cfg Config) Validate() error {
 	if cfg.EnableKubernetes {
 		if !cfg.DisableNVProxy {
