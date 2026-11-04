@@ -211,7 +211,7 @@ func (a *activities) listOperatingSystemsActivity(ctx context.Context, args List
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

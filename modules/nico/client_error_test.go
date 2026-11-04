@@ -25,7 +25,7 @@ func TestDoJSON_NonExpectedStatusPreservesStatusCode(t *testing.T) {
 		"unavailable":  http.StatusServiceUnavailable,
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, "nope", status)
 			})
 
@@ -44,7 +44,7 @@ func TestDoJSON_NonExpectedStatusPreservesStatusCode(t *testing.T) {
 
 // 404 keeps its own type, which the repair flows and idempotent deletes match on.
 func TestDoJSON_NotFoundKeepsItsOwnType(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "missing", http.StatusNotFound)
 	})
 
@@ -58,7 +58,7 @@ func TestDoJSON_NotFoundKeepsItsOwnType(t *testing.T) {
 // The message is part of what operators read in workflow history, so typing the
 // error must not reword it.
 func TestDoJSON_ErrorMessageIsUnchanged(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		fmt.Fprint(w, "bad filter")
 	})
@@ -81,7 +81,7 @@ func TestClassify_StatusSpecificErrorTypes(t *testing.T) {
 		"conflict":     http.StatusConflict,
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, "nope", status)
 			})
 
@@ -145,7 +145,7 @@ func readActivityCalls() map[string]func(*testing.T, *activities) error {
 func TestReadActivities_DefinitiveResponseIsNonRetryable(t *testing.T) {
 	for name, call := range readActivityCalls() {
 		t.Run(name, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, "bad filter", http.StatusBadRequest)
 			})
 
@@ -161,7 +161,7 @@ func TestReadActivities_DefinitiveResponseIsNonRetryable(t *testing.T) {
 func TestReadActivities_OverloadResponseStaysRetryable(t *testing.T) {
 	for name, call := range readActivityCalls() {
 		t.Run(name, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, "try later", http.StatusServiceUnavailable)
 			})
 
@@ -181,7 +181,7 @@ func TestReadActivities_OverloadResponseStaysRetryable(t *testing.T) {
 // attempts, so before the status was typed a 400 re-issued the same bad request
 // every minute until the schedule-to-close timeout expired.
 func TestGetTaskActivity_DefinitiveResponseIsNonRetryable(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "bad task id", http.StatusBadRequest)
 	})
 	acts := rackActivities(t, c)
@@ -194,7 +194,7 @@ func TestGetTaskActivity_DefinitiveResponseIsNonRetryable(t *testing.T) {
 }
 
 func TestWaitForTaskActivity_DefinitiveResponseIsNonRetryable(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "bad task id", http.StatusBadRequest)
 	})
 	acts := rackActivities(t, c)

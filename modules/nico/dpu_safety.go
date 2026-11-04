@@ -222,7 +222,7 @@ func (a *activities) GetDpuMachineActivity(ctx context.Context, args GetDpuMachi
 	if strings.TrimSpace(args.DpuMachineID) == "" || strings.TrimSpace(args.SiteID) == "" {
 		return nil, dpuSafetyError("dpu_machine_id and site_id are required")
 	}
-	restClient, err := entry.Client()
+	restClient, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +241,7 @@ func (a *activities) ValidateDpuTargetActivity(ctx context.Context, args Validat
 	if err != nil {
 		return nil, err
 	}
-	restClient, err := entry.Client()
+	restClient, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

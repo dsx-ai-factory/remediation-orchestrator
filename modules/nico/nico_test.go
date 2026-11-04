@@ -246,7 +246,7 @@ func TestValidate_AgentGRPC(t *testing.T) {
 	}
 }
 
-func TestResolveAdminPrefersAgentGRPC(t *testing.T) {
+func TestResolveGRPCConfigPrefersAgent(t *testing.T) {
 	cfg := validConfig()
 	cfg.AdminGRPCAuthority = "nico.internal"
 	cfg.AdminClientCertPath = "/run/nico/client.crt"
@@ -260,7 +260,7 @@ func TestResolveAdminPrefersAgentGRPC(t *testing.T) {
 	dh.AgentGRPCAddr = "agent.internal:9443"
 	dh.AgentTLSServerName = "agent.internal"
 
-	resolved := cfg.resolveAdmin(dh)
+	resolved := cfg.resolveGRPCConfig(dh)
 	if resolved.GRPCAddr != dh.AgentGRPCAddr {
 		t.Fatalf("gRPC address = %q, want Agent %q", resolved.GRPCAddr, dh.AgentGRPCAddr)
 	}
@@ -333,7 +333,7 @@ func TestListMachinesActivityListsOnlyTheNamedDataHall(t *testing.T) {
 	}
 }
 
-func TestValidate_NoNICoREST(t *testing.T) {
+func TestValidate_GRPCOnly(t *testing.T) {
 	tests := []struct {
 		name                string
 		adminGRPCAddr       string
@@ -383,7 +383,7 @@ func TestValidate_NoNICoREST(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := validConfig()
-			cfg.DisableNICoREST = true
+			cfg.DataHalls[0].RESTBaseURL = ""
 			cfg.DataHalls[0].AdminClientCertPath = tt.adminClientCertPath
 			cfg.DataHalls[0].AdminClientKeyPath = tt.adminClientKeyPath
 			cfg.DataHalls[0].AdminGRPCAddr = tt.adminGRPCAddr
@@ -396,9 +396,9 @@ func TestValidate_NoNICoREST(t *testing.T) {
 	}
 }
 
-func TestValidate_NoNICoREST_MultipleDH(t *testing.T) {
+func TestValidate_GRPCOnlyMultipleDataHalls(t *testing.T) {
 	cfg := validConfig()
-	cfg.DisableNICoREST = true
+	cfg.DataHalls[0].RESTBaseURL = ""
 	cfg.AdminGRPCAuthority = "nico.example.test"
 	cfg.AdminClientCertPath = "/run/client.crt"
 	cfg.AdminClientKeyPath = "/run/client.key"
@@ -445,7 +445,7 @@ func TestNewClientVerifiesTLS(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c := newClient(&resolvedConfig{RequestTimeout: 5 * time.Second}, nil)
+	c := newClient(&resolvedRESTConfig{RequestTimeout: 5 * time.Second}, nil)
 	resp, err := c.httpClient.Get(srv.URL)
 	if err == nil {
 		resp.Body.Close()
@@ -630,7 +630,7 @@ func fakeClient(t *testing.T, machineIDs ...string) *client {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(srv.Close)
-	return newClient(&resolvedConfig{
+	return newClient(&resolvedRESTConfig{
 		RESTBaseURL:    srv.URL,
 		Org:            "test",
 		RequestTimeout: 5 * time.Second,
@@ -711,7 +711,10 @@ func TestResolveGRPCClientRejectsRESTOnlyHall(t *testing.T) {
 		t.Fatalf("resolveGRPCClient(grpc-hall) = %v, %v; want admin client", client, err)
 	}
 	_, err = a.resolveGRPCClient("rest-hall")
-	assertNonRetryableNICoError(t, err, `nico gRPC client not configured for data hall "rest-hall"`)
+	var applicationError *temporal.ApplicationError
+	if !errors.As(err, &applicationError) || !applicationError.NonRetryable() || applicationError.Type() != "nico_admin_unavailable" {
+		t.Fatalf("error = %v, want non-retryable nico_admin_unavailable", err)
+	}
 }
 
 func assertNonRetryableNICoError(t *testing.T, err error, wantMessage string) {
@@ -756,7 +759,7 @@ func restClient(t *testing.T, handler http.HandlerFunc) *client {
 		handler(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	return newClient(&resolvedConfig{
+	return newClient(&resolvedRESTConfig{
 		RESTBaseURL:    srv.URL,
 		Org:            "test",
 		RequestTimeout: 5 * time.Second,

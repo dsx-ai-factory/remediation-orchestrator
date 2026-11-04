@@ -271,7 +271,7 @@ func TestValidateRunsScreeningChecks(t *testing.T) {
 		"ssh table required":          {mutate: func(c *ModuleConfig) { c.SSH = nil }, wantErr: "screening_image requires [modules.nico.ssh]"},
 		"rest disabled": {
 			mutate: func(c *ModuleConfig) {
-				c.DisableNICoREST = true
+				c.DataHalls[0].RESTBaseURL = ""
 				c.DataHalls[0].AdminGRPCAddr = "localhost:9090"
 				c.AdminGRPCAuthority = "nico"
 				c.AdminClientCertPath, c.AdminClientKeyPath, c.AdminRootCAPath = "/c", "/k", "/ca"

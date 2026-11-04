@@ -261,9 +261,8 @@ func TestClientLookupMethodsRouteThroughAgent(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := newClient(&resolvedConfig{
-		SiteID: "site-1",
-		Org:    "test-org",
+	client := newClient(&resolvedRESTConfig{
+		Org: "test-org",
 		AgentREST: &resolvedAgentRESTConfig{
 			URL:           server.URL,
 			TLSServerName: "agent.example.com",
@@ -326,9 +325,8 @@ func TestClientVPCMutationsRouteThroughAgent(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := newClient(&resolvedConfig{
-		SiteID: testTenantOperationsSiteID,
-		Org:    "test-org",
+	client := newClient(&resolvedRESTConfig{
+		Org: "test-org",
 		AgentREST: &resolvedAgentRESTConfig{
 			URL:           server.URL,
 			TLSServerName: "agent.example.com",
@@ -371,9 +369,8 @@ func TestClientRackTaskSubmissionRoutesThroughAgent(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := newClient(&resolvedConfig{
-		SiteID: "site-1",
-		Org:    "test-org",
+	client := newClient(&resolvedRESTConfig{
+		Org: "test-org",
 		AgentREST: &resolvedAgentRESTConfig{
 			URL:           server.URL,
 			TLSServerName: "agent.example.com",

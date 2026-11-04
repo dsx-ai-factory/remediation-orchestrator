@@ -136,7 +136,7 @@ func (a *activities) MachineHealthReportsActivity(
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

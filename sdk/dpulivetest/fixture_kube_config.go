@@ -64,7 +64,7 @@ func (k kubeFixture) routes(ctx context.Context, tc Case) (string, error) {
 			}
 		}
 	}
-	if matched != 1 || nico["org"] != k.cfg.Org || nico["disable_nico_rest"] == true || mqtt["broker_url"] != k.cfg.MQTTPublicURL || nico["enable_dpu_remediation"] != true {
+	if matched != 1 || nico["org"] != k.cfg.Org || mqtt["broker_url"] != k.cfg.MQTTPublicURL || nico["enable_dpu_remediation"] != true {
 		return "", errors.New("fixture routes and enabled gate must be explicit in the test deployment config")
 	}
 	return raw, nil

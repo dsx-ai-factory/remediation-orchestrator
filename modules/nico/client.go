@@ -58,7 +58,7 @@ func (e *forbiddenError) Error() string { return e.msg }
 // client wraps a per-data-hall NICo REST connection. Auth uses an OAuth2
 // client-credentials bearer token from the shared token source.
 type client struct {
-	cfg        *resolvedConfig
+	cfg        *resolvedRESTConfig
 	httpClient *http.Client
 	tokens     *ssaauth.TokenSource
 	agent      *agentRESTClient
@@ -83,7 +83,7 @@ func (c *client) agentRelay() agentRESTRelay {
 
 // newClient builds the REST client for one data hall. The token source is
 // shared across data halls and supplied by the caller.
-func newClient(cfg *resolvedConfig, tokens *ssaauth.TokenSource) *client {
+func newClient(cfg *resolvedRESTConfig, tokens *ssaauth.TokenSource) *client {
 	if cfg.AgentREST != nil {
 		return &client{cfg: cfg, tokens: tokens, agent: newAgentRESTClient(*cfg.AgentREST, cfg.RequestTimeout)}
 	}

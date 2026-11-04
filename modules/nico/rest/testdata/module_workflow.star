@@ -13,13 +13,16 @@ def test_nicorest_pagination(maintenance_message):
     pagination = {}
     first_machine_data_hall = None
 
-    for data_hall in nico.get_all_data_halls():
-        hall_machines, hall_pagination = list_all_machines(data_hall, page_size = 1)
+    for data_hall in nico.get_data_hall_contexts():
+        if not data_hall.rest_enabled:
+            continue
+
+        hall_machines, hall_pagination = list_all_machines(data_hall.name, page_size = 1)
         if hall_machines and first_machine_data_hall == None:
-            first_machine_data_hall = data_hall
+            first_machine_data_hall = data_hall.name
 
         machines.extend(hall_machines)
-        pagination[data_hall] = hall_pagination
+        pagination[data_hall.name] = hall_pagination
 
     for machine in machines:
         if type(machine) != "nico.rest.Machine":

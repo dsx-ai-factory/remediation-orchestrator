@@ -18,7 +18,6 @@ connections used by `nico.admin_*`, including Agent routes. For direct gRPC acce
 
 ```toml
 [modules.nico]
-disable_nico_rest = true
 admin_grpc_authority = "nico.example.test"
 admin_client_cert_path = "/run/secrets/nico-client.crt"
 admin_client_key_path = "/run/secrets/nico-client.key"
@@ -37,9 +36,10 @@ functions still require a REST connection.
 
 With one hall, `data_hall` may be omitted; otherwise pass its configured `cluster`
 name. Calls to a hall without gRPC fail rather than selecting another connection.
-For mixed direct gRPC and REST-only halls, set admin TLS fields on each gRPC hall:
-shared admin TLS fields are inherited by every non-Agent hall and require each to
-have an `admin_grpc_addr`.
+A direct gRPC route is enabled by `admin_grpc_addr`; shared admin TLS settings
+apply only to halls that declare that endpoint. A hall can enable REST, gRPC, or
+both. Use `nico.get_data_hall_contexts()` to inspect each hall's configured APIs;
+its `preferred_api` selects REST when both are enabled.
 
 The shared `request_timeout` bounds REST and generated gRPC requests. With gRPC
 enabled, it must be positive and shorter than the one-minute activity limit; its

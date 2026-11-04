@@ -11,8 +11,8 @@ import (
 	"go.temporal.io/sdk/temporal"
 )
 
-// AdminClient returns the NICo gRPC client or raises an error if not defined
-func (dh *dataHallEntry) AdminClient() (*adminClient, error) {
+// grpcClient returns the configured NICo gRPC client or a non-retryable error.
+func (dh *dataHallEntry) grpcClient() (*adminClient, error) {
 	if dh.admin == nil {
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("nico admin gRPC client not configured for data hall %q", dh.cluster),
@@ -34,7 +34,7 @@ func (a *activities) AdminListMachinesActivity(ctx context.Context, args AdminLi
 
 func (a *activities) adminListMachinesFromEntry(ctx context.Context, entry *dataHallEntry, onlyUnhealthy, onlyAboveSLA bool) (*AdminListMachinesResult, error) {
 	log := activity.GetLogger(ctx)
-	adminClient, err := entry.AdminClient()
+	adminClient, err := entry.grpcClient()
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,7 @@ func (a *activities) HealthOverrideAddActivity(ctx context.Context, args HealthO
 	if err != nil {
 		return nil, err
 	}
-	adminClient, err := entry.AdminClient()
+	adminClient, err := entry.grpcClient()
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,7 @@ func (a *activities) HealthOverrideRemoveActivity(ctx context.Context, args Heal
 	if err != nil {
 		return nil, err
 	}
-	adminClient, err := entry.AdminClient()
+	adminClient, err := entry.grpcClient()
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (a *activities) DpuReprovisionRestartActivity(ctx context.Context, args Dpu
 	if err != nil {
 		return nil, err
 	}
-	adminClient, err := entry.AdminClient()
+	adminClient, err := entry.grpcClient()
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (a *activities) AdminPowerActivity(ctx context.Context, args AdminPowerArgs
 	if err != nil {
 		return nil, err
 	}
-	adminClient, err := entry.AdminClient()
+	adminClient, err := entry.grpcClient()
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func (a *activities) BmcResetActivity(ctx context.Context, args BmcResetArgs) (*
 	if err != nil {
 		return nil, err
 	}
-	adminClient, err := entry.AdminClient()
+	adminClient, err := entry.grpcClient()
 	if err != nil {
 		return nil, err
 	}

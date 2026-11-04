@@ -98,7 +98,7 @@ func (a *activities) DpuReprovisionActivity(ctx context.Context, args DpuReprovi
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

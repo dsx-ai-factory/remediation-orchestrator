@@ -25,7 +25,7 @@ const twoSourceHealthReport = `[
 ]`
 
 func TestMachineHealthReports_RequestAndResponse(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("method = %s, want GET", r.Method)
 		}
@@ -65,7 +65,7 @@ func TestMachineHealthReports_RequestAndResponse(t *testing.T) {
 }
 
 func TestMachineHealthReports_RejectsEmptyMachineID(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 
@@ -75,7 +75,7 @@ func TestMachineHealthReports_RejectsEmptyMachineID(t *testing.T) {
 }
 
 func TestMachineHealthReportsActivity_FlattensAlertsAcrossSources(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, twoSourceHealthReport)
 	})
 	acts := rackActivities(t, c)
@@ -113,7 +113,7 @@ func TestMachineHealthReportsActivity_HealthyOnlyWhenNoSourceAlerts(t *testing.T
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				fmt.Fprint(w, payload.body)
 			})
 			acts := rackActivities(t, c)
@@ -133,7 +133,7 @@ func TestMachineHealthReportsActivity_HealthyOnlyWhenNoSourceAlerts(t *testing.T
 
 // A 404 from the routed data hall is final: no other data hall is consulted.
 func TestMachineHealthReportsActivity_UnknownMachineOnRoutedHallIsNonRetryable(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		fmt.Fprint(w, `{"message":"no such machine"}`)
 	})

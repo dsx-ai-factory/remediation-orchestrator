@@ -21,10 +21,6 @@ type ModuleConfig struct {
 	// and attached-instance checks pass. It defaults to false.
 	EnableDPURemediation bool `toml:"enable_dpu_remediation"`
 
-	// DisableNICoREST disables NICo REST connections. Each configured data
-	// hall must then have an admin gRPC connection.
-	DisableNICoREST bool `toml:"disable_nico_rest"`
-
 	// Org is the path segment in /v2/org/<org>/nico/...
 	Org string `toml:"org"`
 
@@ -236,8 +232,8 @@ type DataHallConfig struct {
 	AdminRootCAPath     string `toml:"admin_root_ca_path"`
 }
 
-// resolvedAdminConfig holds the chosen direct admin or Agent gRPC connection.
-type resolvedAdminConfig struct {
+// resolvedGRPCConfig holds the chosen direct admin or Agent gRPC connection.
+type resolvedGRPCConfig struct {
 	GRPCAddr       string
 	GRPCAuthority  string
 	ClientCertPath string
@@ -245,9 +241,10 @@ type resolvedAdminConfig struct {
 	RootCAPath     string
 }
 
-func (c *ModuleConfig) resolveAdmin(dh DataHallConfig) *resolvedAdminConfig {
+// resolveGRPCConfig applies Agent routing and shared direct gRPC TLS defaults.
+func (c *ModuleConfig) resolveGRPCConfig(dh DataHallConfig) *resolvedGRPCConfig {
 	if dh.AgentGRPCAddr != "" {
-		return &resolvedAdminConfig{
+		return &resolvedGRPCConfig{
 			GRPCAddr:       dh.AgentGRPCAddr,
 			GRPCAuthority:  dh.AgentTLSServerName,
 			ClientCertPath: c.AgentClientCertPath,
@@ -255,18 +252,13 @@ func (c *ModuleConfig) resolveAdmin(dh DataHallConfig) *resolvedAdminConfig {
 			RootCAPath:     c.AgentRootCAPath,
 		}
 	}
-	ra := &resolvedAdminConfig{
+	return &resolvedGRPCConfig{
 		GRPCAddr:       dh.AdminGRPCAddr,
 		GRPCAuthority:  firstNonEmpty(dh.AdminGRPCAuthority, c.AdminGRPCAuthority),
 		ClientCertPath: firstNonEmpty(dh.AdminClientCertPath, c.AdminClientCertPath),
 		ClientKeyPath:  firstNonEmpty(dh.AdminClientKeyPath, c.AdminClientKeyPath),
 		RootCAPath:     firstNonEmpty(dh.AdminRootCAPath, c.AdminRootCAPath),
 	}
-	return ra
-}
-
-func (ra *resolvedAdminConfig) enabled() bool {
-	return ra.ClientCertPath != ""
 }
 
 func firstNonEmpty(a, b string) string {
@@ -280,26 +272,6 @@ func (c ModuleConfig) Validate() error {
 	if c.RequestTimeout != "" {
 		if _, err := time.ParseDuration(c.RequestTimeout); err != nil {
 			return fmt.Errorf("invalid request_timeout: %w", err)
-		}
-	}
-
-	// Agent-routed calls authenticate with mTLS, so only direct REST calls
-	// require CSC-side SSA credentials.
-	if c.usesDirectREST() {
-		if c.Org == "" {
-			return errors.New("org is required")
-		}
-		if c.SSATokenURL == "" {
-			return errors.New("ssa_token_url is required")
-		}
-		if c.ClientID == "" {
-			return errors.New("client_id is required")
-		}
-		if c.ClientSecret == "" && c.ClientSecretPath == "" {
-			return errors.New("client_secret or client_secret_path is required")
-		}
-		if c.ClientSecret != "" && c.ClientSecretPath != "" {
-			return errors.New("only one of client_secret and client_secret_path can be specified")
 		}
 	}
 
@@ -326,7 +298,7 @@ func (c ModuleConfig) Validate() error {
 			return fmt.Errorf("data_halls[%d].cluster %q duplicates data_halls[%d]", i, dh.Cluster, prev)
 		}
 		seenClusters[dh.Cluster] = i
-		if err := c.validateDataHall(i, dh, c.DisableNICoREST); err != nil {
+		if err := c.validateDataHall(i, dh); err != nil {
 			return err
 		}
 	}
@@ -345,10 +317,10 @@ func (c ModuleConfig) validateScreeningHalls() error {
 	if c.SSH == nil {
 		return errors.New("screening_image requires [modules.nico.ssh]; the reconciler reads the SSH CA public key from its Vault mount")
 	}
-	if c.DisableNICoREST {
-		return errors.New("screening_image requires NICo REST, but disable_nico_rest is set")
-	}
 	for i, dh := range c.DataHalls {
+		if !dh.restEnabled() {
+			return fmt.Errorf("data_halls[%d]: screening_image requires NICo REST", i)
+		}
 		if dh.SiteID == "" {
 			return fmt.Errorf("data_halls[%d].site_id is required when screening_image is configured", i)
 		}
@@ -374,7 +346,7 @@ func (c ModuleConfig) screeningHallClusterNames() []string {
 	return halls
 }
 
-func (c ModuleConfig) validateDataHall(idx int, dh DataHallConfig, disableREST bool) error {
+func (c ModuleConfig) validateDataHall(idx int, dh DataHallConfig) error {
 	prefix := fmt.Sprintf("data_halls[%d]", idx)
 	if dh.Cluster == "" {
 		return fmt.Errorf("%s: cluster is required", prefix)
@@ -392,62 +364,80 @@ func (c ModuleConfig) validateDataHall(idx int, dh DataHallConfig, disableREST b
 			return fmt.Errorf("%s: Agent call-home cannot be combined with direct or Agent ingress endpoints", prefix)
 		}
 	}
-	if !disableREST && !dh.AgentCallHome && dh.RESTBaseURL == "" && dh.AgentRESTURL == "" {
-		return fmt.Errorf("%s: rest_base_url, agent_rest_url, or agent_call_home is required when NICo REST is not disabled", prefix)
+	if !dh.restEnabled() && !dh.grpcEnabled() {
+		return fmt.Errorf("%s: at least one NICo REST or gRPC route is required", prefix)
 	}
-	if err := c.validateAgentConfig(prefix, dh); err != nil {
-		return err
+	if err := dh.restValidateConfig(c); err != nil {
+		return fmt.Errorf("%s: %w", prefix, err)
 	}
-	ra := c.resolveAdmin(dh)
-	if disableREST && !dh.AgentCallHome && !ra.enabled() {
-		return errors.New("admin_grpc configuration required when NICo REST is disabled")
-	}
-	if !dh.AgentCallHome && ra.enabled() {
-		missing := []string{}
-		if ra.GRPCAddr == "" {
-			missing = append(missing, "admin_grpc_addr")
-		}
-		if ra.GRPCAuthority == "" {
-			missing = append(missing, "admin_grpc_authority")
-		}
-		if ra.ClientKeyPath == "" {
-			missing = append(missing, "admin_client_key_path")
-		}
-		if ra.RootCAPath == "" {
-			missing = append(missing, "admin_root_ca_path")
-		}
-		if len(missing) > 0 {
-			return fmt.Errorf("%s: admin path enabled but missing: %v", prefix, missing)
-		}
+	if err := dh.grpcValidateConfig(c); err != nil {
+		return fmt.Errorf("%s: %w", prefix, err)
 	}
 	return nil
 }
 
-func (c ModuleConfig) usesDirectREST() bool {
-	if c.DisableNICoREST {
-		return false
-	}
-	for _, dh := range c.DataHalls {
-		if !dh.AgentCallHome && dh.AgentRESTURL == "" {
-			return true
-		}
-	}
-	return false
+func (dh DataHallConfig) restEnabled() bool {
+	return dh.RESTBaseURL != "" || dh.AgentRESTURL != "" || dh.AgentCallHome
 }
 
-func (c ModuleConfig) usesAgentCallHome() bool {
-	for _, dh := range c.DataHalls {
-		if dh.AgentCallHome {
-			return true
-		}
-	}
-	return false
+func (dh DataHallConfig) grpcEnabled() bool {
+	return dh.AdminGRPCAddr != "" || dh.AgentGRPCAddr != "" || dh.AgentCallHome
 }
 
-func (c ModuleConfig) validateAgentConfig(prefix string, dh DataHallConfig) error {
-	if dh.AgentRESTURL == "" && dh.AgentGRPCAddr == "" {
+func (dh DataHallConfig) restValidateConfig(c ModuleConfig) error {
+	if !dh.restEnabled() || dh.AgentCallHome {
 		return nil
 	}
+	if dh.AgentRESTURL != "" {
+		return c.validateAgentConfig(dh)
+	}
+	// Direct REST uses shared SSA credentials; Agent routes authenticate locally.
+	if c.Org == "" {
+		return errors.New("org is required")
+	}
+	if c.SSATokenURL == "" {
+		return errors.New("ssa_token_url is required")
+	}
+	if c.ClientID == "" {
+		return errors.New("client_id is required")
+	}
+	if c.ClientSecret == "" && c.ClientSecretPath == "" {
+		return errors.New("client_secret or client_secret_path is required")
+	}
+	if c.ClientSecret != "" && c.ClientSecretPath != "" {
+		return errors.New("only one of client_secret and client_secret_path can be specified")
+	}
+	return nil
+}
+
+func (dh DataHallConfig) grpcValidateConfig(c ModuleConfig) error {
+	if !dh.grpcEnabled() || dh.AgentCallHome {
+		return nil
+	}
+	if dh.AgentGRPCAddr != "" {
+		return c.validateAgentConfig(dh)
+	}
+	resolved := c.resolveGRPCConfig(dh)
+	missing := []string{}
+	if resolved.GRPCAuthority == "" {
+		missing = append(missing, "admin_grpc_authority")
+	}
+	if resolved.ClientCertPath == "" {
+		missing = append(missing, "admin_client_cert_path")
+	}
+	if resolved.ClientKeyPath == "" {
+		missing = append(missing, "admin_client_key_path")
+	}
+	if resolved.RootCAPath == "" {
+		missing = append(missing, "admin_root_ca_path")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("admin path enabled but missing: %v", missing)
+	}
+	return nil
+}
+
+func (c ModuleConfig) validateAgentConfig(dh DataHallConfig) error {
 	missing := make([]string, 0, 4)
 	if dh.AgentTLSServerName == "" {
 		missing = append(missing, "agent_tls_server_name")
@@ -462,7 +452,7 @@ func (c ModuleConfig) validateAgentConfig(prefix string, dh DataHallConfig) erro
 		missing = append(missing, "agent_root_ca_path")
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("%s: agent relay configured but missing: %v", prefix, missing)
+		return fmt.Errorf("agent relay configured but missing: %v", missing)
 	}
 	return nil
 }
@@ -485,13 +475,10 @@ func (c ModuleConfig) requestTimeout() time.Duration {
 	return d
 }
 
-// resolvedConfig merges shared ModuleConfig fields with a specific DataHallConfig
-// for use by the per-data-hall NICo client.
-type resolvedConfig struct {
-	Cluster        string
+// resolvedRESTConfig holds the chosen direct or Agent REST configuration.
+type resolvedRESTConfig struct {
 	RESTBaseURL    string
 	Org            string
-	SiteID         string
 	RequestTimeout time.Duration
 	AgentREST      *resolvedAgentRESTConfig
 }
@@ -504,12 +491,11 @@ type resolvedAgentRESTConfig struct {
 	RootCAPath     string
 }
 
-func (c *ModuleConfig) resolve(dh DataHallConfig) *resolvedConfig {
-	resolved := &resolvedConfig{
-		Cluster:        dh.Cluster,
+// resolveRESTConfig applies Agent routing and shared REST settings for one hall.
+func (c *ModuleConfig) resolveRESTConfig(dh DataHallConfig) *resolvedRESTConfig {
+	resolved := &resolvedRESTConfig{
 		RESTBaseURL:    dh.RESTBaseURL,
 		Org:            c.Org,
-		SiteID:         dh.SiteID,
 		RequestTimeout: c.requestTimeout(),
 	}
 	if dh.AgentRESTURL != "" {

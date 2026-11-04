@@ -254,13 +254,20 @@ func (m *Module) claimScoped() bool {
 	return m.claimScopedSelectionEnabled && m.nicoProvider != nil
 }
 
-// availableDataHalls returns the halls the data-hall selection mode may name,
+// availableDataHalls returns the REST-capable halls screening may select,
 // or nil on deployments without a claimed-node source.
 func (m *Module) availableDataHalls() []string {
 	if !m.claimScoped() {
 		return nil
 	}
-	return m.nicoProvider.DataHalls()
+	contexts := m.nicoProvider.DataHallContexts()
+	names := make([]string, 0, len(contexts))
+	for _, dh := range contexts {
+		if dh.RESTEnabled {
+			names = append(names, dh.Name)
+		}
+	}
+	return names
 }
 
 // validateNodeSelection layers the deployment-dependent rules over
@@ -283,11 +290,11 @@ func (m *Module) validateNodeSelection(n *NodeSelectionConfig) error {
 	if !m.claimScoped() {
 		return fmt.Errorf("data_hall %q was set but this deployment is not claim-scoped (claim_scoped_selection_enabled plus the nico module); remove data_hall from the node selection", n.DataHall)
 	}
-	// Reject unknown halls here so an arbitrary POSTed or scripted value gets
+	// Reject unsupported halls here so an arbitrary POSTed or scripted value gets
 	// a clear selection error instead of a not-found failure layers deeper.
 	halls := m.availableDataHalls()
 	if !slices.Contains(halls, n.DataHall) {
-		return fmt.Errorf("data_hall %q is not a configured data hall (available: %s)", n.DataHall, strings.Join(halls, ", "))
+		return fmt.Errorf("data_hall %q is not a configured data hall with REST enabled (available: %s)", n.DataHall, strings.Join(halls, ", "))
 	}
 	return nil
 }

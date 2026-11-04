@@ -157,7 +157,7 @@ func TestBmcResetRetriesWhileAgentReconnects(t *testing.T) {
 		t.Run(reconnectErr.Error(), func(t *testing.T) {
 			dispatcher := &recordingCallHomeDispatcher{restErr: reconnectErr}
 			acts := rackActivities(t, &client{
-				cfg:      &resolvedConfig{},
+				cfg:      &resolvedRESTConfig{},
 				callHome: &callHomeRESTClient{dispatcher: dispatcher, siteID: "site-1", requestTimeout: 5 * time.Second},
 			})
 			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()

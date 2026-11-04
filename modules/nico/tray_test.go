@@ -22,7 +22,7 @@ import (
 // --- tray reads ---
 
 func TestListTrays_RequestAndResponse(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("method = %s, want GET", r.Method)
 		}
@@ -72,7 +72,7 @@ func TestListTrays_RequestAndResponse(t *testing.T) {
 // A rack not assigned to an NVLink domain reports null, which must stay
 // distinguishable from the empty string a missing field would produce.
 func TestListTrays_NullNVLinkDomainIsDistinctFromEmpty(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `[{"id":"tray-1","nvLinkDomainId":null},{"id":"tray-2","nvLinkDomainId":""}]`)
 	})
 
@@ -93,7 +93,7 @@ func TestListTrays_NullNVLinkDomainIsDistinctFromEmpty(t *testing.T) {
 }
 
 func TestListTrays_RepeatsComponentAndTrayIDFilters(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		if got := query["componentId"]; !reflect.DeepEqual(got, []string{"c1", "c2"}) {
 			t.Errorf("componentId = %v, want repeated c1, c2", got)
@@ -109,7 +109,7 @@ func TestListTrays_RepeatsComponentAndTrayIDFilters(t *testing.T) {
 }
 
 func TestGetTray_RequestAndResponse(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/org/test org/nico/tray/tray-1" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -132,7 +132,7 @@ func TestGetTray_RequestAndResponse(t *testing.T) {
 }
 
 func TestGetTray_NotFound(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		fmt.Fprint(w, `{"message":"no such tray"}`)
 	})
@@ -143,7 +143,7 @@ func TestGetTray_NotFound(t *testing.T) {
 }
 
 func TestValidateTrays_RequestAndResponse(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/org/test org/nico/tray/validation" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -172,7 +172,7 @@ func TestValidateTrays_RequestAndResponse(t *testing.T) {
 // NICo reports operation and leak status on the validation Component, which the
 // rack endpoints do not populate. Both must survive decoding.
 func TestValidateTray_DecodesTrayOnlyComponentFields(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/org/test org/nico/tray/tray-1/validation" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -236,7 +236,7 @@ func TestValidateTrayFilter_AcceptsValidCombinations(t *testing.T) {
 // --- tray firmware ---
 
 func TestFirmwareUpdateTray_RequestAndResponse(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPatch {
 			t.Errorf("method = %s, want PATCH", r.Method)
 		}
@@ -271,7 +271,7 @@ func TestFirmwareUpdateTray_RequestAndResponse(t *testing.T) {
 }
 
 func TestFirmwareUpdateTray_PassesAuthenticationDataThrough(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatalf("decode body: %v", err)
@@ -296,7 +296,7 @@ func TestFirmwareUpdateTray_PassesAuthenticationDataThrough(t *testing.T) {
 // An absent authentication_data must leave the field out entirely rather than
 // send an empty object NICo would have to interpret.
 func TestFirmwareUpdateTray_OmitsEmptyAuthenticationData(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatalf("decode body: %v", err)
@@ -315,7 +315,7 @@ func TestFirmwareUpdateTray_OmitsEmptyAuthenticationData(t *testing.T) {
 }
 
 func TestFirmwareUpdateTray_RejectsAuthenticationDataOnDPUOnlyUpdate(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 
@@ -331,7 +331,7 @@ func TestFirmwareUpdateTray_RejectsAuthenticationDataOnDPUOnlyUpdate(t *testing.
 // dpu alongside another target is not the DPU-only branch, so authentication
 // data stays allowed.
 func TestFirmwareUpdateTray_AllowsAuthenticationDataWhenDPUIsNotAlone(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"taskIds":["task-1"]}`)
 	})
 
@@ -344,7 +344,7 @@ func TestFirmwareUpdateTray_AllowsAuthenticationDataWhenDPUIsNotAlone(t *testing
 }
 
 func TestFirmwareUpdateTray_RejectsTargetsWithoutVersion(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 
@@ -356,7 +356,7 @@ func TestFirmwareUpdateTray_RejectsTargetsWithoutVersion(t *testing.T) {
 }
 
 func TestFirmwareUpdateTrays_FilterAndTaskList(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/org/test org/nico/tray/firmware" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -386,7 +386,7 @@ func TestFirmwareUpdateTrays_FilterAndTaskList(t *testing.T) {
 }
 
 func TestFirmwareUpdateTrays_EmptyFilterIsOmitted(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatalf("decode body: %v", err)
@@ -407,7 +407,7 @@ func TestFirmwareUpdateTrays_EmptyFilterIsOmitted(t *testing.T) {
 // --- tray power ---
 
 func TestPowerControlTray_RequestAndResponse(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/org/test org/nico/tray/tray-1/power" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -433,7 +433,7 @@ func TestPowerControlTray_RequestAndResponse(t *testing.T) {
 }
 
 func TestPowerControlTray_RejectsInvalidState(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 
@@ -445,7 +445,7 @@ func TestPowerControlTray_RejectsInvalidState(t *testing.T) {
 }
 
 func TestPowerControlTrays_FilterAndTaskList(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/org/test org/nico/tray/power" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -466,7 +466,7 @@ func TestPowerControlTrays_FilterAndTaskList(t *testing.T) {
 // --- activities ---
 
 func TestTrayTaskActivitiesReturnNativeTaskIDs(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"taskIds":["task-1"]}`)
 	})
 	acts := rackActivities(t, c)
@@ -495,7 +495,7 @@ func TestTrayTaskActivitiesReturnNativeTaskIDs(t *testing.T) {
 }
 
 func TestTrayTaskActivitiesRejectEmptySiteID(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 	acts := rackActivities(t, c)
@@ -517,7 +517,7 @@ func TestGetTrayActivityClassifiesReadErrors(t *testing.T) {
 		"unavailable": http.StatusServiceUnavailable,
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, "response", status)
 			})
 			_, err := executeTestActivity(t, rackActivities(t, c).GetTrayActivity,
@@ -557,7 +557,7 @@ func newTrayReadBindingModule(a *activities) *Module {
 
 func TestPowerControlTraysBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -586,7 +586,7 @@ func TestPowerControlTraysBindingRoutesByDataHall(t *testing.T) {
 
 func TestPowerControlTrayBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -618,7 +618,7 @@ func TestPowerControlTrayBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{activities: a, powerControlTrayActFn: temporalutil.NewExecuteActivityFunc[PowerControlTrayArgs, PowerControlTrayResult](
 				"nico", "power_cycle_tray", nil, temporalutil.DefaultFastTimeout,
@@ -637,7 +637,7 @@ func TestPowerControlTrayBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 
 func TestFirmwareUpdateTraysBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -671,7 +671,7 @@ func TestFirmwareUpdateTraysBindingRoutesByDataHall(t *testing.T) {
 
 func TestFirmwareUpdateTrayBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -708,7 +708,7 @@ func TestFirmwareUpdateTrayBindingRejectsInvalidIdentityWithoutIO(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{activities: a, firmwareUpdateTrayActFn: temporalutil.NewExecuteActivityFunc[FirmwareUpdateTrayArgs, FirmwareUpdateTrayResult](
 				"nico", "firmware_update_tray", nil, temporalutil.DefaultFastTimeout,
@@ -731,7 +731,7 @@ func TestBatchTraySubmitterBindingsConvertNICoNullToEmptyLists(t *testing.T) {
 		"power_cycle_trays":     "def main():\n    return nico.power_cycle_trays(\"hall-1\", \"site-1\")\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			client := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"taskIds":null}`) })
+			client := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{"taskIds":null}`) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{
 				activities:               a,
@@ -754,9 +754,9 @@ func TestBatchTraySubmitterBindingsConvertNICoNullToEmptyLists(t *testing.T) {
 
 func TestListTraysBindingRoutesByDataHall(t *testing.T) {
 	var wrongCalls atomic.Int32
-	wrong := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { wrongCalls.Add(1) })
+	wrong := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { wrongCalls.Add(1) })
 	var selectedCalls atomic.Int32
-	selected := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	selected := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		selectedCalls.Add(1)
 		if r.URL.Path != "/v2/org/test org/nico/tray" {
 			t.Errorf("path = %q", r.URL.Path)
@@ -799,9 +799,9 @@ func TestListTraysBindingRoutesByDataHall(t *testing.T) {
 
 func TestGetTrayBindingRoutesByDataHall(t *testing.T) {
 	var wrongCalls atomic.Int32
-	wrong := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { wrongCalls.Add(1) })
+	wrong := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { wrongCalls.Add(1) })
 	var selectedCalls atomic.Int32
-	selected := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	selected := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		selectedCalls.Add(1)
 		if r.URL.Path != "/v2/org/test org/nico/tray/tray-2" || r.URL.Query().Get("siteId") != "site-2" {
 			t.Errorf("request = %s?%s", r.URL.Path, r.URL.RawQuery)
@@ -834,7 +834,7 @@ func TestGetTrayBindingRoutesByDataHall(t *testing.T) {
 
 func TestGetTrayBindingRejectsInvalidRoutingWithoutIO(t *testing.T) {
 	var calls atomic.Int32
-	c := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+	c := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 	a := rackActivities(t, c)
 	for name, script := range map[string]string{
 		"missing tray id": "def main():\n    return nico.get_tray(\"dh1\", site_id=\"site-1\")\n",
@@ -855,9 +855,9 @@ func TestGetTrayBindingRejectsInvalidRoutingWithoutIO(t *testing.T) {
 
 func TestValidateTraysBindingRoutesByDataHall(t *testing.T) {
 	var wrongCalls atomic.Int32
-	wrong := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { wrongCalls.Add(1) })
+	wrong := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { wrongCalls.Add(1) })
 	var selectedCalls atomic.Int32
-	selected := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	selected := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		selectedCalls.Add(1)
 		if r.URL.Path != "/v2/org/test org/nico/tray/validation" {
 			t.Errorf("path = %q", r.URL.Path)
@@ -901,9 +901,9 @@ func TestValidateTraysBindingRoutesByDataHall(t *testing.T) {
 
 func TestValidateTrayBindingRoutesByDataHall(t *testing.T) {
 	var wrongCalls atomic.Int32
-	wrong := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { wrongCalls.Add(1) })
+	wrong := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { wrongCalls.Add(1) })
 	var selectedCalls atomic.Int32
-	selected := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	selected := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		selectedCalls.Add(1)
 		if r.URL.Path != "/v2/org/test org/nico/tray/tray-2/validation" || r.URL.Query().Get("siteId") != "site-2" {
 			t.Errorf("request = %s?%s", r.URL.Path, r.URL.RawQuery)
@@ -936,7 +936,7 @@ func TestValidateTrayBindingRoutesByDataHall(t *testing.T) {
 
 func TestValidateTrayBindingRejectsInvalidRoutingWithoutIO(t *testing.T) {
 	var calls atomic.Int32
-	c := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+	c := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 	a := rackActivities(t, c)
 	for name, script := range map[string]string{
 		"missing tray id": "def main():\n    return nico.validate_tray(\"dh1\", site_id=\"site-1\")\n",
@@ -956,7 +956,7 @@ func TestValidateTrayBindingRejectsInvalidRoutingWithoutIO(t *testing.T) {
 }
 
 func TestListTraysBindingConvertsNICoNullToEmptyList(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, "null")
 	})
 	a := rackActivities(t, c)

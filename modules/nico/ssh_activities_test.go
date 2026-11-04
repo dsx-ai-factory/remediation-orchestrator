@@ -63,9 +63,8 @@ func (s caKeySource) CAPublicKey(_ context.Context, mount string) (string, error
 // as unconfigured.
 func TestNewActivitiesBuildsSSHSigner(t *testing.T) {
 	cfg := ModuleConfig{
-		DisableNICoREST: true,
-		DataHalls:       []DataHallConfig{{Cluster: "dh1", AdminGRPCAddr: "localhost:1"}},
-		SSH:             &SSHConfig{VaultConfig: validSSHConfig().VaultConfig},
+		DataHalls: []DataHallConfig{{Cluster: "dh1", AdminGRPCAddr: "localhost:1"}},
+		SSH:       &SSHConfig{VaultConfig: validSSHConfig().VaultConfig},
 	}
 	acts, err := newActivities(&cfg)
 	if err != nil {

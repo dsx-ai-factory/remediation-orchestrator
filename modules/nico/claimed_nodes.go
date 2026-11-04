@@ -95,12 +95,6 @@ func (r *ListClaimedNodesResult) Attrs() scriptrt.StarDict {
 	}
 }
 
-// DataHalls returns the configured data hall labels in configuration order,
-// so selection UIs can offer them without reaching into module config.
-func (m *Module) DataHalls() []string {
-	return m.activities.dataHallNames()
-}
-
 // ListClaimedNodesCtx lists the instances claimed into dataHall's
 // tenant-operations VPC and projects each onto its selection-facing fields.
 // A nonempty status narrows the listing to that instance status server-side.
@@ -149,7 +143,7 @@ func (a *activities) listClaimedNodes(ctx context.Context, dataHall, status stri
 	if err != nil {
 		return nil, nonRetryableNICoError(fmt.Errorf("derive tenant operations VPC ID for data hall %q: %w", entry.cluster, err))
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

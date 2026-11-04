@@ -20,7 +20,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
-func TestGRPCNamespaceIsOptional(t *testing.T) {
+func TestNamespacesMatchConfiguredAPIs(t *testing.T) {
 	withAdmin := func(cfg ModuleConfig) ModuleConfig {
 		cfg.AdminGRPCAuthority = "nico.example.test"
 		cfg.AdminClientCertPath = "/run/secrets/client.crt"
@@ -32,12 +32,13 @@ func TestGRPCNamespaceIsOptional(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		config     ModuleConfig
+		wantREST   bool
 		wantGRPC   bool
 		wantLegacy bool
 	}{
-		{name: "legacy only", config: validConfig(), wantLegacy: true},
-		{name: "gRPC only", config: withAdmin(ModuleConfig{DisableNICoREST: true, DataHalls: []DataHallConfig{{Cluster: "dh1"}}}), wantGRPC: true, wantLegacy: true},
-		{name: "both", config: withAdmin(validConfig()), wantGRPC: true, wantLegacy: true},
+		{name: "REST only", config: validConfig(), wantREST: true, wantLegacy: true},
+		{name: "gRPC only", config: withAdmin(ModuleConfig{DataHalls: []DataHallConfig{{Cluster: "dh1"}}}), wantGRPC: true, wantLegacy: true},
+		{name: "both", config: withAdmin(validConfig()), wantREST: true, wantGRPC: true, wantLegacy: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			w := workertest.NewRecordingWorker()
@@ -51,8 +52,12 @@ func TestGRPCNamespaceIsOptional(t *testing.T) {
 				}
 			})
 			dict := module.ToStarDict(nil, nil)
+			_, hasREST := dict["rest"]
 			_, hasGRPC := dict["grpc"]
 			_, hasLegacy := dict["list_machines"]
+			if hasREST != test.wantREST {
+				t.Errorf("REST namespace = %t, want %t", hasREST, test.wantREST)
+			}
 			if hasGRPC != test.wantGRPC || hasLegacy != test.wantLegacy {
 				t.Errorf("bindings: grpc = %t, legacy = %t; want %t, %t", hasGRPC, hasLegacy, test.wantGRPC, test.wantLegacy)
 			}
@@ -113,37 +118,6 @@ func TestNewModuleDirectModeDoesNotRequireCallHomeDispatcher(t *testing.T) {
 			t.Errorf("Close() error = %v", closeErr)
 		}
 	})
-}
-
-func TestGetAllDataHallsWorkflowAndREPL(t *testing.T) {
-	mod := newRoutingModule(t)
-	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", mod)))
-	const expression = `nico.get_all_data_halls() == ["dh-direct", "dh2-agent"] or fail("unexpected data halls")`
-
-	for _, mode := range []string{"workflow", "REPL"} {
-		t.Run(mode, func(t *testing.T) {
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			// No activities are registered: discovery must only read configuration.
-			if mode == "workflow" {
-				if err := runRoutingScript(t, mod, env, expression); err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-
-			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				repl := scriptrt.NewREPLSession(rt, nil, scriptrt.WithTemporalThreadModifier(ctx))
-				if _, _, err := repl.Execute("halls = nico.get_all_data_halls()\nhalls.append(\"local-only\")"); err != nil {
-					return err
-				}
-				_, _, err := repl.Execute(expression)
-				return err
-			})
-			if err := env.GetWorkflowError(); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
 }
 
 func TestPowerREPLUsesRegisteredActivity(t *testing.T) {

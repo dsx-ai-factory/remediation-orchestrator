@@ -170,10 +170,6 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	for _, option := range opts {
 		option(&options)
 	}
-	if cfg.usesAgentCallHome() && options.callHomeDispatcher == nil {
-		return nil, fmt.Errorf("nico module: Agent call-home dispatcher is required")
-	}
-
 	var err error
 	m := &Module{
 		config:                 cfg,
@@ -190,19 +186,20 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 		return nil, fmt.Errorf("nico module: %w", err)
 	}
 
-	if !cfg.DisableNICoREST {
-		m.rest, err = nicorest.NewModule(w, m.activities.resolveRESTClient, m.routeDataHall)
-		if err != nil {
-			return nil, fmt.Errorf("nico module: rest: %w", err)
+	for _, dh := range cfg.DataHalls {
+		if dh.restEnabled() && m.rest == nil {
+			m.rest, err = nicorest.NewModule(w, m.activities.resolveRESTClient, m.routeDataHall)
+			if err != nil {
+				return nil, fmt.Errorf("nico module: rest: %w", err)
+			}
 		}
-	}
-
-	if m.activities.hasGRPCClient() {
-		m.grpc, err = nicogrpc.NewModule(
-			w, m.activities.resolveGRPCClient, m.routeDataHall, nicogrpc.WithRequestTimeout(cfg.requestTimeout()),
-		)
-		if err != nil {
-			return nil, fmt.Errorf("nico module: grpc: %w", err)
+		if dh.grpcEnabled() && m.grpc == nil {
+			m.grpc, err = nicogrpc.NewModule(
+				w, m.activities.resolveGRPCClient, m.routeDataHall, nicogrpc.WithRequestTimeout(cfg.requestTimeout()),
+			)
+			if err != nil {
+				return nil, fmt.Errorf("nico module: grpc: %w", err)
+			}
 		}
 	}
 
@@ -298,6 +295,7 @@ func (m *Module) Doc() string {
 
 func (m *Module) StarTypes() []scriptrt.StarType {
 	types := []scriptrt.StarType{
+		scriptrt.MakeStarType("Read-only identity and configured API capabilities of a NICo data hall.", &DataHallContext{}),
 		scriptrt.MakeStarType("A NICo machine", &Machine{}),
 		scriptrt.MakeStarType("Attached tenant instance on a NICo machine", &Instance{}),
 		scriptrt.MakeStarType("Health block (.source + .alerts) for a NICo machine", &Health{}),
@@ -342,11 +340,11 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	dict := scriptrt.StarDict{
-		"get_all_data_halls": scriptrt.MakeStarFn(
-			"Return configured NICo connection names in configuration order. No NICo request is made; names can be passed as data_hall to REST and gRPC calls.",
+		"get_data_hall_contexts": scriptrt.MakeStarFn(
+			"Return read-only contexts for configured data halls in configuration order. API flags describe configured routes, not live health. The preferred API is REST when enabled, otherwise gRPC. No NICo request is made.",
 			nil,
-			[]scriptrt.Return{{Name: "data_halls", Doc: "List of configured data-hall names."}},
-			m.getAllDataHalls,
+			[]scriptrt.Return{{Name: "data_halls", Doc: "Configured data-hall contexts."}},
+			m.getDataHallContexts,
 		),
 		"list_machines": scriptrt.MakeStarFn(
 			"List the machines of one data hall, optionally filtered to one NICo site. "+
@@ -690,18 +688,4 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		dict["rest"] = scriptrt.MakeStarValue(m.rest.Doc(), m.rest)
 	}
 	return dict
-}
-
-// getAllDataHalls records the configured names so replay preserves the original
-// list if connections are added, removed, or renamed after a worker restart.
-func (m *Module) getAllDataHalls(ctx workflow.Context) ([]string, error) {
-	var names []string
-	err := workflow.SideEffect(ctx, func(workflow.Context) interface{} {
-		return m.DataHalls()
-	}).Get(&names)
-	if err != nil {
-		return nil, fmt.Errorf("decode data hall names: %w", err)
-	}
-
-	return names, nil
 }

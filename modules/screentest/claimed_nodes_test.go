@@ -19,17 +19,17 @@ import (
 // Compile check: the nico module satisfies NicoProvider.
 var _ NicoProvider = (*nico.Module)(nil)
 
-// mockNicoProvider serves per-hall claimed nodes keyed by hall name; DataHalls
+// mockNicoProvider serves per-hall claimed nodes keyed by hall name; DataHallContexts
 // returns the halls in the order given.
 type mockNicoProvider struct {
-	halls       []string
+	halls       []*nico.DataHallContext
 	nodes       map[string][]nico.ClaimedNode
 	err         error
 	gotHalls    []string
 	gotStatuses []string
 }
 
-func (m *mockNicoProvider) DataHalls() []string {
+func (m *mockNicoProvider) DataHallContexts() []*nico.DataHallContext {
 	return m.halls
 }
 
@@ -85,7 +85,7 @@ func TestClaimedNodesDropsIncompleteInstances(t *testing.T) {
 		nodes = append(nodes, node)
 	}
 	claims := &mockNicoProvider{
-		halls: []string{"dh1"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{"dh1": nodes},
 	}
 	m := dsxModule(t, claims)
@@ -126,7 +126,7 @@ func TestClaimedNodesResolveHostnamesFromRegistry(t *testing.T) {
 	registry.AddNodeWithCategories("node-1", "S1", nil)
 	registry.AddNodeWithCategories("node-renamed", "S2", nil) // label says node-2
 	claims := &mockNicoProvider{
-		halls: []string{"dh1"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {
 				claimedNode("S1", "node-1"),
@@ -154,7 +154,7 @@ func TestClaimedNodesEmptyStatusKeepsEveryStatus(t *testing.T) {
 	repairing.Status = nico.InstanceStatusRepairing
 	repairing.OverlayIP = netip.Addr{}
 	claims := &mockNicoProvider{
-		halls: []string{"dh1"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {claimedNode("S1", "node-1"), repairing},
 		},
@@ -180,7 +180,7 @@ func TestClaimedNodesDropsDuplicateSerials(t *testing.T) {
 	second := claimedNode("S1", "node-1")
 	second.InstanceID = "i-S1-second"
 	claims := &mockNicoProvider{
-		halls: []string{"dh1"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {first, second, claimedNode("S3", "node-3")},
 		},
@@ -199,7 +199,7 @@ func TestClaimedNodesDropsDuplicateSerials(t *testing.T) {
 // Loading nico alone does not claim-scope a deployment: without the config
 // flag, slurm selection stays allowed and claimed-node selection is refused.
 func TestClaimScopingRequiresConfigFlag(t *testing.T) {
-	m := &Module{logger: slogt.New(t), nicoProvider: &mockNicoProvider{halls: []string{"dh1"}}}
+	m := &Module{logger: slogt.New(t), nicoProvider: &mockNicoProvider{halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}}}}
 	if m.claimScoped() {
 		t.Fatal("claimScoped() = true with claim_scoped_selection_enabled unset")
 	}
@@ -213,7 +213,7 @@ func TestClaimScopingRequiresConfigFlag(t *testing.T) {
 }
 
 func TestClaimedNodesRequiresNodeRegistry(t *testing.T) {
-	claims := &mockNicoProvider{halls: []string{"dh1"}, nodes: map[string][]nico.ClaimedNode{}}
+	claims := &mockNicoProvider{halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}}, nodes: map[string][]nico.ClaimedNode{}}
 	m := &Module{logger: slogt.New(t), nicoProvider: claims, claimScopedSelectionEnabled: true}
 	_, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
 	if err == nil || !strings.Contains(err.Error(), "node registry") {
@@ -242,7 +242,7 @@ func dsxModule(t *testing.T, provider *mockNicoProvider) *Module {
 
 func TestFetchCandidateNodesByDataHallSelectsClaimedHostnames(t *testing.T) {
 	claims := &mockNicoProvider{
-		halls: []string{"dh1", "dh2"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}, {Name: "dh2", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {
 				claimedNode("S1", "node-1"),
@@ -268,7 +268,7 @@ func TestFetchCandidateNodesByDataHallSelectsClaimedHostnames(t *testing.T) {
 
 // An empty hall is not an error: there is just nothing to test.
 func TestFetchCandidateNodesByDataHallEmptyHall(t *testing.T) {
-	claims := &mockNicoProvider{halls: []string{"dh1"}, nodes: map[string][]nico.ClaimedNode{}}
+	claims := &mockNicoProvider{halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}}, nodes: map[string][]nico.ClaimedNode{}}
 	sta := &screentestActivities{module: dsxModule(t, claims)}
 	result, err := sta.fetchCandidateNodesByDataHall(context.Background(), &NodeSelectionConfig{DataHall: "dh1"})
 	if err != nil {
@@ -284,7 +284,7 @@ func TestFetchCandidateNodesByDataHallEmptyHall(t *testing.T) {
 func TestFetchCandidateNodesByCategoryEmptyClaims(t *testing.T) {
 	registry := newMockNodeRegistryProvider()
 	registry.AddNodeWithCategories("node-1", "S1", []string{"gpu"})
-	claims := &mockNicoProvider{halls: []string{"dh1"}, nodes: map[string][]nico.ClaimedNode{}}
+	claims := &mockNicoProvider{halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}}, nodes: map[string][]nico.ClaimedNode{}}
 	sta := &screentestActivities{module: &Module{
 		logger:                      slogt.New(t),
 		nicoProvider:                claims,
@@ -309,9 +309,13 @@ func TestClaimedNodesRequiresNico(t *testing.T) {
 	}
 }
 
-func TestClaimedNodesEmptyHallSweepsAllHalls(t *testing.T) {
+func TestClaimedNodesEmptyHallSweepsRESTHalls(t *testing.T) {
 	claims := &mockNicoProvider{
-		halls: []string{"dh1", "dh2"},
+		halls: []*nico.DataHallContext{
+			{Name: "dh1", RESTEnabled: true},
+			{Name: "grpc-only", GRPCEnabled: true},
+			{Name: "dh2", RESTEnabled: true, GRPCEnabled: true},
+		},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {claimedNode("S1", "node-1")},
 			"dh2": {claimedNode("S2", "node-2")},
@@ -325,8 +329,11 @@ func TestClaimedNodesEmptyHallSweepsAllHalls(t *testing.T) {
 	if len(claimed) != 2 || claimed[0].Serial != "S1" || claimed[1].Serial != "S2" {
 		t.Fatalf("claimed = %+v, want serials [S1 S2]", claimed)
 	}
-	if len(claims.gotHalls) != 2 {
-		t.Fatalf("halls queried = %v, want both halls", claims.gotHalls)
+	if len(claims.gotHalls) != 2 || claims.gotHalls[0] != "dh1" || claims.gotHalls[1] != "dh2" {
+		t.Fatalf("halls queried = %v, want only REST-capable halls [dh1 dh2]", claims.gotHalls)
+	}
+	if err := m.validateNodeSelection(&NodeSelectionConfig{DataHall: "grpc-only"}); err == nil || !strings.Contains(err.Error(), "REST enabled") {
+		t.Fatalf("gRPC-only selection error = %v, want REST capability rejection", err)
 	}
 }
 
@@ -358,7 +365,7 @@ func TestFetchCandidateNodesByCategoryScopesToClaims(t *testing.T) {
 	registry.AddNodeWithCategories("node-2", "S2", []string{"gpu"})
 	registry.AddNodeWithCategories("node-3", "S3", []string{"gpu"}) // not claimed
 	claims := &mockNicoProvider{
-		halls: []string{"dh1", "dh2"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}, {Name: "dh2", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {claimedNode("S1", "node-1")},
 			"dh2": {claimedNode("S2", "node-2")},
@@ -385,7 +392,7 @@ func TestFetchCandidateNodesByCategoryScopesToClaims(t *testing.T) {
 // labels across halls — no registry — and an unclaimed name fails loudly.
 func TestFetchCandidateNodesByHostnamesResolvesFromClaims(t *testing.T) {
 	claims := &mockNicoProvider{
-		halls: []string{"dh1", "dh2"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}, {Name: "dh2", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {claimedNode("S1", "node-1")},
 			"dh2": {claimedNode("S2", "node-2")},
@@ -439,7 +446,7 @@ func TestFetchCandidateNodesFromSlurmRejectedOnClaimScoped(t *testing.T) {
 // both are dropped from the selection, the rest proceed.
 func TestClaimedSelectionDropsDuplicateHostnames(t *testing.T) {
 	claims := &mockNicoProvider{
-		halls: []string{"dh1"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {claimedNode("S1", "node-1"), claimedNode("S2", "node-1"), claimedNode("S3", "node-3")},
 		},
@@ -458,7 +465,7 @@ func TestClaimedSelectionDropsDuplicateHostnames(t *testing.T) {
 // hostnames, for the pipeline's hostname-to-overlay-IP mapping at connect time.
 func TestListClaimedNodesActivity(t *testing.T) {
 	claims := &mockNicoProvider{
-		halls: []string{"dh1", "dh2"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}, {Name: "dh2", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {claimedNode("S1", "node-1")},
 			"dh2": {claimedNode("S2", "node-2")},
@@ -499,7 +506,7 @@ func TestNodeSelectionConfigValidateDataHallMode(t *testing.T) {
 }
 
 func TestValidateNodeSelectionDataHallRules(t *testing.T) {
-	dsx := dsxModule(t, &mockNicoProvider{halls: []string{"dh1"}})
+	dsx := dsxModule(t, &mockNicoProvider{halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}}})
 	nonDSX := &Module{}
 
 	// Hall-less selections stay valid everywhere; claim scoping is applied at
@@ -534,7 +541,7 @@ func TestFetchCandidateNodesByCategoryClaimScopePastCap(t *testing.T) {
 		registry.AddNodeWithCategories(fmt.Sprintf("node-%05d", i), fmt.Sprintf("S%05d", i), []string{"gpu"})
 	}
 	claims := &mockNicoProvider{
-		halls: []string{"dh1"},
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
 		nodes: map[string][]nico.ClaimedNode{
 			"dh1": {claimedNode("S00003", "node-00003"), claimedNode(fmt.Sprintf("S%05d", nodeSelectionPageSize), fmt.Sprintf("node-%05d", nodeSelectionPageSize))},
 		},

@@ -26,18 +26,28 @@ rest_base_url = "https://nico.example.test"
 The client adds `/v2/org/<org>/` to `rest_base_url` and obtains bearer tokens through
 the SSA client-credentials grant. The default scope is `carbide`. Set exactly one of
 `client_secret_path` and `client_secret`; the file is reread on each token mint so
-rotated credentials can be used without restarting Maestro. REST is enabled unless
-`disable_nico_rest` is set.
+rotated credentials can be used without restarting Maestro. REST is enabled for
+each hall with a REST route. A hall with only a gRPC route needs no REST credentials.
 
 Add another `[[modules.nico.data_halls]]` entry for each connection. The configured
 `cluster` is the value scripts pass as `data_hall`; it can be omitted when exactly
-one connection exists. `nico.get_all_data_halls()` lists those configured names.
+one connection exists. `nico.get_data_hall_contexts()` describes the configured halls.
 A NICo API parameter such as `siteId` filters the selected connection's request;
 it does not select a different connection or aggregate independent NICo instances.
 
 Agent-routed halls use the parent module's `agent_rest_url` or `agent_call_home`
 configuration instead of a direct REST endpoint. The Agent owns its local NICo
 credentials; scripts use the same generated functions and `data_hall` argument.
+
+`nico.get_data_hall_contexts()` returns read-only `DataHallContext` objects with
+`name`, `site_id`, `rest_enabled`, `grpc_enabled`, and `preferred_api`. These reflect
+configured routes, not endpoint health, and are recorded for workflow replay.
+`preferred_api` is `"rest"` when REST is enabled and `"grpc"` otherwise. Discovery
+makes no network requests.
+
+Direct REST-only and gRPC-only halls can coexist in one module. The former
+declares `rest_base_url`; the latter declares `admin_grpc_addr` and its TLS settings.
+A hall can declare both. At least one route is required for every hall.
 
 ## Call from Starlark
 
@@ -117,8 +127,9 @@ def list_machines(data_hall):
 
 def list_machine_ids_by_data_hall():
     result = {}
-    for data_hall in nico.get_all_data_halls():
-        result[data_hall] = [machine.id for machine in list_machines(data_hall)]
+    for data_hall in nico.get_data_hall_contexts():
+        if data_hall.rest_enabled:
+            result[data_hall.name] = [machine.id for machine in list_machines(data_hall.name)]
 
     return result
 ```

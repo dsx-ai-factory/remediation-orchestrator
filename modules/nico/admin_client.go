@@ -33,10 +33,7 @@ type adminClient struct {
 	connect func() (*grpc.ClientConn, nicopb.ForgeClient, error)
 }
 
-func newAdminClient(cfg *resolvedAdminConfig) *adminClient {
-	if !cfg.enabled() {
-		return nil
-	}
+func newAdminClient(cfg *resolvedGRPCConfig) *adminClient {
 	return &adminClient{
 		connect: makeAdminConnector(cfg),
 	}
@@ -47,7 +44,7 @@ func newCallHomeAdminClient(dispatcher CallHomeDispatcher, siteID string) *admin
 	return &adminClient{rpc: rpc, forge: nicopb.NewForgeClient(rpc)}
 }
 
-func makeAdminConnector(cfg *resolvedAdminConfig) func() (*grpc.ClientConn, nicopb.ForgeClient, error) {
+func makeAdminConnector(cfg *resolvedGRPCConfig) func() (*grpc.ClientConn, nicopb.ForgeClient, error) {
 	return func() (*grpc.ClientConn, nicopb.ForgeClient, error) {
 		rootPEM, err := os.ReadFile(cfg.RootCAPath)
 		if err != nil {

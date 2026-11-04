@@ -37,7 +37,7 @@ func firmwareRun(version string, subTargets ...string) *TaskRunOperation {
 // --- reads ---
 
 func TestListTaskRuns_RequestAndResponse(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/org/test org/nico/task/run" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -66,7 +66,7 @@ func TestListTaskRuns_RequestAndResponse(t *testing.T) {
 
 // NICo's list filter enum omits Unknown, so filtering on it would be a 400.
 func TestListTaskRuns_RejectsUnfilterableStatus(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 
@@ -80,7 +80,7 @@ func TestListTaskRuns_RejectsUnfilterableStatus(t *testing.T) {
 }
 
 func TestGetTaskRun_IncludeStatsAndDecoding(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/org/test org/nico/task/run/run-1" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -111,7 +111,7 @@ func TestGetTaskRun_RejectsMismatchedOrUnknownResponses(t *testing.T) {
 		"unknown status": `{"id":"run-1","status":"Sideways"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				fmt.Fprint(w, payload)
 			})
 			if _, err := c.GetTaskRun(context.Background(), "run-1", "site-1", false); err == nil {
@@ -124,7 +124,7 @@ func TestGetTaskRun_RejectsMismatchedOrUnknownResponses(t *testing.T) {
 // --- create ---
 
 func TestCreateTaskRun_BuildsNestedRequestBody(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			t.Errorf("method = %s, want POST", r.Method)
 		}
@@ -196,7 +196,7 @@ func TestCreateTaskRun_BuildsNestedRequestBody(t *testing.T) {
 // mutate the operation value the script still holds.
 func TestCreateTaskRun_NestsExcludeRunIDsWithoutMutatingOperation(t *testing.T) {
 	operation := firmwareRun("milestone")
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		body := taskRunBody(t, r)
 		got := body["operation"].(map[string]any)["excludeRunIds"]
 		if !reflect.DeepEqual(got, []any{"prior-1"}) {
@@ -223,7 +223,7 @@ func TestCreateTaskRun_NestsExcludeRunIDsWithoutMutatingOperation(t *testing.T) 
 // A full-scope run must omit the selector rather than send percent 100, which
 // NICo would treat as an explicit subset.
 func TestCreateTaskRun_OmitsSelectorAndOptionalPoliciesWhenUnset(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		body := taskRunBody(t, r)
 		if _, present := body["selector"]; present {
 			t.Error("selector must be omitted for a full-scope run")
@@ -278,7 +278,7 @@ func TestCreateTaskRun_RejectsInvalidRequests(t *testing.T) {
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 				t.Error("request must not reach NICo")
 			})
 			args := base()
@@ -300,7 +300,7 @@ func TestTaskRunTransitions_PathsAndAcceptedStatus(t *testing.T) {
 		"cancel":  func(c *client, a TaskRunRefArgs) (*TaskRun, error) { return c.CancelTaskRun(context.Background(), a) },
 	} {
 		t.Run(verb, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 				want := "/v2/org/test org/nico/task/run/run-1/" + verb
 				if r.URL.Path != want {
 					t.Errorf("path = %s, want %s", r.URL.Path, want)
@@ -325,7 +325,7 @@ func TestTaskRunTransitions_PathsAndAcceptedStatus(t *testing.T) {
 
 // Only cancel records a reason, so the other transitions must not send one.
 func TestCancelTaskRun_SendsReasonAndOthersDoNot(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		body := taskRunBody(t, r)
 		if r.URL.Path == "/v2/org/test org/nico/task/run/run-1/cancel" {
 			if body["reason"] != "superseded" {
@@ -347,7 +347,7 @@ func TestCancelTaskRun_SendsReasonAndOthersDoNot(t *testing.T) {
 }
 
 func TestTaskRunTransitions_RejectMissingRunID(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 
@@ -359,7 +359,7 @@ func TestTaskRunTransitions_RejectMissingRunID(t *testing.T) {
 // --- activities ---
 
 func TestTaskRunActivitiesReturnNativeValues(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			w.WriteHeader(http.StatusAccepted)
 			fmt.Fprint(w, `{"id":"run-1","status":"Paused"}`)
@@ -387,7 +387,7 @@ func TestTaskRunActivitiesReturnNativeValues(t *testing.T) {
 }
 
 func TestTaskRunActivities_RejectEmptySiteID(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 	acts := rackActivities(t, c)
@@ -404,7 +404,7 @@ func TestTaskRunActivities_RejectEmptySiteID(t *testing.T) {
 
 func TestCancelTaskRunBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		body := taskRunBody(t, r)
 		if r.URL.Path != "/v2/org/test org/nico/task/run/run-2/cancel" || body["siteId"] != "site-2" || body["reason"] != "superseded" {
@@ -432,7 +432,7 @@ func TestCancelTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{activities: a, cancelTaskRunActFn: temporalutil.NewExecuteActivityFunc[TaskRunRefArgs, CancelTaskRunResult]("nico", "cancel_task_run", nil, temporalutil.DefaultFastTimeout)}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
@@ -449,7 +449,7 @@ func TestCancelTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 
 func TestAdvanceTaskRunBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		body := taskRunBody(t, r)
 		if r.URL.Path != "/v2/org/test org/nico/task/run/run-2/advance" || body["siteId"] != "site-2" || body["expectedPhaseIndex"] != float64(3) {
@@ -477,7 +477,7 @@ func TestAdvanceTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{activities: a, advanceTaskRunActFn: temporalutil.NewExecuteActivityFunc[TaskRunRefArgs, AdvanceTaskRunResult]("nico", "advance_task_run", nil, temporalutil.DefaultFastTimeout)}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
@@ -494,7 +494,7 @@ func TestAdvanceTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 
 func TestResumeTaskRunBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if body := taskRunBody(t, r); r.URL.Path != "/v2/org/test org/nico/task/run/run-2/resume" || body["siteId"] != "site-2" {
 			t.Errorf("request path=%s body=%#v", r.URL.Path, body)
@@ -521,7 +521,7 @@ func TestResumeTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{activities: a, resumeTaskRunActFn: temporalutil.NewExecuteActivityFunc[TaskRunRefArgs, ResumeTaskRunResult]("nico", "resume_task_run", nil, temporalutil.DefaultFastTimeout)}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
@@ -538,7 +538,7 @@ func TestResumeTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 
 func TestPauseTaskRunBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		body := taskRunBody(t, r)
 		if r.Method != http.MethodPost || r.URL.Path != "/v2/org/test org/nico/task/run/run-2/pause" || body["siteId"] != "site-2" {
@@ -568,7 +568,7 @@ func TestPauseTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{activities: a, pauseTaskRunActFn: temporalutil.NewExecuteActivityFunc[TaskRunRefArgs, PauseTaskRunResult](
 				"nico", "pause_task_run", nil, temporalutil.DefaultFastTimeout,
@@ -587,7 +587,7 @@ func TestPauseTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 
 func TestGetTaskRunBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		if r.Method != http.MethodGet || r.URL.Path != "/v2/org/test org/nico/task/run/run-2" || r.URL.Query().Get("siteId") != "site-2" || r.URL.Query().Get("includeStats") != "true" {
 			t.Errorf("request = %s %s", r.Method, r.URL.String())
@@ -615,7 +615,7 @@ func TestGetTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{activities: a, getTaskRunActFn: temporalutil.NewExecuteActivityFunc[GetTaskRunArgs, GetTaskRunResult](
 				"nico", "get_task_run", nil, temporalutil.DefaultFastTimeout,
@@ -634,7 +634,7 @@ func TestGetTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 
 func TestListTaskRunsBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		query := r.URL.Query()
 		if r.Method != http.MethodGet || r.URL.Path != "/v2/org/test org/nico/task/run" || query.Get("siteId") != "site-2" || query.Get("status") != TaskRunStatusRunning || query.Get("operationType") != OperationTypeFirmwareControl || query.Get("pageNumber") != "2" || query.Get("pageSize") != "5" {
@@ -658,7 +658,7 @@ func TestListTaskRunsBindingRoutesByDataHall(t *testing.T) {
 }
 
 func TestListTaskRunsBindingConvertsNICoNullToEmptyList(t *testing.T) {
-	client := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "null") })
+	client := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "null") })
 	a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 	m := &Module{activities: a, listTaskRunsActFn: temporalutil.NewExecuteActivityFunc[ListTaskRunsArgs, ListTaskRunsResult](
 		"nico", "list_task_runs", nil, temporalutil.DefaultFastTimeout,
@@ -676,7 +676,7 @@ func TestListTaskRunsBindingConvertsNICoNullToEmptyList(t *testing.T) {
 
 func TestCreateTaskRunBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		body := taskRunBody(t, r)
 		if r.Method != http.MethodPost || r.URL.Path != "/v2/org/test org/nico/task/run" || body["siteId"] != "site-2" || body["name"] != "campaign" || body["description"] != "fixture campaign" {
@@ -722,7 +722,7 @@ func TestCreateTaskRunBindingRoutesByDataHall(t *testing.T) {
 
 func TestCreateTaskRunBindingUsesAgentRelay(t *testing.T) {
 	var calls atomic.Int32
-	client := agentRackAPIClient(t, "site-agent", func(w http.ResponseWriter, r *http.Request) {
+	client := agentRackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		body := taskRunBody(t, r)
 		if r.Method != http.MethodPost || r.URL.Path != "/v2/org/test org/nico/task/run" || body["siteId"] != "site-agent" {
@@ -750,7 +750,7 @@ func TestCreateTaskRunBindingUsesAgentRelay(t *testing.T) {
 
 func TestPauseTaskRunBindingUsesAgentRelay(t *testing.T) {
 	var calls atomic.Int32
-	client := agentRackAPIClient(t, "site-agent", func(w http.ResponseWriter, r *http.Request) {
+	client := agentRackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		body := taskRunBody(t, r)
 		if r.Method != http.MethodPost || r.URL.Path != "/v2/org/test org/nico/task/run/run-agent/pause" || body["siteId"] != "site-agent" {
@@ -790,7 +790,7 @@ func TestAgentTaskRunMutationPreservesResponseClassification(t *testing.T) {
 		"missing response id":                 {status: http.StatusCreated, body: `{}`, nonRetryable: true, wantType: nicoSubmissionUnconfirmedErrorType},
 	} {
 		t.Run(name, func(t *testing.T) {
-			client := agentRackAPIClient(t, "site-agent", func(w http.ResponseWriter, r *http.Request) {
+			client := agentRackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 				// The relay forwards the path verbatim, so a mutation that skips
 				// scoping reaches NICo outside the org and hits nothing.
 				if r.URL.Path != "/v2/org/test org/nico/task/run" {
@@ -824,7 +824,7 @@ func TestWaitForTaskRunBindingPollsRunningToPausedAndTerminal(t *testing.T) {
 	for _, finalStatus := range []string{TaskRunStatusPaused, TaskRunStatusCompletedWithFailures} {
 		t.Run(finalStatus, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+			client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || r.URL.Path != "/v2/org/test org/nico/task/run/run-2" || r.URL.Query().Get("siteId") != "site-2" {
 					t.Errorf("request = %s %s", r.Method, r.URL.String())
 				}
@@ -861,7 +861,7 @@ func TestWaitForTaskRunBindingRejectsInvalidIdentityWithoutIO(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{activities: a, waitForTaskRunActFn: temporalutil.NewExecuteActivityFunc[WaitForTaskRunArgs, WaitForTaskRunResult](
 				"nico", "wait_for_task_run", nil, temporalutil.DefaultFastTimeout,
@@ -890,7 +890,7 @@ func TestWaitForTaskRunBindingRejectsInvalidDurationsWithoutIO(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := rackActivities(t, client)
 			m := &Module{activities: a, waitForTaskRunActFn: temporalutil.NewExecuteActivityFunc[WaitForTaskRunArgs, WaitForTaskRunResult](
 				"nico", "wait_for_task_run", nil, temporalutil.DefaultFastTimeout,
@@ -915,7 +915,7 @@ func TestWaitForTaskRunActivity_ReturnsTerminalAndPausedStatuses(t *testing.T) {
 		TaskRunStatusCompletedWithFailures, TaskRunStatusPaused,
 	} {
 		t.Run(status, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				fmt.Fprintf(w, `{"id":"run-1","status":%q}`, status)
 			})
 			acts := rackActivities(t, c)
@@ -937,7 +937,7 @@ func TestWaitForTaskRunActivity_ReturnsTerminalAndPausedStatuses(t *testing.T) {
 func TestWaitForTaskRunActivity_RetriesWhileRunning(t *testing.T) {
 	for _, status := range []string{TaskRunStatusPending, TaskRunStatusRunning} {
 		t.Run(status, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				fmt.Fprintf(w, `{"id":"run-1","status":%q}`, status)
 			})
 			acts := rackActivities(t, c)
@@ -1079,7 +1079,7 @@ func TestTaskRunAttrs_Keys(t *testing.T) {
 func TestAdvanceTaskRun_SendsExpectedPhaseIndexIncludingZero(t *testing.T) {
 	for _, want := range []int{0, 3} {
 		t.Run(fmt.Sprint(want), func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+			c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 				body := taskRunBody(t, r)
 				got, present := body["expectedPhaseIndex"]
 				if !present {
@@ -1103,7 +1103,7 @@ func TestAdvanceTaskRun_SendsExpectedPhaseIndexIncludingZero(t *testing.T) {
 }
 
 func TestAdvanceTaskRun_OmitsGuardWhenUnset(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if _, present := taskRunBody(t, r)["expectedPhaseIndex"]; present {
 			t.Error("an unset guard must be omitted so NICo advances whichever phase is next")
 		}
@@ -1117,7 +1117,7 @@ func TestAdvanceTaskRun_OmitsGuardWhenUnset(t *testing.T) {
 }
 
 func TestAdvanceTaskRun_RejectsNegativeGuard(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 
@@ -1131,7 +1131,7 @@ func TestAdvanceTaskRun_RejectsNegativeGuard(t *testing.T) {
 
 // The other transitions never carry a phase guard.
 func TestTaskRunTransitions_OmitPhaseGuard(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if _, present := taskRunBody(t, r)["expectedPhaseIndex"]; present {
 			t.Errorf("%s must not send expectedPhaseIndex", r.URL.Path)
 		}
@@ -1186,7 +1186,7 @@ const twoTargets = `[
 
 func TestListTaskRunTargetsBindingRoutesByDataHall(t *testing.T) {
 	var calls atomic.Int32
-	client := rackAPIClient(t, "site-2", func(w http.ResponseWriter, r *http.Request) {
+	client := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		query := r.URL.Query()
 		if r.Method != http.MethodGet || r.URL.Path != "/v2/org/test org/nico/task/run/run-2/target" || query.Get("siteId") != "site-2" || query.Get("status") != TargetStatusFailed || query.Get("phaseScope") != PhaseScopeCurrentAndCompletedPhases || query.Get("pageNumber") != "2" || query.Get("pageSize") != "5" {
@@ -1215,7 +1215,7 @@ func TestListTaskRunTargetsBindingRejectsInvalidIdentityWithoutIO(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls atomic.Int32
-			client := rackAPIClient(t, "site-1", func(http.ResponseWriter, *http.Request) { calls.Add(1) })
+			client := rackAPIClient(t, func(http.ResponseWriter, *http.Request) { calls.Add(1) })
 			a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 			m := &Module{activities: a, listTaskRunTargetsActFn: temporalutil.NewExecuteActivityFunc[ListTaskRunTargetsArgs, ListTaskRunTargetsResult](
 				"nico", "list_task_run_targets", nil, temporalutil.DefaultFastTimeout,
@@ -1233,7 +1233,7 @@ func TestListTaskRunTargetsBindingRejectsInvalidIdentityWithoutIO(t *testing.T) 
 }
 
 func TestListTaskRunTargetsBindingConvertsNICoNullToEmptyList(t *testing.T) {
-	client := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "null") })
+	client := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "null") })
 	a := &activities{halls: []dataHallEntry{{cluster: "hall-1", siteID: "site-1", client: client}}}
 	m := &Module{activities: a, listTaskRunTargetsActFn: temporalutil.NewExecuteActivityFunc[ListTaskRunTargetsArgs, ListTaskRunTargetsResult](
 		"nico", "list_task_run_targets", nil, temporalutil.DefaultFastTimeout,
@@ -1250,7 +1250,7 @@ func TestListTaskRunTargetsBindingConvertsNICoNullToEmptyList(t *testing.T) {
 }
 
 func TestListTaskRunTargets_RequestAndResponse(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, r *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/org/test org/nico/task/run/run-1/target" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -1278,7 +1278,7 @@ func TestListTaskRunTargets_RequestAndResponse(t *testing.T) {
 // taskId is null until a target is submitted, which must decode as empty
 // rather than erroring.
 func TestListTaskRunTargets_NullTaskIDMeansNotSubmitted(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `[{"id":"t1","status":"Pending","taskId":null}]`)
 	})
 
@@ -1302,7 +1302,7 @@ func TestListTaskRunTargets_RejectsBadFilters(t *testing.T) {
 		"bogus phasescope": {RunID: "run-1", PhaseScope: "everything"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+			c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 				t.Error("request must not reach NICo")
 			})
 			if _, err := c.ListTaskRunTargets(context.Background(), args); err == nil {
@@ -1313,7 +1313,7 @@ func TestListTaskRunTargets_RejectsBadFilters(t *testing.T) {
 }
 
 func TestListTaskRunTargetsActivityReturnsNativeTargets(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(w http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, twoTargets)
 	})
 	acts := rackActivities(t, c)
@@ -1331,7 +1331,7 @@ func TestListTaskRunTargetsActivityReturnsNativeTargets(t *testing.T) {
 }
 
 func TestListTaskRunTargetsActivityRejectsEmptySiteID(t *testing.T) {
-	c := rackAPIClient(t, "site-1", func(_ http.ResponseWriter, _ *http.Request) {
+	c := rackAPIClient(t, func(_ http.ResponseWriter, _ *http.Request) {
 		t.Error("request must not reach NICo")
 	})
 	acts := rackActivities(t, c)

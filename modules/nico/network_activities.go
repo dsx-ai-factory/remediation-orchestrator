@@ -36,7 +36,7 @@ func (a *activities) routeClient(dataHall string) (*dataHallEntry, *client, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -57,7 +57,7 @@ func routeResource[T any](
 	if err != nil {
 		return nil, nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -425,7 +425,7 @@ func (a *activities) listInstancesActivity(ctx context.Context, args ListInstanc
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -571,7 +571,7 @@ func (a *activities) DeleteVPCPeeringActivity(ctx context.Context, args DeleteVP
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

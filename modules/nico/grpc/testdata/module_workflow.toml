@@ -9,7 +9,6 @@ temporal_ui_base_url = "/"
 workflow_logs_base_url = "{{SIMULATOR_URL}}"
 
 [modules.nico]
-disable_nico_rest = true
 request_timeout = "5s"
 admin_grpc_authority = "nico.test"
 admin_client_cert_path = "{env:NICOGRPC_TEST_CLIENT_CERT}"

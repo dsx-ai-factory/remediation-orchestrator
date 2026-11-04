@@ -270,7 +270,7 @@ func (a *activities) routeSite(dataHall, siteID string) (*dataHallEntry, error) 
 	if err != nil {
 		return nil, err
 	}
-	if _, err := entry.Client(); err != nil {
+	if _, err := entry.restClient(); err != nil {
 		return nil, err
 	}
 	return entry, nil

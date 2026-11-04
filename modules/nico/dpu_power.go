@@ -141,7 +141,7 @@ func (a *activities) DpuPowerActivity(ctx context.Context, args DpuPowerArgs) (r
 		return nil, dpuSafetyError("DPU power does not support attached-instance targets; escalate for operator handling")
 	}
 	stage = "configuration"
-	adminClient, err := entry.AdminClient()
+	adminClient, err := entry.grpcClient()
 	if err != nil {
 		return nil, err
 	}

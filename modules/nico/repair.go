@@ -256,7 +256,7 @@ func (a *activities) ReleaseRepairInstanceActivity(ctx context.Context, args Rel
 	if err != nil {
 		return nil, err
 	}
-	restClient, err := entry.Client()
+	restClient, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

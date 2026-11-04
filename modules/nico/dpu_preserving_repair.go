@@ -141,7 +141,7 @@ func (a *activities) dpuPreservingRepair(ctx context.Context, args dpuPreserving
 	if entry.siteID != args.SiteID {
 		return nil, dpuSafetyError("preserving repair site mismatch")
 	}
-	admin, err := entry.AdminClient()
+	admin, err := entry.grpcClient()
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (a *activities) dpuPreservingRepair(ctx context.Context, args dpuPreserving
 	if version.GetBuildVersion() != args.Contract.CoreBuildVersion {
 		return nil, dpuSafetyError("Core build differs from the qualified preservation contract")
 	}
-	rest, err := entry.Client()
+	rest, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

@@ -350,11 +350,3 @@ func TestListClaimedNodesBindingFiltersByStatusFromStarlark(t *testing.T) {
 		t.Fatalf("result = %#v, want %#v", result, want)
 	}
 }
-
-func TestDataHallsReturnsConfiguredLabels(t *testing.T) {
-	m := &Module{activities: &activities{halls: []dataHallEntry{{cluster: "dh1"}, {cluster: "dh2"}}}}
-	halls := m.DataHalls()
-	if len(halls) != 2 || halls[0] != "dh1" || halls[1] != "dh2" {
-		t.Fatalf("DataHalls = %v, want [dh1 dh2]", halls)
-	}
-}

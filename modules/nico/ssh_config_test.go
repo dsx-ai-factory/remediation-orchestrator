@@ -140,9 +140,8 @@ func TestModuleConfigValidatesSSH(t *testing.T) {
 	// The module config must reach SSHConfig.validate, or a bad Vault setup
 	// would only surface on the first activity.
 	cfg := ModuleConfig{
-		DisableNICoREST: true,
-		DataHalls:       []DataHallConfig{{Cluster: "dh1", AdminGRPCAddr: "localhost:1"}},
-		SSH:             &SSHConfig{VaultConfig: vaultssh.Config{Addr: "http://vault.example"}},
+		DataHalls: []DataHallConfig{{Cluster: "dh1", AdminGRPCAddr: "localhost:1"}},
+		SSH:       &SSHConfig{VaultConfig: vaultssh.Config{Addr: "http://vault.example"}},
 	}
 	err := cfg.Validate()
 	if err == nil || !strings.Contains(err.Error(), "ssh.vault_config") {

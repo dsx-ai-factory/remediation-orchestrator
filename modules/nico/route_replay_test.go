@@ -184,41 +184,6 @@ func TestNICoUnknownRouteReplaysOriginalRejection(t *testing.T) {
 	}
 }
 
-func TestGetAllDataHallsReplaysOriginalConfiguration(t *testing.T) {
-	const workflowName = "nico-data-halls-replay"
-	mod := newRoutingModule(t)
-	mod.activities.halls = nil
-	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", mod)))
-	replayer := worker.NewWorkflowReplayer()
-	observed := false
-	replayer.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
-		repl := scriptrt.NewREPLSession(rt, nil, scriptrt.WithTemporalThreadModifier(ctx))
-		value, _, err := repl.Execute(`nico.get_all_data_halls() == ["dh-direct", "dh2-agent"]`)
-		if err != nil {
-			return err
-		}
-		if value.String() != "True" {
-			return fmt.Errorf("replay lost the original data-hall names")
-		}
-		observed = true
-		return nil
-	}, workflow.RegisterOptions{Name: workflowName})
-
-	events := []*historypb.HistoryEvent{nicoReplayStart(workflowName)}
-	events = append(events, nicoWorkflowTask(2, 3, 4)...)
-	events = append(events, nicoSideEffectMarker(t, 4, []string{"dh-direct", "dh2-agent"}),
-		&historypb.HistoryEvent{
-			EventId: 6, EventType: enumspb.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED,
-			Attributes: &historypb.HistoryEvent_WorkflowExecutionCompletedEventAttributes{WorkflowExecutionCompletedEventAttributes: &historypb.WorkflowExecutionCompletedEventAttributes{WorkflowTaskCompletedEventId: 4}},
-		})
-	if err := replayer.ReplayWorkflowHistory(temporallog.NewStructuredLogger(slogt.New(t)), &historypb.History{Events: events}); err != nil {
-		t.Fatalf("replay after removing connections: %v", err)
-	}
-	if !observed {
-		t.Fatal("replay did not execute data-hall discovery")
-	}
-}
-
 func TestNICoGRPCBindingReplaysBeforeAndAfterDataHallRecording(t *testing.T) {
 	for _, recordedRoute := range []bool{false, true} {
 		for _, change := range []string{"rename", "remove"} {

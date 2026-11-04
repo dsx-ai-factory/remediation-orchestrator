@@ -38,8 +38,8 @@ type dataHallEntry struct {
 	agentCallHome bool
 }
 
-// Client returns the NICo REST client or raises an error if not defined
-func (dh *dataHallEntry) Client() (*client, error) {
+// restClient returns the configured NICo REST client or a non-retryable error.
+func (dh *dataHallEntry) restClient() (*client, error) {
 	if dh.client == nil {
 		return nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("nico REST client not configured for data hall %q", dh.cluster),
@@ -92,25 +92,6 @@ func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activ
 	if len(dispatchers) > 0 {
 		callHomeDispatcher = dispatchers[0]
 	}
-	// Direct data halls use the same SSA client, scope and token endpoint, so
-	// they share one token source rather than each minting its own. Agent-only
-	// configurations must not require CSC-side SSA credentials.
-	var tokens *ssaauth.TokenSource
-
-	if cfg.usesDirectREST() {
-		ssaTokens, err := ssaauth.NewTokenSource(ssaauth.Config{
-			TokenURL:         cfg.SSATokenURL,
-			ClientID:         cfg.ClientID,
-			ClientSecret:     cfg.ClientSecret,
-			ClientSecretPath: cfg.ClientSecretPath,
-			Scope:            cfg.scope(),
-			RequestTimeout:   cfg.requestTimeout(),
-		})
-		if err != nil {
-			return nil, err
-		}
-		tokens = ssaTokens
-	}
 
 	dpuPowerRequests, err := otel.GetMeterProvider().Meter("maestro-nico").Int64Counter(
 		"maestro_nico_dpu_power_requests_total", metric.WithDescription("Guarded NICo DPU power requests by outcome"),
@@ -159,27 +140,47 @@ func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activ
 		},
 		callHomeDispatcher: callHomeDispatcher,
 	}
+
+	// Initialize the shared token source when the first direct REST hall needs it.
+	var tokens *ssaauth.TokenSource
+
 	for _, dh := range cfg.DataHalls {
-		// create the NICo REST client if requested
+		if dh.AgentCallHome && callHomeDispatcher == nil {
+			return nil, errors.New("Agent call-home dispatcher is required")
+		}
+
 		var restClient *client
-		if !cfg.DisableNICoREST {
+		if dh.restEnabled() {
+			if !dh.AgentCallHome && dh.AgentRESTURL == "" && tokens == nil {
+				tokens, err = ssaauth.NewTokenSource(ssaauth.Config{
+					TokenURL:         cfg.SSATokenURL,
+					ClientID:         cfg.ClientID,
+					ClientSecret:     cfg.ClientSecret,
+					ClientSecretPath: cfg.ClientSecretPath,
+					Scope:            cfg.scope(),
+					RequestTimeout:   cfg.requestTimeout(),
+				})
+				if err != nil {
+					return nil, err
+				}
+			}
+			restClient = newClient(cfg.resolveRESTConfig(dh), tokens)
 			if dh.AgentCallHome {
-				restClient = newClient(cfg.resolve(dh), tokens)
 				restClient.callHome = &callHomeRESTClient{
 					dispatcher:     callHomeDispatcher,
 					siteID:         dh.SiteID,
 					requestTimeout: cfg.requestTimeout(),
 				}
-			} else {
-				restClient = newClient(cfg.resolve(dh), tokens)
 			}
 		}
 
 		var admin *adminClient
-		if dh.AgentCallHome {
-			admin = newCallHomeAdminClient(callHomeDispatcher, dh.SiteID)
-		} else {
-			admin = newAdminClient(cfg.resolveAdmin(dh))
+		if dh.grpcEnabled() {
+			if dh.AgentCallHome {
+				admin = newCallHomeAdminClient(callHomeDispatcher, dh.SiteID)
+			} else {
+				admin = newAdminClient(cfg.resolveGRPCConfig(dh))
+			}
 		}
 
 		a.halls = append(a.halls, dataHallEntry{
@@ -207,15 +208,6 @@ func newActivities(cfg *ModuleConfig, dispatchers ...CallHomeDispatcher) (*activ
 	return a, nil
 }
 
-func (a *activities) findEntry(dataHall string) (*dataHallEntry, error) {
-	for i := range a.halls {
-		if a.halls[i].cluster == dataHall {
-			return &a.halls[i], nil
-		}
-	}
-	return nil, &notFoundError{msg: fmt.Sprintf("unknown data hall %q (configured: %s)", dataHall, a.hallNames())}
-}
-
 // dataHallParamDoc is the shared Starlark documentation for the routing
 // parameter every NICo-backed binding takes first.
 const dataHallParamDoc = "Configured data hall (connection) name. Every call touches exactly this connection."
@@ -230,22 +222,12 @@ func (a *activities) routeEntry(dataHall string) (*dataHallEntry, error) {
 		}
 		return nil, routeError("data_hall is required; configured: " + a.hallNames())
 	}
-	entry, err := a.findEntry(dataHall)
-	if err != nil {
-		return nil, routeError(err.Error())
-	}
-	return entry, nil
-}
-
-// hasGRPCClient hides nico.grpc in REST-only deployments while still exposing
-// it for the gRPC-capable halls in a mixed deployment.
-func (a *activities) hasGRPCClient() bool {
-	for _, hall := range a.halls {
-		if hall.admin != nil {
-			return true
+	for i := range a.halls {
+		if a.halls[i].cluster == dataHall {
+			return &a.halls[i], nil
 		}
 	}
-	return false
+	return nil, routeError(fmt.Sprintf("unknown data hall %q (configured: %s)", dataHall, a.hallNames()))
 }
 
 // resolveGRPCClient rejects a configured REST-only hall instead of silently
@@ -255,10 +237,7 @@ func (a *activities) resolveGRPCClient(dataHall string) (nicogrpc.RPCClient, err
 	if err != nil {
 		return nil, err
 	}
-	if entry.admin == nil {
-		return nil, routeError(fmt.Sprintf("nico gRPC client not configured for data hall %q", entry.cluster))
-	}
-	return entry.admin, nil
+	return entry.grpcClient()
 }
 
 // resolveRESTClient selects the REST connection without changing native site scope.
@@ -267,7 +246,7 @@ func (a *activities) resolveRESTClient(dataHall string) (nicorest.RESTClient, er
 	if err != nil {
 		return nil, err
 	}
-	return entry.Client()
+	return entry.restClient()
 }
 
 // routeMachine routes exactly like routeEntry and then reads the machine from
@@ -277,7 +256,7 @@ func (a *activities) routeMachine(ctx context.Context, dataHall, machineID strin
 	if err != nil {
 		return nil, nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -308,15 +287,11 @@ func (a *activities) resolveDataHall(dataHall string) (string, error) {
 }
 
 func (a *activities) hallNames() string {
-	return strings.Join(a.dataHallNames(), ", ")
-}
-
-func (a *activities) dataHallNames() []string {
 	names := make([]string, len(a.halls))
 	for i, h := range a.halls {
 		names[i] = h.cluster
 	}
-	return names
+	return strings.Join(names, ", ")
 }
 
 // nonRetryableIfForbidden marks a 403 as non-retryable (no permission) but leaves a 401 retryable (transient token refresh).
@@ -342,7 +317,7 @@ func (a *activities) ListMachinesActivity(ctx context.Context, args ListMachines
 
 func (a *activities) listFromEntry(ctx context.Context, entry *dataHallEntry, siteID string) (*ListMachinesResult, error) {
 	log := activity.GetLogger(ctx)
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +348,7 @@ func (a *activities) GetMachineActivity(ctx context.Context, args GetMachineArgs
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -404,7 +379,7 @@ func (a *activities) PowerActivity(ctx context.Context, args AdminPowerArgs) (*A
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -436,7 +411,7 @@ func (a *activities) HealthOverrideAddRESTActivity(ctx context.Context, args Hea
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -478,7 +453,7 @@ func (a *activities) HealthOverrideRemoveRESTActivity(ctx context.Context, args 
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -520,7 +495,7 @@ func (a *activities) BmcResetRESTActivity(ctx context.Context, args BmcResetArgs
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -552,7 +527,7 @@ func (a *activities) DpuReprovisionRestartRESTActivity(ctx context.Context, args
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -605,7 +580,7 @@ func (a *activities) SetMaintenanceRESTActivity(ctx context.Context, args SetMai
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
@@ -635,7 +610,7 @@ func (a *activities) StatusHistoryActivity(ctx context.Context, args StatusHisto
 	if err != nil {
 		return nil, err
 	}
-	client, err := entry.Client()
+	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

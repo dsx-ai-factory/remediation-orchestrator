@@ -504,7 +504,6 @@ func TestDeleteVPCPeeringTreatsNotFoundOnRoutedConnectionAsDeleted(t *testing.T)
 // as nico_client_unavailable after routing, not panic.
 func TestRESTBackedActivitiesReportMissingRESTClientWithoutPanic(t *testing.T) {
 	cfg := validConfig()
-	cfg.DisableNICoREST = true
 	cfg.DataHalls[0].RESTBaseURL = ""
 	cfg.DataHalls[0].SiteID = routeTestSiteDH2
 	cfg.DataHalls[0].AdminGRPCAddr = "localhost:1"
@@ -593,7 +592,7 @@ func runRoutingScript(t *testing.T, mod *Module, env *testsuite.TestWorkflowEnvi
 
 // nonRoutedBindings perform no NICo I/O and take no route.
 var nonRoutedBindings = map[string]bool{
-	"get_all_data_halls":        true,
+	"get_data_hall_contexts":    true,
 	"firmware_operation":        true,
 	"phase_policy_percentage":   true,
 	"phase_policy_count":        true,

@@ -95,7 +95,7 @@ func (m *Module) getClaimedNodes(ctx context.Context, dataHall, status string) (
 	}
 	halls := []string{dataHall}
 	if dataHall == "" {
-		halls = m.nicoProvider.DataHalls()
+		halls = m.availableDataHalls()
 	}
 	requireReady := status == nico.InstanceStatusReady
 	var claimed []ClaimedNode

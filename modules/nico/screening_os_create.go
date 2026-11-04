@@ -115,7 +115,7 @@ func (a *activities) createScreeningOperatingSystemActivity(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	nicoClient, err := entry.Client()
+	nicoClient, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}

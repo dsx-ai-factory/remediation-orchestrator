@@ -168,8 +168,8 @@ type NodeRegistryProvider interface {
 // Maestro can reach them on. Satisfied by the nico module.
 type NicoProvider interface {
 	ListClaimedNodesCtx(ctx context.Context, dataHall, status string) ([]nico.ClaimedNode, error)
-	// DataHalls returns the data hall labels a selection may scope to.
-	DataHalls() []string
+	// DataHallContexts describes the data halls a selection may scope to.
+	DataHallContexts() []*nico.DataHallContext
 }
 
 // PresignedURLProvider generates time-limited download URLs for S3 objects.
