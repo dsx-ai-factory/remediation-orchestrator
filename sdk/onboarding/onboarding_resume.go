@@ -135,7 +135,7 @@ func (s *Server) loadOnboardingData(ctx context.Context, tenant *tenantstore.Ten
 		if err := encoder.Encode(advancedModules); err != nil {
 			return nil, fmt.Errorf("encode advanced module config: %w", err)
 		}
-		resume.AdvancedTOML = strings.TrimSpace(advanced.String())
+		resume.AdvancedTOML = modules.SeparateTOMLTables(strings.TrimSpace(advanced.String()))
 	}
 	selected := make(map[string]bool, len(resume.SelectedModules)+len(resume.Modules))
 	for _, moduleName := range resume.SelectedModules {

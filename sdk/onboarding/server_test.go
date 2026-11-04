@@ -2178,6 +2178,9 @@ provider = "example"
 [loglevels]
 maestro = "debug"
 
+[loglevels.path_levels]
+onboarding = "debug"
+
 [[environments]]
 name = "example"
 url = "https://example.com"
@@ -2242,6 +2245,7 @@ token = "preserved"
 		`role = "operator"`,
 		`[secrets]`,
 		`[loglevels]`,
+		"maestro = \"debug\"\n\n[loglevels.path_levels]\nonboarding = \"debug\"",
 		`[[environments]]`,
 		`[modules.featureflags]`,
 		`[modules.legacy]`,

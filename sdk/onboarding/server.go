@@ -1246,7 +1246,7 @@ func encodeWizardEditConfigTOML(baseConfig string, clusterName, csp string, rbac
 	if err := encoder.Encode(top); err != nil {
 		return "", fmt.Errorf("encode preserved tenant config: %w", err)
 	}
-	serializedConfig := strings.TrimSpace(buf.String())
+	serializedConfig := modules.SeparateTOMLTables(strings.TrimSpace(buf.String()))
 	for _, entry := range entries {
 		section, err := modules.EncodeModuleConfigSectionToTOML(entry.Name, entry.Config)
 		if err != nil {

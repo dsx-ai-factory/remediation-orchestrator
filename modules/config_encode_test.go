@@ -22,6 +22,7 @@ type nestedConfig struct {
 	Host  string            `toml:"host"`
 	Inner testInnerConfig   `toml:"inner"`
 	Tags  map[string]string `toml:"tags"`
+	Ports []testInnerConfig `toml:"ports"`
 }
 
 func (c nestedConfig) Validate() error { return nil }
@@ -144,6 +145,23 @@ func TestEncodeModuleConfigSectionToTOML(t *testing.T) {
 				t.Errorf("EncodeModuleConfigSectionToTOML() =\n%s\nwant:\n%s", got, want)
 			}
 		})
+	}
+}
+
+func TestEncodeModuleConfigSectionToTOMLSeparatesNestedTables(t *testing.T) {
+	got, err := EncodeModuleConfigSectionToTOML("ssh", nestedConfig{
+		Host:  "localhost",
+		Inner: testInnerConfig{Port: 8080},
+		Tags:  map[string]string{"env": "prod"},
+		Ports: []testInnerConfig{{Port: 22}, {Port: 2222}},
+	})
+	if err != nil {
+		t.Fatalf("EncodeModuleConfigSectionToTOML() unexpected error: %v", err)
+	}
+	// BurntSushi already separates arrays of tables, so they keep one empty line.
+	want := "[modules.ssh]\nhost = \"localhost\"\n\n[modules.ssh.inner]\nport = 8080\n\n[modules.ssh.tags]\nenv = \"prod\"\n\n[[modules.ssh.ports]]\nport = 22\n\n[[modules.ssh.ports]]\nport = 2222"
+	if got != want {
+		t.Errorf("EncodeModuleConfigSectionToTOML() =\n%s\nwant:\n%s", got, want)
 	}
 }
 

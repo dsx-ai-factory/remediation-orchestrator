@@ -69,5 +69,23 @@ func EncodeModuleConfigSectionToTOML(moduleName string, v ModuleConfig) (string,
 	if rest, ok := strings.CutPrefix(out, "[modules]\n"); ok {
 		out = strings.TrimSpace(rest)
 	}
-	return out, nil
+	return SeparateTOMLTables(out), nil
+}
+
+// SeparateTOMLTables puts an empty line before every table header in
+// BurntSushi output. BurntSushi separates only top-level tables and arrays of
+// tables, so nested tables like [modules.ssh.teleport] would otherwise run
+// into the lines above them. A line-based pass is safe because BurntSushi
+// escapes newlines inside strings and writes arrays on one line, so only
+// headers start with "[".
+func SeparateTOMLTables(encoded string) string {
+	lines := strings.Split(encoded, "\n")
+	separated := make([]string, 0, len(lines))
+	for i, line := range lines {
+		if i > 0 && strings.HasPrefix(line, "[") && lines[i-1] != "" {
+			separated = append(separated, "")
+		}
+		separated = append(separated, line)
+	}
+	return strings.Join(separated, "\n")
 }

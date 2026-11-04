@@ -205,6 +205,9 @@ use_ambient_featureflags = true
 
 [modules.legacy]
 token = "preserved"
+
+[modules.legacy.limits]
+burst = 2
 `, createdBy, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +223,7 @@ token = "preserved"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if editData.AdvancedTOML != "[legacy]\ntoken = \"preserved\"" {
+	if editData.AdvancedTOML != "[legacy]\ntoken = \"preserved\"\n\n[legacy.limits]\nburst = 2" {
 		t.Errorf("AdvancedTOML = %q, want legacy module config", editData.AdvancedTOML)
 	}
 
