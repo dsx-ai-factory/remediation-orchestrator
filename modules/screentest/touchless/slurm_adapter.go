@@ -106,6 +106,7 @@ func assembleSlurmWrappedPipeline(cfg ModuleConfig, api SlurmAPI, screentestMod 
 			Evidence:       newPipelineEvidence(screentestMod, historyMod, classifier.locate),
 			Locks:          newScreentestLocks(screentestMod),
 			BCM:            bcmHealth,
+			Fitness:        newSharedStoreFitness(screentestMod),
 			OperatorInputs: newPipelineOperatorInputs(screentestMod),
 			Printer:        activityPrinter{},
 			Clock:          workflowClock{},

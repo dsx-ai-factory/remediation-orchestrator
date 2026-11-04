@@ -251,6 +251,9 @@ func phaseLines(tick *TickContext, phase phaseSpec, discovered *DiscoverResult, 
 		}
 		moved = append(moved, fmt.Sprintf("  %s %d %s: %s", tick.would("graduated", "would graduate"), len(graduated), edge, names(graduated)))
 	}
+	for _, decision := range outcome.FitnessDecisions {
+		moved = append(moved, fmt.Sprintf("  decided fitness of domain %s: %s (record %s)", decision.Domain, decision.Verdict, decision.RecordID))
+	}
 	routedByRole := map[string][]string{}
 	for _, hostname := range slices.Sorted(maps.Keys(outcome.RoutedOut)) {
 		routedByRole[outcome.RoutedOut[hostname]] = append(routedByRole[outcome.RoutedOut[hostname]], hostname)

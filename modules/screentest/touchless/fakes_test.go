@@ -17,6 +17,8 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
 
 // fakeScreentest stands in for the parent screentest module behind the
@@ -94,6 +96,27 @@ type fakeScreentest struct {
 
 	storeRetestMarks    []pipeline.PipelineRetestMarks
 	storeRetestMarksErr error
+
+	sharedStoreConfigured bool
+	fitnessRequests       []fitnessRequest
+	fitnessErr            error
+}
+
+type fitnessRequest struct {
+	policyID, policyVersion string
+	subject                 sharedresultstore.FitnessSubject
+}
+
+func (f *fakeScreentest) SharedResultStoreConfigured(workflow.Context) (bool, error) {
+	return f.sharedStoreConfigured, nil
+}
+
+func (f *fakeScreentest) DecideSharedResultStoreFitness(_ workflow.Context, policyID, policyVersion string, subject sharedresultstore.FitnessSubject) (sharedresultstore.FitnessDecision, error) {
+	f.fitnessRequests = append(f.fitnessRequests, fitnessRequest{policyID: policyID, policyVersion: policyVersion, subject: subject})
+	if f.fitnessErr != nil {
+		return sharedresultstore.FitnessDecision{}, f.fitnessErr
+	}
+	return sharedresultstore.FitnessDecision{RecordID: fmt.Sprintf("fdr-%d", len(f.fitnessRequests)), Verdict: v3.FitnessVerdictFit}, nil
 }
 
 func (f *fakeScreentest) GetPipelineTestStatuses(_ workflow.Context, args pipeline.GetPipelineTestStatusesArgs) (*pipeline.GetPipelineTestStatusesResult, error) {
@@ -497,6 +520,30 @@ type fakeCluster struct {
 	engineQuiesced []string
 	// engineQuiescedTo names the destination a marked node's stem carries
 	engineQuiescedTo map[string]string
+
+	fitnessCalls        []fitnessCall
+	fitnessStoreMissing bool
+	fitnessErr          error
+}
+
+type fitnessCall struct {
+	policy  fitnessPolicyRef
+	subject fitnessSubject
+}
+
+func (f *fakeCluster) FitnessStoreConfigured(workflow.Context) (bool, error) {
+	return !f.fitnessStoreMissing, nil
+}
+
+// DecideFitness joins the mutation log after the moves it records, so a test
+// can pin that a decision follows the move that landed
+func (f *fakeCluster) DecideFitness(_ workflow.Context, policy fitnessPolicyRef, subject fitnessSubject) (string, string, error) {
+	f.fitnessCalls = append(f.fitnessCalls, fitnessCall{policy: policy, subject: subject})
+	f.log("decide_fitness:" + subject.Target.TargetIdentifiers[0].TargetID)
+	if f.fitnessErr != nil {
+		return "", "", f.fitnessErr
+	}
+	return fmt.Sprintf("fdr-%d", len(f.fitnessCalls)), v3.FitnessVerdictFit, nil
 }
 
 type metricCall struct {

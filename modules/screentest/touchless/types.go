@@ -554,6 +554,9 @@ type PhaseOutcome struct {
 	Actions []PlannedAction
 	// Executions is the per-batch receipt of what actually ran
 	Executions []GroupExecution
+	// FitnessDecisions are the decisions the result store kept for the
+	// domains this tick moved nodes out of, when the phase names a policy
+	FitnessDecisions []DomainFitness
 	// Errors summarizes the tick's collected failures as script-visible data;
 	// a Go error here is reserved for producer bugs, since raising one would
 	// drop the outcome and conditions the healthy batches already earned
@@ -606,8 +609,19 @@ func (r *PhaseOutcome) Attrs() scriptrt.StarDict {
 		"graduated":        scriptrt.MakeStarValue("hostnames advanced across the phase's passing edge", out.Graduated),
 		"routed_out_count": scriptrt.MakeStarValue("number of hostnames handed to a role outside the phase", len(out.RoutedOut)),
 		"failed_groups":    scriptrt.MakeStarValue("batch label to failure cause, for batches an action failure stopped", out.failedGroups()),
-		"errors":           scriptrt.MakeStarValue("the tick's collected effect failures; the next tick replans them", out.Errors),
+		"errors":           scriptrt.MakeStarValue("the tick's collected effect failures; the next tick replans them, but never a lost fitness decision", out.Errors),
+		"fitness_decisions": scriptrt.MakeStarValue("domain to the record_id and verdict of the fitness decision kept for it, for domains this tick moved nodes out of",
+			out.fitnessDecisionsByDomain()),
 	}
+}
+
+//workflowcheck:ignore builds a map for display; no order is observable
+func (r *PhaseOutcome) fitnessDecisionsByDomain() map[string]map[string]string {
+	byDomain := make(map[string]map[string]string, len(r.FitnessDecisions))
+	for _, decision := range r.FitnessDecisions {
+		byDomain[decision.Domain] = map[string]string{"record_id": decision.RecordID, "verdict": decision.Verdict}
+	}
+	return byDomain
 }
 
 //workflowcheck:ignore builds a map for display; no order is observable

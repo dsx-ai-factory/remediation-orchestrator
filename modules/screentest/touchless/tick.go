@@ -182,6 +182,27 @@ func (t *TickContext) repairNow(ctx workflow.Context, phase pipeline.PhaseType) 
 	return now
 }
 
+// requireFitnessStore refuses a spec whose phase names a fitness policy when
+// no store is configured to decide it. A spec naming none never reads the
+// configuration, so ticks recorded before decisions existed replay unchanged
+func requireFitnessStore(ctx workflow.Context, spec *pipelineSpec, fitness FitnessCapability) error {
+	for _, phase := range spec.Phases {
+		if phase.OnPassFitnessPolicy == nil {
+			continue
+		}
+		configured, err := fitness.FitnessStoreConfigured(ctx)
+		if err != nil {
+			return fmt.Errorf("read the shared result store configuration: %w", err)
+		}
+		if !configured {
+			return fmt.Errorf("phase %s names an on_pass fitness_policy, but no shared result store is configured to decide it; configure the screentest module's shared_result_store_publisher", phase.Name)
+		}
+		// one read answers every phase
+		return nil
+	}
+	return nil
+}
+
 type testStatusMemo struct {
 	asked    map[string]bool
 	statuses map[string]nodeTestStatus
@@ -215,6 +236,11 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 		if err = deps.ScreenTest.ResolveTests(ctx, phase.Name, phase.Suites); err != nil {
 			return nil, fmt.Errorf("begin_tick: resolve tests: %w", err)
 		}
+	}
+	// likewise for a spec asking for fitness decisions with no store to ask:
+	// found only after a domain moved, every decision would be lost
+	if err = requireFitnessStore(ctx, spec, deps.Fitness); err != nil {
+		return nil, fmt.Errorf("begin_tick: %w", err)
 	}
 	var pipelineRunID int64
 	if !dryRun {

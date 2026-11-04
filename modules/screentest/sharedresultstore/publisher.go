@@ -24,9 +24,13 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
+// Documents stream from files inside the publish activity, while a fitness
+// decision is a small request built in workflow code, so the publisher needs
+// both of the HTTP module's POST paths
 type filePoster interface {
 	HasAuthProfile(string) bool
 	PostFile(context.Context, string, *scriptrt.File, map[string]string, string, string) (*httpmodule.Response, error)
+	Post(workflow.Context, string, string, map[string]string, string, string, bool) (*httpmodule.Response, error)
 }
 
 // Config identifies the destination and an existing HTTP OAuth2 profile.

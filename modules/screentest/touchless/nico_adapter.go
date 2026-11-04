@@ -63,6 +63,7 @@ func assembleNicoWrappedPipeline(cfg ModuleConfig, grouping inventoryGrouping, s
 			Evidence:       newPipelineEvidence(screentestMod, historyMod, classifier.locate),
 			Locks:          newScreentestLocks(screentestMod),
 			BCM:            bcmHealth,
+			Fitness:        newSharedStoreFitness(screentestMod),
 			OperatorInputs: newPipelineOperatorInputs(screentestMod),
 			Printer:        activityPrinter{},
 			Clock:          workflowClock{},

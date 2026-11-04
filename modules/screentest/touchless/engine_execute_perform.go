@@ -330,6 +330,55 @@ func (t *tickRun) raiseFailureCap() {
 	}
 }
 
+// decideMovedFitness asks for one fitness decision per domain the tick moved
+// nodes out of through the terminal role, when the phase names a policy. A
+// domain moving over several ticks gets a decision on each, every one judging
+// the whole domain as it stands then. A failed decision is collected, never
+// raised: the move already landed, and the decision only records it. It is
+// lost, since nothing asks again until more of the domain's nodes move
+func (t *tickRun) decideMovedFitness(ctx workflow.Context) error {
+	if err := t.enterStage(stageDecideFitness); err != nil {
+		return err
+	}
+	policy := t.phase.OnPassFitnessPolicy
+	if policy == nil {
+		return nil
+	}
+	var performed []PlannedAction
+	for _, execution := range t.outcome.Executions {
+		performed = append(performed, execution.Performed...)
+	}
+	domains, movedErr := movedDomains(t.phase, performed)
+	if movedErr != nil {
+		t.failures = append(t.failures, fmt.Errorf("phase %s fitness decisions: %w", t.phase.Name, movedErr))
+		return nil
+	}
+	lost := func(domain string, err error) {
+		t.failures = append(t.failures, fmt.Errorf("phase %s fitness decision for domain %s is lost, and nothing asks again until more of its nodes move: %w", t.phase.Name, domain, err))
+	}
+	for _, domain := range domains {
+		// the members were read before the moves, so they still hold the
+		// nodes this tick moved alongside every other node of the domain
+		hostnames := t.members.inGroup(domain)
+		members := make([]NodeRef, 0, len(hostnames))
+		for _, hostname := range hostnames {
+			members = append(members, t.members.refs[hostname])
+		}
+		subject, subjectErr := domainFitnessSubject(domain, members)
+		if subjectErr != nil {
+			lost(domain, subjectErr)
+			continue
+		}
+		recordID, verdict, decideErr := t.tick.deps.Fitness.DecideFitness(ctx, *policy, subject)
+		if decideErr != nil {
+			lost(domain, decideErr)
+			continue
+		}
+		t.outcome.FitnessDecisions = append(t.outcome.FitnessDecisions, DomainFitness{Domain: domain, RecordID: recordID, Verdict: verdict})
+	}
+	return nil
+}
+
 // a failed increment joins the collected failures: counters are observations, and observation must never stop the pipeline
 func (t *tickRun) observeTickMetrics(ctx workflow.Context) {
 	increment := func(name string, labels map[string]string) {

@@ -34,14 +34,25 @@ type postCall struct {
 
 type fakeFilePoster struct {
 	calls     []postCall
+	bodies    []string
 	responses []httpmodule.Response
 	err       error
 }
 
 func (*fakeFilePoster) HasAuthProfile(name string) bool { return name == "uploader" }
 
+func (p *fakeFilePoster) Post(_ workflow.Context, endpoint, body string, headers map[string]string, auth, contentType string, _ bool) (*httpmodule.Response, error) {
+	p.calls = append(p.calls, postCall{endpoint, nil, headers, auth, contentType})
+	p.bodies = append(p.bodies, body)
+	return p.respond()
+}
+
 func (p *fakeFilePoster) PostFile(_ context.Context, endpoint string, document *scriptrt.File, headers map[string]string, auth, contentType string) (*httpmodule.Response, error) {
 	p.calls = append(p.calls, postCall{endpoint, document, headers, auth, contentType})
+	return p.respond()
+}
+
+func (p *fakeFilePoster) respond() (*httpmodule.Response, error) {
 	if p.err != nil {
 		return nil, p.err
 	}

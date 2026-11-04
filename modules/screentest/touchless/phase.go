@@ -81,6 +81,10 @@ type phaseSpec struct {
 	OnPassTo               pipeline.PhaseType
 	OnPassMechanism        passMechanism
 	OnPassToGraduationRole string
+	// OnPassFitnessPolicy names the kept policy a domain's fitness is decided
+	// under each time the phase moves any of its nodes out through the
+	// terminal role; nil asks for no decision
+	OnPassFitnessPolicy *fitnessPolicyRef
 	// PrerequisitePhase is the phase upstream of this one on the passing
 	// edge, resolved at load from the inverted edges; empty on the entry phase
 	PrerequisitePhase pipeline.PhaseType
@@ -108,6 +112,13 @@ type phaseSpec struct {
 type onFailEdge struct {
 	ToRole   string
 	OnReturn returnPolicy
+}
+
+// fitnessPolicyRef names a fitness policy kept in the shared result store. A
+// decision cites the exact version it applied, so both halves are required
+type fitnessPolicyRef struct {
+	PolicyID      string
+	PolicyVersion string
 }
 
 // Terminal reports whether passing this phase leaves the pipeline. Failure

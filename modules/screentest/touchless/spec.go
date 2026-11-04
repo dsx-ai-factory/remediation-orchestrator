@@ -249,10 +249,11 @@ var (
 		"name", "role", "suites", "grouping", "min_nodes", "max_test_runs",
 		"launch", "stagger_seconds", "on_pass", "on_fail",
 	}
-	groupingKeys    = []string{"unit"}
-	launchKeys      = []string{"unit", "mode", "combine"}
-	onPassKeys      = []string{"to", "via", "to_role"}
-	onFailEntryKeys = []string{"to_role", "on_return"}
+	groupingKeys      = []string{"unit"}
+	launchKeys        = []string{"unit", "mode", "combine"}
+	onPassKeys        = []string{"to", "via", "to_role", "fitness_policy"}
+	fitnessPolicyKeys = []string{"policy_id", "policy_version"}
+	onFailEntryKeys   = []string{"to_role", "on_return"}
 )
 
 // phaseNamePattern is deliberately a subset of what run tags accept, so a
@@ -480,6 +481,20 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, []string, error) {
 		if spec.OnPassTo != "" && spec.OnPassToGraduationRole != "" {
 			return spec, nil, fmt.Errorf("phase %q declares both an on_pass edge to %q and a terminal to_role %q; a phase graduates to a phase or to a terminal role, never both — to move while advancing, declare via: move on the edge and the node relocates to the next phase's role", spec.Name, spec.OnPassTo, spec.OnPassToGraduationRole)
 		}
+		if spec.OnPassFitnessPolicy, err = parseFitnessPolicy(onPass, spec.Name); err != nil {
+			return spec, nil, err
+		}
+		// a fitness decision judges a domain the phase groups as one, as the
+		// phase moves its nodes out; anywhere else it would never be asked for
+		if spec.OnPassFitnessPolicy != nil && spec.OnPassToGraduationRole == "" {
+			return spec, nil, fmt.Errorf("phase %q: on_pass fitness_policy goes with a terminal to_role; a domain's fitness is decided as the pipeline moves it out", spec.Name)
+		}
+		if spec.OnPassFitnessPolicy != nil && spec.GroupingUnit != groupingUnitDomain {
+			return spec, nil, fmt.Errorf("phase %q: on_pass fitness_policy needs grouping unit %s, got %s; the decision judges the domain the phase moves out", spec.Name, groupingUnitDomain, spec.GroupingUnit)
+		}
+		if spec.OnPassFitnessPolicy != nil && spec.OnPassToGraduationRole == spec.Role {
+			return spec, nil, fmt.Errorf("phase %q: on_pass fitness_policy is decided when the phase moves a domain's nodes out, but to_role %q is the phase's own role, so nothing moves", spec.Name, spec.Role)
+		}
 	}
 
 	onFail, onFailPresent, onFailErr := optionalDict(raw, "on_fail", fmt.Sprintf("phase %q", spec.Name))
@@ -533,6 +548,32 @@ func parsePhaseSpec(raw map[string]any) (phaseSpec, []string, error) {
 	}
 
 	return spec, suites, nil
+}
+
+// parseFitnessPolicy reads on_pass.fitness_policy, the kept policy a domain is
+// judged under as the phase moves it out. Both fields are required: a
+// decision cites the exact policy version it applied, so neither can default
+func parseFitnessPolicy(onPass map[string]any, phase pipeline.PhaseType) (*fitnessPolicyRef, error) {
+	raw, present, err := optionalDict(onPass, "fitness_policy", fmt.Sprintf("phase %q: on_pass", phase))
+	if err != nil || !present {
+		return nil, err
+	}
+	if err = rejectUnknownKeys(raw, fitnessPolicyKeys, fmt.Sprintf("phase %q: on_pass fitness_policy", phase)); err != nil {
+		return nil, err
+	}
+	id, _, err := optionalString(raw, "policy_id", phase)
+	if err != nil {
+		return nil, err
+	}
+	version, _, err := optionalString(raw, "policy_version", phase)
+	if err != nil {
+		return nil, err
+	}
+	ref := fitnessPolicyRef{PolicyID: strings.TrimSpace(id), PolicyVersion: strings.TrimSpace(version)}
+	if ref.PolicyID == "" || ref.PolicyVersion == "" {
+		return nil, fmt.Errorf("phase %q: on_pass fitness_policy needs a policy_id and a policy_version", phase)
+	}
+	return &ref, nil
 }
 
 // parseSuite reads one suite: a single test dict, one validator invocation

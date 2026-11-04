@@ -159,9 +159,38 @@ loads.
 - `on_pass`: `to` names the next phase and `via` how the node
   advances (`history` by the recorded pass alone with no move, `move` by
   relocating it to the next phase's placement); the
-  terminal `to_role` graduates the node (see Pipeline shape).
+  terminal `to_role` graduates the node (see Pipeline shape). A terminal
+  phase may also declare
+  `"fitness_policy": {"policy_id": ..., "policy_version": ...}` (see Fitness
+  decisions).
 - `on_fail`: `node` is the one admitted level; `to_role` names the failure
   destination (see Roles).
+
+### Fitness decisions
+
+When a domain-grouped terminal phase declares `on_pass.fitness_policy`, every
+tick that moves any of a domain's nodes out through the terminal `to_role`
+asks the shared result store for one fitness decision on that domain, under
+the named kept policy (`decideMovedFitness`, engine_execute_perform.go). The
+subject is the domain, named by its label as a `NAME`, with every node the
+phase knows in it as a member: the nodes moving now, the ones that left
+earlier, and the ones that failed or are away in repair. Each member is named
+by its durable `REGISTRY_ID` alone, never its hostname, since a hostname can
+be reassigned to other hardware (`domainFitnessSubject`, fitness.go). The
+pipeline's dispatches carry the same id, so the store maps a dispatched run's
+results to the member. A domain whose nodes move over several ticks gets a
+decision on each.
+
+The decision follows a move that landed, so a failed move asks for none. A
+failed decision joins the tick's errors without holding the move back, and it
+is lost: nothing asks again until more of the domain's nodes move, which never
+happens once the whole domain has left. A spec naming a policy refuses at
+`begin_tick` unless the screentest module has a `shared_result_store_publisher`
+configured, so a missing store stops the tick instead of losing every decision.
+The store keeps a record per request, so a request retried after its answer
+was lost keeps a second decision, and the outcome holds the last. The policy
+must judge a `DOMAIN`; loading refuses the key on a phase that is not terminal,
+not domain-grouped, or finishes in place, since nothing moves out of one.
 
 ### Roles
 

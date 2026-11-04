@@ -40,6 +40,7 @@ type Deps struct {
 	Evidence       EvidenceCapability
 	Locks          NodeLockCapability
 	BCM            BCMCapability
+	Fitness        FitnessCapability
 	OperatorInputs OperatorInputsCapability
 	Printer        PrinterCapability
 	Clock          ClockCapability
@@ -350,6 +351,17 @@ type BCMCapability interface {
 	// UnavailableNodes returns hostname to reason for nodes the manager
 	// reports not up or cannot account for; absence means available
 	UnavailableNodes(ctx workflow.Context, hostnames []string) (map[string]string, error)
+}
+
+// FitnessCapability asks the shared result store to decide and keep a fitness
+// decision. The store decides from the runs it holds, so only the policy and
+// the subject cross; the pipeline keeps the kept record's id and verdict
+type FitnessCapability interface {
+	// FitnessStoreConfigured reports whether a store is configured to decide,
+	// so a spec asking for decisions refuses the tick before any effect
+	// without one
+	FitnessStoreConfigured(ctx workflow.Context) (bool, error)
+	DecideFitness(ctx workflow.Context, policy fitnessPolicyRef, subject fitnessSubject) (recordID, verdict string, err error)
 }
 
 // rejectedNodes reports the subset of a bulk platform call the platform

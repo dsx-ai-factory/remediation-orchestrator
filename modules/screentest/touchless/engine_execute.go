@@ -124,12 +124,14 @@ const (
 	stagePerformBatches            tickStage = "perform_batches"
 	stageConsumeThresholdOverrides tickStage = "consume_threshold_overrides"
 	stageTickConditions            tickStage = "tick_conditions"
+	stageDecideFitness             tickStage = "decide_fitness"
 )
 
 // each stage enters through the cursor so a reordered or skipped call refuses whole instead of judging over half-built state
 var tickStageOrder = []tickStage{
 	stageWithheldObservations, stageUnlaunchablePass, stageReadyGroups, stageComposeLaunches,
 	stageFinalizeBatches, stagePerformBatches, stageConsumeThresholdOverrides, stageTickConditions,
+	stageDecideFitness,
 }
 
 func (t *tickRun) enterStage(stage tickStage) error {
@@ -272,6 +274,9 @@ func (m *Module) executeTestRounds(
 		return nil, nil, err
 	}
 	if err := t.deriveTickConditions(selected); err != nil {
+		return nil, nil, err
+	}
+	if err := t.decideMovedFitness(ctx); err != nil {
 		return nil, nil, err
 	}
 	t.observeTickMetrics(ctx)
