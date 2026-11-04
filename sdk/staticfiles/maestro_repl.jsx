@@ -508,28 +508,27 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
                 )
                 const callSuggestions = []
 
-                // Kwargs for optional params
-                const optionalParams =
-                    functionDoc?.params.filter((p) => p.optional) || []
-                if (optionalParams.length > 0) {
-                    const typedArgs = funcCallMatch[2]
-                        .split(',')
-                        .map((a) => a.split('=')[0].trim())
-                        .filter(Boolean)
-                    const available = optionalParams.filter(
-                        (p) => !typedArgs.includes(p.name)
-                    )
-                    for (const p of available) {
-                        callSuggestions.push({
-                            label: `${p.name}=`,
-                            kind: monaco.languages.CompletionItemKind.Property,
-                            detail: p.type,
-                            documentation: p.doc,
-                            insertText: `${p.name}=`,
-                            range,
-                            sortText: `0_${p.name}`,
-                        })
-                    }
+                // Required and optional params can both be passed by keyword.
+                const params = functionDoc?.params || []
+                const typedArgs = funcCallMatch[2]
+                    .split(',')
+                    .map((a) => {
+                        return a.split('=')[0].trim()
+                    })
+                    .filter(Boolean)
+                const available = params.filter((p) => {
+                    return !typedArgs.includes(p.name)
+                })
+                for (const [index, p] of available.entries()) {
+                    callSuggestions.push({
+                        label: `${p.name}=`,
+                        kind: monaco.languages.CompletionItemKind.Property,
+                        detail: p.type,
+                        documentation: p.doc,
+                        insertText: `${p.name}=`,
+                        range,
+                        sortText: `0_${String(index).padStart(3, '0')}`,
+                    })
                 }
 
                 // Determine expected type — either from a positional param or
