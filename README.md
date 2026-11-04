@@ -3,6 +3,9 @@
 
 # NVIDIA Remediation Orchestrator
 
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+[![CI on main](https://github.com/dsx-ai-factory/remediation-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dsx-ai-factory/remediation-orchestrator/actions/workflows/ci.yml?query=branch%3Amain)
+
 **Status:** This repository is being prepared for the Apache-2.0 distribution of
 Remediation Orchestrator. It currently contains a generated snapshot of the primary
 source tree. Changes made directly here can be replaced by the next projection.
@@ -26,8 +29,10 @@ Commands and configuration retain the historical `maestro` name, including
 - [Local quickstart](#local-quickstart)
 - [Helm deployment and documentation](#helm-deployment-and-documentation)
 - [Usage](#usage)
+- [Architecture overview](#architecture-overview)
 - [How it works](#how-it-works)
 - [Deployment model](#deployment-model)
+- [Current limitations](#current-limitations)
 - [Module catalog](#module-catalog)
 - [CLI](#cli)
 - [Releases and governance](#releases-and-governance)
@@ -216,6 +221,36 @@ output types. NRO uses them to validate request arguments and the return
 value. See the [scripting guide](docs/docs/guides/script-development.md) for
 supported types and workflow registration options.
 
+## Architecture overview
+
+Every deployment requires the NRO service, Temporal, and PostgreSQL. Integration
+modules connect workflows to external systems as needed.
+
+```mermaid
+flowchart LR
+    callers["Callers: operators, HTTP API, schedules, events"] -->|start| api["API and UI: scripts, runs, controls"]
+    subgraph maestro["Remediation Orchestrator service: one Go codebase, deployment-specific configuration"]
+        api --> core["Core: arguments, deduplication, circuit breakers"]
+        core --> worker["Temporal worker: script-workflow and activities"]
+        worker --> runtime["Starlark runtime and observability"]
+    end
+    worker -->|call| modules["Optional modules"]
+    modules --> systems["External systems: Jira, Slurm, SSH, cloud APIs, and LLMs"]
+    runtime -. required .-> temporal["Temporal"]
+    runtime -. required .-> postgres["Postgres"]
+```
+
+- **NRO service:** One Go process contains the API/UI, Starlark runtime, and
+  Temporal worker. It accepts workflow starts, validates arguments and execution
+  controls, loads scripts, and runs them in a Temporal workflow context.
+- **Temporal:** Coordinates durable workflows and activities, including retries,
+  waits, and replay after worker restarts.
+- **PostgreSQL:** Stores scripts and versions, pinned dependency metadata,
+  configuration, workflow run metadata, and indexed workflow events.
+
+See the [architecture guide](docs/docs/concepts/architecture.mdx) for component
+details.
+
 ## How it works
 
 An HTTP request starts a registered Starlark workflow. The script expresses
@@ -271,6 +306,23 @@ owners. Each can deploy and manage its own instance:
 The workflows and configured integrations determine the role of a deployment.
 Configure only the modules your workflows need, with the credentials and
 connectivity required by each integration.
+
+## Current limitations
+
+The current implementation and local setup have the following constraints:
+
+- **Local evaluation:** The [local quickstart](#local-quickstart) uses simulators
+  and disposable databases. Running it does not validate connectivity or
+  behavior against your infrastructure; those checks require your configured
+  integrations and services.
+- **Integration setup:** A module's presence in the repository does not enable
+  it in a deployment. Operators must enable and configure each required module,
+  supply credentials, and provide reachable services. Documentation coverage
+  varies by module; see the [module catalog](#module-catalog).
+- **Explicit dependency updates:** Updating an imported script does not update
+  the dependency versions pinned by an existing root script. Upload the root
+  script again to adopt those changes, as described in
+  [How it works](#how-it-works).
 
 ## Module catalog
 

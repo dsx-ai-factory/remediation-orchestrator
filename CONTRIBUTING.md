@@ -39,6 +39,42 @@ issues based on impact and project scope.
 Use [GitHub Discussions](https://github.com/dsx-ai-factory/remediation-orchestrator/discussions)
 for usage questions.
 
+### Issue triage and priority
+
+[Maintainers](MAINTAINERS.md) own issue triage and prioritization. They consider
+the impact on users, affected functionality, available workarounds, and fit with
+the [project scope](GOVERNANCE.md#project-scope). Include those details in your
+report so maintainers can assess its urgency. The `needs-triage` label marks an
+issue awaiting review; it does not indicate a priority or delivery date.
+
+Priority and scope decisions belong in the issue discussion so contributors can
+understand the next step. To request reconsideration, comment on the existing
+issue with new evidence of impact or a proposed approach. Maintainers can
+reassess the issue as that information changes. An open issue is not a commitment
+to a particular release; see the [decision process](GOVERNANCE.md#decision-making).
+
+### Adding an integration
+
+Start with the [module development guide](MODULE_DEVELOPMENT.md) and the
+[example module](modules/example/module.go). Use this checklist when proposing
+a new backend or extending an integration:
+
+- Agree on the scope in an issue before starting substantial work. Keep
+  deployment-specific policy in your own scripts and reusable integration logic
+  in the module.
+- Define and validate the module configuration. Document required services and
+  credentials using placeholders in examples.
+- Put external I/O in Temporal activities and expose workflow-safe Starlark
+  functions through `scriptrt.Module`. Keep module constructors free of external
+  I/O and goroutines.
+- Register the constructor with `modules.RegisterConstruct` and ensure the
+  module is linked into the binary. If it participates in onboarding, register
+  its configuration descriptor with `modules.RegisterModuleDescriptor`; see
+  [the SSH registration](modules/ssh/init.go).
+- Add tests for configuration validation, successful operations, and failure
+  handling. Update the module's documentation and examples, then run the
+  relevant [tests and checks](#tests-and-checks).
+
 ## Development setup
 
 Install Git and [Bazelisk](https://github.com/bazelbuild/bazelisk). Bazelisk uses

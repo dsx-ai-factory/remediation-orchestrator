@@ -38,6 +38,40 @@ Bug fixes, documentation, tests, and improvements to the runtime and public inte
 
 Keep deployment-specific scripts and private integrations out of this repository. Do not submit AI-generated security policies, legal text, or license text. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
+### Starlark workflow development
+
+For script-authoring patterns, see [Writing Scripts](docs/docs/guides/script-development.md). Use the [public Starlark examples](examples/starlark/) for complete workflows and [Script tests](cmd/maestroctl/SCRIPT_TESTS.md) for local testing and replay checks.
+
+Starlark scripts use the configured module APIs. The Go examples below apply to runtime and module implementations.
+
+### Go workflow implementation examples
+
+These are illustrative Go fragments; surrounding functions and imports are omitted. In each preferred example, `ctx` is a `workflow.Context`.
+
+Keep external I/O inside registered activities. In [the HTTP module](modules/http/module.go), `m` is an initialized `*Module` and `url` is the requested URL. Its `request` helper schedules the registered activity and returns its recorded result during replay.
+
+```go
+// Preferred: schedule HTTP I/O through the module's activity helper.
+return m.request(ctx, m.getFn, requestActivityArgs{URL: url})
+```
+
+```go
+// Discouraged: runs the activity implementation directly in workflow code.
+return m.sa.Get(context.Background(), requestActivityArgs{URL: url})
+```
+
+Use the workflow clock when time affects workflow decisions, as [Slurm's node-sync workflow](modules/slurm/slurm.go) does. The wall clock can change between execution and replay. Wall-clock access belongs in activities or other code outside workflows.
+
+```go
+// Preferred: the cutoff is stable during workflow replay.
+cutoff := workflow.Now(ctx).Add(-time.Minute)
+```
+
+```go
+// Discouraged: the cutoff depends on when the worker replays the workflow.
+cutoff := time.Now().Add(-time.Minute)
+```
+
 ## Open Source Readiness
 
 This repository contains a generated snapshot of the primary source tree. Changes made directly here can be replaced by the next projection. See [CONTRIBUTING.md](CONTRIBUTING.md) for the current contribution status.
