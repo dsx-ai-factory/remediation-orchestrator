@@ -94,6 +94,8 @@ jest_test(
     config = "jest.config.mjs",
     data = [
         "package.json",
+        "repl_call_context.js",
+        "repl_call_context.test.js",
         "timeline_utils.js",
         "timeline_utils.test.js",
         "workflow_analysis_client.js",
@@ -103,6 +105,7 @@ jest_test(
         "workflow_timeline_model.js",
         "workflow_timeline_model.test.js",
         ":staticfiles_tests",
+        "//:node_modules/@codemirror/lang-python",
     ],
     node_modules = "//:node_modules",
     node_options = [
@@ -270,6 +273,7 @@ filegroup(
         "polyfills.js",
         "raw_workflow_event_details.jsx",
         "read_only_starlark_editor.jsx",
+        "repl_call_context.js",
         "screen_test_form.jsx",
         "screen_test_metrics.tsx",
         "screen_test_metrics_compare.tsx",

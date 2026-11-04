@@ -7,6 +7,7 @@ import ReactDOM from 'react-dom/client'
 import { WorkflowTimelineApp } from './script_workflow_timeline'
 import '@nvidia-elements/monaco/editor/define.js'
 import { get } from './object_utils'
+import { getCallContext } from './repl_call_context'
 
 // --- Constants ---
 const POLLING_INTERVAL_MS = 3000
@@ -322,33 +323,29 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
             const modules = completionCache
             if (!modules) return null
 
-            const lineText = model.getLineContent(position.lineNumber)
-            const textUntilPosition = lineText.substring(0, position.column - 1)
-
-            // Match a dotted function path or a builtin.
-            const match = textUntilPosition.match(
-                /(\w+(?:\.\w+)*)\s*\(([^)]*)$/
+            const call = getCallContext(
+                model.getValue(),
+                model.getOffsetAt(position)
             )
-            if (!match) return null
-
-            const fullName = match[1]
-            const typedArgs = match[2]
+            if (!call) return null
 
             let fn
-            if (fullName.includes('.')) {
+            if (call.name.includes('.')) {
                 fn = await resolveDocumentedFunction(
                     workflowID,
                     modules,
-                    fullName
+                    call.name
                 )
             } else {
                 const builtins = modules.find((m) => m.name === '')
-                fn = builtins?.functions.find((f) => f.name === fullName)
+                fn = builtins?.functions.find((f) => f.name === call.name)
             }
 
             if (!fn) return null
 
-            const activeParam = typedArgs.split(',').length - 1
+            const activeParam = call.keyword
+                ? fn.params.findIndex((p) => p.name === call.keyword)
+                : call.positionalCount
             const params = fn.params.map((p) => ({
                 label: p.optional ? `${p.name}=${p.type}` : p.name,
                 documentation: p.doc,
@@ -365,7 +362,10 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
                         },
                     ],
                     activeSignature: 0,
-                    activeParameter: Math.min(activeParam, params.length - 1),
+                    activeParameter: Math.max(
+                        0,
+                        Math.min(activeParam, params.length - 1)
+                    ),
                 },
                 dispose() {},
             }
@@ -497,27 +497,25 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
             }
 
             // Inside a function call: positional values and keyword arguments.
-            const funcCallMatch = textUntilPosition.match(
-                /(\w+(?:\.\w+)+)\s*\(([^)]*)$/
+            const call = getCallContext(
+                model.getValue(),
+                model.getOffsetAt(position)
             )
-            if (funcCallMatch) {
+            if (call?.name.includes('.')) {
                 const functionDoc = await resolveDocumentedFunction(
                     workflowID,
                     modules,
-                    funcCallMatch[1]
+                    call.name
                 )
                 const callSuggestions = []
 
                 // Required and optional params can both be passed by keyword.
                 const params = functionDoc?.params || []
-                const typedArgs = funcCallMatch[2]
-                    .split(',')
-                    .map((a) => {
-                        return a.split('=')[0].trim()
-                    })
-                    .filter(Boolean)
-                const available = params.filter((p) => {
-                    return !typedArgs.includes(p.name)
+                const available = params.filter((p, index) => {
+                    return (
+                        index >= call.positionalCount &&
+                        !call.keywords.includes(p.name)
+                    )
                 })
                 for (const [index, p] of available.entries()) {
                     callSuggestions.push({
@@ -531,23 +529,10 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
                     })
                 }
 
-                // Determine expected type — either from a positional param or
-                // from the kwarg being completed (e.g. `all_namespaces=T`).
-                const argsText = funcCallMatch[2]
-                const kwargValueMatch = argsText.match(/(\w+)\s*=\s*(\S*)$/)
-                let expectedType
-                if (kwargValueMatch) {
-                    // Completing a value after `kwarg=`
-                    const kwParam = functionDoc?.params.find(
-                        (p) => p.name === kwargValueMatch[1]
-                    )
-                    expectedType = kwParam?.type
-                } else {
-                    const argIndex = argsText.split(',').length - 1
-                    const requiredParams =
-                        functionDoc?.params.filter((p) => !p.optional) || []
-                    expectedType = requiredParams[argIndex]?.type
-                }
+                const activeParam = call.keyword
+                    ? params.find((p) => p.name === call.keyword)
+                    : params[call.positionalCount]
+                const expectedType = activeParam?.type
 
                 // Session variables as positional/kwarg values, filtered by
                 // the expected parameter type at the current position.
