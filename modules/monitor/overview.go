@@ -220,12 +220,6 @@ func (op *overviewPage) getNodesTable(r *http.Request) (*htmlutil.Table, error) 
 	// Create our data provider
 	nodeEventProvider := &nodeEventTableProvider{history: op.history}
 
-	// Hide the ticket column if the jira issue base URL is not set in module config
-	jiraColumnClassOverride := ""
-	if len(op.ticketPrefixURLMap) == 0 {
-		jiraColumnClassOverride = "hidden"
-	}
-
 	// Use shared field formatters for custom rendering
 	temporalBase := htmlutil.AuthorizedTemporalUIBaseURL(ctx)
 	fieldFormatters := MonitorFieldFormatters(temporalBase, op.workflowLogsBaseURL, op.ticketPrefixURLMap)
@@ -263,6 +257,108 @@ func (op *overviewPage) getNodesTable(r *http.Request) (*htmlutil.Table, error) 
 		eventTypeOptions[eventType] = eventType
 	}
 
+	columns := []htmlutil.Column{
+		{
+			ID:                "hostname",
+			Header:            "Hostname",
+			Field:             "hostname",
+			Sortable:          true,
+			Filterable:        true,
+			FilterType:        "text",
+			FilterDescription: slurmutil.NodeListFilterDescription,
+			MinWidth:          "150px",
+			MaxWidth:          "250px",
+			Pinned:            true,
+			Groupable:         op.hostnameGroupPattern != "",
+			GroupByPattern:    op.hostnameGroupPattern,
+			GroupByLabel:      op.hostnameGroupLabel,
+			Href: func(row any) string {
+				if m, ok := row.(map[string]any); ok {
+					if hostname, ok := m["hostname"].(string); ok && hostname != "" {
+						return monitorURL(r, "/monitor/node", url.Values{"nodeId": []string{hostname}})
+					}
+				}
+				return ""
+			},
+		},
+		{
+			ID:         "serial",
+			Header:     "Serial",
+			Field:      "serial",
+			Filterable: true,
+			FilterType: "text",
+			Width:      "160px",
+			Href: func(row any) string {
+				if m, ok := row.(map[string]any); ok {
+					if serial, ok := m["serial"].(string); ok && serial != "" {
+						return monitorURL(r, "/monitor/node", url.Values{"serial": []string{serial}})
+					}
+				}
+				return ""
+			},
+		},
+		{
+			ID:         "occurred_at",
+			Header:     "Last Event At",
+			Field:      "occurred_at",
+			Sortable:   true,
+			Filterable: false,
+			Width:      htmlutil.TimestampColumnWidth,
+		},
+		{
+			ID:          "event_type",
+			Header:      "State",
+			Field:       "event_type",
+			Sortable:    true,
+			Filterable:  true,
+			FilterType:  "select",
+			Groupable:   true,
+			EnumOptions: eventTypeOptions,
+			Width:       htmlutil.EventTypeColumnWidth,
+		},
+		{
+			ID:         "timeline",
+			Header:     "Timeline",
+			Field:      "breakfix_id",
+			Sortable:   false,
+			Filterable: false,
+			Width:      "180px",
+		},
+	}
+	// CSS-hidden columns still allocate grid tracks, so omit unconfigured ticket columns.
+	if len(op.ticketPrefixURLMap) > 0 {
+		columns = append(columns,
+			htmlutil.Column{
+				ID:         "ticket_key",
+				Header:     "Ticket",
+				Field:      "ticket_key",
+				Sortable:   false,
+				Filterable: false,
+				Width:      "160px",
+			},
+			htmlutil.Column{
+				ID:         "ticket_status",
+				Header:     "Ticket Status",
+				Field:      "ticket_status",
+				Sortable:   false,
+				Filterable: false,
+				MaxWidth:   "200px",
+			},
+		)
+	}
+	columns = append(columns,
+		htmlutil.Column{
+			ID:                                   "entered_breakfix_reason",
+			Header:                               "Breakfix Reason",
+			Field:                                "entered_breakfix_reason",
+			Sortable:                             false,
+			Filterable:                           true,
+			FilterType:                           "text",
+			ShowCopyButtonWithFullContentTooltip: true,
+			Width:                                "minmax(100px, 1fr)",
+		},
+	)
+
 	// Create our table
 	table, err := htmlutil.NewTable(
 		htmlutil.TableOptions{
@@ -271,102 +367,7 @@ func (op *overviewPage) getNodesTable(r *http.Request) (*htmlutil.Table, error) 
 			PageSizes:       []int{25, 50, 100, 250},
 			FitViewport:     true,
 			FieldFormatters: fieldFormatters,
-			Columns: []htmlutil.Column{
-				{
-					ID:                "hostname",
-					Header:            "Hostname",
-					Field:             "hostname",
-					Sortable:          true,
-					Filterable:        true,
-					FilterType:        "text",
-					FilterDescription: slurmutil.NodeListFilterDescription,
-					MinWidth:          "150px",
-					MaxWidth:          "250px",
-					Pinned:            true,
-					Groupable:         op.hostnameGroupPattern != "",
-					GroupByPattern:    op.hostnameGroupPattern,
-					GroupByLabel:      op.hostnameGroupLabel,
-					Href: func(row any) string {
-						if m, ok := row.(map[string]any); ok {
-							if hostname, ok := m["hostname"].(string); ok && hostname != "" {
-								return monitorURL(r, "/monitor/node", url.Values{"nodeId": []string{hostname}})
-							}
-						}
-						return ""
-					},
-				},
-				{
-					ID:         "serial",
-					Header:     "Serial",
-					Field:      "serial",
-					Filterable: true,
-					FilterType: "text",
-					Width:      "160px",
-					Href: func(row any) string {
-						if m, ok := row.(map[string]any); ok {
-							if serial, ok := m["serial"].(string); ok && serial != "" {
-								return monitorURL(r, "/monitor/node", url.Values{"serial": []string{serial}})
-							}
-						}
-						return ""
-					},
-				},
-				{
-					ID:         "occurred_at",
-					Header:     "Last Event At",
-					Field:      "occurred_at",
-					Sortable:   true,
-					Filterable: false,
-					Width:      htmlutil.TimestampColumnWidth,
-				},
-				{
-					ID:          "event_type",
-					Header:      "State",
-					Field:       "event_type",
-					Sortable:    true,
-					Filterable:  true,
-					FilterType:  "select",
-					Groupable:   true,
-					EnumOptions: eventTypeOptions,
-					Width:       htmlutil.EventTypeColumnWidth,
-				},
-				{
-					ID:         "timeline",
-					Header:     "Timeline",
-					Field:      "breakfix_id",
-					Sortable:   false,
-					Filterable: false,
-					Width:      "180px",
-				},
-				{
-					ID:         "ticket_key",
-					Header:     "Ticket",
-					Field:      "ticket_key",
-					Sortable:   false,
-					Filterable: false,
-					Class:      jiraColumnClassOverride,
-					Width:      "160px",
-				},
-				{
-					ID:         "ticket_status",
-					Header:     "Ticket Status",
-					Field:      "ticket_status",
-					Sortable:   false,
-					Filterable: false,
-					Class:      jiraColumnClassOverride,
-					MaxWidth:   "200px",
-				},
-				{
-					ID:                                   "entered_breakfix_reason",
-					Header:                               "Breakfix Reason",
-					Field:                                "entered_breakfix_reason",
-					Sortable:                             false,
-					Filterable:                           true,
-					FilterType:                           "text",
-					ShowCopyButtonWithFullContentTooltip: true,
-					Width:                                "minmax(100px, 1fr)",
-				},
-			},
+			Columns:         columns,
 			DefaultSort: &htmlutil.SortOption{
 				Column:    "occurred_at",
 				Direction: htmlutil.SortDesc,

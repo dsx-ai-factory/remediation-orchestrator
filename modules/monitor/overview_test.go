@@ -305,6 +305,45 @@ func TestNodeEventTableProvider_GetData(t *testing.T) {
 	}
 }
 
+func TestTicketColumnsFollowIntegrationConfiguration(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	historyModule, err := history.NewModule(&history.ModuleConfig{}, "", pool, worker.NewMockWorker(), slogt.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name        string
+		config      ModuleConfig
+		wantTickets bool
+	}{
+		{name: "no integration"},
+		{name: "URL without projects", config: ModuleConfig{JiraIssueBaseURL: "https://jira.example.com"}},
+		{name: "Jira", config: ModuleConfig{JiraIssueProjects: []string{"OPS"}}, wantTickets: true},
+		{name: "provider", config: ModuleConfig{ProviderIssuePrefix: "VENDOR"}, wantTickets: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			op := overviewPage{history: historyModule, ticketPrefixURLMap: getTicketPrefixURLMap(&tt.config)}
+			req := httptest.NewRequest(http.MethodGet, "/monitor", nil)
+			table, err := op.getNodesTable(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rendered, err := table.RenderWithRequest(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"ticket_key", "ticket_status"} {
+				if got := strings.Contains(string(rendered), `data-col-id="`+id+`"`); got != tt.wantTickets {
+					t.Errorf("column %s present = %t, want %t", id, got, tt.wantTickets)
+				}
+			}
+			if !strings.Contains(string(rendered), `data-col-id="entered_breakfix_reason"`) {
+				t.Error("missing flexible Breakfix Reason column")
+			}
+		})
+	}
+}
+
 func TestDocumentLinks(t *testing.T) {
 	op := &overviewPage{
 		ticketPrefixURLMap: map[string]ticketSettings{
