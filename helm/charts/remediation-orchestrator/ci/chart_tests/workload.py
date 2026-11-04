@@ -519,6 +519,7 @@ def test_pod_probe_and_proxy_knobs():
         """
   [.[] | select(.kind == "HTTPRoute")][0].spec.rules == [{
     "matches": [{"path": {"type": "PathPrefix", "value": "/"}}],
+    "timeouts": {"request": "60s"},
     "backendRefs": [{"name": "custom-remediation-orchestrator", "port": 6787}]}]""",
         "the HTTPRoute must route PathPrefix / to the frontend Service",
     )

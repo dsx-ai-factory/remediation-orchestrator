@@ -26,6 +26,8 @@ spec:
         - path:
             type: PathPrefix
             value: /
+      timeouts:
+        request: "60s"
       backendRefs:
         - name: {{ include "remediation-orchestrator.frontendServiceName" . | quote }}
           port: {{ include "remediation-orchestrator.frontendServicePort" . }}
