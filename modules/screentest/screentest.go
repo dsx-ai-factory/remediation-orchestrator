@@ -329,6 +329,9 @@ const (
 	// ScreenTestNodeLockModeOptionsKey is the entrypoint options key for a screentest entrypoint's node lock mode
 	ScreenTestNodeLockModeOptionsKey = "node_lock_mode"
 
+	// ScreenTestContractOptionsKey identifies the validator's declared input/output protocol.
+	ScreenTestContractOptionsKey = "contract"
+
 	// ModuleName is the screentest module's name in the dynamic module loader.
 	// Must match the spec name in moduleloader.defaultModuleSpecConstructors.
 	ModuleName = "screentest"
@@ -1684,7 +1687,6 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			"node_lock_mode: skip locking entirely; all candidate nodes proceed (relies on Slurm for exclusivity)",
 			string(NodeLockNone),
 		),
-
 		"list_claimed_nodes": scriptrt.MakeStarFn(
 			"List the validated claimed nodes screening may use: Ready instances with the "+
 				"external-validation claim labels, hostname resolved from the node registry by serial, "+
@@ -2053,10 +2055,11 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				},
 				{Name: "can_launch", Doc: "Optional function to check if the screen test can be launched. The function will be invoked with a list of hostnames and must return a list of hostnames, which the test can be launched on. If no function is provided, it will be assumed that the screen test can be launched.", Optional: true, Default: (*starlark.Function)(nil)},
 				{Name: "node_lock_mode", Doc: "How the orchestrator acquires per-node locks for runs of this validator: one of screentest.NODE_LOCK_MODE_ALL_OR_NOTHING (default), NODE_LOCK_MODE_BEST_EFFORT, NODE_LOCK_MODE_NONE", Optional: true, Default: string(NodeLockAllOrNothing)},
+				{Name: "contract", Doc: "Optional validator protocol. Use \"dispatch\" for dispatch requests and result-record File references. Example: screentest.validator(validation_workflow, contract=\"dispatch\"). Empty string declares no contract.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
-			func(t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunch *starlark.Function, nodeLockMode string) error {
-				return m.screenTest(s, t, validationWorkflow, onNodePass, onNodeFail, presetConfigJson, launchArgsConfig, canLaunch, nodeLockMode)
+			func(t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunch *starlark.Function, nodeLockMode, contract string) error {
+				return m.screenTest(s, t, validationWorkflow, onNodePass, onNodeFail, presetConfigJson, launchArgsConfig, canLaunch, nodeLockMode, contract)
 			},
 			scriptrt.AllowDuringValidation(),
 		),
@@ -3402,7 +3405,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 }
 
 // screenTest registers a screen test workflow
-func (m *Module) screenTest(s *scriptrt.Session, t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunchFn *starlark.Function, nodeLockMode string) error {
+func (m *Module) screenTest(s *scriptrt.Session, t *starlark.Thread, validationWorkflow, onNodePass, onNodeFail *workflows.Workflow, presetConfigJson string, launchArgsConfig []map[string]interface{}, canLaunchFn *starlark.Function, nodeLockMode, contract string) error {
 	if _, ok := scriptrt.TemporalWorkflowContextFromThread(t); ok {
 		return fmt.Errorf("cannot register ScreenTest workflow from within a temporal workflow")
 	}
@@ -3439,6 +3442,12 @@ func (m *Module) screenTest(s *scriptrt.Session, t *starlark.Thread, validationW
 	}
 	if nodeLockMode != "" {
 		opts[ScreenTestNodeLockModeOptionsKey] = NodeLockMode(nodeLockMode)
+	}
+	if err := ValidatorContract(contract).validate(NodeLockMode(nodeLockMode)); err != nil {
+		return err
+	}
+	if contract != "" {
+		opts[ScreenTestContractOptionsKey] = ValidatorContract(contract)
 	}
 
 	// Register the entrypoint with the workflow specs stored in options
@@ -3493,6 +3502,7 @@ type screenTestOptions struct {
 	LaunchArgs   map[string]any
 	PhaseConfigs []*FixedPhaseConfig
 	NodeLockMode NodeLockMode
+	Contract     ValidatorContract `json:",omitempty"`
 }
 
 func screenTestOptionsOf(entrypoint *scriptrt.Entrypoint) (*screenTestOptions, error) {
@@ -3538,12 +3548,24 @@ func screenTestOptionsOf(entrypoint *scriptrt.Entrypoint) (*screenTestOptions, e
 	if nodeLockMode != nil {
 		resolvedNodeLockMode = *nodeLockMode
 	}
+	contract, err := scriptrt.GetOptionalEntrypointOpt[ValidatorContract](entrypoint, ScreenTestContractOptionsKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get validator contract: %w", err)
+	}
+	var resolvedContract ValidatorContract
+	if contract != nil {
+		resolvedContract = *contract
+	}
+	if err := resolvedContract.validate(resolvedNodeLockMode); err != nil {
+		return nil, err
+	}
 
 	return &screenTestOptions{
 		ScriptID:     entrypoint.ScriptID(),
 		LaunchArgs:   launchArgs,
 		PhaseConfigs: phaseConfigs,
 		NodeLockMode: resolvedNodeLockMode.orDefault(),
+		Contract:     resolvedContract,
 	}, nil
 }
 
@@ -4674,6 +4696,7 @@ type Validator struct {
 	launchArgs   map[string]any
 	phaseConfigs []*FixedPhaseConfig
 	nodeLockMode NodeLockMode
+	contract     ValidatorContract
 
 	executeCanLaunchFn temporalutil.ExecuteActivityFunc[executeScreenTestCanLaunchFnArgs, executeScreenTestCanLaunchFnResult]
 }
@@ -4681,6 +4704,9 @@ type Validator struct {
 func (v *Validator) ScriptName() string { return v.scriptName }
 
 func (v *Validator) WorkflowName() string { return v.workflowName }
+
+// Contract exposes the declaration resolved with this validator's script version.
+func (v *Validator) Contract() ValidatorContract { return v.contract }
 
 // DeclaredLaunchArgNames returns a stable snapshot of the arguments the
 // validator accepts, so callers can reject incompatible launch plans before
@@ -4697,6 +4723,7 @@ func newValidator(scriptName, workflowName string, options screenTestOptions, ex
 		launchArgs:         options.LaunchArgs,
 		phaseConfigs:       options.PhaseConfigs,
 		nodeLockMode:       options.NodeLockMode,
+		contract:           options.Contract,
 		executeCanLaunchFn: executeCanLaunchFn,
 	}
 }
@@ -4709,6 +4736,7 @@ func (v *Validator) Attrs() scriptrt.StarDict {
 		"launch_args":    scriptrt.MakeStarValue("the launch args", v.launchArgs),
 		"phase_configs":  scriptrt.MakeStarValue("the phase configs", v.phaseConfigs),
 		"node_lock_mode": scriptrt.MakeStarValue("the node lock mode for this validator", string(v.nodeLockMode)),
+		"contract":       scriptrt.MakeStarValue("the validator's declared protocol", string(v.contract)),
 		"can_launch": scriptrt.MakeStarFn(
 			"Checks if the validator can be launched for a given node group",
 			[]scriptrt.Param{

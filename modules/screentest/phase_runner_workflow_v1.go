@@ -329,13 +329,21 @@ func PhaseRunnerWorkflow_v1(ctx workflow.Context, m *Module, input PhaseRunInput
 				testStatus = HostStatusErrored
 			}
 
+			// File references are workflow handoff state, not part of the stored verdict.
+			checkpointResult := res.ValidatorResult
+			if checkpointResult != nil {
+				resultCopy := *checkpointResult
+				resultCopy.ResultRecord = nil
+				checkpointResult = &resultCopy
+			}
+
 			// Checkpoint: persist final node group run status and validator result
 			cpArgs := checkpointNodeGroupRunUpdateArgs{
 				ID:              nodeGroupRunIDs[gf.grp.ID],
 				Status:          wfStatus,
 				TestStatus:      testStatus,
 				CompletedAt:     &now,
-				ValidatorResult: toJSONOrNil(ctx, "validator_result", res.ValidatorResult),
+				ValidatorResult: toJSONOrNil(ctx, "validator_result", checkpointResult),
 			}
 			if res.Error != "" {
 				cpArgs.Error = &res.Error

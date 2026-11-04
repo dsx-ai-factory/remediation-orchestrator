@@ -293,6 +293,81 @@ Preserve the returned `key` field unless the provider's returned policy
 explicitly allows the client to change it; the signature is valid only for the
 policy returned by Remediation Orchestrator.
 
+## ScreenTest dispatch contract
+
+A ScreenTest validator declares its dispatch input and result-document handoff
+with `contract="dispatch"`.
+The declaration is metadata on the validator; the dispatch message itself is
+supplied separately through launch arguments:
+
+- **Input:** `launch_args["dispatch_contract"]` contains the dispatch JSON
+  string. For schema 3.0.0, this is a `TEST_INVOCATION` message containing the
+  requested invocations, their targets, and criteria.
+- **Output:** the validator returns its usual verdict fields and a
+  `result_record` File referencing the framework's result document. This is
+  the result document to publish, rather than a new document built from the
+  verdict summary.
+
+For example, a 3.0.0 dispatch message requesting one test on one node is:
+
+```json
+{
+  "schema_version": "3.0.0",
+  "message_id": "message-1",
+  "correlation_id": "correlation-1",
+  "kind": "TEST_INVOCATION",
+  "sender": "example/pipeline",
+  "sent_at": "2026-01-01T00:00:00Z",
+  "test_invocation": {
+    "invocations": [{
+      "invocation_id": "invocation-1",
+      "test_entry_point": {"reference": "smoke", "test_type": "SNST"},
+      "targets": [{
+        "target_type": "NODE",
+        "target_identifiers": [{"target_id": "node-01", "target_id_type": "HOSTNAME"}]
+      }]
+    }]
+  }
+}
+```
+
+```starlark
+def validate_dispatch(node_group, launch_args):
+    # The framework integration supplies the verdict and the persisted document.
+    outcome = run_framework(node_group, launch_args["dispatch_contract"])
+    return {
+        "result": outcome.passed,
+        "result_record": outcome.document,
+    }
+
+screentest.validator(
+    register_workflow(validate_dispatch),
+    contract="dispatch",
+    launch_args_config=[{"name": "dispatch_contract", "type": "string", "default": ""}],
+)
+```
+
+`run_framework` above represents the validator's own framework adapter, which
+executes the supplied dispatch message. Its `document` must be an existing
+`File`, such as one returned by
+`objectstore.get_file()`. Return the File object itself so its internal source
+identifier survives the workflow result conversion. Keep the document's bytes
+out of workflow return values.
+
+The declaration is stored with the validator entrypoint and is available on a
+resolved validator as `contract`. Unknown contract values are rejected, and a
+dispatch declaration requires the default all-or-nothing node locking.
+Omitting the declaration preserves existing validator behavior; omitting the
+optional `result_record` field preserves the existing result shape.
+
+Declaring the `dispatch_contract` launch argument allows the validator to receive
+the message; `contract="dispatch"` declares the input/output protocol it follows.
+Spec-driven callers supply the message from their configured `invocations`.
+The dispatch execution integration is responsible for checking that those
+callers and validator declarations agree, validating the message, and enforcing
+the result-document requirement. The shared-store configuration controls
+publication; declaring a contract does not enable uploads.
+
 ## Rules for file handling
 
 **Do**

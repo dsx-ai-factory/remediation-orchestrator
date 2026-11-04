@@ -103,6 +103,7 @@ go_library(
         "screentest_ui_touchless_pipeline.go",
         "screentest_workflow_ops.go",
         "touchless.go",
+        "validator_contract.go",
     ],
     embedsrcs = [
         "templates/cluster_overview.html",
@@ -330,6 +331,8 @@ go_test(
         "test_helpers_test.go",
         "testmain_test.go",
         "touchless_seam_test.go",
+        "validator_contract_test.go",
+        "validator_result_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":screentest"],

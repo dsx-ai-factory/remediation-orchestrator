@@ -542,6 +542,8 @@ type ValidatorResult struct {
 	KnownBadNodes  map[string]string `json:"known_bad_nodes"`
 	SkippedNodes   map[string]string `json:"skipped_nodes"`
 	NonFatalErrors []string          `json:"non_fatal_errors"`
+	// Workers open the reference so result-document bytes stay out of workflow payloads.
+	ResultRecord *scriptrt.File `json:"result_record,omitempty"`
 }
 
 type GroupResults struct {
