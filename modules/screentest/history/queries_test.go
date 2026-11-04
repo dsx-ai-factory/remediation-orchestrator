@@ -3362,3 +3362,90 @@ func TestPipelineResetDisownsAllThreeEvidenceReads(t *testing.T) {
 		t.Errorf("story read kept %v, want only the un-reset node", storyNodes)
 	}
 }
+
+// Two suites can dispatch the same validator. A reset that names one suite's phase must
+// disown that suite's history alone, and a read that names no phase must not see it, since
+// it cannot tell which suite the cutoff meant.
+func TestSuiteResetDisownsOnlyThatSuitesHistory(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	tenantUUID := uuid.New()
+	ctx := ctxForHistoryTenant(tenantUUID)
+	const (
+		script             = "dispatch.star"
+		workflow           = "dispatch_validator"
+		pipelineScript     = "pipeline.star"
+		pipelineEntrypoint = "pipeline_main"
+		nodeID             = "registry-suite-node"
+		resetSuite         = "gpu_burn"
+		keptSuite          = "nccl"
+	)
+	base := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	for i, suite := range []string{resetSuite, keptSuite} {
+		runID := "run-" + suite
+		seedRun(t, pool, tenantUUID, runID, script, workflow)
+		if err := Insert(ctx, pool, &ScreenTestHistory{
+			OrchestrationID:  int64(9300 + i),
+			OccurredAt:       base.Add(time.Duration(i) * time.Minute),
+			Hostname:         strptr("suite-node"),
+			DatacenterNodeID: strptr(nodeID),
+			EventType:        EventTypeFailed,
+			WorkflowID:       "wf-" + runID,
+			RunID:            runID,
+			TestKind:         "test",
+			PhaseName:        strptr(suite),
+		}); err != nil {
+			t.Fatalf("seed %s: %v", suite, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO screentest_pipeline_resets
+			(tenant_uuid, script_name, entrypoint_name, datacenter_node_id, created_by, reset_at,
+			 test_script_name, test_workflow_name, suite_name)
+		VALUES (@tenant_uuid, @pipeline_script, @pipeline_entrypoint, @node_id, 'tester', @reset_at,
+			@script, @workflow, @suite_name)`,
+		pgx.NamedArgs{
+			"tenant_uuid":         tenantUUID,
+			"pipeline_script":     pipelineScript,
+			"pipeline_entrypoint": pipelineEntrypoint,
+			"node_id":             nodeID,
+			"reset_at":            base.Add(30 * time.Minute),
+			"script":              script,
+			"workflow":            workflow,
+			"suite_name":          resetSuite,
+		}); err != nil {
+		t.Fatalf("insert suite reset: %v", err)
+	}
+
+	for _, tc := range []struct {
+		phaseName string
+		wantRuns  int
+	}{
+		{phaseName: resetSuite, wantRuns: 0},
+		{phaseName: keptSuite, wantRuns: 1},
+		{phaseName: "", wantRuns: 2},
+	} {
+		statuses, err := GetScreenTestStatusesByDatacenterNodeIDs(ctx, pool, script, workflow, []string{nodeID}, nil, 0, true,
+			pipelineScript, pipelineEntrypoint, nil, tc.phaseName)
+		if err != nil {
+			t.Fatalf("get_status at phase %q: %v", tc.phaseName, err)
+		}
+		gotRuns := 0
+		if status := statuses[nodeID]; status != nil {
+			gotRuns = status.NumberOfRuns
+		}
+		if gotRuns != tc.wantRuns {
+			t.Errorf("get_status at phase %q counted %d runs, want %d", tc.phaseName, gotRuns, tc.wantRuns)
+		}
+	}
+
+	latest, err := GetLatestStatusesPerRun(ctx, pool, []string{nodeID}, HistoryQueryOptions{
+		ApplyResets: true,
+		ResetScopes: []PipelineResetScope{{PipelineScriptName: pipelineScript, PipelineEntrypointName: pipelineEntrypoint}},
+	})
+	if err != nil {
+		t.Fatalf("GetLatestStatusesPerRun: %v", err)
+	}
+	if len(latest) != 1 || latest[0].PhaseName == nil || *latest[0].PhaseName != keptSuite {
+		t.Errorf("latest per run = %+v, want only the %s run", latest, keptSuite)
+	}
+}

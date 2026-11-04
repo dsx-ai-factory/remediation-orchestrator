@@ -155,3 +155,14 @@ func TestPipelineResetDomainTestBindingNamesTheRackInASubsetRefusal(t *testing.T
 		t.Errorf("reset = %+v, want nothing reset", run.testsReset)
 	}
 }
+
+func TestPipelineResetDomainTestBindingScopesTheResetToTheSuite(t *testing.T) {
+	call := `pipeline_reset_domain_test("%s", "%s", "example_screen_test.star", "screen_test_ran", "SNST", "h1", suite_name = "gpu_burn")`
+	run := runResetStarlark(t, resetBody(pipeline.TouchlessPipelineScope(), call))
+	if run.err != nil {
+		t.Fatalf("workflow failed: %v", run.err)
+	}
+	if len(run.testsReset) != 1 || len(run.testsReset[0].Tests) != 1 || run.testsReset[0].Tests[0].SuiteName != "gpu_burn" {
+		t.Errorf("reset = %+v, want one test scoped to suite gpu_burn", run.testsReset)
+	}
+}

@@ -288,6 +288,7 @@ go_library(
         "264_add_slurm_nodes_tenant_node_index.sql",
         "265_add_indexer_candidate_indexes.sql",
         "266_add_fitness_decision_target_identifiers.sql",
+        "267_add_suite_name_to_screentest_pipeline_resets.sql",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/schema",
     visibility = ["//visibility:public"],

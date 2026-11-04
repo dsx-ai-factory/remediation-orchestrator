@@ -56,6 +56,8 @@ type insertScreentestResetsArgs struct {
 	// TestWorkflowName must be the entrypoint-normalized form so it matches the get_status query.
 	TestScriptName   string
 	TestWorkflowName string
+	// SuiteName scopes a test cutoff to one suite; empty applies it in every suite
+	SuiteName string
 }
 
 // insertScreentestResets bulk-inserts a reset record for each datacenter_node_id with the
@@ -76,9 +78,9 @@ func insertScreentestResets(ctx context.Context, db pgConn, createdBy string, ar
 	// uq_screentest_pipeline_resets rather than accumulating duplicates. Distinct resets carry a
 	// different reset_at and still insert.
 	_, err := db.Exec(ctx, `
-		INSERT INTO screentest_pipeline_resets (tenant_uuid, script_name, entrypoint_name, datacenter_node_id, created_by, reset_at, test_script_name, test_workflow_name)
-		SELECT @tenant_uuid, @script_name, @entrypoint_name, unnest(@datacenter_node_ids::text[]), @created_by, @reset_at, @test_script_name, @test_workflow_name
-		ON CONFLICT (tenant_uuid, script_name, entrypoint_name, datacenter_node_id, reset_at, test_script_name, test_workflow_name) DO NOTHING`,
+		INSERT INTO screentest_pipeline_resets (tenant_uuid, script_name, entrypoint_name, datacenter_node_id, created_by, reset_at, test_script_name, test_workflow_name, suite_name)
+		SELECT @tenant_uuid, @script_name, @entrypoint_name, unnest(@datacenter_node_ids::text[]), @created_by, @reset_at, @test_script_name, @test_workflow_name, @suite_name
+		ON CONFLICT (tenant_uuid, script_name, entrypoint_name, datacenter_node_id, reset_at, test_script_name, test_workflow_name, suite_name) DO NOTHING`,
 		pgx.NamedArgs{
 			"tenant_uuid":         tenantUUID,
 			"script_name":         args.Scope.ScriptName,
@@ -88,6 +90,7 @@ func insertScreentestResets(ctx context.Context, db pgConn, createdBy string, ar
 			"reset_at":            args.ResetAt,
 			"test_script_name":    nilIfEmpty(args.TestScriptName),
 			"test_workflow_name":  nilIfEmpty(args.TestWorkflowName),
+			"suite_name":          nilIfEmpty(args.SuiteName),
 		})
 	if err != nil {
 		return fmt.Errorf("failed to insert screentest touchless resets: %w", err)
@@ -103,10 +106,21 @@ var ErrResetValidation = errors.New("reset validation failed")
 
 // ResetTest names one screen test a reset clears. WorkflowName may be given with or without
 // the screen test entrypoint prefix; the reset normalizes it before matching history or
-// writing the cutoff
+// writing the cutoff. SuiteName, when set, is the suite whose runs the reset clears; it is
+// matched against the history phase_name, since each dispatch suite runs as its own phase named
+// after the suite. The cutoff then applies to that suite alone, since several suites can share
+// one validator
 type ResetTest struct {
 	ScriptName   string
 	WorkflowName string
+	SuiteName    string
+}
+
+func (t ResetTest) label() string {
+	if t.SuiteName == "" {
+		return t.ScriptName + "/" + t.WorkflowName
+	}
+	return t.ScriptName + "/" + t.WorkflowName + " in suite " + t.SuiteName
 }
 
 // ResetPipelineTestsArgs holds the inputs for a test-level reset. ResetAt is pinned from
@@ -163,8 +177,12 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 		// normalize here rather than trusting the caller: get_status matches a cutoff against
 		// history by exact string equality, so an unprefixed name would write a row that matches
 		// nothing
-		normalized := ResetTest{ScriptName: test.ScriptName, WorkflowName: testnames.NormalizeTestWorkflowName(test.WorkflowName)}
-		hasHistory, historyErr := testTargetHasHistory(ctx, db, tenantUUID, args.DatacenterNodeIDs, normalized.ScriptName, normalized.WorkflowName)
+		normalized := ResetTest{
+			ScriptName:   test.ScriptName,
+			WorkflowName: testnames.NormalizeTestWorkflowName(test.WorkflowName),
+			SuiteName:    strings.TrimSpace(test.SuiteName),
+		}
+		hasHistory, historyErr := testTargetHasHistory(ctx, db, tenantUUID, args.DatacenterNodeIDs, normalized)
 		if historyErr != nil {
 			return nil, fmt.Errorf("reset pipeline test: %w", historyErr)
 		}
@@ -177,10 +195,10 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 	if len(resettable) == 0 {
 		names := make([]string, 0, len(unrun))
 		for _, test := range unrun {
-			names = append(names, test.ScriptName+"/"+test.WorkflowName)
+			names = append(names, test.label())
 		}
 		return nil, fmt.Errorf("reset pipeline test: %w: no screentest history for %s on the target nodes; "+
-			"check test_script_name and test_workflow_name", ErrResetValidation, strings.Join(names, ", "))
+			"check test_script_name, test_workflow_name and suite_name", ErrResetValidation, strings.Join(names, ", "))
 	}
 
 	tx, err := db.Begin(ctx)
@@ -205,6 +223,7 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 			CreatedBy:         createdBy,
 			TestScriptName:    test.ScriptName,
 			TestWorkflowName:  test.WorkflowName,
+			SuiteName:         test.SuiteName,
 		}); err != nil {
 			return nil, fmt.Errorf("reset pipeline test: %w", err)
 		}
@@ -224,8 +243,8 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 }
 
 // testTargetHasHistory reports whether the named screen test has recorded any history for the
-// target nodes. get_status matches a cutoff by exact (test_script_name, test_workflow_name)
-// equality, so a mistyped or wrongly-normalized target writes a row that matches nothing and the
+// target nodes, in the test's suite when it names one. get_status matches a cutoff by exact
+// (test_script_name, test_workflow_name, suite_name) equality, so a mistyped or wrongly-normalized target writes a row that matches nothing and the
 // reset reports success while re-running nothing. One matching node is enough: a node parked
 // IN_PROGRESS may not have emitted an event for the test yet, and rejecting the whole set for
 // that would fail a legitimate mid-phase reset.
@@ -236,7 +255,7 @@ func ResetPipelineTests(ctx context.Context, db txBeginner, createdBy string, ar
 //
 // Nothing in the reset writes screentest history, so this runs before the reset's transaction
 // opens rather than inside it: a mistyped target fails without locking any projection rows.
-func testTargetHasHistory(ctx context.Context, db pgConn, tenantUUID uuid.UUID, datacenterNodeIDs []string, testScriptName, testWorkflowName string) (bool, error) {
+func testTargetHasHistory(ctx context.Context, db pgConn, tenantUUID uuid.UUID, datacenterNodeIDs []string, test ResetTest) (bool, error) {
 	var exists bool
 	err := db.QueryRow(ctx, `
 		SELECT EXISTS (
@@ -244,6 +263,7 @@ func testTargetHasHistory(ctx context.Context, db pgConn, tenantUUID uuid.UUID, 
 			FROM screentest_history h
 			WHERE h.tenant_uuid = @tenant_uuid
 				AND h.datacenter_node_id = ANY(@datacenter_node_ids::text[])
+				AND (@suite_name = '' OR h.phase_name = @suite_name)
 				AND h.orchestration_id IN (
 					SELECT h2.orchestration_id
 					FROM screentest_history h2
@@ -256,8 +276,9 @@ func testTargetHasHistory(ctx context.Context, db pgConn, tenantUUID uuid.UUID, 
 		pgx.NamedArgs{
 			"tenant_uuid":         tenantUUID,
 			"datacenter_node_ids": datacenterNodeIDs,
-			"test_script_name":    testScriptName,
-			"test_workflow_name":  testWorkflowName,
+			"test_script_name":    test.ScriptName,
+			"test_workflow_name":  test.WorkflowName,
+			"suite_name":          test.SuiteName,
 		}).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("failed to check screentest history for test target: %w", err)

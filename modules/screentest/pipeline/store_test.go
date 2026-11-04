@@ -4526,6 +4526,59 @@ func TestResetPipelineTests_FailsWhenTestTargetHasNoHistory(t *testing.T) {
 	}
 }
 
+// a suite-scoped reset checks history under the suite's recorded phase name and writes that
+// name on the cutoff, so two suites sharing one validator reset apart
+func TestResetPipelineTests_ScopesTheCutoffToTheSuite(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.NewMaestroTestDB(t)
+	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), "00000000-0000-0000-0000-000000000001")
+	scope := PipelineScope{ScriptName: "e2e_touchless_pipeline.star", EntrypointName: "pipeline_main_live"}
+	tenantUUID, tenantErr := resolveTenantFromContext(ctx)
+	if tenantErr != nil {
+		t.Fatalf("resolve tenant: %v", tenantErr)
+	}
+	const nodeID = "test-cluster-topo72001-T01"
+	now := time.Date(2026, 7, 23, 0, 0, 0, 0, time.UTC)
+	seedTestHistory(t, ctx, pool, tenantUUID, nodeID, "dispatch_validator.star", "screen_test_dispatch", now)
+	if _, err := pool.Exec(ctx, `UPDATE screentest_history SET phase_name = @phase_name WHERE datacenter_node_id = @node_id`,
+		pgx.NamedArgs{"phase_name": "gpu_burn", "node_id": nodeID}); err != nil {
+		t.Fatalf("record suite phase: %v", err)
+	}
+	reset := func(suite string) error {
+		_, err := ResetPipelineTests(ctx, pool, "tester", ResetPipelineTestsArgs{
+			Scope: scope, Phase: PhaseMRST,
+			Tests:                   []ResetTest{{ScriptName: "dispatch_validator.star", WorkflowName: "dispatch", SuiteName: suite}},
+			DomainName:              "topo72001",
+			DatacenterNodeIDs:       []string{nodeID},
+			DatacenterNodeHostnames: map[string]string{nodeID: "test-node-01"},
+			ResetAt:                 now.Add(time.Hour), CreatedBy: "tester",
+		})
+		return err
+	}
+
+	// the validator ran, but never under this suite; a cutoff for it would match nothing
+	refused := reset("nccl")
+	if !errors.Is(refused, ErrResetValidation) || !strings.Contains(refused.Error(), "in suite nccl") {
+		t.Fatalf("err = %v, want a validation refusal naming suite nccl", refused)
+	}
+
+	if err := reset("gpu_burn"); err != nil {
+		t.Fatalf("reset suite gpu_burn: %v", err)
+	}
+	rows, err := pool.Query(ctx, `SELECT suite_name FROM screentest_pipeline_resets WHERE datacenter_node_id = @node_id`,
+		pgx.NamedArgs{"node_id": nodeID})
+	if err != nil {
+		t.Fatalf("read cutoffs: %v", err)
+	}
+	suites, err := pgx.CollectRows(rows, pgx.RowTo[*string])
+	if err != nil {
+		t.Fatalf("collect cutoffs: %v", err)
+	}
+	if len(suites) != 1 || suites[0] == nil || *suites[0] != "gpu_burn" {
+		t.Fatalf("cutoff suites = %v, want one row for gpu_burn", suites)
+	}
+}
+
 // a node advanced past the reset phase is admitted: the reset predicate is
 // status-agnostic, because the cutoff — not the projection's position — is
 // what disowns evidence, and a group relaunching a reset test behind a
@@ -4894,7 +4947,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	}
 
 	// a bad entry refuses the whole call before anything is written
-	if _, err := ResetPipelineTests(ctx, pool, "tester", args(ResetTest{"example_screen_test.star", "screen_test_ran"}, ResetTest{"example_screen_test.star", " "})); !errors.Is(err, ErrResetValidation) {
+	if _, err := ResetPipelineTests(ctx, pool, "tester", args(ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, ResetTest{ScriptName: "example_screen_test.star", WorkflowName: " "})); !errors.Is(err, ErrResetValidation) {
 		t.Fatalf("err = %v, want the malformed test refused", err)
 	}
 	if got := cutoffs(); got != 0 {
@@ -4902,7 +4955,7 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 	}
 
 	if _, err := ResetPipelineTests(ctx, pool, "tester", args(
-		ResetTest{"example_screen_test.star", "screen_test_ran"}, ResetTest{"example_screen_test.star", "screen_test_also_ran"}, ResetTest{"example_screen_test.star", "screen_test_never_ran"})); err != nil {
+		ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_ran"}, ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_also_ran"}, ResetTest{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"})); err != nil {
 		t.Fatalf("multi-test reset: %v", err)
 	}
 	if got := cutoffs(); got != 2 {
@@ -4914,8 +4967,8 @@ func TestResetPipelineTests_ValidatesBeforeWritingAndSkipsNoHistory(t *testing.T
 
 	// a call where no test has history is refused, whatever its length
 	for _, tests := range [][]ResetTest{
-		{{"example_screen_test.star", "screen_test_never_ran"}},
-		{{"example_screen_test.star", "screen_test_never_ran"}, {"example_screen_test.star", "screen_test_also_never_ran"}},
+		{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"}},
+		{{ScriptName: "example_screen_test.star", WorkflowName: "screen_test_never_ran"}, {ScriptName: "example_screen_test.star", WorkflowName: "screen_test_also_never_ran"}},
 	} {
 		if _, err := ResetPipelineTests(ctx, pool, "tester", args(tests...)); !errors.Is(err, ErrResetValidation) {
 			t.Errorf("no-history reset of %v err = %v, want it refused", tests, err)

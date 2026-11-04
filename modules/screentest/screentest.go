@@ -2431,11 +2431,12 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "hostname", Doc: "Any hostname in the target domain. The topology provider expands this to the domain's membership, or the rack's when rack_name is set."},
 				{Name: "node_subset", Doc: "Optional list of hostnames to restrict the reset to, within the domain, or the rack when rack_name is set. When set, every listed hostname must resolve in the node registry or the reset fails.", Optional: true, Default: []string{}},
 				{Name: "rack_name", Doc: "Optional rack within the domain. When set, the reset covers that rack's nodes alone (node_subset then narrows within the rack) and the markers name the rack; a rack with no nodes in the domain is refused.", Optional: true, Default: ""},
+				{Name: "suite_name", Doc: "Optional pipeline suite whose dispatch invocations ran the test. When set, the reset applies only to history recorded under that suite name, and get_status sees it only when called with phase_name set to that suite; a target with no history under that suite is refused. When empty, the reset applies to the test in every phase.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "result", Doc: "Reset result with domain_name, reset_hostnames, skipped, and reset_at."},
 			},
-			func(ctx workflow.Context, pipelineScriptName, pipelineEntrypointName, testScriptName, testWorkflowName, phase, hostname string, nodeSubset []string, rackName string) (*pipelineResetResult, error) {
+			func(ctx workflow.Context, pipelineScriptName, pipelineEntrypointName, testScriptName, testWorkflowName, phase, hostname string, nodeSubset []string, rackName, suiteName string) (*pipelineResetResult, error) {
 				if m.nodeRegistryProvider == nil {
 					return nil, fmt.Errorf("a node registry provider is required")
 				}
@@ -2521,7 +2522,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				resetRes, err := m.resetPipelineTestsFn(ctx, pipeline.ResetPipelineTestsArgs{
 					Scope:                   scope,
 					Phase:                   pipeline.PhaseType(phase),
-					Tests:                   []pipeline.ResetTest{{ScriptName: testScriptName, WorkflowName: testWorkflowName}},
+					Tests:                   []pipeline.ResetTest{{ScriptName: testScriptName, WorkflowName: testWorkflowName, SuiteName: suiteName}},
 					DomainName:              domainRes.DomainName,
 					RackName:                rackName,
 					DatacenterNodeIDs:       datacenterNodeIDs,

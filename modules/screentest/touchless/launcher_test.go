@@ -341,7 +341,8 @@ func TestLauncherValidatesDispatchContractBindingBeforeLaunch(t *testing.T) {
 }
 
 // the launcher hands the request's domain and rack and its nodes' ids and
-// hostnames to the store under the engine's identity
+// hostnames to the store under the engine's identity, and scopes a dispatch
+// suite's cutoff to the suite name its history records
 func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 	fake := &fakeScreentest{}
 	launcher := newScreentestLauncher(fake, validBindings())
@@ -349,7 +350,10 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 	var resetErr error
 	wf := func(ctx workflow.Context) error {
 		resetErr = launcher.ResetPhaseTest(ctx, liveScope(t), ResetPhaseTestRequest{
-			Phase: pipeline.PhaseSNST, Tests: []suite{{ScriptName: "st", WorkflowName: "snst"}},
+			Phase: pipeline.PhaseSNST, Tests: []suite{
+				{ScriptName: "st", WorkflowName: "snst"},
+				{SuiteName: "burn", ScriptName: "dispatch", WorkflowName: "validator", Invocations: []specInvocation{{}}},
+			},
 			Nodes: []NodeRef{
 				{DatacenterNodeID: "d-n1", Hostname: "n1", Domain: "dom1", Rack: "r1"},
 				{DatacenterNodeID: "d-n2", Hostname: "n2", Domain: "dom1", Rack: "r1"},
@@ -372,5 +376,12 @@ func TestLauncherPassesTheResetRequestThrough(t *testing.T) {
 	}
 	if !slices.Equal(got.DatacenterNodeIDs, []string{"d-n1", "d-n2"}) || got.DatacenterNodeHostnames["d-n2"] != "n2" {
 		t.Errorf("reset = %+v, want the unit's ids and hostnames", got)
+	}
+	wantTests := []pipeline.ResetTest{
+		{ScriptName: "st", WorkflowName: "snst"},
+		{ScriptName: "dispatch", WorkflowName: "validator", SuiteName: "burn"},
+	}
+	if !slices.Equal(got.Tests, wantTests) {
+		t.Errorf("reset tests = %+v, want %+v", got.Tests, wantTests)
 	}
 }

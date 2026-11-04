@@ -564,6 +564,9 @@ func buildHistoryEventsFilter(
 		}
 		args["pipeline_script_name"] = pipelineScriptName
 		args["pipeline_entrypoint_name"] = pipelineEntrypointName
+		// a suite-scoped cutoff belongs to the read that names that suite as its phase; a
+		// read with no phase sees only cutoffs that apply in every suite
+		args["reset_suite_name"] = phaseName
 		resetNodeFragment := ""
 		if !allNodes {
 			resetNodeFragment = `
@@ -578,7 +581,8 @@ func buildHistoryEventsFilter(
 		      AND entrypoint_name = @pipeline_entrypoint_name
 		      AND (
 		            test_script_name IS NULL
-		         OR (test_script_name = @script_name AND test_workflow_name = @entrypoint_name)
+		         OR (test_script_name = @script_name AND test_workflow_name = @entrypoint_name
+		             AND (suite_name IS NULL OR suite_name = @reset_suite_name))
 		          )
 		    GROUP BY datacenter_node_id
 		) r ON h.datacenter_node_id = r.datacenter_node_id`, resetNodeFragment)
@@ -1133,7 +1137,8 @@ func pipelineResetFilter(args pgx.NamedArgs, scopes []PipelineResetScope) (join,
 			  AND (
 				(reset.test_script_name IS NULL AND reset.test_workflow_name IS NULL)
 				OR (reset.test_script_name = screen_test.script_name
-					AND reset.test_workflow_name = screen_test.entrypoint_name)
+					AND reset.test_workflow_name = screen_test.entrypoint_name
+					AND (reset.suite_name IS NULL OR reset.suite_name = history.phase_name))
 			  )
 		))`, tagPredicate, scriptParameter, entrypointParameter))
 	}
