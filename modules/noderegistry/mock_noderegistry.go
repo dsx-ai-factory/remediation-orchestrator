@@ -4,6 +4,7 @@
 package noderegistry
 
 import (
+	"context"
 	"fmt"
 
 	"go.temporal.io/sdk/workflow"
@@ -20,6 +21,14 @@ type MockNodeRegistry struct {
 }
 
 func (m *MockNodeRegistry) GetNode(ctx workflow.Context, datacenterNodeID string) (*DatacenterNode, error) {
+	return m.getNode(datacenterNodeID)
+}
+
+func (m *MockNodeRegistry) GetNodeCtx(ctx context.Context, datacenterNodeID string) (*DatacenterNode, error) {
+	return m.getNode(datacenterNodeID)
+}
+
+func (m *MockNodeRegistry) getNode(datacenterNodeID string) (*DatacenterNode, error) {
 	if m.GetNodeErr != nil {
 		return nil, m.GetNodeErr
 	}
@@ -28,7 +37,7 @@ func (m *MockNodeRegistry) GetNode(ctx workflow.Context, datacenterNodeID string
 			return node, nil
 		}
 	}
-	return nil, fmt.Errorf("node not found in noderegistry for datacenter node ID %s", datacenterNodeID)
+	return nil, fmt.Errorf("%w for datacenter node ID %s", ErrNodeNotFound, datacenterNodeID)
 }
 
 func (m *MockNodeRegistry) ListNodes(ctx workflow.Context, page int, pageSize int) ([]*DatacenterNode, error) {

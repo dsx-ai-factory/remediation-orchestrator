@@ -4,6 +4,7 @@
 package noderegistry
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"testing"
@@ -117,7 +118,12 @@ func TestMockNodeRegistry(t *testing.T) {
 			})
 
 			node, err = registry.GetNode(ctx, "invalid")
-			assert.Equal(t, err, fmt.Errorf("node not found in noderegistry for datacenter node ID invalid"))
+			if !errors.Is(err, ErrNodeNotFound) {
+				t.Errorf("GetNode(invalid) error = %v, want ErrNodeNotFound", err)
+			}
+			if err == nil || err.Error() != "node not found in noderegistry for datacenter node ID invalid" {
+				t.Errorf("GetNode(invalid) error = %v, want node-not-found message", err)
+			}
 			assert.Nil(t, node)
 			return nil
 		})

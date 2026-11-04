@@ -5,6 +5,7 @@ package noderegistry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -582,6 +584,22 @@ func (n *Module) GetNode(ctx workflow.Context, datacenterNodeID string) (*Datace
 	}
 
 	return node.DatacenterNode, nil
+}
+
+// ErrNodeNotFound reports that the tenant has no node with the requested ID.
+var ErrNodeNotFound = errors.New("node not found in noderegistry")
+
+// GetNodeCtx reads the tenant's latest node record directly for callers already
+// executing in an activity, where scheduling another activity is unnecessary.
+func (n *Module) GetNodeCtx(ctx context.Context, datacenterNodeID string) (*DatacenterNode, error) {
+	result, err := n.store.getNodeByID(ctx, getNodeByIDArgs{DatacenterNodeID: datacenterNodeID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("%w: datacenter node ID %s", ErrNodeNotFound, datacenterNodeID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get node by ID: %w", err)
+	}
+	return result.DatacenterNode, nil
 }
 
 func (n *Module) ListNodes(ctx workflow.Context, page, pageSize int) ([]*DatacenterNode, error) {
