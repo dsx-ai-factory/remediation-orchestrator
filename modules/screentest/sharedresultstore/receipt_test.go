@@ -93,7 +93,7 @@ func TestIngestReceiptAllowsForwardCompatibleFieldsAndStoreIDs(t *testing.T) {
 		{"store permits whitespace ID", routes.RecordsPath, httpmodule.Response{StatusCode: 201, Body: strings.Replace(storedRecordResponse().Body, "arbitrary-record-id", " ", 1)}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if !validIngestReceipt(test.path, &test.response) {
+			if !confirmedIngestReceipt(test.path, &test.response, nil) {
 				t.Fatal("valid receiver receipt was rejected")
 			}
 		})
@@ -132,7 +132,7 @@ func TestPublishRejectsRedirectedLoginResponseFromHTTPActivity(t *testing.T) {
 			env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(t.Context(), registry)})
 			w := workertest.NewRecordingWorker()
 			httpModule, err := httpmodule.NewModule(&httpmodule.ModuleConfig{Auth: map[string]httpmodule.OAuthClientCredentials{
-				"uploader": {TokenURL: server.URL + "/token", ClientID: "synthetic-client", ClientSecret: "synthetic-secret", AllowedURLPrefixes: []string{server.URL + "/"}},
+				"uploader": {TokenURL: server.URL + "/token", ClientID: "synthetic-client", ClientSecret: "synthetic-secret", AllowedURLPrefixes: []string{"https://results.example.com", server.URL + "/"}},
 			}}, w)
 			if err != nil {
 				t.Fatal(err)

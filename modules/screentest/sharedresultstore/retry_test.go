@@ -108,7 +108,7 @@ func TestPublishRetriesWithinDedicatedActivity(t *testing.T) {
 			env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(t.Context(), registry)})
 			w := workertest.NewRecordingWorker()
 			httpModule, err := httpmodule.NewModule(&httpmodule.ModuleConfig{Auth: map[string]httpmodule.OAuthClientCredentials{
-				"uploader": {TokenURL: server.URL + "/token", ClientID: "synthetic-client", ClientSecret: "synthetic-secret", AllowedURLPrefixes: []string{server.URL}},
+				"uploader": {TokenURL: server.URL + "/token", ClientID: "synthetic-client", ClientSecret: "synthetic-secret", AllowedURLPrefixes: []string{"https://results.example.com", server.URL}},
 			}}, w)
 			if err != nil {
 				t.Fatal(err)

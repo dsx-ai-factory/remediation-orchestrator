@@ -10,7 +10,7 @@ These metrics are exported by the Remediation Orchestrator `screentest` module v
 ### Phase Duration Metric
 - **Name**: `maestro_screen_test_phase_duration_seconds`
 - **Type**: Histogram
-- **Description**: Duration of individual screen test phases
+- **Description**: Duration of individual screen test phases, excluding shared-store result publication after the phase completes
 - **Labels**:
   - `phase_name`: User-defined phase name. **Example values**: `"SNST"` (Single Node), `"MNST"` (Multi Node), `"MRST"` (Multi Rack), `"WLST"` (Workload), `"Collection"`, `"Housekeeping"`, `"Single Group"`
   - `script_name`: The Starlark script name (e.g., `"screen_test.star"`)
@@ -22,12 +22,12 @@ These metrics are exported by the Remediation Orchestrator `screentest` module v
 ### Total Duration Metric
 - **Name**: `maestro_screen_test_total_duration_seconds`
 - **Type**: Histogram
-- **Description**: Total duration of entire screen test workflows (all phases combined)
+- **Description**: Total duration of entire screen test workflows, including shared-store result publication
 - **Labels**:
   - `script_name`: The Starlark script name
   - `entrypoint_name`: The workflow entrypoint function name
   - `datacenter_name`: The name of the datacenter where the test ran
-  - `status`: The status of the workflow (`completed`, `failed`)
+  - `status`: The status of the workflow (`completed`, `failed`, `cancelled`)
 - **Histogram Buckets**: 300s (5m), 600s (10m), 1800s (30m), 3600s (1h), 7200s (2h), 14400s (4h), 28800s (8h), 43200s (12h), 86400s (24h), 172800s (48h)
 
 ### Orchestration Count Metric

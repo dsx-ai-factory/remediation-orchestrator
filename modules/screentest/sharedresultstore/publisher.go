@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,6 +30,7 @@ import (
 // both of the HTTP module's POST paths
 type filePoster interface {
 	HasAuthProfile(string) bool
+	ValidateAuthProfileURL(string, string) error
 	PostFile(context.Context, string, *scriptrt.File, map[string]string, string, string) (*httpmodule.Response, error)
 	Post(workflow.Context, string, string, map[string]string, string, string, bool) (*httpmodule.Response, error)
 }
@@ -37,7 +39,8 @@ type filePoster interface {
 // Omitting this configuration disables publishing.
 type Config struct {
 	// BaseURL includes the destination tenant query parameter.
-	BaseURL     string `toml:"base_url" json:"base_url"`
+	BaseURL string `toml:"base_url" json:"base_url"`
+	// AuthProfile selects the HTTP module's existing authentication and URL policy.
 	AuthProfile string `toml:"auth_profile" json:"auth_profile"`
 }
 
@@ -61,6 +64,27 @@ func (c Config) Validate() error {
 	return nil
 }
 
+// A blocked result path should be reported before tests run, without making
+// publication policy a prerequisite for module loading or workflow replay.
+func (p *Publisher) validateDestinations(config Config) error {
+	if err := config.Validate(); err != nil {
+		return err
+	}
+	if p.client == nil {
+		return fmt.Errorf("shared result-store publishing requires the HTTP module")
+	}
+	for _, path := range []string{routes.DispatchesPath, routes.RecordsPath} {
+		endpoint, err := url.JoinPath(config.BaseURL, path)
+		if err != nil {
+			return fmt.Errorf("build shared result-store URL: %w", err)
+		}
+		if err := p.client.ValidateAuthProfileURL(config.AuthProfile, endpoint); err != nil {
+			return fmt.Errorf("shared result-store destination %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
 // Publisher owns a result-store activity and its delivery policy while reusing
 // the HTTP module's file streaming and authentication.
 type Publisher struct {
@@ -70,10 +94,11 @@ type Publisher struct {
 }
 
 type publishActivityArgs struct {
-	URL         string         `json:"url"`
-	Path        string         `json:"path"`
-	AuthProfile string         `json:"auth_profile"`
-	Document    *scriptrt.File `json:"document"`
+	URL         string            `json:"url"`
+	Path        string            `json:"path"`
+	AuthProfile string            `json:"auth_profile"`
+	Document    *scriptrt.File    `json:"document"`
+	Identity    *DocumentIdentity `json:"identity,omitempty"`
 }
 
 type workflowConfig struct {
@@ -90,8 +115,8 @@ type ingestReceipt struct {
 
 // New constructs a publisher using the configured HTTP module. A nil
 // configuration disables publication and does not require an HTTP module.
-// Retain the HTTP module and auth profile while enabled publishing histories
-// may replay, even if publication is disabled for new executions.
+// Pending uploads enforce the current HTTP authentication and destination policy
+// inside the activity, independently of recorded workflow configuration.
 func New(config *Config, client filePoster, w worker.Worker) (*Publisher, error) {
 	// A disabled module can still replay an enabled recorded configuration;
 	// preserve a missing HTTP dependency as nil rather than a nil receiver.
@@ -131,6 +156,59 @@ func (p *Publisher) PublishRecord(ctx workflow.Context, document *scriptrt.File)
 	return p.publish(ctx, routes.RecordsPath, document)
 }
 
+// ConfigForExecution records the destination so activities before and after a
+// test use the same configuration, even across worker configuration changes.
+func (p *Publisher) ConfigForExecution(ctx workflow.Context) (*Config, error) {
+	config, err := p.configuration(ctx)
+	if err != nil || !config.Enabled {
+		return nil, err
+	}
+	if err := config.Config.Validate(); err != nil {
+		return nil, err
+	}
+	return &config.Config, nil
+}
+
+// PublishVerifiedDispatchInActivity posts a validated dispatch without persisting
+// an intermediate file. The caller owns retries, and the temporary file
+// reference is never returned in a workflow payload.
+func (p *Publisher) PublishVerifiedDispatchInActivity(ctx context.Context, config Config, contract string, identity DocumentIdentity) error {
+	if !ValidDocumentID(identity.ID) || !ValidContentHash(identity.ContentHash) {
+		return temporal.NewNonRetryableApplicationError("result-store document identity is invalid", "InvalidInput", nil)
+	}
+	if err := p.validateDestinations(config); err != nil {
+		return temporal.NewNonRetryableApplicationError(err.Error(), "ResultStoreInvalidConfiguration", nil)
+	}
+	endpoint, err := url.JoinPath(config.BaseURL, routes.DispatchesPath)
+	if err != nil {
+		return err
+	}
+	registry := scriptrt.NewFileSourceRegistry()
+	registry.Register("dispatch-publication", dispatchFileSource{contract: contract})
+	_, err = p.publishActivity(scriptrt.WithFileSourceRegistry(ctx, registry), publishActivityArgs{
+		URL: endpoint, Path: routes.DispatchesPath, AuthProfile: config.AuthProfile,
+		Document: scriptrt.NewFile("dispatch.json", "dispatch-publication", "dispatch"), Identity: &identity,
+	})
+	return err
+}
+
+type dispatchFileSource struct {
+	contract string
+}
+
+func (s dispatchFileSource) OpenFile(context.Context, string, string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(s.contract)), nil
+}
+
+// PublishVerifiedRecordTo uses the destination recorded before test execution,
+// so a rollout cannot send the result to a different store from its dispatch.
+func (p *Publisher) PublishVerifiedRecordTo(ctx workflow.Context, config Config, document *scriptrt.File, identity DocumentIdentity) error {
+	if err := config.Validate(); err != nil {
+		return err
+	}
+	return p.publishWithConfiguration(ctx, workflowConfig{Enabled: true, Config: config}, routes.RecordsPath, document, &identity)
+}
+
 func (p *Publisher) configuration(ctx workflow.Context) (workflowConfig, error) {
 	// Record the disabled state too, so a configuration rollout cannot introduce
 	// HTTP commands while replaying a workflow that originally skipped publishing.
@@ -152,14 +230,18 @@ func (p *Publisher) publish(ctx workflow.Context, path string, document *scriptr
 	if err != nil {
 		return err
 	}
+	return p.publishWithConfiguration(ctx, config, path, document, nil)
+}
+
+func (p *Publisher) publishWithConfiguration(ctx workflow.Context, config workflowConfig, path string, document *scriptrt.File, identity *DocumentIdentity) error {
 	if !config.Enabled {
 		return nil
 	}
 	if document == nil {
 		return temporal.NewNonRetryableApplicationError("result-store document is required", "InvalidInput", nil)
 	}
-	if p.client == nil {
-		return fmt.Errorf("shared result-store publishing requires the HTTP module")
+	if identity != nil && (!ValidDocumentID(identity.ID) || !ValidContentHash(identity.ContentHash)) {
+		return temporal.NewNonRetryableApplicationError("result-store document identity is invalid", "InvalidInput", nil)
 	}
 	endpoint, err := url.JoinPath(config.Config.BaseURL, path)
 	if err != nil {
@@ -168,6 +250,7 @@ func (p *Publisher) publish(ctx workflow.Context, path string, document *scriptr
 
 	_, err = p.publishFn(ctx, publishActivityArgs{
 		URL: endpoint, Path: path, AuthProfile: config.Config.AuthProfile, Document: document,
+		Identity: identity,
 	}).Get(ctx)
 	if err != nil {
 		return fmt.Errorf("publish result-store document: %w", err)
@@ -179,6 +262,12 @@ func (p *Publisher) publishActivity(ctx context.Context, args publishActivityArg
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if p.client == nil {
+		return nil, temporal.NewNonRetryableApplicationError("shared result-store publishing requires the HTTP module", "ResultStoreInvalidConfiguration", nil)
+	}
+	if !p.client.HasAuthProfile(args.AuthProfile) {
+		return nil, temporal.NewNonRetryableApplicationError(fmt.Sprintf("shared result-store auth_profile %q is not configured in the HTTP module", args.AuthProfile), "ResultStoreInvalidConfiguration", nil)
+	}
 	response, err := p.client.PostFile(ctx, args.URL, args.Document, nil, args.AuthProfile, "application/json")
 	if err != nil {
 		return nil, err
@@ -187,9 +276,12 @@ func (p *Publisher) publishActivity(ctx context.Context, args publishActivityArg
 		return nil, fmt.Errorf("HTTP module returned no response")
 	}
 	if response.StatusCode == http.StatusOK || response.StatusCode == http.StatusCreated {
-		if !validIngestReceipt(args.Path, response) {
+		if !confirmedIngestReceipt(args.Path, response, args.Identity) {
 			return nil, temporal.NewNonRetryableApplicationError("response did not confirm storage", "ResultStoreInvalidReceipt", nil)
 		}
+		return &struct{}{}, nil
+	}
+	if args.Identity != nil && args.Path == routes.RecordsPath && response.StatusCode == http.StatusConflict && confirmsStoredRecord(response.Body, args.Identity.ContentHash) {
 		return &struct{}{}, nil
 	}
 	message := fmt.Sprintf("publish result-store document: HTTP status %d", response.StatusCode)
@@ -209,10 +301,7 @@ func publishRetryPolicy() *temporal.RetryPolicy {
 	}
 }
 
-// Redirects can produce login pages with HTTP 200. Validate the receiver's
-// acknowledgement shape without reopening the file; this does not correlate
-// its receipt ID or hash with the uploaded document bytes.
-func validIngestReceipt(path string, response *httpmodule.Response) bool {
+func confirmedIngestReceipt(path string, response *httpmodule.Response, identity *DocumentIdentity) bool {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(response.Body), &fields); err != nil || fields == nil {
 		return false
@@ -233,22 +322,30 @@ func validIngestReceipt(path string, response *httpmodule.Response) bool {
 			}
 		}
 	}
-	if len(receipt.ContentHash) != len("sha256:")+64 || !strings.HasPrefix(receipt.ContentHash, "sha256:") {
+	if !ValidContentHash(receipt.ContentHash) || identity != nil && receipt.ContentHash != identity.ContentHash {
 		return false
 	}
-	for _, digit := range receipt.ContentHash[len("sha256:"):] {
-		if (digit < '0' || digit > '9') && (digit < 'a' || digit > 'f') {
-			return false
-		}
-	}
-	validID := func(id string) bool { return id != "" && len(id) <= 256 && !strings.ContainsRune(id, '\x00') }
 	switch path {
 	case routes.RecordsPath:
-		return response.StatusCode == http.StatusCreated && receipt.Status == "stored" && validID(receipt.RecordID) && receipt.MessageID == ""
+		return response.StatusCode == http.StatusCreated && receipt.Status == "stored" && ValidDocumentID(receipt.RecordID) && receipt.MessageID == "" && (identity == nil || receipt.RecordID == identity.ID)
 	case routes.DispatchesPath:
 		statusMatches := response.StatusCode == http.StatusCreated && receipt.Status == "stored" || response.StatusCode == http.StatusOK && receipt.Status == "duplicate"
-		return statusMatches && validID(receipt.MessageID) && receipt.RecordID == ""
+		return statusMatches && ValidDocumentID(receipt.MessageID) && receipt.RecordID == "" && (identity == nil || receipt.MessageID == identity.ID)
 	default:
 		return false
 	}
+}
+
+// The record endpoint reports duplicates and conflicting content with the same
+// HTTP status. Only a matching canonical hash proves the submitted record is kept.
+func confirmsStoredRecord(body, expectedHash string) bool {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &fields); err != nil || fields == nil {
+		return false
+	}
+	var storedHash string
+	if err := json.Unmarshal(fields["stored_content_hash"], &storedHash); err != nil {
+		return false
+	}
+	return ValidContentHash(storedHash) && storedHash == expectedHash
 }

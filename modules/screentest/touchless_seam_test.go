@@ -86,9 +86,10 @@ func testTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T, multitenant boo
 			resolveArgs = args
 			return &screenTestOptions{
 				ScriptID:     scriptID,
+				Contract:     ContractDispatch,
 				LaunchArgs:   maps.Clone(defaults),
 				PhaseConfigs: []*FixedPhaseConfig{{PhaseName: "Contract", PhaseType: fixedPhaseTypeSingle}},
-				NodeLockMode: NodeLockBestEffort,
+				NodeLockMode: NodeLockAllOrNothing,
 			}, nil
 		},
 		activity.RegisterOptions{Name: "screentest/resolve_screen_test_options"},
@@ -232,7 +233,7 @@ func testTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T, multitenant boo
 	if contract == "" || !reflect.DeepEqual(got.LaunchArgs, wantArgs) {
 		t.Errorf("child launch args = %v, want %v", got.LaunchArgs, wantArgs)
 	}
-	if got.MaxParallelTests != 4 || got.SieveConfig != nil || got.NodeLockMode != NodeLockBestEffort ||
+	if got.MaxParallelTests != 4 || got.SieveConfig != nil || got.NodeLockMode != NodeLockAllOrNothing ||
 		len(got.FixedPhaseConfigs) != 1 || got.FixedPhaseConfigs[0].PhaseType != fixedPhaseTypeSingle || !slices.Equal(got.Tags, launchTags) {
 		t.Errorf("child options = %+v, want registered grouping and lock mode, sieve disabled, requested parallelism and tags", got)
 	}
@@ -262,26 +263,35 @@ func TestDispatchSuiteValidatorPreservesPresets(t *testing.T) {
 	}
 }
 
-func TestTouchlessSeamValidatesDispatchShapeDuringResolution(t *testing.T) {
+func TestTouchlessSeamValidatesDispatchPresetDuringResolution(t *testing.T) {
 	tests := []struct {
-		name      string
-		dispatch  bool
-		phases    []*FixedPhaseConfig
-		wantError bool
+		name            string
+		acceptsDispatch bool
+		contract        ValidatorContract
+		phases          []*FixedPhaseConfig
+		recorded        bool
+		wantError       string
 	}{
-		{name: "single dispatch phase", dispatch: true, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}}},
-		{name: "missing dispatch phase", dispatch: true, wantError: true},
-		{name: "nil dispatch phase", dispatch: true, phases: []*FixedPhaseConfig{nil}, wantError: true},
-		{name: "grouped dispatch phase", dispatch: true, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeIndividual}}, wantError: true},
-		{name: "multiple dispatch phases", dispatch: true, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}, {PhaseType: fixedPhaseTypeSingle}}, wantError: true},
+		{name: "single dispatch phase", acceptsDispatch: true, contract: ContractDispatch, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}}},
+		{name: "missing dispatch phase", acceptsDispatch: true, contract: ContractDispatch, wantError: "requires one single-group phase"},
+		{name: "nil dispatch phase", acceptsDispatch: true, contract: ContractDispatch, phases: []*FixedPhaseConfig{nil}, wantError: "requires one single-group phase"},
+		{name: "grouped dispatch phase", acceptsDispatch: true, contract: ContractDispatch, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeIndividual}}, wantError: "requires one single-group phase"},
+		{name: "multiple dispatch phases", acceptsDispatch: true, contract: ContractDispatch, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}, {PhaseType: fixedPhaseTypeSingle}}, wantError: "requires one single-group phase"},
+		{name: "argument without protocol declaration", acceptsDispatch: true, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}}, wantError: `requires contract="dispatch"`},
+		{name: "protocol without argument declaration", contract: ContractDispatch, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}}, wantError: `must declare launch argument "dispatch_contract"`},
+		{name: "recorded argument without protocol declaration", acceptsDispatch: true, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}}, recorded: true},
+		{name: "recorded protocol without argument declaration", contract: ContractDispatch, phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}}, recorded: true},
 		{name: "non-dispatch grouping unchanged", phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeIndividual}}},
 		{name: "non-dispatch phases unchanged", phases: []*FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}, {PhaseType: fixedPhaseTypeSingle}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			if tt.recorded {
+				env.OnGetVersion(sharedStoreExecutionChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion).Once()
+			}
 			launchArgs := map[string]any{}
-			if tt.dispatch {
+			if tt.acceptsDispatch {
 				launchArgs[dispatchContractLaunchArg] = "template"
 			}
 			m := &Module{
@@ -290,7 +300,7 @@ func TestTouchlessSeamValidatesDispatchShapeDuringResolution(t *testing.T) {
 			}
 			env.RegisterActivityWithOptions(
 				func(context.Context, resolveScreenTestOptionsArgs) (*screenTestOptions, error) {
-					return &screenTestOptions{LaunchArgs: launchArgs, PhaseConfigs: tt.phases}, nil
+					return &screenTestOptions{Contract: tt.contract, LaunchArgs: launchArgs, PhaseConfigs: tt.phases}, nil
 				},
 				activity.RegisterOptions{Name: "screentest/resolve_screen_test_options"},
 			)
@@ -301,8 +311,8 @@ func TestTouchlessSeamValidatesDispatchShapeDuringResolution(t *testing.T) {
 				return err
 			})
 			err := env.GetWorkflowError()
-			if tt.wantError {
-				if err == nil || !strings.Contains(err.Error(), "dispatch validator dispatch.star/dispatch requires one single-group phase") {
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) || !strings.Contains(err.Error(), "dispatch.star/dispatch") {
 					t.Fatalf("resolution error = %v, want incompatible dispatch preset rejected before launch", err)
 				}
 				if resolved.Handle() != nil {
@@ -317,6 +327,7 @@ func TestTouchlessSeamValidatesDispatchShapeDuringResolution(t *testing.T) {
 			if !ok || !reflect.DeepEqual(validator.phaseConfigs, tt.phases) {
 				t.Errorf("resolved validator = %#v, want the original phases", resolved.Handle())
 			}
+			env.AssertExpectations(t)
 		})
 	}
 }

@@ -519,6 +519,7 @@ func (m *Module) computeGroupingStrategies(ctx workflow.Context, configs []Fixed
 
 // PhaseRunInput is the input for a phase runner child workflow
 type PhaseRunInput struct {
+	ScreenTestRunID string `json:",omitempty"`
 	Tracker         *tracker.Phase
 	Groups          []*tracker.NodeGroup
 	Options         ScreenTestOptions
@@ -530,7 +531,8 @@ type PhaseRunInput struct {
 }
 
 type PhaseRunResult struct {
-	Results map[string]GroupResults `json:"results"`
+	Results             map[string]GroupResults    `json:"results"`
+	DispatchPublication *dispatchResultPublication `json:"dispatch_publication,omitempty"`
 }
 
 type ValidatorResult struct {

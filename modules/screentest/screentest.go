@@ -836,6 +836,9 @@ type Module struct {
 	tenantWorkflowExecutor *workflowexec.TenantExecutor
 
 	// Activity functions
+	validateDispatchContractFn        temporalutil.ExecuteActivityFunc[validateDispatchContractArgs, validatedDispatch]
+	publishDispatchFn                 temporalutil.ExecuteActivityFunc[publishDispatchArgs, struct{}]
+	prepareDispatchRecordFn           temporalutil.ExecuteActivityFunc[prepareDispatchRecordArgs, preparedDispatchRecord]
 	executeScreenTestWorkflowFn       temporalutil.ExecuteActivityFunc[executeScreenTestWorkflowArgs, executeScreenTestWorkflowResult]
 	executeScreenTestCanLaunchFn      temporalutil.ExecuteActivityFunc[executeScreenTestCanLaunchFnArgs, executeScreenTestCanLaunchFnResult]
 	resolveScreenTestOptionsFn        temporalutil.ExecuteActivityFunc[resolveScreenTestOptionsArgs, screenTestOptions]
@@ -1412,6 +1415,21 @@ func NewModule(
 
 	// Register activities
 	ha := &screentestActivities{module: hm}
+	dispatchDocuments := &dispatchDocumentActivities{
+		publisher: sharedResultStore,
+		getRun: func(ctx context.Context, runID string) (*ScreenTestRun, error) {
+			return GetScreenTestRun(ctx, pool, runID)
+		},
+	}
+	hm.validateDispatchContractFn = temporalutil.RegisterActivity(w, "screentest", "validate_dispatch_contract",
+		dispatchDocuments.validateDispatchContract, temporalutil.Timeout{StartToClose: 30 * time.Second, ScheduleToClose: time.Minute})
+	hm.publishDispatchFn = temporalutil.RegisterActivity(w, "screentest", "publish_dispatch",
+		dispatchDocuments.publishDispatch, temporalutil.Timeout{StartToClose: dispatchPublicationAttemptTimeout, ScheduleToClose: 30 * time.Second},
+		temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
+			InitialInterval: time.Second, BackoffCoefficient: 2, MaximumInterval: 2 * time.Second, MaximumAttempts: 3,
+		}))
+	hm.prepareDispatchRecordFn = temporalutil.RegisterActivity(w, "screentest", "prepare_dispatch_record",
+		dispatchDocuments.prepareDispatchRecord, temporalutil.Timeout{StartToClose: time.Minute, ScheduleToClose: 5 * time.Minute})
 	// Both activities can sweep every configured data hall serially (a fully
 	// paginated NICo read per hall plus the registry join), so they get the
 	// slow budget rather than DefaultFastTimeout's one-minute StartToClose.

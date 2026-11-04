@@ -368,6 +368,11 @@ callers and validator declarations agree, validating the message, and enforcing
 the result-document requirement. The shared-store configuration controls
 publication; declaring a contract does not enable uploads.
 
+The orchestration publishes result documents after recording the phase's test
+verdicts. Publication failures preserve those verdicts. Canceling the run during
+result publication cancels the orchestration without changing the completed
+phase or its test results.
+
 ## Rules for file handling
 
 **Do**

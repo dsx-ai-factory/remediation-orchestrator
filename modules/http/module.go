@@ -436,6 +436,16 @@ func (m *Module) HasAuthProfile(name string) bool {
 	return exists
 }
 
+// ValidateAuthProfileURL checks the profile's URL policy without minting a token
+// or sending a request. Activities can preflight multi-step delivery; each
+// request still enforces the same policy before sending credentials.
+func (m *Module) ValidateAuthProfileURL(name, rawURL string) error {
+	if !m.HasAuthProfile(name) {
+		return fmt.Errorf("http: unknown auth profile %q", name)
+	}
+	return m.sa.authorizeURL(name, rawURL)
+}
+
 func (m *Module) postRequest(ctx workflow.Context, url, body string, headers map[string]string, auth, contentType string, retryPolicy *RetryPolicy) (*Response, error) {
 	return m.postRequestWithSecrets(ctx, url, body, headers, auth, contentType, retryPolicy, "", nil)
 }

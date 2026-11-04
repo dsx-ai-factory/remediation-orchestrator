@@ -31,6 +31,11 @@ func loadValidatorContractEntrypoint(t *testing.T, args string) (*scriptrt.Entry
 	))
 	session, err := runtime.LoadScript(&scriptrt.Script{Name: "validator.star", Contents: fmt.Sprintf(`
 def validate(node_group, launch_args = None):
+    """Validate a node group.
+
+    Kwargs:
+        launch_args: dict[string:any], Launch arguments supplied by the caller.
+    """
     return {"result": True}
 
 screentest.validator(register_workflow(validate)%s)

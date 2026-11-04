@@ -29,7 +29,7 @@ func TestPhaseRunnerPreservesReadableResultFile(t *testing.T) {
 	const body = `{"record_id":"record-1"}`
 	file := scriptrt.NewFile("record.json", "results", "records/record-1.json")
 	file.Size = int64(len(body))
-	entrypoint, err := loadValidatorContractEntrypoint(t, `, contract="dispatch"`)
+	entrypoint, err := loadValidatorContractEntrypoint(t, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,9 +117,13 @@ func TestPhaseRunnerPreservesReadableResultFile(t *testing.T) {
 				recordEventFn:                    temporalutil.NewExecuteActivityFunc("screentest", "record_event", recordEvent, temporalutil.DefaultFastTimeout),
 			}
 			env.ExecuteWorkflow(m.PhaseRunnerWorkflow, PhaseRunInput{
-				Groups:    []*tracker.NodeGroup{{ID: "group-1", Nodes: []string{"node-1"}}},
-				PhaseName: "dispatch-suite",
-				Options:   ScreenTestOptions{ScriptName: entrypoint.ScriptName(), EntrypointName: entrypoint.Name()},
+				ScreenTestRunID: "file-result-run",
+				Groups:          []*tracker.NodeGroup{{ID: "group-1", Nodes: []string{"node-1"}}},
+				PhaseName:       "single",
+				Options: ScreenTestOptions{
+					ScriptName: entrypoint.ScriptName(), EntrypointName: entrypoint.Name(),
+					FixedPhaseConfigs: []FixedPhaseConfig{{PhaseName: "single", PhaseType: fixedPhaseTypeSingle}},
+				},
 			})
 			if workflowErr := env.GetWorkflowError(); workflowErr != nil {
 				t.Fatal(workflowErr)
@@ -127,6 +131,9 @@ func TestPhaseRunnerPreservesReadableResultFile(t *testing.T) {
 			var phaseResult PhaseRunResult
 			if resultErr := env.GetWorkflowResult(&phaseResult); resultErr != nil {
 				t.Fatal(resultErr)
+			}
+			if phaseResult.DispatchPublication != nil {
+				t.Fatalf("ordinary validator returned dispatch publication metadata: %+v", phaseResult.DispatchPublication)
 			}
 			result := phaseResult.Results["group-1"].ValidatorResult
 			if result == nil || result.Result != test.passed || result.ResultRecord == nil || *result.ResultRecord != *file {

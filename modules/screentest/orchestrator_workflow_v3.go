@@ -380,6 +380,7 @@ func ScreenTestOrchestrationWorkflow_v3(ctx workflow.Context, module *Module, op
 		}
 
 		phaseInput := PhaseRunInput{
+			ScreenTestRunID: runID,
 			Tracker:         phase,
 			Groups:          phase.Groups,
 			Options:         options,
@@ -453,7 +454,6 @@ func ScreenTestOrchestrationWorkflow_v3(ctx workflow.Context, module *Module, op
 			phaseTiming[phaseNumStr].Duration = duration
 			phaseTiming[phaseNumStr].Status = "failed"
 
-			// Record phase duration metric for failed phase
 			if module.metrics != nil && !workflow.IsReplaying(ctx) {
 				phaseType := phaseTypesByName[phase.Name]
 				normalizedPhaseName := normalizeScreenTestPhaseName(phaseType, phase.Name)
@@ -481,6 +481,9 @@ func ScreenTestOrchestrationWorkflow_v3(ctx workflow.Context, module *Module, op
 
 			// Checkpoint: record phase failure
 			module.checkpointPhaseRunEnd(ctx, phaseRunIDs[phaseNumStr], phase, ScreenTestRunStatusFailed)
+			if isDispatchPreflightFailure(err) {
+				return fmt.Errorf("phase %d failed before validation: %w", phaseNum, err)
+			}
 
 			// Without this, tracker_state returns groups as Pending while the phase detail
 			// (which reads the child workflow's phase_result query) returns them as Failed —
@@ -527,6 +530,12 @@ func ScreenTestOrchestrationWorkflow_v3(ctx workflow.Context, module *Module, op
 		// Checkpoint: persist run state after each completed phase
 		if _, err := module.checkpointScreentestRunFn(ctx, buildCheckpointScreentestRunArgs(ctx, runID, nil, trk)).Get(ctx); err != nil {
 			workflow.GetLogger(ctx).Warn("failed to persist phase checkpoint", "run_id", runID, "phase", phaseNum, "error", err)
+		}
+
+		// Delivery follows test settlement so cancellation cannot turn a completed
+		// validator result into a phase or group execution failure.
+		if err := module.publishPhaseDispatchResults(ctx, phaseResult); err != nil {
+			return err
 		}
 
 		phaseNum++

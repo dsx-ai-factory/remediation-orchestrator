@@ -36,6 +36,7 @@ func childTenantIdentityFromContext(ctx workflow.Context) (tenantID, tenantUUID 
 func PhaseRunnerWorkflow_v1(ctx workflow.Context, m *Module, input PhaseRunInput) (PhaseRunResult, error) {
 	logger := workflow.GetLogger(ctx)
 	results := make(map[string]GroupResults)
+	dispatchPreflightFailed := false
 	startedGroups := make(map[string]bool)
 	nodeGroupRunIDs := map[string]int64{}
 	nodeGroupScheduledRows := make(map[string]NodeGroupRunRow)
@@ -95,7 +96,7 @@ func PhaseRunnerWorkflow_v1(ctx workflow.Context, m *Module, input PhaseRunInput
 		}
 
 		// After phase completion, record phase result
-		phaseFailed := false
+		phaseFailed := dispatchPreflightFailed
 		if !phaseCanceled {
 			// Check if any groups failed
 			for _, group := range input.Groups {
@@ -134,8 +135,19 @@ func PhaseRunnerWorkflow_v1(ctx workflow.Context, m *Module, input PhaseRunInput
 	if err != nil {
 		return PhaseRunResult{}, fmt.Errorf("failed to get validation entrypoint: %w", err)
 	}
-
 	scriptID := validationEntrypoint.ScriptID()
+	declaredContract, contractErr := scriptrt.GetOptionalEntrypointOpt[ValidatorContract](validationEntrypoint, ScreenTestContractOptionsKey)
+	if contractErr != nil {
+		return PhaseRunResult{}, fmt.Errorf("read validator contract: %w", contractErr)
+	}
+	var resultPublication *dispatchResultPublication
+	if *declaredContract == ContractDispatch && sharedStoreExecutionEnabled(ctx) {
+		resultPublication, err = m.prepareDispatchExecution(ctx, input)
+		if err != nil {
+			dispatchPreflightFailed = true
+			return PhaseRunResult{}, newDispatchPreflightFailure(err)
+		}
+	}
 
 	logger.Info("resolved validation entrypoint for phase",
 		"entrypoint_name", validationEntrypoint.Name(),
@@ -540,5 +552,8 @@ func PhaseRunnerWorkflow_v1(ctx workflow.Context, m *Module, input PhaseRunInput
 	}
 
 	combinedChildWorkflowErr := errors.Join(childWorkflowErrs...)
-	return PhaseRunResult{Results: results}, combinedChildWorkflowErr
+	return PhaseRunResult{
+		Results:             results,
+		DispatchPublication: resultPublication,
+	}, combinedChildWorkflowErr
 }

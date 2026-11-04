@@ -34,7 +34,16 @@ func (s TouchlessSeam) ResolveScreenTest(ctx workflow.Context, scriptName, workf
 		return touchless.ResolvedScreenTest{}, err
 	}
 	declaredLaunchArgs := validator.DeclaredLaunchArgNames()
-	if slices.Contains(declaredLaunchArgs, dispatchContractLaunchArg) &&
+	acceptsDispatch := slices.Contains(declaredLaunchArgs, dispatchContractLaunchArg)
+	declaresDispatch := validator.Contract() == ContractDispatch
+	// Recorded ticks can resolve validators registered before protocol declarations.
+	if acceptsDispatch != declaresDispatch && sharedStoreExecutionEnabled(ctx) {
+		if acceptsDispatch {
+			return touchless.ResolvedScreenTest{}, fmt.Errorf("validator %s/%s declares launch argument %q but requires contract=%q for dispatch suites", scriptName, workflowName, dispatchContractLaunchArg, ContractDispatch)
+		}
+		return touchless.ResolvedScreenTest{}, fmt.Errorf("dispatch validator %s/%s must declare launch argument %q", scriptName, workflowName, dispatchContractLaunchArg)
+	}
+	if acceptsDispatch &&
 		(len(validator.phaseConfigs) != 1 || validator.phaseConfigs[0] == nil || validator.phaseConfigs[0].PhaseType != fixedPhaseTypeSingle) {
 		return touchless.ResolvedScreenTest{}, fmt.Errorf("dispatch validator %s/%s requires one single-group phase", scriptName, workflowName)
 	}
