@@ -19,7 +19,6 @@ go_library(
     deps = [
         "//sdk/auth/authz",
         "//sdk/auth/rbac",
-        "//sdk/auth/token",
         "@io_opentelemetry_go_otel//:otel",
         "@io_opentelemetry_go_otel//attribute",
         "@io_opentelemetry_go_otel_metric//:metric",

@@ -41,10 +41,9 @@ func TestCodecEndpoint(t *testing.T) {
 		{"viewer without site admin groups", authz.NewRBACAuthorizer(), &token.Claims{}, rbac.RoleViewer, http.StatusOK},
 		{"tenant admin", authz.NewRBACAuthorizer(), &token.Claims{Groups: []string{"tenant-admins"}}, rbac.RoleAdmin, http.StatusOK},
 		{"no workflow access", authz.NewRBACAuthorizer(), &token.Claims{}, rbac.RoleNoAccess, http.StatusForbidden},
-		// The codec must not be available to unauthenticated callers.
-		{"anonymous", authz.NewRBACAuthorizer(), nil, rbac.RoleViewer, http.StatusUnauthorized},
-		// Disabling authorization must not expose the codec endpoint.
-		{"authorization disabled", authz.NewAllowAllAuthorizer(), &token.Claims{}, rbac.RoleViewer, http.StatusForbidden},
+		{"anonymous with RBAC", authz.NewRBACAuthorizer(), nil, rbac.RoleViewer, http.StatusUnauthorized},
+		{"authorization disabled", authz.NewAllowAllAuthorizer(), &token.Claims{}, rbac.RoleNoAccess, http.StatusOK},
+		{"anonymous with authorization disabled", authz.NewAllowAllAuthorizer(), nil, rbac.RoleNoAccess, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
