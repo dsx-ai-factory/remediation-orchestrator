@@ -183,6 +183,13 @@ func parseResponse(thread *starlark.Thread, value starlark.Value) (httpResponse,
 }
 
 func (f *httpFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Go passes the HTTP/2 connection preface to the handler. A gRPC client
+	// that reconnects to a port the fake now holds sends it, and the test did
+	// not make that request.
+	if r.Method == "PRI" && r.URL.Path == "*" && r.ProtoMajor == 2 {
+		http.Error(w, "HTTP/2 is not supported", http.StatusHTTPVersionNotSupported)
+		return
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

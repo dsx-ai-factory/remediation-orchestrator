@@ -6,6 +6,9 @@ package scripttest
 import (
 	"io"
 	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -178,5 +181,33 @@ func TestHTTPFakeCanonicalHeaders(t *testing.T) {
 	}
 	if want := map[string]string{"Content-Type": "text/plain"}; !maps.Equal(response.headers, want) {
 		t.Fatalf("got %v, want %v", response.headers, want)
+	}
+}
+
+func TestHTTPFakeIgnoresHTTP2Preface(t *testing.T) {
+	fake := &httpFake{routes: []*httpRoute{{key: "GET /ok", method: "GET", path: "/ok", responses: []httpResponse{{status: http.StatusOK}}}}}
+	fake.server = httptest.NewServer(fake)
+	defer fake.server.Close()
+
+	conn, err := net.Dial("tcp", fake.server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.WriteString(conn, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.ReadAll(conn); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	response, err := http.Get(fake.server.URL + "/ok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+
+	if len(fake.requests) != 1 || fake.requests[0].route != "GET /ok" {
+		t.Fatalf("got requests %+v, want only GET /ok", fake.requests)
 	}
 }
