@@ -18,14 +18,16 @@ func TestIsSlurmConfigFrozen(t *testing.T) {
 	const clusters = `[{"childType":"SlurmWlmCluster","etc":"/slurm/test","primaryServer":"` + controller + `"}]`
 	const frozen = `[{"ref_device_uuid":"` + controller + `","path":"/slurm/test/slurm.conf","frozen":true}]`
 	for _, tt := range []struct {
-		name     string
-		clusters string
-		files    string
-		failCall string
-		want     bool
-		wantErr  bool
+		name         string
+		configFrozen bool
+		clusters     string
+		files        string
+		failCall     string
+		want         bool
+		wantErr      bool
 	}{
 		{name: "frozen", clusters: clusters, files: frozen, want: true},
+		{name: "configured frozen", configFrozen: true, want: true},
 		{name: "unfrozen", clusters: clusters, files: `[{"ref_device_uuid":"` + controller + `","path":"/slurm/test/slurm.conf","frozen":false}]`},
 		{name: "no Slurm cluster", clusters: `[]`, wantErr: true},
 		{name: "multiple Slurm clusters", clusters: `[{"childType":"SlurmWlmCluster"},{"childType":"SlurmWlmCluster"}]`, wantErr: true},
@@ -73,7 +75,7 @@ func TestIsSlurmConfigFrozen(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			bcma := &bcmActivities{cachedClient: server.Client(), baseURL: server.URL}
+			bcma := &bcmActivities{cachedClient: server.Client(), baseURL: server.URL, config: ModuleConfig{SlurmConfigFrozen: tt.configFrozen}}
 			result, err := bcma.isSlurmConfigFrozen(context.Background(), isSlurmConfigFrozenArgs{})
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("error = %v, wantErr = %v", err, tt.wantErr)
@@ -81,7 +83,11 @@ func TestIsSlurmConfigFrozen(t *testing.T) {
 			if err == nil && (result == nil || result.Frozen != tt.want) {
 				t.Fatalf("result = %+v, want Frozen = %v", result, tt.want)
 			}
-			if err == nil && !reflect.DeepEqual(calls, []string{"getWlmClusters", "getFileWriteInfo"}) {
+			wantCalls := []string{"getWlmClusters", "getFileWriteInfo"}
+			if tt.configFrozen {
+				wantCalls = nil
+			}
+			if err == nil && !reflect.DeepEqual(calls, wantCalls) {
 				t.Fatalf("calls = %v", calls)
 			}
 		})

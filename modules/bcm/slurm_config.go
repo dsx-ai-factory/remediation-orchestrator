@@ -18,6 +18,9 @@ type isSlurmConfigFrozenResult struct {
 }
 
 func (bcma *bcmActivities) isSlurmConfigFrozen(ctx context.Context, _ isSlurmConfigFrozenArgs) (*isSlurmConfigFrozenResult, error) {
+	if bcma.config.SlurmConfigFrozen {
+		return &isSlurmConfigFrozenResult{Frozen: true}, nil
+	}
 	resp, err := bcma.invokeRPC(ctx, "cmjob", "getWlmClusters", []interface{}{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get BCM workload managers: %w", err)

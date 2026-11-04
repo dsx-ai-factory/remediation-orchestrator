@@ -221,6 +221,9 @@ type ModuleConfig struct {
 	// OciFabricDiscoveryInterval is the interval between discovery runs (e.g. "15m", "1h").
 	// Required when enable_oci_fabric_discovery_schedule is set.
 	OciFabricDiscoveryInterval string `toml:"oci_fabric_discovery_interval"`
+	// SlurmConfigFrozen reports slurm.conf as frozen without asking BCM, for clusters
+	// that freeze it in a way BCM's file write status does not show.
+	SlurmConfigFrozen bool `toml:"slurm_config_frozen"`
 }
 
 func (bcmc ModuleConfig) Validate() error {
@@ -1327,9 +1330,9 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"is_slurm_config_frozen": scriptrt.MakeStarFn(
-			"Check whether BCM has frozen slurm.conf on the primary Slurm controller. Requires exactly one Slurm workload manager. Fails if its file status is missing or ambiguous. Example: bcm.is_slurm_config_frozen().",
+			"Return true when the module config sets slurm_config_frozen. Otherwise check whether BCM has frozen slurm.conf on the primary Slurm controller. Requires exactly one Slurm workload manager. Fails if its file status is missing or ambiguous. Example: bcm.is_slurm_config_frozen().",
 			[]scriptrt.Param{},
-			[]scriptrt.Return{{Name: "frozen", Doc: "True if BCM reports slurm.conf as frozen, false if it reports the file as managed."}},
+			[]scriptrt.Return{{Name: "frozen", Doc: "True if slurm_config_frozen is set or BCM reports slurm.conf as frozen, false if BCM reports the file as managed."}},
 			func(ctx workflow.Context) (bool, error) {
 				result, err := m.isSlurmConfigFrozenFn(ctx, isSlurmConfigFrozenArgs{}).Get(ctx)
 				if err != nil {
