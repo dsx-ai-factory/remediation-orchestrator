@@ -55,3 +55,50 @@ func TestCompressionIncludesMetadataOverhead(t *testing.T) {
 		t.Fatal("compression kept a payload that did not save space including metadata")
 	}
 }
+
+// Reused compressors must write payloads that the SDK zlib codec, which still
+// decodes them, turns back into the originals.
+func TestSDKCodecDecodesCompression(t *testing.T) {
+	var payloads []*commonpb.Payload
+	for _, value := range []string{strings.Repeat("node-registry-data", 1000), strings.Repeat("ssh", 100)} {
+		payload, err := converter.GetDefaultDataConverter().ToPayload(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		payloads = append(payloads, payload)
+	}
+	encoded, err := newCodec(true, sourceSDK).Encode(payloads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := converter.NewZlibCodec(converter.ZlibCodecOptions{}).Decode(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, payload := range payloads {
+		if string(encoded[i].Metadata[converter.MetadataEncoding]) != "binary/zlib" {
+			t.Fatalf("payload %d was not compressed", i)
+		}
+		if !proto.Equal(decoded[i], payload) {
+			t.Fatalf("payload %d did not decode back through the SDK zlib codec", i)
+		}
+	}
+}
+
+func BenchmarkEncode(b *testing.B) {
+	for name, value := range map[string]any{"side_effect_id": int64(7), "text": strings.Repeat("node-registry-data", 1000)} {
+		b.Run(name, func(b *testing.B) {
+			payload, err := converter.GetDefaultDataConverter().ToPayload(value)
+			if err != nil {
+				b.Fatal(err)
+			}
+			codec := newCodec(true, sourceSDK)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := codec.Encode([]*commonpb.Payload{payload}); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

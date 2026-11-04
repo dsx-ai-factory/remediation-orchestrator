@@ -6,7 +6,11 @@
 package temporalcodec
 
 import (
+	"bytes"
+	"compress/zlib"
 	"fmt"
+	"io"
+	"sync"
 	"time"
 
 	commonpb "go.temporal.io/api/common/v1"
@@ -16,7 +20,7 @@ import (
 
 type payloadCodec struct {
 	compress     bool
-	zlib         converter.PayloadCodec
+	decoder      converter.PayloadCodec
 	source       string
 	metrics      func() (*codecMetrics, error)
 	activityType string
@@ -26,7 +30,7 @@ type payloadCodec struct {
 func newCodec(compress bool, source string) *payloadCodec {
 	return &payloadCodec{
 		compress: compress,
-		zlib:     converter.NewZlibCodec(converter.ZlibCodecOptions{}),
+		decoder:  converter.NewZlibCodec(converter.ZlibCodecOptions{}),
 		source:   source,
 		metrics:  loadMetrics,
 	}
@@ -59,29 +63,70 @@ func (c *payloadCodec) Encode(payloads []*commonpb.Payload) (encoded []*commonpb
 	start := time.Now()
 	defer func() { m.recordOperation(c.source, "encode", start, err) }()
 
-	encoded = payloads
-	if c.compress {
-		encoded, err = c.zlib.Encode(payloads)
-		if err != nil {
-			return nil, err
+	if !c.compress {
+		for _, p := range payloads {
+			size := proto.Size(p)
+			m.recordPayload(c.source, "disabled", c.activityType, c.workflowType, size, size)
 		}
+		return payloads, nil
+	}
+	encoded, sizes, err := zlibEncode(payloads)
+	if err != nil {
+		return nil, err
 	}
 	for i, payload := range encoded {
-		before, after := proto.Size(payloads[i]), proto.Size(payload)
-		outcome := "disabled"
-		if c.compress {
-			outcome = "compressed"
-			// Include the encoding metadata in the size comparison: tiny payloads
-			// can otherwise grow even when their compressed data is smaller.
-			if after >= before {
-				encoded[i] = payloads[i]
-				after = before
-				outcome = "not_smaller"
-			}
+		outcome := "compressed"
+		if payload == payloads[i] {
+			outcome = "not_smaller"
 		}
-		m.recordPayload(c.source, outcome, c.activityType, c.workflowType, before, after)
+		m.recordPayload(c.source, outcome, c.activityType, c.workflowType, sizes[i].before, sizes[i].after)
 	}
 	return encoded, nil
+}
+
+type payloadSize struct{ before, after int }
+
+// zlibWriters reuses compressors because the SDK zlib codec builds one per
+// payload, and workflow replays re-encode every activity input and side effect.
+var zlibWriters = sync.Pool{New: func() any { return zlib.NewWriter(nil) }}
+
+// zlibEncode writes the SDK zlib codec's format. It keeps each original payload
+// that compression does not make smaller, and returns each payload's size
+// before and after encoding so Encode does not size them again.
+func zlibEncode(payloads []*commonpb.Payload) ([]*commonpb.Payload, []payloadSize, error) {
+	w := zlibWriters.Get().(*zlib.Writer)
+	defer func() {
+		// Detach the last output so an idle pooled writer does not keep it alive.
+		w.Reset(io.Discard)
+		zlibWriters.Put(w)
+	}()
+	result := make([]*commonpb.Payload, len(payloads))
+	sizes := make([]payloadSize, len(payloads))
+	for i, p := range payloads {
+		b, err := proto.Marshal(p)
+		if err != nil {
+			return nil, nil, err
+		}
+		var buf bytes.Buffer
+		w.Reset(&buf)
+		if _, err := w.Write(b); err != nil {
+			return nil, nil, err
+		}
+		if err := w.Close(); err != nil {
+			return nil, nil, err
+		}
+		compressed := &commonpb.Payload{
+			Metadata: map[string][]byte{converter.MetadataEncoding: []byte("binary/zlib")},
+			Data:     buf.Bytes(),
+		}
+		// Include the encoding metadata in the size comparison: tiny payloads
+		// can otherwise grow even when their compressed data is smaller.
+		result[i], sizes[i] = p, payloadSize{len(b), len(b)}
+		if size := proto.Size(compressed); size < len(b) {
+			result[i], sizes[i] = compressed, payloadSize{len(b), size}
+		}
+	}
+	return result, sizes, nil
 }
 
 func (c *payloadCodec) Decode(payloads []*commonpb.Payload) (decoded []*commonpb.Payload, err error) {
@@ -91,7 +136,7 @@ func (c *payloadCodec) Decode(payloads []*commonpb.Payload) (decoded []*commonpb
 	}
 	start := time.Now()
 	defer func() { m.recordOperation(c.source, "decode", start, err) }()
-	return c.zlib.Decode(payloads)
+	return c.decoder.Decode(payloads)
 }
 
 // NewDataConverter returns a converter that reads both plain and zlib payloads.

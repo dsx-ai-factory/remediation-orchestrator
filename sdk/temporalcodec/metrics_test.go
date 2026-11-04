@@ -72,9 +72,13 @@ func TestCodecMetricsSizesAndDecisions(t *testing.T) {
 // Codec failures must remain visible by source without inflating successful compression statistics.
 func TestCodecMetricsFailuresBySource(t *testing.T) {
 	m, reader := testCodecMetrics(t)
-	// An invalid protobuf map key makes the SDK encoder fail before producing a payload.
+	// An invalid protobuf map key fails the batch after the valid payload ahead of it compressed.
+	valid, err := converter.GetDefaultDataConverter().ToPayload(strings.Repeat("large payload", 1000))
+	if err != nil {
+		t.Fatal(err)
+	}
 	invalid := &commonpb.Payload{Metadata: map[string][]byte{string([]byte{0xff}): []byte("invalid")}}
-	if _, err := measuredCodec(m, true, sourceSDK).Encode([]*commonpb.Payload{invalid}); err == nil {
+	if _, err := measuredCodec(m, true, sourceSDK).Encode([]*commonpb.Payload{valid, invalid}); err == nil {
 		t.Fatal("expected an encoding error")
 	}
 	corrupt := &commonpb.Payload{Metadata: map[string][]byte{"encoding": []byte("binary/zlib")}, Data: []byte("corrupt")}

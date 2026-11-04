@@ -15,7 +15,7 @@ to all tenants sharing that process, requires a restart, and cannot be changed b
 updating a tenant's runtime module configuration. No SDK upgrade, object storage,
 external config file, or separate codec service is required.
 
-The client uses the Temporal Go SDK's zlib codec. It keeps a compressed payload
+The client writes the Temporal Go SDK's zlib format. It keeps a compressed payload
 only when the complete encoded payload is smaller than the original. SDK payload
 conversion covers activity inputs/results, workflow inputs/results, signals,
 queries, heartbeats, memos, and encoded failure details. Search attributes and
