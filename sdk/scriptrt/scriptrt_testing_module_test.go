@@ -4,6 +4,9 @@
 package scriptrt
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -68,5 +71,45 @@ func TestTestingModuleDeclaresItsFileSources(t *testing.T) {
 				t.Fatalf("FileSourceSpecs names = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// test_files_disk reads files under the temp directory, where tests write
+// them, and refuses any path that leaves it.
+func TestDiskFileSourceIsConfinedToTheTempDir(t *testing.T) {
+	tempDir, otherDir := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", tempDir)
+	inside := filepath.Join(tempDir, "inside.json")
+	outside := filepath.Join(otherDir, "outside.json")
+	for _, path := range []string{inside, outside} {
+		if err := os.WriteFile(path, []byte(path), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(tempDir, "link.json")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+
+	mod := NewTestingModuleWithConfig(nil, &TestingModuleConfig{RegisterDiskFileSource: true}).(*testingModule)
+	RegisterFileSource(t.Name(), mod.FileSourceSpecs()[0].Source)
+	ctx := context.Background()
+
+	file, err := readFileActivity(ctx, t.Name(), inside)
+	if err != nil {
+		t.Fatalf("read %s: %v", inside, err)
+	}
+	content, err := readFileContentActivity(ctx, file)
+	if err != nil {
+		t.Fatalf("read content of %s: %v", inside, err)
+	}
+	if content != inside {
+		t.Fatalf("content = %q, want %q", content, inside)
+	}
+
+	for _, path := range []string{outside, link} {
+		if _, err := readFileActivity(ctx, t.Name(), path); err == nil {
+			t.Fatalf("read %s, which leaves the temp directory", path)
+		}
 	}
 }

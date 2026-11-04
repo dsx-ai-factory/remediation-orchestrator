@@ -119,6 +119,26 @@ func (fs *inMemoryFileSource) OpenFile(ctx context.Context, name, internalID str
 	return io.NopCloser(strings.NewReader(string(content))), nil
 }
 
+// tempDirFileSource serves files by absolute path from the temp directory,
+// where tests write them. os.Root refuses a path that leaves it through ".."
+// or a symlink, so a script cannot read outside the temp directory.
+type tempDirFileSource struct{}
+
+func (tempDirFileSource) OpenFile(_ context.Context, _, internalID string) (io.ReadCloser, error) {
+	dir := os.TempDir()
+	// readFileActivity strips the leading slash from the absolute path.
+	rel, err := filepath.Rel(dir, "/"+internalID)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenInRoot(dir, rel)
+	if err != nil {
+		return nil, err
+	}
+
+	return file, nil
+}
+
 func NewTestingModule() Module {
 	return ModuleFunc("This module provides utilities for testing.",
 		func(s *Session, l *slog.Logger) StarDict {
@@ -266,8 +286,7 @@ func NewTestingModuleWithConfig(w worker.Worker, config *TestingModuleConfig) Mo
 	}
 
 	if config != nil && config.RegisterDiskFileSource {
-		diskFileSource := FileSourceFromFS(os.DirFS("/"))
-		fileSources = append(fileSources, FileSourceSpec{Name: "test_files_disk", Source: diskFileSource})
+		fileSources = append(fileSources, FileSourceSpec{Name: "test_files_disk", Source: tempDirFileSource{}})
 	}
 
 	baseModule := NewTestingModule()
