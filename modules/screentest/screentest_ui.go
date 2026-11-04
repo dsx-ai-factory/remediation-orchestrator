@@ -261,7 +261,7 @@ type ReportBlockEnriched struct {
 	// carries the same information in its matrix subrow and section card. Keyed
 	// by failure ID rather than positionally so the template cannot silently
 	// pair a row with the wrong failure.
-	FailureAnalysis map[int64]failedTestAnalysis
+	FailureAnalysis map[int64]failureAnalysisView
 	// The run recommendation for this block's summary. Both are set together or
 	// neither is, so the reasoning can never appear without the chip it explains.
 	RunRecChip      template.HTML
@@ -676,6 +676,7 @@ func (m *Module) RegisterAuthorizedRoutes(r *authz.AuthorizedMux) {
 	// than whatever that table happens to render.
 	r.HandleFunc("GET /api/v1/screen-test/test-results", ScopeScreentestView, m.apiTestResults)
 	r.HandleFunc("GET /api/v1/screen-test/runs", ScopeScreentestView, m.apiRuns)
+	r.HandleFunc("GET /api/v1/screen-test/summaries/{summaryID}/report-data", ScopeScreentestView, m.appHandler(m.apiReportAnalysis))
 	r.HandleFunc("GET /api/v1/screen-test/runs/{workflowID}/summaries", ScopeScreentestView, m.apiRunSummaries)
 	r.HandleFunc("GET /api/v1/screen-test/runs/{workflowID}/failures", ScopeScreentestView, m.apiRunFailures)
 	r.HandleFunc("GET /api/v1/screen-test/node-group-runs/{runID}", ScopeScreentestView, m.apiNodeGroupRun)
@@ -2069,12 +2070,12 @@ func (m *Module) handleScreenTestReport(w http.ResponseWriter, r *http.Request) 
 					if len(b.AllFailures) == 0 {
 						continue
 					}
-					b.FailureAnalysis = make(map[int64]failedTestAnalysis, len(b.AllFailures))
+					b.FailureAnalysis = make(map[int64]failureAnalysisView, len(b.AllFailures))
 					// Counts come from the analysis rows so a failure is labelled
 					// identically in the header and the row beneath it.
 					counts := make(map[string]int, len(b.AllFailures))
 					for _, f := range b.AllFailures {
-						a := newAccordionFailureAnalysis(f, classByFailure[f.ID], operatorByFailure[f.ID], m.classifierFlagsFromConfig())
+						a := newFailureAnalysisView(newTestFailureAnalysis(f, classByFailure[f.ID], operatorByFailure[f.ID], m.classifierFlagsFromConfig(), m.config.CorrectionCaptureEnabled))
 						b.FailureAnalysis[f.ID] = a
 						if a.Classified {
 							counts[a.Category]++

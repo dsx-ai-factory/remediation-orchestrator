@@ -4,10 +4,19 @@
 package screentest
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 )
@@ -90,6 +99,70 @@ func TestHasMorePages(t *testing.T) {
 			if got := hasMorePages(tt.page, tt.pageSize, tt.returned, tt.total, maxPage); got != tt.want {
 				t.Errorf("hasMorePages(%d, %d, %d, %d, %d) = %v, want %v",
 					tt.page, tt.pageSize, tt.returned, tt.total, maxPage, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAPIErrorResponse(t *testing.T) {
+	for _, tc := range []struct {
+		name, logMessage, wantLevel string
+		level                       slog.Leveler
+		plainError                  bool
+	}{
+		{name: "no message skips logging", level: slog.LevelWarn},
+		{name: "unclassified error logs generic 500", plainError: true, wantLevel: "ERROR"},
+		{name: "omitted level defaults to error", logMessage: "upstream request failed", wantLevel: "ERROR"},
+		{name: "explicit level", logMessage: "upstream request failed", level: slog.LevelWarn, wantLevel: "WARN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logHandler := func(w io.Writer) slog.Handler {
+				return slog.NewJSONHandler(io.MultiWriter(w, &logs), nil)
+			}
+			m := &Module{logger: slogt.New(t, slogt.Factory(logHandler))}
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/report", nil)
+			m.appHandler(func(http.ResponseWriter, *http.Request) error {
+				if tc.plainError {
+					return errors.New("private upstream detail")
+				}
+				return &apiError{
+					httpStatus: http.StatusBadGateway,
+					message:    "Could not read the report.",
+					cause:      errors.New("private upstream detail"),
+					logMessage: tc.logMessage,
+					logLevel:   tc.level,
+					logAttrs:   []any{"summary_id", 42},
+				}
+			}).ServeHTTP(recorder, request)
+			wantStatus, wantBody := http.StatusBadGateway, "Could not read the report.\n"
+			if tc.plainError {
+				wantStatus, wantBody = http.StatusInternalServerError, "Internal Server Error\n"
+			}
+			if recorder.Code != wantStatus || recorder.Body.String() != wantBody {
+				t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+			}
+			if tc.wantLevel == "" {
+				if logs.Len() != 0 {
+					t.Fatalf("unexpected log: %s", &logs)
+				}
+				return
+			}
+			var entry map[string]any
+			if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+				t.Fatal(err)
+			}
+			if tc.plainError {
+				if entry["level"] != "ERROR" || entry["msg"] != "unhandled API error" || entry["error"] != "private upstream detail" {
+					t.Fatalf("unexpected log: %s", &logs)
+				}
+				return
+			}
+			if entry["level"] != tc.wantLevel || entry["msg"] != "upstream request failed" ||
+				entry["status"] != float64(http.StatusBadGateway) || entry["error"] != "private upstream detail" ||
+				entry["summary_id"] != float64(42) {
+				t.Errorf("unexpected log: %s", &logs)
 			}
 		})
 	}

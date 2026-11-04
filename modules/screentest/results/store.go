@@ -753,6 +753,7 @@ func (s *Store) insertFailures(ctx context.Context, tx pgx.Tx, results []*parser
 	return nil
 }
 
+// The report associates outcomes by position, so preserve this insertion order.
 func (s *Store) insertMetrics(ctx context.Context, tx pgx.Tx, summaryID int64, results []*parser.ParsedTest, resultIDs []int64) error {
 	if len(results) != len(resultIDs) {
 		return fmt.Errorf(
@@ -1396,6 +1397,34 @@ func (s *Store) GetResults(ctx context.Context, summaryIDs []int64) (map[int64][
 		result[r.SummaryID] = append(result[r.SummaryID], r)
 	}
 	return result, nil
+}
+
+// GetMetricOutcomes returns recorded outcomes by result ID, in insertion order.
+// Duplicate names and NULL outcomes keep their positions; results without metrics are absent.
+func (s *Store) GetMetricOutcomes(ctx context.Context, summaryID int64) (map[int64][]*bool, error) {
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	rows, err := s.pool.Query(ctx, `
+		SELECT result_id, array_agg(passed ORDER BY id) AS outcomes
+		  FROM screentest_run_result_metrics
+		 WHERE tenant_uuid = @tenant_uuid AND summary_id = @summary_id
+		 GROUP BY result_id`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "summary_id": summaryID})
+	if err != nil {
+		return nil, fmt.Errorf("failed to query metric outcomes: %w", err)
+	}
+	type resultOutcomes struct {
+		ResultID int64
+		Outcomes []*bool
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByName[resultOutcomes])
+	if err != nil {
+		return nil, fmt.Errorf("failed to collect metric outcomes: %w", err)
+	}
+	outcomes := make(map[int64][]*bool, len(all))
+	for _, result := range all {
+		outcomes[result.ResultID] = result.Outcomes
+	}
+	return outcomes, nil
 }
 
 // GetFailures batch-fetches all failure details for multiple summaries.

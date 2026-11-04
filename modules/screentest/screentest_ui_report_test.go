@@ -500,7 +500,7 @@ func TestSNSTMatrixSingleRunArtifactLinks(t *testing.T) {
 
 func TestSNSTSubRowsRenderWithRequestedPage(t *testing.T) {
 	matrix := &NodeTestMatrix{Tests: []string{"mem_check"}}
-	analyses := make(map[string][]failedTestAnalysis)
+	analyses := make(map[string][]failureAnalysisView)
 	for i := range 400 {
 		matrix.Nodes = append(matrix.Nodes, fmt.Sprintf("node-%03d", i))
 	}
@@ -511,7 +511,7 @@ func TestSNSTSubRowsRenderWithRequestedPage(t *testing.T) {
 	}
 	// Adding analysis after construction distinguishes lazy rendering from a cached subrow map.
 	for i, hostname := range matrix.Nodes {
-		analyses[hostname] = []failedTestAnalysis{{FailureID: int64(i + 1), Pending: hostname}}
+		analyses[hostname] = []failureAnalysisView{{FailureID: int64(i + 1), Pending: hostname}}
 	}
 	request := httptest.NewRequest(http.MethodGet, "/?page=2&page_size=25", nil)
 	rendered, err := table.RenderWithRequest(request)
@@ -1258,7 +1258,7 @@ func TestSNSTSubRowAnalysis(t *testing.T) {
 		},
 	}
 
-	byHost, noHostname := buildNodeSubrowAnalysis(classifications, classifierFlags{})
+	byHost, noHostname := buildNodeSubrowAnalysis(classifications, classifierFlags{}, true)
 	if noHostname != 1 {
 		t.Errorf("noHostname = %d, want 1 (the orphan)", noHostname)
 	}
@@ -1345,13 +1345,13 @@ func TestDefaultOpenFailure(t *testing.T) {
 	f := func(id int64) *results.ScreentestTestFailure {
 		return &results.ScreentestTestFailure{ID: id}
 	}
-	classified := failedTestAnalysis{Category: "NETWORK", Classified: true}
-	pending := failedTestAnalysis{Pending: "not classified yet"}
+	classified := failureAnalysisView{Category: "NETWORK", Classified: true}
+	pending := failureAnalysisView{Pending: "not classified yet"}
 
 	t.Run("skips leading unclassified rows", func(t *testing.T) {
 		got := defaultOpenFailure(
 			[]*results.ScreentestTestFailure{f(1), f(2), f(3)},
-			map[int64]failedTestAnalysis{1: pending, 2: classified, 3: classified})
+			map[int64]failureAnalysisView{1: pending, 2: classified, 3: classified})
 		if got != 2 {
 			t.Errorf("opened failure %d, want 2 (the first with a diagnosis)", got)
 		}
@@ -1360,7 +1360,7 @@ func TestDefaultOpenFailure(t *testing.T) {
 	t.Run("falls back to the first when nothing is classified", func(t *testing.T) {
 		got := defaultOpenFailure(
 			[]*results.ScreentestTestFailure{f(4), f(5)},
-			map[int64]failedTestAnalysis{4: pending, 5: pending})
+			map[int64]failureAnalysisView{4: pending, 5: pending})
 		if got != 4 {
 			t.Errorf("opened failure %d, want 4 — a block with no diagnosis still opens a row", got)
 		}
@@ -1379,30 +1379,28 @@ func TestDefaultOpenFailure(t *testing.T) {
 	})
 }
 
-// TestNewFailedTestAnalysisRegexFields covers the regex "why" join, including
-// the single-field case the main render test doesn't exercise.
-func TestNewFailedTestAnalysisRegexFields(t *testing.T) {
-	single := newFailedTestAnalysis(&FailureSummaryClassification{
+// TestFailureAnalysisViewRegexWhy covers the regex "why" join, including the
+// single-field case the main render test doesn't exercise.
+func TestFailureAnalysisViewRegexWhy(t *testing.T) {
+	single := newFailureAnalysisView(newSummaryFailureAnalysis(&FailureSummaryClassification{
 		TestName: "t", Category: ptr("NETWORK"), ClassifierSource: ptr(results.ClassifierSourceRegex),
 		NormalizedReason: ptr("reason-only"),
-	}, classifierFlags{})
+	}, classifierFlags{}, false))
 	if single.Why != "reason-only" {
 		t.Errorf("single-field Why = %q, want \"reason-only\"", single.Why)
 	}
-	both := newFailedTestAnalysis(&FailureSummaryClassification{
+	both := newFailureAnalysisView(newSummaryFailureAnalysis(&FailureSummaryClassification{
 		TestName: "t", Category: ptr("GPU"), ClassifierSource: ptr(results.ClassifierSourceRegex),
 		NormalizedReason: ptr("r"), LikelyRootCause: ptr("c"),
-	}, classifierFlags{})
+	}, classifierFlags{}, false))
 	if both.Why != "r · c" {
 		t.Errorf("two-field Why = %q, want \"r · c\"", both.Why)
 	}
 }
 
-// TestNewAccordionFailureAnalysis covers the MNST/MRST/WLST row model, which is
-// built from a failure plus its classification rather than the SNST batch row.
-func TestNewAccordionFailureAnalysis(t *testing.T) {
+func TestNewTestFailureAnalysis(t *testing.T) {
 	t.Run("regex row carries the category and joins the rule fields", func(t *testing.T) {
-		got := newAccordionFailureAnalysis(
+		got := newFailureAnalysisView(newTestFailureAnalysis(
 			&results.ScreentestTestFailure{
 				ParsedFailure: parser.ParsedFailure{
 					TestName:         "multinccl",
@@ -1413,7 +1411,7 @@ func TestNewAccordionFailureAnalysis(t *testing.T) {
 			},
 			&results.FailureClassification{
 				State: results.ClassificationStateRegexMatched, Source: ptr(results.ClassifierSourceRegex),
-			}, "", classifierFlags{})
+			}, "", classifierFlags{}, false))
 		if got.Category != "NETWORK" {
 			t.Errorf("Category = %q, want NETWORK", got.Category)
 		}
@@ -1426,35 +1424,35 @@ func TestNewAccordionFailureAnalysis(t *testing.T) {
 	})
 
 	t.Run("agent row takes the description", func(t *testing.T) {
-		got := newAccordionFailureAnalysis(
+		got := newFailureAnalysisView(newTestFailureAnalysis(
 			&results.ScreentestTestFailure{
 				ParsedFailure: parser.ParsedFailure{TestName: "healthcheck", FailureCategory: ptr("GPU")},
 			},
 			&results.FailureClassification{
 				State: results.ClassificationStateAgentClassified, Source: ptr(results.ClassifierSourceAgent), Description: ptr("NVLink degraded"),
-			}, "", classifierFlags{})
+			}, "", classifierFlags{}, false))
 		if got.Why != "NVLink degraded" {
 			t.Errorf("Why = %q, want the agent description", got.Why)
 		}
 	})
 
 	t.Run("operator correction outranks the classifier category", func(t *testing.T) {
-		got := newAccordionFailureAnalysis(
+		got := newFailureAnalysisView(newTestFailureAnalysis(
 			&results.ScreentestTestFailure{
 				ParsedFailure: parser.ParsedFailure{TestName: "multinccl", FailureCategory: ptr("NETWORK")},
 			},
 			&results.FailureClassification{
 				State: results.ClassificationStateRegexMatched, Source: ptr(results.ClassifierSourceRegex),
 			},
-			"MEMORY", classifierFlags{})
+			"MEMORY", classifierFlags{}, false))
 		if got.Category != "MEMORY" {
 			t.Errorf("Category = %q, want MEMORY (the operator's correction, not the classifier's network)", got.Category)
 		}
 	})
 
 	t.Run("no classification row reads as not classified yet", func(t *testing.T) {
-		got := newAccordionFailureAnalysis(
-			&results.ScreentestTestFailure{ParsedFailure: parser.ParsedFailure{TestName: "dcgmi"}}, nil, "", classifierFlags{})
+		got := newFailureAnalysisView(newTestFailureAnalysis(
+			&results.ScreentestTestFailure{ParsedFailure: parser.ParsedFailure{TestName: "dcgmi"}}, nil, "", classifierFlags{}, false))
 		if got.Classified {
 			t.Error("Classified = true, want false for a failure with no classification row")
 		}
@@ -1464,9 +1462,9 @@ func TestNewAccordionFailureAnalysis(t *testing.T) {
 	})
 
 	t.Run("classified row with no category names the state it is in", func(t *testing.T) {
-		got := newAccordionFailureAnalysis(
+		got := newFailureAnalysisView(newTestFailureAnalysis(
 			&results.ScreentestTestFailure{ParsedFailure: parser.ParsedFailure{TestName: "nvssvt"}},
-			&results.FailureClassification{State: results.ClassificationStateAgentErrored}, "", classifierFlags{})
+			&results.FailureClassification{State: results.ClassificationStateAgentErrored}, "", classifierFlags{}, false))
 		if got.Pending != "classifier failed" {
 			t.Errorf("Pending = %q, want \"classifier failed\"", got.Pending)
 		}
@@ -1496,10 +1494,10 @@ func TestSNSTSubRowPendingStates(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := newFailedTestAnalysis(&FailureSummaryClassification{
+			a := newFailureAnalysisView(newSummaryFailureAnalysis(&FailureSummaryClassification{
 				FailureID: 7, TestName: "healthcheck", Hostname: "node-001", ClassificationState: tc.state,
-			}, tc.flags)
-			root := parseReportHTML(t, string(renderSNSTSubRow([]failedTestAnalysis{a}, true)))
+			}, tc.flags, true))
+			root := parseReportHTML(t, string(renderSNSTSubRow([]failureAnalysisView{a}, true)))
 			category := reportElement(t, root, "data-testid", "prism-category-snst-analysis-7")
 			if got := reportText(category); got != tc.want {
 				t.Errorf("Category cell = %q, want %q", got, tc.want)
@@ -1549,14 +1547,14 @@ func TestEditAwaitsAVerdictOnlyWhenOneIsComing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := newFailedTestAnalysis(&FailureSummaryClassification{
+			a := newSummaryFailureAnalysis(&FailureSummaryClassification{
 				FailureID: 7, TestName: "healthcheck", Hostname: "h", ClassificationState: tc.state,
-			}, tc.flags)
+			}, tc.flags, true)
 			if a.AnalysisPending != tc.wantPending {
 				t.Fatalf("AnalysisPending = %v, want %v", a.AnalysisPending, tc.wantPending)
 			}
 			// The model drives the control, so assert the rendered result too.
-			html := string(renderSNSTSubRow([]failedTestAnalysis{a}, true))
+			html := string(renderSNSTSubRow([]failureAnalysisView{newFailureAnalysisView(a)}, true))
 			if got := strings.Contains(html, `data-role="prism-edit"`); got == tc.wantPending {
 				t.Errorf("Edit rendered = %v, want %v", got, !tc.wantPending)
 			}
@@ -1633,13 +1631,19 @@ func TestCorrectionConflictParsingFallsBackForUnrecognizedBody(t *testing.T) {
 // controls must vanish when capture is off, and the failure ID must reach the
 // control, since the view model collapses PRISM and operator categories.
 func TestSNSTSubRowCorrectionControls(t *testing.T) {
-	classified := failedTestAnalysis{
+	classified := failureAnalysisView{
 		FailureID: 4242, TestName: "nccl", Source: "REGEX", Category: "NETWORK",
-		PrismCategory: "NETWORK", Why: "why", Classified: true,
+		PrismCategory: "NETWORK", Why: "why", Classified: true, CanConfirm: true, CanEdit: true,
+	}
+	// Rule-bearing subtests build through the builder so their fixtures stay
+	// reachable.
+	built := func(c *FailureSummaryClassification) failureAnalysisView {
+		c.FailureID, c.TestName = 4242, "nccl"
+		return newFailureAnalysisView(newSummaryFailureAnalysis(c, classifierFlags{}, true))
 	}
 
 	t.Run("classified and uncorrected offers both", func(t *testing.T) {
-		html := string(renderSNSTSubRow([]failedTestAnalysis{classified}, true))
+		html := string(renderSNSTSubRow([]failureAnalysisView{classified}, true))
 		for _, want := range []string{
 			`data-role="prism-confirm"`, `data-role="prism-edit"`,
 			`data-failure-id="4242"`, `data-prism-category="NETWORK"`,
@@ -1674,9 +1678,8 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 		// pins the guard rather than the escaping: asserting only that the payload
 		// does not break out would pass because no button is rendered to break out
 		// of.
-		a := classified
-		a.PrismCategory = `x"><script>alert(1)</script>`
-		html := string(renderSNSTSubRow([]failedTestAnalysis{a}, true))
+		a := built(&FailureSummaryClassification{Category: ptr(`x"><script>alert(1)</script>`)})
+		html := string(renderSNSTSubRow([]failureAnalysisView{a}, true))
 		if strings.Contains(html, "prism-confirm") {
 			t.Errorf("Confirm rendered for a category off the taxonomy:\n%s", html)
 		}
@@ -1717,7 +1720,10 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 	})
 
 	t.Run("capture disabled renders no controls", func(t *testing.T) {
-		html := string(renderSNSTSubRow([]failedTestAnalysis{classified}, false))
+		a := newFailureAnalysisView(newSummaryFailureAnalysis(&FailureSummaryClassification{
+			FailureID: 4242, TestName: "nccl", Category: ptr("NETWORK"),
+		}, classifierFlags{}, false))
+		html := string(renderSNSTSubRow([]failureAnalysisView{a}, false))
 		if strings.Contains(html, "prism-confirm") || strings.Contains(html, "prism-edit") {
 			t.Errorf("controls rendered while capture is off:\n%s", html)
 		}
@@ -1731,8 +1737,8 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 
 	t.Run("a corrected row keeps the Category review header when capture is off", func(t *testing.T) {
 		a := classified
-		a.Category, a.Corrected = "GPU", true
-		html := string(renderSNSTSubRow([]failedTestAnalysis{a}, false))
+		a.Category, a.Corrected, a.CanConfirm, a.CanEdit = "GPU", true, false, false
+		html := string(renderSNSTSubRow([]failureAnalysisView{a}, false))
 		if !strings.Contains(html, correctionReviewHeader) {
 			t.Errorf("%s header dropped while a row still carries a correction:\n%s", correctionReviewHeader, html)
 		}
@@ -1741,9 +1747,8 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 	t.Run("an off-taxonomy category offers Edit but not Confirm", func(t *testing.T) {
 		// An off-taxonomy in-memory value cannot be submitted through Confirm;
 		// Edit still works because the operator picks a canonical value.
-		a := classified
-		a.Category, a.PrismCategory = "GPU-OOM", "GPU-OOM"
-		html := string(renderSNSTSubRow([]failedTestAnalysis{a}, true))
+		a := built(&FailureSummaryClassification{Category: ptr("GPU-OOM")})
+		html := string(renderSNSTSubRow([]failureAnalysisView{a}, true))
 		if strings.Contains(html, "prism-confirm") {
 			t.Errorf("Confirm offered for a category the endpoint would reject:\n%s", html)
 		}
@@ -1756,8 +1761,8 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 		// Confirm means "PRISM is right", which says nothing about a failure PRISM
 		// never classified — but an operator's label is worth most here, because
 		// the classifier has finished and no verdict is coming.
-		a := failedTestAnalysis{FailureID: 7, TestName: "t", Pending: "not classifiable"}
-		html := string(renderSNSTSubRow([]failedTestAnalysis{a}, true))
+		a := built(&FailureSummaryClassification{ClassificationState: ptr(results.ClassificationStateUnclassifiable)})
+		html := string(renderSNSTSubRow([]failureAnalysisView{a}, true))
 		if strings.Contains(html, "prism-confirm") {
 			t.Errorf("Confirm offered on an unclassified row:\n%s", html)
 		}
@@ -1770,8 +1775,8 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 		// A correction recorded here stores original_category NULL, and only a
 		// later correction can fill it, so the row sits without the verdict that
 		// lands seconds later and outside any agreement rate until someone revisits.
-		a := failedTestAnalysis{FailureID: 7, TestName: "t", Pending: "classifying…", AnalysisPending: true}
-		html := string(renderSNSTSubRow([]failedTestAnalysis{a}, true))
+		a := built(&FailureSummaryClassification{ClassificationState: ptr(results.ClassificationStateAgentRunning)})
+		html := string(renderSNSTSubRow([]failureAnalysisView{a}, true))
 		if strings.Contains(html, "prism-edit") || strings.Contains(html, "prism-confirm") {
 			t.Errorf("controls offered while the classification is still in flight:\n%s", html)
 		}
@@ -1789,8 +1794,8 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 			{true, "person"},
 		} {
 			a := classified
-			a.Corrected = tc.corrected
-			root := parseReportHTML(t, string(renderSNSTSubRow([]failedTestAnalysis{a}, true)))
+			a.Corrected, a.CanConfirm = tc.corrected, !tc.corrected
+			root := parseReportHTML(t, string(renderSNSTSubRow([]failureAnalysisView{a}, true)))
 			icon := reportElement(t, root, "data-category-provenance", "")
 			if got, _ := reportAttribute(icon, "name"); got != tc.wantIcon {
 				t.Errorf("corrected=%v: provenance icon = %q, want %q", tc.corrected, got, tc.wantIcon)
@@ -1808,8 +1813,8 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 		// The recorded state has to survive the flag going off, or the operator's
 		// own answer disappears from the row that shows it.
 		a := classified
-		a.Category, a.Corrected = "GPU", true
-		html := string(renderSNSTSubRow([]failedTestAnalysis{a}, false))
+		a.Category, a.Corrected, a.CanConfirm, a.CanEdit = "GPU", true, false, false
+		html := string(renderSNSTSubRow([]failureAnalysisView{a}, false))
 		if !strings.Contains(html, correctionRecordedLabel) {
 			t.Errorf("recorded state hidden while capture is off:\n%s", html)
 		}
@@ -1819,10 +1824,8 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 	})
 
 	t.Run("corrected shows recorded state and no Confirm", func(t *testing.T) {
-		a := classified
-		a.Category = "GPU"
-		a.Corrected = true
-		html := string(renderSNSTSubRow([]failedTestAnalysis{a}, true))
+		a := built(&FailureSummaryClassification{Category: ptr("NETWORK"), OperatorCategory: ptr("GPU")})
+		html := string(renderSNSTSubRow([]failureAnalysisView{a}, true))
 		if !strings.Contains(html, `data-role="prism-edit"`) {
 			t.Errorf("a corrected row should offer Edit:\n%s", html)
 		}
@@ -1835,14 +1838,14 @@ func TestSNSTSubRowCorrectionControls(t *testing.T) {
 	})
 }
 
-// TestNewFailedTestAnalysisKeepsPrismCategory proves the operator category no
-// longer erases what PRISM said. Confirm has to post PRISM's value, so collapsing
+// TestFailureAnalysisViewKeepsPrismCategory proves the operator category does
+// not erase what PRISM said. Confirm has to post PRISM's value, so collapsing
 // the two would make it post the operator's own answer back at them.
-func TestNewFailedTestAnalysisKeepsPrismCategory(t *testing.T) {
+func TestFailureAnalysisViewKeepsPrismCategory(t *testing.T) {
 	prism, operator := "SOFTWARE", "MEMORY"
-	a := newFailedTestAnalysis(&FailureSummaryClassification{
+	a := newFailureAnalysisView(newSummaryFailureAnalysis(&FailureSummaryClassification{
 		FailureID: 9, TestName: "t", Category: &prism, OperatorCategory: &operator,
-	}, classifierFlags{})
+	}, classifierFlags{}, false))
 	if a.Category != operator {
 		t.Errorf("Category = %q, want the operator value %q (display precedence)", a.Category, operator)
 	}
@@ -1868,7 +1871,7 @@ func TestCorrectionMarkupTargetsFailureByID(t *testing.T) {
 		{"empty", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := failedTestAnalysis{FailureID: 42, Category: tc.category, PrismCategory: tc.category, Classified: tc.category != "", Corrected: tc.corrected}
+			a := failureAnalysisView{FailureID: 42, Category: tc.category, PrismCategory: tc.category, Classified: tc.category != "", Corrected: tc.corrected}
 			markup := string(failureCategorySlotForAnalysis(a, "snst-analysis", snstEmDash)) + string(correctionControls(a, true))
 			root := parseReportHTML(t, markup)
 			category := reportElement(t, root, "data-role", "prism-category")
@@ -1922,7 +1925,7 @@ func TestCorrectionClientConfigUsesSharedCopy(t *testing.T) {
 // TestSNSTSubRowEscapesAgentEvidence pins escaping on the Diagnosis column. That
 // text is agent free-form output, so it is the likeliest source of markup.
 func TestSNSTSubRowEscapesAgentEvidence(t *testing.T) {
-	html := string(renderSNSTSubRow([]failedTestAnalysis{{
+	html := string(renderSNSTSubRow([]failureAnalysisView{{
 		TestName: "gpu<burn", Source: "AGENT", Category: "GPU",
 		Why: `<script>alert(1)</script>`, Classified: true,
 	}}, true))
@@ -1946,7 +1949,7 @@ func TestSNSTMatrixChipsTargetTheirOwnFailures(t *testing.T) {
 			"gpu_burn":  {FailureID: 105, Category: "GPU"},
 		},
 	}
-	subrow := map[string][]failedTestAnalysis{
+	subrow := map[string][]failureAnalysisView{
 		"node-003": {
 			{FailureID: 104, TestName: "mem_check", Source: "REGEX", Category: "NETWORK", Why: "bw asymmetry", Classified: true},
 			{FailureID: 105, TestName: "gpu_burn", Source: "AGENT", Category: "GPU", Why: "GPU diagnostic failed", Classified: true},

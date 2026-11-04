@@ -3475,7 +3475,7 @@ func TestGetClassificationsForSummaries_BatchAndCasing(t *testing.T) {
 	if regexRow.Category == nil || *regexRow.Category != "GPU" {
 		t.Errorf("regex row Category = %v, want %q", regexRow.Category, "GPU")
 	}
-	if got := newFailedTestAnalysis(regexRow, classifierFlags{}).Category; got != "GPU" {
+	if got := newSummaryFailureAnalysis(regexRow, classifierFlags{}, false).Category; got != "GPU" {
 		t.Errorf("row builder Category = %q, want GPU", got)
 	}
 	if regexRow.Confidence == nil {
@@ -3497,7 +3497,7 @@ func TestGetClassificationsForSummaries_BatchAndCasing(t *testing.T) {
 	if agentRow.Category == nil || *agentRow.Category != "NETWORK" {
 		t.Errorf("agent row Category = %v, want the raw stored NETWORK", agentRow.Category)
 	}
-	if got := newFailedTestAnalysis(agentRow, classifierFlags{}).Category; got != "NETWORK" {
+	if got := newSummaryFailureAnalysis(agentRow, classifierFlags{}, false).Category; got != "NETWORK" {
 		t.Errorf("row builder Category = %q, want NETWORK (already-normalized input must pass through)", got)
 	}
 	if agentRow.Confidence != nil {

@@ -5,6 +5,7 @@ package results_test
 
 import (
 	"errors"
+	"math"
 	"reflect"
 	"strconv"
 	"testing"
@@ -180,6 +181,60 @@ func TestStore_ReportExecutionReads(t *testing.T) {
 		}
 		if !reflect.DeepEqual(owners, []string{"1:second", "2:third"}) {
 			t.Fatalf("failures=%v", owners)
+		}
+	})
+	t.Run("recorded metric order and tenant isolation", func(t *testing.T) {
+		ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantA.String())
+		parsed, err := factory.Parse(ctx, []byte(`{
+            "schema_version":"2.1.0","test_id":"10000000-0000-4000-8000-000000000002","test_type":"SNST",
+            "timestamp":"2000-01-01T00:00:00Z",
+            "result_summary":{"overall_status":"FAIL","should_retry":false,"hosts_passed":0,"hosts_failed":1,"hosts_excluded":0},
+            "execution_summary":{"hosts_targeted":1,"hosts_tested":1},
+            "environment":{"hosts":[{"hostname":"node-01"}]},
+            "results":{"tests":[{"test_name":"metrics","status":"FAIL","metrics":[
+                {"name":"rate","unit":"count","value":9,"pass_criteria":{"min":10}},
+                {"name":"rate","unit":"count","value":11,"pass_criteria":{"min":10}},
+                {"name":"rate","unit":"count","value":1}],
+                "per_host_results":[
+                    {"hostname":"node-01.example","status":"FAIL","metrics":[{"name":"rate","unit":"count","value":2,"pass_criteria":{"min":3}}]},
+                    {"hostname":"node-01.other","status":"PASS","metrics":[{"name":"rate","unit":"count","value":4,"pass_criteria":{"min":3}}]}
+                ]}]}
+        }`), "metric-order")
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed.Summary.ResultPath = "s3://report-fixtures/metrics.json"
+		id, err := s.StoreResult(ctx, parsed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := s.GetResults(ctx, []int64{id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows[id]) != 1 {
+			t.Fatalf("results=%+v", rows)
+		}
+		pass, fail := true, false
+		for _, tc := range []struct {
+			name    string
+			tenant  uuid.UUID
+			summary int64
+			want    map[int64][]*bool
+		}{
+			{"same names retain positions and null", tenantA, id, map[int64][]*bool{rows[id][0].ID: {&fail, &pass, nil, &fail, &pass}}},
+			{"foreign tenant", tenantB, id, map[int64][]*bool{}},
+			{"absent summary", tenantA, math.MaxInt64, map[int64][]*bool{}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got, err := s.GetMetricOutcomes(tenantcontext.WithTenantUUIDInContext(t.Context(), tc.tenant.String()), tc.summary)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("outcomes=%v, want %v", got, tc.want)
+				}
+			})
 		}
 	})
 }

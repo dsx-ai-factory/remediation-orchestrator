@@ -1717,6 +1717,7 @@ func TestHandleReportSNSTMatrixTable(t *testing.T) {
 	t.Run("classified SNST failure shows chip in response", func(t *testing.T) {
 		ctx := context.Background()
 		module, fcStore := newChipTestModule(t, db, store)
+		module.config.CorrectionCaptureEnabled = true
 
 		if _, err := store.StoreResult(ctx, &parser.ParsedResult{
 			Summary: &parser.ParsedSummary{
@@ -1752,6 +1753,9 @@ func TestHandleReportSNSTMatrixTable(t *testing.T) {
 		}
 		if !strings.Contains(w.Body.String(), ">MEMORY<") {
 			t.Errorf("response body must contain MEMORY chip; got:\n%s", w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), `data-role="prism-edit"`) {
+			t.Errorf("response body must offer Edit while capture is on; got:\n%s", w.Body.String())
 		}
 	})
 
@@ -2128,20 +2132,20 @@ func TestReportTemplateRendersNonSNSTAnalysis(t *testing.T) {
 			},
 			FailureCategories: map[string]int{"NETWORK": 1, "not classified yet": 1, "classifier failed": 1},
 		},
-		FailureAnalysis: map[int64]failedTestAnalysis{
-			11: newAccordionFailureAnalysis(
+		FailureAnalysis: map[int64]failureAnalysisView{
+			11: newFailureAnalysisView(newTestFailureAnalysis(
 				&results.ScreentestTestFailure{ID: 11, ParsedFailure: parser.ParsedFailure{
 					TestName: "multinccl", FailureCategory: &category, NormalizedReason: ptr("link flap"),
 				}},
 				&results.FailureClassification{
 					State:  results.ClassificationStateRegexMatched,
 					Source: ptr(results.ClassifierSourceRegex),
-				}, "", classifierFlags{}),
-			12: newAccordionFailureAnalysis(
-				&results.ScreentestTestFailure{ID: 12, ParsedFailure: parser.ParsedFailure{TestName: "unclassified"}}, nil, "", classifierFlags{}),
-			13: newAccordionFailureAnalysis(
+				}, "", classifierFlags{}, true)),
+			12: newFailureAnalysisView(newTestFailureAnalysis(
+				&results.ScreentestTestFailure{ID: 12, ParsedFailure: parser.ParsedFailure{TestName: "unclassified"}}, nil, "", classifierFlags{}, true)),
+			13: newFailureAnalysisView(newTestFailureAnalysis(
 				&results.ScreentestTestFailure{ID: 13, ParsedFailure: parser.ParsedFailure{TestName: "classifier-error"}},
-				&results.FailureClassification{State: results.ClassificationStateAgentErrored}, "", classifierFlags{}),
+				&results.FailureClassification{State: results.ClassificationStateAgentErrored}, "", classifierFlags{}, true)),
 		},
 		RunRecChip:      runRecommendationChip(&RunAnalysisRow{Recommendation: ptr(RunRecommendationRetest)}),
 		RunRecReasoning: runReasoningCell(&RunAnalysisRow{SummaryText: ptr("two links flapping on the same switch")}),
@@ -3899,6 +3903,10 @@ func (s *stubResultsStore) ClassifyTestResults(_ context.Context, _ []int64, _, 
 }
 
 func (s *stubResultsStore) GetOverrides(_ context.Context, _ []int64) (map[int64][]*results.ScreentestOverride, error) {
+	return nil, nil
+}
+
+func (s *stubResultsStore) GetMetricOutcomes(_ context.Context, _ int64) (map[int64][]*bool, error) {
 	return nil, nil
 }
 
@@ -6260,9 +6268,9 @@ func TestAccordionEditAwaitsAVerdictOnlyWhenOneIsComing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			a := newAccordionFailureAnalysis(
+			a := newFailureAnalysisView(newTestFailureAnalysis(
 				&results.ScreentestTestFailure{ID: 7, ParsedFailure: parser.ParsedFailure{TestName: "multinccl"}},
-				tc.class, "", tc.flags)
+				tc.class, "", tc.flags, true))
 			html := string(correctionControls(a, true))
 			if got := strings.Contains(html, `data-role="prism-edit"`); got != tc.wantEdit {
 				t.Errorf("Edit rendered = %v, want %v\n%s", got, tc.wantEdit, html)

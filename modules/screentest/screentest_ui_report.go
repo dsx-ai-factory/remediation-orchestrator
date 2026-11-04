@@ -485,7 +485,7 @@ func (p *snstMatrixProvider) cellRuns(hostname, testName string) []CellData {
 
 // createSNSTMatrixTable builds an htmlutil.Table with dynamic columns derived
 // from the test names in the matrix.
-func (m *Module) createSNSTMatrixTable(workflowID string, matrix *NodeTestMatrix, classifications map[string]map[string]failureCategoryDisplay, subrowAnalysis map[string][]failedTestAnalysis) (*htmlutil.Table, error) {
+func (m *Module) createSNSTMatrixTable(workflowID string, matrix *NodeTestMatrix, classifications map[string]map[string]failureCategoryDisplay, subrowAnalysis map[string][]failureAnalysisView) (*htmlutil.Table, error) {
 	columns := []htmlutil.Column{
 		{
 			ID:         snstColHostname,
@@ -776,7 +776,7 @@ func (m *Module) handleReportSNSTMatrixTable(w http.ResponseWriter, r *http.Requ
 	}
 
 	var classMap map[string]map[string]failureCategoryDisplay
-	var subrowAnalysis map[string][]failedTestAnalysis
+	var subrowAnalysis map[string][]failureAnalysisView
 	if m.classificationStore != nil && len(snstSummaryIDs) > 0 {
 		clss, cerr := m.classificationStore.GetClassificationsForSummaries(r.Context(), snstSummaryIDs)
 		if cerr != nil {
@@ -790,7 +790,7 @@ func (m *Module) handleReportSNSTMatrixTable(w http.ResponseWriter, r *http.Requ
 			m.logger.Warn("classified failures with no node hostname — chips not rendered", "count", noHostname, "workflow_id", workflowID)
 		}
 		// Same rows feed the analysis subrow; no-hostname failures already warned above.
-		subrowAnalysis, _ = buildNodeSubrowAnalysis(clss, m.classifierFlagsFromConfig())
+		subrowAnalysis, _ = buildNodeSubrowAnalysis(clss, m.classifierFlagsFromConfig(), m.config.CorrectionCaptureEnabled)
 	}
 
 	table, err := m.createSNSTMatrixTable(workflowID, matrix, classMap, subrowAnalysis)

@@ -38,19 +38,9 @@ const (
 	correctionProvenanceTitle     = "Operator correction"
 )
 
-// failedTestAnalysis is one row in a node's SNST failure-analysis subrow: the
-// classification PRISM produced for a single failed test. Regex and agent rows
-// are asymmetric — agent rows carry a description, regex rows carry the rule
-// fields — so the view model holds both and the renderer picks per row.
-//
-// The classifier's confidence is deliberately absent. Its values are
-// hand-authored per rule and documented as heuristic rather than calibrated, and
-// they do not separate a rule that matched real error text from one that matched
-// only a test name: 0.75 and 0.60 are each shared by evidence-based rules and a
-// name-only fallback. Rendering the number implied a precision it does not have,
-// and no view-layer mapping can recover the distinction. Source is kept because
-// REGEX vs AGENT is a real, unambiguous provenance signal.
-type failedTestAnalysis struct {
+// failureAnalysisView is the HTML screentest report's row for one failed test,
+// adapted from failureAnalysisDTO.
+type failureAnalysisView struct {
 	FailureID  int64
 	TestName   string
 	Source     string // "REGEX", "AGENT", or "" when not classified yet
@@ -61,17 +51,49 @@ type failedTestAnalysis struct {
 	// has already had operator precedence applied. Confirm has to post what PRISM
 	// said, and the controls have to know whether anyone has answered yet, and
 	// neither is recoverable once the two are collapsed into one field.
-	PrismCategory string
-	Corrected     bool
-	// AnalysisPending marks a row whose classification has not settled, which is
-	// when Edit is withheld.
+	PrismCategory   string
+	Corrected       bool
 	AnalysisPending bool
 	AnalysisRunning bool
 	// Pending is what to show in place of a category when Classified is false.
 	// The classifier only writes the parent failure_category on success, so a
 	// crashed, capped, or budget-skipped agent looks identical to one that has
 	// not run — the classification state is the only thing that tells them apart.
-	Pending string
+	Pending    string
+	CanConfirm bool
+	CanEdit    bool
+}
+
+func newFailureAnalysisView(a failureAnalysisDTO) failureAnalysisView {
+	v := failureAnalysisView{
+		FailureID:       a.FailureID,
+		TestName:        a.TestName,
+		Category:        a.Category,
+		Classified:      a.Category != "",
+		PrismCategory:   a.PrismCategory,
+		Corrected:       a.OperatorCategory != nil,
+		AnalysisPending: a.AnalysisPending,
+		CanConfirm:      a.CanConfirm,
+		CanEdit:         a.CanEdit,
+	}
+	if !v.Classified {
+		v.Pending = pendingLabel(a.ClassificationState)
+		v.AnalysisRunning = a.ClassificationState != nil && *a.ClassificationState == results.ClassificationStateAgentRunning
+	}
+	if a.ClassifierSource == nil {
+		return v
+	}
+	switch *a.ClassifierSource {
+	case results.ClassifierSourceAgent:
+		v.Source = "AGENT"
+		if a.Description != nil {
+			v.Why = *a.Description
+		}
+	case results.ClassifierSourceRegex:
+		v.Source = "REGEX"
+		v.Why = regexWhy(a.NormalizedReason, a.LikelyRootCause)
+	}
+	return v
 }
 
 // pendingLabel describes why a failure carries no category yet. A nil state
@@ -98,138 +120,22 @@ func pendingLabel(state *string) string {
 
 // buildNodeSubrowAnalysis groups every failed test's classification by hostname
 // for the analysis subrow. Unlike buildNodeClassificationMap (chip display
-// only), it carries the full asymmetric field set. Failures with no node
+// only), it carries each failure's full analysis. Failures with no node
 // hostname are dropped (count returned) — they cannot attach to a matrix row.
-func buildNodeSubrowAnalysis(classifications []*FailureSummaryClassification, flags classifierFlags) (map[string][]failedTestAnalysis, int) {
+func buildNodeSubrowAnalysis(classifications []*FailureSummaryClassification, flags classifierFlags, correctionsAllowed bool) (map[string][]failureAnalysisView, int) {
 	if len(classifications) == 0 {
 		return nil, 0
 	}
-	out := make(map[string][]failedTestAnalysis)
+	out := make(map[string][]failureAnalysisView)
 	var noHostname int
 	for _, c := range classifications {
 		if c.Hostname == "" {
 			noHostname++
 			continue
 		}
-		out[c.Hostname] = append(out[c.Hostname], newFailedTestAnalysis(c, flags))
+		out[c.Hostname] = append(out[c.Hostname], newFailureAnalysisView(newSummaryFailureAnalysis(c, flags, correctionsAllowed)))
 	}
 	return out, noHostname
-}
-
-// analysisFields is the flattened input behind a failedTestAnalysis. The two
-// surfaces carry the same information but reach it differently — the SNST batch
-// query returns it on one row, the accordion splits it across a failure and its
-// classification — so they adapt into this and share one builder.
-type analysisFields struct {
-	FailureID        int64
-	TestName         string
-	OperatorCategory *string
-	Category         *string
-	State            *string
-	Source           *string
-	Description      *string
-	NormalizedReason *string
-	LikelyRootCause  *string
-	Flags            classifierFlags
-}
-
-// classifierFlags carries the module switches that decide whether a
-// classification state is resting or in transit, rather than any property of the
-// row. They are read live, so they can disagree with the snapshot the run started
-// under.
-type classifierFlags struct {
-	classificationEnabled bool
-	regexEnabled          bool // the only step that pulls failures in
-	agentEnabled          bool
-}
-
-// classifierFlagsFromConfig reads the switches in one place so the two render
-// paths cannot disagree about whether a state is still going to settle.
-func (m *Module) classifierFlagsFromConfig() classifierFlags {
-	return classifierFlags{
-		classificationEnabled: m.config.FailureClassificationEnabled,
-		regexEnabled:          m.config.FailureClassificationRegexEnabled,
-		agentEnabled:          m.config.FailureClassificationAgentEnabled,
-	}
-}
-
-// newAnalysis builds the row model shared by the SNST subrow and the
-// MNST/MRST/WLST accordion. Operator corrections take precedence over the
-// classifier category, so a row matches its cell chip after an override.
-func newAnalysis(in analysisFields) failedTestAnalysis {
-	a := failedTestAnalysis{FailureID: in.FailureID, TestName: in.TestName}
-	if in.Category != nil {
-		a.PrismCategory = *in.Category
-	}
-	switch {
-	case in.OperatorCategory != nil && *in.OperatorCategory != "":
-		a.Category = *in.OperatorCategory
-		a.Corrected = true
-	default:
-		a.Category = a.PrismCategory
-	}
-	a.Classified = a.Category != ""
-	if !a.Classified {
-		a.Pending = pendingLabel(in.State)
-		a.AnalysisPending = analysisPending(in.State, in.Flags)
-		a.AnalysisRunning = in.State != nil && *in.State == results.ClassificationStateAgentRunning
-	}
-	source := ""
-	if in.Source != nil {
-		source = *in.Source
-	}
-	switch source {
-	case results.ClassifierSourceAgent:
-		// Agent rows carry a free-text description; regex rows carry rule fields.
-		a.Source = "AGENT"
-		if in.Description != nil {
-			a.Why = *in.Description
-		}
-	case results.ClassifierSourceRegex:
-		a.Source = "REGEX"
-		a.Why = regexWhy(in.NormalizedReason, in.LikelyRootCause)
-	}
-	return a
-}
-
-// newFailedTestAnalysis adapts one row of the SNST batch classification query.
-func newFailedTestAnalysis(c *FailureSummaryClassification, flags classifierFlags) failedTestAnalysis {
-	return newAnalysis(analysisFields{
-		FailureID:        c.FailureID,
-		TestName:         c.TestName,
-		OperatorCategory: c.OperatorCategory,
-		Category:         c.Category,
-		State:            c.ClassificationState,
-		Source:           c.ClassifierSource,
-		Description:      c.Description,
-		NormalizedReason: c.NormalizedReason,
-		LikelyRootCause:  c.LikelyRootCause,
-		Flags:            flags,
-	})
-}
-
-// newAccordionFailureAnalysis adapts the MNST/MRST/WLST accordion's inputs: the
-// failure row carries the category and the regex rule fields, the classification
-// row carries the source and the agent description, and the operator
-// correction arrives from its own read. Any of the latter two may be absent.
-func newAccordionFailureAnalysis(f *results.ScreentestTestFailure, c *results.FailureClassification, operatorCategory string, flags classifierFlags) failedTestAnalysis {
-	in := analysisFields{
-		FailureID:        f.ID,
-		TestName:         f.TestName,
-		Category:         f.FailureCategory,
-		NormalizedReason: f.NormalizedReason,
-		LikelyRootCause:  f.LikelyRootCause,
-		Flags:            flags,
-	}
-	if operatorCategory != "" {
-		in.OperatorCategory = &operatorCategory
-	}
-	if c != nil {
-		in.State = &c.State
-		in.Source = c.Source
-		in.Description = c.Description
-	}
-	return newAnalysis(in)
 }
 
 // defaultOpenFailure picks the accordion row to open. Failures are ordered by
@@ -237,7 +143,7 @@ func newAccordionFailureAnalysis(f *results.ScreentestTestFailure, c *results.Fa
 // regularly greeted the operator with "not classified yet" while the row holding
 // the diagnosis stayed shut. Falls back to the first failure so a block with no
 // classifications still opens something.
-func defaultOpenFailure(failures []*results.ScreentestTestFailure, analysis map[int64]failedTestAnalysis) int64 {
+func defaultOpenFailure(failures []*results.ScreentestTestFailure, analysis map[int64]failureAnalysisView) int64 {
 	if len(failures) == 0 {
 		return 0
 	}
@@ -287,9 +193,7 @@ func accordionCategoryCounts(summaryID int64, counts map[string]int) template.HT
 }
 
 // regexWhy joins the regex rule fields (normalized reason, likely root cause)
-// into the "why" column; regex rows carry no free-text description. Takes the
-// fields rather than a row because the two surfaces reach them from different
-// types — the SNST batch row and the failure row.
+// into the "why" column. Regex rows carry no free-text description.
 func regexWhy(normalizedReason, likelyRootCause *string) string {
 	var parts []string
 	if normalizedReason != nil && *normalizedReason != "" {
@@ -304,7 +208,7 @@ func regexWhy(normalizedReason, likelyRootCause *string) string {
 // renderSNSTSubRow renders a node's failure-analysis subrow: one row per failed
 // test with its PRISM classification. Returns "" for nodes with no failed tests
 // so the accordion renders no toggle (all-pass rows get no caret).
-func renderSNSTSubRow(analyses []failedTestAnalysis, correctionEnabled bool) template.HTML {
+func renderSNSTSubRow(analyses []failureAnalysisView, correctionEnabled bool) template.HTML {
 	if len(analyses) == 0 {
 		return ""
 	}
@@ -378,7 +282,7 @@ func renderSNSTSubRow(analyses []failedTestAnalysis, correctionEnabled bool) tem
 			`</div></div>`)
 }
 
-func snstCategoryStatus(a failedTestAnalysis) template.HTML {
+func snstCategoryStatus(a failureAnalysisView) template.HTML {
 	if a.Classified {
 		return ""
 	}
@@ -454,31 +358,6 @@ func correctionClientConfigJSON() (template.JS, error) {
 	return template.JS(raw), nil
 }
 
-// analysisPending reports whether a verdict is still on its way, which is when
-// Edit has to be withheld: a correction recorded mid-flight stores no
-// classifier view, and only a later correction on the same failure supplies one.
-//
-// agent_running ignores the flags. The fan-out that claimed it replays under a
-// workflow.SideEffect snapshot, so a live read cannot tell whether it will still
-// write. The other two turn on whether a step runs at all, which config does
-// answer: regex is the only step that pulls failures in, and the agent is the
-// only thing that claims regex_unmatched.
-//
-// None of it separates "in flight" from "never coming" — an orphaned lock or a
-// pre-pipeline failure both read as pending. Only the run's analysis status does.
-func analysisPending(state *string, flags classifierFlags) bool {
-	if state == nil {
-		return flags.classificationEnabled && flags.regexEnabled
-	}
-	switch *state {
-	case results.ClassificationStateAgentRunning:
-		return true
-	case results.ClassificationStateRegexUnmatched:
-		return flags.classificationEnabled && flags.agentEnabled
-	}
-	return false
-}
-
 type failureCategoryDisplay struct {
 	FailureID int64
 	Category  string
@@ -547,7 +426,7 @@ func failureCategorySlot(display failureCategoryDisplay, opts failureCategorySlo
 	))
 }
 
-func failureCategorySlotForAnalysis(a failedTestAnalysis, surface, emptyLabel string) template.HTML {
+func failureCategorySlotForAnalysis(a failureAnalysisView, surface, emptyLabel string) template.HTML {
 	return failureCategorySlot(
 		failureCategoryDisplay{FailureID: a.FailureID, Category: a.Category, Corrected: a.Corrected},
 		failureCategorySlotOptions{Surface: surface, EmptyContent: template.HTML(template.HTMLEscapeString(emptyLabel))},
@@ -561,16 +440,7 @@ func failureCategorySlotForAnalysis(a failedTestAnalysis, surface, emptyLabel st
 //
 // Both controls carry the same weight on purpose. These rows are the training
 // set, so styling one above the other would bias what operators record.
-//
-// Confirm is offered only on an uncorrected classified row: it means "PRISM is
-// right", which is not a statement anyone can make about a failure PRISM never
-// classified. A corrected row keeps an Edit control instead, because the upsert
-// accepts re-correction and a mislabel should not be permanent.
-//
-// Withholding Confirm there keeps the rendered controls consistent with the
-// stored state. Confirm also carries an atomic uncorrected precondition, while
-// Edit remains unconditional so an operator can revise an existing call.
-func correctionControls(a failedTestAnalysis, captureEnabled bool) template.HTML {
+func correctionControls(a failureAnalysisView, captureEnabled bool) template.HTML {
 	if !captureEnabled && !a.Corrected {
 		return ""
 	}
@@ -588,19 +458,15 @@ func correctionControls(a failedTestAnalysis, captureEnabled bool) template.HTML
 		`<nve-badge status="finished" container="flat" data-role="prism-recorded" data-testid="prism-recorded-%s"%s>`+
 			`<nve-icon slot="prefix-icon" name="check" size="sm"></nve-icon>%s</nve-badge>`,
 		id, recordedHidden, correctionRecordedLabel)
-	if captureEnabled {
-		// Confirm posts PrismCategory as-is. Withhold it for off-taxonomy values so
-		// the endpoint cannot reject an offered action behind a generic error.
-		if a.Classified && !a.Corrected && IsValidClassificationCategory(a.PrismCategory) {
-			fmt.Fprintf(&b,
-				`<nve-button size="sm" data-testid="prism-confirm-%s" data-role="prism-confirm" data-failure-id="%s" data-prism-category="%s"><nve-icon name="check" size="sm"></nve-icon>%s%s</nve-button>`,
-				id, id, template.HTMLEscapeString(a.PrismCategory), correctionConfirmPrefix, template.HTMLEscapeString(categoryDisplayLabel(a.PrismCategory)))
-		}
-		if !a.AnalysisPending {
-			fmt.Fprintf(&b,
-				`<nve-button size="sm" data-testid="prism-edit-%s" data-role="prism-edit" data-failure-id="%s"><nve-icon name="edit" size="sm"></nve-icon>%s</nve-button>`,
-				id, id, correctionEditLabel)
-		}
+	if a.CanConfirm {
+		fmt.Fprintf(&b,
+			`<nve-button size="sm" data-testid="prism-confirm-%s" data-role="prism-confirm" data-failure-id="%s" data-prism-category="%s"><nve-icon name="check" size="sm"></nve-icon>%s%s</nve-button>`,
+			id, id, template.HTMLEscapeString(a.PrismCategory), correctionConfirmPrefix, template.HTMLEscapeString(categoryDisplayLabel(a.PrismCategory)))
+	}
+	if a.CanEdit {
+		fmt.Fprintf(&b,
+			`<nve-button size="sm" data-testid="prism-edit-%s" data-role="prism-edit" data-failure-id="%s"><nve-icon name="edit" size="sm"></nve-icon>%s</nve-button>`,
+			id, id, correctionEditLabel)
 	}
 	b.WriteString(`</div>`)
 	return template.HTML(b.String())

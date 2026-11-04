@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -25,6 +26,20 @@ const (
 	maxPhaseNumber               = 100
 )
 
+// apiError requires a valid HTTP status and a public message that excludes cause.
+// Classified errors log only when logMessage is set. A nil logLevel uses ERROR.
+type apiError struct {
+	httpStatus int
+	message    string
+	cause      error
+	logMessage string
+	logLevel   slog.Leveler
+	logAttrs   []any
+}
+
+func (e *apiError) Error() string { return e.message }
+func (e *apiError) Unwrap() error { return e.cause }
+
 // writeJSON marshals before writing, so an encoding failure yields a 500 rather
 // than a truncated body under a 200 that has already been sent.
 func (m *Module) writeJSON(w http.ResponseWriter, r *http.Request, value any) {
@@ -40,6 +55,32 @@ func (m *Module) writeJSON(w http.ResponseWriter, r *http.Request, value any) {
 	if _, err := w.Write(body); err != nil {
 		m.logger.Error("failed to write API response", "error", err, "path", r.URL.Path)
 	}
+}
+
+func (m *Module) appHandler(handler func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := handler(w, r); err != nil {
+			m.writeAPIError(w, r, err)
+		}
+	}
+}
+
+func (m *Module) writeAPIError(w http.ResponseWriter, r *http.Request, err error) {
+	var failure *apiError
+	if !errors.As(err, &failure) {
+		m.logger.ErrorContext(r.Context(), "unhandled API error", "error", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+	if failure.logMessage != "" {
+		level := slog.LevelError
+		if failure.logLevel != nil {
+			level = failure.logLevel.Level()
+		}
+		attrs := append([]any{"status", failure.httpStatus, "error", failure.cause}, failure.logAttrs...)
+		m.logger.Log(r.Context(), level, failure.logMessage, attrs...)
+	}
+	http.Error(w, failure.message, failure.httpStatus)
 }
 
 // pageResponse is the offset-paginated envelope for the screen-test read
