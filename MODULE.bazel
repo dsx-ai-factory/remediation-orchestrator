@@ -54,11 +54,26 @@ bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "ape", version = "1.1.0")
 bazel_dep(name = "aspect_rules_lint", version = "2.9.1")
 bazel_dep(name = "buildifier_prebuilt", version = "7.3.1")
-bazel_dep(name = "rules_multitool", version = "0.12.0")
+bazel_dep(name = "rules_multitool", version = "1.11.1")
 
 multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")
 multitool.hub(lockfile = "//:multitool.lock.json")
-use_repo(multitool, "multitool")
+
+# rules_multitool 1.11.1 reports every hub as a direct dependency of the root
+# module, including nro_helm's private "nro_helm_tools" hub, so `bazel mod tidy`
+# imports it here. Nothing in this module uses it: reference nro_helm's tools as
+# @nro_helm//tools:<tool>.
+use_repo(multitool, "multitool", "nro_helm_tools")
+
+# The Helm charts and their artifact rules live in the independent module in helm/
+# (helm/BAZEL.md). //:charts_with_image_bundle bundles them with the NRO image. The
+# module is in no registry, and only the root module's override applies, so a
+# module that depends on this one also overrides nro_helm.
+bazel_dep(name = "nro_helm", version = "0.1.0")
+local_path_override(
+    module_name = "nro_helm",
+    path = "helm",
+)
 
 embedded_postgres_non_module_deps = use_extension("//third_party/embedded_postgres:extensions.bzl", "non_module_deps")
 use_repo(
@@ -348,9 +363,9 @@ use_repo(
 
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-# The documentation site publishes manuals of the independent Helm module in
-# helm/. This docs-only repository exposes just the inventoried Markdown, so the
-# Helm module's own dependencies and tools never join this module's graph.
+# The documentation site publishes manuals of the Helm module in helm/ through
+# this docs-only repository. It exposes just the inventoried Markdown, so building
+# the documentation loads none of nro_helm's packages or tools.
 helm_docs_repository = use_repo_rule("//docs:helm_docs.bzl", "helm_docs_repository")
 
 helm_docs_repository(

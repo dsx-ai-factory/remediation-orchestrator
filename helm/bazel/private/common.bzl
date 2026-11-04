@@ -6,10 +6,16 @@
 visibility("//...")
 
 # Pinned executables exposed through //tools, named as they appear on PATH.
-TOOLS = ["helm", "helmfile", "jq", "kubectl", "oras", "yq"]
+TOOLS = ["cosign", "helm", "helmfile", "jq", "kubectl", "oras", "yq"]
 
 # Tools staged for chart and Helmfile suites.
 RENDER_TOOLS = ["helm", "helmfile", "jq", "yq"]
+
+# The shipped charts: target name in //charts and chart root in the repository.
+CHART_ROOTS = {
+    "remediation_orchestrator": "charts/remediation-orchestrator",
+    "remediation_orchestrator_bootstrap": "charts/remediation-orchestrator-bootstrap",
+}
 
 def repo_relative(file):
     """The file's path relative to the root of the repository that owns it."""
@@ -24,6 +30,40 @@ def rlocationpath(ctx, file):
     if path.startswith("../"):
         return path[3:]
     return ctx.workspace_name + "/" + path
+
+def image_layout(ctx):
+    """The OCI image layout directory that ctx.attr.image provides as its only default output."""
+    files = ctx.attr.image[DefaultInfo].files.to_list()
+    if len(files) != 1 or not files[0].is_directory:
+        fail("{}: image must provide exactly one OCI layout directory, got {}".format(
+            ctx.label,
+            [file.short_path for file in files],
+        ))
+    return files[0]
+
+# The image attribute of nro_helm_package and nro_oci_bundle; image_layout reads it.
+IMAGE_ATTR = attr.label(
+    allow_files = True,
+    doc = "A target whose only default output is an OCI image layout directory with one root image manifest or image index, such as an oci_image or oci_image_index target.",
+)
+
+def run_offline(ctx, executable, args, inputs, outputs, mnemonic, message, tools = []):
+    """Runs one of the module's Python writers as a build action with no network.
+
+    The py_binary bootstrap finds python3 on the default shell PATH. block-network is a
+    request; only sandboxed execution enforces it.
+    """
+    ctx.actions.run(
+        executable = executable,
+        arguments = [args],
+        inputs = inputs,
+        outputs = outputs,
+        tools = tools,
+        use_default_shell_env = True,
+        mnemonic = mnemonic,
+        progress_message = message,
+        execution_requirements = {"block-network": ""},
+    )
 
 def source_manifest(ctx, files, name):
     """Writes the declared sources' repository-relative and runfiles paths."""

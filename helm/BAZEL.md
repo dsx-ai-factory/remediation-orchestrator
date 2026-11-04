@@ -1,20 +1,29 @@
 # Use the NRO Helm stack from Bazel
 
-The `helm/` directory is the Bazel module `nro_helm`. This guide shows how to add it
-to your own Bazel module and run the stack's tests from there. Operator commands use
-[native Helmfile](docs/reference/tools.md#prerequisites) without Bazel. The test interfaces in
-this guide require Bazel; use the version in `.bazelversion`, for example through
-[Bazelisk](https://github.com/bazelbuild/bazelisk). The
-[support matrix](docs/reference/tools.md#support-matrix) says which Bazel versions are tested and
-which are allowed.
+The `helm/` directory is the Bazel module `nro_helm`. Use this page to add it to your own
+Bazel module and to look up its targets and pinned tools. To build, copy, sign, or verify
+artifacts step by step, follow [Build and consume artifacts](docs/operations/artifacts.md).
+
+Find the section or page for your task:
 
 | You want to | Use |
 | --- | --- |
 | Depend on `nro_helm` from your module | [Add the module](#add-the-module) |
+| Look up a target | [Artifact targets](#artifact-targets) |
+| Build artifacts with your own attributes | [Bazel artifact rules](docs/reference/bazel-rules.md) |
+| Read a bundle layout or provenance statement | [Bundle and provenance formats](docs/reference/bundle-format.md) |
 | Use the pinned tools | [Pinned tools](#pinned-tools) |
-| Run the stack's tests | [VALIDATION.md](VALIDATION.md) |
+| Check network use or build behind a download mirror | [Bazel network use](docs/reference/bazel-network.md) |
+| Run the stack's tests | [Validating the Helm deployment](VALIDATION.md) |
 
-When run from `helm/`, the labels start with `//`. From a module that depends on
+These interfaces need Bazel 9.0.0 or later. The tested version is the one in
+`.bazelversion`. Use it, for example through
+[Bazelisk](https://github.com/bazelbuild/bazelisk). The
+[support matrix](docs/reference/tools.md#support-matrix) lists which Bazel versions are
+tested and which are allowed. Deploying the stack needs no Bazel: operator commands use
+[native Helmfile](docs/reference/tools.md#prerequisites).
+
+From the `helm/` directory, the labels start with `//`. From a module that depends on
 `nro_helm`, write `@nro_helm//` instead, for example `bazel test @nro_helm//:tests`.
 
 ## Add the module
@@ -35,11 +44,16 @@ git_override(
 )
 ```
 
+Choose the override that fits your setup:
+
 | Override | When | Shape |
 | --- | --- | --- |
 | `git_override` | CI and shared branches | `remote`, a full `commit`, and `strip_prefix = "helm"`, as above |
-| `local_path_override` | Working on both repositories at once; CI cannot fetch a local path | `local_path_override(module_name = "nro_helm", path = "../remediation-orchestrator/helm")` |
-| `archive_override` | A mirror that serves a byte-stable archive | `urls`, `integrity = "sha256-<base64>"` and `strip_prefix` (include `/helm` for a whole-repository archive) |
+| `local_path_override` | Working on both repositories at the same time | `path = "../remediation-orchestrator/helm"` |
+| `archive_override` | A mirror that serves a byte-stable archive | `urls`, `integrity = "sha256-<base64>"`, and `strip_prefix` |
+
+CI cannot fetch a local path. For an archive of the whole repository, include `/helm` in
+the `archive_override` `strip_prefix`.
 
 Then check the setup:
 
@@ -48,14 +62,87 @@ Then check the setup:
 bazel test @nro_helm//:tests
 ```
 
-What changes in your module:
+Adding `nro_helm` has these effects on your module:
 
 | Item | Effect |
 | --- | --- |
-| Dependencies | Direct dependencies are rules_multitool 1.11.1 and rules_python 2.0.1 from the Bazel Central Registry. Bazel raises lower consumer versions to these minimums; `--check_direct_dependencies` warns until you bump your own `bazel_dep` |
-| Tool pins | The tools live in `nro_helm_tools`, a rules_multitool hub of their own. This generated repository holds only this module's tool downloads, so your `@multitool` hub and its pins are unaffected. If your module also uses the `multitool` extension from `@rules_multitool//multitool:extension.bzl`, rules_multitool 1.11.1 reports `nro_helm_tools` as your direct dependency. Unless you already import it, Bazel then warns that it is not imported, and `bazel mod tidy` adds it to that extension's `use_repo`. Both the warning and the import are harmless. Modules that do not use the extension get no warning and need no import. Reference the tools as `@nro_helm//tools:<tool>`, never through that hub |
+| Dependencies | rules_multitool 1.11.1 and rules_python 2.0.1 from the Bazel Central Registry, as minimum versions |
+| Tool pins | A rules_multitool hub of their own, `nro_helm_tools`; your `@multitool` hub and its pins are unaffected |
 | Python | The module requests a Python 3.12 toolchain; your default Python is unchanged |
-| Settings | Only your own `.bazelrc`, registries and downloader configuration apply; `nro_helm`'s do not |
+| Settings | Only your own `.bazelrc`, registries, and downloader configuration apply; `nro_helm`'s do not |
+
+Bazel raises lower consumer versions of the two dependencies to these minimums.
+`--check_direct_dependencies` warns until you raise your own `bazel_dep`.
+
+Reference the tools as `@nro_helm//tools:<tool>`, never through the `nro_helm_tools` hub.
+
+If your module also uses the `multitool` extension from
+`@rules_multitool//multitool:extension.bzl`, rules_multitool 1.11.1 reports
+`nro_helm_tools` as your direct dependency. Unless you already import it, Bazel then
+warns that it is not imported, and `bazel mod tidy` adds it to that extension's
+`use_repo`. Both the warning and the import are harmless. Modules that do not use the
+extension get no warning and need no import.
+
+The [consumer module example](examples/consumer-module/README.md) is a complete module
+of its own that depends on `nro_helm` and builds artifacts with its public rules.
+
+## Artifact targets
+
+`bazel build` writes local files only. It does not load images, push artifacts or sign
+them. Run a signing target with `bazel run` to sign. Run a publish target to push; add
+`--sign` to sign first. The table lists each public target and its outputs:
+
+| Label | Default outputs | Output groups | Providers |
+| --- | --- | --- | --- |
+| `//charts:remediation_orchestrator_package` | `remediation_orchestrator_package.tgz` | `metadata` | `NroChartInfo` |
+| `//charts:remediation_orchestrator_bootstrap_package` | `remediation_orchestrator_bootstrap_package.tgz` | `metadata` | `NroChartInfo` |
+| `//charts:remediation_orchestrator_oci` | `remediation_orchestrator_oci/`, `remediation_orchestrator_oci.digest` | `layout`, `digest` | `NroOciInfo`, `NroChartInfo` |
+| `//charts:remediation_orchestrator_bootstrap_oci` | `remediation_orchestrator_bootstrap_oci/`, `remediation_orchestrator_bootstrap_oci.digest` | `layout`, `digest` | `NroOciInfo`, `NroChartInfo` |
+| `//:chart_packages` | Both `.tgz` packages | None | None |
+| `//:charts_bundle` | `charts_bundle/`, `charts_bundle.digest`, `charts_bundle.provenance.json` | `layout`, `digest`, `provenance` | `NroOciInfo`, `NroProvenanceInfo` |
+| `//:charts_bundle_attest` | The signing launcher | None | None |
+| `//:charts_bundle_publish` | The publish launcher | None | None |
+
+These packages keep each source `Chart.yaml` version and have no `appVersion`. Their
+`metadata` output group holds `<name>.chart.json`, the packaged `Chart.yaml` as JSON. From
+the Helm module root, `bazel info bazel-bin` prints the output directory
+([Locate the outputs](docs/operations/artifacts-build.md#locate-the-outputs)). From another
+module, print them with `bazel cquery --output=files @nro_helm//:charts_bundle`.
+
+The chart sources, `//charts:remediation_orchestrator` and
+`//charts:remediation_orchestrator_bootstrap`, are public filegroups of every file in each
+chart directory except Python bytecode and `*.local.yaml` files. Their packageable subsets,
+`//charts:remediation_orchestrator_package_srcs` and
+`//charts:remediation_orchestrator_bootstrap_package_srcs`, hold only the files a package
+may contain. Use those as `srcs` of
+[nro_helm_package](docs/reference/bazel-rules.md#nro_helm_package) to package a chart with
+your own attributes.
+
+### Application root targets
+
+The application source root depends on `nro_helm` through a `local_path_override` to
+`helm/`. It adds these targets, which you run from that root:
+
+| Label | Purpose |
+| --- | --- |
+| `//:charts_with_image_bundle` | The image bundle: both NRO charts with `image.digest` preset to the bundled image |
+| `//:charts_with_image_bundle_attest` | The signing target; `bazel run` signs the bundle's provenance |
+| `//:charts_with_image_bundle_publish` | The publish target; `bazel run` pushes the image and both charts, optionally signing first |
+
+The bundle uses
+[nro_charts_with_image_bundle](docs/reference/bazel-rules.md#nro_charts_with_image_bundle) with
+`image = "//cmd/maestro:maestro.image.index"` for Linux amd64 and arm64, and
+`image_acquisition = "local-build-target"`. The macro's reference lists its generated
+chart targets.
+
+Outputs and output groups are those of `//:charts_bundle`, named `charts_with_image_bundle`.
+See [Build the image bundle](docs/operations/artifacts-build.md#optional-build-the-bundle-with-the-nro-image)
+for digest versions and official releases. The bundle and chart targets are tagged
+`manual` and `no-remote-cache`. The launchers are tagged `manual`. Images use this root's
+[toolchains](../docs/docs/deployment/images.md#toolchain-and-architecture).
+
+Only root-module overrides apply. A module that depends on `nv_maestro` must also
+provide its own `nro_helm` override, because `nro_helm` is not in a registry.
 
 ## Pinned tools
 
@@ -69,80 +156,22 @@ What changes in your module:
 | jq | `//tools:jq` |
 | kubectl | `//tools:kubectl` |
 | oras | `//tools:oras` |
+| Cosign | `//tools:cosign` |
 
 The [support matrix](docs/reference/tools.md#support-matrix) lists the Helm,
-Helmfile, jq and yq versions, and the lock records the version of every pinned tool. The labels
-work with `bazel run`, in `data` and with
+Helmfile, jq, and yq versions, and each download URL in the lock names the pinned version
+of every tool. The labels work with `bazel run`, in `data`, and with
 [`$(rlocationpath ...)`](https://bazel.build/reference/be/make-variables#predefined_label_variables),
 which gives a runfiles path a test can resolve at run time. The list of tools is
-`TOOLS` in `bazel/private/common.bzl`, which `//tools` reads. The lock also pins Helm
-3.19.4 as `helm3`, used only by the `*_helm3_test` chart suites and not exposed under
-`//tools`. These test pins do not set the native deployment minimum; native Helmfile
-supports Helm 3.19.4 or later, including Helm 4
-([prerequisites](docs/reference/tools.md#prerequisites)). The bootstrap chart's
-[image contract](charts/remediation-orchestrator-bootstrap/README.md#images) covers the
-runtime its mounted Python tasks need. To bump a tool, follow the
+`TOOLS` in `bazel/private/common.bzl`, which `//tools` reads.
+
+The lock also pins Helm 3.19.4 as `helm3`. The `*_helm3_test` chart suites and
+`//bazel/tests:publish_test` use it, and `//tools`
+does not expose it. These test pins do not set the native deployment minimum. Native
+Helmfile supports Helm 3.19.4 or later, including Helm 4
+([prerequisites](docs/reference/tools.md#prerequisites)).
+
+The bootstrap chart's
+[image contract](charts/remediation-orchestrator-bootstrap/README.md#images) lists what
+its Jobs need from each image. To upgrade a tool, follow the
 [upgrade steps](VALIDATION.md#upgrading-a-pinned-tool).
-
-## Network use
-
-| Activity | Network |
-| --- | --- |
-| Fetching modules, tools and upstream chart archives | Downloads when required inputs are not cached. Bazel verifies each against its recorded checksum, sha256 for this module's tool and chart locks |
-| Every `nro_helm` test | Designed to use downloaded inputs without network. The `block-network` execution tag requests blocking under sandboxed execution; the module's `.bazelrc` also sets `--sandbox_default_allow_network=false`. These settings do not establish a network boundary for unsandboxed or externally configured execution |
-| Helmfile's update check | Disabled: the tests set `HELMFILE_UPGRADE_NOTICE_DISABLED` |
-
-The supplied Helm-module and CI configuration names no remote cache. It disables
-build-event uploads (`--bes_backend`) and remote cache writes. It also disables remote
-execution. These settings are in the Helm module's `.bazelrc` and CI flags. Flags from
-your own `~/.bazelrc`, a `user.bazelrc` or the root module of a consuming repository
-still apply, so check those if they might name a remote service.
-
-The [CI job](VALIDATION.md#ci) retains failed test logs. A consumer owns its CI runner,
-mirrors, credentials and publication jobs; the provider needs none of those private
-settings to build or test.
-
-## Networks that need a mirror
-
-By default Bazel fetches modules from the Bazel Central Registry and tools from their
-publishers. On a network that reaches the internet only through a mirror, point Bazel at
-the mirror in a `user.bazelrc` at the Helm module root. The root `.bazelrc` imports that
-file when it exists, and Git ignores it.
-
-| Host | What `nro_helm` fetches from it |
-| --- | --- |
-| `bcr.bazel.build`, `mirror.bazel.build` | Module metadata and sources |
-| `github.com` | Helmfile, jq, yq and oras; the upstream chart archives; the Python interpreter; module source archives |
-| `get.helm.sh` | Helm |
-| `dl.k8s.io`, `cdn.dl.k8s.io` | kubectl |
-
-```text
-# user.bazelrc
-common --registry=https://bcr-mirror.example.org/
-common --downloader_config=/path/to/downloader_config.txt
-common --lockfile_mode=off
-```
-
-```text
-# downloader_config.txt
-rewrite (github.com)/(.*) https://mirror.example.org/github/$2
-rewrite (get.helm.sh)/(.*) https://mirror.example.org/helm/$2
-allow bcr-mirror.example.org
-allow mirror.example.org
-allow dl.k8s.io
-allow cdn.dl.k8s.io
-block *
-```
-
-Bazel checks `allow` and `block` against the rewritten URL and against registry fetches
-too, so each mirror host needs its own `allow` line before `block *`.
-`--lockfile_mode=off` keeps mirror URLs out of the committed `MODULE.bazel.lock`. Bazel
-then neither checks nor updates the lockfile, including its registry metadata.
-Tool and chart archives are still checked against the sha256 values in this module's
-locks. Registry metadata is not checked, and it also supplies the module source hashes,
-so use a registry mirror you trust.
-Credentials for the mirror belong in `~/.netrc` or a credential helper, never in these
-files. A module that depends on `nro_helm` sets the same flags in its own configuration.
-
-These mirror settings cover Bazel downloads. Native Helmfile needs access to its chart
-repositories unless you provide its own persistent cache.

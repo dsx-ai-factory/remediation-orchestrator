@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-load("@rules_python//python:defs.bzl", "py_library", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+load(":flags.bzl", "nro_stamp_setting")
 
 package(default_visibility = ["//:__subpackages__"])
 
@@ -20,5 +21,90 @@ py_test(
     deps = [
         ":stage",
         "@rules_python//python/runfiles",
+    ],
+)
+
+# The bundle format's identifiers, shared by its writer and launchers.
+py_library(
+    name = "oci_spec",
+    srcs = ["oci_spec.py"],
+    imports = ["."],
+)
+
+# The build actions behind nro_helm_package and the OCI rules, run as exec tools.
+# Pinned to Python 3.12 so the outputs do not change with the root module's
+# default Python.
+py_binary(
+    name = "chart",
+    srcs = ["chart.py"],
+    python_version = "3.12",
+    deps = [":oci_spec"],
+)
+
+# artifacts_test runs this writer from its runfiles. Bazel would apply the
+# writer's generated empty __init__.py files to the whole merged runfiles tree,
+# including the chart sources that the test compares with the packages.
+py_binary(
+    name = "oci",
+    srcs = ["oci.py"],
+    legacy_create_init = 0,
+    python_version = "3.12",
+    deps = [":oci_spec"],
+)
+
+# chart.py's chart versions, stable status parsing, revision annotation and values
+# pinning, and the default bundle tag, with the pinned yq and without Helm.
+py_test(
+    name = "chart_test",
+    size = "small",
+    srcs = ["chart_test.py"],
+    data = ["@nro_helm_tools//tools/yq"],
+    env = {"YQ": "$(rlocationpath @nro_helm_tools//tools/yq)"},
+    python_version = "3.12",
+    tags = ["block-network"],
+    deps = [
+        ":chart",
+        ":oci_spec",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# Whether the build sets --stamp, for nro_helm_package's stamp = -1.
+config_setting(
+    name = "stamp_requested",
+    values = {"stamp": "1"},
+)
+
+nro_stamp_setting(
+    name = "stamp",
+    stamp = select({
+        ":stamp_requested": True,
+        "//conditions:default": False,
+    }),
+)
+
+# The runtime half of nro_oci_attest. Public because the py_binary that the macro
+# declares lives in the caller's package; imported as `attest` by its generated main.
+py_library(
+    name = "attest",
+    srcs = ["attest.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":oci_spec",
+        "@rules_python//python/runfiles",
+    ],
+)
+
+# The runtime half of nro_oci_publish, public for the same reason; imported as
+# `publish` by its generated main. It signs through attest's checks.
+py_library(
+    name = "publish",
+    srcs = ["publish.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":attest",
+        ":oci_spec",
     ],
 )

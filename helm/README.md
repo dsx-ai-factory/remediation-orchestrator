@@ -14,8 +14,8 @@ here.
 Helmfile combines two charts from this checkout with pinned upstream charts to install
 PostgreSQL, Temporal, telemetry and NRO. Bootstrap Jobs prepare the NRO database schema
 and Temporal before Helmfile installs or upgrades NRO. You can also install the charts
-individually with plain Helm. The independent Bazel module `nro_helm` runs the tests
-with pinned tools.
+individually with plain Helm. The independent Bazel module `nro_helm` runs the tests and
+builds chart packages and OCI bundles with pinned tools.
 
 ## Install the stack
 
@@ -49,7 +49,7 @@ A copy of the Helm module obtained on its own, such as a
 [Bazel module](BAZEL.md#add-the-module) dependency, contains no application source, so
 you cannot build the NRO image from it. Use a compatible image you already have, or build
 one from a separate application source checkout
-([Build and publish images](docs/operations/images.md)).
+([Build and publish images](../docs/docs/deployment/images.md)).
 
 ## Example environments
 
@@ -68,6 +68,7 @@ file, or declare an environment of your own
 | --- | --- |
 | Change authentication, backing services or chart values | [Authentication and access](docs/configuration/access.md), [Databases, Temporal, and telemetry](docs/configuration/services.md), [Environments and state](docs/configuration/environments.md) |
 | Rebuild, upgrade, deploy scripts or remove a deployment | [Update and remove deployments](docs/operations/maintenance.md) |
+| Build chart packages or an OCI bundle of the charts and NRO image, copy it to a registry or another machine, or sign and verify its provenance | [Build and consume artifacts](docs/operations/artifacts.md) |
 | Diagnose a failure or a validation message | [Troubleshooting](docs/operations/troubleshooting.md) |
 
 ## Reference
@@ -80,8 +81,10 @@ file, or declare an environment of your own
 - [Application chart](charts/remediation-orchestrator/README.md) and
   [bootstrap chart](charts/remediation-orchestrator-bootstrap/README.md): plain-Helm
   usage of each chart.
-- [Bazel integration](BAZEL.md): use the stack and its pinned tools from another Bazel
-  module.
+- [Bazel integration](BAZEL.md): how to add `nro_helm` to another Bazel module and use its
+  targets and pinned tools.
+- [Bazel artifact rules](docs/reference/bazel-rules.md): the rules for building your own
+  artifacts.
 - [Validation](VALIDATION.md): the cluster-free test suites.
 
 An AI coding agent working in this checkout can load the

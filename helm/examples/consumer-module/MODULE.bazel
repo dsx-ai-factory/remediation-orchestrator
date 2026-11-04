@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# A module of its own that depends on nro_helm and builds Helm chart packages and
+# OCI layouts with its public rules. Build it from this directory: bazel build //...
+module(name = "nro_helm_consumer_example")
+
+bazel_dep(name = "nro_helm", version = "0.1.0")
+
+# This example tracks the Helm module it sits in. A real consumer pins a commit or an
+# archive instead, for example:
+#   git_override(
+#       module_name = "nro_helm",
+#       remote = "https://github.com/dsx-ai-factory/remediation-orchestrator.git",
+#       commit = "<full commit SHA>",
+#       strip_prefix = "helm",
+#   )
+local_path_override(
+    module_name = "nro_helm",
+    path = "../..",
+)

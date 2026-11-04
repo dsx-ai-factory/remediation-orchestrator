@@ -1,9 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Chart sources. The root //:runtime_sources and //:sources filegroups include
-# the charts through these targets, because a glob in the root package cannot
-# reach into this one. nro_helm does not package, version-stamp or publish charts.
+# Chart sources, packages and native Helm chart OCI layouts. The root
+# //:runtime_sources and //:sources filegroups include the charts through these
+# targets, because a glob in the root package cannot reach into this one. The
+# packages keep each Chart.yaml's version and have no appVersion; nothing is published.
+# Packages take their files from the <chart>_package_srcs filegroups only.
+
+load("//bazel:defs.bzl", "nro_helm_oci", "nro_helm_package")
+load("//bazel/private:common.bzl", "CHART_ROOTS")
 
 package(default_visibility = ["//:__pkg__"])
 
@@ -31,7 +36,13 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
-# Chart source globs omit local Python bytecode from chart test runs.
+# Chart source globs omit local Python bytecode from chart test runs and Git-ignored
+# *.local.yaml operator files.
+SOURCE_EXCLUDES = [
+    "**/__pycache__/**",
+    "**/*.pyc",
+    "**/*.local.yaml",
+]
 
 # Every file of the NVIDIA Remediation Orchestrator application chart,
 # including its tests, CI values and examples; .helmignore lists what a
@@ -40,10 +51,7 @@ filegroup(
     name = "remediation_orchestrator",
     srcs = glob(
         ["remediation-orchestrator/**"],
-        exclude = [
-            "**/__pycache__/**",
-            "**/*.pyc",
-        ],
+        exclude = SOURCE_EXCLUDES,
     ),
     visibility = ["//visibility:public"],
 )
@@ -53,9 +61,63 @@ filegroup(
     name = "remediation_orchestrator_bootstrap",
     srcs = glob(
         ["remediation-orchestrator-bootstrap/**"],
-        exclude = [
-            "**/__pycache__/**",
-            "**/*.pyc",
-        ],
+        exclude = SOURCE_EXCLUDES,
     ),
+    visibility = ["//visibility:public"],
 )
+
+# The files a chart package may hold, relative to each chart root. Any other file in a
+# chart directory, such as a stray values file, stays out of the package; .helmignore
+# then applies to these. //bazel/tests:artifacts_test compares each package with the
+# whole chart minus .helmignore, so a tracked chart file missing here fails it.
+PACKAGE_FILES = [
+    ".helmignore",
+    "Chart.yaml",
+    "LICENSE",
+    "README.md",
+    "values.schema.json",
+    "values.yaml",
+    "templates/**",
+]
+
+PACKAGE_EXTRA_FILES = {
+    "remediation_orchestrator": ["examples/**"],
+    "remediation_orchestrator_bootstrap": ["files/**"],
+}
+
+# Each chart's packageable files, the srcs of its packages.
+[
+    filegroup(
+        name = name + "_package_srcs",
+        srcs = glob(
+            [
+                root.removeprefix("charts/") + "/" + path
+                for path in PACKAGE_FILES + PACKAGE_EXTRA_FILES[name]
+            ],
+            exclude = SOURCE_EXCLUDES,
+        ),
+        visibility = ["//visibility:public"],
+    )
+    for name, root in CHART_ROOTS.items()
+]
+
+# Each chart as a Helm package (<name>.tgz; output group metadata holds the
+# packaged Chart.yaml as JSON) and as a native Helm chart OCI layout.
+[
+    nro_helm_package(
+        name = name + "_package",
+        srcs = [":" + name + "_package_srcs"],
+        chart_root = root,
+        visibility = ["//visibility:public"],
+    )
+    for name, root in CHART_ROOTS.items()
+]
+
+[
+    nro_helm_oci(
+        name = name + "_oci",
+        chart = ":" + name + "_package",
+        visibility = ["//visibility:public"],
+    )
+    for name in CHART_ROOTS
+]

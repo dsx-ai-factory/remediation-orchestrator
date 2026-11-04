@@ -11,6 +11,7 @@
 # PostgreSQL runtime tests run separately from the application root.
 
 load("@rules_python//python:defs.bzl", "py_test")
+load("//bazel:defs.bzl", "nro_oci_attest", "nro_oci_bundle", "nro_oci_publish")
 load("//bazel/private:common.bzl", "RENDER_TOOLS", "nro_source_manifest")
 
 exports_files([
@@ -32,15 +33,55 @@ filegroup(
         "docs/configuration/access.md",
         "docs/configuration/environments.md",
         "docs/configuration/services.md",
-        "docs/operations/images.md",
+        "docs/operations/artifacts.md",
+        "docs/operations/artifacts-build.md",
+        "docs/operations/artifacts-move.md",
+        "docs/operations/artifacts-publish.md",
+        "docs/operations/artifacts-sign.md",
+        "docs/operations/artifacts-troubleshooting.md",
         "docs/operations/maintenance.md",
         "docs/operations/troubleshooting.md",
         "docs/quick-start/local-k8s.md",
         "docs/quick-start/shared-k8s.md",
+        "docs/reference/bazel-network.md",
+        "docs/reference/bazel-rules.md",
+        "docs/reference/bundle-format.md",
         "docs/reference/stack.md",
         "docs/reference/tools.md",
         "//charts:docs",
     ],
+    visibility = ["//visibility:public"],
+)
+
+# Both chart packages, as built by //charts:*_package.
+filegroup(
+    name = "chart_packages",
+    srcs = [
+        "//charts:remediation_orchestrator_bootstrap_package",
+        "//charts:remediation_orchestrator_package",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+# Both charts without an image; a module with an image uses nro_charts_with_image_bundle.
+nro_oci_bundle(
+    name = "charts_bundle",
+    charts = [
+        "//charts:remediation_orchestrator_oci",
+        "//charts:remediation_orchestrator_bootstrap_oci",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+nro_oci_attest(
+    name = "charts_bundle_attest",
+    bundle = ":charts_bundle",
+    visibility = ["//visibility:public"],
+)
+
+nro_oci_publish(
+    name = "charts_bundle_publish",
+    bundle = ":charts_bundle",
     visibility = ["//visibility:public"],
 )
 

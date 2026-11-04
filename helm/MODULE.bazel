@@ -13,7 +13,7 @@ module(
 bazel_dep(name = "rules_multitool", version = "1.11.1")
 bazel_dep(name = "rules_python", version = "2.0.1")
 
-# Helm, Helmfile, yq, jq, kubectl and oras, pinned per platform in
+# Helm, Helmfile, yq, jq, kubectl, oras and cosign, pinned per platform in
 # bazel/tools.lock.json. The hub has its own name, so a root module that keeps
 # its own @multitool hub does not change these pins.
 multitool = use_extension("@rules_multitool//multitool:extension.bzl", "multitool")

@@ -23,7 +23,7 @@ not need Bazel, jq or yq ([Support matrix](#support-matrix)).
 | Helm, Helmfile | Helm installs charts; Helmfile coordinates the stack's releases and their order | [Install native tools](#install-native-tools) |
 | kubectl | Inspect and manage cluster resources, and run the stack's readiness checks | [Install native tools](#install-native-tools) |
 | Docker and kind | The supplied local kind example only: Docker holds the image and runs the nodes; start its daemon before building. Other local clusters bring their own tools ([Use another local cluster](../quick-start/local-k8s.md#use-another-local-cluster)) | [Docker installation](https://docs.docker.com/get-docker/), [kind quick start](https://kind.sigs.k8s.io/docs/user/quick-start/) |
-| A configured Linux C/C++ toolchain | Source image builds enable cgo | Follow the application checkout's build prerequisites; the application source module registers hermetic Linux cross-compilers ([Toolchain and architecture](../operations/images.md#toolchain-and-architecture)) |
+| A configured Linux C/C++ toolchain | Source image builds enable cgo | Follow the application checkout's build prerequisites; the application source module registers hermetic Linux cross-compilers ([Toolchain and architecture](../../../docs/docs/deployment/images.md#toolchain-and-architecture)) |
 | curl | Health requests | Your operating system's package manager |
 
 ## Install native tools
@@ -76,7 +76,7 @@ Helmfile operations do not need them:
 | --- | --- | --- |
 | jq, yq (mikefarah) | 1.7.1, 4.54.1, pinned | Pinned in `bazel/tools.lock.json` for the tests; no other version is tested |
 | Bazel | 9.0.0, tested; all versions >=9.0.0 allowed by the module | `.bazelversion` pins 9.0.0. `bazel_compatibility = [">=9.0.0"]` sets no upper bound; other versions are untested |
-| Python under Bazel | 3.12, pinned | The module requests a Python 3.12 toolchain |
+| Python under Bazel | 3.12, pinned, for build actions and tests | The module requests a Python 3.12 toolchain. The signing and publish launchers run on the root module's default Python toolchain, without a configuration transition. The module's tests run them on Python 3.12 |
 
 ## Next steps
 

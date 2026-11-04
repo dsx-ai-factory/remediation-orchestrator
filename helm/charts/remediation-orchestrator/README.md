@@ -59,7 +59,7 @@ from 4.1), so rendered TOML formatting can differ. The
 ## Quick start
 
 NRO publishes no image. Build one in an application source checkout
-([Build the NRO image](../../docs/operations/images.md#build-the-nro-image)) or use a compatible
+([Build the NRO image](../../../docs/docs/deployment/images.md#build-the-nro-image)) or use a compatible
 image you already have. Load or push the image, and use the same image for
 `remediation-orchestrator-bootstrap`. The image must contain `/bin/maestro`,
 `/var/static/dist`, the `/bin/database-ready` probe that bootstrap runs with its retry
@@ -779,8 +779,9 @@ validation failures, so rely on `helm template` for fail-closed checks.
 
 ## Versions
 
-The chart's `version` tracks changes to the chart, independently of NRO. When you
-release the chart, set its `appVersion` to the latest published NRO semantic version:
-the NRO release tag without its `maestro-v` prefix, keeping any
-prerelease suffix. `appVersion` is informational; the deployed image is always set
-through `image.tag` or `image.digest`.
+The chart's `version` tracks changes to the chart, independently of NRO. The source chart
+sets no `appVersion`, because it names no image. The deployed image is always set through
+`image.tag` or `image.digest`. Packages that Bazel builds with the NRO image add both:
+the release or digest `version`, and an `appVersion` equal to the tag that the bundle's publish
+target pushes the image under by default
+([nro_helm_package](../../docs/reference/bazel-rules.md#nro_helm_package)).

@@ -17,6 +17,10 @@ common:ci --experimental_profile_include_primary_output
 common:ci --noslim_profile
 common:ci --experimental_use_validation_aspect=true
 
+# Build information in the NRO binary; the bundle's charts get a clean checkout's
+# STABLE_NRO_REVISION and a release tag's STABLE_NRO_VERSION.
+common:stamp --stamp --workspace_status_command=./tools/workspace_status.sh
+
 build --aspects=//tools/lint:linters.bzl%eslint --@aspect_rules_lint//lint:fail_on_violation --keep_going
 
 build --symlink_prefix=out/

@@ -18,7 +18,7 @@
 {{- $_ := set $labels "app.kubernetes.io/name" .Chart.Name -}}
 {{- $_ := set $labels "app.kubernetes.io/instance" .Release.Name -}}
 {{- $_ := set $labels "app.kubernetes.io/managed-by" .Release.Service -}}
-{{- $_ := set $labels "helm.sh/chart" (printf "%s-%s" .Chart.Name .Chart.Version) -}}
+{{- $_ := set $labels "helm.sh/chart" (printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimAll "-._") -}}
 {{- toYaml $labels -}}
 {{- end -}}
 {{- define "remediation-orchestrator-bootstrap.serviceAccount" -}}

@@ -27,7 +27,7 @@ Out of scope:
 - Installing an identity provider or proxy. `dev` uses an existing Dex, an
   authenticating proxy or Teleport.
 - Publishing a container image. Users build the image from an application source
-  checkout ([image build instructions](docs/operations/images.md#build-the-nro-image)).
+  checkout ([image build instructions](../docs/docs/deployment/images.md#build-the-nro-image)).
 - Deploying workflow scripts. The charts load none; scripts reach a tenant through the
   script bundle API.
 
@@ -317,7 +317,7 @@ Validation is described in [VALIDATION.md](VALIDATION.md); its
 
 | Area | Today | Operator responsibility |
 | --- | --- | --- |
-| Image | this guide supplies no published image | build or supply a compatible image ([Build the NRO image](docs/operations/images.md#build-the-nro-image)) |
+| Image | this guide supplies no published image | build or supply a compatible image ([Build the NRO image](../docs/docs/deployment/images.md#build-the-nro-image)) |
 | Migrations | forward only; Helm rollback cannot undo them | back up before upgrades ([Upgrade](docs/operations/maintenance.md#upgrade)) |
 | Availability | one PostgreSQL instance and one Temporal replica by default; NRO uses the `Recreate` deployment strategy | test replicas and rollout strategy for your modules ([Operational notes](charts/remediation-orchestrator/README.md#operational-notes)) |
 | Backups | disabled by default on both managed CNPG clusters | configure them through `postgresql.values` ([passthroughs](docs/configuration/environments.md#tune-the-charts-through-passthroughs)) |

@@ -16,10 +16,10 @@ application source root instead. To run every check:
 bazel test //...
 ```
 
-That command runs the suites of `//:tests` and the runtime, staging and tool-lock tests
-below. These offline regression suites need no cluster. They render with real Helm and
-Helmfile and run selected script regressions against fake CLIs. Actions request network
-blocking under Bazel sandboxing; dependency downloads happen before those actions.
+This runs `//:tests` and the other test targets listed below. These offline regression
+suites need no cluster. They render with real Helm and Helmfile and run selected script
+regressions against fake CLIs. Actions request network blocking under Bazel sandboxing.
+Dependency downloads happen before those actions.
 
 CI runs `bazel test //...` whenever its trigger rules select the Helm job ([CI](#ci)).
 Run it before handing any change over for review, lock updates and rebases included.
@@ -36,7 +36,10 @@ resources, so run them only against a cluster you are authorized to change.
 └── validate_test                                         tests/validate.py: Helmfile renders, state checks, lock
 
 //bazel/tests:lock_tools_test                             lock tool versions match the pinned binaries
+//bazel/tests:artifacts_test                              chart packages, chart OCI layouts, bundles and provenance
+//bazel/tests:publish_test                                attest and publish launchers, an in-memory loopback registry
 //bazel/private:stage_test                                declared inputs, tool staging and isolated homes
+//bazel/private:chart_test                                chart versions, default bundle tags and values pinning
 //scripts:process_test                                    deadlines, signals and process-group cleanup
 //scripts:runtime_test                                    task contracts and credential-safe failures
 //scripts:schema_check_test                               schema-check stdin, exit codes and diagnostics
@@ -49,8 +52,8 @@ or everything as `bazel test @nro_helm//...` ([Add the module](BAZEL.md#add-the-
 
 ## Requirements
 
-For the repository checks, Bazel provides Helm, Helmfile, jq and yq, pinned in
-`bazel/tools.lock.json` ([Pinned tools](BAZEL.md#pinned-tools),
+For the repository checks, Bazel provides Helm, Helmfile, jq, yq, ORAS and Cosign,
+pinned in `bazel/tools.lock.json` ([Pinned tools](BAZEL.md#pinned-tools),
 [support matrix](docs/reference/tools.md#support-matrix)). Docker and kind serve only the supplied kind
 example of the [local quick start](docs/quick-start/local-k8s.md); the default tests need neither.
 The Python suites use Bazel's pinned Python 3.12 interpreter. Setting up Bazel itself
@@ -72,6 +75,15 @@ comment and its cases in order before adding a case
 | Runtime tasks | `scripts/*_test.py`: the bounded process runner and CLI dispatch |
 | `validate.py` | Helmfile `build`, `show-dag` and `template` for `local`, `dev` and a declared custom environment, then state and schema rejection, release and environment wiring, backing-service modes including the Temporal schema hook render contract ([`tests/nrotest/validation_services.py`](tests/nrotest/validation_services.py)), passthrough ownership, and locks and repositories. The `check_*` steps and the `tests/nrotest/cases_*.py` fixtures hold the individual cases |
 | `helm test` | A live check outside `//...`. A test Pod runs curl with `--fail-with-body` against the NRO Service's `/status` and passes on a successful HTTP status. NRO answers 503 when its core PostgreSQL or Temporal check is degraded, and its result can be up to ten seconds old. This is narrow core-health evidence, not integration or workflow validation |
+| Artifacts | [`bazel/tests/artifacts_test.py`](bazel/tests/artifacts_test.py): package contents and metadata, renders of the image-pinned packages, repeatable bytes and OCI graphs. It also checks `oras pull` of each chart layout by tag, image pinning, provenance and bundle-writer input rejection. It runs no registry |
+| Chart versions | [`bazel/private/chart_test.py`](bazel/private/chart_test.py) checks chart versions and default bundle tags. It covers release versions read from stable status and the revision annotation from `STABLE_NRO_REVISION`. It tests values pinning and the annotation with the pinned yq, without Helm |
+| Attestation | `check_attestation` in [`bazel/tests/publish_test.py`](bazel/tests/publish_test.py) runs the `//:charts_bundle_attest` launcher from another working directory. It tests both directory and manifest runfiles. The cases reject managed Cosign overrides and statements or layouts that do not match the bundle. Cosign verifies a signature made with a local key |
+| Publishing | [`bazel/tests/publish_test.py`](bazel/tests/publish_test.py): generated publish launchers pushing to an in-memory loopback registry. The registry refuses a manifest whose blobs or child manifests are missing. The cases cover default destinations and unchanged reruns. They pull a published chart with Helm 4 and Helm 3. Other cases cover conflicts and `--force`, a 401 on resolve, `--bundle-repository`, `--sign`, `--dry-run` and the summary JSON |
+
+Artifact tests use generated image fixtures. They do not build the application's
+`//:charts_with_image_bundle`. Signing and publish tests use throwaway local keys. Their
+signing config names no services. The tests do not cover keyless or KMS signing, registry
+authentication or real registries.
 
 The offline suites render Helm resource hooks but never execute them. Validate hook
 ordering, failure and cleanup, such as the Temporal schema Job, on an authorized cluster.
@@ -111,6 +123,11 @@ Each target runs one part of `//...`. Finish with `bazel test //...`.
 | `scripts/nro_helm/gates.py`, or hooks and `needs:` in `helmfile/helmfile.yaml.gotmpl` | `bazel test //:readiness_gates_test` |
 | The Helmfile, its state, values templates or the lock | `bazel test //:validate_test` |
 | A tool version or `tests/nrotest/` | `bazel test //...`, since every suite depends on them |
+| `bazel/defs.bzl`, `bazel/BUILD.bazel`, `bazel/private/BUILD.bazel`, `bazel/private/*.bzl`, `bazel/private/chart.*`, `bazel/private/oci.*`, `bazel/private/oci_spec.py`, `bazel/tests/fixtures.bzl`, `bazel/tests/image_fixture.py`, `bazel/tests/support.py` or the chart artifact targets | `bazel test //bazel/private:chart_test //bazel/tests:artifacts_test //bazel/tests:publish_test` |
+| `bazel/private/launchers.bzl`, `bazel/private/attest.py`, `bazel/private/publish.py`, or a signing or publish target | `bazel test //bazel/tests:publish_test` |
+
+After an artifact rule change, also run `bazel build //:charts_with_image_bundle` from
+the application source root. The module's tests do not build that bundle.
 
 ### Application probe tests
 
@@ -185,13 +202,16 @@ bounds; keep it accurate when you change the script.
 A tool version appears in more than one place. A bump touches:
 
 1. `bazel/tools.lock.json`: the URLs and sha256 values for every platform. The `helm`
-   entry is the default Helm; the `helm3` entry is the Helm 3 that only the `*_helm3_test`
-   chart suites use.
+   entry is the default Helm. The `helm3` entry is the Helm 3 that the `*_helm3_test`
+   chart suites and `//bazel/tests:publish_test` use.
 2. For the default Helm or Helmfile, the `tools` key of `helmfile/locks/upstream.lock.json`,
    which `//bazel/tests:lock_tools_test` keeps equal to the pinned binaries.
 3. The [support matrix](docs/reference/tools.md#support-matrix) in Tools and compatibility.
 
-Then run `bazel test //...`.
+Then run `bazel test //...`. In that run, `artifacts_test` runs the pinned Helm, yq
+and ORAS. `publish_test` runs ORAS, Cosign, Helm and Helm 3. After a Helm, jq,
+ORAS or Cosign bump, also rerun the commands in
+[Build and consume artifacts](docs/operations/artifacts.md).
 
 ### Upstream charts and evidence
 

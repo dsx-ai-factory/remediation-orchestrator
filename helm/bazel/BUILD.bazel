@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Bazel support files for the nro_helm module: the tool lock that the
-# nro_helm_tools hub reads and the upstream chart extension.
+# nro_helm_tools hub reads, the upstream chart extension and the public rules
+# in defs.bzl.
 
 exports_files(["tools.lock.json"])

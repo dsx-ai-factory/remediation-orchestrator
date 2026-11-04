@@ -11,7 +11,7 @@ test --test_output=errors
 # Sandboxed actions and tests get no network unless they ask for it. Every
 # nro_helm test and render also requests block-network itself, which a module
 # that depends on nro_helm inherits; only sandboxed execution enforces either
-# (BAZEL.md, Network use).
+# (docs/reference/bazel-network.md, Network use).
 common --sandbox_default_allow_network=false
 
 # Defaults against uploads: no Build Event Service, no remote cache writes, no
