@@ -81,7 +81,7 @@ reuse. Do not use a Docker-wide prune to clean up this fixture.
 
 The projected repository's `MiniSlurm` workflow builds this same Dockerfile on
 a native Linux amd64 Docker runner and executes the standalone smoke test.
-It is separate from the Bazel/BuildBuddy jobs: Docker build and runtime work
+It is separate from the Bazel jobs: Docker build and runtime work
 stays on the runner, and no MiniSlurm image is published to a registry.
 
 Default-branch pushes, manual runs, and the twice-weekly scheduled refresh

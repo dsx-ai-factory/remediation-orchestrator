@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+
+# .bazelrc runs the script itself; this target serves the test.
+py_binary(
+    name = "nro_oss_ci_cache",
+    srcs = ["nro_oss_ci_cache.py"],
+)
+
+py_test(
+    name = "nro_oss_ci_cache_test",
+    size = "small",
+    srcs = ["nro_oss_ci_cache_test.py"],
+    imports = ["."],
+    deps = [":nro_oss_ci_cache"],
+)

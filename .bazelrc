@@ -26,36 +26,23 @@ build --aspects=//tools/lint:linters.bzl%eslint --@aspect_rules_lint//lint:fail_
 build --symlink_prefix=out/
 build --java_runtime_version=remotejdk_21
 
-build:ci --build_metadata=ROLE=CI
-build:ci --bes_results_url=https://app.buildbuddy.io/invocation/
-build:ci --bes_backend=grpcs://remote.buildbuddy.io
-build:ci --remote_cache=grpcs://remote.buildbuddy.io
-build:ci --remote_cache_compression
-build:ci --experimental_remote_cache_compression_threshold=100
+build:ci --remote_cache=grpcs://cache.nro-oss-ci.nvidia.com
+build:ci --credential_helper=cache.nro-oss-ci.nvidia.com=%workspace%/tools/credential_helpers/nro_oss_ci_cache.py
+# Run actions on the runner when the cache can't be reached or rejects the token.
+build:ci --remote_local_fallback
+build:ci --incompatible_remote_local_fallback_for_remote_cache
 # Upload locally executed action results to the remote cache.
 # Docs: https://bazel.build/reference/command-line-reference#flag--remote_upload_local_results
 build:ci --remote_upload_local_results
 build:ci --verbose_failures
-# CI always uses remote execution; a read-only or missing API key fails the job.
-build:ci --config=rbe
-
-build:rbe --remote_executor=grpcs://remote.buildbuddy.io
-build:rbe --platforms=//buildbuddy:linux_x86_64_nonroot
-build:rbe --extra_execution_platforms=//buildbuddy:linux_x86_64_nonroot
-build:rbe --host_platform=//buildbuddy:linux_x86_64_nonroot
-# The zig C toolchain otherwise caches under $HOME, and the platform's nobody
-# user has no writable home on the executors.
-build:rbe --repo_env=HERMETIC_CC_TOOLCHAIN_CACHE_PREFIX=/tmp/zig-cache
-build:rbe --jobs=50
-build:rbe --remote_timeout=10m
-build:rbe --remote_download_outputs=minimal
-build:rbe --nobuild_runfile_links
-build:rbe --rewind_lost_inputs
-# --remote_download_outputs=minimal above leaves test outputs on the workers.
+build:ci --remote_download_outputs=minimal
+build:ci --nobuild_runfile_links
+build:ci --rewind_lost_inputs
+# --remote_download_outputs=minimal above leaves test outputs in the remote cache.
 # CI publishes the JUnit XML and uploads the logs of failing targets, so both
 # have to come back. These accumulate rather than override each other.
-test:rbe --remote_download_regex=.*/testlogs/.*/test\.xml$
-test:rbe --remote_download_regex=.*/testlogs/.*/test\.log$
+test:ci --remote_download_regex=.*/testlogs/.*/test\.xml$
+test:ci --remote_download_regex=.*/testlogs/.*/test\.log$
 
 test --test_output=errors
 test --build_tests_only

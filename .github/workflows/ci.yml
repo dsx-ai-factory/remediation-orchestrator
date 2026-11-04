@@ -16,6 +16,8 @@ on:
 
 permissions:
   contents: read
+  # The remote cache's credential helper requests an OIDC token.
+  id-token: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -30,6 +32,8 @@ jobs:
       contents: read
       # Publishing the test report creates a check run.
       checks: write
+      # The remote cache's credential helper requests an OIDC token.
+      id-token: write
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -47,40 +51,13 @@ jobs:
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
 
-      # --config=ci always enables BuildBuddy RBE. This workflow only runs on
-      # trusted events (push to main / pull-request/*, merge_group, workflow_dispatch),
-      # which receive repository secrets.
-      # Scoped to the steps that use it so the third-party actions later in the
-      # job never see the key.
-      - name: Check BuildBuddy credentials
-        shell: bash
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
-        run: |
-          if [[ -z "${BUILDBUDDY_ORG_API_KEY}" ]]; then
-            echo "::error::The BUILDBUDDY_ORG_API_KEY repository secret is not configured."
-            exit 1
-          fi
-
       - name: Show Bazel version
         run: |
           "${RUNNER_TEMP}/bazelisk" version
 
-      - name: Link BuildBuddy invocation
-        shell: bash
-        run: |
-          invocation_id="$(cat /proc/sys/kernel/random/uuid)"
-          invocation_url="https://app.buildbuddy.io/invocation/${invocation_id}"
-          echo "BUILDBUDDY_INVOCATION_ID=${invocation_id}" >> "$GITHUB_ENV"
-          echo "BuildBuddy invocation: ${invocation_url}"
-          echo "::notice title=BuildBuddy invocation::${invocation_url}"
-          echo "[Open in BuildBuddy](${invocation_url})" >> "$GITHUB_STEP_SUMMARY"
-
       - name: Test
         id: test
         shell: bash
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
         run: |
           resource_log="${RUNNER_TEMP}/bazel-resource-monitor.log"
           kernel_log="${RUNNER_TEMP}/kernel.log"
@@ -99,8 +76,6 @@ jobs:
 
           set +e
           "${RUNNER_TEMP}/bazelisk" test --config=ci \
-            --invocation_id="${BUILDBUDDY_INVOCATION_ID}" \
-            --remote_header="x-buildbuddy-api-key=${BUILDBUDDY_ORG_API_KEY}" \
             -- \
             //... \
             -//docs:docusaurus_test
@@ -199,11 +174,8 @@ jobs:
       # architectures without pushing or requiring a local Docker daemon.
       - name: Build Remediation Orchestrator image
         shell: bash
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
         run: |
           "${RUNNER_TEMP}/bazelisk" build --config=ci \
-            --remote_header="x-buildbuddy-api-key=${BUILDBUDDY_ORG_API_KEY}" \
             //cmd/maestro:maestro.image.index
 
       - name: Upload failure diagnostics
@@ -238,45 +210,26 @@ jobs:
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
 
-      - name: Check BuildBuddy credentials
-        shell: bash
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
-        run: |
-          if [[ -z "${BUILDBUDDY_ORG_API_KEY}" ]]; then
-            echo "::error::The BUILDBUDDY_ORG_API_KEY repository secret is not configured."
-            exit 1
-          fi
-
       - name: Bazel mod tidy
         run: |
           "${RUNNER_TEMP}/bazelisk" mod tidy
 
       - name: Onboarding forms
         shell: bash
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
         run: |
           "${RUNNER_TEMP}/bazelisk" run --config=ci \
-            --remote_header="x-buildbuddy-api-key=${BUILDBUDDY_ORG_API_KEY}" \
             //tools/moduleforms -- --check
 
       - name: Gazelle
         shell: bash
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
         run: |
           "${RUNNER_TEMP}/bazelisk" run --config=ci \
-            --remote_header="x-buildbuddy-api-key=${BUILDBUDDY_ORG_API_KEY}" \
             //tools/gazelle:ci
 
       - name: Go mod tidy
         shell: bash
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
         run: |
           "${RUNNER_TEMP}/bazelisk" run --config=ci \
-            --remote_header="x-buildbuddy-api-key=${BUILDBUDDY_ORG_API_KEY}" \
             @rules_go//go -- mod tidy
 
       - name: Check for changes
@@ -306,25 +259,12 @@ jobs:
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
 
-      - name: Check BuildBuddy credentials
-        shell: bash
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
-        run: |
-          if [[ -z "${BUILDBUDDY_ORG_API_KEY}" ]]; then
-            echo "::error::The BUILDBUDDY_ORG_API_KEY repository secret is not configured."
-            exit 1
-          fi
-
       - name: Build
         shell: bash
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
         # The Documentation workflow builds the static site and generated
         # references with Pages routing. Keep this job focused on runtime targets.
         run: |
           "${RUNNER_TEMP}/bazelisk" build --config=ci \
-            --remote_header="x-buildbuddy-api-key=${BUILDBUDDY_ORG_API_KEY}" \
             -- \
             //... \
             -//docs:build \

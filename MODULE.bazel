@@ -493,14 +493,3 @@ maven.install(
     lock_file = "//third_party/java:maven_install.json",
 )
 use_repo(maven, maven = "maestro_maven")
-
-# Toolchain and execution platform used by the projected GitHub RBE configuration.
-bazel_dep(name = "toolchains_buildbuddy", version = "0.0.4", dev_dependency = True)
-
-buildbuddy = use_extension("@toolchains_buildbuddy//:extensions.bzl", "buildbuddy", dev_dependency = True)
-buildbuddy.platform(buildbuddy_container_image = "UBUNTU24_04_IMAGE")
-
-register_toolchains(
-    "@toolchains_buildbuddy//toolchains/cc:ubuntu_gcc_x86_64",
-    dev_dependency = True,
-)

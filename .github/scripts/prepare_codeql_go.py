@@ -5,42 +5,19 @@
 """Materialize generated Go sources and embed inputs before CodeQL tracing.
 
 Run from a disposable repository checkout. Arguments are the Bazel executable
-and optional build flags, shared by build and cquery. BuildBuddy credentials
-come from BUILDBUDDY_ORG_API_KEY. Cached generation is safe: CodeQL subsequently
-extracts these files through the Go toolchain, not Bazel.
+and optional build flags, shared by build and cquery. Cached generation is safe:
+CodeQL subsequently extracts these files through the Go toolchain, not Bazel.
 """
 
 import ast
-import contextlib
 import json
 import os
 import pathlib
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-
-
-@contextlib.contextmanager
-def authenticated_bazel(executable):
-    key = os.environ.get("BUILDBUDDY_ORG_API_KEY")
-    if not key:
-        raise ValueError("BUILDBUDDY_ORG_API_KEY is not configured")
-    if any(character in key for character in "\r\n\0"):
-        raise ValueError("BUILDBUDDY_ORG_API_KEY must be a single-line value")
-    # NamedTemporaryFile is owner-only (0600) and removed on success or failure.
-    # Keep credentials out of process arguments and CalledProcessError output.
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        prefix="codeql-bazel-auth-",
-        suffix=".bazelrc",
-        dir=os.environ.get("RUNNER_TEMP") or os.environ.get("TEST_TMPDIR"),
-    ) as config:
-        config.write("build " + shlex.quote("--remote_header=x-buildbuddy-api-key=" + key) + "\n")
-        config.flush()
-        yield [executable, "--bazelrc=" + config.name]
 
 
 def patched_modules(module_file):
@@ -184,7 +161,6 @@ def prepare(bazel, build_flags):
 
 if __name__ == "__main__":
     try:
-        with authenticated_bazel(sys.argv[1]) as bazel:
-            prepare(bazel, sys.argv[2:])
+        prepare([sys.argv[1]], sys.argv[2:])
     except (IndexError, KeyError, OSError, SyntaxError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit("Cannot prepare CodeQL Go sources: " + str(error))

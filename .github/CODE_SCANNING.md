@@ -94,9 +94,7 @@ gate. GitHub rulesets and required checks are configured separately.
 
 Before enabling the workflow, confirm that Code Security is enabled for this
 repository's visibility, the pinned actions and managed runners are available,
-and the existing `BUILDBUDDY_ORG_API_KEY` secret permits generation through RBE.
-Preparation reads that key from its step environment and passes it to Bazel
-through an owner-only temporary configuration, removed when preparation exits.
+and the job's `id-token: write` permission lets generation use the remote cache.
 CodeQL default setup must be disabled when this advanced workflow is used;
 default setup blocks CodeQL SARIF uploads from other configurations.
 
