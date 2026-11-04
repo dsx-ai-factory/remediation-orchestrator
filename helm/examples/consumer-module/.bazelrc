@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Settings of the example consumer module. nro_helm's own .bazelrc does not apply here;
+# a consumer sets what it needs itself.
+
+# Sandboxed actions get no network unless they ask for it. nro_helm's build actions
+# also request block-network themselves.
+common --sandbox_default_allow_network=false
+
+# Defaults against uploads: no Build Event Service, no remote cache writes, no remote
+# execution. Bazel reads ~/.bazelrc and the user.bazelrc import below after this file,
+# so a caller's settings there still win.
+common --bes_backend=
+common --remote_upload_local_results=false
+common --remote_executor=
+
+# Only because this example sits inside nro_helm: no bazel-* convenience symlinks.
+# bazel-consumer-module would lead back to the nro_helm checkout, and nro_helm's
+# `bazel query //...` stops at that cycle even though REPO.bazel ignores this
+# directory. Find outputs with `bazel cquery --output=files <target>`. Drop this line
+# in your own repository and use bazel-bin/ as usual.
+common --experimental_convenience_symlinks=ignore
+
+# The example follows the nro_helm checkout around it through local_path_override, so
+# it keeps no MODULE.bazel.lock. A real consumer commits its lockfile.
+common --lockfile_mode=off
+
+# Personal settings, never committed (.gitignore), such as registry and download
+# mirrors.
+try-import %workspace%/user.bazelrc

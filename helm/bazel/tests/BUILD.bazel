@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-load("@rules_python//python:defs.bzl", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+load("//bazel:defs.bzl", "nro_charts_with_image_bundle", "nro_helm_oci", "nro_helm_package", "nro_oci_bundle", "nro_oci_publish")
+load(":fixtures.bzl", "nro_test_image")
 
 py_test(
     name = "lock_tools_test",
@@ -20,4 +22,225 @@ py_test(
     python_version = "3.12",
     tags = ["block-network"],
     deps = ["@rules_python//python/runfiles"],
+)
+
+# Artifacts that artifacts_test checks next to the //charts and //:charts_bundle
+# targets: a second package of the bootstrap chart from the same inputs, one
+# pinned to an image with explicit version overrides, and bundles that carry a
+# small test image, as an image manifest and as an image index whose
+# unknown-platform artifact holds the amd64 manifest's bytes as an opaque layer.
+py_binary(
+    name = "image_fixture",
+    srcs = ["image_fixture.py"],
+    python_version = "3.12",
+)
+
+nro_test_image(name = "image_manifest")
+
+nro_test_image(
+    name = "image_index",
+    index = True,
+)
+
+nro_helm_package(
+    name = "bootstrap_package_again",
+    srcs = ["//charts:remediation_orchestrator_bootstrap_package_srcs"],
+    chart_root = "charts/remediation-orchestrator-bootstrap",
+)
+
+nro_helm_oci(
+    name = "bootstrap_oci_again",
+    chart = ":bootstrap_package_again",
+)
+
+nro_helm_package(
+    name = "bootstrap_override_package",
+    srcs = ["//charts:remediation_orchestrator_bootstrap_package_srcs"],
+    app_version = "2.0.0",
+    chart_root = "charts/remediation-orchestrator-bootstrap",
+    image = ":image_manifest",
+    version = "1.2.3+build.1",
+)
+
+nro_helm_oci(
+    name = "bootstrap_override_oci",
+    chart = ":bootstrap_override_package",
+)
+
+nro_oci_bundle(
+    name = "bundle_with_manifest",
+    charts = [":bootstrap_override_oci"],
+    image = ":image_manifest",
+)
+
+# The same inputs as bundle_with_manifest, with the image declared a local build
+# target: the bundle digest is the same, the provenance differs only in that
+# declaration and the target names.
+nro_oci_bundle(
+    name = "bundle_with_manifest_local",
+    charts = [":bootstrap_override_oci"],
+    image = ":image_manifest",
+    image_acquisition = "local-build-target",
+)
+
+# Both charts pinned to the image index they are bundled with. stamp = 0 makes them
+# ignore STABLE_NRO_VERSION and STABLE_NRO_REVISION under --stamp too.
+nro_charts_with_image_bundle(
+    name = "bundle_pinned",
+    image = ":image_index",
+    stamp = 0,
+)
+
+# Pinned to an image with an explicit version that has build metadata and no
+# app_version: its appVersion is that version in tag form.
+nro_helm_package(
+    name = "bootstrap_explicit_version_package",
+    srcs = ["//charts:remediation_orchestrator_bootstrap_package_srcs"],
+    chart_root = "charts/remediation-orchestrator-bootstrap",
+    image = ":image_manifest",
+    version = "1.2.3+build.1",
+)
+
+PACKAGES = {
+    "APP": "//charts:remediation_orchestrator_package",
+    "BOOTSTRAP": "//charts:remediation_orchestrator_bootstrap_package",
+    "BOOTSTRAP_AGAIN": ":bootstrap_package_again",
+    "OVERRIDE": ":bootstrap_override_package",
+    "APP_PINNED": ":bundle_pinned_remediation_orchestrator_package",
+    "BOOTSTRAP_PINNED": ":bundle_pinned_remediation_orchestrator_bootstrap_package",
+    "BOOTSTRAP_EXPLICIT_VERSION": ":bootstrap_explicit_version_package",
+}
+
+[
+    filegroup(
+        name = name.lower() + "_metadata",
+        srcs = [label],
+        output_group = "metadata",
+    )
+    for name, label in PACKAGES.items()
+]
+
+LAYOUTS = {
+    "APP_OCI": "//charts:remediation_orchestrator_oci",
+    "BOOTSTRAP_OCI": "//charts:remediation_orchestrator_bootstrap_oci",
+    "BOOTSTRAP_OCI_AGAIN": ":bootstrap_oci_again",
+    "OVERRIDE_OCI": ":bootstrap_override_oci",
+    "CHARTS_BUNDLE": "//:charts_bundle",
+    "BUNDLE_WITH_MANIFEST": ":bundle_with_manifest",
+    "BUNDLE_WITH_MANIFEST_LOCAL": ":bundle_with_manifest_local",
+    "APP_PINNED_OCI": ":bundle_pinned_remediation_orchestrator_oci",
+    "BOOTSTRAP_PINNED_OCI": ":bundle_pinned_remediation_orchestrator_bootstrap_oci",
+    "BUNDLE_PINNED": ":bundle_pinned",
+}
+
+# The provenance output group of one bundle, which artifacts_test compares with the
+# statement among the bundle's default outputs.
+filegroup(
+    name = "charts_bundle_provenance",
+    srcs = ["//:charts_bundle"],
+    output_group = "provenance",
+)
+
+# Provenance names a target outside the main repository @@<canonical repo>//pkg:name.
+REPOSITORY = repo_name()
+
+TOOLS = {
+    "HELM": "@nro_helm_tools//tools/helm",
+    "ORAS": "@nro_helm_tools//tools/oras",
+    "YQ": "@nro_helm_tools//tools/yq",
+}
+
+py_test(
+    name = "artifacts_test",
+    size = "medium",
+    srcs = ["artifacts_test.py"],
+    data = TOOLS.values() + PACKAGES.values() + LAYOUTS.values() + [
+        ":" + name.lower() + "_metadata"
+        for name in PACKAGES
+    ] + [
+        ":charts_bundle_provenance",
+        ":image_index",
+        ":image_manifest",
+        "//bazel/private:oci",
+        "//charts:remediation-orchestrator-bootstrap/LICENSE",
+        "//charts:remediation-orchestrator/Chart.yaml",
+        "//charts:remediation_orchestrator",
+        "//charts:remediation_orchestrator_bootstrap",
+    ],
+    env = {
+        name: "$(rlocationpath %s)" % label
+        for name, label in (TOOLS | PACKAGES).items()
+    } | {
+        name + "_METADATA": "$(rlocationpath :%s_metadata)" % name.lower()
+        for name in PACKAGES
+    } | {
+        name: "$(rlocationpaths %s)" % label
+        for name, label in LAYOUTS.items()
+    } | {
+        "APP_SOURCE": "$(rlocationpath //charts:remediation-orchestrator/Chart.yaml)",
+        "BOOTSTRAP_SOURCE": "$(rlocationpath //charts:remediation-orchestrator-bootstrap/LICENSE)",
+        "CHARTS_BUNDLE_PROVENANCE": "$(rlocationpath :charts_bundle_provenance)",
+        "IMAGE_INDEX": "$(rlocationpath :image_index)",
+        "IMAGE_MANIFEST": "$(rlocationpath :image_manifest)",
+        "LABEL_PREFIX": "@@" + REPOSITORY if REPOSITORY else "",
+        "OCI_WRITER": "$(rlocationpath //bazel/private:oci)",
+    },
+    # The test compares the runfiles copies of the chart sources with the
+    # packages. A root without --incompatible_default_to_explicit_init_py would
+    # otherwise add empty __init__.py files to those chart directories.
+    legacy_create_init = 0,
+    python_version = "3.12",
+    tags = ["block-network"],
+    deps = [":support"],
+)
+
+py_library(
+    name = "support",
+    testonly = True,
+    srcs = ["support.py"],
+    deps = ["@rules_python//python/runfiles"],
+)
+
+# Publishers of the image bundles, for publish_test.
+nro_oci_publish(
+    name = "bundle_pinned_publish",
+    bundle = ":bundle_pinned",
+)
+
+nro_oci_publish(
+    name = "bundle_with_manifest_publish",
+    bundle = ":bundle_with_manifest",
+)
+
+py_test(
+    name = "publish_test",
+    size = "medium",
+    srcs = ["publish_test.py"],
+    data = [
+        ":bundle_pinned",
+        ":bundle_pinned_publish",
+        ":bundle_with_manifest",
+        ":bundle_with_manifest_publish",
+        "//:charts_bundle",
+        "//:charts_bundle_attest",
+        "//:charts_bundle_publish",
+        "//tools:cosign",
+        "//tools:helm",
+        "@nro_helm_tools//tools/helm3",
+    ],
+    env = {
+        "ATTEST_CHARTS": "$(rlocationpath //:charts_bundle_attest)",
+        "BUNDLE_PINNED": "$(rlocationpaths :bundle_pinned)",
+        "BUNDLE_WITH_MANIFEST": "$(rlocationpaths :bundle_with_manifest)",
+        "CHARTS_BUNDLE": "$(rlocationpaths //:charts_bundle)",
+        "COSIGN": "$(rlocationpath //tools:cosign)",
+        "HELM": "$(rlocationpath //tools:helm)",
+        "HELM3": "$(rlocationpath @nro_helm_tools//tools/helm3)",
+        "PUBLISH_CHARTS": "$(rlocationpath //:charts_bundle_publish)",
+        "PUBLISH_PINNED": "$(rlocationpath :bundle_pinned_publish)",
+        "PUBLISH_WITH_MANIFEST": "$(rlocationpath :bundle_with_manifest_publish)",
+    },
+    python_version = "3.12",
+    tags = ["block-network"],
+    deps = [":support"],
 )

@@ -87,7 +87,7 @@ command that follows:
 cd "$nro_helm_dir"
 ```
 
-[Build and publish images](../operations/images.md#build-the-nro-image) covers other
+[Build and publish images](../../../docs/docs/deployment/images.md#build-the-nro-image) covers other
 source layouts, the toolchain each host architecture needs and what the image contains.
 
 ## Preview without a cluster

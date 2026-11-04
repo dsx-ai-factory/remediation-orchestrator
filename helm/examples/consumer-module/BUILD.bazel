@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Chart artifacts built with nro_helm's public rules, without Helmfile or images.
+load("@nro_helm//bazel:defs.bzl", "nro_helm_oci", "nro_helm_package", "nro_oci_attest", "nro_oci_bundle", "nro_oci_publish")
+
+# The application chart packaged here from nro_helm's public chart sources, keeping
+# its Chart.yaml version. Outputs remediation_orchestrator_package.tgz and, in output
+# group metadata, the packaged Chart.yaml as JSON.
+nro_helm_package(
+    name = "remediation_orchestrator_package",
+    srcs = ["@nro_helm//charts:remediation_orchestrator_package_srcs"],
+    chart_root = "charts/remediation-orchestrator",
+)
+
+# The package as a native Helm chart OCI layout and its manifest digest.
+nro_helm_oci(
+    name = "remediation_orchestrator_oci",
+    chart = ":remediation_orchestrator_package",
+)
+
+# This module's chart and nro_helm's bootstrap chart in one OCI image index. Copy a
+# chart out with: oras cp --from-oci-layout <layout>@<chart digest> ...
+nro_oci_bundle(
+    name = "charts_bundle",
+    charts = [
+        ":remediation_orchestrator_oci",
+        "@nro_helm//charts:remediation_orchestrator_bootstrap_oci",
+    ],
+)
+
+# Signs charts_bundle's provenance (charts_bundle.provenance.json, output group
+# provenance) with nro_helm's pinned Cosign when run:
+# bazel run //:charts_bundle_attest -- --bundle <path> [--key <key file or KMS URI>]
+nro_oci_attest(
+    name = "charts_bundle_attest",
+    bundle = ":charts_bundle",
+)
+
+# Copies charts_bundle's two charts to <registry>/charts/<chart name> when run; with
+# --sign, signs its provenance first in the same run:
+# bazel run //:charts_bundle_publish -- --registry <registry/prefix> [--dry-run]
+nro_oci_publish(
+    name = "charts_bundle_publish",
+    bundle = ":charts_bundle",
+)

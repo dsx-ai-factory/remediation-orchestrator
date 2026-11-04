@@ -30,9 +30,34 @@
         "title": "Databases, Temporal, and telemetry"
     },
     {
-        "source": "docs/operations/images.md",
-        "page": "operations/images",
-        "title": "Build and publish images"
+        "source": "docs/operations/artifacts.md",
+        "page": "operations/artifacts",
+        "title": "Build and consume artifacts"
+    },
+    {
+        "source": "docs/operations/artifacts-build.md",
+        "page": "operations/artifacts-build",
+        "title": "Build artifacts"
+    },
+    {
+        "source": "docs/operations/artifacts-publish.md",
+        "page": "operations/artifacts-publish",
+        "title": "Publish artifacts to a registry"
+    },
+    {
+        "source": "docs/operations/artifacts-sign.md",
+        "page": "operations/artifacts-sign",
+        "title": "Sign and verify provenance"
+    },
+    {
+        "source": "docs/operations/artifacts-move.md",
+        "page": "operations/artifacts-move",
+        "title": "Move a bundle to another machine"
+    },
+    {
+        "source": "docs/operations/artifacts-troubleshooting.md",
+        "page": "operations/artifacts-troubleshooting",
+        "title": "Troubleshoot artifacts"
     },
     {
         "source": "docs/operations/maintenance.md",
@@ -73,6 +98,21 @@
         "source": "BAZEL.md",
         "page": "reference/bazel",
         "title": "Bazel integration"
+    },
+    {
+        "source": "docs/reference/bazel-rules.md",
+        "page": "reference/bazel-rules",
+        "title": "Bazel artifact rules"
+    },
+    {
+        "source": "docs/reference/bundle-format.md",
+        "page": "reference/bundle-format",
+        "title": "Bundle and provenance formats"
+    },
+    {
+        "source": "docs/reference/bazel-network.md",
+        "page": "reference/bazel-network",
+        "title": "Bazel network use"
     },
     {
         "source": "VALIDATION.md",

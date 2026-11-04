@@ -104,7 +104,7 @@ bazel run //cmd/maestro:maestro.image.push -- \
 
 The push also writes the generated tags `0.0.0` and `commit`. Every push overwrites them,
 so deploy your explicit tag. The build needs C/C++ toolchains for both Linux
-architectures. [Build and publish images](../operations/images.md#build-and-publish-your-image)
+architectures. [Build and publish images](../../../docs/docs/deployment/images.md#build-and-publish-your-image)
 covers toolchains, other source layouts and tag stamping.
 
 Return to the Helm module root, where every remaining command runs:

@@ -13,7 +13,7 @@ by the config helper.
 Precedence, lowest first: commonLabels, the resource's own labels, then the chart-owned keys. */}}
 {{- define "remediation-orchestrator.componentLabels" -}}
 {{- $labels := mergeOverwrite (deepCopy .root.Values.commonLabels) (deepCopy (.labels | default dict)) (include "remediation-orchestrator.componentSelectorLabels" . | fromYaml) -}}
-{{- $_ := set $labels "helm.sh/chart" (printf "%s-%s" .root.Chart.Name .root.Chart.Version) -}}
+{{- $_ := set $labels "helm.sh/chart" (printf "%s-%s" .root.Chart.Name .root.Chart.Version | replace "+" "_" | trunc 63 | trimAll "-._") -}}
 {{- $_ := set $labels "app.kubernetes.io/managed-by" .root.Release.Service -}}
 {{- toYaml $labels -}}
 {{- end -}}

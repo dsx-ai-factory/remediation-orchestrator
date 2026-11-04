@@ -40,7 +40,7 @@ Run Helmfile commands from the Helm module root, the directory holding `helmfile
 These steps update the local stack after a change to NRO. From the Helm module root,
 record its location before changing to the application source root. In a public clone,
 the application source root is its parent; for other layouts, use
-[Build the NRO image](images.md#build-the-nro-image).
+[Build the NRO image](../../../docs/docs/deployment/images.md#build-the-nro-image).
 
 ```sh
 # Record the Helm module root while you are in it.
@@ -94,7 +94,7 @@ context override to the `sync`.
 ## Upgrade
 
 Publish a new image tag or digest
-([Build and publish your image](images.md#build-and-publish-your-image)), update your
+([Build and publish your image](../../../docs/docs/deployment/images.md#build-and-publish-your-image)), update your
 state file, and run the same `sync` command you installed with. Changed bootstrap Job
 specifications create new Jobs; unchanged completed Jobs do not run again.
 

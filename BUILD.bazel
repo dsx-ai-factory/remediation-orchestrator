@@ -5,6 +5,7 @@ load("@aspect_bazel_lib//lib:yq.bzl", "yq")
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_config")
 load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@nro_helm//bazel:defs.bzl", "nro_charts_with_image_bundle", "nro_oci_attest", "nro_oci_publish")
 load("@rules_go//go:def.bzl", "go_library")
 
 # gazelle:prefix github.com/dsx-ai-factory/remediation-orchestrator
@@ -80,6 +81,34 @@ yq(
         .volumes |= pick(["maestro-pg-data", "temporal-pg-data"]) |
         (.services[] | select(has("ports")) | .ports) |= map("127.0.0.1:" + .)
     """,
+    visibility = ["//visibility:public"],
+)
+
+# Both nro_helm charts pinned to the NRO image built from this checkout, as one OCI
+# bundle (helm/docs/operations/artifacts-build.md). Manual and kept out of remote
+# caches, like the image targets.
+nro_charts_with_image_bundle(
+    name = "charts_with_image_bundle",
+    image = "//cmd/maestro:maestro.image.index",
+    image_acquisition = "local-build-target",
+    tags = [
+        "manual",
+        "no-remote-cache",
+    ],
+    visibility = ["//visibility:public"],
+)
+
+nro_oci_attest(
+    name = "charts_with_image_bundle_attest",
+    bundle = ":charts_with_image_bundle",
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+nro_oci_publish(
+    name = "charts_with_image_bundle_publish",
+    bundle = ":charts_with_image_bundle",
+    tags = ["manual"],
     visibility = ["//visibility:public"],
 )
 
