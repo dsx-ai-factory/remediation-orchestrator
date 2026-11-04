@@ -113,6 +113,9 @@ const (
 	// Histories from builds that rejected an empty compartment ID end get_oci_node before get_oci_gpu_memory_cluster.
 	bcmOciNodeOptionalCompartmentVersion = "bcm_oci_node_optional_compartment"
 
+	// Histories from builds that checked DOWN once run get_node_status before remove_device instead of wait_for_node_status.
+	bcmRemoveDeviceWaitForDownVersion = "bcm_remove_device_wait_for_down"
+
 	nodeReadinessPollInterval = 30 * time.Second
 	nodeReadinessMaxDuration  = 10 * time.Minute
 )
@@ -650,6 +653,45 @@ func (m *Module) getSysinfoGPUsHash(ctx workflow.Context, uuids []string) (map[s
 	return getSysinfoGPUsHashResult.GPUSerialHashes, nil
 }
 
+func (m *Module) removeDeviceWhenDown(ctx workflow.Context, node string) (bool, error) {
+	if node == "" {
+		return false, fmt.Errorf("node is required")
+	}
+
+	// Lookup node UUID
+	getNodeResult, err := m.getNodeFn(ctx, getNodeArgs{Node: node}).Get(ctx)
+	if err != nil {
+		return false, fmt.Errorf("failed to get node: %w", err)
+	}
+
+	nodeUUID := getNodeResult.NodeUUID
+
+	// Remove will fail if the node is not DOWN. BCM can still report a node it has just terminated as UP,
+	// so wait for DOWN instead of checking once.
+	if workflow.GetVersion(ctx, bcmRemoveDeviceWaitForDownVersion, workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		getNodeStatusResult, statusErr := m.getNodeStatusFn(ctx, getNodeStatusArgs{NodeUUID: nodeUUID}).Get(ctx)
+		if statusErr != nil {
+			return false, fmt.Errorf("failed to get node status: %w", statusErr)
+		}
+
+		if getNodeStatusResult.NodeStatus.Status.Status != BcmNodeStatusDown {
+			return false, fmt.Errorf("node is not in a DOWN state. Current status: %s", getNodeStatusResult.NodeStatus.Status.Status)
+		}
+	} else {
+		_, err = m.waitForNodeStatusFn(ctx, waitForNodeStatusArgs{NodeUUID: nodeUUID, Status: BcmNodeStatusDown}).Get(ctx)
+		if err != nil {
+			return false, fmt.Errorf("node did not reach DOWN state: %w", err)
+		}
+	}
+
+	// Proceed with removal
+	result, err := m.removeDeviceFn(ctx, removeDeviceArgs{NodeUUID: nodeUUID}).Get(ctx)
+	if err != nil {
+		return false, fmt.Errorf("failed to remove device from BCM: %w", err)
+	}
+	return result.Success, nil
+}
+
 func (m *Module) Doc() string {
 	return "This module interacts with BCM (Base Command Manager), which is used to build and manage ML clusters."
 }
@@ -802,7 +844,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"remove_device": scriptrt.MakeStarFn(
-			"Remove a device from BCM entirely. The node must be in a DOWN state for removal to succeed.",
+			"Remove a device from BCM entirely. Waits for the node to reach a DOWN state before removing it.",
 			[]scriptrt.Param{
 				{Name: "node", Doc: "The name of the node to remove from BCM."},
 			},
@@ -810,36 +852,13 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "success", Doc: "Whether the device was removed from BCM successfully."},
 			},
 			func(ctx workflow.Context, node string) (bool, error) {
-				if node == "" {
-					return false, fmt.Errorf("node is required")
-				}
-
-				// Lookup node UUID
-				getNodeResult, err := m.getNodeFn(ctx, getNodeArgs{Node: node}).Get(ctx)
+				success, err := m.removeDeviceWhenDown(ctx, node)
 				if err != nil {
-					return false, fmt.Errorf("failed to get node: %w", err)
-				}
-
-				nodeUUID := getNodeResult.NodeUUID
-
-				// Remove will fail if the node is not DOWN so check that first
-				getNodeStatusResult, err := m.getNodeStatusFn(ctx, getNodeStatusArgs{NodeUUID: nodeUUID}).Get(ctx)
-				if err != nil {
-					return false, fmt.Errorf("failed to get node status: %w", err)
-				}
-
-				if getNodeStatusResult.NodeStatus.Status.Status != BcmNodeStatusDown {
-					return false, fmt.Errorf("node is not in a DOWN state. Current status: %s", getNodeStatusResult.NodeStatus.Status.Status)
-				}
-
-				// Proceed with removal
-				result, err := m.removeDeviceFn(ctx, removeDeviceArgs{NodeUUID: nodeUUID}).Get(ctx)
-				if err != nil {
-					return false, fmt.Errorf("failed to remove device from BCM: %w", err)
+					return false, err
 				}
 
 				l.With("node", node).Info("Successfully removed device from BCM.")
-				return result.Success, nil
+				return success, nil
 			},
 		),
 		"power_on_node": scriptrt.MakeStarFn(

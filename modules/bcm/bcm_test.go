@@ -3221,6 +3221,111 @@ func TestCompactSysInfoStarlarkRoutesByVersion(t *testing.T) {
 	}
 }
 
+func TestRemoveDeviceWhenDown(t *testing.T) {
+	for testName, testCase := range map[string]struct {
+		version         workflow.Version
+		nodeStatus      string
+		waitErrs        []error
+		wantErr         string
+		wantStatusReads int
+		wantWaits       int
+		wantRemoves     int
+	}{
+		"replayed history removes a DOWN node": {
+			version:         workflow.DefaultVersion,
+			nodeStatus:      BcmNodeStatusDown,
+			wantStatusReads: 1,
+			wantRemoves:     1,
+		},
+		"replayed history rejects an UP node": {
+			version:         workflow.DefaultVersion,
+			nodeStatus:      BcmNodeStatusUp,
+			wantErr:         "node is not in a DOWN state. Current status: UP",
+			wantStatusReads: 1,
+		},
+		"waits for an UP node to reach DOWN": {
+			version:     workflow.Version(1),
+			waitErrs:    []error{temporal.NewApplicationError("node uuid-1 not yet in desired status: DOWN", "BCMNodeStatus", nil)},
+			wantWaits:   2,
+			wantRemoves: 1,
+		},
+		"fails when the node never reaches DOWN": {
+			version:   workflow.Version(1),
+			waitErrs:  []error{temporal.NewNonRetryableApplicationError("node uuid-1 not yet in desired status: DOWN", "BCMNodeStatus", nil)},
+			wantErr:   "node did not reach DOWN state",
+			wantWaits: 1,
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			testSuite := &testsuite.WorkflowTestSuite{}
+			env := testSuite.NewTestWorkflowEnvironment()
+
+			var statusArgs []getNodeStatusArgs
+			var waitArgs []waitForNodeStatusArgs
+			var removeArgs []removeDeviceArgs
+			env.RegisterActivityWithOptions(func(context.Context, getNodeArgs) (*getNodeResult, error) {
+				return &getNodeResult{NodeUUID: "uuid-1"}, nil
+			}, activity.RegisterOptions{Name: "bcm_primary/get_node"})
+			env.RegisterActivityWithOptions(func(_ context.Context, args getNodeStatusArgs) (*getNodeStatusResult, error) {
+				statusArgs = append(statusArgs, args)
+				return &getNodeStatusResult{NodeStatus: &GuiNodeStatus{Status: DeviceStatus{Status: testCase.nodeStatus}}}, nil
+			}, activity.RegisterOptions{Name: "bcm_primary/get_node_status"})
+			env.RegisterActivityWithOptions(func(_ context.Context, args waitForNodeStatusArgs) (*waitForNodeStatusResult, error) {
+				waitArgs = append(waitArgs, args)
+				if len(waitArgs) <= len(testCase.waitErrs) {
+					return nil, testCase.waitErrs[len(waitArgs)-1]
+				}
+				return &waitForNodeStatusResult{NodeStatus: &GuiNodeStatus{Status: DeviceStatus{Status: BcmNodeStatusDown}}}, nil
+			}, activity.RegisterOptions{Name: "bcm_primary/wait_for_node_status"})
+			env.RegisterActivityWithOptions(func(_ context.Context, args removeDeviceArgs) (*removeDeviceResult, error) {
+				removeArgs = append(removeArgs, args)
+				return &removeDeviceResult{Success: true}, nil
+			}, activity.RegisterOptions{Name: "bcm_primary/remove_device"})
+			env.OnGetVersion(bcmRemoveDeviceWaitForDownVersion, workflow.DefaultVersion, workflow.Version(1)).Return(testCase.version)
+
+			m := &Module{
+				getNodeFn:           temporalutil.NewExecuteActivityFunc[getNodeArgs, getNodeResult]("bcm_primary", "get_node", nil, temporalutil.DefaultFastTimeout),
+				getNodeStatusFn:     temporalutil.NewExecuteActivityFunc[getNodeStatusArgs, getNodeStatusResult]("bcm_primary", "get_node_status", nil, temporalutil.DefaultFastTimeout),
+				waitForNodeStatusFn: temporalutil.NewExecuteActivityFunc[waitForNodeStatusArgs, waitForNodeStatusResult]("bcm_primary", "wait_for_node_status", nil, temporalutil.DefaultFastTimeout),
+				removeDeviceFn:      temporalutil.NewExecuteActivityFunc[removeDeviceArgs, removeDeviceResult]("bcm_primary", "remove_device", nil, temporalutil.DefaultFastTimeout),
+			}
+			var success bool
+			testWorkflow := func(ctx workflow.Context) error {
+				var err error
+				success, err = m.removeDeviceWhenDown(ctx, exampleBCMHostname)
+				return err
+			}
+			env.RegisterWorkflow(testWorkflow)
+			env.ExecuteWorkflow(testWorkflow)
+
+			if !env.IsWorkflowCompleted() {
+				t.Fatal("workflow did not complete")
+			}
+			err := env.GetWorkflowError()
+			if testCase.wantErr == "" {
+				if err != nil {
+					t.Fatalf("workflow failed: %v", err)
+				}
+				if !success {
+					t.Fatal("removeDeviceWhenDown returned false, want true")
+				}
+			} else if err == nil || !strings.Contains(err.Error(), testCase.wantErr) {
+				t.Fatalf("workflow error = %v, want it to contain %q", err, testCase.wantErr)
+			}
+
+			if want := slices.Repeat([]getNodeStatusArgs{{NodeUUID: "uuid-1"}}, testCase.wantStatusReads); !slices.Equal(statusArgs, want) {
+				t.Errorf("get_node_status calls = %+v, want %+v", statusArgs, want)
+			}
+			if want := slices.Repeat([]waitForNodeStatusArgs{{NodeUUID: "uuid-1", Status: BcmNodeStatusDown}}, testCase.wantWaits); !slices.Equal(waitArgs, want) {
+				t.Errorf("wait_for_node_status calls = %+v, want %+v", waitArgs, want)
+			}
+			if want := slices.Repeat([]removeDeviceArgs{{NodeUUID: "uuid-1"}}, testCase.wantRemoves); !slices.Equal(removeArgs, want) {
+				t.Errorf("remove_device calls = %+v, want %+v", removeArgs, want)
+			}
+		})
+	}
+}
+
 func TestIsAvailable(t *testing.T) {
 	for testName, testCase := range map[string]struct {
 		service      string
