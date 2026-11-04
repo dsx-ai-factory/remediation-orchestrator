@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"log/slog"
 
+	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
@@ -35,6 +36,7 @@ func (m *Module) Doc() string {
 
 func (m *Module) StarTypes() []scriptrt.StarType {
 	return []scriptrt.StarType{
+		scriptrt.MakeStarTypeWithName("Temporal parent-close policies for child workflows.", &parentClosePolicyConstants{}, "childworkflow.ParentClosePolicy"),
 		scriptrt.MakeStarType("A handle to a running child workflow. Use get() to block for the result, or pass as a key to patterns.select() for event-driven composition.", &ChildWorkflowHandle{}),
 		scriptrt.MakeStarType("Result of a completed child workflow execution.", &WorkflowResult{}),
 	}
@@ -42,6 +44,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 
 func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
+		"ParentClosePolicy": scriptrt.MakeStarValue("Temporal policies controlling a child when its parent closes.", &parentClosePolicyConstants{}),
 		"run_workflow": scriptrt.MakeStarFn(
 			"Launch a child workflow. Returns immediately with a handle. Call handle.get() to block for the result, or use the handle as a key in patterns.select() for event-driven composition.",
 			[]scriptrt.Param{
@@ -49,13 +52,14 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 				{Name: "workflow_name", Doc: "Starlark function name to invoke in the child script."},
 				{Name: "args", Doc: "Arguments dict passed to the child workflow function."},
 				{Name: "workflow_id", Doc: "Explicit Temporal workflow ID. If empty, uses the workflow's id_function or generates one.", Optional: true, Default: ""},
-				{Name: "detached", Doc: "If true, launch the child on a disconnected workflow context so cancellation propagated through the parent (e.g. REPL cell exit, parent cancel) does not flow to the child. Children already survive parent close by default (ParentClosePolicy=ABANDON); set this when you also need them to survive context cancellation.", Optional: true, Default: false},
+				{Name: "detached", Doc: "If true, use a disconnected workflow context so parent-context cancellation, including REPL cell exit, does not propagate to the child. The parent_close_policy still applies when the parent closes. To survive both, use detached=True with ParentClosePolicy.ABANDON.", Optional: true, Default: false},
+				{Name: "parent_close_policy", Doc: "A childworkflow.ParentClosePolicy value applied to a running child after its parent closes, including completion, failure, cancellation, or termination. Applies even when detached=True. ABANDON does not prevent cancellation through an attached parent context. Omitted or unsupported values use ABANDON.", Optional: true, Default: int64(enums.PARENT_CLOSE_POLICY_ABANDON)},
 			},
 			[]scriptrt.Return{
 				{Name: "handle", Doc: "ChildWorkflowHandle with get() method and patterns.select() compatibility."},
 			},
-			func(ctx workflow.Context, scriptName string, workflowName string, args map[string]any, workflowID string, detached bool) (*ChildWorkflowHandle, error) {
-				return m.launch(ctx, scriptName, workflowName, args, workflowID, detached)
+			func(ctx workflow.Context, scriptName string, workflowName string, args map[string]any, workflowID string, detached bool, parentClosePolicy int64) (*ChildWorkflowHandle, error) {
+				return m.launch(ctx, scriptName, workflowName, args, workflowID, detached, parentClosePolicy)
 			},
 		),
 	}
@@ -180,11 +184,10 @@ func (r *WorkflowResult) Attrs() scriptrt.StarDict {
 	}
 }
 
-func (m *Module) launch(ctx workflow.Context, scriptName, workflowName string, args map[string]any, workflowID string, detached bool) (*ChildWorkflowHandle, error) {
+func (m *Module) launch(ctx workflow.Context, scriptName, workflowName string, args map[string]any, workflowID string, detached bool, parentClosePolicy int64) (*ChildWorkflowHandle, error) {
 	if detached {
 		// Disconnect from the parent's workflow context so cancellation propagated
 		// through it (e.g. REPL cell exit, parent cancel) does not flow to the child.
-		// ParentClosePolicy already defaults to ABANDON in ExecuteChildWorkflow.
 		ctx, _ = workflow.NewDisconnectedContext(ctx)
 	}
 	// A pinned config ref (e.g. an onboarding smoke test running against a draft
@@ -196,6 +199,9 @@ func (m *Module) launch(ctx workflow.Context, scriptName, workflowName string, a
 		WorkflowName: workflowName,
 		WorkflowID:   workflowID,
 		Args:         args,
+		Options: []core.ExecuteWorkflowOption{
+			core.WithParentClosePolicy(toParentClosePolicy(parentClosePolicy)),
+		},
 	})
 	if err != nil {
 		return &ChildWorkflowHandle{
@@ -236,4 +242,13 @@ func queryData(ctx workflow.Context, m *core.Maestro, workflowID, runID, workflo
 		return nil, err
 	}
 	return result, nil
+}
+
+func toParentClosePolicy(policy int64) enums.ParentClosePolicy {
+	switch policy {
+	case int64(enums.PARENT_CLOSE_POLICY_TERMINATE), int64(enums.PARENT_CLOSE_POLICY_REQUEST_CANCEL):
+		return enums.ParentClosePolicy(policy)
+	default:
+		return enums.PARENT_CLOSE_POLICY_ABANDON
+	}
 }

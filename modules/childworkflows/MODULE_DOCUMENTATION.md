@@ -8,7 +8,7 @@ Scripts access this module as `childworkflow`.
 
 ## API
 
-### `childworkflow.run_workflow(script_name, workflow_name, args, workflow_id="", detached=False)`
+### `childworkflow.run_workflow(script_name, workflow_name, args, workflow_id="", detached=False, parent_close_policy=childworkflow.ParentClosePolicy.ABANDON)`
 
 Launches a child workflow and returns immediately.
 
@@ -18,9 +18,52 @@ Launches a child workflow and returns immediately.
 | `workflow_name` | `string` | Starlark function name to invoke in the child script. |
 | `args` | `dict` | Arguments dict passed to the child workflow function. |
 | `workflow_id` | `string` | *(optional)* Explicit Temporal workflow ID. If empty, Remediation Orchestrator generates one. |
-| `detached` | `bool` | *(optional, default `False`)* If `True`, launch the child on a disconnected workflow context so cancellation propagated through the parent's context (e.g. REPL cell exit, parent cancel) does not flow to the child. Children already survive parent close by default (`ParentClosePolicy=ABANDON`); set this when you also need them to survive context cancellation. Required when launching from the REPL — each REPL cell wraps execution in a cancellable context that fires on cell exit. |
+| `detached` | `bool` | *(optional, default `False`)* If `True`, launch the child on a disconnected workflow context so parent-context cancellation, including REPL cell exit, does not propagate to the child. The parent-close policy still applies. |
+| `parent_close_policy` | `int` | *(optional, default `childworkflow.ParentClosePolicy.ABANDON`)* Temporal policy applied to a running child after the parent closes, including completion, failure, cancellation, or termination. Applies even when `detached=True`. Unsupported values use `ABANDON`. |
 
 **Returns:** `ChildWorkflowHandle`
+
+### `childworkflow.ParentClosePolicy`
+
+These constants use Temporal's enum names and numeric values.
+
+| Constant | Effect when the parent closes |
+|---|---|
+| `TERMINATE` | Terminate the child. |
+| `ABANDON` | Leave the child running. This is the default. |
+| `REQUEST_CANCEL` | Request cancellation of the child, allowing it to handle the request. |
+
+#### Interaction with `detached`
+
+Parent-context cancellation and parent closure affect the child separately:
+
+- With `detached=False`, canceling the parent's context sends a cancellation request to the child, regardless of `parent_close_policy`. The parent can still be running while it handles cancellation.
+- Once the parent closes, Temporal applies `parent_close_policy` to any child still running, even when `detached=True`.
+
+The following table assumes the child is still running at each stage:
+
+| `detached` | `parent_close_policy` | On parent-context cancellation | When the parent closes |
+|---|---|---|---|
+| `False` | `ABANDON` | Request child cancellation. | Leave the child running. |
+| `False` | `TERMINATE` | Request child cancellation. | Terminate the child. |
+| `False` | `REQUEST_CANCEL` | Request child cancellation. | Request child cancellation. |
+| `True` | `ABANDON` | No propagated cancellation request. | Leave the child running. |
+| `True` | `TERMINATE` | No propagated cancellation request. | Terminate the child. |
+| `True` | `REQUEST_CANCEL` | No propagated cancellation request. | Request child cancellation. |
+
+Use `detached=True` together with `parent_close_policy=childworkflow.ParentClosePolicy.ABANDON` when the child must survive both parent-context cancellation and parent closure. `ABANDON` alone does not prevent context cancellation from reaching the child, and `detached=True` alone does not override the parent-close policy.
+
+For REPL launches, set `detached=True` to prevent the cell's context cancellation on exit from reaching the child.
+
+To propagate parent-context cancellation and terminate any still-running child when the parent closes:
+
+```python
+handle = childworkflow.run_workflow(
+    "child.star", "repair", {"node": node},
+    detached=False,
+    parent_close_policy=childworkflow.ParentClosePolicy.TERMINATE,
+)
+```
 
 ### `ChildWorkflowHandle`
 
