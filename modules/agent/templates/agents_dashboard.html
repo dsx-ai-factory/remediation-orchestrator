@@ -165,15 +165,17 @@
                     const percentage = total > 0 ? ((item.value / total) * 100).toFixed(1) : 0
                     const description = item.metadata?.description
                     return `<div nve-layout="column gap:xs">
-                        <span nve-text="body sm medium">${item.label}</span>
-                        ${description ? `<span nve-text="body sm muted">${description}</span>` : ''}
+                        <span nve-text="body sm medium">${window.maestro.escapeHtml(item.label)}</span>
+                        ${description ? `<span nve-text="body sm muted">${window.maestro.escapeHtml(description)}</span>` : ''}
                         <span nve-text="body sm">Count: <strong>${item.value.toLocaleString()}</strong> of ${total.toLocaleString()} (${percentage}%)</span>
                     </div>`
                 },
                 renderLegendItemContent: (item) => {
                     const content = document.createElement('span')
                     content.setAttribute('nve-text', 'body sm medium')
-                    content.innerHTML = `<maestro-agent-choice choice="${item.label}"></maestro-agent-choice>`
+                    const choice = document.createElement('maestro-agent-choice')
+                    choice.setAttribute('choice', item.label)
+                    content.appendChild(choice)
                     return content
                 },
             })
@@ -193,7 +195,9 @@
                 renderLegendItemContent: (dataset) => {
                     const content = document.createElement('span')
                     content.setAttribute('nve-text', 'body sm medium')
-                    content.innerHTML = `<maestro-agent-choice choice="${dataset.label}"></maestro-agent-choice>`
+                    const choice = document.createElement('maestro-agent-choice')
+                    choice.setAttribute('choice', dataset.label)
+                    content.appendChild(choice)
                     const desc = choiceDescriptions[dataset.label]
                     if (desc) {
                         content.setAttribute('interestfor', 'bar-legend-tooltip')

@@ -144,4 +144,10 @@ describe('navigate', () => {
         sessionStorage.setItem(TENANT_ID_STORAGE_KEY, 't1')
         expect(navigate('/x?a=1#frag')).toBe('/x?a=1&tenant=t1#frag')
     })
+
+    test('refuses non-http URLs with and without a tenant', () => {
+        expect(() => navigate('javascript:alert(1)')).toThrow()
+        sessionStorage.setItem(TENANT_ID_STORAGE_KEY, 't1')
+        expect(() => navigate('javascript:alert(1)')).toThrow()
+    })
 })

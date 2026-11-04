@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { escapeHtml } from './html-utils'
+
 // Type definition for environment
 interface Environment {
     Name: string
@@ -93,10 +95,10 @@ class EnvironmentSwitcher extends HTMLElement {
             >
                 <span style="display: inline-flex; align-items: center; gap: 6px;">
                     <span
-                        style="width: 8px; height: 8px; border-radius: 50%; background-color: ${this.escapeHtml(currentColor)}; flex-shrink: 0;"
+                        style="width: 8px; height: 8px; border-radius: 50%; background-color: ${escapeHtml(currentColor)}; flex-shrink: 0;"
                         title="Current environment"
                     ></span>
-                    <span>${this.escapeHtml(currentName)}</span>
+                    <span>${escapeHtml(currentName)}</span>
                 </span>
                 <nve-icon name="caret" direction="down" size="sm"></nve-icon>
             </nve-button>
@@ -118,19 +120,19 @@ class EnvironmentSwitcher extends HTMLElement {
         const isCurrent = env.URL === this._currentEnv?.URL
         return `
             <nve-menu-item
-                data-url="${this.escapeHtml(env.URL)}"
+                data-url="${escapeHtml(env.URL)}"
                 ${isCurrent ? 'selected' : ''}
             >
                 <span style="display: flex; align-items: flex-start; gap: 8px; width: 100%;">
                     <span
-                        style="width: 8px; height: 8px; border-radius: 50%; background-color: ${this.escapeHtml(env.Color)}; flex-shrink: 0; margin-top: 4px;"
+                        style="width: 8px; height: 8px; border-radius: 50%; background-color: ${escapeHtml(env.Color)}; flex-shrink: 0; margin-top: 4px;"
                     ></span>
                     <span style="flex: 1; display: flex; flex-direction: column; gap: 2px;">
                         <span style="display: flex; align-items: center; justify-content: space-between;">
-                            <span>${this.escapeHtml(env.Name)}</span>
+                            <span>${escapeHtml(env.Name)}</span>
                             ${isCurrent ? '<nve-icon name="check" size="sm"></nve-icon>' : ''}
                         </span>
-                        ${env.Description ? `<span nve-text="body sm muted">${this.escapeHtml(env.Description)}</span>` : ''}
+                        ${env.Description ? `<span nve-text="body sm muted">${escapeHtml(env.Description)}</span>` : ''}
                     </span>
                 </span>
             </nve-menu-item>
@@ -150,12 +152,6 @@ class EnvironmentSwitcher extends HTMLElement {
                 }
             })
         })
-    }
-
-    private escapeHtml(str: string): string {
-        const div = document.createElement('div')
-        div.textContent = str
-        return div.innerHTML
     }
 }
 

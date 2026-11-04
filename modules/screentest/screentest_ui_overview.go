@@ -139,7 +139,7 @@ func (m *Module) handleClusterOverview(w http.ResponseWriter, r *http.Request) {
 		nodeInfo := NodeInfo{Hostname: node, Status: nodeStatus}
 		displayNodes = append(displayNodes, &WaffleNode{
 			Color:          string(nodeInfo.Status.Color),
-			TooltipContent: fmt.Sprintf("<strong>%s</strong><br><nve-badge status=\"%s\">%s</nve-badge>", nodeInfo.Hostname, nodeInfo.Status.BadgeStatus, nodeInfo.Status.Name),
+			TooltipContent: fmt.Sprintf("<strong>%s</strong><br><nve-badge status=\"%s\">%s</nve-badge>", template.HTMLEscapeString(nodeInfo.Hostname), nodeInfo.Status.BadgeStatus, nodeInfo.Status.Name),
 			LinkHref:       "/screen-test/node/" + url.PathEscape(nodeInfo.Hostname),
 			SortPriority:   nodeInfo.Status.SortPriority,
 		})
@@ -251,7 +251,7 @@ func (m *Module) handleTopologyTable(w http.ResponseWriter, r *http.Request) {
 				for i, node := range nodes {
 					displayNodes[i] = WaffleNode{
 						Color:          string(node.Status.Color),
-						TooltipContent: fmt.Sprintf("<strong>%s</strong><br><nve-badge status=\"%s\">%s</nve-badge>", node.Hostname, node.Status.BadgeStatus, node.Status.Name),
+						TooltipContent: fmt.Sprintf("<strong>%s</strong><br><nve-badge status=\"%s\">%s</nve-badge>", template.HTMLEscapeString(node.Hostname), node.Status.BadgeStatus, node.Status.Name),
 						LinkHref:       "/screen-test/node/" + url.PathEscape(node.Hostname),
 					}
 				}
@@ -260,7 +260,7 @@ func (m *Module) handleTopologyTable(w http.ResponseWriter, r *http.Request) {
 				if err != nil {
 					return template.HTML("[render error]")
 				}
-				return template.HTML(fmt.Sprintf("<waffle-chart nodes='%s' tooltip-id='nodes-tooltip' cell-size='1.666em' cell-gap='0.333em' nve-layout='row align:vertical-center'></waffle-chart>", string(nodesJSON)))
+				return template.HTML(fmt.Sprintf("<waffle-chart nodes='%s' tooltip-id='nodes-tooltip' cell-size='1.666em' cell-gap='0.333em' nve-layout='row align:vertical-center'></waffle-chart>", template.HTMLEscapeString(string(nodesJSON))))
 			},
 		},
 	}, &topologyTableProvider{module: m})

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ampli } from './ampli'
+import { escapeHtml } from './html-utils'
 
 export type BulkProgressConfig = {
     totalCount: number
@@ -121,12 +122,6 @@ export async function readErrorMessage(response: Response): Promise<string> {
     }
 
     return 'Unknown error'
-}
-
-export function escapeHtml(value: string): string {
-    const div = document.createElement('div')
-    div.textContent = value
-    return div.innerHTML
 }
 
 export function confirmBulkOperation({

@@ -1003,9 +1003,9 @@ func (t *Table) formatField(state any, column any, value any) template.HTML {
 	case template.HTML:
 		return v
 	case fmt.Stringer:
-		return template.HTML(v.String())
+		return template.HTML(html.EscapeString(v.String()))
 	default:
-		return template.HTML(fmt.Sprintf("%v", v))
+		return template.HTML(html.EscapeString(fmt.Sprintf("%v", v)))
 	}
 }
 

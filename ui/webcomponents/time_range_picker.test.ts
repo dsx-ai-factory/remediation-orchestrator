@@ -33,6 +33,18 @@ function render(attributes: Record<string, string> = {}): HTMLElement {
 }
 
 describe('time-range-picker', () => {
+    test('custom range attributes stay inside the date input values', () => {
+        const element = render({
+            from: '2026-10-01"><img src=x>',
+            to: '2026-10-02',
+        })
+
+        expect(element.querySelector('img')).toBeNull()
+        expect(
+            element.querySelector('.from-date-input')?.getAttribute('value')
+        ).toBe('2026-10-01"><img src=x>')
+    })
+
     test('preset-only mode hides custom date controls', () => {
         const element = render({
             'quick-filters': '1d,3d,7d,14d,30d',

@@ -136,6 +136,29 @@ func toString(val any) string {
 	}
 }
 
+type markupStringer string
+
+func (s markupStringer) String() string { return string(s) }
+
+func TestFormatFieldEscapesNonStringValues(t *testing.T) {
+	table := &Table{}
+	tests := []struct {
+		name  string
+		value any
+		want  template.HTML
+	}{
+		{name: "stringer", value: markupStringer(`<img src=x>`), want: `&lt;img src=x&gt;`},
+		{name: "default", value: []string{`<img src=x>`}, want: `[&lt;img src=x&gt;]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := table.formatField(nil, nil, tt.value); got != tt.want {
+				t.Errorf("formatField(%#v) = %q, want %q", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
 // Create test data
 func createTestData() []map[string]any {
 	return []map[string]any{

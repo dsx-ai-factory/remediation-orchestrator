@@ -85,12 +85,6 @@ function canWriteScript(): boolean {
     return window.maestroCaps['script:write'] === true
 }
 
-function escapeHtml(s: string): string {
-    const div = document.createElement('div')
-    div.textContent = s
-    return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;')
-}
-
 async function loadScriptDeletionSummary(
     name: string
 ): Promise<ScriptDeletionSummary> {
@@ -323,13 +317,13 @@ async function deleteScript(name: string): Promise<void> {
                       ? '<nve-badge status="success">Disabled</nve-badge>'
                       : '<nve-badge status="warning">Enabled</nve-badge>'
                   return `<li nve-layout="row gap:md align:vertical-center align:space-between">
-                        <span nve-text="body sm">${escapeHtml(workflow.workflow_name)}</span>
+                        <span nve-text="body sm">${window.maestro.escapeHtml(workflow.workflow_name)}</span>
                         ${registration}
                     </li>`
               })
               .join('')}</ul>`
         : ''
-    const workflowsURL = escapeHtml(
+    const workflowsURL = window.maestro.escapeHtml(
         window.maestro.navigate(
             `/workflows?filter_script=${encodeURIComponent(name)}`
         )
@@ -339,13 +333,13 @@ async function deleteScript(name: string): Promise<void> {
             ? 'Delete script with workflows?'
             : 'Delete script',
         content: requiresWarning
-            ? `<p nve-text="body">Are you sure you want to remove <strong>${escapeHtml(name)}</strong> from the current script bundle?</p>
+            ? `<p nve-text="body">Are you sure you want to remove <strong>${window.maestro.escapeHtml(name)}</strong> from the current script bundle?</p>
                 <p nve-text="body">The following ${workflowCount} ${workflowRegistrationLabel} will also be removed:</p>${workflowList}
                 <p nve-text="body">Deleting removes these registrations and related circuit breaker data. Existing workflow runs, if any, will continue.</p>
                 <p nve-text="body"><a href="${workflowsURL}" nve-text="link">Review workflow registrations</a></p>`
-            : `<p nve-text="body">Remove <strong>${escapeHtml(name)}</strong> from the current script bundle?</p>`,
+            : `<p nve-text="body">Remove <strong>${window.maestro.escapeHtml(name)}</strong> from the current script bundle?</p>`,
         formContent: requiresWarning
-            ? `<nve-input><label slot="label">Type ${escapeHtml(name)} to confirm</label><input name="script_name" autocomplete="off" /></nve-input>`
+            ? `<nve-input><label slot="label">Type ${window.maestro.escapeHtml(name)} to confirm</label><input name="script_name" autocomplete="off" /></nve-input>`
             : undefined,
         showSubmitErrors: true,
         isSubmitEnabled: requiresWarning
@@ -596,13 +590,13 @@ function updateTopBar(
         hashEl.setAttribute('style', 'font-family: monospace;')
     }
     if (updatedEl)
-        updatedEl.innerHTML = `<time-renderer timestamp="${escapeHtml(script.created_at)}"></time-renderer>`
+        updatedEl.innerHTML = `<time-renderer timestamp="${window.maestro.escapeHtml(script.created_at)}"></time-renderer>`
     if (tagsEl) {
         if (script.tags && script.tags.length > 0) {
             tagsEl.innerHTML = script.tags
                 .map(
                     (t) =>
-                        `<nve-tag readonly color="gray-slate">${escapeHtml(t)}</nve-tag> `
+                        `<nve-tag readonly color="gray-slate">${window.maestro.escapeHtml(t)}</nve-tag> `
                 )
                 .join('')
         } else {
@@ -735,7 +729,7 @@ function renderVersionsList(
     container.style.display = 'block'
     const nodes = versions.map((v, i) => {
         const tagsHtml = v.tags?.length
-            ? `<div nve-layout="row gap:xxs align:wrap">${v.tags.map((t) => `<nve-tag readonly color="gray-slate">${escapeHtml(t)}</nve-tag>`).join('')}</div>`
+            ? `<div nve-layout="row gap:xxs align:wrap">${v.tags.map((t) => `<nve-tag readonly color="gray-slate">${window.maestro.escapeHtml(t)}</nve-tag>`).join('')}</div>`
             : ''
         const workflowLine =
             (v.active_workflow_count ?? 0) > 0
@@ -754,7 +748,7 @@ function renderVersionsList(
                 ? '<maestro-latest-script-tag size="sm"></maestro-latest-script-tag>'
                 : ''
         const createdBy = v.created_by
-            ? `<div nve-text="body sm muted">by ${escapeHtml(v.created_by)}</div>`
+            ? `<div nve-text="body sm muted">by ${window.maestro.escapeHtml(v.created_by)}</div>`
             : ''
         const node = document.createElement('nve-tree-node')
         node.dataset.testid = 'version-item'
@@ -769,8 +763,8 @@ function renderVersionsList(
             'display:flex; align-items:center; gap:var(--nve-ref-space-xs);'
         link.innerHTML = `
           <div nve-layout="column gap:xxs" style="flex:1; min-width:0;">
-            <div nve-text="body sm"><time-renderer timestamp="${escapeHtml(v.created_at)}"></time-renderer></div>${createdBy}
-            <div nve-text="body sm muted" style="font-family: monospace;">${escapeHtml(v.id)}</div>
+            <div nve-text="body sm"><time-renderer timestamp="${window.maestro.escapeHtml(v.created_at)}"></time-renderer></div>${createdBy}
+            <div nve-text="body sm muted" style="font-family: monospace;">${window.maestro.escapeHtml(v.id)}</div>
             ${tagsHtml}${workflowLine}${designationLine}
           </div>${latestBadge}
         `

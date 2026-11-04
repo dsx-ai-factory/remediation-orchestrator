@@ -116,7 +116,7 @@
                 renderTooltip: (item) => {
                     const drainItem = item.metadata;
                     const stateTags = drainItem.scontrolState.map(state =>
-                        `<maestro-slurm-scontrol-state-tag state="${state}" size="sm"></maestro-slurm-scontrol-state-tag>`
+                        `<maestro-slurm-scontrol-state-tag state="${maestro.escapeHtml(state)}" size="sm"></maestro-slurm-scontrol-state-tag>`
                     ).join('');
                     const percentage = totalNodes > 0 ? ((drainItem.nodeCount / totalNodes) * 100).toFixed(1) : '0.0';
                     const hiddenNodeCount = Math.max((drainItem.totalNodeIDs ?? drainItem.nodeCount) - drainItem.displayedNodeCount, 0);
@@ -131,7 +131,7 @@
                             <dt nve-text="body sm muted medium">Percentage</dt>
                             <dd nve-text="body sm">${percentage}%</dd>
                             <dt nve-text="body sm muted medium">Node List</dt>
-                            <dd><code nve-text="code sm" style="word-break: break-all; overflow-wrap: anywhere;">${drainItem.nodeList}</code>${nodeListSuffix}</dd>
+                            <dd><code nve-text="code sm" style="word-break: break-all; overflow-wrap: anywhere;">${maestro.escapeHtml(drainItem.nodeList)}</code>${nodeListSuffix}</dd>
                             <dt nve-text="body sm muted medium">State</dt>
                             <dd nve-text="body sm" style="display: flex; flex-wrap: wrap; gap: var(--nve-ref-space-xxs);">${stateTags || '<span nve-text="body sm muted">N/A</span>'}</dd>
                             <dt nve-text="body sm muted medium">Avg Drain</dt>
@@ -139,7 +139,7 @@
                             <dt nve-text="body sm muted medium">Oldest Drain</dt>
                             <dd nve-text="body sm"><time-renderer timestamp="${drainItem.oldestDrainTime}"></time-renderer></dd>
                             <dt nve-text="body sm muted medium">Reason</dt>
-                            <dd nve-text="body sm" style="word-break: break-word; overflow-wrap: anywhere;">${drainItem.reason || '<span nve-text="body sm muted">No reason specified</span>'}</dd>
+                            <dd nve-text="body sm" style="word-break: break-word; overflow-wrap: anywhere;">${drainItem.reason ? maestro.escapeHtml(drainItem.reason) : '<span nve-text="body sm muted">No reason specified</span>'}</dd>
                         </dl>
                     `;
                 },

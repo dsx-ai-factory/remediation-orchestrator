@@ -331,7 +331,7 @@
                 const valueText = flag.enabled ? 'Enabled' : 'Disabled'
                 row.innerHTML =
                     '<nve-grid-cell nve-text="truncate">' +
-                    escapeHtml(flag.flag_name) +
+                    maestro.escapeHtml(flag.flag_name) +
                     '</nve-grid-cell>' +
                     '<nve-grid-cell nve-text="body"><span class="' +
                     valueClass +
@@ -340,11 +340,6 @@
                     '</span></nve-grid-cell>'
                 flagsGrid.appendChild(row)
             })
-        }
-        function escapeHtml(text) {
-            const div = document.createElement('div')
-            div.textContent = text
-            return div.innerHTML
         }
 
         lookupButton.addEventListener('click', async function () {
@@ -544,7 +539,7 @@
         // The button lives in the shared dropdown (document.body), not inside
         // the grid row, so find the row by flag name in the table container.
         const container = document.getElementById('feature-flags-container')
-        const toggle = container?.querySelector(`nve-switch[data-flag-name="${flagName}"]`)
+        const toggle = container?.querySelector(`nve-switch[data-flag-name="${CSS.escape(flagName)}"]`)
         const row = toggle?.closest('nve-grid-row')
         const input = toggle?.querySelector('input[type="checkbox"]')
         const isEnabled = input ? input.checked : (toggle?.checked ?? false)
@@ -558,7 +553,7 @@
         // Confirm deletion
         const result = await maestro.displayModal({
             title: 'Delete Feature Flag',
-            content: `<p nve-text="body">Are you sure you want to delete <strong>"${flagName}"</strong>?</p>`,
+            content: `<p nve-text="body">Are you sure you want to delete <strong>"${maestro.escapeHtml(flagName)}"</strong>?</p>`,
             buttons: [{ label: 'Delete', value: 'delete', color: 'danger' }],
             cancelLabel: 'Cancel',
         })

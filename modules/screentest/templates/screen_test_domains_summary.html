@@ -103,10 +103,6 @@
     // editDomainNote opens the shared-note editor for one domain. The Notes
     // column cell and the row's "Edit note" overflow action both call it.
     window.editDomainNote = async function editDomainNote(domain) {
-        const escapeHtml = function escapeHtml(value) {
-            return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-        }
-
         // Load the current note first. If it can't be read, do not open the
         // editor: a blank textarea over an unknown note lets a Save silently
         // erase an existing note after a transient backend failure.
@@ -139,9 +135,9 @@
 
         const editedLine = lastEditedBy
             ? '<p nve-text="body sm" style="opacity: 0.7">Last edited by ' +
-              escapeHtml(lastEditedBy) +
+              window.maestro.escapeHtml(lastEditedBy) +
               ' · ' +
-              escapeHtml(new Date(lastEditedAt).toLocaleString()) +
+              window.maestro.escapeHtml(new Date(lastEditedAt).toLocaleString()) +
               '</p>'
             : undefined
 
@@ -151,10 +147,10 @@
             formContent:
                 '<nve-textarea>' +
                 '<label slot="label">Shared note for ' +
-                escapeHtml(domain) +
+                window.maestro.escapeHtml(domain) +
                 '</label>' +
                 '<textarea name="note" rows="6" placeholder="Add a note for this domain...">' +
-                escapeHtml(currentNote) +
+                window.maestro.escapeHtml(currentNote) +
                 '</textarea>' +
                 '</nve-textarea>',
             buttons: [{ label: 'Save', color: 'brand', value: 'save' }],

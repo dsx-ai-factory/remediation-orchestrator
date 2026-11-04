@@ -130,7 +130,7 @@ nodes_per_rack = 18</nve-codeblock>
         renderTooltip: (item, index, total) => {
             const pct = total > 0 ? ((item.value / total) * 100).toFixed(1) : '0'
             return `<div nve-layout="column gap:xs">
-                <span nve-text="body sm medium">${item.label}</span>
+                <span nve-text="body sm medium">${maestro.escapeHtml(item.label)}</span>
                 <span nve-text="body sm">${item.value} nodes (${pct}%)</span>
                 <span nve-text="body sm muted">Click to filter</span>
             </div>`
@@ -232,11 +232,10 @@ nodes_per_rack = 18</nve-codeblock>
 
 <!-- Modal for editing rack metadata -->
 <script type="module">
-    const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
     const rowHtml = (k = '', v = '') => `
         <div data-md-row class="flex gap-2 items-center">
-            <nve-input style="flex:1"><input data-md-k value="${escapeHtml(k)}" placeholder="key" /></nve-input>
-            <nve-input style="flex:2"><input data-md-v value="${escapeHtml(v)}" placeholder="value" /></nve-input>
+            <nve-input style="flex:1"><input data-md-k value="${maestro.escapeHtml(k)}" placeholder="key" /></nve-input>
+            <nve-input style="flex:2"><input data-md-v value="${maestro.escapeHtml(v)}" placeholder="value" /></nve-input>
             <nve-icon-button data-md-rm type="button" container="flat" aria-label="Remove row" title="Remove row"><nve-icon name="cancel"></nve-icon></nve-icon-button>
         </div>`
 
@@ -264,7 +263,7 @@ nodes_per_rack = 18</nve-codeblock>
             content: `
                 <div nve-layout="column gap:xs">
                     <p nve-text="body sm">
-                        Editing metadata for rack <code>${escapeHtml(rackName)}</code>.
+                        Editing metadata for rack <code>${maestro.escapeHtml(rackName)}</code>.
                     </p>
                     <p nve-text="body sm">
                         All keys (e.g. <code>bug_id</code>, <code>issue_category</code>) are

@@ -134,7 +134,7 @@
                 return wf.status === 'disabled' || wf.status === 'manually_disabled'
             })
             var workflowLines = paused.map(function(wf) {
-                return '<span nve-text="body sm"><code nve-text="code">' + escapeHtml(wf.script_name) + '/' + escapeHtml(wf.workflow_name) + '</code></span>'
+                return '<span nve-text="body sm"><code nve-text="code">' + maestro.escapeHtml(wf.script_name) + '/' + maestro.escapeHtml(wf.workflow_name) + '</code></span>'
             }).join('')
             var intro = paused.length > 0
                 ? '<p nve-text="body">The following workflows will be resumed:</p><div nve-layout="column gap:xs">' + workflowLines + '</div>'
@@ -162,12 +162,6 @@
         } catch (err) {
             maestro.displayNotification({ title: 'Failed to resume workflows', description: err.message, type: 'error' })
         }
-    }
-
-    function escapeHtml(str) {
-        var div = document.createElement('div')
-        div.textContent = str
-        return div.innerHTML
     }
 </script>
 {{end}}

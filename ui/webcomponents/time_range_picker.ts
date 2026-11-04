@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { escapeHtml } from './html-utils'
+
 /**
  * time-range-picker component
  *
@@ -204,7 +206,7 @@ class TimeRangePicker extends HTMLElement {
                             type="date"
                             class="from-date-input"
                             aria-label="From"
-                            value="${from}"
+                            value="${escapeHtml(from)}"
                         />
                     </nve-date>
                     <nve-date layout="horizontal-inline">
@@ -213,7 +215,7 @@ class TimeRangePicker extends HTMLElement {
                             type="date"
                             class="to-date-input"
                             aria-label="To"
-                            value="${to}"
+                            value="${escapeHtml(to)}"
                         />
                     </nve-date>
                 </div>`

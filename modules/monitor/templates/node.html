@@ -150,7 +150,7 @@
                 title: 'Execute Bash on Node',
                 content: `
                     <div nve-layout="column gap:sm">
-                        <p nve-text="body">Execute a bash command in a REPL session on node <code nve-text="code">${NodeHostname}</code>.</p>
+                        <p nve-text="body">Execute a bash command in a REPL session on node <code nve-text="code">${maestro.escapeHtml(NodeHostname)}</code>.</p>
                         <p nve-text="body sm muted">Leave blank to open an interactive REPL session without running an initial command.</p>
                     </div>
                 `,

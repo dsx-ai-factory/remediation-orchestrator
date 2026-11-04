@@ -38,22 +38,22 @@ export function tenantFetch(
  * ?tenant=, so a programmatic navigation (window.location) preserves the tenant.
  * Resolves the tenant URL-first, then the switcher's sessionStorage selection.
  * External or cross-origin URLs, and URLs that already carry a tenant, are
- * returned unchanged. A browser navigation cannot send a header, so this is how
- * window.location redirects stay tenant-scoped; anchor clicks are handled by the
- * layout interceptor instead.
+ * returned unchanged. A URL that does not parse, or any scheme other than http
+ * or https such as javascript:, throws. A browser navigation cannot send a
+ * header, so this is how window.location redirects stay tenant-scoped; anchor
+ * clicks are handled by the layout interceptor instead.
  */
 export function navigate(rawUrl: string): string {
+    const url = new URL(rawUrl, window.location.href)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        throw new Error(`refusing to navigate to a ${url.protocol} URL`)
+    }
     const tenant =
         new URLSearchParams(window.location.search).get(TENANT_QUERY_PARAM) ||
         sessionStorage.getItem(TENANT_ID_STORAGE_KEY)
     if (!tenant) return rawUrl
-    try {
-        const url = new URL(rawUrl, window.location.href)
-        if (url.origin !== window.location.origin) return rawUrl
-        if (url.searchParams.has(TENANT_QUERY_PARAM)) return rawUrl
-        url.searchParams.set(TENANT_QUERY_PARAM, tenant)
-        return url.pathname + url.search + url.hash
-    } catch {
-        return rawUrl
-    }
+    if (url.origin !== window.location.origin) return rawUrl
+    if (url.searchParams.has(TENANT_QUERY_PARAM)) return rawUrl
+    url.searchParams.set(TENANT_QUERY_PARAM, tenant)
+    return url.pathname + url.search + url.hash
 }

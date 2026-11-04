@@ -13,6 +13,7 @@ import {
 } from './shared-dropdown'
 import { Table } from './table'
 import { pluralize } from './english-utils'
+import { escapeHtml } from './html-utils'
 import { platform } from './platform-utils'
 import {
     startBulkOperation,
@@ -82,6 +83,7 @@ declare global {
             refreshSharedTooltips: () => void
             refreshSharedDropdowns: () => void
             pluralize: (str: string, count: number) => string
+            escapeHtml: (value: string) => string
             Table: typeof Table
             platform: typeof platform
             startBulkProgress: (config: BulkProgressConfig) => void
@@ -683,6 +685,7 @@ export default function init(): void {
         refreshSharedTooltips,
         refreshSharedDropdowns,
         pluralize,
+        escapeHtml,
         Table,
         platform,
         startBulkProgress,

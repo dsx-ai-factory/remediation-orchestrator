@@ -412,7 +412,11 @@
                 htmx.process(resetBtn)
 
                 document.getElementById('breaker-reset-text').innerHTML =
-                    'Are you sure you want to reset the circuit breaker for <strong>' + escapeHtml(script) + '/' + escapeHtml(workflow) + '</strong>?'
+                    'Are you sure you want to reset the circuit breaker for <strong>' +
+                    maestro.escapeHtml(script) +
+                    '/' +
+                    maestro.escapeHtml(workflow) +
+                    '</strong>?'
 
                 document.getElementById('breaker-reset-dialog').showPopover()
                 break
@@ -601,12 +605,6 @@
                     return val
                 }
         }
-    }
-
-    function escapeHtml(str) {
-        const div = document.createElement('div')
-        div.textContent = str
-        return div.innerHTML
     }
 </script>
 {{end}}

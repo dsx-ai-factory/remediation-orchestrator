@@ -1,11 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import {
-    confirmBulkOperation,
-    escapeHtml,
-    readErrorMessage,
-} from './bulk_progress'
+import { confirmBulkOperation, readErrorMessage } from './bulk_progress'
+import { escapeHtml } from './html-utils'
 
 type SelectedTableRow = {
     id: string

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { escapeHtml } from './html-utils'
+
 type TenantOption = {
     UUID: string
     ID: string
@@ -73,14 +75,14 @@ class TenantSwitcher extends HTMLElement {
                 role="button"
                 popovertarget="${dropdownId}"
                 container="flat"
-                aria-label="${this.escapeHtml(`Switch tenant: ${label}`)}"
+                aria-label="${escapeHtml(`Switch tenant: ${label}`)}"
                 style="max-width: min(28rem, 40vw);"
             >
                 <span
                     nve-text="truncate"
-                    title="${this.escapeHtml(label)}"
+                    title="${escapeHtml(label)}"
                     style="min-width: 0;"
-                >${this.escapeHtml(label)}</span>
+                >${escapeHtml(label)}</span>
                 <nve-icon name="caret" direction="down" size="sm"></nve-icon>
             </nve-button>
             <nve-dropdown
@@ -253,9 +255,9 @@ class TenantSwitcher extends HTMLElement {
                 role="menuitem"
                 type="button"
                 data-tenant-row
-                data-tenant-uuid="${this.escapeHtml(tenant.UUID)}"
-                data-tenant-query-value="${this.escapeHtml(tenant.QueryValue)}"
-                data-tenant-search-text="${this.escapeHtml(this.searchText(tenant))}"
+                data-tenant-uuid="${escapeHtml(tenant.UUID)}"
+                data-tenant-query-value="${escapeHtml(tenant.QueryValue)}"
+                data-tenant-search-text="${escapeHtml(this.searchText(tenant))}"
                 ${isRecent ? '' : 'hidden'}
                 ${isCurrent ? 'selected' : ''}
                 ${isCurrent ? 'aria-current="true"' : ''}
@@ -268,8 +270,8 @@ class TenantSwitcher extends HTMLElement {
                     <span
                         nve-text="body sm"
                         style="white-space: normal; overflow-wrap: anywhere;"
-                    >${this.escapeHtml(tenant.Label)}</span>
-                    <span nve-text="body xs muted">${this.escapeHtml(subtitle)}</span>
+                    >${escapeHtml(tenant.Label)}</span>
+                    <span nve-text="body xs muted">${escapeHtml(subtitle)}</span>
                 </span>
                 <nve-icon-button
                     slot="suffix"
@@ -279,7 +281,7 @@ class TenantSwitcher extends HTMLElement {
                     container="inline"
                     style="pointer-events: auto;"
                     icon-name="cancel"
-                    aria-label="${this.escapeHtml(`Remove ${tenant.Label} from recently visited`)}"
+                    aria-label="${escapeHtml(`Remove ${tenant.Label} from recently visited`)}"
                     title="Remove from recently visited"
                     data-remove-recent-tenant
                     ${isRecent ? '' : 'hidden'}
@@ -461,12 +463,6 @@ class TenantSwitcher extends HTMLElement {
             tenant.UUID,
             tenant.Status,
         ].join(' ')
-    }
-
-    private escapeHtml(str: string): string {
-        const div = document.createElement('div')
-        div.textContent = str
-        return div.innerHTML.replace(/"/g, '&quot;')
     }
 }
 

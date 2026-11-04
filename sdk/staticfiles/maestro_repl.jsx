@@ -8,12 +8,6 @@ import { WorkflowTimelineApp } from './script_workflow_timeline'
 import '@nvidia-elements/monaco/editor/define.js'
 import { get } from './object_utils'
 
-function escapeHTML(s) {
-    const div = document.createElement('div')
-    div.textContent = s
-    return div.innerHTML
-}
-
 // --- Constants ---
 const POLLING_INTERVAL_MS = 3000
 const FORCE_POLL_TIMEOUT_MS = 15000
@@ -1021,7 +1015,7 @@ const SessionDetailsPanel = ({
                     <input
                         type="text"
                         name="session_name"
-                        value="${escapeHTML(sessionName || '')}"
+                        value="${window.maestro.escapeHtml(sessionName || '')}"
                         placeholder="Enter session name"
                         maxlength="32"
                     />

@@ -137,7 +137,7 @@ export class LineChart extends BaseCartesianChart<
                 : dataPoint.y
             html += this.createSeriesItemHTML(
                 dataset.borderColor as string,
-                `${dataset.label}: <strong>${formattedValue}</strong>`
+                `${this.escapeHtml(dataset.label ?? '')}: <strong>${formattedValue}</strong>`
             )
         })
 

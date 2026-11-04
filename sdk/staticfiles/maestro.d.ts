@@ -38,6 +38,7 @@ declare global {
             refreshSharedDropdowns: () => void
             fetch: typeof fetch
             navigate: (url: string) => string
+            escapeHtml: (value: string) => string
             platform: {
                 isMac: boolean
                 isWindows: boolean

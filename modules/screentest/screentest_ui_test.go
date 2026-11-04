@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/neilotoole/slogt"
 	commonpb "go.temporal.io/api/common/v1"
+	"golang.org/x/net/html"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
@@ -5780,6 +5781,104 @@ func TestHandleTopologyTable(t *testing.T) {
 				t.Errorf("expected body to contain %q, got: %s", tt.wantBodyContains, body)
 			}
 		})
+	}
+}
+
+func TestHandleTopologyTableHostnameMarkupIsText(t *testing.T) {
+	hostname := `node-'><img src=x onerror=alert(1)>`
+	module := &Module{
+		logger: slogt.New(t),
+		pool:   dbtest.NewMaestroTestDB(t),
+		topologyProvider: &mockTopologyProvider{topology: &topology.Topology{
+			Blocks: []*topology.Block{topology.NewBlock(0, "block-a", "node-a", []string{hostname})},
+		}},
+		nodeRegistryProvider: newMockNodeRegistryProvider().AddNode(TEST_CLUSTER_ID, hostname, "DCID001"),
+	}
+	ctx := tenant.NewContext(context.Background(), &tenant.TenantContext{TopologyAvailable: true})
+	req := httptest.NewRequest(http.MethodGet, "/screen-test/cluster-topology", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	module.handleTopologyTable(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d (body=%q)", http.StatusOK, w.Code, w.Body.String())
+	}
+	doc := parseReportHTML(t, w.Body.String())
+	var charts []*html.Node
+	for n := range doc.Descendants() {
+		if n.Type == html.ElementNode && n.Data == "waffle-chart" {
+			charts = append(charts, n)
+		}
+	}
+	if len(charts) != 1 {
+		t.Fatalf("expected one waffle-chart, got %d", len(charts))
+	}
+	var nodesJSON string
+	for _, attr := range charts[0].Attr {
+		switch attr.Key {
+		case "nodes":
+			nodesJSON = attr.Val
+		case "tooltip-id", "cell-size", "cell-gap", "nve-layout":
+		default:
+			t.Errorf("hostname injected waffle-chart attribute %q", attr.Key)
+		}
+	}
+	var nodes []WaffleNode
+	if err := json.Unmarshal([]byte(nodesJSON), &nodes); err != nil {
+		t.Fatalf("nodes attribute is not valid JSON: %v (%q)", err, nodesJSON)
+	}
+	if len(nodes) != 1 {
+		t.Fatalf("expected one waffle node, got %d", len(nodes))
+	}
+	assertTooltipShowsHostname(t, nodes[0].TooltipContent, hostname)
+}
+
+func TestHandleClusterOverviewHostnameMarkupIsText(t *testing.T) {
+	hostname := `node-<img src=x onerror=alert(1)>`
+	module := &Module{
+		logger:               slogt.New(t),
+		pool:                 dbtest.NewMaestroTestDB(t),
+		nodeRegistryProvider: newMockNodeRegistryProvider().AddNode(TEST_CLUSTER_ID, hostname, "DCID001"),
+	}
+	ctx := tenant.NewContext(context.Background(), &tenant.TenantContext{})
+	req := httptest.NewRequest(http.MethodGet, "/screen-test/cluster-status", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	module.handleClusterOverview(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status %d, got %d (body=%q)", http.StatusOK, w.Code, w.Body.String())
+	}
+	doc := parseReportHTML(t, w.Body.String())
+	var nodesJSON string
+	for n := range doc.Descendants() {
+		if n.Type == html.ElementNode && n.Data == "script" && n.Parent.Data == "waffle-chart" && n.FirstChild != nil {
+			nodesJSON = n.FirstChild.Data
+		}
+	}
+	var nodes []WaffleNode
+	if err := json.Unmarshal([]byte(nodesJSON), &nodes); err != nil {
+		t.Fatalf("waffle-chart has no node JSON: %v (%q)", err, nodesJSON)
+	}
+	if len(nodes) != 1 {
+		t.Fatalf("expected one waffle node, got %d", len(nodes))
+	}
+	assertTooltipShowsHostname(t, nodes[0].TooltipContent, hostname)
+}
+
+func assertTooltipShowsHostname(t *testing.T, tooltipContent, hostname string) {
+	t.Helper()
+	foundText := false
+	for n := range parseReportHTML(t, tooltipContent).Descendants() {
+		if n.Type == html.ElementNode && n.Data == "img" {
+			t.Error("hostname injected an image element into the tooltip")
+		}
+		if n.Type == html.TextNode && n.Data == hostname {
+			foundText = true
+		}
+	}
+	if !foundText {
+		t.Errorf("tooltip does not show the hostname as text: %q", tooltipContent)
 	}
 }
 
