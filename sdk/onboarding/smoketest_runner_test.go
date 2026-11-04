@@ -294,6 +294,29 @@ func registerFakeSmokeTest(t *testing.T, test modules.SmokeTest) {
 	modules.RegisterSmokeTest(test)
 }
 
+// registerFakeFormModule gives a fake module the form every checkable module
+// has, since a resume restores check results only into form cards. Like
+// registerFakeSmokeTest it never unregisters, so use unique module names.
+func registerFakeFormModule(t *testing.T, moduleName string) {
+	t.Helper()
+	modules.RegisterModuleDescriptor(moduleName, modules.ModuleRegistration{
+		ParseConfig: func(raw json.RawMessage) (modules.ModuleConfig, error) {
+			var c fakeFormConfig
+			if err := json.Unmarshal(raw, &c); err != nil {
+				return nil, err
+			}
+			return &c, nil
+		},
+		ConfigDescriptor: &modules.ModuleConfigDescriptor{DisplayName: moduleName},
+	})
+}
+
+type fakeFormConfig struct {
+	Placeholder bool `toml:"placeholder" json:"placeholder"`
+}
+
+func (fakeFormConfig) Validate() error { return nil }
+
 // makeTOMLForModule builds a minimal cumulative TOML containing exactly
 // one module under the namespaced [modules.<name>] shape that the loader
 // recognizes. Smoke-test eligibility comes from parsing this TOML, so the

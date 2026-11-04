@@ -2803,11 +2803,15 @@ provider_issue_base_url = "https://provider.example.com/issues/"'
             }
         })
 
-        if (resumeData) {
-            restoreWizard(resumeData)
-        } else {
-            showStage('general')
-        }
+        // window.maestro comes from a module script, which runs only after the
+        // page is parsed, and a resumed wizard saves fieldless modules on entry.
+        document.addEventListener('DOMContentLoaded', function startWizard() {
+            if (resumeData) {
+                restoreWizard(resumeData)
+            } else {
+                showStage('general')
+            }
+        })
     })()
 </script>
 {{end}}

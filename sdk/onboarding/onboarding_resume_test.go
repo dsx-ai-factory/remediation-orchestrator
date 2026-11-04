@@ -131,6 +131,41 @@ use_ambient_featureflags = true
 	}
 }
 
+func TestLoadOnboardingResumeKeepsParserOnlyTablesInAdvanced(t *testing.T) {
+	srv := newTestServer(t)
+	tenantUUID := createConfiguringTenant(t, srv, "resume-parser-only")
+	stepCumulativeTOML(t, srv, tenantUUID, `
+[featureflags]
+use_ambient_featureflags = true
+
+[`+parserOnlyTestModule+`]
+endpoint = "https://broker.example.com"
+`)
+	tenant, err := srv.store.GetByUUID(t.Context(), tenantUUID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resume, err := srv.loadOnboardingResume(t.Context(), tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantAdvanced := "[" + parserOnlyTestModule + "]\nendpoint = \"https://broker.example.com\""
+	if resume.AdvancedTOML != wantAdvanced {
+		t.Errorf("AdvancedTOML = %q, want %q", resume.AdvancedTOML, wantAdvanced)
+	}
+	if _, ok := resume.Modules[parserOnlyTestModule]; ok {
+		t.Errorf("Modules holds %q, which has no form card", parserOnlyTestModule)
+	}
+	if slices.Contains(resume.SelectedModules, parserOnlyTestModule) {
+		t.Errorf("SelectedModules = %v, want no %q", resume.SelectedModules, parserOnlyTestModule)
+	}
+	if _, ok := resume.Modules["featureflags"]; !ok {
+		t.Errorf("Modules = %v, want featureflags kept for its form card", resume.Modules)
+	}
+}
+
 func TestHandleOnboardingPageOldDraftReturnsToGeneral(t *testing.T) {
 	srv := newTestServer(t)
 	id := "resume-old-draft"
@@ -274,6 +309,7 @@ func TestHandleOnboardingPageRejectsInvalidOrMissingResumeTenant(t *testing.T) {
 
 func TestLoadOnboardingResumeRestoresPassedSmokeTests(t *testing.T) {
 	h := newSmokeTestServerHarness(t)
+	registerFakeFormModule(t, "resumecheck")
 	registerFakeSmokeTest(t, &fakeInProcessSmokeTest{&fakeSmokeTest{
 		id: "resumecheck.passed", moduleName: "resumecheck", displayName: "Resume Check",
 	}})
@@ -313,6 +349,7 @@ func TestLoadOnboardingResumeRestoresPassedSmokeTests(t *testing.T) {
 
 func TestLoadOnboardingResumeNeverRunSmokeTestIsIncomplete(t *testing.T) {
 	h := newSmokeTestServerHarness(t)
+	registerFakeFormModule(t, "resumenever")
 	registerFakeSmokeTest(t, &fakeInProcessSmokeTest{&fakeSmokeTest{
 		id: "resumenever.unrun", moduleName: "resumenever", displayName: "Never Run",
 	}})

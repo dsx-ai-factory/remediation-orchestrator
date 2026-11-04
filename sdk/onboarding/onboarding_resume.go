@@ -121,8 +121,9 @@ func (s *Server) loadOnboardingData(ctx context.Context, tenant *tenantstore.Ten
 	resume.Modules = make(map[string]map[string]any, len(decoded.Modules))
 	advancedModules := make(map[string]map[string]any)
 	for moduleName, moduleConfig := range decoded.Modules {
-		_, hasForm := modules.GetModuleConfigDescriptor(moduleName)
-		if !editing || hasForm {
+		// The wizard restores a table only into its module's form card, so a
+		// table without a form stays raw TOML or the next save drops it.
+		if _, hasForm := modules.GetModuleConfigDescriptor(moduleName); hasForm {
 			resume.Modules[moduleName] = moduleConfig
 		} else {
 			advancedModules[moduleName] = moduleConfig
