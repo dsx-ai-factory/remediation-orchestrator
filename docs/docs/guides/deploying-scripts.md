@@ -187,12 +187,39 @@ scripts:
 
 `scripts.root` must be `scripts`, its default, so `maestro.yaml` can omit it.
 Every `.star` file in `scripts/` or one of its folders belongs to the tenant's
-bundle, and other files are ignored. A script's name is its path from
-`scripts/`, so `scripts/plans/network/healthcheck.star` is named
+bundle unless excluded by `scripts.exclude`; other files are ignored. A script's
+name is its path from `scripts/`, so `scripts/plans/network/healthcheck.star` is named
 `plans/network/healthcheck.star`, and `load()` uses that name. Under
 `deployments/`, a `.star` file anywhere else fails the pipeline. A bundle
 needs at least one script, and a script name must end in `.star` and contain
 exactly one period, so folder names cannot contain periods.
+
+To keep tests alongside tenant scripts without uploading them, add exclusions:
+
+```yaml
+schema_version: 1
+scripts:
+  root: scripts
+  exclude:
+    - "**/__tests__/**"
+    - "**/*_test.star"
+```
+
+Patterns use forward slashes and match paths relative to `scripts.root`.
+`*` matches within one path component; `**` matches across directories.
+A matching directory and its contents are excluded. Patterns must be valid
+relative globs without `.` or `..` path components. Unmatched patterns are allowed.
+
+Exclusions apply before scripts are parsed and their shared dependencies are
+resolved. A retained script that loads an excluded tenant script fails validation.
+Shared scripts referenced by retained scripts are still included.
+
+Preparation retains excluded files, and `scripts test` can still discover and run
+them. Validation, planning, deployment, and manifest-based test environments use
+the filtered bundle. Exclusions are local source-selection settings and are not
+sent to Maestro, so existing servers need no update. Scripts already stored in
+Maestro remain governed by `uploads_remove_omitted_scripts`: excluding a local
+file does not bypass the tenant's policy for retaining omitted scripts.
 
 Add a first script, such as `scripts/greet.star` from
 [Your First Script](./first-scripts-checklist.md):

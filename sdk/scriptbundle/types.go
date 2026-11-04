@@ -61,9 +61,12 @@ type ScriptBundleManifest struct {
 }
 
 // ScriptSelection identifies the repository-relative tree containing scripts.
-// Every regular .star file below Root is part of the bundle.
+// Every regular .star file below Root is part of the bundle unless excluded.
 type ScriptSelection struct {
 	Root string `json:"root,omitempty" yaml:"root,omitempty"`
+
+	// Exclusions select local sources; uploaded snapshots contain only selected files.
+	Exclude []string `json:"-" yaml:"exclude,omitempty"`
 }
 
 // ScriptBundleCompatibility records requirements that a later authoritative

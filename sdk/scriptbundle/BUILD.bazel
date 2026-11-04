@@ -20,6 +20,7 @@ go_library(
     deps = [
         "//sdk/scriptrt",
         "//sdk/toposort",
+        "@com_github_bmatcuk_doublestar_v4//:doublestar",
         "@in_gopkg_yaml_v3//:yaml_v3",
     ],
 )

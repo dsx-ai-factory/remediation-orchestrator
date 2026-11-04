@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/bmatcuk/doublestar/v4"
 	"gopkg.in/yaml.v3"
 )
 
@@ -66,6 +67,19 @@ func normalizeManifest(manifest ScriptBundleManifest) (ScriptBundleManifest, err
 	if err := validateRelativePath("scripts.root", manifest.Scripts.Root, false); err != nil {
 		return ScriptBundleManifest{}, err
 	}
+
+	for _, pattern := range manifest.Scripts.Exclude {
+		if strings.HasSuffix(pattern, "/") {
+			return ScriptBundleManifest{}, fmt.Errorf("scripts.exclude pattern %q must not end with \"/\"; use %q", pattern, pattern+"**")
+		}
+		if err := validateRelativePath("scripts.exclude", pattern, true); err != nil {
+			return ScriptBundleManifest{}, err
+		}
+		if !doublestar.ValidatePattern(pattern) {
+			return ScriptBundleManifest{}, fmt.Errorf("scripts.exclude contains invalid glob %q", pattern)
+		}
+	}
+	manifest.Scripts.Exclude = slices.Clone(manifest.Scripts.Exclude)
 
 	if len(manifest.Compatibility.RequiredModules) > maxRequiredModules {
 		return ScriptBundleManifest{}, fmt.Errorf(

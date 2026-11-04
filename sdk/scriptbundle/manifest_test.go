@@ -84,6 +84,11 @@ compatibility:
 			wantErrSub: "field maestro_version not found",
 		},
 		{
+			name:       "scalar exclusions",
+			contents:   "schema_version: 1\nscripts:\n  exclude: '**/__tests__/**'\n",
+			wantErrSub: "cannot unmarshal",
+		},
+		{
 			name: "unknown nested field",
 			contents: `schema_version: 1
 scripts:
@@ -159,5 +164,62 @@ func TestNormalizeManifest_RejectsAmbiguousCompatibilityText(t *testing.T) {
 		if err == nil {
 			t.Fatalf("normalizeManifest(%#v) error = nil, want error", compatibility)
 		}
+	}
+}
+
+func TestParseManifest_Exclusions(t *testing.T) {
+	manifest, err := ParseManifest([]byte(`schema_version: 1
+scripts:
+  exclude:
+    - "**/__tests__/**"
+    - "**/*_test.star"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"**/__tests__/**", "**/*_test.star"}; !reflect.DeepEqual(manifest.Scripts.Exclude, want) {
+		t.Fatalf("exclusions = %v, want %v", manifest.Scripts.Exclude, want)
+	}
+}
+
+func TestNormalizeManifest_RejectsInvalidExclusions(t *testing.T) {
+	for _, pattern := range []string{"", "/tests/**", "../tests/**", "./tests/**", "tests/../**", "tests//**", `tests\**`, "tests:other/**", "tests/\x00/**", "[", "{tests,examples"} {
+		t.Run(pattern, func(t *testing.T) {
+			_, err := normalizeManifest(ScriptBundleManifest{
+				SchemaVersion: ManifestSchemaVersion,
+				Scripts:       ScriptSelection{Exclude: []string{pattern}},
+			})
+			if err == nil || !strings.Contains(err.Error(), "scripts.exclude") {
+				t.Fatalf("normalizeManifest(exclude=%q) = %v, want exclusion error", pattern, err)
+			}
+		})
+	}
+}
+
+func TestParseManifest_ExclusionTrailingSlashHint(t *testing.T) {
+	tests := []struct {
+		pattern string
+		wantErr string
+	}{
+		{
+			pattern: "abc/",
+			wantErr: `scripts.exclude pattern "abc/" must not end with "/"; use "abc/**"`,
+		},
+		{
+			pattern: "__tests__/",
+			wantErr: `scripts.exclude pattern "__tests__/" must not end with "/"; use "__tests__/**"`,
+		},
+		{
+			pattern: "**/__tests__/",
+			wantErr: `scripts.exclude pattern "**/__tests__/" must not end with "/"; use "**/__tests__/**"`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.pattern, func(t *testing.T) {
+			_, err := ParseManifest([]byte("schema_version: 1\nscripts:\n  exclude: ['" + tc.pattern + "']\n"))
+			if err == nil || err.Error() != tc.wantErr {
+				t.Fatalf("ParseManifest(exclude=%q) error = %v, want %q", tc.pattern, err, tc.wantErr)
+			}
+		})
 	}
 }

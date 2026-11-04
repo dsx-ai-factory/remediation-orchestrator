@@ -5,6 +5,7 @@ package scriptbundle
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -314,5 +315,99 @@ func writeTestFile(t *testing.T, path, contents string) {
 	}
 	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
 		t.Fatalf("WriteFile(%q) error = %v", path, err)
+	}
+}
+
+func TestLoadFromManifest_ExcludesScripts(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		patterns string
+		files    []string
+	}{
+		{name: "root tests", patterns: "['__tests__/**']", files: []string{"__tests__/workflow_test.star"}},
+		{name: "nested tests", patterns: "['**/__tests__/**']", files: []string{"__tests__/workflow_test.star", "plans/__tests__/workflow_test.star"}},
+		{name: "test files", patterns: "['**/*_test.star']", files: []string{"workflow_test.star", "plans/workflow_test.star"}},
+		{name: "directory", patterns: "['__tests__']", files: []string{"__tests__/nested/workflow_test.star"}},
+		{name: "multiple patterns", patterns: "['__tests__/**', 'scratch.star']", files: []string{"__tests__/workflow_test.star", "scratch.star"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			directory := t.TempDir()
+			manifest := filepath.Join(directory, ManifestFilename)
+			writeTestFile(t, manifest, "schema_version: 1\nscripts:\n  exclude: "+tc.patterns+"\n")
+			writeTestFile(t, filepath.Join(directory, "scripts", "workflow.star"), "VALUE = 42\n")
+			for _, file := range tc.files {
+				// Excluded sources must not be parsed or contribute shared dependencies.
+				writeTestFile(t, filepath.Join(directory, "scripts", file), "load(\"shared_missing.star\", \"VALUE\")\ninvalid syntax !\n")
+			}
+			bundle, err := LoadFromManifest(t.Context(), directory, manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := scriptNames(bundle.Scripts); !reflect.DeepEqual(got, []string{"workflow.star"}) {
+				t.Fatalf("scripts = %v, want only workflow.star", got)
+			}
+			if len(bundle.Payload.Files) != 1 || len(bundle.Payload.Manifest.Scripts.Exclude) != 0 {
+				t.Fatalf("payload contains excluded sources or selection rules: %+v", bundle.Payload)
+			}
+			data, err := json.Marshal(bundle.Payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(data), "exclude") {
+				t.Fatalf("upload contains local selection rules: %s", data)
+			}
+
+			writeTestFile(t, manifest, "schema_version: 1\n")
+			for _, file := range tc.files {
+				if removeErr := os.Remove(filepath.Join(directory, "scripts", file)); removeErr != nil {
+					t.Fatal(removeErr)
+				}
+			}
+			withoutTests, err := LoadFromManifest(t.Context(), directory, manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bundle.Digest != withoutTests.Digest {
+				t.Fatalf("source exclusions changed bundle identity: %s != %s", bundle.Digest, withoutTests.Digest)
+			}
+		})
+	}
+}
+
+func TestLoadFromManifest_ExclusionErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		contents  string
+		pattern   string
+		wantError string
+	}{
+		{name: "missing dependency", contents: "load(\"helper.star\", \"VALUE\")\n", pattern: "helper.star", wantError: "loads missing script"},
+		{name: "empty bundle", contents: "VALUE = 42\n", pattern: "**", wantError: "at least one script"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			directory := t.TempDir()
+			manifest := filepath.Join(directory, ManifestFilename)
+			writeTestFile(t, manifest, "schema_version: 1\nscripts:\n  exclude: ['"+tc.pattern+"']\n")
+			writeTestFile(t, filepath.Join(directory, "scripts", "workflow.star"), tc.contents)
+			writeTestFile(t, filepath.Join(directory, "scripts", "helper.star"), "VALUE = 42\n")
+			_, err := LoadFromManifest(t.Context(), directory, manifest)
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("LoadFromManifest() = %v, want %q", err, tc.wantError)
+			}
+		})
+	}
+}
+
+func TestLoadFromManifest_UnmatchedExclusions(t *testing.T) {
+	directory := t.TempDir()
+	manifest := filepath.Join(directory, ManifestFilename)
+	writeTestFile(t, manifest, "schema_version: 1\nscripts:\n  exclude: ['__tests__/**']\n")
+	writeTestFile(t, filepath.Join(directory, "scripts", "workflow.star"), "VALUE = 42\n")
+	bundle, err := LoadFromManifest(t.Context(), directory, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := scriptNames(bundle.Scripts); !reflect.DeepEqual(got, []string{"workflow.star"}) {
+		t.Fatalf("scripts = %v, want workflow.star", got)
 	}
 }

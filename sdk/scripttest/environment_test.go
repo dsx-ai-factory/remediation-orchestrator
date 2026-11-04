@@ -16,7 +16,7 @@ import (
 func TestEnvironmentManifestScripts(t *testing.T) {
 	root := t.TempDir()
 	writeFixture(t, root, "maestro-repository.yaml", "schema_version: 1\n")
-	writeFixture(t, root, "deployments/example/tenants/team/maestro.yaml", "schema_version: 1\n")
+	writeFixture(t, root, "deployments/example/tenants/team/maestro.yaml", "schema_version: 1\nscripts:\n  exclude: ['**/__tests__/**']\n")
 	writeFixture(t, root, "deployments/example/tenants/team/scripts/example.star", "def answer():\n    return 42\n")
 	writeFixture(t, root, "deployments/example/tenants/team/scripts/plans/nested.star", "def nested():\n    '''Return a value.'''\n    return 6\n\nregister_workflow(nested)\n")
 	writeFixture(t, root, "template_registry.bzl", `TEMPLATE_NAMES = ["generated"]
@@ -27,7 +27,7 @@ VARIANT_SCRIPT_DIRS = {"team": "deployments/example/tenants/team/scripts"}
 	writeFixture(t, root, "_configs/generated-default.config.star", "GENERATED_VALUE = 7\n")
 	writeFixture(t, root, "_templates/generated.template.star", "def value():\n    return GENERATED_VALUE\n")
 	writeFixture(t, root, "examples/sample.star", "def sample():\n    '''Return a value.'''\n    return 5\n\nregister_workflow(sample)\n")
-	writeFixture(t, root, "tests/manifest_test.star", `load("maestro_test", "test", "assert")
+	writeFixture(t, root, "deployments/example/tenants/team/scripts/__tests__/manifest_test.star", `load("maestro_test", "test", "assert")
 
 MANIFEST = "deployments/example/tenants/team/maestro.yaml"
 
@@ -48,7 +48,11 @@ def test_manifest():
     sample.start("sample.star", "sample").wait()
     assert.fails(lambda: test.environment(mock_db=True, scripts={"x.star": "examples/missing.star"}), "no such file")
 `)
-	err := Execute(t.Context(), Case{File: "tests/manifest_test.star", Name: "test_manifest", Timeout: time.Minute}, Execution{Root: root, Directory: t.TempDir(), Log: io.Discard})
+	cases, err := Discover(root, []string{"deployments/example/tenants/team/scripts/__tests__"}, "", time.Minute)
+	if err != nil || len(cases) != 1 {
+		t.Fatalf("discover excluded tests: %v, %v", cases, err)
+	}
+	err = Execute(t.Context(), cases[0], Execution{Root: root, Directory: t.TempDir(), Log: io.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}

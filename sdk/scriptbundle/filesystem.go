@@ -13,9 +13,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/bmatcuk/doublestar/v4"
 	"gopkg.in/yaml.v3"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -32,7 +34,7 @@ type repositoryManifest struct {
 }
 
 // LoadFromManifest reads an operator-authored manifest and its complete script
-// tree, adding the shared scripts it loads from the repository at
+// tree after exclusions, adding the shared scripts it loads from the repository at
 // repositoryRoot, which callers check once with CheckRepository. It rejects
 // selected scripts that are symlinks or non-regular files before
 // source-neutral validation.
@@ -66,7 +68,7 @@ func LoadFromManifest(ctx context.Context, repositoryRoot, manifestPath string) 
 
 	baseDirectory := filepath.Dir(manifestPath)
 	rootPath := filepath.Join(baseDirectory, filepath.FromSlash(manifest.Scripts.Root))
-	files, err := readScriptTree(ctx, baseDirectory, rootPath)
+	files, err := readScriptTree(ctx, baseDirectory, rootPath, manifest.Scripts.Exclude)
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +77,7 @@ func LoadFromManifest(ctx context.Context, repositoryRoot, manifestPath string) 
 		return nil, err
 	}
 
+	manifest.Scripts.Exclude = nil
 	return Validate(ctx, ScriptBundlePayload{
 		SchemaVersion: PayloadSchemaVersion,
 		Manifest:      manifest,
@@ -92,6 +95,7 @@ func addRepositorySharedScripts(
 		ctx,
 		repositoryRoot,
 		filepath.Join(repositoryRoot, sharedScriptsDirectory),
+		nil,
 	)
 	if errors.Is(err, os.ErrNotExist) {
 		return localFiles, nil
@@ -236,7 +240,7 @@ func parseRepositoryManifest(contents []byte) error {
 	return nil
 }
 
-func readScriptTree(ctx context.Context, baseDirectory, rootPath string) ([]ScriptBundleFile, error) {
+func readScriptTree(ctx context.Context, baseDirectory, rootPath string, exclusions []string) ([]ScriptBundleFile, error) {
 	rootInfo, err := os.Lstat(rootPath)
 	if err != nil {
 		return nil, fmt.Errorf("inspect scripts root %q: %w", rootPath, err)
@@ -258,6 +262,20 @@ func readScriptTree(ctx context.Context, baseDirectory, rootPath string) ([]Scri
 			return contextErr
 		}
 
+		if currentPath != rootPath {
+			relative, relativeErr := filepath.Rel(rootPath, currentPath)
+			if relativeErr != nil {
+				return relativeErr
+			}
+			if slices.ContainsFunc(exclusions, func(pattern string) bool {
+				return doublestar.MatchUnvalidated(pattern, filepath.ToSlash(relative))
+			}) {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+		}
 		if entry.IsDir() {
 			return nil
 		}
