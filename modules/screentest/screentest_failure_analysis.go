@@ -13,14 +13,12 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 )
 
-// failureAnalysisDTO is the screentest report API's analysis of one failed test.
-//
 // The classifier's confidence is deliberately absent. Its values are
 // hand-authored per rule and documented as heuristic rather than calibrated, and
 // they do not separate a rule that matched real error text from one that matched
 // only a test name: 0.75 and 0.60 are each shared by evidence-based rules and a
 // name-only fallback. No consumer can recover that distinction from the number.
-type failureAnalysisDTO struct {
+type failureAnalysisResponse struct {
 	FailureID int64  `json:"failure_id"`
 	TestName  string `json:"test_name"`
 	// Category applies operator precedence so every consumer shows the same
@@ -41,7 +39,7 @@ type failureAnalysisDTO struct {
 	CanEdit         bool `json:"can_edit"`
 }
 
-// analysisFields is the flattened input behind a failureAnalysisDTO. The batch
+// analysisFields is the flattened input behind a failureAnalysisResponse. The batch
 // summary query returns it on one row, while a failure read splits it across the
 // failure and its classification, so both adapt into this and share one builder.
 type analysisFields struct {
@@ -80,8 +78,8 @@ func (m *Module) classifierFlagsFromConfig() classifierFlags {
 
 // newFailureAnalysis applies operator precedence to the category, so a row
 // matches its cell chip after a correction.
-func newFailureAnalysis(in analysisFields) failureAnalysisDTO {
-	a := failureAnalysisDTO{
+func newFailureAnalysis(in analysisFields) failureAnalysisResponse {
+	a := failureAnalysisResponse{
 		FailureID:           in.FailureID,
 		TestName:            in.TestName,
 		ClassificationState: in.State,
@@ -112,7 +110,7 @@ func newFailureAnalysis(in analysisFields) failureAnalysisDTO {
 	return a
 }
 
-func newSummaryFailureAnalysis(c *FailureSummaryClassification, flags classifierFlags, correctionsAllowed bool) failureAnalysisDTO {
+func newSummaryFailureAnalysis(c *FailureSummaryClassification, flags classifierFlags, correctionsAllowed bool) failureAnalysisResponse {
 	return newFailureAnalysis(analysisFields{
 		FailureID:          c.FailureID,
 		TestName:           c.TestName,
@@ -129,7 +127,7 @@ func newSummaryFailureAnalysis(c *FailureSummaryClassification, flags classifier
 }
 
 // An empty operatorCategory means no correction.
-func newTestFailureAnalysis(f *results.ScreentestTestFailure, c *results.FailureClassification, operatorCategory string, flags classifierFlags, correctionsAllowed bool) failureAnalysisDTO {
+func newTestFailureAnalysis(f *results.ScreentestTestFailure, c *results.FailureClassification, operatorCategory string, flags classifierFlags, correctionsAllowed bool) failureAnalysisResponse {
 	in := analysisFields{
 		FailureID:          f.ID,
 		TestName:           f.TestName,

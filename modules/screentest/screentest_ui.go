@@ -676,6 +676,7 @@ func (m *Module) RegisterAuthorizedRoutes(r *authz.AuthorizedMux) {
 	// than whatever that table happens to render.
 	r.HandleFunc("GET /api/v1/screen-test/test-results", ScopeScreentestView, m.apiTestResults)
 	r.HandleFunc("GET /api/v1/screen-test/runs", ScopeScreentestView, m.apiRuns)
+	r.HandleFunc("GET /api/v1/screen-test/runs/{workflowID}/report-overview", ScopeScreentestView, m.appHandler(m.apiReportOverview))
 	r.HandleFunc("GET /api/v1/screen-test/summaries/{summaryID}/report-data", ScopeScreentestView, m.appHandler(m.apiReportAnalysis))
 	r.HandleFunc("GET /api/v1/screen-test/runs/{workflowID}/summaries", ScopeScreentestView, m.apiRunSummaries)
 	r.HandleFunc("GET /api/v1/screen-test/runs/{workflowID}/failures", ScopeScreentestView, m.apiRunFailures)

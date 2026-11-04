@@ -3914,6 +3914,10 @@ func (s *stubResultsStore) GetResults(_ context.Context, _ []int64) (map[int64][
 	return nil, nil
 }
 
+func (s *stubResultsStore) GetSummariesForExecution(_ context.Context, _, _ string) ([]*results.ScreentestRunSummary, error) {
+	return nil, nil
+}
+
 func (s *stubResultsStore) GetFailures(_ context.Context, _ []int64) (map[int64][]*results.ScreentestTestFailure, error) {
 	return nil, nil
 }

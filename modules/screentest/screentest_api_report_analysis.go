@@ -18,30 +18,30 @@ import (
 // Unpaged reads span a whole summary, so a request needs a deadline.
 const reportAnalysisTimeout = 30 * time.Second
 
-type reportAnalysisDTO struct {
-	SummaryID      int64                    `json:"summary_id"`
-	UpdatedAt      time.Time                `json:"updated_at"`
-	Results        []*reportResultDTO       `json:"results"`
-	Recommendation *reportRecommendationDTO `json:"recommendation" extensions:"x-nullable"`
-	TraceURL       *string                  `json:"trace_url" extensions:"x-nullable"`
+type reportAnalysisResponse struct {
+	SummaryID      int64                         `json:"summary_id"`
+	UpdatedAt      time.Time                     `json:"updated_at"`
+	Results        []*reportResultResponse       `json:"results"`
+	Recommendation *reportRecommendationResponse `json:"recommendation" extensions:"x-nullable"`
+	TraceURL       *string                       `json:"trace_url" extensions:"x-nullable"`
 }
 
-type reportResultDTO struct {
-	ResultID       int64              `json:"result_id"`
-	TestName       string             `json:"test_name"`
-	MetricOutcomes []*bool            `json:"metric_outcomes"`
-	StoredStatus   string             `json:"stored_status"`
-	Overridden     bool               `json:"overridden"`
-	Findings       []reportFindingDTO `json:"findings"`
+type reportResultResponse struct {
+	ResultID       int64                   `json:"result_id"`
+	TestName       string                  `json:"test_name"`
+	MetricOutcomes []*bool                 `json:"metric_outcomes"`
+	StoredStatus   string                  `json:"stored_status"`
+	Overridden     bool                    `json:"overridden"`
+	Findings       []reportFindingResponse `json:"findings"`
 }
 
-type reportFindingDTO struct {
-	failureAnalysisDTO
+type reportFindingResponse struct {
+	failureAnalysisResponse
 	TestStep     *string `json:"test_step" extensions:"x-nullable"`
 	ErrorMessage string  `json:"error_message"`
 }
 
-type reportRecommendationDTO struct {
+type reportRecommendationResponse struct {
 	Status         string  `json:"status"`
 	Recommendation *string `json:"recommendation" extensions:"x-nullable"`
 	SummaryText    *string `json:"summary_text" extensions:"x-nullable"`
@@ -53,7 +53,7 @@ type reportRecommendationDTO struct {
 // @Tags screen-test
 // @Produce json
 // @Param summaryID path int true "Summary ID"
-// @Success 200 {object} reportAnalysisDTO
+// @Success 200 {object} reportAnalysisResponse
 // @Failure 400 {string} string "Bad Request"
 // @Failure 404 {string} string "Not Found"
 // @Failure 500 {string} string "Internal Server Error"
@@ -100,7 +100,7 @@ func (m *Module) apiReportAnalysis(w http.ResponseWriter, r *http.Request) error
 	return nil
 }
 
-func (m *Module) buildReportAnalysis(ctx context.Context, summary *results.ScreentestRunSummary) (*reportAnalysisDTO, error) {
+func (m *Module) buildReportAnalysis(ctx context.Context, summary *results.ScreentestRunSummary) (*reportAnalysisResponse, error) {
 	bySummary, err := m.resultsStore.GetResults(ctx, []int64{summary.ID})
 	if err != nil {
 		return nil, fmt.Errorf("reading stored results: %w", err)
@@ -114,24 +114,24 @@ func (m *Module) buildReportAnalysis(ctx context.Context, summary *results.Scree
 		return nil, fmt.Errorf("reading stored metric outcomes: %w", err)
 	}
 	rows := bySummary[summary.ID]
-	data := &reportAnalysisDTO{
+	data := &reportAnalysisResponse{
 		SummaryID: summary.ID,
 		UpdatedAt: summary.UpdatedAt.UTC(),
-		Results:   make([]*reportResultDTO, 0, len(rows)),
+		Results:   make([]*reportResultResponse, 0, len(rows)),
 	}
-	byResult := make(map[int64]*reportResultDTO, len(rows))
+	byResult := make(map[int64]*reportResultResponse, len(rows))
 	for _, row := range rows {
 		metricOutcomes := outcomes[row.ID]
 		if metricOutcomes == nil {
 			metricOutcomes = []*bool{}
 		}
-		result := &reportResultDTO{
+		result := &reportResultResponse{
 			ResultID:       row.ID,
 			TestName:       row.TestName,
 			MetricOutcomes: metricOutcomes,
 			StoredStatus:   row.Status,
 			Overridden:     row.Overridden,
-			Findings:       []reportFindingDTO{},
+			Findings:       []reportFindingResponse{},
 		}
 		byResult[row.ID] = result
 		data.Results = append(data.Results, result)
@@ -148,10 +148,10 @@ func (m *Module) buildReportAnalysis(ctx context.Context, summary *results.Scree
 		if record.Correction != nil {
 			operator = record.Correction.OperatorCategory
 		}
-		result.Findings = append(result.Findings, reportFindingDTO{
-			failureAnalysisDTO: newTestFailureAnalysis(f, record.Classification, ptrToString(operator), m.classifierFlagsFromConfig(), correctionsAllowed),
-			TestStep:           f.TestStep,
-			ErrorMessage:       f.ErrorMessage,
+		result.Findings = append(result.Findings, reportFindingResponse{
+			failureAnalysisResponse: newTestFailureAnalysis(f, record.Classification, ptrToString(operator), m.classifierFlagsFromConfig(), correctionsAllowed),
+			TestStep:                f.TestStep,
+			ErrorMessage:            f.ErrorMessage,
 		})
 	}
 	analyses, err := m.runAnalysisStore.GetRunAnalysesForNonPassingSummaries(ctx, []int64{summary.ID})
@@ -159,7 +159,7 @@ func (m *Module) buildReportAnalysis(ctx context.Context, summary *results.Scree
 		return nil, fmt.Errorf("reading run recommendation: %w", err)
 	}
 	if a := analyses[summary.ID]; a != nil {
-		data.Recommendation = &reportRecommendationDTO{
+		data.Recommendation = &reportRecommendationResponse{
 			Status:         a.Status,
 			Recommendation: a.Recommendation,
 			SummaryText:    a.SummaryText,

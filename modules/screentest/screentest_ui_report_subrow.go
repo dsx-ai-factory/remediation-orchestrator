@@ -38,8 +38,6 @@ const (
 	correctionProvenanceTitle     = "Operator correction"
 )
 
-// failureAnalysisView is the HTML screentest report's row for one failed test,
-// adapted from failureAnalysisDTO.
 type failureAnalysisView struct {
 	FailureID  int64
 	TestName   string
@@ -64,7 +62,7 @@ type failureAnalysisView struct {
 	CanEdit    bool
 }
 
-func newFailureAnalysisView(a failureAnalysisDTO) failureAnalysisView {
+func newFailureAnalysisView(a failureAnalysisResponse) failureAnalysisView {
 	v := failureAnalysisView{
 		FailureID:       a.FailureID,
 		TestName:        a.TestName,

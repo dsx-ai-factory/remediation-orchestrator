@@ -90,7 +90,7 @@ func (f reportReadFixture) read(ctx context.Context, id, query string) *httptest
 
 type failingReportStore struct {
 	ResultsStoreProvider
-	summaryErr, outcomesErr error
+	summaryErr, outcomesErr, executionErr error
 }
 
 func (s failingReportStore) GetSummaryByID(ctx context.Context, id int64) (*results.ScreentestRunSummary, error) {
@@ -107,7 +107,14 @@ func (s failingReportStore) GetMetricOutcomes(ctx context.Context, id int64) (ma
 	return s.ResultsStoreProvider.GetMetricOutcomes(ctx, id)
 }
 
-func readReportAnalysis(t *testing.T, f reportReadFixture, ctx context.Context) reportAnalysisDTO {
+func (s failingReportStore) GetSummariesForExecution(ctx context.Context, workflowID, runID string) ([]*results.ScreentestRunSummary, error) {
+	if s.executionErr != nil {
+		return nil, s.executionErr
+	}
+	return s.ResultsStoreProvider.GetSummariesForExecution(ctx, workflowID, runID)
+}
+
+func readReportAnalysis(t *testing.T, f reportReadFixture, ctx context.Context) reportAnalysisResponse {
 	t.Helper()
 	response := f.read(ctx, strconv.FormatInt(f.summaryID, 10), "")
 	if response.Code != http.StatusOK {
@@ -116,7 +123,7 @@ func readReportAnalysis(t *testing.T, f reportReadFixture, ctx context.Context) 
 	if response.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatal("missing no-store")
 	}
-	var data reportAnalysisDTO
+	var data reportAnalysisResponse
 	if err := json.Unmarshal(response.Body.Bytes(), &data); err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +133,7 @@ func readReportAnalysis(t *testing.T, f reportReadFixture, ctx context.Context) 
 func TestAPIReportReads(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	t.Run("analysis", func(t *testing.T) { testAPIReportAnalysis(t, pool) })
+	t.Run("overview", func(t *testing.T) { testAPIReportOverview(t, pool) })
 }
 
 func testAPIReportAnalysis(t *testing.T, pool *pgxpool.Pool) {
@@ -180,7 +188,7 @@ func testAPIReportAnalysis(t *testing.T, pool *pgxpool.Pool) {
 			t.Fatal(err)
 		}
 		data := readReportAnalysis(t, f, f.ctx)
-		want := &reportRecommendationDTO{
+		want := &reportRecommendationResponse{
 			Status:         "completed",
 			Recommendation: ptr("HOLD_FOR_INVESTIGATION"),
 			SummaryText:    ptr("Inspect recorded errors"),

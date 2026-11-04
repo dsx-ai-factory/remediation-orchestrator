@@ -114,6 +114,9 @@ type ResultsStoreProvider interface {
 	GetScreentestRunSummary(ctx context.Context, runID string) (*results.ParsedSummary, error)
 	// GetResults batch-fetches all test results for multiple summaries.
 	GetResults(ctx context.Context, summaryIDs []int64) (map[int64][]*results.ScreentestRunResult, error)
+	// GetSummariesForExecution returns the tenant's summaries for exactly one
+	// workflow/run pair, oldest first, or an empty slice when it has none.
+	GetSummariesForExecution(ctx context.Context, workflowID, runID string) ([]*results.ScreentestRunSummary, error)
 	// GetMetricOutcomes returns insertion-ordered outcomes by result ID, preserving NULLs.
 	// Results without metrics are absent.
 	GetMetricOutcomes(ctx context.Context, summaryID int64) (map[int64][]*bool, error)

@@ -14,19 +14,19 @@ func TestNewFailureAnalysis(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		in   analysisFields
-		want failureAnalysisDTO
+		want failureAnalysisResponse
 	}{
 		{
 			name: "an empty operator category is no correction",
 			in:   analysisFields{Category: ptr("SOFTWARE"), OperatorCategory: ptr(""), CorrectionsAllowed: true},
-			want: failureAnalysisDTO{Category: "SOFTWARE", PrismCategory: "SOFTWARE", CanConfirm: true, CanEdit: true},
+			want: failureAnalysisResponse{Category: "SOFTWARE", PrismCategory: "SOFTWARE", CanConfirm: true, CanEdit: true},
 		},
 		{
 			name: "an operator category on an unclassified failure classifies it",
 			in: analysisFields{
 				OperatorCategory: ptr("GPU"), State: ptr(results.ClassificationStateAgentRunning), CorrectionsAllowed: true,
 			},
-			want: failureAnalysisDTO{
+			want: failureAnalysisResponse{
 				Category: "GPU", OperatorCategory: ptr("GPU"), ClassificationState: ptr(results.ClassificationStateAgentRunning),
 				CanEdit: true,
 			},
@@ -34,7 +34,7 @@ func TestNewFailureAnalysis(t *testing.T) {
 		{
 			name: "a classified row is never pending",
 			in:   analysisFields{Category: ptr("GPU"), State: ptr(results.ClassificationStateAgentRunning)},
-			want: failureAnalysisDTO{Category: "GPU", PrismCategory: "GPU", ClassificationState: ptr(results.ClassificationStateAgentRunning)},
+			want: failureAnalysisResponse{Category: "GPU", PrismCategory: "GPU", ClassificationState: ptr(results.ClassificationStateAgentRunning)},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
