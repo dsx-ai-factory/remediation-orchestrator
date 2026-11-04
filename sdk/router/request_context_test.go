@@ -26,6 +26,8 @@ import (
 )
 
 func TestWithRequestContext_ResolvesTenantContext(t *testing.T) {
+	tenantcontext.ConfigureMetricTenant("metrics-tenant", "", "")
+	t.Cleanup(func() { tenantcontext.ConfigureMetricTenant("", "", "") })
 	store := tenantstore.NewMockTenantStore()
 
 	defaultUUID := uuid.New()
@@ -84,6 +86,13 @@ datacenter = "ord-prod"
 		{
 			name:           "default tenant fallback uses static modules",
 			requestPath:    "/monitor",
+			wantTenantID:   tenant.DefaultTenantID,
+			wantDatacenter: "pdx-prod",
+		},
+		{
+			name:           "metrics tenant alias selects default tenant",
+			requestPath:    "/monitor?tenant=metrics-tenant",
+			tenantHeader:   historyTenantUUID.String(),
 			wantTenantID:   tenant.DefaultTenantID,
 			wantDatacenter: "pdx-prod",
 		},

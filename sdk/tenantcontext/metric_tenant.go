@@ -39,6 +39,12 @@ func ConfigureMetricTenant(configuredTenant, csp, datacenter string) {
 	processMetricTenant.Store(&configuredTenant)
 }
 
+// IsDefaultMetricTenantAlias reports whether identifier matches the process-wide
+// metric label for the default tenant.
+func IsDefaultMetricTenantAlias(identifier string) bool {
+	return identifier == *processMetricTenant.Load()
+}
+
 // ResolveMetricTenant returns the tenant label for a metric. A tenant UUID
 // takes precedence when the UUID and ID identify different tenants.
 //

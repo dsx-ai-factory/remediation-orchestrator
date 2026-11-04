@@ -20,6 +20,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 )
 
@@ -299,6 +300,9 @@ func (m *TenantManager) ResolveTenant(ctx context.Context, identifier string) (*
 }
 
 func (m *TenantManager) resolveTenantRecord(ctx context.Context, identifier string) (*tenantstore.Tenant, error) {
+	if tenantcontext.IsDefaultMetricTenantAlias(identifier) {
+		identifier = tenant.DefaultTenantID
+	}
 	if u, err := uuid.Parse(identifier); err == nil {
 		return m.store.GetByUUID(ctx, u)
 	}
