@@ -252,3 +252,19 @@ func TestRenderAgentMessageUsesSafeMarkdown(t *testing.T) {
 		t.Fatalf("normal message = %s, error = %v", rendered, err)
 	}
 }
+
+func TestIterationsTimelineEscapesEventType(t *testing.T) {
+	rendered := string(iterationsTimelineFormatter(TimelineData{
+		Iterations:  []IterationSummary{{ToolName: "choose"}},
+		FinalChoice: `"><img src=x onerror=alert(1)>`,
+	}))
+	if !strings.Contains(rendered, "<timeline-event") {
+		t.Fatalf("no timeline event in %s", rendered)
+	}
+	if strings.Contains(rendered, "<img") {
+		t.Errorf("choice injected markup into %s", rendered)
+	}
+	if !strings.Contains(rendered, `event-type="&#34;&gt;&lt;img src=x onerror=alert(1)&gt;"`) {
+		t.Errorf("timeline event does not carry the escaped choice: %s", rendered)
+	}
+}

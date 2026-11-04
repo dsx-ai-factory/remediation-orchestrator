@@ -256,7 +256,7 @@ func iterationsTimelineFormatter(value any) template.HTML {
 		}
 		fmt.Fprintf(&sb, `<timeline-event timestamp="%s" event-type="%s" color="%s">`,
 			iter.CreatedAt.Format(time.RFC3339),
-			strings.TrimPrefix(action, "agent_"),
+			html.EscapeString(strings.TrimPrefix(action, "agent_")),
 			color)
 
 		// Render HTML for UI shown on hover: thinking > action > output

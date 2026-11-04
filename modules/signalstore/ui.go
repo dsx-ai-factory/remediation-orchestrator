@@ -290,11 +290,11 @@ func (sui *ui) createSignalTable(ctx context.Context, kinds []string) (*htmlutil
 		for _, key := range keys {
 			val := metadataMap[key]
 			tagContent := fmt.Sprintf("%s: %v", key, val)
-			tags = append(tags, fmt.Sprintf(`<nve-badge color="purple-plum">%s</nve-badge>`, tagContent))
+			tags = append(tags, fmt.Sprintf(`<nve-badge color="purple-plum">%s</nve-badge>`, template.HTMLEscapeString(tagContent)))
 			copyPairs = append(copyPairs, tagContent)
 		}
 		copyValue := strings.Join(copyPairs, ", ")
-		return template.HTML(`<div style="margin-top: -3px; display: flex; align-items: center; gap: 2px"><span>Metadata:</span><nve-copy-button container="flat" size="sm" onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })" value="` + copyValue + `" aria-label="Copy all metadata"></nve-copy-button></div><div style="flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px">` + strings.Join(tags, " ") + `</div>`)
+		return template.HTML(`<div style="margin-top: -3px; display: flex; align-items: center; gap: 2px"><span>Metadata:</span><nve-copy-button container="flat" size="sm" onclick="maestro.copyToClipboard(this.getAttribute('value'), { tooltipTrigger: this })" value="` + template.HTMLEscapeString(copyValue) + `" aria-label="Copy all metadata"></nve-copy-button></div><div style="flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px">` + strings.Join(tags, " ") + `</div>`)
 	}
 
 	var rowContextMenuActions []htmlutil.RowAction

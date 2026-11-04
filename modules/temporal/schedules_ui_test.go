@@ -401,6 +401,45 @@ func TestSchedulesTableProvider_RecentRuns(t *testing.T) {
 	}
 }
 
+func TestSchedulesListHandlerEscapesRecentRunWorkflowID(t *testing.T) {
+	f := newSchedulesUIFixture(t)
+
+	const taskQueue = "test-schedules-ui-escape"
+	const workflowName = "test-noop-workflow"
+
+	w := worker.NewTemporalWorker(f.tc, taskQueue)
+	w.RegisterWorkflow(workflowName, func(ctx workflow.Context) error {
+		return nil
+	})
+	stop, startErr := w.Start()
+	if startErr != nil {
+		t.Fatalf("failed to start worker: %v", startErr)
+	}
+	t.Cleanup(stop)
+
+	scheduleID := "test-schedule-<img src=x>"
+	f.createSchedule(scheduleID, workflowName, taskQueue)
+	f.triggerScheduledRunAndWait(scheduleID)
+
+	req := httptest.NewRequest(http.MethodGet, "/workflows/schedules?filter_schedule_id="+url.QueryEscape(scheduleID), nil).WithContext(f.ctx)
+	rr := httptest.NewRecorder()
+
+	f.tui.schedulesListHandler(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "recent-run-tooltip-") {
+		t.Fatal("response has no recent run tooltip")
+	}
+	if strings.Contains(rr.Body.String(), "<img src=x>") {
+		t.Error("workflow ID injected markup into the recent run tooltip")
+	}
+	if !strings.Contains(rr.Body.String(), `">test-schedule-&lt;img src=x&gt;-`) {
+		t.Error("recent run tooltip does not show the escaped workflow ID")
+	}
+}
+
 func TestSchedulesTableProvider_TotalItemsExceedsPage(t *testing.T) {
 	f := newSchedulesUIFixture(t)
 

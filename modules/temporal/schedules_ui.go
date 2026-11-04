@@ -264,7 +264,7 @@ func (p *schedulesTableProvider) createSchedulesTable() (*htmlutil.Table, error)
 					clickHint = `<div style="margin-top: 4px; font-size: 0.75rem; opacity: 0.7">Click to view workflow</div>`
 				}
 				tooltipContent := fmt.Sprintf(`<div nve-layout="column gap:xs">%s<div nve-layout="row gap:xs align:vertical-center"><strong>Started:</strong><time-renderer timestamp="%s"></time-renderer></div><div nve-layout="row gap:xs align:vertical-center"><strong>Status:</strong><maestro-temporal-status-tag status="%s" size="sm"></maestro-temporal-status-tag></div><div nve-layout="row gap:xs"><strong>Workflow:</strong><span style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">%s</span></div>%s</div>`,
-					mostRecentLabel, run.StartTime.Format(time.RFC3339Nano), run.Status, run.WorkflowID, clickHint)
+					mostRecentLabel, run.StartTime.Format(time.RFC3339Nano), run.Status, template.HTMLEscapeString(run.WorkflowID), clickHint)
 
 				// Hidden tooltip content element
 				fmt.Fprintf(&html, `<div id="%s" style="display: none">%s</div>`, tooltipContentID, tooltipContent)
