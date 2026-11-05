@@ -80,7 +80,7 @@ class DevSetupTest(unittest.TestCase):
         original_cwd = Path.cwd()
         self.assertEqual(self.invoke(), 0)
         self.assertEqual(Path.cwd(), original_cwd)
-        self.assertIn(["gh", "repo", "fork", dev_setup.REPOSITORY, "--clone=false", "--remote=false"], self.calls)
+        self.assertIn(["gh", "repo", "fork", dev_setup.REPOSITORY, "--clone=false"], self.calls)
         self.assertIn(
             [
                 "git",

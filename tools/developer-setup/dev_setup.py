@@ -129,7 +129,7 @@ def dev_setup(destination, name, email, signing_key):
     if not any(key.split()[:2] == identity for key in registered_keys.splitlines()):
         run("gh", "ssh-key", "add", str(public_key), "--type", "signing", "--title", "NRO commit signing")
 
-    run("gh", "repo", "fork", REPOSITORY, "--clone=false", "--remote=false")
+    run("gh", "repo", "fork", REPOSITORY, "--clone=false")
     run(
         "git",
         "-c",
