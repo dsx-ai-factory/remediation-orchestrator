@@ -38,6 +38,7 @@ const (
 	dcimSearchActivity       = "dcim_search"
 	getNvlinkDomainsActivity = "get_nvlink_domains"
 	getNvlinkDomainActivity  = "get_nvlink_domain"
+	graphqlActivity          = "graphql"
 	processCallbacksActivity = "process_callbacks"
 	removeTagActivity        = "remove_tag"
 	syncTopologyActivity     = "sync_topology"
@@ -53,6 +54,7 @@ const (
 	dcimGetStarFn         = "dcim_get"
 	dcimSearchStarFn      = "dcim_search"
 	getNvlinkDomainStarFn = "get_nvlink_domain"
+	graphqlStarFn         = "graphql"
 	onTargetStarFn        = "on_target"
 	removeTagStarFn       = "remove_tag"
 	updateStatusStarFn    = "update_status"
@@ -118,6 +120,7 @@ type Module struct {
 	dcimGetFn          temporalutil.ExecuteActivityFunc[dcimGetArgs, dcimGetResult]
 	dcimSearchFn       temporalutil.ExecuteActivityFunc[dcimSearchArgs, dcimSearchResult]
 	getNvlinkDomainFn  temporalutil.ExecuteActivityFunc[GetNvlinkDomainArgs, GetNvlinkDomainResult]
+	graphqlFn          temporalutil.ExecuteActivityFunc[graphqlArgs, graphqlResult]
 	getRegistryNodesFn temporalutil.ExecuteActivityFunc[getRegistryNodesArgs, getRegistryNodesResult]
 	processCallbacksFn temporalutil.ExecuteActivityFunc[processCallbacksArgs, processCallbacksResult]
 
@@ -237,6 +240,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, dbPool *pgxpool
 	m.dcimSearchFn = temporalutil.RegisterActivity(w, moduleName, dcimSearchActivity, a.dcimSearch, temporalutil.DefaultFastTimeout)
 	m.processCallbacksFn = temporalutil.RegisterActivity(w, moduleName, processCallbacksActivity, a.processCallbacks, temporalutil.DefaultSlowTimeout)
 	m.getNvlinkDomainFn = temporalutil.RegisterActivity(w, moduleName, getNvlinkDomainActivity, a.getNvlinkDomain, temporalutil.DefaultFastTimeout)
+	m.graphqlFn = temporalutil.RegisterActivity(w, moduleName, graphqlActivity, a.graphql, temporalutil.DefaultFastTimeout)
 
 	// Schedule created by moduleloader via ScheduleSpecs.
 	w.RegisterWorkflow(ProcessCallbacksWorkflow, m.processCallbacksWorkflow)
@@ -309,6 +313,21 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
+		graphqlStarFn: scriptrt.MakeStarFn(
+			"Query the configured Nautobot GraphQL API with its service-account permissions. Accepts exactly one query operation; mutations and subscriptions are rejected locally. Returns the data dictionary; HTTP and GraphQL errors raise instead of returning partial data. Nautobot enforces field validation and object view permissions.\n\n"+
+				"Example:\n\n"+
+				"    data = nautobot.graphql(\n"+
+				"        \"query($limit: Int!) { devices(limit: $limit) { id name serial } }\",\n"+
+				"        variables = {\"limit\": 100},\n"+
+				"    )\n"+
+				"    devices = data[\"devices\"]",
+			[]scriptrt.Param{
+				{Name: "query", Doc: "One GraphQL query operation, limited to 10,000 parser tokens. Use variables for dynamic values."},
+				{Name: "variables", Doc: "GraphQL variables. Pagination and inventory filters belong in the query.", Optional: true, Default: map[string]any{}},
+			},
+			[]scriptrt.Return{{Name: "data", Doc: "The GraphQL data object as a dictionary."}},
+			m.GraphQL,
+		),
 		dcimGetStarFn: scriptrt.MakeStarFn(
 			"Get a DCIM device by ID.",
 			[]scriptrt.Param{

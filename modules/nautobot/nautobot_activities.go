@@ -158,11 +158,7 @@ func graphQLErrors(body []byte) error {
 	if err := json.Unmarshal(body, &envelope); err != nil || len(envelope.Errors) == 0 {
 		return nil
 	}
-	messages := make([]string, 0, len(envelope.Errors))
-	for _, e := range envelope.Errors {
-		messages = append(messages, e.String())
-	}
-	return fmt.Errorf("GraphQL error: %s", strings.Join(messages, "; "))
+	return &graphQLResponseError{errors: envelope.Errors}
 }
 
 // graphQLError is one entry of the errors list. Only Message is guaranteed;
@@ -268,7 +264,7 @@ func (a *nautobotActivities) postGraphQL(ctx context.Context, query string, vari
 		return nil, fmt.Errorf("failed to read GraphQL response body: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("GraphQL non-OK status %d: %s", resp.StatusCode, body)
+		return nil, &graphQLHTTPError{statusCode: resp.StatusCode, body: string(body)}
 	}
 	return body, nil
 }
