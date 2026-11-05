@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -48,6 +49,8 @@ func (a *validationActivities) aggregateResultsToFile(ctx context.Context, args 
 	var messages []string
 	var earliestStart string
 	failingMembersSet := make(map[string]struct{})
+	var failedResultDirs []string
+	neverStartedDirs := make(map[string]struct{})
 
 	for _, file := range args.SrcFiles {
 		var filePassed *bool
@@ -71,7 +74,11 @@ func (a *validationActivities) aggregateResultsToFile(ctx context.Context, args 
 				return nil
 			}
 			if strings.HasSuffix(file.Name, "/extended_results.json") {
-				return processExtendedResultsJSON(body, file.Name, extendedResults, &messages, failingMembersSet)
+				neverStarted, err := processExtendedResultsJSON(body, file.Name, extendedResults, &messages, failingMembersSet)
+				if neverStarted {
+					neverStartedDirs[path.Dir(file.Name)] = struct{}{}
+				}
+				return err
 			}
 			// All other JSON files - store as raw message
 			extendedResults[file.Name] = json.RawMessage(body)
@@ -86,15 +93,23 @@ func (a *validationActivities) aggregateResultsToFile(ctx context.Context, args 
 				passedCount++
 			} else {
 				failureCount++
+				failedResultDirs = append(failedResultDirs, path.Dir(file.Name))
 			}
+		}
+	}
+
+	notRun := len(failedResultDirs) > 0
+	for _, dir := range failedResultDirs {
+		if _, ok := neverStartedDirs[dir]; !ok {
+			notRun = false
 		}
 	}
 
 	// On total failure (no node passed) with no per-node failure data, treat all members as failed
 	// so downstream logic can move them to failed reservation and record metrics. Do not use
 	// "run did not pass" (failureCount > 0) here: when some passed and some failed we must not
-	// mark all members as failed.
-	if passedCount == 0 && len(failingMembersSet) == 0 && len(args.Members) > 0 {
+	// mark all members as failed. A run whose every failure never started tested no member.
+	if !notRun && passedCount == 0 && len(failingMembersSet) == 0 && len(args.Members) > 0 {
 		if len(results) == 0 && len(extendedResults) == 0 {
 			messages = append(messages, "No results produced (test may have crashed before any node ran)")
 		} else {
@@ -120,6 +135,7 @@ func (a *validationActivities) aggregateResultsToFile(ctx context.Context, args 
 		FailedMembers:   failingMembers,
 		Workflow:        args.Workflow,
 		Passed:          passedCount > 0 && failureCount == 0,
+		NotRun:          notRun,
 		Results:         results,
 		ExtendedResults: extendedResults,
 		Messages:        messages,
@@ -186,11 +202,12 @@ func processResultsJSON(body []byte, fileName string, results map[string]Result,
 	return passed, nil
 }
 
-// processExtendedResultsJSON processes extended_results.json files and performs node failure analysis
-func processExtendedResultsJSON(body []byte, fileName string, extendedResults map[string]json.RawMessage, messages *[]string, failingMembersSet map[string]struct{}) error {
+// processExtendedResultsJSON processes extended_results.json files and performs node failure analysis.
+// It reports whether the file shows a run that never started (see neverStarted).
+func processExtendedResultsJSON(body []byte, fileName string, extendedResults map[string]json.RawMessage, messages *[]string, failingMembersSet map[string]struct{}) (bool, error) {
 	var extResults ExtendedResults
 	if err := json.Unmarshal(body, &extResults); err != nil {
-		return fmt.Errorf("failed to unmarshal extended results from %s: %w", fileName, err)
+		return false, fmt.Errorf("failed to unmarshal extended results from %s: %w", fileName, err)
 	}
 
 	extendedResults[fileName] = json.RawMessage(body)
@@ -211,7 +228,54 @@ func processExtendedResultsJSON(body []byte, fileName string, extendedResults ma
 		*messages = append(*messages, collectTestFailureReasons(&extResults)...)
 	}
 
-	return nil
+	return neverStarted(&extResults), nil
+}
+
+// slurmAllocationRefused is what srun prints when Slurm refuses the job, for example
+// "Unable to allocate resources: Requested nodes are busy" when a named node is drained.
+const slurmAllocationRefused = "Unable to allocate resources"
+
+// neverStarted reports whether every failing suite is one whose job Slurm refused, so the run
+// measured nothing that failed. A single suite that started and failed makes it a real failure.
+func neverStarted(extResults *ExtendedResults) bool {
+	for _, t := range extResults.Tests {
+		if !t.Passed {
+			return false
+		}
+	}
+	refused := 0
+	var walk func(suites []TestSuite) bool
+	walk = func(suites []TestSuite) bool {
+		for _, s := range suites {
+			if len(s.TestSuites) > 0 {
+				if !walk(s.TestSuites) {
+					return false
+				}
+				continue
+			}
+			if s.Passed {
+				continue
+			}
+			if len(s.Tests) > 0 || !strings.Contains(suiteStderr(s.RawData), slurmAllocationRefused) {
+				return false
+			}
+			refused++
+		}
+		return true
+	}
+	return walk(extResults.TestSuites) && refused > 0
+}
+
+// suiteStderr yields "" for missing or unreadable raw data, so a suite whose output cannot be
+// read is never taken for a refused one and the run stays a failure.
+func suiteStderr(raw json.RawMessage) string {
+	var out struct {
+		Stderr string `json:"stderr"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &out) != nil {
+		return ""
+	}
+	return out.Stderr
 }
 
 // collectTestFailureReasons walks nested test_suites and collects failed test reasons

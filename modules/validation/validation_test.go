@@ -72,6 +72,9 @@ func init() {
 	}
 	failContent, _ := json.Marshal(failResult)
 
+	scriptrt.RegisterFileSource("refused_ext_source", &MockFileSource{Content: refusedExtendedResults})
+	scriptrt.RegisterFileSource("mixed_ext_source", &MockFileSource{Content: mixedExtendedResults})
+	scriptrt.RegisterFileSource("crashed_ext_source", &MockFileSource{Content: crashedExtendedResults})
 	scriptrt.RegisterFileSource("pass_source", &MockFileSource{Content: string(passContent)})
 	scriptrt.RegisterFileSource("fail_source", &MockFileSource{Content: string(failContent)})
 	scriptrt.RegisterFileSource("failing_source", &MockFileSource{Content: "", ShouldFail: true})
@@ -757,6 +760,124 @@ func TestGetFailingNodes(t *testing.T) {
 	}
 }
 
+// Shaped as the NCCL harness writes them, one srun per suite.
+const (
+	refusedSuite      = `{"nodes": ["*"], "name": "%s", "tests": [], "test_suites": [], "raw_data": {"stdout": "", "stderr": "srun: Required node not available (down, drained or reserved)\nsrun: job 1001 queued and waiting for resources\nsrun: error: Unable to allocate resources: Requested nodes are busy\n", "return code": 1}, "values": {}, "passed": false}`
+	ranAndFailedSuite = `{"nodes": ["*"], "name": "all_reduce_perf_mpi", "tests": [{"name": "oop_busbw", "passed": false, "reason": "590Gb/s < 600Gb/s"}], "test_suites": [], "raw_data": {"stdout": "", "stderr": "", "return code": 1}, "passed": false}`
+	crashedSuite      = `{"nodes": ["*"], "name": "all_reduce_perf_mpi", "tests": [], "test_suites": [], "raw_data": {"stdout": "", "stderr": "srun: error: node-a: task 0: Exited with exit code 139\n", "return code": 139}, "passed": false}`
+)
+
+var (
+	refusedExtendedResults = fmt.Sprintf(`{"nodes": ["node-a", "node-b"], "name": "nvlink", "tests": [], "test_suites": [%s, %s]}`,
+		fmt.Sprintf(refusedSuite, "all_reduce_perf_mpi"), fmt.Sprintf(refusedSuite, "all_gather_perf_mpi"))
+	mixedExtendedResults = fmt.Sprintf(`{"nodes": ["node-a", "node-b"], "name": "nvlink", "tests": [], "test_suites": [%s, %s]}`,
+		ranAndFailedSuite, fmt.Sprintf(refusedSuite, "all_gather_perf_mpi"))
+	crashedExtendedResults = fmt.Sprintf(`{"nodes": ["node-a", "node-b"], "name": "nvlink", "tests": [], "test_suites": [%s]}`, crashedSuite)
+)
+
+// TestAggregateResultsToFileNotRun pins that a run Slurm never started gives no verdict:
+// not_run is set and no member is marked failed on its account, while any suite that
+// started and failed keeps the run a failure.
+func TestAggregateResultsToFileNotRun(t *testing.T) {
+	t.Parallel()
+
+	members := []string{"node-a.cluster", "node-b.cluster"}
+	result := func(dir, source string) *scriptrt.File {
+		return scriptrt.NewFileWithSize(dir+"/results.json", source, "test-id", 49)
+	}
+	extended := func(dir, source string) *scriptrt.File {
+		return scriptrt.NewFileWithSize(dir+"/extended_results.json", source, "test-id", 49)
+	}
+
+	tests := []struct {
+		name            string
+		files           []*scriptrt.File
+		wantNotRun      bool
+		wantFailedCount int
+	}{
+		{
+			name:       "every suite was refused",
+			files:      []*scriptrt.File{result("nvl", "fail_source"), extended("nvl", "refused_ext_source")},
+			wantNotRun: true,
+		},
+		{
+			name: "one test passed and the other was refused",
+			files: []*scriptrt.File{
+				result("iperf", "pass_source"),
+				result("nvl", "fail_source"), extended("nvl", "refused_ext_source"),
+			},
+			wantNotRun: true,
+		},
+		{
+			name:            "a suite that started and failed beside a refused one is a failure",
+			files:           []*scriptrt.File{result("nvl", "fail_source"), extended("nvl", "mixed_ext_source")},
+			wantFailedCount: len(members),
+		},
+		{
+			name:            "a suite that crashed is a failure",
+			files:           []*scriptrt.File{result("nvl", "fail_source"), extended("nvl", "crashed_ext_source")},
+			wantFailedCount: len(members),
+		},
+		{
+			name: "another test that failed without extended results is a failure",
+			files: []*scriptrt.File{
+				result("nvl", "fail_source"), extended("nvl", "refused_ext_source"),
+				result("megatron", "fail_source"),
+			},
+			wantFailedCount: len(members),
+		},
+		{
+			name:            "refused suites in another test's directory say nothing about this failure",
+			files:           []*scriptrt.File{result("megatron", "fail_source"), extended("nvl", "refused_ext_source")},
+			wantFailedCount: len(members),
+		},
+		{
+			name:  "a pass is not a run that never started",
+			files: []*scriptrt.File{result("iperf", "pass_source")},
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			activities := &validationActivities{objectstore: &MockObjectStore{
+				CreateFileFunc: func(ctx context.Context, path string, reader io.ReadCloser) (*scriptrt.File, error) {
+					return &scriptrt.File{Name: path}, nil
+				},
+			}}
+			got, err := activities.aggregateResultsToFile(context.Background(), aggregateResultsToFileArgs{
+				ResultsDir: "mnst",
+				Workflow:   "test-workflow",
+				SrcFiles:   tt.files,
+				Target:     "test-id",
+				Members:    members,
+			})
+			if err != nil {
+				t.Fatalf("aggregateResultsToFile: %v", err)
+			}
+			res := got.AggregatedResults
+			if res.NotRun != tt.wantNotRun {
+				t.Errorf("NotRun = %v, want %v", res.NotRun, tt.wantNotRun)
+			}
+			if len(res.FailedMembers) != tt.wantFailedCount {
+				t.Errorf("FailedMembers = %v, want %d members", res.FailedMembers, tt.wantFailedCount)
+			}
+			if tt.wantNotRun {
+				if res.Passed {
+					t.Error("Passed = true, want false: a test that never started is not a pass")
+				}
+				for _, m := range res.Messages {
+					if m == "All members failed (no per-member failure data)" {
+						t.Errorf("Messages = %v, want no all-members-failed inference", res.Messages)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestAggregateResultsWithFailedMembers(t *testing.T) {
 	extResultsWithFailures := `{
 		"nodes": ["node1", "node2", "node3"],
@@ -796,7 +917,7 @@ func TestAggregateResultsWithFailedMembers(t *testing.T) {
 	failingMembersSet := make(map[string]struct{})
 	extendedResults := make(map[string]json.RawMessage)
 
-	err := processExtendedResultsJSON([]byte(extResultsWithFailures), "test/extended_results.json", extendedResults, &messages, failingMembersSet)
+	_, err := processExtendedResultsJSON([]byte(extResultsWithFailures), "test/extended_results.json", extendedResults, &messages, failingMembersSet)
 	if err != nil {
 		t.Fatalf("processExtendedResultsJSON failed: %v", err)
 	}
@@ -875,7 +996,7 @@ func TestProcessExtendedResultsJSON_NCCLFailureReasons(t *testing.T) {
 	failingMembersSet := make(map[string]struct{})
 	extendedResults := make(map[string]json.RawMessage)
 
-	err := processExtendedResultsJSON([]byte(nccStyle), "logs-multinode_network_nvl/extended_results.json", extendedResults, &messages, failingMembersSet)
+	_, err := processExtendedResultsJSON([]byte(nccStyle), "logs-multinode_network_nvl/extended_results.json", extendedResults, &messages, failingMembersSet)
 	if err != nil {
 		t.Fatalf("processExtendedResultsJSON: %v", err)
 	}

@@ -53,6 +53,7 @@ type AggregatedResults struct {
 	FailedMembers   []string                   `json:"failed_members"`
 	DateTime        int64                      `json:"date_time"`
 	Passed          bool                       `json:"passed"`
+	NotRun          bool                       `json:"not_run,omitempty"`
 	ResultsFile     *scriptrt.File             `json:"results_file"`
 	Messages        []string                   `json:"messages"`
 	Results         map[string]Result          `json:"results,omitempty"`
@@ -70,6 +71,7 @@ func (a *AggregatedResults) Attrs() scriptrt.StarDict {
 		"failed_members": scriptrt.MakeStarValue("The members that failed validation", a.FailedMembers),
 		"date_time":      scriptrt.MakeStarValue("The date and time of the run", a.DateTime),
 		"passed":         scriptrt.MakeStarValue("Whether the target passed", a.Passed),
+		"not_run":        scriptrt.MakeStarValue("Whether every failure was a test that never started, so no member was tested by it", a.NotRun),
 		"results_file":   scriptrt.MakeStarValue("The file containing the results", a.ResultsFile),
 		"messages":       scriptrt.MakeStarValue("The messages from the results", a.Messages),
 	}
