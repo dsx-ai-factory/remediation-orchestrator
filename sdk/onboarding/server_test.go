@@ -39,6 +39,52 @@ func newTestServer(t *testing.T) *Server {
 	return NewServer(slogt.New(t), store)
 }
 
+func TestTenantNotFoundResponsesRespectRouteKind(t *testing.T) {
+	server := NewServer(slogt.New(t), tenantstore.NewMockTenantStore())
+	mux := http.NewServeMux()
+	server.RegisterRoutes(authz.NewAuthorizedMux(mux, authz.NewRBACAuthorizer()), true)
+	tenantID := uuid.New().String()
+	for _, test := range []struct {
+		name   string
+		path   string
+		accept string
+		header string
+		value  string
+		page   bool
+	}{
+		{name: "tenant page", path: "/tenants/" + tenantID, accept: "text/html", page: true},
+		{name: "edit page", path: "/onboarding/edit/" + tenantID, accept: "text/html", page: true},
+		{name: "JSON caller on page route", path: "/tenants/" + tenantID, accept: "application/json"},
+		{name: "HTMX", path: "/tenants/" + tenantID, accept: "text/html", header: "HX-Request", value: "true"},
+		{name: "background fetch", path: "/tenants/" + tenantID, accept: "text/html", header: "Sec-Fetch-Dest", value: "empty"},
+		{name: "status history fragment", path: "/tenants/" + tenantID + "/status-history", accept: "text/html"},
+		{name: "configuration fragment", path: "/tenants/" + tenantID + "/configs", accept: "text/html"},
+		{name: "API JSON caller", path: "/api/v1/tenant/" + tenantID + "/config", accept: "application/json"},
+		{name: "API HTML caller", path: "/api/v1/tenant/" + tenantID + "/config", accept: "text/html"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, test.path, nil)
+			r.Header.Set("Accept", test.accept)
+			r.Header.Set("Sec-Fetch-Dest", "document")
+			if test.header != "" {
+				r.Header.Set(test.header, test.value)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want 404", w.Code)
+			}
+			if test.page {
+				if w.Header().Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(w.Body.String(), "Page not found.") {
+					t.Fatalf("missing rendered 404 page: %s", w.Body.String())
+				}
+			} else if w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Body.String() != "Tenant not found\n" {
+				t.Fatalf("payload changed: headers=%v, body=%q", w.Header(), w.Body.String())
+			}
+		})
+	}
+}
+
 type recordingDenyAuthorizer struct {
 	scope string
 }

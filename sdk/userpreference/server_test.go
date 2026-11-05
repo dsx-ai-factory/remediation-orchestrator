@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-package userpreferenceapi
+package userpreference_test
 
 import (
 	"net/http"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
@@ -22,7 +23,7 @@ func TestServerPreferenceLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	server, err := NewServer(preferenceStore)
+	server, err := userpreference.NewServer(preferenceStore)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,10 +102,54 @@ func TestServerPreferenceLifecycle(t *testing.T) {
 	if got := serve(request(http.MethodGet, "alice@example.com", "")).Code; got != http.StatusNotFound {
 		t.Fatalf("GET after DELETE = %d, want 404", got)
 	}
+	if got := serve(request(http.MethodPut, "", `{"formatVersion":1,"columns":{}}`)).Code; got != http.StatusNoContent {
+		t.Fatalf("anonymous development PUT = %d, want 204", got)
+	}
+	if got := serve(request(http.MethodGet, "", "")).Code; got != http.StatusOK {
+		t.Fatalf("anonymous development GET = %d, want 200", got)
+	}
+	if got := serve(request(http.MethodDelete, "", "")).Code; got != http.StatusNoContent {
+		t.Fatalf("anonymous development DELETE = %d, want 204", got)
+	}
+}
+
+func TestServerRouteAuthorization(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		claims *token.Claims
+		role   rbac.Role
+		status int
+	}{
+		{name: "anonymous", role: rbac.RoleViewer, status: http.StatusUnauthorized},
+		{name: "no access", claims: &token.Claims{Email: "user@example.com"}, role: rbac.RoleNoAccess, status: http.StatusForbidden},
+		{name: "viewer", claims: &token.Claims{Email: "user@example.com"}, role: rbac.RoleViewer, status: http.StatusNotFound},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			// Unknown kinds exercise authorization and identity without accessing storage.
+			server, err := userpreference.NewServer(&userpreference.Store{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			server.RegisterRoutes(authz.NewAuthorizedMux(mux, authz.NewRBACAuthorizer()))
+			for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
+				r := httptest.NewRequest(method, "/api/v1/preferences/unknown/key", nil)
+				ctx := rbac.ContextWithRole(r.Context(), test.role)
+				if test.claims != nil {
+					ctx = token.ContextWithClaims(ctx, test.claims)
+				}
+				recorder := httptest.NewRecorder()
+				mux.ServeHTTP(recorder, r.WithContext(ctx))
+				if recorder.Code != test.status {
+					t.Errorf("%s status = %d, want %d", method, recorder.Code, test.status)
+				}
+			}
+		})
+	}
 }
 
 func TestNewServerRequiresStore(t *testing.T) {
-	if _, err := NewServer(nil); err == nil {
-		t.Error("NewServer(nil) did not return an error")
+	if _, err := userpreference.NewServer(nil); err == nil {
+		t.Error("userpreference.NewServer(nil) did not return an error")
 	}
 }

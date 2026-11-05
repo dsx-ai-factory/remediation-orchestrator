@@ -58,30 +58,30 @@ func (m *Module) handleScreenTestPhaseDetail(w http.ResponseWriter, r *http.Requ
 
 	screenTestRunID, err := GetLatestScreenTestRunIDByWorkflowID(ctx, m.pool, workflowID)
 	if errors.Is(err, ErrNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r)
 		return
 	}
 	if err != nil {
 		m.logger.Error("failed to get screen test run", "workflow_id", workflowID, "error", err)
-		http.Error(w, "An internal server error occurred", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "An internal server error occurred")
 		return
 	}
 
 	phaseRun, err := GetPhaseRunByNumber(ctx, m.pool, screenTestRunID, phaseNum)
 	if errors.Is(err, ErrNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r)
 		return
 	}
 	if err != nil {
 		m.logger.Error("failed to get phase run", "run_id", screenTestRunID, "phase_num", phaseNum, "error", err)
-		http.Error(w, "An internal server error occurred", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "An internal server error occurred")
 		return
 	}
 
 	nodeGroupRuns, err := GetNodeGroupRunsByPhaseID(ctx, m.pool, GetNodeGroupRunsByPhaseIDArgs{PhaseID: phaseRun.PhaseID})
 	if err != nil {
 		m.logger.Error("failed to get node group runs", "phase_run_id", phaseRun.PhaseID, "error", err)
-		http.Error(w, "An internal server error occurred", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "An internal server error occurred")
 		return
 	}
 

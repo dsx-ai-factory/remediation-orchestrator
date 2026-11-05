@@ -63,7 +63,6 @@ go_library(
         "//sdk/tenantstore",
         "//sdk/toposort",
         "//sdk/userpreference",
-        "//sdk/userpreferenceapi",
         "//sdk/worker",
         "//sdk/workflowexec",
         "//sdk/workflowserver",

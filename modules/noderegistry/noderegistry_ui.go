@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strconv"
@@ -541,7 +542,8 @@ func (ui *noderegistryUI) noderegistryOverviewEndpoint(w http.ResponseWriter, r 
 	// Create noderegistry node table
 	nodesTable, err := ui.createNoderegistryNodeTable()
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create node table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to create node registry table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create node table")
 		return
 	}
 
@@ -550,7 +552,8 @@ func (ui *noderegistryUI) noderegistryOverviewEndpoint(w http.ResponseWriter, r 
 		PageSize: maxPageSize,
 	})
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get nodes: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to get node registry nodes", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get nodes")
 		return
 	}
 

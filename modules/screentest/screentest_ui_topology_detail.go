@@ -65,12 +65,14 @@ func (m *Module) serveScreenTestResultsPage(
 
 	tableHTML, err := table.RenderWithRequest(r)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to render topology detail table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render topology table")
 		return
 	}
 	page, err := pageRenderer(tableHTML, r)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to render topology detail page", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render topology page")
 		return
 	}
 

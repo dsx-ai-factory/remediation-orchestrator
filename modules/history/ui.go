@@ -51,7 +51,7 @@ func (mod *Module) uiHistory(w http.ResponseWriter, r *http.Request) {
 	nodeHistoryTable, err := mod.createNodeHistoryTable(ctx)
 	if err != nil {
 		log.Printf("could not create node history table: %s", err.Error())
-		http.Error(w, "Failed to create node history table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create node history table")
 		return
 	}
 
@@ -59,7 +59,7 @@ func (mod *Module) uiHistory(w http.ResponseWriter, r *http.Request) {
 	totalEvents, err := mod.TotalCount(ctx)
 	if err != nil {
 		log.Printf("could not get total node history events count: %s", err.Error())
-		http.Error(w, "Failed to get total node history events count", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get total node history events count")
 		return
 	}
 
@@ -617,7 +617,7 @@ func (mod *Module) uiAnalytics(w http.ResponseWriter, r *http.Request) {
 	output, err := htmlutil.RenderTemplateBytes(r.Context(), templateFS, "templates/node_history_analytics.html", templateData)
 	if err != nil {
 		mod.logger.Error("failed to render analytics template", "error", err)
-		http.Error(w, "Failed to render page", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render page")
 		return
 	}
 

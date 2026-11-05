@@ -52,7 +52,7 @@ func (sui *ui) workflowSignalsPage(w http.ResponseWriter, r *http.Request) {
 	kinds, err := sui.getDistinctKinds(r.Context())
 	if err != nil {
 		log.Printf("could get distinct signal kinds: %s", err.Error())
-		http.Error(w, "Failed to get distinct signal kinds", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get distinct signal kinds")
 		return
 	}
 
@@ -60,7 +60,7 @@ func (sui *ui) workflowSignalsPage(w http.ResponseWriter, r *http.Request) {
 	table, err := sui.createSignalTable(ctx, kinds)
 	if err != nil {
 		log.Printf("could not create signal table: %s", err.Error())
-		http.Error(w, "Failed to create signal table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create signal table")
 		return
 	}
 
@@ -68,7 +68,7 @@ func (sui *ui) workflowSignalsPage(w http.ResponseWriter, r *http.Request) {
 	totalSignals, err := sui.getTotalSignalCount(ctx)
 	if err != nil {
 		log.Printf("could not get total signal count: %s", err.Error())
-		http.Error(w, "Failed to get total signal count", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get total signal count")
 		return
 	}
 
@@ -96,7 +96,7 @@ func (sui *ui) refreshTable(w http.ResponseWriter, r *http.Request) {
 	kinds, err := sui.getDistinctKinds(r.Context())
 	if err != nil {
 		log.Printf("could get distinct signal kinds: %s", err.Error())
-		http.Error(w, "Failed to get distinct signal kinds", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get distinct signal kinds")
 		return
 	}
 
@@ -104,7 +104,7 @@ func (sui *ui) refreshTable(w http.ResponseWriter, r *http.Request) {
 	table, err := sui.createSignalTable(ctx, kinds)
 	if err != nil {
 		log.Printf("could not create signal table: %s", err.Error())
-		http.Error(w, "Failed to create signal table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create signal table")
 		return
 	}
 
@@ -112,7 +112,7 @@ func (sui *ui) refreshTable(w http.ResponseWriter, r *http.Request) {
 	totalSignals, err := sui.getTotalSignalCount(ctx)
 	if err != nil {
 		log.Printf("could not get total signal count: %s", err.Error())
-		http.Error(w, "Failed to get total signal count", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get total signal count")
 		return
 	}
 

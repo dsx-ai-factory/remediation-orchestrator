@@ -427,13 +427,14 @@ func (mod *Module) getAgentTableData(ctx context.Context, req htmlutil.TableRequ
 // getAgentsHandler displays a list of all agents
 func (mod *Module) getAgentsHandler(w http.ResponseWriter, r *http.Request) {
 	if mod.indexStore == nil {
-		http.Error(w, "agent index store not configured", http.StatusInternalServerError)
+		htmlutil.WriteServiceUnavailable(w, r, "Agent index store is not configured")
 		return
 	}
 
 	table, err := mod.createAgentListTable(r.Context())
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create table: %v", err), http.StatusInternalServerError)
+		mod.logger.ErrorContext(r.Context(), "failed to create agent list table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create agent list table")
 		return
 	}
 
@@ -460,7 +461,7 @@ type MessageForUI struct {
 // getAgentDetailHandler displays details of a specific agent workflow
 func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request) {
 	if mod.indexStore == nil {
-		http.Error(w, "agent index store not configured", http.StatusInternalServerError)
+		htmlutil.WriteServiceUnavailable(w, r, "Agent index store is not configured")
 		return
 	}
 	workflowID := r.PathValue("workflowID")
@@ -472,7 +473,12 @@ func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request)
 	runID := r.URL.Query().Get("run_id")
 	run, messages, err := mod.indexStore.GetRunWithMessages(r.Context(), workflowID, runID)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to load agent: %v", err), http.StatusNotFound)
+		if errors.Is(err, pgx.ErrNoRows) {
+			htmlutil.WriteNotFound(w, r, "Agent run not found")
+			return
+		}
+		mod.logger.ErrorContext(r.Context(), "failed to load agent run", "error", err, "workflow_id", workflowID, "run_id", runID)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load agent run")
 		return
 	}
 
@@ -536,7 +542,7 @@ func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request)
 		htmlContent, err := renderAgentMessage(msg.Content)
 		if err != nil {
 			mod.logger.Warn("Failed to render markdown", "error", err)
-			http.Error(w, "Failed to render agent message", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "Failed to render agent message")
 			return
 		}
 
@@ -602,7 +608,8 @@ func (mod *Module) getAgentDetailHandler(w http.ResponseWriter, r *http.Request)
 	if r.Header.Get("HX-Request") != "" {
 		err := htmlutil.RenderPartialTemplateWithFuncs(r.Context(), templateFS, "templates/agent_detail.html", "content", w, data, nil)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			mod.logger.ErrorContext(r.Context(), "failed to render agent detail partial", "error", err)
+			htmlutil.WriteInternalServerError(w, r, "Failed to render agent detail partial")
 		}
 		return
 	}

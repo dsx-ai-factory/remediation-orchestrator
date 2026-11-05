@@ -192,13 +192,13 @@ func (m *Module) handleSniffCoverage(w http.ResponseWriter, r *http.Request) {
 	statesByKey, err := sniff.GetNodeTestStates(ctx, m.pool)
 	if err != nil {
 		m.logger.Error("failed to read sniff coverage snapshot", "error", err)
-		http.Error(w, "Failed to read sniff coverage", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to read sniff coverage")
 		return
 	}
 	lastTick, err := sniff.GetLatestTickSummary(ctx, m.pool)
 	if err != nil {
 		m.logger.Error("failed to read latest sniff tick summary", "error", err)
-		http.Error(w, "Failed to read sniff coverage", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to read sniff coverage")
 		return
 	}
 	// Every sort below ends in the (hostname, test) key, so the map's order
@@ -209,14 +209,14 @@ func (m *Module) handleSniffCoverage(w http.ResponseWriter, r *http.Request) {
 	launches, err := sniff.GetLatestLaunchTimes(ctx, m.pool, sniffQueuedPairs(states), now.Add(-sniffLaunchLookback))
 	if err != nil {
 		m.logger.Error("failed to read sniff launch times", "error", err)
-		http.Error(w, "Failed to read sniff coverage", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to read sniff coverage")
 		return
 	}
 	cadences := sniffCadencesFromTick(lastTick)
 	table, err := newSniffCoverageTable(states, now, cadences, sniffQueuedSinceFor(launches))
 	if err != nil {
 		m.logger.Error("failed to create sniff coverage table", "error", err)
-		http.Error(w, "Failed to create sniff coverage table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create sniff coverage table")
 		return
 	}
 	pageRenderer := func(tableHTML template.HTML, r *http.Request) ([]byte, error) {

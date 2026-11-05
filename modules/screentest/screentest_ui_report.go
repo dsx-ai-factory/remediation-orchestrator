@@ -317,7 +317,7 @@ func (m *Module) handleReportTestDetailsTable(w http.ResponseWriter, r *http.Req
 	})
 	if err != nil {
 		m.logger.Error("Failed to create test details table", "error", err, "summary_id", summaryID)
-		http.Error(w, "Failed to load test details", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load test details")
 		return
 	}
 
@@ -771,7 +771,7 @@ func (m *Module) handleReportSNSTMatrixTable(w http.ResponseWriter, r *http.Requ
 	matrix, snstSummaryIDs, err := m.buildSNSTMatrixForWorkflow(r.Context(), workflowID)
 	if err != nil {
 		m.logger.Error("Failed to build SNST matrix", "error", err, "workflow_id", workflowID)
-		http.Error(w, "Failed to load SNST matrix", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load SNST matrix")
 		return
 	}
 
@@ -781,7 +781,7 @@ func (m *Module) handleReportSNSTMatrixTable(w http.ResponseWriter, r *http.Requ
 		clss, cerr := m.classificationStore.GetClassificationsForSummaries(r.Context(), snstSummaryIDs)
 		if cerr != nil {
 			m.logger.Error("Failed to load PRISM classifications", "error", cerr, "workflow_id", workflowID)
-			http.Error(w, "Failed to load PRISM classifications", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "Failed to load PRISM classifications")
 			return
 		}
 		var noHostname int
@@ -796,7 +796,7 @@ func (m *Module) handleReportSNSTMatrixTable(w http.ResponseWriter, r *http.Requ
 	table, err := m.createSNSTMatrixTable(workflowID, matrix, classMap, subrowAnalysis)
 	if err != nil {
 		m.logger.Error("Failed to create SNST matrix table", "error", err, "workflow_id", workflowID)
-		http.Error(w, "Failed to load SNST matrix", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load SNST matrix")
 		return
 	}
 

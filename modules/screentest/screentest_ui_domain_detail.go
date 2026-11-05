@@ -25,7 +25,7 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 	if tenantCtx != nil && !tenantCtx.TopologyAvailable {
 		// Domains come from the topology/rack-naming configuration, so the
 		// page cannot exist without it; mirror the domains summary's 404.
-		http.Error(w, "Topology not available", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Topology not available")
 		return
 	}
 	domain := r.PathValue("domain")
@@ -42,11 +42,12 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 	showPreResetRuns := resultsView.showsPreResetRuns(r)
 	domainScope, err := m.domainScope(r.Context(), topologyHistoryOptions(resultsView, showPreResetRuns), domain)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		m.logger.Error("failed to get domain scope", "error", err, "domain", domain)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get domain scope")
 		return
 	}
 	if domainScope == nil {
-		http.Error(w, "unknown domain", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "unknown domain")
 		return
 	}
 	hostnames := topologyScopeHostnames(domainScope)
@@ -59,7 +60,7 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 		})
 		if len(directNodes) != 0 {
 			m.logger.Error("domain topology mixes rack-scoped and direct nodes", "domain", domain, "direct_node_count", len(directNodes))
-			http.Error(w, "domain topology mixes rack-scoped and direct nodes", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "domain topology mixes rack-scoped and direct nodes")
 			return
 		}
 	}
@@ -69,7 +70,7 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 		thresholdOverridesPanel, err = m.newDomainThresholdOverridesPanel(r.Context(), domain, hostnames, resultsView.spec())
 		if err != nil {
 			m.logger.Error("failed to prepare threshold overrides for domain detail", "error", err, "domain", domain)
-			http.Error(w, "failed to get threshold overrides", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "failed to get threshold overrides")
 			return
 		}
 		if thresholdOverridesPanel.serveTableRequest(w, r) {
@@ -92,7 +93,8 @@ func (m *Module) handleDomainDetail(w http.ResponseWriter, r *http.Request) {
 		description = "Choose a rack to view its nodes and ScreenTest results."
 	}
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create table: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to create table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create table")
 		return
 	}
 

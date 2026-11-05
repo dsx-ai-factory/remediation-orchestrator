@@ -216,8 +216,8 @@ func (s *Server) getWorkflows(w http.ResponseWriter, r *http.Request) {
 
 	table, err := s.createWorkflowsTable(r.Context())
 	if err != nil {
-		s.logger.Error("Failed to create workflows table", "error", err, "user", user)
-		http.Error(w, fmt.Sprintf("Failed to create workflows table: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(r.Context(), "failed to create workflows table", "error", err, "user", user)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create workflows table")
 		return
 	}
 
@@ -236,14 +236,16 @@ func (s *Server) getWorkflows(w http.ResponseWriter, r *http.Request) {
 func (s *Server) renderTableOnly(w http.ResponseWriter, r *http.Request) {
 	table, err := s.createWorkflowsTable(r.Context())
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create workflows table: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(r.Context(), "failed to create workflows table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create workflows table")
 		return
 	}
 
 	// Render the table content directly for HTMX requests
 	tableHTML, err := table.RenderWithRequest(r)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to render table: %v", err), http.StatusInternalServerError)
+		s.logger.ErrorContext(r.Context(), "failed to render workflows table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render workflows table")
 		return
 	}
 

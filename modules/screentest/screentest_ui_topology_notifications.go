@@ -114,7 +114,7 @@ func (m *Module) handleTopologyNotificationsFragment(w http.ResponseWriter, r *h
 		notifications, err = getPipelineNotificationsByTopologyScope(ctx, m.pool, scope, domainName, rackName)
 		if err != nil {
 			m.logger.ErrorContext(ctx, "failed to get pipeline notifications for topology detail", "error", err, "domain", domainName, "rack", rackName)
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "Failed to get pipeline notifications for topology detail")
 			return
 		}
 	}
@@ -132,7 +132,7 @@ func (m *Module) handleTopologyNotificationsFragment(w http.ResponseWriter, r *h
 	)
 	if err != nil {
 		m.logger.ErrorContext(ctx, "failed to render pipeline notifications", "error", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render pipeline notifications")
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

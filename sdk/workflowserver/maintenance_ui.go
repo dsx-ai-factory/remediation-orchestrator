@@ -36,33 +36,33 @@ func (s *Server) getSiteConfiguration(w http.ResponseWriter, r *http.Request) {
 	workflowsTable, err := s.createSiteConfigWorkflowsTable(ctx)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to create workflows table", "error", err)
-		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to create workflows table: %v", err))
+		htmlutil.WriteInternalServerError(w, r, "Failed to create workflows table")
 		return
 	}
 	workflowsHTML, err := workflowsTable.RenderWithRequest(r)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to render workflows table", "error", err)
-		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to render workflows table: %v", err))
+		htmlutil.WriteInternalServerError(w, r, "Failed to render workflows table")
 		return
 	}
 
 	systemFlagsTable, err := s.createSiteConfigSystemFlagsTable(ctx)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to create system flags table", "error", err)
-		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to create system flags table: %v", err))
+		htmlutil.WriteInternalServerError(w, r, "Failed to create system flags table")
 		return
 	}
 	systemFlagsHTML, err := systemFlagsTable.RenderWithRequest(r)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to render system flags table", "error", err)
-		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to render system flags table: %v", err))
+		htmlutil.WriteInternalServerError(w, r, "Failed to render system flags table")
 		return
 	}
 
 	pauseWorkflows, err := s.store.GetPauseOnMaintenanceWorkflows(ctx)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to get pause workflows", "error", err)
-		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to get pause workflows: %v", err))
+		htmlutil.WriteInternalServerError(w, r, "Failed to get pause workflows")
 		return
 	}
 	isPaused := false
@@ -76,7 +76,7 @@ func (s *Server) getSiteConfiguration(w http.ResponseWriter, r *http.Request) {
 	maintenanceMode, err := s.store.GetFeatureFlag(ctx, "maintenance_mode")
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to get maintenance_mode", "error", err)
-		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to get maintenance_mode: %v", err))
+		htmlutil.WriteInternalServerError(w, r, "Failed to get maintenance_mode")
 		return
 	}
 
@@ -93,7 +93,7 @@ func (s *Server) getSiteConfiguration(w http.ResponseWriter, r *http.Request) {
 	pageBytes, err := htmlutil.RenderTemplateBytes(ctx, templateFS, "templates/maintenance.html", data)
 	if err != nil {
 		s.logger.ErrorContext(ctx, "failed to render page", "error", err)
-		htmlutil.WriteInternalServerError(w, r, fmt.Sprintf("failed to render page: %v", err))
+		htmlutil.WriteInternalServerError(w, r, "Failed to render page")
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

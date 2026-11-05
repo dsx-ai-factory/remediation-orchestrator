@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -949,7 +950,7 @@ func (t *Table) CreateHandler(fullPageRenderer func(tableHTML template.HTML, r *
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Check if the URL path matches the expected path or path with trailing slash
 		if r.URL.Path != t.options.BasePath && r.URL.Path != t.options.BasePath+"/" {
-			http.NotFound(w, r)
+			WriteNotFound(w, r)
 			return
 		}
 
@@ -965,17 +966,24 @@ func (t *Table) CreateHandler(fullPageRenderer func(tableHTML template.HTML, r *
 			return
 		}
 
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "Failed to parse form data", http.StatusBadRequest)
+			return
+		}
+
 		// For regular requests, render the full page with request parameters
 		tableHTML, err := t.RenderWithRequest(r)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			slog.ErrorContext(r.Context(), "failed to render table", "path", r.URL.Path, "error", err)
+			WriteInternalServerError(w, r, "Failed to render table")
 			return
 		}
 
 		// Use the provided renderer to create the full page
 		page, err := fullPageRenderer(tableHTML, r)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			slog.ErrorContext(r.Context(), "failed to create full page", "path", r.URL.Path, "error", err)
+			WriteInternalServerError(w, r, "Failed to create full page")
 			return
 		}
 

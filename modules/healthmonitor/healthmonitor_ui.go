@@ -51,14 +51,14 @@ func (ui *healthMonitorUI) handleDependencyHealthPage(w http.ResponseWriter, r *
 	table, err := ui.createDependencyHealthTable(ctx)
 	if err != nil {
 		ui.logger.Error("could not create dependency health table", slog.Any("error", err))
-		http.Error(w, "Failed to create dependency health table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create dependency health table")
 		return
 	}
 
 	healthRecords, err := ui.store.ListDependencyHealth(ctx)
 	if err != nil {
 		ui.logger.Error("could not get dependency health records", slog.Any("error", err))
-		http.Error(w, "Failed to get dependency health records", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get dependency health records")
 		return
 	}
 

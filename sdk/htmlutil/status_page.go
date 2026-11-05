@@ -50,6 +50,10 @@ var statusPageDefinitions = map[int]statusPageDefinition{
 		title:       "Something went wrong.",
 		description: "NRO ran into an unexpected problem while loading this page. Try again or head home.",
 	},
+	http.StatusServiceUnavailable: {
+		title:       "Service unavailable.",
+		description: "NRO cannot serve this page right now. Try again later or head home.",
+	},
 }
 
 var statusPageDigitTiles = map[byte][15]bool{
@@ -90,17 +94,40 @@ var statusPageDigitTiles = map[byte][15]bool{
 // underlying errors separately.
 // Call before writing a response and return immediately afterward.
 func WriteInternalServerError(w http.ResponseWriter, r *http.Request, message string) {
-	rendered, err := writeStatusPage(w, r, http.StatusInternalServerError, message)
+	writeStatusError(w, r, http.StatusInternalServerError, message)
+}
+
+// WriteNotFound renders a 404 page for browser navigation, displaying an
+// optional message as escaped text. API and background requests receive the
+// plain-text message. Without a message, it uses http.StatusText(http.StatusNotFound).
+// Callers must log underlying errors separately and return immediately after
+// this call.
+func WriteNotFound(w http.ResponseWriter, r *http.Request, messages ...string) {
+	message := http.StatusText(http.StatusNotFound)
+	if len(messages) > 0 && messages[0] != "" {
+		message = messages[0]
+	}
+	writeStatusError(w, r, http.StatusNotFound, message)
+}
+
+// WriteServiceUnavailable renders a 503 page for browser navigation while
+// preserving the plain-text diagnostic for API and background requests.
+func WriteServiceUnavailable(w http.ResponseWriter, r *http.Request, message string) {
+	writeStatusError(w, r, http.StatusServiceUnavailable, message)
+}
+
+func writeStatusError(w http.ResponseWriter, r *http.Request, status int, message string) {
+	rendered, err := writeStatusPage(w, r, status, message)
 	if err != nil {
-		slog.ErrorContext(r.Context(), "failed to render status page", "status", http.StatusInternalServerError, "error", err)
+		slog.ErrorContext(r.Context(), "failed to render status page", "status", status, "error", err)
 	}
 	if !rendered {
 		// This is the final HTTP error boundary, so a template failure still
 		// needs a usable response rather than another rendering attempt.
 		if message == "" {
-			message = http.StatusText(http.StatusInternalServerError)
+			message = http.StatusText(status)
 		}
-		http.Error(w, message, http.StatusInternalServerError)
+		http.Error(w, message, status)
 	}
 }
 

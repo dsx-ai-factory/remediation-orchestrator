@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package userpreferenceapi keeps route authorization separate from preference
-// storage because authorization error pages themselves render through htmlutil.
-package userpreferenceapi
+package userpreference
 
 import (
 	"encoding/json"
@@ -14,24 +12,29 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
 )
+
+// authorizedMux keeps route enforcement available without importing authz, whose
+// error-page rendering depends on user preferences through htmlutil.
+type authorizedMux interface {
+	HandleFunc(pattern, scope string, handler http.HandlerFunc)
+	IsEnforced() bool
+}
 
 const maxRequestBytes = 64 << 10
 
 // Server scopes preference access to the request identity so clients cannot
 // select another user's preferences through API parameters.
 type Server struct {
-	store          *userpreference.Store
+	store          *Store
 	allowAnonymous bool
 }
 
 // NewServer requires a store because accepting preference changes without
 // persistence would lose them on the next render.
-func NewServer(preferenceStore *userpreference.Store) (*Server, error) {
+func NewServer(preferenceStore *Store) (*Server, error) {
 	if preferenceStore == nil {
 		return nil, errors.New("userpreference: nil store")
 	}
@@ -41,8 +44,8 @@ func NewServer(preferenceStore *userpreference.Store) (*Server, error) {
 // RegisterRoutes applies the user-preferences scope to every operation.
 // When enforcement is disabled, anonymous requests use the development identity
 // so local preference saves match the identity used by server-rendered reads.
-func (s *Server) RegisterRoutes(mux *authz.AuthorizedMux) {
-	s.allowAnonymous = !mux.Authorizer().IsEnforced()
+func (s *Server) RegisterRoutes(mux authorizedMux) {
+	s.allowAnonymous = !mux.IsEnforced()
 	mux.HandleFunc("GET /api/v1/preferences/{kind}/{key}", rbac.ScopeUserPreferences, s.get)
 	mux.HandleFunc("PUT /api/v1/preferences/{kind}/{key}", rbac.ScopeUserPreferences, s.put)
 	mux.HandleFunc("DELETE /api/v1/preferences/{kind}/{key}", rbac.ScopeUserPreferences, s.delete)
@@ -53,7 +56,7 @@ func (s *Server) identity(w http.ResponseWriter, r *http.Request) (string, bool)
 		return userID, true
 	}
 	if s.allowAnonymous {
-		return userpreference.UserIDFromRequest(r), true
+		return UserIDFromRequest(r), true
 	}
 	http.Error(w, "Unauthorized", http.StatusUnauthorized)
 	return "", false
@@ -112,17 +115,17 @@ func (s *Server) put(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid user preferences JSON", http.StatusBadRequest)
 		return
 	}
-	if err := userpreference.Validate(kind, preferences); err != nil {
+	if err := Validate(kind, preferences); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	revision, err := strconv.ParseInt(r.Header.Get("X-Preference-Revision"), 10, 64)
-	if err != nil || revision <= 0 || revision > userpreference.MaxRevision {
+	if err != nil || revision <= 0 || revision > MaxRevision {
 		http.Error(w, "Invalid preference revision", http.StatusBadRequest)
 		return
 	}
-	if err := s.store.Save(r.Context(), userID, kind, key, userpreference.Document{Value: preferences, Revision: revision}); err != nil {
-		if errors.Is(err, userpreference.ErrStaleRevision) {
+	if err := s.store.Save(r.Context(), userID, kind, key, Document{Value: preferences, Revision: revision}); err != nil {
+		if errors.Is(err, ErrStaleRevision) {
 			http.Error(w, "Preference revision is no longer current", http.StatusConflict)
 			return
 		}
@@ -152,11 +155,11 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
 
 func preferencePath(w http.ResponseWriter, r *http.Request) (string, string, bool) {
 	kind, key := r.PathValue("kind"), r.PathValue("key")
-	if err := userpreference.ValidateKind(kind); err != nil {
+	if err := ValidateKind(kind); err != nil {
 		http.Error(w, "Unknown preference kind", http.StatusNotFound)
 		return "", "", false
 	}
-	if err := userpreference.ValidateKey(key); err != nil {
+	if err := ValidateKey(key); err != nil {
 		http.Error(w, "Invalid preference key", http.StatusBadRequest)
 		return "", "", false
 	}

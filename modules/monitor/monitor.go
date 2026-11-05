@@ -267,7 +267,7 @@ func (m *Module) monitorOverview(w http.ResponseWriter, r *http.Request) {
 	nodesTable, err := op.getNodesTable(r)
 	if err != nil {
 		m.logger.Error("failed to get node events", "error", err)
-		http.Error(w, "Failed to get node events: "+err.Error(), http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get node events")
 		return
 	}
 
@@ -298,11 +298,12 @@ func (m *Module) monitorNode(w http.ResponseWriter, r *http.Request) {
 	if nodeID == "" {
 		hostname, err := m.resolveSerialToHostname(r.Context(), serial)
 		if err != nil {
-			statusCode := http.StatusInternalServerError
 			if errors.Is(err, ErrNotFound) {
-				statusCode = http.StatusNotFound
+				htmlutil.WriteNotFound(w, r, "Node not found for serial")
+			} else {
+				m.logger.ErrorContext(r.Context(), "failed to resolve serial to hostname", "error", err, "serial", serial)
+				htmlutil.WriteInternalServerError(w, r, "Failed to resolve serial to hostname")
 			}
-			http.Error(w, err.Error(), statusCode)
 			return
 		}
 		nodeID = hostname
@@ -311,11 +312,12 @@ func (m *Module) monitorNode(w http.ResponseWriter, r *http.Request) {
 	// Get full node information
 	node, err := m.getNode(r.Context(), nodeID)
 	if err != nil {
-		statusCode := http.StatusInternalServerError
 		if errors.Is(err, ErrNotFound) {
-			statusCode = http.StatusNotFound
+			htmlutil.WriteNotFound(w, r, "Node not found")
+		} else {
+			m.logger.ErrorContext(r.Context(), "failed to get node", "error", err, "nodeID", nodeID)
+			htmlutil.WriteInternalServerError(w, r, "Failed to get node details")
 		}
-		http.Error(w, err.Error(), statusCode)
 		return
 	}
 
@@ -353,13 +355,15 @@ func (m *Module) monitorNode(w http.ResponseWriter, r *http.Request) {
 		TabButtonAttrs: template.HTMLAttr(`hx-include="[name='nodeId']"`),
 	}, nil) // provider is not needed for navigation only
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		m.logger.Error("failed to create tabs", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create tabs")
 		return
 	}
 
 	tabsNavHTML, err := tabs.RenderNav(r.Context())
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		m.logger.Error("failed to render tabs navigation", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render tabs navigation")
 		return
 	}
 
@@ -369,7 +373,8 @@ func (m *Module) monitorNode(w http.ResponseWriter, r *http.Request) {
 	}
 	tabContent, err := m.renderNodeTabContent(tabID, node, r)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		m.logger.Error("failed to render tab content", "error", err, "tabID", tabID)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render tab content")
 		return
 	}
 	cfg := tenant.FromContext(r.Context())
@@ -394,7 +399,8 @@ func (m *Module) serveNodeHistoryTableContent(w http.ResponseWriter, r *http.Req
 		WorkflowLogsBaseURL: m.workflowLogsBaseURL,
 	})
 	if err != nil {
-		http.Error(w, "failed to create node history table: "+err.Error(), http.StatusInternalServerError)
+		m.logger.Error("failed to create node history table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create node history table")
 		return
 	}
 
@@ -430,11 +436,12 @@ func (m *Module) getNodeTabContent(w http.ResponseWriter, r *http.Request) {
 	if nodeID == "" {
 		hostname, err := m.resolveSerialToHostname(r.Context(), serial)
 		if err != nil {
-			statusCode := http.StatusInternalServerError
 			if errors.Is(err, ErrNotFound) {
-				statusCode = http.StatusNotFound
+				http.Error(w, err.Error(), http.StatusNotFound)
+			} else {
+				m.logger.ErrorContext(r.Context(), "failed to resolve serial to hostname", "error", err, "serial", serial)
+				htmlutil.WriteInternalServerError(w, r, "Failed to resolve serial to hostname")
 			}
-			http.Error(w, err.Error(), statusCode)
 			return
 		}
 		nodeID = hostname
@@ -449,14 +456,15 @@ func (m *Module) getNodeTabContent(w http.ResponseWriter, r *http.Request) {
 	// Get the node data
 	node, err := m.getNode(r.Context(), nodeID)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get node: %v", err), http.StatusInternalServerError)
+		m.logger.Error("failed to get node", "error", err, "nodeID", nodeID)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get node details")
 		return
 	}
 
 	tabContent, err := m.renderNodeTabContent(tabID, node, r)
 	if err != nil {
 		m.logger.Error("failed to render tab content", "error", err, "tabID", tabID)
-		http.Error(w, fmt.Sprintf("failed to render tab content: %v", err), http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render tab content")
 		return
 	}
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -615,7 +616,8 @@ func (s *Server) getWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 
 	table, err := s.createWorkflowRunsTable(ctx, temporalUIBaseURL)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to create workflow runs table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create workflow runs table")
 		return
 	}
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -134,7 +135,8 @@ func (s *Server) getWorkflowsAPI(w http.ResponseWriter, r *http.Request) {
 
 	workflows, total, err := s.queryWorkflows(ctx, params)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to query workflows: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to query workflows", "error", err)
+		http.Error(w, "Failed to query workflows", http.StatusInternalServerError)
 		return
 	}
 
@@ -206,7 +208,8 @@ func (s *Server) getWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 
 	table, err := s.createWorkflowRunsTable(ctx, temporalUIBaseURL, s.workflowLogsBaseURL)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to create workflow runs table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create workflow runs table")
 		return
 	}
 

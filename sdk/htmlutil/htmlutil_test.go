@@ -35,6 +35,7 @@ func TestWriteStatusPage(t *testing.T) {
 		{status: http.StatusForbidden, title: "Access denied.", activeTiles: 32},
 		{status: http.StatusNotFound, title: "Page not found.", activeTiles: 30},
 		{status: http.StatusInternalServerError, title: "Something went wrong.", activeTiles: 35},
+		{status: http.StatusServiceUnavailable, title: "Service unavailable.", activeTiles: 34},
 	}
 
 	for _, tt := range tests {
@@ -79,7 +80,7 @@ func TestWriteStatusPage(t *testing.T) {
 	}
 }
 
-func TestWriteInternalServerError(t *testing.T) {
+func TestWriteStatusError(t *testing.T) {
 	const message = "Failed to load site configuration: <script>alert(1)</script>\nquery: a < b & c > d"
 	tests := []struct {
 		name   string
@@ -97,83 +98,116 @@ func TestWriteInternalServerError(t *testing.T) {
 		{name: "mutation", method: http.MethodPost, path: "/page", accept: "text/html"},
 		{name: "non-HTML", method: http.MethodGet, path: "/page", accept: "application/json"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest(tt.method, tt.path, nil)
-			req.Header.Set("Accept", tt.accept)
-			if tt.header != "" {
-				req.Header.Set(tt.header, tt.value)
-			}
-			rec := httptest.NewRecorder()
-			WriteInternalServerError(rec, req, message)
-			if rec.Code != http.StatusInternalServerError {
-				t.Errorf("status = %d, want 500", rec.Code)
-			}
-			wantType := "text/plain; charset=utf-8"
-			if tt.page {
-				wantType = "text/html; charset=utf-8"
-				if !strings.Contains(rec.Body.String(), "NRO ran into an unexpected problem") {
-					t.Errorf("missing generic NRO error page: %q", rec.Body.String())
-				}
-				if !strings.Contains(rec.Body.String(), html.EscapeString(message)) {
-					t.Error("browser error page lost caller-provided diagnostic details")
-				}
-				if strings.Contains(rec.Body.String(), "<script>alert(1)</script>") {
-					t.Error("caller-provided error was rendered as executable HTML")
-				}
-			} else if rec.Body.String() != message+"\n" {
-				t.Errorf("body = %q, want caller-supplied plain-text message", rec.Body.String())
-			}
-			if got := rec.Header().Get("Content-Type"); got != wantType {
-				t.Errorf("Content-Type = %q, want %q", got, wantType)
-			}
-		})
-	}
-}
-
-func TestWriteInternalServerErrorWithoutMessage(t *testing.T) {
-	for _, accept := range []string{"text/html", "text/plain"} {
-		t.Run(accept, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/page", nil)
-			req.Header.Set("Accept", accept)
-			rec := httptest.NewRecorder()
-			WriteInternalServerError(rec, req, "")
-			if rec.Code != http.StatusInternalServerError {
-				t.Errorf("status = %d, want 500", rec.Code)
-			}
-			if accept == "text/html" {
-				if !strings.Contains(rec.Body.String(), "NRO ran into an unexpected problem") {
-					t.Error("missing generic error page")
-				}
-				if strings.Contains(rec.Body.String(), "<pre") {
-					t.Error("generic error page has an empty diagnostic block")
-				}
-			} else if got := rec.Body.String(); got != "Internal Server Error\n" {
-				t.Errorf("body = %q, want generic plain-text error", got)
+	for _, status := range []int{http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					req := httptest.NewRequest(tt.method, tt.path, nil)
+					req.Header.Set("Accept", tt.accept)
+					if tt.header != "" {
+						req.Header.Set(tt.header, tt.value)
+					}
+					rec := httptest.NewRecorder()
+					switch status {
+					case http.StatusNotFound:
+						WriteNotFound(rec, req, message)
+					case http.StatusServiceUnavailable:
+						WriteServiceUnavailable(rec, req, message)
+					default:
+						WriteInternalServerError(rec, req, message)
+					}
+					if rec.Code != status {
+						t.Errorf("status = %d, want %d", rec.Code, status)
+					}
+					wantType := "text/plain; charset=utf-8"
+					if tt.page {
+						wantType = "text/html; charset=utf-8"
+						if !strings.Contains(rec.Body.String(), statusPageDefinitions[status].description) {
+							t.Errorf("missing generic NRO error page: %q", rec.Body.String())
+						}
+						if !strings.Contains(rec.Body.String(), html.EscapeString(message)) {
+							t.Error("browser error page lost caller-provided diagnostic details")
+						}
+						if strings.Contains(rec.Body.String(), "<script>alert(1)</script>") {
+							t.Error("caller-provided error was rendered as executable HTML")
+						}
+					} else if rec.Body.String() != message+"\n" {
+						t.Errorf("body = %q, want caller-supplied plain-text message", rec.Body.String())
+					}
+					if got := rec.Header().Get("Content-Type"); got != wantType {
+						t.Errorf("Content-Type = %q, want %q", got, wantType)
+					}
+				})
 			}
 		})
 	}
 }
 
-func TestWriteInternalServerErrorWhenRenderingFails(t *testing.T) {
+func TestWriteStatusErrorWithoutMessage(t *testing.T) {
+	for _, writer := range []struct {
+		status         int
+		defaultMessage string
+		write          func(http.ResponseWriter, *http.Request)
+	}{
+		{status: http.StatusNotFound, defaultMessage: "Not Found", write: func(w http.ResponseWriter, r *http.Request) { WriteNotFound(w, r) }},
+		{status: http.StatusInternalServerError, defaultMessage: "Internal Server Error", write: func(w http.ResponseWriter, r *http.Request) { WriteInternalServerError(w, r, "") }},
+	} {
+		for _, accept := range []string{"text/html", "text/plain"} {
+			t.Run(http.StatusText(writer.status)+"/"+accept, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/page", nil)
+				req.Header.Set("Accept", accept)
+				rec := httptest.NewRecorder()
+				writer.write(rec, req)
+				if rec.Code != writer.status {
+					t.Errorf("status = %d, want %d", rec.Code, writer.status)
+				}
+				if accept == "text/html" {
+					if !strings.Contains(rec.Body.String(), statusPageDefinitions[writer.status].description) {
+						t.Error("missing generic error page")
+					}
+					if writer.status == http.StatusNotFound {
+						if !strings.Contains(rec.Body.String(), "<pre") || !strings.Contains(rec.Body.String(), writer.defaultMessage) {
+							t.Error("404 page is missing its default diagnostic")
+						}
+					} else if strings.Contains(rec.Body.String(), "<pre") {
+						t.Error("generic error page has an empty diagnostic block")
+					}
+				} else if got := rec.Body.String(); got != writer.defaultMessage+"\n" {
+					t.Errorf("body = %q, want generic plain-text error", got)
+				}
+			})
+		}
+	}
+}
+
+func TestWriteStatusErrorWhenRenderingFails(t *testing.T) {
 	// An empty filesystem forces a template failure before any response is
 	// committed, exercising the final HTTP error boundary.
 	original := statusPageTemplateFS
 	statusPageTemplateFS = embed.FS{}
 	t.Cleanup(func() { statusPageTemplateFS = original })
 
-	req := httptest.NewRequest(http.MethodGet, "/page", nil)
-	req.Header.Set("Accept", "text/html")
-	rec := httptest.NewRecorder()
-	WriteInternalServerError(rec, req, "Failed to load site configuration")
-	if rec.Code != http.StatusInternalServerError {
-		t.Errorf("status = %d, want 500", rec.Code)
-	}
-	if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
-		t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", got)
-	}
-	if got := rec.Body.String(); got != "Failed to load site configuration\n" {
-		t.Errorf("body = %q, want safe plain-text error", got)
+	for _, writer := range []struct {
+		status int
+		write  func(http.ResponseWriter, *http.Request, string)
+	}{
+		{status: http.StatusNotFound, write: func(w http.ResponseWriter, r *http.Request, message string) { WriteNotFound(w, r, message) }},
+		{status: http.StatusInternalServerError, write: WriteInternalServerError},
+	} {
+
+		req := httptest.NewRequest(http.MethodGet, "/page", nil)
+		req.Header.Set("Accept", "text/html")
+		rec := httptest.NewRecorder()
+		writer.write(rec, req, "Failed to load site configuration")
+		if rec.Code != writer.status {
+			t.Errorf("status = %d, want %d", rec.Code, writer.status)
+		}
+		if got := rec.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+			t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", got)
+		}
+		if got := rec.Body.String(); got != "Failed to load site configuration\n" {
+			t.Errorf("body = %q, want safe plain-text error", got)
+		}
 	}
 }
 

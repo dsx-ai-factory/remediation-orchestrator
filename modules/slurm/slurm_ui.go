@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
@@ -194,7 +195,8 @@ func (ui *slurmUI) slurmRacksEndpoint(w http.ResponseWriter, r *http.Request) {
 
 	racksTable, err := ui.createSlurmRacksTable(r.Context())
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create node table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to create slurm racks table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create racks table")
 		return
 	}
 
@@ -1230,7 +1232,8 @@ func (ui *slurmUI) slurmOverviewEndpoint(w http.ResponseWriter, r *http.Request)
 	// Create slurm node table
 	nodesTable, err := ui.createSlurmNodeTable(ctx, temporalUIBasePath)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create node table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to create slurm node table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create node table")
 		return
 	}
 
@@ -1273,7 +1276,8 @@ func (ui *slurmUI) slurmOverviewEndpoint(w http.ResponseWriter, r *http.Request)
 
 	// Check for fatal error from nodes query
 	if nodesErr != nil {
-		http.Error(w, fmt.Sprintf("failed to get nodes: %v", nodesErr), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to get slurm nodes", "error", nodesErr)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get nodes")
 		return
 	}
 

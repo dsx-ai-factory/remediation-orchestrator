@@ -7,6 +7,7 @@ import (
 	"embed"
 	"html/template"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -63,7 +64,8 @@ func (ds *DocServer) serveAPIDocs(w http.ResponseWriter, r *http.Request) {
 func (ds *DocServer) serveDocs(w http.ResponseWriter, r *http.Request) {
 	rt, err := ds.docsRuntimeBuilder(r)
 	if err != nil {
-		http.Error(w, "failed to generate module docs: "+err.Error(), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to build docs runtime", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to generate module docs")
 		return
 	}
 
@@ -73,26 +75,30 @@ func (ds *DocServer) serveDocs(w http.ResponseWriter, r *http.Request) {
 		// Generate nav HTML directly from module structure
 		navHTML, err = scriptrt.GenerateModuleDocs(rt, scriptrt.NavHTMLGenerator())
 		if err != nil {
-			http.Error(w, "failed to generate nav: "+err.Error(), http.StatusInternalServerError)
+			slog.ErrorContext(r.Context(), "failed to generate docs nav", "error", err)
+			htmlutil.WriteInternalServerError(w, r, "Failed to generate docs navigation")
 			return
 		}
 
 		// Generate content as markdown
 		contentMarkdown, err = scriptrt.GenerateModuleDocs(rt, scriptrt.MarkdownDocGenerator())
 		if err != nil {
-			http.Error(w, "failed to generate module docs: "+err.Error(), http.StatusInternalServerError)
+			slog.ErrorContext(r.Context(), "failed to generate module docs", "error", err)
+			htmlutil.WriteInternalServerError(w, r, "Failed to generate module docs")
 			return
 		}
 	})
 	if rec.AsError() != nil {
-		http.Error(w, "failed to generate module docs: "+rec.AsError().Error(), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to generate module docs", "error", rec.AsError())
+		htmlutil.WriteInternalServerError(w, r, "Failed to generate module docs")
 		return
 	}
 
 	// Convert content markdown to HTML
 	contentHTML, err := md.ConvertToHTML(contentMarkdown)
 	if err != nil {
-		http.Error(w, "failed to generate HTML: "+err.Error(), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to convert module docs to HTML", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to generate module docs")
 		return
 	}
 

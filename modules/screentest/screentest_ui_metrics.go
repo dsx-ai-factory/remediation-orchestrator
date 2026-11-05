@@ -31,7 +31,7 @@ func (m *Module) handleMetricExplorer(w http.ResponseWriter, r *http.Request) {
 	testMetricMap, err := m.resultsStore.GetTestMetricMap(ctx)
 	if err != nil {
 		m.logger.Error("failed to get test metric map", "error", err)
-		http.Error(w, "failed to load test metrics", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "failed to load test metrics")
 		return
 	}
 

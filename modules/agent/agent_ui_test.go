@@ -28,6 +28,48 @@ type recordingAuthorizer struct {
 	scopes []string
 }
 
+func TestUIServiceUnavailablePreservesAPIResponses(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Module{}).RegisterAuthorizedRoutes(authz.NewAuthorizedMux(mux, authz.NewAllowAllAuthorizer()))
+	for _, test := range []struct {
+		name   string
+		path   string
+		header string
+		value  string
+		page   bool
+	}{
+		{name: "agent list", path: "/system/agents", page: true},
+		{name: "agent detail", path: "/system/agents/example", page: true},
+		{name: "dashboard", path: "/dashboards/agents", page: true},
+		{name: "duration JSON API", path: "/dashboards/agents/duration_stats"},
+		{name: "choice JSON API", path: "/dashboards/agents/choice_stats"},
+		{name: "choice history JSON API", path: "/dashboards/agents/choice_over_time_stats"},
+		{name: "HTMX", path: "/system/agents", header: "HX-Request", value: "true"},
+		{name: "background fetch", path: "/system/agents", header: "Sec-Fetch-Dest", value: "empty"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, test.path, nil)
+			r.Header.Set("Accept", "text/html")
+			r.Header.Set("Sec-Fetch-Dest", "document")
+			if test.header != "" {
+				r.Header.Set(test.header, test.value)
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, want 503", w.Code)
+			}
+			if test.page {
+				if w.Header().Get("Content-Type") != "text/html; charset=utf-8" || !strings.Contains(w.Body.String(), "Service unavailable.") || !strings.Contains(w.Body.String(), "Agent index store is not configured") {
+					t.Fatalf("missing rendered 503 page with diagnostic: %s", w.Body.String())
+				}
+			} else if w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Body.String() != "Agent index store is not configured\n" {
+				t.Fatalf("payload changed: headers=%v, body=%q", w.Header(), w.Body.String())
+			}
+		})
+	}
+}
+
 func (a *recordingAuthorizer) Authorize(_ context.Context, scope string) error {
 	a.scopes = append(a.scopes, scope)
 	return &authz.ForbiddenError{Scope: scope}

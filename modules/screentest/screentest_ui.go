@@ -770,7 +770,6 @@ func (m *Module) buildAvailableEntrypoints(ctx context.Context, scriptID *uuid.U
 		entrypoints, err = m.mainStore.GetEntrypoints(ctx, ScreenTestEntrypoint)
 	}
 	if err != nil {
-		m.logger.Error("failed to fetch ScreenTest entrypoints", "error", err)
 		return nil, fmt.Errorf("failed to fetch ScreenTest entrypoints: %w", err)
 	}
 
@@ -837,7 +836,8 @@ func (m *Module) handleScreenTestForm(w http.ResponseWriter, r *http.Request) {
 
 	availableEntrypoints, err := m.buildAvailableEntrypoints(ctx, nil)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to fetch available entrypoints: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to fetch available entrypoints", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to fetch available entrypoints")
 		return
 	}
 
@@ -851,7 +851,7 @@ func (m *Module) handleScreenTestForm(w http.ResponseWriter, r *http.Request) {
 	availableReservations, err := m.activeReservationNames(ctx)
 	if err != nil {
 		m.logger.Error("Failed to get active reservations", "error", err)
-		http.Error(w, "An internal server error occurred", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "An internal server error occurred")
 		return
 	}
 
@@ -860,7 +860,7 @@ func (m *Module) handleScreenTestForm(w http.ResponseWriter, r *http.Request) {
 		availableCategories, err = m.listAvailableCategories(ctx)
 		if err != nil {
 			m.logger.Error("Failed to get available categories", "error", err)
-			http.Error(w, "An internal server error occurred", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "An internal server error occurred")
 			return
 		}
 	}
@@ -920,7 +920,7 @@ func (m *Module) handleCloneScreenTest(w http.ResponseWriter, r *http.Request) {
 	execution, err := temporalutil.ClientFromContext(ctx).DescribeWorkflowExecution(ctx, workflowID, "")
 	if err != nil {
 		m.logger.Error("Failed to describe workflow for clone", "workflow_id", workflowID, "error", err)
-		http.Error(w, "Unable to retrieve workflow information. The workflow may not exist or has been archived.", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Unable to retrieve workflow information. The workflow may not exist or has been archived.")
 		return
 	}
 
@@ -931,14 +931,15 @@ func (m *Module) handleCloneScreenTest(w http.ResponseWriter, r *http.Request) {
 	err = m.wfOps.GetWorkflowArgs(ctx, workflowID, runID, &wfArgs)
 	if err != nil {
 		m.logger.Error("Failed to get workflow arguments for clone", "workflow_id", workflowID, "run_id", runID, "error", err)
-		http.Error(w, "Unable to retrieve workflow configuration. The workflow data may have been archived.", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Unable to retrieve workflow configuration. The workflow data may have been archived.")
 		return
 	}
 
 	// Fetch available entrypoints once for validation and form rendering
 	availableEntrypoints, err := m.buildAvailableEntrypoints(ctx, wfArgs.ScriptID)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to fetch available entrypoints: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to fetch available entrypoints", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to fetch available entrypoints")
 		return
 	}
 
@@ -976,7 +977,7 @@ func (m *Module) handleCloneScreenTest(w http.ResponseWriter, r *http.Request) {
 		availableCategories, err = m.listAvailableCategories(ctx)
 		if err != nil {
 			m.logger.Error("Failed to get available categories", "error", err)
-			http.Error(w, "An internal server error occurred", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "An internal server error occurred")
 			return
 		}
 	}
@@ -1319,10 +1320,10 @@ func (m *Module) handleScreenTestStatus(w http.ResponseWriter, r *http.Request) 
 	screenTestRun, err := GetLatestScreenTestRun(ctx, m.pool, workflowID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			http.Error(w, fmt.Sprintf("screen test run not found: %s", workflowID), http.StatusNotFound)
+			htmlutil.WriteNotFound(w, r, fmt.Sprintf("screen test run not found: %s", workflowID))
 		} else {
 			m.logger.Error("failed to get screen test run", "error", err, "workflow_id", workflowID)
-			http.Error(w, "an internal error occurred", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "an internal error occurred")
 		}
 		return
 	}
@@ -1332,7 +1333,8 @@ func (m *Module) handleScreenTestStatus(w http.ResponseWriter, r *http.Request) 
 
 	phases, err := GetPhaseRunsByScreenTestRunID(ctx, m.pool, runID)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get phase runs: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to get phase runs", "error", err, "run_id", runID)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get phase runs")
 		return
 	}
 
@@ -1345,7 +1347,7 @@ func (m *Module) handleScreenTestStatus(w http.ResponseWriter, r *http.Request) 
 	permanentlyFailedMap := make(map[string]bool)
 	if err = m.buildPhaseDataForScreenTestRun(runID, phases, &uiPhases, nodeResults, permanentlyFailedMap); err != nil {
 		m.logger.Error("failed to convert phases to UI phases", "error", err, "run_id", runID)
-		http.Error(w, "failed to convert phases to UI phases", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "failed to convert phases to UI phases")
 		return
 	}
 
@@ -1357,8 +1359,8 @@ func (m *Module) handleScreenTestStatus(w http.ResponseWriter, r *http.Request) 
 	)
 
 	if err = m.parseFailSummariesAndConvergedList(screenTestRun, isCompleted, permanentlyFailedMap, &uiPhases, &permanentFailures, &unconvergedNodes, &processedResultGroups); err != nil {
-		m.logger.Error("failed to parse fail summaries and converged list", "error", err, "run_id", runID)
-		http.Error(w, fmt.Sprintf("failed to parse fail summaries and converged list: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to parse fail summaries and converged list", "error", err, "run_id", runID)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load phase results")
 		return
 	}
 
@@ -1811,10 +1813,10 @@ func (m *Module) handleScreenTestReport(w http.ResponseWriter, r *http.Request) 
 	screenTestRun, err := GetLatestScreenTestRun(ctx, m.pool, workflowID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			http.Error(w, fmt.Sprintf("screen test run not found: %s", workflowID), http.StatusNotFound)
+			htmlutil.WriteNotFound(w, r, fmt.Sprintf("screen test run not found: %s", workflowID))
 		} else {
 			m.logger.Error("failed to get screen test run", "error", err, "workflow_id", workflowID)
-			http.Error(w, "an internal error occurred", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "an internal error occurred")
 		}
 		return
 	}
@@ -2003,7 +2005,7 @@ func (m *Module) handleScreenTestReport(w http.ResponseWriter, r *http.Request) 
 			if aErr != nil {
 				m.logger.Error("Failed to get run analyses for report",
 					"error", aErr, "workflow_id", workflowID)
-				http.Error(w, "an internal error occurred", http.StatusInternalServerError)
+				htmlutil.WriteInternalServerError(w, r, "an internal error occurred")
 				return
 			}
 		}
@@ -2032,14 +2034,14 @@ func (m *Module) handleScreenTestReport(w http.ResponseWriter, r *http.Request) 
 			if cErr != nil {
 				m.logger.Error("Failed to get classifications for report",
 					"error", cErr, "workflow_id", workflowID)
-				http.Error(w, "an internal error occurred", http.StatusInternalServerError)
+				htmlutil.WriteInternalServerError(w, r, "an internal error occurred")
 				return
 			}
 			operatorByFailure, cErr = m.classificationStore.GetOperatorCategoriesForFailures(ctx, failureIDs)
 			if cErr != nil {
 				m.logger.Error("Failed to get operator corrections for report",
 					"error", cErr, "workflow_id", workflowID)
-				http.Error(w, "an internal error occurred", http.StatusInternalServerError)
+				htmlutil.WriteInternalServerError(w, r, "an internal error occurred")
 				return
 			}
 		}
@@ -2260,7 +2262,7 @@ func (m *Module) redirectToPresignedURL(w http.ResponseWriter, r *http.Request, 
 	presigned, err := m.presignReadURL(r.Context(), objectPath, presignedURLExpiry)
 	if err != nil {
 		m.logger.Error("failed to generate presigned URL", "error", err, "path", objectPath)
-		http.Error(w, "failed to generate download URL", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "failed to generate download URL")
 		return
 	}
 	http.Redirect(w, r, presigned.URL, http.StatusFound)
@@ -2334,11 +2336,11 @@ func (m *Module) handleResultJSON(w http.ResponseWriter, r *http.Request) {
 
 func (m *Module) handleArtifactDownload(w http.ResponseWriter, r *http.Request) {
 	if m.presignedURLProvider == nil {
-		http.Error(w, "object storage not configured", http.StatusServiceUnavailable)
+		htmlutil.WriteServiceUnavailable(w, r, "object storage not configured")
 		return
 	}
 	if m.resultsStore == nil {
-		http.Error(w, "results store not configured", http.StatusServiceUnavailable)
+		htmlutil.WriteServiceUnavailable(w, r, "results store not configured")
 		return
 	}
 
@@ -2350,16 +2352,16 @@ func (m *Module) handleArtifactDownload(w http.ResponseWriter, r *http.Request) 
 
 	artifactPath, err := m.resultsStore.GetArtifactPathByResultID(r.Context(), resultID)
 	if errors.Is(err, results.ErrResultNotFound) {
-		http.Error(w, "result not found", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "result not found")
 		return
 	}
 	if err != nil {
 		m.logger.Error("failed to get artifact path", "error", err, "result_id", resultID)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get artifact path")
 		return
 	}
 	if artifactPath == "" {
-		http.Error(w, "no artifact available for this result", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "no artifact available for this result")
 		return
 	}
 
@@ -2383,11 +2385,11 @@ func (m *Module) handleArtifactDownload(w http.ResponseWriter, r *http.Request) 
 // a result ID since the SNST matrix only carries result IDs, not artifact IDs.
 func (m *Module) handleArtifactView(w http.ResponseWriter, r *http.Request) {
 	if m.presignedURLProvider == nil {
-		http.Error(w, "object storage not configured", http.StatusServiceUnavailable)
+		htmlutil.WriteServiceUnavailable(w, r, "object storage not configured")
 		return
 	}
 	if m.resultsStore == nil {
-		http.Error(w, "results store not configured", http.StatusServiceUnavailable)
+		htmlutil.WriteServiceUnavailable(w, r, "results store not configured")
 		return
 	}
 
@@ -2399,19 +2401,19 @@ func (m *Module) handleArtifactView(w http.ResponseWriter, r *http.Request) {
 
 	artifactPath, err := m.resultsStore.GetArtifactPathByResultID(r.Context(), resultID)
 	if errors.Is(err, results.ErrResultNotFound) {
-		http.Error(w, "result not found", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "result not found")
 		return
 	}
 	if err != nil {
 		m.logger.Error("failed to get artifact path", "error", err, "result_id", resultID)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get artifact path")
 		return
 	}
 	// v1 (SNST) artifact paths are relative object keys, not s3:// URIs, so we
 	// only reject the empty case — mirroring handleArtifactDownload. parsePath
 	// resolves a relative key against the default bucket.
 	if artifactPath == "" {
-		http.Error(w, "no artifact available for this result", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "no artifact available for this result")
 		return
 	}
 
@@ -2432,11 +2434,11 @@ func shortHostname(h string) string { return parser.ShortHostname(h) }
 
 func (m *Module) handleRunArtifactDownload(w http.ResponseWriter, r *http.Request) {
 	if m.presignedURLProvider == nil {
-		http.Error(w, "object storage not configured", http.StatusServiceUnavailable)
+		htmlutil.WriteServiceUnavailable(w, r, "object storage not configured")
 		return
 	}
 	if m.resultsStore == nil {
-		http.Error(w, "results store not configured", http.StatusServiceUnavailable)
+		htmlutil.WriteServiceUnavailable(w, r, "results store not configured")
 		return
 	}
 
@@ -2448,16 +2450,16 @@ func (m *Module) handleRunArtifactDownload(w http.ResponseWriter, r *http.Reques
 
 	artifact, err := m.resultsStore.GetArtifactByID(r.Context(), artifactID)
 	if errors.Is(err, results.ErrArtifactNotFound) {
-		http.Error(w, "artifact not found", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "artifact not found")
 		return
 	}
 	if err != nil {
 		m.logger.Error("failed to get artifact", "error", err, "artifact_id", artifactID)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get artifact")
 		return
 	}
 	if !hasS3Location(artifact.Location) {
-		http.Error(w, "artifact download not yet available", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "artifact download not yet available")
 		return
 	}
 
@@ -2544,14 +2546,14 @@ func (m *Module) handleDownloadArtifactsArchive(w http.ResponseWriter, r *http.R
 	archiveID := r.PathValue("archiveID")
 	val, ok := m.archiveCache.Load(archiveID)
 	if !ok {
-		http.Error(w, "archive not found or expired", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "archive not found or expired")
 		return
 	}
 	entry := val.(archiveCacheEntry)
 	f, err := os.Open(entry.path)
 	if err != nil {
 		m.logger.Error("failed to open archive file", "error", err, "archive_id", archiveID)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to open archive file")
 		return
 	}
 	defer f.Close()
@@ -2960,11 +2962,11 @@ func scrubFetchError(err error) string {
 
 func (m *Module) handleRunArtifactView(w http.ResponseWriter, r *http.Request) {
 	if m.presignedURLProvider == nil {
-		http.Error(w, "object storage not configured", http.StatusServiceUnavailable)
+		htmlutil.WriteServiceUnavailable(w, r, "object storage not configured")
 		return
 	}
 	if m.resultsStore == nil {
-		http.Error(w, "results store not configured", http.StatusServiceUnavailable)
+		htmlutil.WriteServiceUnavailable(w, r, "results store not configured")
 		return
 	}
 
@@ -2976,16 +2978,16 @@ func (m *Module) handleRunArtifactView(w http.ResponseWriter, r *http.Request) {
 
 	artifact, err := m.resultsStore.GetArtifactByID(r.Context(), artifactID)
 	if errors.Is(err, results.ErrArtifactNotFound) {
-		http.Error(w, "artifact not found", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "artifact not found")
 		return
 	}
 	if err != nil {
 		m.logger.Error("failed to get artifact", "error", err, "artifact_id", artifactID)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get artifact")
 		return
 	}
 	if !hasS3Location(artifact.Location) {
-		http.Error(w, "artifact not available", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "artifact not available")
 		return
 	}
 
@@ -3108,16 +3110,18 @@ func (m *Module) handleScreenTestNode(w http.ResponseWriter, r *http.Request) {
 	node, err := m.nodeRegistryProvider.GetNodeByHostnameCtx(ctx, "", hostname)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			http.Error(w, fmt.Sprintf("Node not found: %s", hostname), http.StatusNotFound)
+			htmlutil.WriteNotFound(w, r, fmt.Sprintf("Node not found: %s", hostname))
 			return
 		}
-		http.Error(w, fmt.Sprintf("Failed to get node info: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to get node info", "error", err, "hostname", hostname)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get node info")
 		return
 	}
 
 	eventsByDCN, err := history.GetHistoryEventsByDatacenterNodeIDs(ctx, m.pool, "", "", []string{node.DatacenterNodeID}, nil, 0, false, "", "")
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to get latest history event: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to get latest history event", "error", err, "hostname", node.Hostname)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get latest history event")
 		return
 	}
 
@@ -3133,7 +3137,8 @@ func (m *Module) handleScreenTestNode(w http.ResponseWriter, r *http.Request) {
 		if latestEvent.EventType == history.EventTypeRunning {
 			run, rErr := m.temporalStore.GetIndexerRun(ctx, latestEvent.WorkflowID, latestEvent.RunID)
 			if rErr != nil && !errors.Is(rErr, pgx.ErrNoRows) {
-				http.Error(w, fmt.Sprintf("Failed to check workflow run status: %v", rErr), http.StatusInternalServerError)
+				m.logger.ErrorContext(r.Context(), "failed to check workflow run status", "error", rErr, "workflow_id", latestEvent.WorkflowID, "run_id", latestEvent.RunID)
+				htmlutil.WriteInternalServerError(w, r, "Failed to check workflow run status")
 				return
 			}
 			if run == nil || indexer.IsTerminalStatus(run.Status) {
@@ -3143,7 +3148,8 @@ func (m *Module) handleScreenTestNode(w http.ResponseWriter, r *http.Request) {
 		latestRunWorkflowID = latestEvent.WorkflowID
 		run, rErr := GetScreenTestRun(ctx, m.pool, latestEvent.RunID)
 		if rErr != nil && !errors.Is(rErr, pgx.ErrNoRows) {
-			http.Error(w, fmt.Sprintf("Failed to get run time for node %s: %v", node.Hostname, rErr), http.StatusInternalServerError)
+			m.logger.ErrorContext(r.Context(), "failed to get screen test run", "error", rErr, "hostname", node.Hostname, "run_id", latestEvent.RunID)
+			htmlutil.WriteInternalServerError(w, r, "Failed to get run time for node")
 			return
 		}
 		if run != nil {
@@ -3164,7 +3170,8 @@ func (m *Module) handleScreenTestNode(w http.ResponseWriter, r *http.Request) {
 			Page:           page,
 		})
 		if gtErr != nil {
-			http.Error(w, fmt.Sprintf("Failed to get test results: %v", gtErr), http.StatusInternalServerError)
+			m.logger.ErrorContext(r.Context(), "failed to get test results", "error", gtErr, "hostname", node.Hostname)
+			htmlutil.WriteInternalServerError(w, r, "Failed to get test results")
 			return
 		}
 		if totalResultCount == math.MaxInt {
@@ -3246,7 +3253,8 @@ func (m *Module) handleScreenTestNode(w http.ResponseWriter, r *http.Request) {
 		},
 	}, testRowProvider)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create test results table: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to create test results table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create test results table")
 		return
 	}
 
@@ -3309,7 +3317,8 @@ func (m *Module) handleSingleNodeTestReport(w http.ResponseWriter, r *http.Reque
 	if isFragment {
 		table, err := m.createSingleNodeTestDetailsTable(workflowID, hostname)
 		if err != nil {
-			http.Error(w, "failed to create single node test details table", http.StatusInternalServerError)
+			m.logger.ErrorContext(r.Context(), "failed to create single node test details table", "error", err, "workflow_id", workflowID, "hostname", hostname)
+			htmlutil.WriteInternalServerError(w, r, "failed to create single node test details table")
 			return
 		}
 		table.ServeHTTP(w, r)
@@ -3319,7 +3328,8 @@ func (m *Module) handleSingleNodeTestReport(w http.ResponseWriter, r *http.Reque
 	// Full page load: render a full page with layout so styles and scripts apply.
 	tableHTML, err := m.renderSingleNodeTestDetailsTableHTML(requestWithoutInfiniteScrollBookmark(r), workflowID, hostname)
 	if err != nil {
-		http.Error(w, "failed to render single node test report", http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to render single node test report", "error", err, "workflow_id", workflowID, "hostname", hostname)
+		htmlutil.WriteInternalServerError(w, r, "failed to render single node test report")
 		return
 	}
 	data := htmlutil.MapPage{
@@ -3364,7 +3374,7 @@ func (m *Module) handleTestMetricsReport(w http.ResponseWriter, r *http.Request)
 		table, _, err := m.metricsTableFromRequest(r, &args)
 		if err != nil {
 			m.logger.Error("failed to create metrics table", "error", err, "workflow_id", workflowID, "test_type", testType, "test_name", testName)
-			http.Error(w, "failed to create metrics table", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "failed to create metrics table")
 			return
 		}
 		table.ServeHTTP(w, r)
@@ -3374,7 +3384,7 @@ func (m *Module) handleTestMetricsReport(w http.ResponseWriter, r *http.Request)
 	pageResult, err := m.renderMetricsPage(r, args)
 	if err != nil {
 		m.logger.Error("failed to render metrics page", "error", err, "workflow_id", workflowID, "test_type", testType, "test_name", testName)
-		http.Error(w, "failed to render metrics page", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "failed to render metrics page")
 		return
 	}
 

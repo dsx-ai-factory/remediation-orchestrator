@@ -556,7 +556,7 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 	if tenantCtx != nil && !tenantCtx.TopologyAvailable {
 		// Domains come from the topology/rack-naming configuration, so the
 		// summary cannot exist without it; mirror the topology page's 404.
-		http.Error(w, "Topology not available", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Topology not available")
 		return
 	}
 	resultsView, err := screenTestResultsViewFromRequest(r)
@@ -604,7 +604,7 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 	phaseColumns, err := domainSummaryPhaseColumnsForView(resultsView)
 	if err != nil {
 		m.logger.Error("failed to get phase columns for domains summary", "error", err)
-		http.Error(w, "failed to get phase columns", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "failed to get phase columns")
 		return
 	}
 	for _, col := range phaseColumns {
@@ -646,7 +646,8 @@ func (m *Module) handleDomainsSummary(w http.ResponseWriter, r *http.Request) {
 		}},
 	}, htmlutil.FuncDataProvider(m.getDomainsSummaryData))
 	if tblErr != nil {
-		http.Error(w, fmt.Sprintf("Failed to create table: %v", tblErr), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to create domains summary table", "error", tblErr)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create domains summary table")
 		return
 	}
 

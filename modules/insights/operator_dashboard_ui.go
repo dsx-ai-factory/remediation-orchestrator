@@ -211,7 +211,7 @@ func (mod *Module) uiOperatorDashboard(w http.ResponseWriter, r *http.Request) {
 	brokenNodes, err := mod.historyModule.BrokenNodes(ctx)
 	if err != nil {
 		mod.logger.Error("failed to load broken node history for operator dashboard", "error", err)
-		http.Error(w, "failed to load operator dashboard data", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "failed to load operator dashboard data")
 		return
 	}
 
@@ -265,7 +265,7 @@ func (mod *Module) uiOperatorDashboard(w http.ResponseWriter, r *http.Request) {
 
 	if err := g.Wait(); err != nil {
 		mod.logger.Error("failed to load operator dashboard data", "error", err)
-		http.Error(w, "failed to load operator dashboard data", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "failed to load operator dashboard data")
 		return
 	}
 

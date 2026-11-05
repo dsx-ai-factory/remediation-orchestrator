@@ -124,8 +124,12 @@ func TestHandleScreenTestFormPreservesScriptContext(t *testing.T) {
 					if requestCtx.Err() != context.Canceled {
 						t.Fatal("nested dependency lookup did not cancel the request")
 					}
-					if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), context.Canceled.Error()) {
-						t.Fatalf("response = (%d, %q), want 500 with context cancellation", response.Code, response.Body.String())
+					body := response.Body.String()
+					if response.Code != http.StatusInternalServerError || !strings.Contains(body, "Failed to fetch available entrypoints") {
+						t.Fatalf("response = (%d, %q), want 500 with generic entrypoints error", response.Code, body)
+					}
+					if strings.Contains(body, context.Canceled.Error()) {
+						t.Fatalf("response exposes internal error: %q", body)
 					}
 					return
 				}

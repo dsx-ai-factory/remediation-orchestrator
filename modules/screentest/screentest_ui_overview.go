@@ -96,13 +96,15 @@ func (m *Module) handleClusterOverview(w http.ResponseWriter, r *http.Request) {
 		SyncStatus: noderegistry.SyncStatusCurrent,
 	})
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to get nodes: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to get registered nodes", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get nodes")
 		return
 	}
 	hostnames := dedupeHostnames(registeredNodes.Nodes)
 	latestEvents, err := history.GetLatestHistoryEvents(ctx, m.pool, "", "", hostnames, nil)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to get latest events: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to get latest history events", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get latest events")
 		return
 	}
 
@@ -122,7 +124,8 @@ func (m *Module) handleClusterOverview(w http.ResponseWriter, r *http.Request) {
 		seen[key] = struct{}{}
 		run, rErr := m.temporalStore.GetIndexerRun(ctx, event.WorkflowID, event.RunID)
 		if rErr != nil && !errors.Is(rErr, pgx.ErrNoRows) {
-			http.Error(w, fmt.Sprintf("Failed to check running workflows: %v", rErr), http.StatusInternalServerError)
+			m.logger.ErrorContext(r.Context(), "failed to check running workflows", "error", rErr, "workflow_id", event.WorkflowID, "run_id", event.RunID)
+			htmlutil.WriteInternalServerError(w, r, "Failed to check running workflows")
 			return
 		}
 		isRunning[event.RunID] = run != nil && !indexer.IsTerminalStatus(run.Status)
@@ -227,7 +230,8 @@ func (m *Module) handleTopologyTable(w http.ResponseWriter, r *http.Request) {
 			"TenantConfigHref":  tenantConfigHref,
 		})
 		if renderErr != nil {
-			http.Error(w, "Failed to render topology table", http.StatusInternalServerError)
+			m.logger.ErrorContext(r.Context(), "failed to render topology table", "error", renderErr)
+			htmlutil.WriteInternalServerError(w, r, "Failed to render topology table")
 			return
 		}
 		_, _ = w.Write(body)
@@ -266,7 +270,8 @@ func (m *Module) handleTopologyTable(w http.ResponseWriter, r *http.Request) {
 	}, &topologyTableProvider{module: m})
 
 	if tblErr != nil {
-		http.Error(w, fmt.Sprintf("Failed to create table: %v", tblErr), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to create topology table", "error", tblErr)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create topology table")
 		return
 	}
 

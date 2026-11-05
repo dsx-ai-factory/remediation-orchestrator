@@ -31,6 +31,65 @@ type MockDataProvider struct {
 	CallCount  int
 }
 
+func TestTablePageErrors(t *testing.T) {
+	for failure, message := range map[string]string{"data": "Failed to render table", "page": "Failed to create full page"} {
+		t.Run(failure, func(t *testing.T) {
+			provider := &MockDataProvider{}
+			if failure == "data" {
+				provider.Error = fmt.Errorf("data unavailable")
+			}
+			table, err := NewTable(TableOptions{
+				ID:       "error-table",
+				BasePath: "/table",
+				Columns:  []Column{{ID: "id", Header: "ID", Field: "id"}},
+			}, provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler := table.CreateHandler(func(template.HTML, *http.Request) ([]byte, error) {
+				return nil, fmt.Errorf("page unavailable")
+			})
+			r := httptest.NewRequest(http.MethodGet, "/table", nil)
+			r.Header.Set("Accept", "text/html")
+			w := httptest.NewRecorder()
+			handler(w, r)
+			if w.Code != http.StatusInternalServerError || w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+				t.Fatalf("response = %d, %v; want HTML 500", w.Code, w.Header())
+			}
+			body := w.Body.String()
+			if !strings.Contains(body, "Something went wrong.") || !strings.Contains(body, message) {
+				t.Fatalf("missing error page with %q: %s", message, body)
+			}
+			if strings.Contains(body, failure+" unavailable") {
+				t.Fatalf("error page exposes internal error %q: %s", failure+" unavailable", body)
+			}
+		})
+	}
+}
+
+func TestTablePageRejectsMalformedQuery(t *testing.T) {
+	table, err := NewTable(TableOptions{
+		ID:       "bad-query-table",
+		BasePath: "/table",
+		Columns:  []Column{{ID: "id", Header: "ID", Field: "id"}},
+	}, &MockDataProvider{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := table.CreateHandler(func(template.HTML, *http.Request) ([]byte, error) {
+		t.Fatal("page renderer called for malformed query")
+		return nil, nil
+	})
+	r := httptest.NewRequest(http.MethodGet, "/table", nil)
+	r.URL.RawQuery = "filter_id=%zz"
+	r.Header.Set("Accept", "text/html")
+	w := httptest.NewRecorder()
+	handler(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", w.Code, w.Body.String())
+	}
+}
+
 func (m *MockDataProvider) GetData(ctx context.Context, req TableRequest) (TableData, error) {
 	// Track number of calls
 	m.CallCount++

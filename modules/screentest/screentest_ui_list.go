@@ -591,7 +591,8 @@ func (m *Module) handleScreenTestList(w http.ResponseWriter, r *http.Request) {
 		},
 	}, &screenTestListProvider{pool: m.pool})
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create screen test list table: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to create screen test list table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create screen test list table")
 		return
 	}
 

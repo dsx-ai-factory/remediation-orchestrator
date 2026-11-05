@@ -354,7 +354,8 @@ func (m *Module) handleTestResults(w http.ResponseWriter, r *http.Request) {
 
 	table, err := m.createTestResultsTable()
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create table: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(ctx, "failed to create test results table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create test results table")
 		return
 	}
 

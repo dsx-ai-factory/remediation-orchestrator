@@ -94,7 +94,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/toposort"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreferenceapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowserver"
@@ -844,7 +843,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	if err != nil {
 		return fmt.Errorf("create user preference store: %w", err)
 	}
-	preferenceServer, err := userpreferenceapi.NewServer(preferenceStore)
+	preferenceServer, err := userpreference.NewServer(preferenceStore)
 	if err != nil {
 		return fmt.Errorf("create user preference server: %w", err)
 	}

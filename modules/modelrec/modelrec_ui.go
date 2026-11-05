@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -178,7 +179,8 @@ func (ui *modelrecUI) modelrecOverviewEndpoint(w http.ResponseWriter, r *http.Re
 
 	recommendationsTable, err := ui.createModelrecTable()
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create recommendations table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to create recommendations table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create recommendations table")
 		return
 	}
 
@@ -187,7 +189,8 @@ func (ui *modelrecUI) modelrecOverviewEndpoint(w http.ResponseWriter, r *http.Re
 		PageSize: maxPageSize,
 	})
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get recommendations: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to get recommendations", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get recommendations")
 		return
 	}
 
@@ -221,12 +224,13 @@ func (ui *modelrecUI) modelrecDetailEndpoint(w http.ResponseWriter, r *http.Requ
 
 	recommendation, err := ui.store.getModelRecommendationByID(ctx, id)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get recommendation: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to get recommendation", "error", err, "id", id)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get recommendation")
 		return
 	}
 
 	if recommendation == nil {
-		http.Error(w, "Recommendation not found", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Recommendation not found")
 		return
 	}
 
@@ -237,7 +241,8 @@ func (ui *modelrecUI) modelrecDetailEndpoint(w http.ResponseWriter, r *http.Requ
 
 	content, err := htmlutil.RenderTemplateBytes(ctx, templateFS, "templates/modelrec_detail.html", data)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to render template: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to render recommendation detail", "error", err, "id", id)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render recommendation")
 		return
 	}
 

@@ -335,6 +335,7 @@ go_test(
         "screentest_ui_report_test.go",
         "screentest_ui_script_context_test.go",
         "screentest_ui_sniff_coverage_test.go",
+        "screentest_ui_status_test.go",
         "screentest_ui_test.go",
         "screentest_ui_topology_notifications_test.go",
         "screentest_ui_touchless_log_test.go",

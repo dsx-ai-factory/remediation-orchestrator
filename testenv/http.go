@@ -24,7 +24,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreference"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/userpreferenceapi"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowserver"
 )
 
@@ -147,7 +146,7 @@ func (env *Environment) startHTTPServer() error {
 		if err != nil {
 			return fmt.Errorf("create user preference store: %w", err)
 		}
-		preferenceServer, err := userpreferenceapi.NewServer(preferenceStore)
+		preferenceServer, err := userpreference.NewServer(preferenceStore)
 		if err != nil {
 			return fmt.Errorf("create user preference server: %w", err)
 		}

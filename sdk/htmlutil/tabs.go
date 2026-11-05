@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -97,14 +98,16 @@ func (t *Tabs) CreateHandler(fullPageRenderer func(tabsHTML template.HTML, r *ht
 		// Render the full page
 		tabsHTML, err := t.Render(r.Context(), t.options.DefaultTab)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			slog.ErrorContext(r.Context(), "failed to render tabs", "path", r.URL.Path, "error", err)
+			WriteInternalServerError(w, r, "Failed to render tabs")
 			return
 		}
 
 		if fullPageRenderer != nil {
 			fullPage, err := fullPageRenderer(tabsHTML, r)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				slog.ErrorContext(r.Context(), "failed to render full page", "path", r.URL.Path, "error", err)
+				WriteInternalServerError(w, r, "Failed to render full page")
 				return
 			}
 			w.Write(fullPage)

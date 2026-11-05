@@ -108,25 +108,25 @@ func (m *Module) handlePrismRunDetail(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	summaryID, err := strconv.ParseInt(r.PathValue("summaryID"), 10, 64)
 	if err != nil || summaryID <= 0 {
-		http.NotFound(w, r)
+		htmlutil.WriteNotFound(w, r)
 		return
 	}
 
 	detail, err := m.runAnalysisStore.GetPrismTraceDetail(ctx, summaryID)
 	if err != nil {
 		m.logger.ErrorContext(ctx, "PRISM detail: failed to load the summary", "summary_id", summaryID, "error", err)
-		http.Error(w, "Failed to load PRISM run detail", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load PRISM run detail")
 		return
 	}
 	if detail == nil {
-		http.NotFound(w, r)
+		htmlutil.WriteNotFound(w, r)
 		return
 	}
 
 	failures, err := m.classificationStore.GetFailuresWithClassificationsForSummary(ctx, summaryID)
 	if err != nil {
 		m.logger.ErrorContext(ctx, "PRISM detail: failed to load the failures", "summary_id", summaryID, "error", err)
-		http.Error(w, "Failed to load PRISM run detail", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load PRISM run detail")
 		return
 	}
 
@@ -149,7 +149,7 @@ func (m *Module) handlePrismRunDetail(w http.ResponseWriter, r *http.Request) {
 				}
 				if runsErr != nil {
 					m.logger.ErrorContext(ctx, "PRISM detail: failed to load the failure agent runs", "summary_id", summaryID, "failure_id", leaf.FailureID, "error", runsErr)
-					http.Error(w, "Failed to load PRISM run detail", http.StatusInternalServerError)
+					htmlutil.WriteInternalServerError(w, r, "Failed to load PRISM run detail")
 					return
 				}
 			}
@@ -170,7 +170,7 @@ func (m *Module) handlePrismRunDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		if runsErr != nil {
 			m.logger.ErrorContext(ctx, "PRISM detail: failed to load the deliberation agent runs", "summary_id", summaryID, "error", runsErr)
-			http.Error(w, "Failed to load PRISM run detail", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "Failed to load PRISM run detail")
 			return
 		}
 	}
@@ -204,7 +204,7 @@ func (m *Module) handlePrismRunDetail(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		m.logger.ErrorContext(ctx, "PRISM detail: failed to render", "summary_id", summaryID, "error", err)
-		http.Error(w, "Failed to render page", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render page")
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

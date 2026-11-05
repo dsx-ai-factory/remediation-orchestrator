@@ -4,11 +4,11 @@
 package screentest
 
 import (
-	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 )
@@ -16,7 +16,7 @@ import (
 func (m *Module) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 	tenantCtx := tenant.FromContext(r.Context())
 	if tenantCtx != nil && !tenantCtx.TopologyAvailable {
-		http.Error(w, "Topology not available", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Topology not available")
 		return
 	}
 	domain := r.PathValue("domain")
@@ -42,11 +42,11 @@ func (m *Module) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		m.logger.Error("failed to get topology hierarchy for rack detail", "error", err, "domain", domain, "rack", rack)
-		http.Error(w, "failed to get topology hierarchy", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "failed to get topology hierarchy")
 		return
 	}
 	if rackScope == nil {
-		http.Error(w, "unknown rack", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "unknown rack")
 		return
 	}
 	hostnames := topologyScopeHostnames(rackScope)
@@ -61,7 +61,8 @@ func (m *Module) handleRackDetail(w http.ResponseWriter, r *http.Request) {
 		ResultsView: resultsView,
 	})
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create table: %v", err), http.StatusInternalServerError)
+		m.logger.ErrorContext(r.Context(), "failed to create rack detail table", "error", err, "domain", domain, "rack", rack)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create rack detail table")
 		return
 	}
 

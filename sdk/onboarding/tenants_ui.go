@@ -313,7 +313,7 @@ func (s *Server) handleTenantsPage(w http.ResponseWriter, r *http.Request) {
 	table, err := s.createTenantsTable()
 	if err != nil {
 		s.logger.Error("failed to create tenants table", "error", err)
-		http.Error(w, "Failed to create tenants table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create tenants table")
 		return
 	}
 
@@ -340,12 +340,12 @@ func (s *Server) handleTenantDetailPage(w http.ResponseWriter, r *http.Request) 
 
 	tenant, err := s.store.GetByUUID(ctx, tenantUUID)
 	if errors.Is(err, tenantstore.ErrTenantNotFound) {
-		http.Error(w, "Tenant not found", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Tenant not found")
 		return
 	}
 	if err != nil {
 		s.logger.Error("failed to get tenant", "error", err, "uuid", uuidStr)
-		http.Error(w, "Failed to load tenant", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load tenant")
 		return
 	}
 
@@ -364,28 +364,28 @@ func (s *Server) handleTenantDetailPage(w http.ResponseWriter, r *http.Request) 
 	statusTable, err := s.createStatusHistoryTable(tenantUUID)
 	if err != nil {
 		s.logger.Error("failed to create status history table", "error", err, "uuid", uuidStr)
-		http.Error(w, "Failed to load status history", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load status history")
 		return
 	}
 
 	statusTableHTML, err := statusTable.RenderWithRequest(r)
 	if err != nil {
 		s.logger.Error("failed to render status history table", "error", err, "uuid", uuidStr)
-		http.Error(w, "Failed to render status history", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render status history")
 		return
 	}
 
 	configTable, err := s.createConfigHistoryTable(tenantUUID)
 	if err != nil {
 		s.logger.Error("failed to create config history table", "error", err, "uuid", uuidStr)
-		http.Error(w, "Failed to load configuration history", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load configuration history")
 		return
 	}
 
 	configTableHTML, err := configTable.RenderWithRequest(r)
 	if err != nil {
 		s.logger.Error("failed to render config history table", "error", err, "uuid", uuidStr)
-		http.Error(w, "Failed to render configuration history", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render configuration history")
 		return
 	}
 
@@ -544,7 +544,8 @@ func (s *Server) handleTenantStatusHistoryTable(w http.ResponseWriter, r *http.R
 
 	table, err := s.createStatusHistoryTable(tenantUUID)
 	if err != nil {
-		http.Error(w, "Failed to create status history table", http.StatusInternalServerError)
+		s.logger.ErrorContext(r.Context(), "failed to create status history table", "error", err, "uuid", uuidStr)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create status history table")
 		return
 	}
 
@@ -642,7 +643,8 @@ func (s *Server) handleTenantConfigsTable(w http.ResponseWriter, r *http.Request
 
 	table, err := s.createConfigHistoryTable(tenantUUID)
 	if err != nil {
-		http.Error(w, "Failed to create config history table", http.StatusInternalServerError)
+		s.logger.ErrorContext(r.Context(), "failed to create config history table", "error", err, "uuid", uuidStr)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create config history table")
 		return
 	}
 

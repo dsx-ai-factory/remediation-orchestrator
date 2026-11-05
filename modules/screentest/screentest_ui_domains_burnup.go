@@ -201,13 +201,13 @@ func (m *Module) handleDomainsBurnup(w http.ResponseWriter, r *http.Request) {
 	if tenantCtx != nil && !tenantCtx.TopologyAvailable {
 		// Domains come from the rack-naming configuration, so the chart cannot
 		// exist without it; mirror the domains summary page's 404.
-		http.Error(w, "Topology not available", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Topology not available")
 		return
 	}
 	if m.nodePresenceProvider == nil {
 		// The census lives in the history module, which a deployment need not
 		// configure. Only this page depends on it.
-		http.Error(w, "Node history not available", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Node history not available")
 		return
 	}
 
@@ -218,7 +218,7 @@ func (m *Module) handleDomainsBurnup(w http.ResponseWriter, r *http.Request) {
 	snapshot, err := m.getDomainsBurnupSnapshot(r.Context())
 	if err != nil {
 		m.logger.Error("failed to build domains burnup snapshot", "error", err)
-		http.Error(w, "Failed to build burnup series", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to build burnup series")
 		return
 	}
 
@@ -259,7 +259,7 @@ func (m *Module) handleDomainsBurnup(w http.ResponseWriter, r *http.Request) {
 	}, burnupTableDataProvider(snapshot.Milestones, snapshot.Now, burnupColDomain))
 	if tblErr != nil {
 		m.logger.Error("failed to create domains burnup table", "error", tblErr)
-		http.Error(w, "Failed to create table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create table")
 		return
 	}
 

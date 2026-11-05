@@ -257,14 +257,15 @@ func (mod *Module) getDashboardTableData(ctx context.Context, req htmlutil.Table
 // getDashboardHandler displays the agent dashboard with aggregated statistics
 func (mod *Module) getDashboardHandler(w http.ResponseWriter, r *http.Request) {
 	if mod.indexStore == nil {
-		http.Error(w, "agent index store not configured", http.StatusInternalServerError)
+		htmlutil.WriteServiceUnavailable(w, r, "Agent index store is not configured")
 		return
 	}
 	r = router.RequestWithTenantQuery(r)
 
 	table, err := mod.createDashboardTable(r.Context())
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create table: %v", err), http.StatusInternalServerError)
+		mod.logger.ErrorContext(r.Context(), "failed to create dashboard table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create dashboard table")
 		return
 	}
 
@@ -420,7 +421,7 @@ func parseTimeRangeParams(r *http.Request) (start, end time.Time, interval strin
 // Supports query params: start (RFC3339), end (RFC3339), interval (hour|day|week|month).
 func (mod *Module) getDurationStatsHandler(w http.ResponseWriter, r *http.Request) {
 	if mod.indexStore == nil {
-		http.Error(w, "agent index store not configured", http.StatusInternalServerError)
+		http.Error(w, "Agent index store is not configured", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -518,7 +519,7 @@ type ChoiceStatsResponse struct {
 // Supports query params: period (1d|7d|30d|90d) or start/end (RFC3339).
 func (mod *Module) getChoiceStatsHandler(w http.ResponseWriter, r *http.Request) {
 	if mod.indexStore == nil {
-		http.Error(w, "agent index store not configured", http.StatusInternalServerError)
+		http.Error(w, "Agent index store is not configured", http.StatusServiceUnavailable)
 		return
 	}
 
@@ -571,7 +572,7 @@ type ChoiceOverTimeDataPoint struct {
 // Supports query params: start (RFC3339), end (RFC3339), interval (hour|day|week|month).
 func (mod *Module) getChoiceOverTimeStatsHandler(w http.ResponseWriter, r *http.Request) {
 	if mod.indexStore == nil {
-		http.Error(w, "agent index store not configured", http.StatusInternalServerError)
+		http.Error(w, "Agent index store is not configured", http.StatusServiceUnavailable)
 		return
 	}
 

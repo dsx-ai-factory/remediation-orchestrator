@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -50,13 +51,15 @@ func (tui *temporalUI) schedulesListHandler(w http.ResponseWriter, r *http.Reque
 	temporalUIBaseURL := htmlutil.AuthorizedTemporalUIBaseURL(ctx)
 	provider, err := tui.newSchedulesTableProvider(ctx, temporalUIBaseURL)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to list schedules: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to list schedules", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to list schedules")
 		return
 	}
 
 	table, err := provider.createSchedulesTable()
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create schedules table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to create schedules table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create schedules table")
 		return
 	}
 

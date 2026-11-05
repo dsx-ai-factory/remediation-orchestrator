@@ -182,7 +182,7 @@ func (m *Module) handleTouchlessPipelineLog(w http.ResponseWriter, r *http.Reque
 	table, err := m.createTouchlessPipelineLogTable()
 	if err != nil {
 		m.logger.Error("failed to create touchless log table", "error", err)
-		http.Error(w, "failed to create touchless log table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "failed to create touchless log table")
 		return
 	}
 	r = r.WithContext(withTouchlessLogLatestOnly(r.Context(), r.URL.Query().Get("latest_only") == "true"))

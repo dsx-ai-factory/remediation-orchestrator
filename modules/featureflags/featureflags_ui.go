@@ -62,7 +62,7 @@ func (ui *featureFlagsUI) handleFeatureFlagsPage(w http.ResponseWriter, r *http.
 	table, err := ui.createFeatureFlagsTable(ctx)
 	if err != nil {
 		ui.logger.Error("could not create feature flags table", slog.Any("error", err))
-		http.Error(w, "Failed to create feature flags table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create feature flags table")
 		return
 	}
 
@@ -70,7 +70,7 @@ func (ui *featureFlagsUI) handleFeatureFlagsPage(w http.ResponseWriter, r *http.
 	res, err := ui.store.GetAllFeatureFlagsWithDetails(ctx, &store.FeatureFlagsWithDetailsArgs{})
 	if err != nil {
 		ui.logger.Error("could not get feature flags", slog.Any("error", err))
-		http.Error(w, "Failed to get feature flags", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get feature flags")
 		return
 	}
 

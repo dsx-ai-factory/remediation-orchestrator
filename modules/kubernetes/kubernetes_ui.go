@@ -8,6 +8,7 @@ import (
 	"embed"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -273,13 +274,15 @@ func (ui *kubernetesUI) kubernetesOverviewEndpoint(w http.ResponseWriter, r *htt
 	// Create kubernetes node table
 	nodesTable, err := ui.createKubernetesNodeTable()
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create node table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to create kubernetes node table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create node table")
 		return
 	}
 
 	nodes, err := ui.activities.getNodesFromDB(ctx)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get nodes: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to get kubernetes nodes", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get nodes")
 		return
 	}
 
@@ -472,13 +475,15 @@ func (ui *kubernetesUI) kubernetesDomainsEndpoint(w http.ResponseWriter, r *http
 	ctx := r.Context()
 	domainsTable, err := ui.createKubernetesDomainsTable()
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to create domains table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to create kubernetes domains table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create domains table")
 		return
 	}
 
 	nodes, err := ui.activities.getNodesFromDB(ctx)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to get nodes: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(ctx, "failed to get kubernetes nodes", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get nodes")
 		return
 	}
 

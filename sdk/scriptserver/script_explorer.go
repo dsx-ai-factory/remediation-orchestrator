@@ -75,7 +75,8 @@ func (ss *ScriptServer) buildExplorerShell(ctx context.Context, selectedScript s
 func (ss *ScriptServer) getScripts(w http.ResponseWriter, r *http.Request) {
 	data, err := ss.buildExplorerShell(r.Context(), "")
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		ss.logger.Error("failed to build explorer shell", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to build explorer shell")
 		return
 	}
 
@@ -85,7 +86,8 @@ func (ss *ScriptServer) getScripts(w http.ResponseWriter, r *http.Request) {
 			"explorer_content", w, data, nil,
 		)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to render partial template", "error", err)
+			htmlutil.WriteInternalServerError(w, r, "Failed to render partial template")
 		}
 		return
 	}
@@ -114,7 +116,8 @@ func (ss *ScriptServer) getScriptVersions(w http.ResponseWriter, r *http.Request
 
 	scripts, err := ss.m.Store.GetAllScripts(r.Context(), scriptName)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		ss.logger.Error("failed to get scripts", "error", err, "scriptName", scriptName)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get scripts")
 		return
 	}
 
@@ -127,7 +130,8 @@ func (ss *ScriptServer) getScriptVersions(w http.ResponseWriter, r *http.Request
 
 	templateVersions, err := scriptsToTemplateVersions(r.Context(), ss.m.Store, scripts)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		ss.logger.Error("failed to get template versions", "error", err, "scriptName", scriptName)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get template versions")
 		return
 	}
 
@@ -136,31 +140,36 @@ func (ss *ScriptServer) getScriptVersions(w http.ResponseWriter, r *http.Request
 		// Need to get all scripts for the left panel
 		scriptNames, namesErr := ss.m.Store.GetAllScriptNames(r.Context())
 		if namesErr != nil {
-			http.Error(w, namesErr.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to get all script names", "error", namesErr)
+			htmlutil.WriteInternalServerError(w, r, "Failed to get all script names")
 			return
 		}
 
 		allScripts, scriptsErr := getLatestScriptFromStore(r.Context(), ss.m.Store, scriptNames)
 		if scriptsErr != nil {
-			http.Error(w, scriptsErr.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to get latest script from store", "error", scriptsErr, "scriptName", scriptName)
+			htmlutil.WriteInternalServerError(w, r, "Failed to get latest script from store")
 			return
 		}
 
 		allTemplateScripts, templatesErr := scriptsToTemplateScripts(allScripts)
 		if templatesErr != nil {
-			http.Error(w, templatesErr.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to convert scripts to template scripts", "error", templatesErr, "scriptName", scriptName)
+			htmlutil.WriteInternalServerError(w, r, "Failed to convert scripts to template scripts")
 			return
 		}
 
 		// Get the latest version details
 		latestVersion, getScriptErr := ss.m.Store.GetScript(r.Context(), scripts[0].ID)
 		if getScriptErr != nil {
-			http.Error(w, getScriptErr.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to get latest version details", "error", getScriptErr, "scriptName", scriptName)
+			htmlutil.WriteInternalServerError(w, r, "Failed to get latest version details")
 			return
 		}
 		contentsJSON, jsonErr := json.Marshal(latestVersion.Contents)
 		if jsonErr != nil {
-			http.Error(w, jsonErr.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to marshal latest version contents", "error", jsonErr, "scriptName", scriptName)
+			htmlutil.WriteInternalServerError(w, r, "Failed to marshal latest version contents")
 			return
 		}
 
@@ -182,7 +191,8 @@ func (ss *ScriptServer) getScriptVersions(w http.ResponseWriter, r *http.Request
 			"explorer_content", w, data, nil,
 		)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to render partial template", "error", err)
+			htmlutil.WriteInternalServerError(w, r, "Failed to render partial template")
 		}
 		return
 	}
@@ -190,7 +200,8 @@ func (ss *ScriptServer) getScriptVersions(w http.ResponseWriter, r *http.Request
 	// For non-HTMX requests, render shell with server-rendered scripts list
 	data, buildErr := ss.buildExplorerShell(r.Context(), scriptName)
 	if buildErr != nil {
-		http.Error(w, buildErr.Error(), http.StatusInternalServerError)
+		ss.logger.ErrorContext(r.Context(), "failed to build explorer shell", "error", buildErr, "scriptName", scriptName)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load scripts")
 		return
 	}
 	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/script_explorer.html", w, data)
@@ -216,7 +227,8 @@ func (ss *ScriptServer) getScriptByVersion(w http.ResponseWriter, r *http.Reques
 			// Tenant switches preserve version IDs, but the destination may only have other versions of the same script.
 			redirectScriptPage(w, r, "/script/"+url.PathEscape(scriptName))
 		} else {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to get script", "error", err, "scriptName", scriptName, "scriptID", scriptIDStr)
+			htmlutil.WriteInternalServerError(w, r, "Failed to get script")
 		}
 		return
 	}
@@ -226,21 +238,24 @@ func (ss *ScriptServer) getScriptByVersion(w http.ResponseWriter, r *http.Reques
 		// Get all versions for this script
 		versions, partialsErr := ss.m.Store.GetAllScripts(r.Context(), scriptName)
 		if partialsErr != nil {
-			http.Error(w, partialsErr.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to get all scripts", "error", partialsErr, "scriptName", scriptName)
+			htmlutil.WriteInternalServerError(w, r, "Failed to get all scripts")
 			return
 		}
 		slices.Reverse(versions)
 
 		templateVersions, partialsErr := scriptsToTemplateVersions(r.Context(), ss.m.Store, versions)
 		if partialsErr != nil {
-			http.Error(w, partialsErr.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to convert scripts to template versions", "error", partialsErr, "scriptName", scriptName)
+			htmlutil.WriteInternalServerError(w, r, "Failed to convert scripts to template versions")
 			return
 		}
 
 		// JSON encode the script contents for safe JavaScript embedding
 		contentsJSON, partialsErr := json.Marshal(script.Contents)
 		if partialsErr != nil {
-			http.Error(w, partialsErr.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to marshal script contents", "error", partialsErr, "scriptName", scriptName)
+			htmlutil.WriteInternalServerError(w, r, "Failed to marshal script contents")
 			return
 		}
 
@@ -260,7 +275,8 @@ func (ss *ScriptServer) getScriptByVersion(w http.ResponseWriter, r *http.Reques
 			"script_main_content", w, data, nil,
 		)
 		if partialsErr != nil {
-			http.Error(w, partialsErr.Error(), http.StatusInternalServerError)
+			ss.logger.Error("failed to render partial template", "error", partialsErr, "scriptName", scriptName)
+			htmlutil.WriteInternalServerError(w, r, "Failed to render partial template")
 		}
 		return
 	}
@@ -268,7 +284,8 @@ func (ss *ScriptServer) getScriptByVersion(w http.ResponseWriter, r *http.Reques
 	// For non-HTMX requests, render shell with server-rendered scripts list
 	data, buildErr := ss.buildExplorerShell(r.Context(), scriptName)
 	if buildErr != nil {
-		http.Error(w, buildErr.Error(), http.StatusInternalServerError)
+		ss.logger.Error("failed to build explorer shell", "error", buildErr, "scriptName", scriptName)
+		htmlutil.WriteInternalServerError(w, r, "Failed to build explorer shell")
 		return
 	}
 	htmlutil.RenderTemplate(r.Context(), templateFS, "templates/script_explorer.html", w, data)

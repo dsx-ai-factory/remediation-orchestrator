@@ -34,6 +34,11 @@ func (m *AuthorizedMux) Authorizer() Authorizer {
 	return m.az
 }
 
+// IsEnforced allows routes to check enforcement without importing authz package.
+func (m *AuthorizedMux) IsEnforced() bool {
+	return m.az.IsEnforced()
+}
+
 // HandleFunc registers a handler that requires the given scope.
 func (m *AuthorizedMux) HandleFunc(pattern, scope string, handler http.HandlerFunc) {
 	m.inner.HandleFunc(pattern, RequireFunc(m.az, scope, handler))

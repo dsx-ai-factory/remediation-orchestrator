@@ -167,7 +167,8 @@ func (rs *REPLServer) startREPLHandler(w http.ResponseWriter, r *http.Request) {
 
 	workflowID, err := rs.startWorkflow(r.Context(), userID, clusterID, datacenterID, sessionName)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to start REPL workflow", "error", err, "session", sessionName)
+		http.Error(w, "Failed to start REPL session", http.StatusInternalServerError)
 		return
 	}
 
@@ -176,7 +177,8 @@ func (rs *REPLServer) startREPLHandler(w http.ResponseWriter, r *http.Request) {
 		if initalMessage := r.Form.Get("initialMessage"); initalMessage != "" {
 			err = SendMessageSignal(r.Context(), temporalutil.ClientFromContext(r.Context()), workflowID, initalMessage, userID)
 			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				slog.ErrorContext(r.Context(), "failed to send initial REPL message", "error", err, "workflow_id", workflowID)
+				http.Error(w, "Failed to send initial REPL message", http.StatusInternalServerError)
 				return
 			}
 		}
@@ -200,7 +202,8 @@ func (rs *REPLServer) sessionDetailHandler(w http.ResponseWriter, r *http.Reques
 
 	snippetsJSON, err := json.Marshal(Snippets)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("failed to marshal snippets: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to marshal snippets", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to marshal snippets")
 		return
 	}
 	data := htmlutil.MapPage{
@@ -633,8 +636,7 @@ func writeJSONResponse(w http.ResponseWriter, data interface{}, statusCode int) 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
 	if err := json.NewEncoder(w).Encode(data); err != nil {
-		// Log error encoding response
-		fmt.Printf("Error encoding JSON response: %v\n", err)
+		slog.Error("failed to encode JSON response", "error", err)
 		// Attempt to write a plain text error if JSON encoding fails
 		http.Error(w, `{"error":"Failed to encode JSON response"}`, http.StatusInternalServerError)
 	}

@@ -33,21 +33,21 @@ func (mod *Module) uiHostDetermination(w http.ResponseWriter, r *http.Request) {
 	determinationData, err := mod.HostDetermination(r.Context())
 	if err != nil {
 		mod.logger.Error("failed to get host determination data", "error", err)
-		http.Error(w, "Failed to get host determination data: "+err.Error(), http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get host determination data")
 		return
 	}
 
 	irregularData, err := mod.IrregularHosts(r.Context())
 	if err != nil {
 		mod.logger.Error("failed to get irregular hosts", "error", err)
-		http.Error(w, "Failed to get irregular hosts: "+err.Error(), http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get irregular hosts")
 		return
 	}
 
 	recidivismData, err := mod.RecidivousHosts(r.Context())
 	if err != nil {
 		mod.logger.Error("failed to get recidivism data", "error", err)
-		http.Error(w, "Failed to get recidivism data: "+err.Error(), http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get recidivism data")
 		return
 	}
 
@@ -84,7 +84,7 @@ func (mod *Module) uiHostDetermination(w http.ResponseWriter, r *http.Request) {
 	table, err := determinationPage.getHostDeterminationTable(mod.ticketPrefixURLMap)
 	if err != nil {
 		mod.logger.Error("failed to get host determination table", "error", err)
-		http.Error(w, "Failed to get host determination table: "+err.Error(), http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to get host determination table")
 		return
 	}
 

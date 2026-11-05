@@ -136,14 +136,14 @@ func (m *Module) handleNodesBurnup(w http.ResponseWriter, r *http.Request) {
 	if m.nodePresenceProvider == nil {
 		// The census lives in the history module, which a deployment need not
 		// configure. Only this page depends on it.
-		http.Error(w, "Node history not available", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Node history not available")
 		return
 	}
 
 	snapshot, err := m.getNodesBurnupSnapshot(r.Context())
 	if err != nil {
 		m.logger.Error("failed to build nodes burnup snapshot", "error", err)
-		http.Error(w, "Failed to build burnup series", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to build burnup series")
 		return
 	}
 
@@ -184,7 +184,7 @@ func (m *Module) handleNodesBurnup(w http.ResponseWriter, r *http.Request) {
 	}, burnupTableDataProvider(snapshot.Milestones, snapshot.Now, burnupColNode))
 	if tblErr != nil {
 		m.logger.Error("failed to create nodes burnup table", "error", tblErr)
-		http.Error(w, "Failed to create table", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create table")
 		return
 	}
 

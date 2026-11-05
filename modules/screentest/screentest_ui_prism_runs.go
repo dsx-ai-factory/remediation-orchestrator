@@ -354,7 +354,7 @@ func (m *Module) handlePrismRuns(w http.ResponseWriter, r *http.Request) {
 	avail, err := m.runAnalysisStore.GetPrismTraceAvailability(ctx)
 	if err != nil {
 		m.logger.ErrorContext(ctx, "PRISM runs: failed to check availability", "error", err)
-		http.Error(w, "Failed to load PRISM runs", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load PRISM runs")
 		return
 	}
 	if !avail.HasRows {
@@ -363,7 +363,7 @@ func (m *Module) handlePrismRuns(w http.ResponseWriter, r *http.Request) {
 		})
 		if renderErr != nil {
 			m.logger.ErrorContext(ctx, "PRISM runs: failed to render the empty state", "error", renderErr)
-			http.Error(w, "Failed to render page", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "Failed to render page")
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -374,7 +374,7 @@ func (m *Module) handlePrismRuns(w http.ResponseWriter, r *http.Request) {
 	table, err := m.createPrismRunsTable()
 	if err != nil {
 		m.logger.ErrorContext(ctx, "PRISM runs: failed to build the table", "error", err)
-		http.Error(w, "Failed to render page", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to render page")
 		return
 	}
 

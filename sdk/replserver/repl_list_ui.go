@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"html/template"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -291,7 +292,8 @@ func (rs *REPLServer) replListHandler(w http.ResponseWriter, r *http.Request) {
 	// Create the table
 	table, err := rs.createREPLListTable(r)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("Failed to create table: %v", err), http.StatusInternalServerError)
+		slog.ErrorContext(r.Context(), "failed to create repl list table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create repl list table")
 		return
 	}
 

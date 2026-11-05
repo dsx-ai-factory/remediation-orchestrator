@@ -106,38 +106,40 @@ func (s *Server) RegisterRoutes(mux *authz.AuthorizedMux, enableUI bool) {
 	s.authorizer = mux.Authorizer()
 	if enableUI {
 		mux.HandleFunc("GET /onboarding", rbac.ScopeSiteAdmin, s.handleOnboardingPage)
-		s.registerTargetTenantRoute(mux, "GET /onboarding/edit/{uuid}", rbac.ScopeTenantWrite, s.handleOnboardingEditPage)
+		s.registerTargetTenantRoute(mux, "GET /onboarding/edit/{uuid}", rbac.ScopeTenantWrite, s.handleOnboardingEditPage, true)
 		mux.HandleFunc("GET /tenants", rbac.ScopeTenantList, s.handleTenantsPage)
-		s.registerTargetTenantRoute(mux, "GET /tenants/{uuid}", rbac.ScopeTenantRead, s.handleTenantDetailPage)
-		s.registerTargetTenantRoute(mux, "GET /tenants/{uuid}/status-history", rbac.ScopeTenantRead, s.handleTenantStatusHistoryTable)
-		s.registerTargetTenantRoute(mux, "GET /tenants/{uuid}/configs", rbac.ScopeTenantRead, s.handleTenantConfigsTable)
+		s.registerTargetTenantRoute(mux, "GET /tenants/{uuid}", rbac.ScopeTenantRead, s.handleTenantDetailPage, true)
+		s.registerTargetTenantRoute(mux, "GET /tenants/{uuid}/status-history", rbac.ScopeTenantRead, s.handleTenantStatusHistoryTable, false)
+		s.registerTargetTenantRoute(mux, "GET /tenants/{uuid}/configs", rbac.ScopeTenantRead, s.handleTenantConfigsTable, false)
 		mux.HandleFunc("POST /api/v1/tenant", rbac.ScopeSiteAdmin, s.handleCreateNewTenant)
 		mux.HandleFunc("PATCH /api/v1/tenant/{uuid}", rbac.ScopeSiteAdmin, s.handlePatchTenant)
 		mux.HandleFunc("DELETE /api/v1/tenant/{uuid}", rbac.ScopeSiteAdmin, s.handleDeleteTenant)
 		mux.HandleFunc("POST /api/v1/tenant/{uuid}/config/step", rbac.ScopeSiteAdmin, s.handleConfigStep)
-		s.registerTargetTenantRoute(mux, "POST /api/v1/tenant/{uuid}/edit/config/step", rbac.ScopeTenantWrite, s.handleConfigStep)
+		s.registerTargetTenantRoute(mux, "POST /api/v1/tenant/{uuid}/edit/config/step", rbac.ScopeTenantWrite, s.handleConfigStep, false)
 		mux.HandleFunc("POST /api/v1/tenant/{uuid}/finalize", rbac.ScopeSiteAdmin, s.handleFinalizeTenant)
-		s.registerTargetTenantRoute(mux, "POST /api/v1/tenant/{uuid}/edit/finalize", rbac.ScopeTenantWrite, s.handleFinalizeTenant)
-		s.registerTargetTenantRoute(mux, "GET /api/v1/tenant/{uuid}/config", rbac.ScopeTenantWrite, s.handleGetTenantConfig)
-		s.registerTargetTenantRoute(mux, "PUT /api/v1/tenant/{uuid}/config", rbac.ScopeTenantWrite, s.handleUpdateTenantConfig)
+		s.registerTargetTenantRoute(mux, "POST /api/v1/tenant/{uuid}/edit/finalize", rbac.ScopeTenantWrite, s.handleFinalizeTenant, false)
+		s.registerTargetTenantRoute(mux, "GET /api/v1/tenant/{uuid}/config", rbac.ScopeTenantWrite, s.handleGetTenantConfig, false)
+		s.registerTargetTenantRoute(mux, "PUT /api/v1/tenant/{uuid}/config", rbac.ScopeTenantWrite, s.handleUpdateTenantConfig, false)
 		// Smoke-test runner endpoints (PR 5). Registered only when both
 		// dependencies are wired; legacy single-shot callers that don't
 		// gate on smoke tests can construct a Server without these and
 		// the routes simply won't exist.
 		if s.smokeStore != nil && s.dispatcher != nil {
 			mux.HandleFunc("POST /api/v1/tenant/{uuid}/config/{configID}/smoketest/run", rbac.ScopeSiteAdmin, s.handleRunSmokeTests)
-			s.registerTargetTenantRoute(mux, "POST /api/v1/tenant/{uuid}/edit/config/{configID}/smoketest/run", rbac.ScopeTenantWrite, s.handleRunSmokeTests)
+			s.registerTargetTenantRoute(mux, "POST /api/v1/tenant/{uuid}/edit/config/{configID}/smoketest/run", rbac.ScopeTenantWrite, s.handleRunSmokeTests, false)
 			mux.HandleFunc("POST /api/v1/tenant/{uuid}/config/{configID}/smoketest/skip", rbac.ScopeSiteAdmin, s.handleSkipSmokeTests)
 			mux.HandleFunc("POST /api/v1/tenant/{uuid}/edit/config/{configID}/smoketest/skip", rbac.ScopeSiteAdmin, s.handleSkipSmokeTests)
 			mux.HandleFunc("POST /api/v1/tenant/{uuid}/config/{configID}/smoketest/{smokeTestID}/poll", rbac.ScopeSiteAdmin, s.handlePollSmokeTest)
-			s.registerTargetTenantRoute(mux, "POST /api/v1/tenant/{uuid}/edit/config/{configID}/smoketest/{smokeTestID}/poll", rbac.ScopeTenantWrite, s.handlePollSmokeTest)
+			s.registerTargetTenantRoute(mux, "POST /api/v1/tenant/{uuid}/edit/config/{configID}/smoketest/{smokeTestID}/poll", rbac.ScopeTenantWrite, s.handlePollSmokeTest, false)
 			mux.HandleFunc("GET /api/v1/tenant/{uuid}/config/{configID}/smoketest", rbac.ScopeSiteAdmin, s.handleListSmokeTests)
-			s.registerTargetTenantRoute(mux, "GET /api/v1/tenant/{uuid}/edit/config/{configID}/smoketest", rbac.ScopeTenantWrite, s.handleListSmokeTests)
+			s.registerTargetTenantRoute(mux, "GET /api/v1/tenant/{uuid}/edit/config/{configID}/smoketest", rbac.ScopeTenantWrite, s.handleListSmokeTests, false)
 		}
 	}
 }
 
-func (s *Server) registerTargetTenantRoute(mux *authz.AuthorizedMux, pattern, scope string, handler http.HandlerFunc) {
+// pageRoute is explicit because API and fragment routes also resolve tenants
+// here, and their payloads must not depend on a caller accepting HTML.
+func (s *Server) registerTargetTenantRoute(mux *authz.AuthorizedMux, pattern, scope string, handler http.HandlerFunc, pageRoute bool) {
 	authorizedHandler := authz.RequireFunc(s.authorizer, scope, handler)
 	mux.HandlePublicFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		tenantUUID, err := uuid.Parse(r.PathValue("uuid"))
@@ -148,7 +150,11 @@ func (s *Server) registerTargetTenantRoute(mux *authz.AuthorizedMux, pattern, sc
 
 		ctx, err := s.targetTenantAuthorizationContext(r.Context(), tenantUUID)
 		if errors.Is(err, tenantstore.ErrTenantNotFound) {
-			http.Error(w, "Tenant not found", http.StatusNotFound)
+			if pageRoute {
+				htmlutil.WriteNotFound(w, r, "Tenant not found")
+			} else {
+				http.Error(w, "Tenant not found", http.StatusNotFound)
+			}
 			return
 		}
 		if err != nil {
@@ -248,12 +254,12 @@ func (s *Server) handleOnboardingPage(w http.ResponseWriter, r *http.Request) {
 		}
 		tenant, err := s.store.GetByUUID(r.Context(), tenantUUID)
 		if errors.Is(err, tenantstore.ErrTenantNotFound) {
-			http.Error(w, "Tenant not found", http.StatusNotFound)
+			htmlutil.WriteNotFound(w, r, "Tenant not found")
 			return
 		}
 		if err != nil {
 			s.logger.Error("failed to load tenant for onboarding resume", "error", err, "uuid", tenantUUID)
-			http.Error(w, "Failed to load tenant", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "Failed to load tenant")
 			return
 		}
 		if tenant.Status != tenantstore.TenantStatusConfiguring {
@@ -263,7 +269,7 @@ func (s *Server) handleOnboardingPage(w http.ResponseWriter, r *http.Request) {
 		resume, err = s.loadOnboardingResume(r.Context(), tenant)
 		if err != nil {
 			s.logger.Error("failed to load onboarding state", "error", err, "uuid", tenantUUID)
-			http.Error(w, "Failed to load onboarding", http.StatusInternalServerError)
+			htmlutil.WriteInternalServerError(w, r, "Failed to load onboarding")
 			return
 		}
 	}
@@ -280,12 +286,12 @@ func (s *Server) handleOnboardingEditPage(w http.ResponseWriter, r *http.Request
 	}
 	tenant, err := s.store.GetByUUID(r.Context(), tenantUUID)
 	if errors.Is(err, tenantstore.ErrTenantNotFound) {
-		http.Error(w, "Tenant not found", http.StatusNotFound)
+		htmlutil.WriteNotFound(w, r, "Tenant not found")
 		return
 	}
 	if err != nil {
 		s.logger.Error("failed to load tenant for onboarding edit", "error", err, "uuid", tenantUUID)
-		http.Error(w, "Failed to load tenant", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load tenant")
 		return
 	}
 	if tenant.Status != tenantstore.TenantStatusActive || tenant.ActiveConfigID == nil {
@@ -295,7 +301,7 @@ func (s *Server) handleOnboardingEditPage(w http.ResponseWriter, r *http.Request
 	resume, err := s.loadOnboardingEdit(r.Context(), tenant)
 	if err != nil {
 		s.logger.Error("failed to load onboarding edit state", "error", err, "uuid", tenantUUID)
-		http.Error(w, "Failed to load onboarding", http.StatusInternalServerError)
+		htmlutil.WriteInternalServerError(w, r, "Failed to load onboarding")
 		return
 	}
 	s.renderOnboardingPage(w, r, resume)

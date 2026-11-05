@@ -5,6 +5,7 @@ package moduleloader
 
 import (
 	"embed"
+	"log/slog"
 	"net/http"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
@@ -56,7 +57,8 @@ func moduleDisabledHandler(r modules.Registered) http.Handler {
 			"DisplayName": descriptor.DisplayName,
 		})
 		if err != nil {
-			http.Error(w, "unable to render page", http.StatusInternalServerError)
+			slog.ErrorContext(req.Context(), "failed to render module not enabled page", "module", r.Name, "error", err)
+			htmlutil.WriteInternalServerError(w, req, "unable to render page")
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")

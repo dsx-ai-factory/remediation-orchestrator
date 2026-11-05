@@ -43,7 +43,8 @@ func (m *Module) uiProviderRecidivism(w http.ResponseWriter, r *http.Request) {
 
 	table, err := m.createProviderRecidivismTable(ctx, days, totals)
 	if err != nil {
-		http.Error(w, "Failed to create provider recidivism table: "+err.Error(), http.StatusInternalServerError)
+		m.logger.ErrorContext(ctx, "failed to create provider recidivism table", "error", err)
+		htmlutil.WriteInternalServerError(w, r, "Failed to create provider recidivism table")
 		return
 	}
 
