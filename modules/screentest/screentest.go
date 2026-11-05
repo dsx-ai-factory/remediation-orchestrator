@@ -229,6 +229,14 @@ type TopologyProvider interface {
 	// topology.ErrNoDomainForHostname when only this hostname cannot be placed,
 	// and neither sentinel on a failure to answer.
 	GetNodeLocation(ctx context.Context, hostname string) (topology.NodeLocation, error)
+
+	// GetNodeLocations places every hostname in one read, so a caller with a
+	// whole population pays for one lookup instead of one per host. A hostname
+	// the provider cannot place is absent from the map. Returns
+	// topology.ErrRackNamingNotConfigured when the deployment cannot answer
+	// for any hostname, and any other error is a failure to answer. Empty
+	// input returns an empty map
+	GetNodeLocations(ctx context.Context, hostnames []string) (map[string]topology.NodeLocation, error)
 }
 
 // SlurmProvider is the slurm-specific remainder of the screentest module's
@@ -856,6 +864,7 @@ type Module struct {
 	updateRunNodesFn                  temporalutil.ExecuteActivityFunc[updateRunNodesArgs, updateRunNodesResult]
 	getTopologyFn                     temporalutil.ExecuteActivityFunc[getTopologyArgs, getTopologyResult]
 	getHostnamesInDomainFn            temporalutil.ExecuteActivityFunc[getHostnamesInDomainArgs, getHostnamesInDomainResult]
+	getNodeLocationsFn                temporalutil.ExecuteActivityFunc[getNodeLocationsArgs, getNodeLocationsResult]
 	getScreenTestProcessStatusFn      temporalutil.ExecuteActivityFunc[GetScreenTestProcessStatusArgs, GetScreenTestProcessStatusResult]
 	acquireNodeLocksFn                temporalutil.ExecuteActivityFunc[AcquireNodeLocksArgs, AcquireNodeLocksResult]
 	releaseNodeLocksFn                temporalutil.ExecuteActivityFunc[ReleaseNodeLocksArgs, ReleaseNodeLocksResult]
@@ -1441,6 +1450,8 @@ func NewModule(
 		ha.getTopology, temporalutil.DefaultFastTimeout)
 	hm.getHostnamesInDomainFn = temporalutil.RegisterActivity(w, "screentest", "get_hostnames_in_domain",
 		ha.getHostnamesInDomain, temporalutil.DefaultFastTimeout)
+	hm.getNodeLocationsFn = temporalutil.RegisterActivity(w, "screentest", "get_node_locations",
+		ha.getNodeLocations, temporalutil.DefaultFastTimeout)
 	hm.getScreenTestProcessStatusFn = temporalutil.RegisterActivity(w, "screentest", "get_screen_test_process_status",
 		ha.GetScreenTestProcessStatus, temporalutil.DefaultFastTimeout)
 	hm.executeScreenTestWorkflowFn = temporalutil.RegisterActivity(w, "screentest", "execute_screen_test_workflow",

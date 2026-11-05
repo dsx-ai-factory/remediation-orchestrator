@@ -18,6 +18,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
 
@@ -40,10 +41,15 @@ type fakeScreentest struct {
 
 	// launchable is the can-launch gate's verdict; nil echoes the request
 	launchable []string
-	launchErr  error
-	started    []startCall
-	resolveErr error
-	resolves   []string
+
+	// locations seeds NodeLocations; locationReads records each call's hostnames
+	locations     map[string]topology.NodeLocation
+	locationsErr  error
+	locationReads [][]string
+	launchErr     error
+	started       []startCall
+	resolveErr    error
+	resolves      []string
 	// declaredLaunchArgs models the immutable argument declarations carried by
 	// a resolved validator, keyed by its script/workflow identity.
 	declaredLaunchArgs map[testIdentity][]string
@@ -185,6 +191,21 @@ func (f *fakeScreentest) GetLockedNodes(_ workflow.Context, _ []string) ([]pipel
 // ListClaimedNodes answers an empty hall; NICo tests wrap the fake to seed claims
 func (f *fakeScreentest) ListClaimedNodes(_ workflow.Context, _, _ string) ([]pipeline.ClaimedNode, error) {
 	return nil, nil
+}
+
+// NodeLocations answers the seeded placements; a hostname not seeded is absent
+func (f *fakeScreentest) NodeLocations(_ workflow.Context, hostnames []string) (map[string]topology.NodeLocation, error) {
+	f.locationReads = append(f.locationReads, hostnames)
+	if f.locationsErr != nil {
+		return nil, f.locationsErr
+	}
+	placed := map[string]topology.NodeLocation{}
+	for _, hostname := range hostnames {
+		if location, ok := f.locations[hostname]; ok {
+			placed[hostname] = location
+		}
+	}
+	return placed, nil
 }
 
 func (f *fakeScreentest) GetOrCreatePipelineRun(_ workflow.Context, _ pipeline.PipelineScope) (int64, error) {

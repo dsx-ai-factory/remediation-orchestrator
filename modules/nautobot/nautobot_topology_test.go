@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.temporal.io/sdk/client"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -997,5 +1000,148 @@ func TestTopology_NotConfigured(t *testing.T) {
 	}
 	if _, err := m.GetHostnamesInDomain(t.Context(), "gpu1-nvl2-gp1-row1-dc1"); err == nil {
 		t.Error("GetHostnamesInDomain() returned nil error without a topology config")
+	}
+}
+
+func seedTopologyRow(t *testing.T, m *Module, tenantUUID uuid.UUID, domain, hostname, rack string) {
+	t.Helper()
+	_, err := m.topology.pool.Exec(t.Context(), `
+		INSERT INTO nautobot_topology_nodes (tenant_uuid, domain_name, hostname, rack)
+		VALUES (@tenant_uuid, @domain_name, @hostname, @rack)`, pgx.NamedArgs{
+		"tenant_uuid": tenantUUID,
+		"domain_name": domain,
+		"hostname":    hostname,
+		"rack":        rack,
+	})
+	if err != nil {
+		t.Fatalf("seed topology row %s: %v", hostname, err)
+	}
+}
+
+func nodeLocations(t *testing.T, m *Module, hostnames ...string) map[string]topology.NodeLocation {
+	t.Helper()
+	got, err := m.GetNodeLocations(t.Context(), hostnames)
+	if err != nil {
+		t.Fatalf("GetNodeLocations() error = %v", err)
+	}
+	return got
+}
+
+func newLocationsTestModule(t *testing.T) *Module {
+	t.Helper()
+	mockServer := NewNautobotMockServer(t)
+	server := mockServer.Start()
+	t.Cleanup(mockServer.Close)
+	return newTopologyTestModule(t, server, &TopologyConfig{})
+}
+
+func TestTopology_GetNodeLocationsReturnsPlacedHostsAndOmitsUnlisted(t *testing.T) {
+	t.Parallel()
+	m := newLocationsTestModule(t)
+	seedTopologyRow(t, m, tenant.DefaultTenantUUID, "dom-1", "host-a", "rack-1")
+	seedTopologyRow(t, m, tenant.DefaultTenantUUID, "dom-1", "host-b", "")
+	seedTopologyRow(t, m, tenant.DefaultTenantUUID, "dom-2", "host-unasked", "rack-9")
+
+	got := nodeLocations(t, m, "host-a", "host-b", "host-unlisted")
+	want := map[string]topology.NodeLocation{
+		"host-a": {NodeName: "host-a", DomainName: "dom-1", RackName: "rack-1"},
+		"host-b": {NodeName: "host-b", DomainName: "dom-1"},
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("GetNodeLocations() = %+v, want %+v (an unlisted hostname is absent)", got, want)
+	}
+}
+
+// Every reader must place a host Nautobot lists in two domains in the same one
+func TestTopology_ReadersAgreeOnAHostListedInTwoDomains(t *testing.T) {
+	t.Parallel()
+	m := newLocationsTestModule(t)
+	seedTopologyRow(t, m, tenant.DefaultTenantUUID, "dom-b", "host-a", "rack-b")
+	seedTopologyRow(t, m, tenant.DefaultTenantUUID, "dom-a", "host-a", "rack-a")
+	// Only dom-b lists host-b, so dom-b's member list differs from dom-a's
+	seedTopologyRow(t, m, tenant.DefaultTenantUUID, "dom-b", "host-b", "rack-b")
+	ctx := t.Context()
+
+	domain, err := m.topology.getDomainName(ctx, "host-a")
+	if err != nil || domain != "dom-a" {
+		t.Errorf("getDomainName() = %q, %v, want dom-a", domain, err)
+	}
+	location, err := m.topology.getNodeLocation(ctx, "host-a")
+	if want := (topology.NodeLocation{NodeName: "host-a", DomainName: "dom-a", RackName: "rack-a"}); err != nil || location != want {
+		t.Errorf("getNodeLocation() = %+v, %v, want %+v", location, err, want)
+	}
+	batch, err := m.GetNodeLocations(ctx, []string{"host-a", "host-b"})
+	if want := map[string]topology.NodeLocation{
+		"host-a": {NodeName: "host-a", DomainName: "dom-a", RackName: "rack-a"},
+		"host-b": {NodeName: "host-b", DomainName: "dom-b", RackName: "rack-b"},
+	}; err != nil || !maps.Equal(batch, want) {
+		t.Errorf("GetNodeLocations() = %+v, %v, want %+v", batch, err, want)
+	}
+	locations, err := m.topology.getNodeLocations(ctx)
+	if want := []topology.NodeLocation{
+		{NodeName: "host-a", DomainName: "dom-a", RackName: "rack-a"},
+		{NodeName: "host-b", DomainName: "dom-b", RackName: "rack-b"},
+	}; err != nil || !slices.Equal(locations, want) {
+		t.Errorf("getNodeLocations() = %+v, %v, want %+v", locations, err, want)
+	}
+	members, err := m.topology.getHostnamesInDomain(ctx, "host-a")
+	if err != nil || !slices.Equal(members, []string{"host-a"}) {
+		t.Errorf("getHostnamesInDomain() = %v, %v, want [host-a] from dom-a", members, err)
+	}
+	if got, want := nodeLocations(t, m, "host-a")["host-a"], (topology.NodeLocation{NodeName: "host-a", DomainName: "dom-a", RackName: "rack-a"}); got != want {
+		t.Errorf("GetNodeLocations()[host-a] = %+v, want %+v", got, want)
+	}
+}
+
+func TestTopology_GetNodeLocationsIsTenantScoped(t *testing.T) {
+	t.Parallel()
+	m := newLocationsTestModule(t)
+	// a listed host keeps this tenant's topology synced, so the miss below is the tenant filter's
+	seedTopologyRow(t, m, tenant.DefaultTenantUUID, "dom-1", "host-unrelated", "rack-1")
+	seedTopologyRow(t, m, uuid.New(), "dom-other", "host-a", "rack-other")
+
+	if got := nodeLocations(t, m, "host-a"); len(got) != 0 {
+		t.Errorf("GetNodeLocations() = %+v, want another tenant's topology invisible", got)
+	}
+}
+
+func TestTopology_GetNodeLocationsEmptyTableIsAnEmptyMapNotAnError(t *testing.T) {
+	t.Parallel()
+	m := newLocationsTestModule(t)
+
+	if got := nodeLocations(t, m, "host-a"); got == nil || len(got) != 0 {
+		t.Errorf("GetNodeLocations() = %+v, want an empty map for a tenant with no topology rows", got)
+	}
+}
+
+func TestTopology_GetNodeLocationsNoMatchInASyncedTopologyIsNotAnError(t *testing.T) {
+	t.Parallel()
+	m := newLocationsTestModule(t)
+	seedTopologyRow(t, m, tenant.DefaultTenantUUID, "dom-1", "host-a", "rack-1")
+
+	got := nodeLocations(t, m, "host-unknown")
+	if got == nil || len(got) != 0 {
+		t.Errorf("GetNodeLocations() = %+v, want an empty map for unknown hostnames", got)
+	}
+}
+
+func TestTopology_GetNodeLocationsNotConfigured(t *testing.T) {
+	t.Parallel()
+	m := &Module{}
+	if _, err := m.GetNodeLocations(t.Context(), []string{"host-a"}); !errors.Is(err, topology.ErrRackNamingNotConfigured) {
+		t.Errorf("GetNodeLocations() error = %v, want ErrRackNamingNotConfigured", err)
+	}
+}
+
+// An empty request must answer nothing rather than read the whole tenant
+func TestTopology_GetNodeLocationsEmptyRequestAnswersNothing(t *testing.T) {
+	t.Parallel()
+	m := newLocationsTestModule(t)
+	seedTopologyRow(t, m, tenant.DefaultTenantUUID, "dom-1", "host-a", "rack-1")
+
+	for _, hostnames := range [][]string{nil, {}} {
+		if got := nodeLocations(t, m, hostnames...); got == nil || len(got) != 0 {
+			t.Errorf("GetNodeLocations(%v) = %+v, want an empty map", hostnames, got)
+		}
 	}
 }

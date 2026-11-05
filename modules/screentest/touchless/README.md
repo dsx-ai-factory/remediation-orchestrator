@@ -33,7 +33,8 @@ engine (Starlark)              sequences the primitives
        └─ wrappers             the seam's implementing half
             slurm_adapter.go slurm_bindings.go slurm_classification.go
             slurm_placement.go
-            nico_adapter.go nico_bindings.go nico_classification.go nico_placement.go
+            nico_adapter.go nico_bindings.go nico_classification.go
+            nico_placement.go
             bcm_health.go
             launcher.go dispatch.go recorder.go registry.go notifier.go metrics.go
             printer.go eligible_nodes.go screentest_reads.go operator_inputs.go
@@ -49,8 +50,8 @@ touch the platform, the DB, or Temporal. Wrappers never make pipeline
 decisions. `platform_imports_test.go` enforces the file half of this:
 
 - Only `slurm_`-prefixed files may import the slurm module, only
-  `nico_`-prefixed files the nico module, and only `bcm_`-prefixed files
-  the bcm module (`platformImportPrefixes`).
+  `nico_`-prefixed files the nico module, and only
+  `bcm_`-prefixed files the bcm module (`platformImportPrefixes`).
 - Each planner file imports only the standard library and the packages
   listed for it in `plannerImports`, and no planner mentions `TickContext`.
 - Every production file sits in exactly one of `plannerImports` and
@@ -285,7 +286,10 @@ Launchability is a live fact, not a state.
 
 A member's group label is `groupOf(NodeRef, unit)` (grouping.go): the node's
 hostname, rack, or domain by unit, never a run row. The platform's hostname
-rule supplies the rack and domain (`slurm_classification.go`).
+rule supplies the rack and domain (`slurm_classification.go`). The nico
+platform takes them from the screentest module's topology provider by the
+node's hostname (`nico_classification.go`); a node the provider cannot place comes back
+non-launchable with a blank group, which raises `unclassifiable_nodes` at the phase it owes.
 
 ### Notices
 

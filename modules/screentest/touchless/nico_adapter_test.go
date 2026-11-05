@@ -13,6 +13,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 )
 
 // claimedFixture is one instance the claim workflow marked for the pipeline
@@ -42,14 +43,14 @@ func (f *fakeNicoAPI) ListClaimedNodes(_ workflow.Context, dataHall, status stri
 	return f.nodes, f.err
 }
 
-type fakeInventoryGrouping struct {
-	locations map[string]inventoryLocation
+type fakeLocations struct {
+	locations map[string]topology.NodeLocation
 	err       error
 	asked     [][]string
 }
 
-func (f *fakeInventoryGrouping) Locations(_ workflow.Context, serials []string) (map[string]inventoryLocation, error) {
-	f.asked = append(f.asked, serials)
+func (f *fakeLocations) NodeLocations(_ workflow.Context, hostnames []string) (map[string]topology.NodeLocation, error) {
+	f.asked = append(f.asked, hostnames)
 	return f.locations, f.err
 }
 
@@ -100,7 +101,7 @@ func testNicoPlacement(api claimLister, starter nicoReleaseStarter, eligibility 
 
 func TestAssembleNicoWrappedPipelineRefusesWrongPlatform(t *testing.T) {
 	t.Parallel()
-	_, err := assembleNicoWrappedPipeline(ModuleConfig{Platform: PlatformSlurm}, &fakeInventoryGrouping{}, &fakeReleaseStarter{},
+	_, err := assembleNicoWrappedPipeline(ModuleConfig{Platform: PlatformSlurm}, &fakeReleaseStarter{},
 		&fakeScreentest{}, nil, fakeHistoryModule{}, func(pipelineBindings) (BCMCapability, error) { return AllClearBCM(), nil })
 	if err == nil || !strings.Contains(err.Error(), "wrapper set") {
 		t.Errorf("error = %v, want the platform mismatch refused by name", err)
@@ -118,7 +119,7 @@ func TestAssembledNicoBuildWiresPlacementAndIdentityOverTheClaims(t *testing.T) 
 			claimedFixture("S2", "n2", nico.InstanceStatusReady),
 		},
 	}
-	module, err := assembleNicoWrappedPipeline(ModuleConfig{Platform: PlatformNico}, &fakeInventoryGrouping{}, &fakeReleaseStarter{},
+	module, err := assembleNicoWrappedPipeline(ModuleConfig{Platform: PlatformNico}, &fakeReleaseStarter{},
 		api, newCounterMetrics(&fakeMetrics{}), fakeHistoryModule{},
 		func(pipelineBindings) (BCMCapability, error) { return AllClearBCM(), nil })
 	if err != nil {
@@ -152,7 +153,7 @@ func TestAssembledNicoBuildWiresPlacementAndIdentityOverTheClaims(t *testing.T) 
 // use, and the build refuses it by name
 func TestAssembledNicoBuildRefusesNonNicoBindings(t *testing.T) {
 	t.Parallel()
-	module, err := assembleNicoWrappedPipeline(ModuleConfig{Platform: PlatformNico}, &fakeInventoryGrouping{}, &fakeReleaseStarter{},
+	module, err := assembleNicoWrappedPipeline(ModuleConfig{Platform: PlatformNico}, &fakeReleaseStarter{},
 		&fakeNicoAPI{fakeScreentest: &fakeScreentest{}}, newCounterMetrics(&fakeMetrics{}), fakeHistoryModule{},
 		func(pipelineBindings) (BCMCapability, error) { return AllClearBCM(), nil })
 	if err != nil {
@@ -167,16 +168,13 @@ func TestAssembledNicoBuildRefusesNonNicoBindings(t *testing.T) {
 	}
 }
 
-// the production stand-ins refuse by name, so a tick never starts a release
+// the production stand-in refuses by name, so a tick never starts a release
 // under a guessed contract
-func TestUnwiredSeamsRefuseByName(t *testing.T) {
+func TestUnwiredReleaseStarterRefusesByName(t *testing.T) {
 	t.Parallel()
 	err := unwiredNicoReleaseStarter{}.StartRelease(nil, nicoReleaseRequest{})
 	if err == nil || errors.Is(err, errNicoReleaseOpen) || !strings.Contains(err.Error(), "release workflow start contract not wired yet") {
 		t.Errorf("StartRelease error = %v, want the unwired contract named", err)
-	}
-	if _, err := (unwiredInventoryGrouping{}).Locations(nil, nil); err == nil || !strings.Contains(err.Error(), "grouping source not wired") {
-		t.Errorf("Locations error = %v, want the unwired source named", err)
 	}
 }
 
@@ -187,7 +185,7 @@ func TestPopulationReadsOnceUnfiltered(t *testing.T) {
 		claimedFixture("S2", "n2", nico.InstanceStatusReady), claimedFixture("S1", "n1", nico.InstanceStatusError),
 	}}
 	placement := testNicoPlacement(api, &fakeReleaseStarter{}, scopedAll())
-	classifier := newNicoClassifier(placement.population, &fakeInventoryGrouping{locations: map[string]inventoryLocation{"S1": {Domain: "d"}, "S2": {Domain: "d"}}})
+	classifier := newNicoClassifier(placement.population, &fakeLocations{locations: map[string]topology.NodeLocation{"n1": {DomainName: "d"}, "n2": {DomainName: "d"}}})
 
 	read, err := placement.NodesInRoles(nil, []string{"screening"}, nil, placementFresh)
 	if err != nil {

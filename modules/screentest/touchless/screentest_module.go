@@ -17,6 +17,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
 )
 
 // ResolvedScreenTest is a test's registered configuration, resolved once and
@@ -119,6 +120,10 @@ type screentestModule interface {
 	// ListClaimedNodes reads the validated claimed instances of one data hall
 	// with registry-resolved hostnames; an empty status keeps every one
 	ListClaimedNodes(ctx workflow.Context, dataHall, status string) ([]pipeline.ClaimedNode, error)
+
+	// NodeLocations places every hostname in one read; a hostname the
+	// deployment's topology provider cannot place is absent from the answer
+	NodeLocations(ctx workflow.Context, hostnames []string) (map[string]topology.NodeLocation, error)
 
 	// SharedResultStoreConfigured lets begin_tick refuse a spec that names a
 	// fitness policy before any effect, rather than lose every decision

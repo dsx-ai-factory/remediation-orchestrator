@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 
@@ -1197,5 +1198,30 @@ func TestMatchesRackNaming(t *testing.T) {
 				t.Errorf("MatchesRackNaming(%q) = (%v, %v), want (%v, %v)", tt.hostname, matches, configured, tt.wantMatches, tt.wantConfigured)
 			}
 		})
+	}
+}
+
+func TestModuleGetNodeLocations(t *testing.T) {
+	t.Parallel()
+	configured := &Module{rackNamingConfig: RackNamingConfig{
+		NodeIDPattern:        `^(domain-[a-z]+)-(rack-[0-9]+)-node-([0-9]+)$`,
+		DomainNameMatchGroup: 1,
+		RackNameMatchGroup:   2,
+		NodeIndexMatchGroup:  3,
+		NodesPerRack:         4,
+	}}
+
+	got, err := configured.GetNodeLocations(t.Context(), []string{"domain-a-rack-01-node-01", "mgmt-host"})
+	want := map[string]topo.NodeLocation{
+		"domain-a-rack-01-node-01": {NodeName: "domain-a-rack-01-node-01", DomainName: "domain-a", RackName: "rack-01"},
+	}
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("GetNodeLocations() = %+v, %v, want %+v (a host outside the pattern is absent)", got, err, want)
+	}
+	if got, err := configured.GetNodeLocations(t.Context(), nil); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("GetNodeLocations(nil) = %+v, %v, want an empty map", got, err)
+	}
+	if _, err := (&Module{}).GetNodeLocations(t.Context(), []string{"domain-a-rack-01-node-01"}); !errors.Is(err, topo.ErrRackNamingNotConfigured) {
+		t.Errorf("unconfigured GetNodeLocations() error = %v, want ErrRackNamingNotConfigured", err)
 	}
 }

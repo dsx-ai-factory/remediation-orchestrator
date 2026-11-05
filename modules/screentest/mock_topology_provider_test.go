@@ -5,6 +5,7 @@ package screentest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/topology"
@@ -85,6 +86,21 @@ func (m *mockTopologyProvider) GetNodeLocation(ctx context.Context, hostname str
 		return topology.NodeLocation{}, err
 	}
 	return topology.NodeLocation{NodeName: hostname, DomainName: domainName, RackName: m.rackNameByHost[hostname]}, nil
+}
+
+func (m *mockTopologyProvider) GetNodeLocations(ctx context.Context, hostnames []string) (map[string]topology.NodeLocation, error) {
+	locations := make(map[string]topology.NodeLocation, len(hostnames))
+	for _, hostname := range hostnames {
+		location, err := m.GetNodeLocation(ctx, hostname)
+		if errors.Is(err, topology.ErrNoDomainForHostname) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		locations[hostname] = location
+	}
+	return locations, nil
 }
 
 func (m *mockTopologyProvider) GetHostnamesInDomain(ctx context.Context, hostname string) ([]string, error) {

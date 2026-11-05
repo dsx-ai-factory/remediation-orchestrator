@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -143,6 +145,16 @@ func (m *Module) GetNodeLocation(ctx context.Context, hostname string) (topology
 	return m.topology.getNodeLocation(ctx, hostname)
 }
 
+// GetNodeLocations satisfies screentest.TopologyProvider with one query for
+// all hostnames. A host the synced topology does not list is absent from the
+// answer, so an unsynced topology yields an empty map
+func (m *Module) GetNodeLocations(ctx context.Context, hostnames []string) (map[string]topology.NodeLocation, error) {
+	if m.topology == nil {
+		return nil, fmt.Errorf("%w; set [modules.nautobot.topology]", topology.ErrRackNamingNotConfigured)
+	}
+	return m.topology.hostLocationsFor(ctx, hostnames)
+}
+
 var errTopologyNotConfigured = errors.New("nautobot topology is not configured; set [modules.nautobot.topology]")
 
 // newDomainBlock builds a block; for nautobot a block is a domain.
@@ -196,6 +208,66 @@ func (p *topologyProvider) getTopology(ctx context.Context) (*topology.Topology,
 	return top, nil
 }
 
+// hostLocationRow is one placed host as nautobot_topology_nodes stores it
+type hostLocationRow struct {
+	Hostname   string `db:"hostname"`
+	DomainName string `db:"domain_name"`
+	Rack       string `db:"rack"`
+}
+
+// hostLocationsQuery is the one query that places hosts. A host Nautobot lists
+// in two domains takes the first domain by name, and every reader goes through
+// here so they cannot disagree. The hostname filter is appended rather than
+// written as an "@hostnames IS NULL OR" branch: a parameterised OR can keep
+// the planner off the (tenant_uuid, hostname) index once pgx switches to a
+// generic plan
+const (
+	hostLocationsQuery = `
+		SELECT DISTINCT ON (hostname) hostname, domain_name, rack
+		FROM nautobot_topology_nodes
+		WHERE tenant_uuid = @tenant_uuid`
+	hostLocationsFilter = `
+		AND hostname = ANY(@hostnames)`
+	hostLocationsOrder = `
+		ORDER BY hostname, domain_name`
+)
+
+// allHostLocations places every host in this tenant's synced topology
+func (p *topologyProvider) allHostLocations(ctx context.Context) (map[string]topology.NodeLocation, error) {
+	return p.queryHostLocations(ctx, hostLocationsQuery+hostLocationsOrder, pgx.NamedArgs{})
+}
+
+// hostLocationsFor places the given hosts; a host the synced topology does not
+// list is absent, and no hostnames asked means none answered without a query
+func (p *topologyProvider) hostLocationsFor(ctx context.Context, hostnames []string) (map[string]topology.NodeLocation, error) {
+	if len(hostnames) == 0 {
+		return map[string]topology.NodeLocation{}, nil
+	}
+	return p.queryHostLocations(ctx, hostLocationsQuery+hostLocationsFilter+hostLocationsOrder, pgx.NamedArgs{"hostnames": hostnames})
+}
+
+func (p *topologyProvider) queryHostLocations(ctx context.Context, query string, args pgx.NamedArgs) (map[string]topology.NodeLocation, error) {
+	if p.pool == nil {
+		return nil, errNoTopologyPool
+	}
+	args["tenant_uuid"] = tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+
+	rows, err := p.pool.Query(ctx, query, args)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query nautobot topology locations: %w", err)
+	}
+	scanned, err := pgx.CollectRows(rows, pgx.RowToStructByName[hostLocationRow])
+	if err != nil {
+		return nil, fmt.Errorf("failed to read nautobot topology locations: %w", err)
+	}
+
+	locations := make(map[string]topology.NodeLocation, len(scanned))
+	for _, row := range scanned {
+		locations[row.Hostname] = topology.NodeLocation{NodeName: row.Hostname, DomainName: row.DomainName, RackName: row.Rack}
+	}
+	return locations, nil
+}
+
 // getDomainName answers from the synced snapshot, never Nautobot, and is
 // strictly current: a host Nautobot no longer lists misses with the sentinel.
 // Attributing departed hosts is deliberately unsupported — the "departed
@@ -205,88 +277,40 @@ func (p *topologyProvider) getTopology(ctx context.Context) (*topology.Topology,
 // Callers (domains summary, burnup, run analysis) invoke this once per host in
 // a census, so it must stay a single cheap lookup — no member-list aggregation.
 func (p *topologyProvider) getDomainName(ctx context.Context, hostname string) (string, error) {
-	if p.pool == nil {
-		return "", errNoTopologyPool
-	}
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-
-	// First domain by name wins for a host Nautobot lists in two domains,
-	// matching findDomain and getNodeLocations.
-	var name string
-	err := p.pool.QueryRow(ctx, `
-		SELECT domain_name
-		FROM nautobot_topology_nodes
-		WHERE tenant_uuid = @tenant_uuid AND hostname = @hostname
-		ORDER BY domain_name
-		LIMIT 1`, pgx.NamedArgs{
-		"tenant_uuid": tenantUUID,
-		"hostname":    hostname,
-	}).Scan(&name)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("%w: no NVLink domain lists %q as a member", topology.ErrNoDomainForHostname, hostname)
-	}
+	location, err := p.getNodeLocation(ctx, hostname)
 	if err != nil {
-		return "", fmt.Errorf("failed to query nautobot topology domain for hostname %q: %w", hostname, err)
+		return "", err
 	}
-	return name, nil
+	return location.DomainName, nil
 }
 
 // getNodeLocation is the single-host form of getNodeLocations, with the same
 // miss contract as getDomainName: a wrapped ErrNoDomainForHostname for a host
 // Nautobot does not list, and no sentinel on a query failure.
 func (p *topologyProvider) getNodeLocation(ctx context.Context, hostname string) (topology.NodeLocation, error) {
-	if p.pool == nil {
-		return topology.NodeLocation{}, errNoTopologyPool
-	}
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-
-	// First domain by name wins for a host listed in two domains, matching
-	// getDomainName and getNodeLocations.
-	location := topology.NodeLocation{NodeName: hostname}
-	err := p.pool.QueryRow(ctx, `
-		SELECT domain_name, rack
-		FROM nautobot_topology_nodes
-		WHERE tenant_uuid = @tenant_uuid AND hostname = @hostname
-		ORDER BY domain_name
-		LIMIT 1`, pgx.NamedArgs{
-		"tenant_uuid": tenantUUID,
-		"hostname":    hostname,
-	}).Scan(&location.DomainName, &location.RackName)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return topology.NodeLocation{}, fmt.Errorf("%w: no NVLink domain lists %q as a member", topology.ErrNoDomainForHostname, hostname)
-	}
+	locations, err := p.hostLocationsFor(ctx, []string{hostname})
 	if err != nil {
-		return topology.NodeLocation{}, fmt.Errorf("failed to query nautobot topology location for hostname %q: %w", hostname, err)
+		return topology.NodeLocation{}, fmt.Errorf("hostname %q: %w", hostname, err)
+	}
+	location, ok := locations[hostname]
+	if !ok {
+		return topology.NodeLocation{}, fmt.Errorf("%w: no NVLink domain lists %q as a member", topology.ErrNoDomainForHostname, hostname)
 	}
 	return location, nil
 }
 
-// getNodeLocations reads each host's domain and rack placement. DISTINCT ON
-// takes the first domain by name for a host Nautobot lists in two domains, so
-// NewHierarchy never sees conflicting locations.
+// getNodeLocations reads each host's domain and rack placement, in hostname
+// order so callers see a stable list
 func (p *topologyProvider) getNodeLocations(ctx context.Context) ([]topology.NodeLocation, error) {
-	if p.pool == nil {
-		return nil, errNoTopologyPool
-	}
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	rows, err := p.pool.Query(ctx, `
-		SELECT DISTINCT ON (hostname) hostname, domain_name, rack
-		FROM nautobot_topology_nodes
-		WHERE tenant_uuid = @tenant_uuid
-		ORDER BY hostname, domain_name`, pgx.NamedArgs{"tenant_uuid": tenantUUID})
+	locations, err := p.allHostLocations(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("failed to query nautobot topology locations: %w", err)
+		return nil, err
 	}
-
-	locations, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (topology.NodeLocation, error) {
-		var location topology.NodeLocation
-		scanErr := row.Scan(&location.NodeName, &location.DomainName, &location.RackName)
-		return location, scanErr
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to read nautobot topology locations: %w", err)
+	result := make([]topology.NodeLocation, 0, len(locations))
+	for _, hostname := range slices.Sorted(maps.Keys(locations)) {
+		result = append(result, locations[hostname])
 	}
-	return locations, nil
+	return result, nil
 }
 
 // getHostnamesInDomain enumerates the domain containing a hostname: departed

@@ -383,6 +383,23 @@ func (sm *Module) GetNodeLocation(_ context.Context, hostname string) (topo.Node
 	return sm.getTopologyNodeLocation(hostname)
 }
 
+// GetNodeLocations satisfies screentest.TopologyProvider. It is the batch form
+// of GetNodeLocation and shares its no-I/O rule
+func (sm *Module) GetNodeLocations(ctx context.Context, hostnames []string) (map[string]topo.NodeLocation, error) {
+	locations := make(map[string]topo.NodeLocation, len(hostnames))
+	for _, hostname := range hostnames {
+		location, err := sm.GetNodeLocation(ctx, hostname)
+		if errors.Is(err, topo.ErrNoDomainForHostname) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("hostname %q: %w", hostname, err)
+		}
+		locations[hostname] = location
+	}
+	return locations, nil
+}
+
 func (sm *Module) buildTopologyHierarchy(top *Topology) (*topo.Hierarchy, error) {
 	if top == nil {
 		return nil, fmt.Errorf("topology provider returned no topology")

@@ -24,14 +24,14 @@ import (
 
 // assembleNico is the NICo registry entry's assembly
 func assembleNico(cfg ModuleConfig, _ scriptrt.Module, deps PlatformDeps) (*Module, error) {
-	return assembleNicoWrappedPipeline(cfg, unwiredInventoryGrouping{}, unwiredNicoReleaseStarter{},
+	return assembleNicoWrappedPipeline(cfg, unwiredNicoReleaseStarter{},
 		deps.ScreenTest, newCounterMetrics(deps.Metrics), deps.History, deps.ResolveBCM)
 }
 
 // assembleNicoWrappedPipeline is the one assembly every NICo module goes
 // through. The population is built per tick, so its read never outlives the
 // tick
-func assembleNicoWrappedPipeline(cfg ModuleConfig, grouping inventoryGrouping, starter nicoReleaseStarter,
+func assembleNicoWrappedPipeline(cfg ModuleConfig, starter nicoReleaseStarter,
 	screentestMod screentestModule, metrics MetricsCapability, historyMod historyModule,
 	resolveBCM func(pipelineBindings) (BCMCapability, error),
 ) (*Module, error) {
@@ -50,7 +50,7 @@ func assembleNicoWrappedPipeline(cfg ModuleConfig, grouping inventoryGrouping, s
 		}
 		population := newNicoPopulation(screentestMod, nicoBound.role, nicoBound.dataHall)
 		eligibility := newPipelineEligibility(screentestMod, scope)
-		classifier := newNicoClassifier(population, grouping)
+		classifier := newNicoClassifier(population, screentestMod)
 		return Deps{
 			Placement:      newNicoPlacement(population, starter, eligibility, bindings),
 			Eligibility:    eligibility,

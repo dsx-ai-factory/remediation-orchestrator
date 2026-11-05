@@ -22,6 +22,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
@@ -1005,6 +1006,34 @@ func (sta *screentestActivities) getHostnamesInDomain(ctx context.Context, args 
 		return nil, fmt.Errorf("failed to resolve domain name for %s: %w", args.Hostname, err)
 	}
 	return result, nil
+}
+
+type (
+	getNodeLocationsArgs struct {
+		Hostnames []string
+	}
+
+	getNodeLocationsResult struct {
+		Locations map[string]topology.NodeLocation
+	}
+)
+
+func (sta *screentestActivities) getNodeLocations(ctx context.Context, args getNodeLocationsArgs) (*getNodeLocationsResult, error) {
+	locations, err := sta.module.topologyProvider.GetNodeLocations(ctx, args.Hostnames)
+	if err != nil {
+		return nil, temporalutil.WrapAsNonRetryable(err, "failed to get node locations for %d hostnames", len(args.Hostnames))
+	}
+	return &getNodeLocationsResult{Locations: locations}, nil
+}
+
+// NodeLocations places every hostname in one activity, for workflow code that
+// holds a whole population; a hostname the provider cannot place is absent
+func (m *Module) NodeLocations(ctx workflow.Context, hostnames []string) (map[string]topology.NodeLocation, error) {
+	result, err := m.getNodeLocationsFn(ctx, getNodeLocationsArgs{Hostnames: hostnames}).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get_node_locations activity failed: %w", err)
+	}
+	return result.Locations, nil
 }
 
 // resolveRacks keeps the hostnames in args.RackName when one is named, and
