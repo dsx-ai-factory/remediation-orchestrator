@@ -11,6 +11,7 @@ import (
 	"strings"
 	"text/template"
 	"time"
+	"unicode"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -32,6 +33,11 @@ const defaultPlaceholder string = "default_placeholder"
 // needs no escaping to sit inside the message string. grep's own status is kept
 // so a report that could not be read is named rather than read as "no error".
 const mnstResultsFromExtended = `; _mnst_ec=\$?; _mnst_alloc=\$(grep -o 'Unable to allocate resources: [A-Za-z0-9 ,.()/_-]*' /logs/extended_results.json | head -n 1; exit \${PIPESTATUS[0]}); _mnst_grep=\$?; if [ \$_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ \$_mnst_grep -eq 0 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"': '"\$_mnst_alloc"'"}' > /logs/results.json; elif [ \$_mnst_grep -eq 1 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"'"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"' (extended results unreadable, grep exit '"\$_mnst_grep"')"}' > /logs/results.json; fi; exit \$_mnst_ec`
+
+// Exit code 3 is multiperf's HOST_KEY_REJECTED_EXIT_CODE. Its message is a
+// fixed phrase so a workflow can match it and treat the run as one that never
+// tested the nodes: a rejected key says nothing about node health.
+const mnstIperfResultsFromExtended = `; _mnst_ec=\$?; if [ \$_mnst_ec -eq 0 ]; then echo '{"result":"PASS","category":"SCREEN_TEST","message":""}' > /logs/results.json; elif [ \$_mnst_ec -eq 3 ]; then echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST SSH host key not trusted (exit code 3)"}' > /logs/results.json; else echo '{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code '"\$_mnst_ec"'"}' > /logs/results.json; fi; exit \$_mnst_ec`
 
 type MNSTConfig struct {
 	Iperf    MNSTIperfConfig    `toml:"iperf"`
@@ -169,6 +175,21 @@ type MNSTIperfConfig struct {
 	IperfImage        string `toml:"iperf_image"`
 	Tests             string `toml:"tests"`
 	WfrunTimeout      string `toml:"wfrun_timeout"`
+	// Absolute path, on the orchestrator node, of the SSH known-hosts file
+	// multiperf trusts. Empty keeps multiperf's default, ~/.ssh/known_hosts.
+	SSHKnownHosts string `toml:"ssh_known_hosts"`
+}
+
+// validateSSHKnownHostsPath keeps the path safe to splice into the
+// single-quoted shell command and to pass as an enroot src mount.
+func validateSSHKnownHostsPath(path string) error {
+	if !filepath.IsAbs(path) {
+		return fmt.Errorf("ssh_known_hosts %q must be an absolute path", path)
+	}
+	if strings.ContainsAny(path, "'\\:") || strings.ContainsFunc(path, unicode.IsSpace) {
+		return fmt.Errorf("ssh_known_hosts %q must not contain quotes, backslashes, colons, or whitespace", path)
+	}
+	return nil
 }
 
 func MNSTIperfConfigDefault(ctx workflow.Context, m *Module, config *MNSTIperfConfig) (*MNSTIperfConfig, error) {
@@ -194,8 +215,34 @@ func MNSTIperfConfigDefault(ctx workflow.Context, m *Module, config *MNSTIperfCo
 		if config.WfrunTimeout == "" || config.WfrunTimeout == defaultPlaceholder {
 			config.WfrunTimeout = m.mnstConfig.Iperf.WfrunTimeout
 		}
+		if config.SSHKnownHosts == "" || config.SSHKnownHosts == defaultPlaceholder {
+			config.SSHKnownHosts = m.mnstConfig.Iperf.SSHKnownHosts
+		}
 		return config, nil
 	}
+}
+
+// sshKnownHostsMount returns the enroot mount for the trust file, or "" when
+// the file is missing on the orchestrator node. A missing source would fail the
+// container start instead; without the mount, multiperf finds no file and
+// exits 3, the same signal as a rejected host key.
+func sshKnownHostsMount(ctx workflow.Context, m *Module, orchestratorNode *noderegistry.DatacenterNode, path string) (string, error) {
+	if err := validateSSHKnownHostsPath(path); err != nil {
+		return "", err
+	}
+	check, err := m.command.ExecuteCommand(ctx, command.ExecuteCommandArgs{
+		NodeID:  orchestratorNode.DatacenterNodeID,
+		Command: fmt.Sprintf("test -f '%s'", path),
+		Timeout: 15 * time.Second,
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to check for ssh_known_hosts file: %w", err)
+	}
+	if check.ExitCode != 0 {
+		workflow.GetLogger(ctx).Warn("ssh_known_hosts file missing on orchestrator node", "path", path, "node", orchestratorNode.DatacenterNodeID)
+		return "", nil
+	}
+	return path, nil
 }
 
 func MNSTIperfTestImpl(
@@ -252,6 +299,20 @@ func MNSTIperfTestImpl(
 		mounts = append(mounts, "/automation")
 	}
 
+	knownHostsArg := ""
+	if workflow.GetVersion(ctx, "mnst_iperf_ssh_known_hosts", workflow.DefaultVersion, 1) == 1 && config.SSHKnownHosts != "" {
+		knownHostsMount, mountErr := sshKnownHostsMount(ctx, m, orchestratorNode, config.SSHKnownHosts)
+		if mountErr != nil {
+			syslog_slice(ctx, m, args.Hosts, "MNST | Iperf End")
+			syslog(ctx, m, orchestratorNode, "MNST | Iperf End")
+			return nil, mountErr
+		}
+		if knownHostsMount != "" {
+			mounts = append(mounts, knownHostsMount)
+		}
+		knownHostsArg = fmt.Sprintf(" --ssh-known-hosts='%s'", config.SSHKnownHosts)
+	}
+
 	result, err := m.wfrunExecImpl(ctx, m, &wfrunExecArgs{
 		nodeID: NodeID(orchestratorNode.DatacenterNodeID),
 		config: args.ClusterConfig,
@@ -270,7 +331,7 @@ func MNSTIperfTestImpl(
 				--tests='%s' \
 				--output-file='/logs/extended_results.json' \
 				--startup-command='numactl --cpunodebind=0 --localalloc enroot start --mount="/tmp:/tmp" %s' \
-				--json`, datacenterNodesToCommaSeparated(args.Hosts), config.Tests, imageSqfs) + mnstResultsFromExtended,
+				--json%s`, datacenterNodesToCommaSeparated(args.Hosts), config.Tests, imageSqfs, knownHostsArg) + mnstIperfResultsFromExtended,
 			IgnoreOutput: true,
 		},
 	})

@@ -29,7 +29,7 @@ import (
 // noExtendedResults stands for a harness that died before writing its report.
 const noExtendedResults = "<no file>"
 
-// mnstResultsJSONFor renders mnstResultsFromExtended for a command exiting with
+// mnstResultsJSONFor renders a result wrapper for a command exiting with
 // exitCode, after the harness wrote extended ("{}" when empty, no file for
 // noExtendedResults), and returns the contents of the results.json it writes.
 //
@@ -37,7 +37,7 @@ const noExtendedResults = "<no file>"
 // double-quoted shell word, which is what consumes the backslashes. A change to
 // ToArgs' escaping fails this test. The re-parse only stands in for delivery,
 // so nothing here pins the ssh path itself.
-func mnstResultsJSONFor(t *testing.T, exitCode string, extended string) string {
+func mnstResultsJSONFor(t *testing.T, wrapper, exitCode, extended string) string {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -51,8 +51,8 @@ func mnstResultsJSONFor(t *testing.T, exitCode string, extended string) string {
 			t.Fatal(err)
 		}
 	}
-	snippet := strings.ReplaceAll(mnstResultsFromExtended, "/logs/extended_results.json", `"`+extendedPath+`"`)
-	if snippet == mnstResultsFromExtended {
+	snippet := strings.ReplaceAll(wrapper, "/logs/extended_results.json", `"`+extendedPath+`"`)
+	if wrapper == mnstResultsFromExtended && snippet == wrapper {
 		t.Fatal("extended results path substitution did not fire; the constant's path changed")
 	}
 	withExtended := snippet
@@ -161,6 +161,11 @@ func TestMNSTResultsFromExtendedReportsExitCode(t *testing.T) {
 			want:     `{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code 42"}`,
 		},
 		{
+			name:     "exit code 3 remains a generic failure outside iperf",
+			exitCode: "3",
+			want:     `{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code 3"}`,
+		},
+		{
 			name:     "success keeps an empty message",
 			exitCode: "0",
 			want:     `{"result":"PASS","category":"SCREEN_TEST","message":""}`,
@@ -172,8 +177,19 @@ func TestMNSTResultsFromExtendedReportsExitCode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := mnstResultsJSONFor(t, tt.exitCode, tt.extended); got != tt.want {
+			if got := mnstResultsJSONFor(t, mnstResultsFromExtended, tt.exitCode, tt.extended); got != tt.want {
 				t.Errorf("results.json =\n  %s\nwant\n  %s", got, tt.want)
+			}
+
+			iperfWant := fmt.Sprintf(`{"result":"FAIL","category":"SCREEN_TEST","message":"MNST exit code %s"}`, tt.exitCode)
+			switch tt.exitCode {
+			case "0":
+				iperfWant = `{"result":"PASS","category":"SCREEN_TEST","message":""}`
+			case "3":
+				iperfWant = `{"result":"FAIL","category":"SCREEN_TEST","message":"MNST SSH host key not trusted (exit code 3)"}`
+			}
+			if got := mnstResultsJSONFor(t, mnstIperfResultsFromExtended, tt.exitCode, tt.extended); got != iperfWant {
+				t.Errorf("iperf results.json =\n  %s\nwant\n  %s", got, iperfWant)
 			}
 		})
 	}
@@ -427,7 +443,7 @@ func TestMNSTIperfOrdering(t *testing.T) {
 					if mode == "mount absent" {
 						mounts = []string{}
 					}
-					if a.options.Timeout != duration || !reflect.DeepEqual(a.options.Mounts, mounts) || !strings.Contains(a.options.Command, "/tmp/breakfix-image-sqfs/image:tag.sqfs") || !strings.Contains(a.options.Command, "--targets='b,a'") || !a.options.IgnoreOutput {
+					if a.options.Timeout != duration || !reflect.DeepEqual(a.options.Mounts, mounts) || !strings.Contains(a.options.Command, "/tmp/breakfix-image-sqfs/image:tag.sqfs") || !strings.Contains(a.options.Command, "--targets='b,a'") || !strings.HasSuffix(a.options.Command, mnstIperfResultsFromExtended) || !a.options.IgnoreOutput {
 						t.Errorf("run=%+v", a.options)
 					}
 					if mode == "workload cancellation" {
@@ -525,5 +541,29 @@ func TestMNSTOperatorInputs(t *testing.T) {
 	}
 	if _, err := renderTemplate("{{.Missing}}", struct{}{}); err == nil || !strings.Contains(err.Error(), "failed to execute template") {
 		t.Errorf("execute=%v", err)
+	}
+}
+
+func TestValidateSSHKnownHostsPath(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		path    string
+		wantErr bool
+	}{
+		{path: "/etc/ssh/known_hosts_mnst"},
+		{path: "relative/known_hosts", wantErr: true},
+		{path: "/etc/it's", wantErr: true},
+		{path: "/etc/a:b", wantErr: true},
+		{path: `/etc/a\b`, wantErr: true},
+		{path: "/etc/a b", wantErr: true},
+		{path: "/etc/a\nb", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		err := validateSSHKnownHostsPath(tt.path)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("validateSSHKnownHostsPath(%q) error = %v, wantErr %v", tt.path, err, tt.wantErr)
+		}
 	}
 }
