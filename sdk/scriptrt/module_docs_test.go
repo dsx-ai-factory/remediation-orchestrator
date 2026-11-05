@@ -167,6 +167,55 @@ func TestJSONDocGenerator_NoLocationField(t *testing.T) {
 	}
 }
 
+func TestJSONDocGenerators_DeprecatedParameterIsOptional(t *testing.T) {
+	for name, generator := range map[string]DocGenerator{
+		"json":          JSONDocGenerator(),
+		"with_location": JSONDocWithLocationGenerator(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := NewRuntime(slogt.New(t))
+			modules := NewModules(WithModule("testmod", ModuleFunc("test module", func(s *Session, l *slog.Logger) StarDict {
+				return StarDict{
+					"lookup": MakeStarFn("Look up a node.", []Param{
+						{Name: "cluster_id", Doc: "Deprecated; ignored.", Deprecated: true},
+						{Name: "hostname", Doc: "Node hostname."},
+						{Name: "version", Doc: "Node version.", Optional: true, Default: 0},
+					}, []Return{}, func(t *starlark.Thread, hostname string, version int) error {
+						return nil
+					}),
+				}
+			})))
+			rt.LoadModules(modules)
+
+			docs, err := GenerateModuleDocs(rt, generator)
+			if err != nil {
+				t.Fatalf("failed to generate docs: %v", err)
+			}
+
+			var parsed StarDocs
+			if err := json.Unmarshal([]byte(docs), &parsed); err != nil {
+				t.Fatalf("failed to parse docs JSON: %v", err)
+			}
+			for _, module := range parsed {
+				if module.Name != "testmod" {
+					continue
+				}
+				if len(module.Functions) != 1 || len(module.Functions[0].Params) != 3 {
+					t.Fatalf("expected lookup with three parameters, got %+v", module.Functions)
+				}
+				for _, param := range module.Functions[0].Params {
+					wantOptional := param.Name != "hostname"
+					if param.Optional == nil || *param.Optional != wantOptional {
+						t.Errorf("parameter %s: optional = %v, want %v", param.Name, param.Optional, wantOptional)
+					}
+				}
+				return
+			}
+			t.Fatal("expected testmod in generated docs")
+		})
+	}
+}
+
 func TestCoreBuiltinModulesInJSONDocs(t *testing.T) {
 	rt := NewRuntime(slogt.New(t))
 	rt.LoadModules(NewModules())

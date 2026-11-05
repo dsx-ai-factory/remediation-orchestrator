@@ -568,10 +568,11 @@ func (g *jsonDocGenerator) generateFnDoc(rt *Runtime, name string, fn StarFn, re
 	}
 	params := make([]StarGenericDoc, 0)
 	for _, param := range paramTypes {
+		optional := param.Optional || param.Deprecated
 		params = append(params, StarGenericDoc{
 			Name:     param.Name,
 			Type:     rewriteType(param.Type),
-			Optional: &param.Optional,
+			Optional: &optional,
 			Doc:      param.Doc,
 		})
 	}
@@ -714,10 +715,11 @@ func (g *jsonDocWithLocationGenerator) generateFnDoc(rt *Runtime, name string, f
 	}
 	params := make([]StarGenericDoc, 0)
 	for _, param := range paramTypes {
+		optional := param.Optional || param.Deprecated
 		params = append(params, StarGenericDoc{
 			Name:     param.Name,
 			Type:     rewriteType(param.Type),
-			Optional: &param.Optional,
+			Optional: &optional,
 			Doc:      param.Doc,
 		})
 	}
