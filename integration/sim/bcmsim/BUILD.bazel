@@ -8,7 +8,9 @@ go_library(
     name = "bcmsim",
     srcs = [
         "bcm_simulator.go",
+        "fixture.go",
         "integration_helpers.go",
+        "seed.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/bcmsim",
     visibility = ["//visibility:public"],

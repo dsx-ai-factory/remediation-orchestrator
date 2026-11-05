@@ -130,3 +130,18 @@ func TestServeHTTP(t *testing.T) {
 		})
 	}
 }
+
+func TestFixtureReceiptsDoNotStopScheduledReads(t *testing.T) {
+	f := &Fixture{simulator: New()}
+	for i := 0; i < 300; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/json", strings.NewReader(`{"service":"cmdevice","call":"getCategories","args":[]}`))
+		res := httptest.NewRecorder()
+		f.ServeHTTP(res, req)
+		if res.Code != 200 {
+			t.Fatalf("request %d: status %d", i, res.Code)
+		}
+	}
+	if len(f.requests) != 256 {
+		t.Fatalf("receipts=%d", len(f.requests))
+	}
+}

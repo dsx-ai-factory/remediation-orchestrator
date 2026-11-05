@@ -28,7 +28,10 @@ go_library(
 go_test(
     name = "redfish_test",
     size = "small",
-    srcs = ["redfish_test.go"],
+    srcs = [
+        "endpoint_test.go",
+        "redfish_test.go",
+    ],
     embed = [":redfish"],
     deps = [
         "//modules/ssh",

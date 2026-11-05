@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -396,6 +397,28 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	}
 }
 
+// directEndpoint accepts a host or host:port while keeping HTTPS mandatory.
+func directEndpoint(target string) (string, error) {
+	if target == "" || strings.ContainsAny(target, "/?#@ \t\r\n") {
+		return "", fmt.Errorf("Redfish target must be a host or host:port")
+	}
+	host, port := target, "443"
+	if ip := net.ParseIP(strings.Trim(target, "[]")); ip != nil {
+		host = ip.String()
+	} else if strings.Contains(target, ":") {
+		var err error
+		host, port, err = net.SplitHostPort(target)
+		if err != nil {
+			return "", fmt.Errorf("invalid Redfish target: %w", err)
+		}
+	}
+	n, err := strconv.Atoi(port)
+	if host == "" || strings.ContainsAny(host, "[]") || err != nil || n < 1 || n > 65535 {
+		return "", fmt.Errorf("invalid Redfish target host or port")
+	}
+	return "https://" + net.JoinHostPort(host, port), nil
+}
+
 // makeClient creates a new Redfish API client using the provided target host, credentials, and an optional listener.
 func makeClient(target, username, password string, listener net.Listener) (*gofish.APIClient, error) {
 	var httpClient *http.Client
@@ -438,7 +461,11 @@ func makeClient(target, username, password string, listener net.Listener) (*gofi
 			Timeout: 30 * time.Second,
 		}
 		// Update the endpoint to use the target host and port
-		redfishEndpoint = fmt.Sprintf("https://%s:%d", target, 443) // Assuming default port for now
+		endpoint, err := directEndpoint(target)
+		if err != nil {
+			return nil, err
+		}
+		redfishEndpoint = endpoint
 	}
 
 	client_config := gofish.ClientConfig{
