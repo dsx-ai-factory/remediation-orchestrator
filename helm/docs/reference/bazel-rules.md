@@ -326,8 +326,8 @@ The flags have these meanings:
 | `--chart-prefix` | Prefix of each chart repository; default `<registry>/charts` |
 | `--bundle-repository` | Also push the root index to this repository |
 | `--bundle-tag` | Root index tag; default the charts' shared version in tag form, then `-bundled` with an image or `-charts` without (see above); refused without `--bundle-repository` |
-| `--plain-http` | Use HTTP for every registry: `--plain-http` for `oras resolve`, `--to-plain-http` for `oras cp` |
-| `--registry-config` | ORAS authentication file for every registry: `--registry-config` for `oras resolve`, `--to-registry-config` for `oras cp` |
+| `--plain-http` | Use HTTP for every registry: `--plain-http` for `oras resolve` and `oras manifest fetch`, `--to-plain-http` for `oras cp` |
+| `--registry-config` | ORAS authentication file for every registry: `--registry-config` for `oras resolve` and `oras manifest fetch`, `--to-registry-config` for `oras cp` |
 | `--force` | Overwrite destination tags that hold other digests |
 | `--dry-run` | Print the plan; contact no registry and sign nothing |
 | `--summary-json` | Write the published references and digests as JSON |
@@ -375,11 +375,18 @@ A run takes these steps and stops at the first failure, which prints
    or repository and marks a tag that holds the child's digest `unchanged`. If any tag holds
    another digest, the run lists every such tag and pushes nothing, unless `--force`
    marks them `overwritten`. Any other resolve failure, such as a refused login or a
-   server error, stops the run.
+   server error, stops the run. When the image tag already holds the image's digest, the
+   run then verifies the image, as described below, before it pushes anything.
 5. Push the image, then each chart, then the root index with
    `oras cp --from-oci-layout <layout>@<digest> <reference>`. Resolve each tag again to
-   confirm the pushed digest. The image goes first because image-pinned charts reference
-   it.
+   confirm the pushed digest. A pushed or overwritten image is verified before any chart.
+   The image goes first because image-pinned charts reference it.
+
+To verify the image, the run fetches its root manifest and, through the bundle's own
+image indexes, each platform manifest by digest with `oras manifest fetch`. Each fetch
+must return bytes whose SHA-256 digest is the expected one. Manifests whose platform OS
+is `unknown`, such as attestations, are skipped, and no configs or layers are fetched.
+A missing or different manifest stops the run, and the run does not repair it.
 
 Each destination prints one line on standard output:
 `<kind> <reference> <digest> <pushed|unchanged|overwritten>`. A failed push leaves

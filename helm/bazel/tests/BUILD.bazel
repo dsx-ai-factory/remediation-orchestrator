@@ -201,6 +201,15 @@ py_library(
     deps = ["@rules_python//python/runfiles"],
 )
 
+# Loopback OCI registry for publisher tests; public so other modules can import it as registry.
+py_library(
+    name = "registry",
+    testonly = True,
+    srcs = ["registry.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
+
 # Publishers of the image bundles, for publish_test.
 nro_oci_publish(
     name = "bundle_pinned_publish",
@@ -212,6 +221,8 @@ nro_oci_publish(
     bundle = ":bundle_with_manifest",
 )
 
+# Runs the generated publish launchers against the shared loopback registry, then
+# pulls with pinned Helm 4 and Helm 3 and checks offline Cosign signatures.
 py_test(
     name = "publish_test",
     size = "medium",
@@ -242,5 +253,8 @@ py_test(
     },
     python_version = "3.12",
     tags = ["block-network"],
-    deps = [":support"],
+    deps = [
+        ":registry",
+        ":support",
+    ],
 )

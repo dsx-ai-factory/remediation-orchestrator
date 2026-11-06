@@ -123,7 +123,7 @@ Each target runs one part of `//...`. Finish with `bazel test //...`.
 | `scripts/nro_helm/gates.py`, or hooks and `needs:` in `helmfile/helmfile.yaml.gotmpl` | `bazel test //:readiness_gates_test` |
 | The Helmfile, its state, values templates or the lock | `bazel test //:validate_test` |
 | A tool version or `tests/nrotest/` | `bazel test //...`, since every suite depends on them |
-| `bazel/defs.bzl`, `bazel/BUILD.bazel`, `bazel/private/BUILD.bazel`, `bazel/private/*.bzl`, `bazel/private/chart.*`, `bazel/private/oci.*`, `bazel/private/oci_spec.py`, `bazel/tests/fixtures.bzl`, `bazel/tests/image_fixture.py`, `bazel/tests/support.py` or the chart artifact targets | `bazel test //bazel/private:chart_test //bazel/tests:artifacts_test //bazel/tests:publish_test` |
+| `bazel/defs.bzl`, `bazel/BUILD.bazel`, `bazel/oci_spec.py`, `bazel/private/BUILD.bazel`, `bazel/private/*.bzl`, `bazel/private/chart.*`, `bazel/private/oci.*`, `bazel/tests/fixtures.bzl`, `bazel/tests/image_fixture.py`, `bazel/tests/support.py` or the chart artifact targets | `bazel test //bazel/private:chart_test //bazel/tests:artifacts_test //bazel/tests:publish_test` |
 | `bazel/private/launchers.bzl`, `bazel/private/attest.py`, `bazel/private/publish.py`, or a signing or publish target | `bazel test //bazel/tests:publish_test` |
 
 After an artifact rule change, also run `bazel build //:charts_with_image_bundle` from

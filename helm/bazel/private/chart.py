@@ -23,14 +23,8 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from oci_spec import SHA256, digest_version, read_root, version_tag
+from oci_spec import SEMVER, SHA256, digest_version, read_root, version_tag
 
-# The semver.org version grammar, with ASCII classes.
-SEMVER = re.compile(
-    r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
-    r"(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?"
-    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
-)
 # A full SHA-1 or SHA-256 Git object name, as git rev-parse HEAD prints it.
 REVISION = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 REVISION_ANNOTATION = "org.opencontainers.image.revision"

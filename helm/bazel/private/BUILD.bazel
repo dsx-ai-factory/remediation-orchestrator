@@ -24,13 +24,6 @@ py_test(
     ],
 )
 
-# The bundle format's identifiers, shared by its writer and launchers.
-py_library(
-    name = "oci_spec",
-    srcs = ["oci_spec.py"],
-    imports = ["."],
-)
-
 # The build actions behind nro_helm_package and the OCI rules, run as exec tools.
 # Pinned to Python 3.12 so the outputs do not change with the root module's
 # default Python.
@@ -38,7 +31,7 @@ py_binary(
     name = "chart",
     srcs = ["chart.py"],
     python_version = "3.12",
-    deps = [":oci_spec"],
+    deps = ["//bazel:oci_spec"],
 )
 
 # artifacts_test runs this writer from its runfiles. Bazel would apply the
@@ -49,7 +42,7 @@ py_binary(
     srcs = ["oci.py"],
     legacy_create_init = 0,
     python_version = "3.12",
-    deps = [":oci_spec"],
+    deps = ["//bazel:oci_spec"],
 )
 
 # chart.py's chart versions, stable status parsing, revision annotation and values
@@ -64,7 +57,7 @@ py_test(
     tags = ["block-network"],
     deps = [
         ":chart",
-        ":oci_spec",
+        "//bazel:oci_spec",
         "@rules_python//python/runfiles",
     ],
 )
@@ -91,7 +84,7 @@ py_library(
     imports = ["."],
     visibility = ["//visibility:public"],
     deps = [
-        ":oci_spec",
+        "//bazel:oci_spec",
         "@rules_python//python/runfiles",
     ],
 )
@@ -105,6 +98,6 @@ py_library(
     visibility = ["//visibility:public"],
     deps = [
         ":attest",
-        ":oci_spec",
+        "//bazel:oci_spec",
     ],
 )

@@ -9,6 +9,7 @@ section of docs/reference/bazel-rules.md.
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -223,6 +224,34 @@ class Oras:
         if result.returncode != 0:
             raise Refused(f"oras cp to {reference} failed: {(result.stderr or result.stdout).strip()}")
 
+    def fetch_manifest(self, reference):
+        """The exact bytes a digest-qualified manifest reference serves; refuses one the registry cannot serve."""
+        # Binary capture: text mode would normalize the bytes this caller hashes.
+        command = [self.path, "manifest", "fetch", *self.resolve_options, "--output", "-", reference]
+        result = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL)
+        if result.returncode != 0:
+            raise Refused(f"oras manifest fetch {reference} failed: {result.stderr.decode(errors='replace').strip()}")
+        return result.stdout
+
+
+def verify_image(client, layout, destination):
+    """Requires the image repository to serve the expected root and every non-unknown platform manifest.
+
+    Walks the expected local manifests, not remote JSON, and fetches manifests only, by digest.
+    """
+    pending, seen = [destination.digest], set()
+    while pending:
+        digest = pending.pop()
+        if digest in seen:
+            continue
+        seen.add(digest)
+        reference = f"{destination.repository}@{digest}"
+        if "sha256:" + hashlib.sha256(client.fetch_manifest(reference)).hexdigest() != digest:
+            raise Refused(f"{reference} serves bytes that do not match its digest")
+        document = json.loads((Path(layout) / "blobs/sha256" / digest.removeprefix("sha256:")).read_bytes())
+        children = document.get("manifests", [])
+        pending += [child["digest"] for child in children if (child.get("platform") or {}).get("os") != "unknown"]
+
 
 def summary(root, destinations, signature):
     result = {"root": root, "image": None, "charts": [], "bundle": None, "signature": signature}
@@ -236,11 +265,20 @@ def summary(root, destinations, signature):
 
 
 def publish(*, oras, cosign, statement, layout, digest):
+    """Resolves the launcher's runfile inputs, then publishes them with this process's command-line arguments."""
     layout, paths = bundle_inputs(layout=layout, oras=oras, cosign=cosign, statement=statement, digest=digest)
-    oras, cosign, statement = paths["oras"], paths["cosign"], paths["statement"]
-    root, index = check_subject(statement, layout, paths["digest"])
+    publish_paths(
+        oras=paths["oras"],
+        cosign=paths["cosign"],
+        statement=paths["statement"],
+        layout=layout,
+        digest=paths["digest"],
+        arguments=sys.argv[1:],
+    )
 
-    arguments = sys.argv[1:]
+
+def parse_arguments(arguments):
+    """The parsed launcher arguments, the Cosign arguments after --, and the signature path or None."""
     cosign_arguments = []
     if "--" in arguments:
         separator = arguments.index("--")
@@ -254,30 +292,27 @@ def publish(*, oras, cosign, statement, layout, digest):
             raise Refused("--sign needs Cosign's --bundle <path> after --")
     elif cosign_arguments:
         raise Refused("arguments after -- go to cosign attest-blob and need --sign")
-    destinations = plan(args, root, index)
+    return args, cosign_arguments, signature
 
-    enter_working_directory()
-    if signature and args.summary_json and Path(args.summary_json).resolve() == Path(signature).resolve():
-        raise Refused("--summary-json and Cosign's --bundle must name different files")
-    if args.dry_run:
-        for destination in destinations:
-            print(f"plan {destination.kind}: {destination.digest} -> {destination.reference}")
-        if args.sign:
-            print(f"plan signature: cosign attest-blob writes {signature}")
-        return
 
-    if args.sign:
-        print(f"signing the provenance of bundle root {root} with cosign attest-blob", file=sys.stderr)
-        before = file_identity(signature)
-        status = attest_blob(cosign, statement, cosign_arguments)
-        if status != 0:
-            raise Refused(f"cosign attest-blob failed with exit status {status}; nothing was published")
-        after = file_identity(signature)
-        if after is None or after == before:
-            raise Refused(f"cosign attest-blob exited 0 but did not write {signature}; nothing was published")
-        check_signed(signature, statement)
+def sign(cosign, statement, cosign_arguments, signature, root):
+    """Signs the provenance statement with cosign attest-blob and checks the written signature."""
+    print(f"signing the provenance of bundle root {root} with cosign attest-blob", file=sys.stderr)
+    before = file_identity(signature)
+    status = attest_blob(cosign, statement, cosign_arguments)
+    if status != 0:
+        raise Refused(f"cosign attest-blob failed with exit status {status}; nothing was published")
+    after = file_identity(signature)
+    if after is None or after == before:
+        raise Refused(f"cosign attest-blob exited 0 but did not write {signature}; nothing was published")
+    check_signed(signature, statement)
 
-    client = Oras(oras, args.plain_http, args.registry_config)
+
+def preflight(client, layout, destinations, force):
+    """Sets each destination's status from what its tag holds; refuses conflicts without force.
+
+    Then verifies an image that its tag already holds, before any copy, so a damaged one is never repaired.
+    """
     conflicts = []
     for destination in destinations:
         existing = client.resolve(destination.reference)
@@ -288,19 +323,60 @@ def publish(*, oras, cosign, statement, layout, digest):
         else:
             destination.status = "overwritten"
             conflicts.append(f"{destination.reference} holds {existing}, not {destination.digest}")
-    if conflicts and not args.force:
+    if conflicts and not force:
         raise Refused(
             "nothing was published; these tags hold other digests (--force overwrites them): " + "; ".join(conflicts)
         )
+    for destination in destinations:
+        if destination.kind == "image" and destination.status == "unchanged":
+            verify_image(client, layout, destination)
 
+
+def copy_all(client, layout, destinations):
+    """Copies each destination that is not unchanged and checks that its tag then holds the digest.
+
+    A copied image is verified before any later destination is copied.
+    """
     for destination in destinations:
         if destination.status != "unchanged":
             client.copy(layout, destination.digest, destination.reference)
             pushed = client.resolve(destination.reference)
             if pushed != destination.digest:
                 raise Refused(f"{destination.reference} resolves to {pushed} after the copy, not {destination.digest}")
+            if destination.kind == "image":
+                verify_image(client, layout, destination)
         print(f"{destination.kind} {destination.reference} {destination.digest} {destination.status}")
 
+
+def print_plan(destinations, signature):
+    """Prints each destination and any signature that a dry run would publish, without contacting a registry."""
+    for destination in destinations:
+        print(f"plan {destination.kind}: {destination.digest} -> {destination.reference}")
+    if signature:
+        print(f"plan signature: cosign attest-blob writes {signature}")
+
+
+def publish_paths(*, oras, cosign, statement, layout, digest, arguments):
+    """Publishes a bundle from explicit paths; arguments are the launcher's command-line arguments.
+
+    cosign may be None for a caller that never passes --sign.
+    """
+    root, index = check_subject(statement, layout, digest)
+    args, cosign_arguments, signature = parse_arguments(arguments)
+    destinations = plan(args, root, index)
+
+    enter_working_directory()
+    if signature and args.summary_json and Path(args.summary_json).resolve() == Path(signature).resolve():
+        raise Refused("--summary-json and Cosign's --bundle must name different files")
+    if args.dry_run:
+        print_plan(destinations, signature)
+        return
+    if args.sign:
+        sign(cosign, statement, cosign_arguments, signature, root)
+
+    client = Oras(oras, args.plain_http, args.registry_config)
+    preflight(client, layout, destinations, args.force)
+    copy_all(client, layout, destinations)
     if args.summary_json:
         path = Path(args.summary_json)
         path.parent.mkdir(parents=True, exist_ok=True)

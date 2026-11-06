@@ -1,8 +1,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+load("@rules_python//python:defs.bzl", "py_library")
+
 # Bazel support files for the nro_helm module: the tool lock that the
-# nro_helm_tools hub reads, the upstream chart extension and the public rules
-# in defs.bzl.
+# nro_helm_tools hub reads, the upstream chart extension, the public rules
+# in defs.bzl and the shared oci_spec library.
 
 exports_files(["tools.lock.json"])
+
+# Shared OCI bundle identifiers and version rules for writers and external consumers.
+py_library(
+    name = "oci_spec",
+    srcs = ["oci_spec.py"],
+    imports = ["."],
+    visibility = ["//visibility:public"],
+)
