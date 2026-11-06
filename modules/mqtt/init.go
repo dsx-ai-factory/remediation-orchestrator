@@ -4,12 +4,40 @@
 package mqtt
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+
+	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
+	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
 
 func init() {
+	modules.RegisterConstruct(moduleName, func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
+		ss, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
+		if err != nil {
+			return nil, fmt.Errorf("mqtt module requires the signalstore module: %w", err)
+		}
+		var opts []Option
+		// Workflow-side and metadata-only builds carry no store or runtime, so
+		// they have nothing to start a machine-state workflow with.
+		if infra.Store != nil && infra.Runtime != nil {
+			if infra.TenantWorkflowExecutor == nil {
+				return nil, errors.New("mqtt module requires a tenant workflow executor to start machine-state workflows")
+			}
+			executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+				return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
+			}
+			opts = append(opts, WithMachineStateWorkflowStarter(infra.Store, w.TaskQueue(), executeWorkflow))
+		}
+		return NewModule(cfg, w, ss, infra.Logger, opts...)
+	})
 	// Tenant creation needs the parser even though the wizard has no MQTT form.
 	modules.RegisterModuleDescriptor(moduleName, modules.ModuleRegistration{
 		ParseConfig: func(raw json.RawMessage) (modules.ModuleConfig, error) {

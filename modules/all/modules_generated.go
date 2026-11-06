@@ -43,6 +43,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nebius"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"

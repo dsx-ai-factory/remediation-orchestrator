@@ -15,7 +15,6 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
@@ -115,8 +114,8 @@ func resolveClusterID(p *ParsedTOMLConfig) string {
 // ValidateConfiguredModuleConfigs applies the same typed decoding and
 // ModuleConfig checks used by the runtime loader to every recognized
 // [modules] table. A table with a registered constructor, or a member of a
-// registered family, validates through the registry, and the validator map
-// covers the rest. Unknown tables are left opaque for extension modules.
+// registered family, validates through the registry. Other tables are left
+// opaque for extension modules.
 func ValidateConfiguredModuleConfigs(config *ParsedTOMLConfig) error {
 	names := make([]string, 0, len(config.modules))
 	for name := range config.modules {
@@ -132,37 +131,15 @@ func ValidateConfiguredModuleConfigs(config *ParsedTOMLConfig) error {
 	return nil
 }
 
-func validateModuleConfig[C modules.ModuleConfig](config *ParsedTOMLConfig, name string) error {
-	_, err := getConfig[C](config, name)
-	return err
-}
-
-type moduleConfigValidator func(*ParsedTOMLConfig, string) error
-
-// staticModuleConfigValidators maps each [modules.<name>] table a spec decodes
-// with a typed config to its validator, so onboarding rejects an invalid table
-// before the loader does.
-//
-// TODO: delete this map once every module registers through RegisterConstruct.
-// A table that is neither registered, a member of a registered family, nor in
-// this map is not validated at onboarding.
-var staticModuleConfigValidators = map[string]moduleConfigValidator{
-	"mqtt": validateModuleConfig[mqtt.ModuleConfig],
-}
-
+// validateConfiguredModuleConfig validates a table the way the loader decodes
+// it. A table that is neither registered nor a member of a registered family
+// belongs to an extension, which onboarding does not validate.
 func validateConfiguredModuleConfig(config *ParsedTOMLConfig, name string) error {
 	if r, ok := modules.LookupConstruct(name); ok {
 		return validateRegistered(config, r)
 	}
-	validate, ok := staticModuleConfigValidators[name]
-	if !ok {
-		if family, isMember := familyFor(name); isMember {
-			return validateRegistered(config, family.Instance(name))
-		}
-		return nil
-	}
-	if err := validate(config, name); err != nil {
-		return fmt.Errorf("module config %q: %w", name, err)
+	if family, isMember := familyFor(name); isMember {
+		return validateRegistered(config, family.Instance(name))
 	}
 	return nil
 }

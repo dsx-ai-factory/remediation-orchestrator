@@ -341,7 +341,6 @@ const (
 	ScreenTestContractOptionsKey = "contract"
 
 	// ModuleName is the screentest module's name in the dynamic module loader.
-	// Must match the spec name in moduleloader.defaultModuleSpecConstructors.
 	ModuleName = "screentest"
 
 	ScreenTestOrchestrationWorkflowName = workflownames.ScreenTestOrchestration

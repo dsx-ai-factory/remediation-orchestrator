@@ -45,6 +45,7 @@ go_library(
         "//modules/metrics",
         "//modules/modelrec",
         "//modules/monitor",
+        "//modules/mqtt",
         "//modules/nautobot",
         "//modules/nebius",
         "//modules/nico",

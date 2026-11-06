@@ -23,13 +23,8 @@ import (
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
-	"go.temporal.io/sdk/client"
-
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
-	signalstoremod "github.com/dsx-ai-factory/remediation-orchestrator/modules/signalstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/hostinventory"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/mcpserver"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
@@ -157,9 +152,9 @@ func parseDynamicDefinitionOptions(opts ...DynamicDefinitionOption) dynamicDefin
 	return parsedOpts
 }
 
-// moduleSpecs returns the specs for one config: the default and additional
-// hand-written specs, one per registered constructor, and one per configured
-// table of a registered family that has no exact spec.
+// moduleSpecs returns the specs for one config: the additional hand-written
+// specs, one per registered constructor, and one per configured table of a
+// registered family that has no exact spec.
 func moduleSpecs(
 	parsed *ParsedTOMLConfig,
 	infra ModuleInfra,
@@ -173,7 +168,7 @@ func moduleSpecs(
 	infra.WarnUnresolvedName = infra.unresolvedNameWarning(parsed)
 
 	moduleSpecs := []modules.ModuleSpec{}
-	for _, msc := range slices.Concat(defaultModuleSpecConstructors, additionalModuleSpecConstructors) {
+	for _, msc := range additionalModuleSpecConstructors {
 		moduleSpecs = append(moduleSpecs, msc(parsed, infra))
 	}
 	registry := registrySpecs(parsed, infra)
@@ -182,30 +177,9 @@ func moduleSpecs(
 		exact[spec.Name] = true
 	}
 	registry = append(registry, registeredFamilySpecs(parsed, infra, exact)...)
-	// mergeSpecs refuses a name that is both listed here and registered
-	// through RegisterConstruct.
+	// mergeSpecs refuses a name that is both passed as an additional spec and
+	// registered through RegisterConstruct.
 	return mergeSpecs(moduleSpecs, registry)
-}
-
-// defaultModuleSpecConstructors builds the modules that do not register
-// themselves. Both loaders read it and merge the registry's specs in after it.
-// ModuleInfra carries what differs between them.
-// TODO: delete once every module registers itself.
-var defaultModuleSpecConstructors = []ModuleSpecConstructor{
-	NewModuleSpec("mqtt", func(cfg *mqtt.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		signalstoreModule, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
-		if err != nil {
-			return nil, fmt.Errorf("mqtt module requires the signalstore module: %w", err)
-		}
-		opts := []mqtt.Option{}
-		if infra.Store != nil && infra.Runtime != nil && infra.TenantWorkflowExecutor != nil {
-			executeWorkflow := func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
-				return infra.MaestroCtx(ctx, w).ExecuteWorkflow(ctx, req)
-			}
-			opts = append(opts, mqtt.WithMachineStateWorkflowStarter(infra.Store, w.TaskQueue(), executeWorkflow))
-		}
-		return mqtt.NewModule(cfg, w, signalstoreModule, infra.Logger, opts...)
-	}),
 }
 
 // NewModuleSpecNoConfig requires the module to be present in the TOML config

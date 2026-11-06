@@ -24,8 +24,6 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//modules",
-        "//modules/mqtt",
-        "//modules/signalstore",
         "//modules/slurm",
         "//modules/temporal",
         "//sdk/auth/authz",
