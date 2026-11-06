@@ -780,6 +780,21 @@ const MonacoInput = React.memo(({ onEditorReady, onSubmit, onError }) => {
                 padding: { top: 0, bottom: 0 },
             })
 
+            // Keep signature help above suggestions inside the editor's shadow root.
+            const popupStyles = document.createElement('style')
+            popupStyles.textContent = `
+                @supports (bottom: anchor(top)) {
+                    .monaco-editor { anchor-scope: --repl-suggestions; }
+                    .suggest-widget.visible { anchor-name: --repl-suggestions; }
+                    .monaco-editor:has(.suggest-widget.visible) .parameter-hints-widget.visible {
+                        position-anchor: --repl-suggestions;
+                        top: auto !important;
+                        bottom: calc(anchor(top) + 4px);
+                    }
+                }
+            `
+            editor.getDomNode().append(popupStyles)
+
             // Auto-resize editor height based on content.
             // Max height is calculated from available viewport space,
             // reserving room for the toolbar, hint text, and some messages.
