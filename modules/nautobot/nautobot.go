@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +55,7 @@ const (
 	addTagStarFn          = "add_tag"
 	dcimGetStarFn         = "dcim_get"
 	dcimSearchStarFn      = "dcim_search"
+	getDeviceScopeStarFn  = "get_device_scope"
 	getNvlinkDomainStarFn = "get_nvlink_domain"
 	graphqlStarFn         = "graphql"
 	onTargetStarFn        = "on_target"
@@ -116,6 +119,9 @@ type Module struct {
 	pollInterval time.Duration
 	topology     *topologyProvider
 	registry     *registryProvider
+	// deviceScope is the resolved [modules.nautobot] vlans and compute
+	// models; nil when the config declares no vlans.
+	deviceScope *DeviceScope
 
 	dcimGetFn          temporalutil.ExecuteActivityFunc[dcimGetArgs, dcimGetResult]
 	dcimSearchFn       temporalutil.ExecuteActivityFunc[dcimSearchArgs, dcimSearchResult]
@@ -163,7 +169,10 @@ func (mc ModuleConfig) Validate() error {
 			return fmt.Errorf("poll_interval must be at least %v", minPollInterval)
 		}
 	}
-	if mc.TopologyConfig != nil || mc.RegistryConfig != nil {
+	// len(mc.Vlans) > 0 keeps Validate aligned with NewModule, which resolves
+	// the scope for the get_device_scope binding whenever vlans are declared,
+	// with or without a topology or registry consumer.
+	if mc.TopologyConfig != nil || mc.RegistryConfig != nil || len(mc.Vlans) > 0 {
 		if _, _, err := mc.deviceScope(); err != nil {
 			return err
 		}
@@ -216,6 +225,18 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, dbPool *pgxpool
 	}
 
 	m := &Module{activities: a}
+
+	// Resolved eagerly so a bad scope fails at load, and so the Starlark
+	// binding can exist whenever vlans are declared, whether or not the
+	// topology or registry provider consumes them.
+	if len(mc.Vlans) > 0 {
+		vlans, computeModels, scopeErr := mc.deviceScope()
+		if scopeErr != nil {
+			return nil, scopeErr
+		}
+		models := slices.Sorted(maps.Keys(computeModels))
+		m.deviceScope = &DeviceScope{Vlans: vlans, ComputeModels: models}
+	}
 
 	if mc.TopologyConfig != nil {
 		m.topology, err = newTopologyProvider(a, dbPool, mc)
@@ -308,6 +329,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("A DCIM device.", &DcimDevice{}),
 		scriptrt.MakeStarType("A NVLink domain.", &NvlinkDomain{}),
 		scriptrt.MakeStarType("A Filterable object.", &Filterable{}),
+		scriptrt.MakeStarType("The deployment's Nautobot device scope.", &DeviceScope{}),
 	}
 }
 
@@ -377,7 +399,51 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 			scriptrt.AllowDuringValidation(),
 		),
+		getDeviceScopeStarFn: scriptrt.MakeStarFn(
+			"This deployment's Nautobot device scope from [modules.nautobot]: the untagged "+
+				"VLANs that mark devices as this deployment's, and the device_type models that "+
+				"count as compute (compute_models, or the built-in default). Scripts querying "+
+				"Nautobot directly (nautobot.graphql) should scope with these instead of "+
+				"hard-coding VLANs or models, so their device set cannot drift from the "+
+				"topology and registry providers'.\n\n"+
+				"Example:\n\n"+
+				"    scope = nautobot.get_device_scope()\n"+
+				"    data = nautobot.graphql(query, variables = {\"vlans\": scope.vlans})",
+			[]scriptrt.Param{},
+			[]scriptrt.Return{
+				{Name: "scope", Doc: "DeviceScope with .vlans and .compute_models."},
+			},
+			m.GetDeviceScope,
+		),
 	}
+}
+
+// recordedDeviceScope is the SideEffect payload for GetDeviceScope. Configured
+// is recorded alongside the scope because a nil scope would decode into a zero
+// DeviceScope and read as a real, empty answer.
+type recordedDeviceScope struct {
+	Configured bool         `json:"configured"`
+	Scope      *DeviceScope `json:"scope,omitempty"`
+}
+
+// GetDeviceScope records the configured scope through a SideEffect so a
+// replay sees the values the original run used, not the process's current
+// config — including whether a scope existed at all, so a config change
+// cannot flip a recorded answer into an error (or the reverse) on replay.
+// The binding exists on every deployment so one script runs anywhere; a
+// deployment without a scope errors here, naming the config to set.
+func (m *Module) GetDeviceScope(ctx workflow.Context) (*DeviceScope, error) {
+	var recorded recordedDeviceScope
+	encoded := workflow.SideEffect(ctx, func(workflow.Context) interface{} {
+		return recordedDeviceScope{Configured: m.deviceScope != nil, Scope: m.deviceScope}
+	})
+	if err := encoded.Get(&recorded); err != nil {
+		return nil, fmt.Errorf("failed to get device scope from SideEffect: %w", err)
+	}
+	if !recorded.Configured {
+		return nil, errors.New("no device scope is configured for this deployment; set [modules.nautobot].vlans")
+	}
+	return recorded.Scope, nil
 }
 
 func (m *Module) DcimGet(ctx workflow.Context, id string) (*DcimDevice, error) {

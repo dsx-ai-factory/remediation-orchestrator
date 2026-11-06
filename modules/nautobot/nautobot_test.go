@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -263,6 +264,71 @@ func TestNautobot_Workflows_Passing(t *testing.T) {
 	}
 
 	runWorkflowTableTests(t, tests)
+}
+
+// Covers the only path a script executes: the SideEffect round trip with a
+// configured scope, and the config-naming error without one. The binding
+// itself exists on every deployment so one script runs anywhere.
+func TestNautobot_GetDeviceScope(t *testing.T) {
+	mockW := worker.NewMockWorker()
+	mockS := mockstore.NewMockStore(mockstore.MockStoreData{})
+	newModule := func(vlans []string) *Module {
+		mock := NewNautobotMockServer(t)
+		server := mock.Start()
+		t.Cleanup(mock.Close)
+		m, err := NewModule(
+			&ModuleConfig{URL: server.URL, Token: testToken, Vlans: vlans},
+			mockW, mockS, nil, mockW.TaskQueue(),
+			func(context.Context, core.WorkflowExecutionRequest) (client.WorkflowRun, error) { return nil, nil },
+			func(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error) {
+				return nil, nil
+			},
+		)
+		if err != nil {
+			t.Fatalf("NewModule() error = %v", err)
+		}
+		return m
+	}
+	scoped := newModule([]string{"vlan-b", "vlan-a"})
+	unscoped := newModule(nil)
+	for _, m := range []*Module{scoped, unscoped} {
+		if _, ok := m.ToStarDict(nil, nil)[getDeviceScopeStarFn]; !ok {
+			t.Fatalf("ToStarDict()[%q] missing; the binding must exist on every deployment", getDeviceScopeStarFn)
+		}
+	}
+
+	runWorkflowTableTests(t, []struct {
+		name     string
+		call     func(ctx workflow.Context) error
+		register func(env *testsuite.TestWorkflowEnvironment)
+	}{
+		{
+			name: "configured scope round-trips through the SideEffect",
+			call: func(ctx workflow.Context) error {
+				scope, err := scoped.GetDeviceScope(ctx)
+				if err != nil {
+					return err
+				}
+				if want := []string{"vlan-b", "vlan-a"}; !slices.Equal(scope.Vlans, want) {
+					return fmt.Errorf("Vlans = %v, want %v", scope.Vlans, want)
+				}
+				if want := slices.Sorted(slices.Values(defaultComputeModels)); !slices.Equal(scope.ComputeModels, want) {
+					return fmt.Errorf("ComputeModels = %v, want default models %v", scope.ComputeModels, want)
+				}
+				return nil
+			},
+		},
+		{
+			name: "no vlans errors naming the config key",
+			call: func(ctx workflow.Context) error {
+				_, err := unscoped.GetDeviceScope(ctx)
+				if err == nil || !strings.Contains(err.Error(), "[modules.nautobot].vlans") {
+					return fmt.Errorf("GetDeviceScope() error = %v, want it to name [modules.nautobot].vlans", err)
+				}
+				return nil
+			},
+		},
+	})
 }
 
 func TestNautobot_Workflows_Failing(t *testing.T) {
