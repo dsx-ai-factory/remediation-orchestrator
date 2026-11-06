@@ -181,6 +181,7 @@ changes. Approval to run CI is separate from approval to merge.
 
 Contributions use the [Apache-2.0](LICENSE) license. Third-party components keep
 their own licenses. Every commit must include a DCO sign-off.
+The DCO check validates the sign-off on each commit in the pull request.
 
 ### Developer Certificate of Origin
 
