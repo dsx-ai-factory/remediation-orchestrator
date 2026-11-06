@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { defineConfig, type PluginOption } from 'vite'
+import { defineConfig, searchForWorkspaceRoot, type PluginOption } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { compression, defineAlgorithm } from 'vite-plugin-compression2'
@@ -216,6 +216,9 @@ export default defineConfig(({ command, mode }) => ({
         host,
         strictPort: true,
         allowedHosts: true,
+        fs: workspaceDir
+            ? { allow: [searchForWorkspaceRoot(srcDir), workspaceDir] }
+            : undefined,
         cors: {
             origin: new RegExp(`^https?://(${host}|localhost)(:\\d+)?$`),
         },
