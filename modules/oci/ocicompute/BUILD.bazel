@@ -41,7 +41,10 @@ go_library(
 
 go_test(
     name = "ocicompute_test",
-    srcs = ["activities_test.go"],
+    srcs = [
+        "activities_test.go",
+        "firmware_activities_test.go",
+    ],
     embed = [":ocicompute"],
     deps = [
         "//modules/oci",

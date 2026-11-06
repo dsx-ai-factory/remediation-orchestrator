@@ -32,15 +32,33 @@ import (
 )
 
 type mockComputeClient struct {
-	listGpuMemoryFabricsResponses []core.ListComputeGpuMemoryFabricsResponse
-	listGpuMemoryFabricsErrors    []error
-	listGpuMemoryFabricsCalls     int
-	instanceActionRequests        []core.InstanceActionRequest
-	instanceActionError           error
-	terminateInstanceRequests     []core.TerminateInstanceRequest
-	terminateInstanceError        error
-	getInstanceResponse           *core.Instance
-	getInstanceError              error
+	listGpuMemoryFabricsResponses  []core.ListComputeGpuMemoryFabricsResponse
+	listGpuMemoryFabricsErrors     []error
+	listGpuMemoryFabricsCalls      int
+	instanceActionRequests         []core.InstanceActionRequest
+	instanceActionError            error
+	terminateInstanceRequests      []core.TerminateInstanceRequest
+	terminateInstanceError         error
+	getInstanceResponse            *core.Instance
+	getInstanceError               error
+	getInstanceRequests            []core.GetInstanceRequest
+	updateInstanceResponse         core.UpdateInstanceResponse
+	updateInstanceError            error
+	updateInstanceRequests         []core.UpdateInstanceRequest
+	getGpuMemoryClusterResponse    core.GetComputeGpuMemoryClusterResponse
+	getGpuMemoryClusterError       error
+	getGpuMemoryClusterRequests    []core.GetComputeGpuMemoryClusterRequest
+	updateGpuMemoryClusterResponse core.UpdateComputeGpuMemoryClusterResponse
+	updateGpuMemoryClusterError    error
+	updateGpuMemoryClusterRequests []core.UpdateComputeGpuMemoryClusterRequest
+	listFirmwareBundlesResponses   []core.ListFirmwareBundlesResponse
+	listFirmwareBundlesErrors      []error
+	listFirmwareBundlesRequests    []core.ListFirmwareBundlesRequest
+	getFirmwareBundleResponse      core.GetFirmwareBundleResponse
+	getFirmwareBundleError         error
+	getFirmwareBundleRequests      []core.GetFirmwareBundleRequest
+	updateGpuMemoryFabricError     error
+	updateGpuMemoryFabricRequests  []core.UpdateComputeGpuMemoryFabricRequest
 }
 
 func (m *mockComputeClient) ListComputeGpuMemoryFabrics(_ context.Context, _ core.ListComputeGpuMemoryFabricsRequest) (core.ListComputeGpuMemoryFabricsResponse, error) {
@@ -55,7 +73,8 @@ func (m *mockComputeClient) ListComputeGpuMemoryFabrics(_ context.Context, _ cor
 	return core.ListComputeGpuMemoryFabricsResponse{}, fmt.Errorf("unexpected call %d", i)
 }
 
-func (m *mockComputeClient) GetInstance(context.Context, core.GetInstanceRequest) (core.GetInstanceResponse, error) {
+func (m *mockComputeClient) GetInstance(_ context.Context, req core.GetInstanceRequest) (core.GetInstanceResponse, error) {
+	m.getInstanceRequests = append(m.getInstanceRequests, req)
 	if m.getInstanceError != nil {
 		return core.GetInstanceResponse{}, m.getInstanceError
 	}
@@ -70,8 +89,9 @@ func (m *mockComputeClient) InstanceAction(_ context.Context, req core.InstanceA
 	return core.InstanceActionResponse{}, m.instanceActionError
 }
 
-func (m *mockComputeClient) UpdateInstance(context.Context, core.UpdateInstanceRequest) (core.UpdateInstanceResponse, error) {
-	return core.UpdateInstanceResponse{}, nil
+func (m *mockComputeClient) UpdateInstance(_ context.Context, req core.UpdateInstanceRequest) (core.UpdateInstanceResponse, error) {
+	m.updateInstanceRequests = append(m.updateInstanceRequests, req)
+	return m.updateInstanceResponse, m.updateInstanceError
 }
 
 func (m *mockComputeClient) TerminateInstance(_ context.Context, req core.TerminateInstanceRequest) (core.TerminateInstanceResponse, error) {
@@ -87,16 +107,19 @@ func (m *mockComputeClient) GetComputeGpuMemoryFabric(context.Context, core.GetC
 	return core.GetComputeGpuMemoryFabricResponse{}, nil
 }
 
-func (m *mockComputeClient) UpdateComputeGpuMemoryFabric(context.Context, core.UpdateComputeGpuMemoryFabricRequest) (core.UpdateComputeGpuMemoryFabricResponse, error) {
-	return core.UpdateComputeGpuMemoryFabricResponse{}, nil
+func (m *mockComputeClient) UpdateComputeGpuMemoryFabric(_ context.Context, req core.UpdateComputeGpuMemoryFabricRequest) (core.UpdateComputeGpuMemoryFabricResponse, error) {
+	m.updateGpuMemoryFabricRequests = append(m.updateGpuMemoryFabricRequests, req)
+	return core.UpdateComputeGpuMemoryFabricResponse{}, m.updateGpuMemoryFabricError
 }
 
-func (m *mockComputeClient) GetComputeGpuMemoryCluster(context.Context, core.GetComputeGpuMemoryClusterRequest) (core.GetComputeGpuMemoryClusterResponse, error) {
-	return core.GetComputeGpuMemoryClusterResponse{}, nil
+func (m *mockComputeClient) GetComputeGpuMemoryCluster(_ context.Context, req core.GetComputeGpuMemoryClusterRequest) (core.GetComputeGpuMemoryClusterResponse, error) {
+	m.getGpuMemoryClusterRequests = append(m.getGpuMemoryClusterRequests, req)
+	return m.getGpuMemoryClusterResponse, m.getGpuMemoryClusterError
 }
 
-func (m *mockComputeClient) UpdateComputeGpuMemoryCluster(context.Context, core.UpdateComputeGpuMemoryClusterRequest) (core.UpdateComputeGpuMemoryClusterResponse, error) {
-	return core.UpdateComputeGpuMemoryClusterResponse{}, nil
+func (m *mockComputeClient) UpdateComputeGpuMemoryCluster(_ context.Context, req core.UpdateComputeGpuMemoryClusterRequest) (core.UpdateComputeGpuMemoryClusterResponse, error) {
+	m.updateGpuMemoryClusterRequests = append(m.updateGpuMemoryClusterRequests, req)
+	return m.updateGpuMemoryClusterResponse, m.updateGpuMemoryClusterError
 }
 
 func (m *mockComputeClient) ListInstanceMaintenanceEvents(context.Context, core.ListInstanceMaintenanceEventsRequest) (core.ListInstanceMaintenanceEventsResponse, error) {
@@ -107,12 +130,21 @@ func (m *mockComputeClient) GetInstanceMaintenanceEvent(context.Context, core.Ge
 	return core.GetInstanceMaintenanceEventResponse{}, nil
 }
 
-func (m *mockComputeClient) ListFirmwareBundles(context.Context, core.ListFirmwareBundlesRequest) (core.ListFirmwareBundlesResponse, error) {
-	return core.ListFirmwareBundlesResponse{}, nil
+func (m *mockComputeClient) ListFirmwareBundles(_ context.Context, req core.ListFirmwareBundlesRequest) (core.ListFirmwareBundlesResponse, error) {
+	i := len(m.listFirmwareBundlesRequests)
+	m.listFirmwareBundlesRequests = append(m.listFirmwareBundlesRequests, req)
+	if i < len(m.listFirmwareBundlesErrors) && m.listFirmwareBundlesErrors[i] != nil {
+		return core.ListFirmwareBundlesResponse{}, m.listFirmwareBundlesErrors[i]
+	}
+	if i < len(m.listFirmwareBundlesResponses) {
+		return m.listFirmwareBundlesResponses[i], nil
+	}
+	return core.ListFirmwareBundlesResponse{}, fmt.Errorf("unexpected ListFirmwareBundles call %d", i)
 }
 
-func (m *mockComputeClient) GetFirmwareBundle(context.Context, core.GetFirmwareBundleRequest) (core.GetFirmwareBundleResponse, error) {
-	return core.GetFirmwareBundleResponse{}, nil
+func (m *mockComputeClient) GetFirmwareBundle(_ context.Context, req core.GetFirmwareBundleRequest) (core.GetFirmwareBundleResponse, error) {
+	m.getFirmwareBundleRequests = append(m.getFirmwareBundleRequests, req)
+	return m.getFirmwareBundleResponse, m.getFirmwareBundleError
 }
 
 func (m *mockComputeClient) UpdateInstanceMaintenanceEvent(context.Context, core.UpdateInstanceMaintenanceEventRequest) (core.UpdateInstanceMaintenanceEventResponse, error) {
@@ -814,5 +846,308 @@ func TestNewModuleRegistersCanonicalAndLegacyActivities(t *testing.T) {
 		if _, ok := w.Activities["oci/"+activityName]; !ok {
 			t.Errorf("missing legacy activity registration: oci/%s", activityName)
 		}
+	}
+}
+
+func TestMarkInstanceAsUnhealthyActivity(t *testing.T) {
+	tests := []struct {
+		name             string
+		initialStatus    string
+		updatedStatus    string
+		getErr           error
+		updateErr        error
+		wantUpdates      int
+		wantErr          string
+		wantNonRetryable bool
+	}{
+		{
+			name:          "already unhealthy skips update",
+			initialStatus: InstanceTagCustomerReportedStatusUnhealthyValue,
+		},
+		{
+			name:          "marks healthy instance unhealthy",
+			initialStatus: "healthy",
+			updatedStatus: InstanceTagCustomerReportedStatusUnhealthyValue,
+			wantUpdates:   1,
+		},
+		{
+			name:             "fetch not found is nonretryable",
+			getErr:           mockServiceError(http.StatusNotFound, errorCodeNotFoundOrNotAuthorized),
+			wantErr:          errorCodeNotFoundOrNotAuthorized,
+			wantNonRetryable: true,
+		},
+		{
+			name:    "fetch server error stays retryable",
+			getErr:  mockServiceError(http.StatusServiceUnavailable, "ServiceUnavailable"),
+			wantErr: "ServiceUnavailable",
+		},
+		{
+			name:             "update not found is nonretryable",
+			initialStatus:    "healthy",
+			updateErr:        mockServiceError(http.StatusNotFound, errorCodeNotFoundOrNotAuthorized),
+			wantUpdates:      1,
+			wantErr:          errorCodeNotFoundOrNotAuthorized,
+			wantNonRetryable: true,
+		},
+		{
+			name:          "update server error stays retryable",
+			initialStatus: "healthy",
+			updateErr:     mockServiceError(http.StatusServiceUnavailable, "ServiceUnavailable"),
+			wantUpdates:   1,
+			wantErr:       "ServiceUnavailable",
+		},
+		{
+			name:          "update response still healthy stays retryable",
+			initialStatus: "healthy",
+			updatedStatus: "healthy",
+			wantUpdates:   1,
+			wantErr:       "failed to mark instance",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var suite testsuite.WorkflowTestSuite
+			activityEnv := suite.NewTestActivityEnvironment()
+			mock := &mockComputeClient{
+				getInstanceResponse: &core.Instance{
+					Id: ptr(testInstanceOCID),
+					DefinedTags: map[string]map[string]interface{}{
+						InstanceTagComputeInstanceHostActionsKey: {
+							InstanceTagCustomerReportedHostStatusKey: tt.initialStatus,
+						},
+					},
+				},
+				getInstanceError: tt.getErr,
+				updateInstanceResponse: core.UpdateInstanceResponse{
+					Instance: core.Instance{
+						Id: ptr(testInstanceOCID),
+						DefinedTags: map[string]map[string]interface{}{
+							InstanceTagComputeInstanceHostActionsKey: {
+								InstanceTagCustomerReportedHostStatusKey: tt.updatedStatus,
+							},
+						},
+					},
+				},
+				updateInstanceError: tt.updateErr,
+			}
+			a := newActivity(mock)
+			activityEnv.RegisterActivity(a.markInstanceAsUnhealthy)
+
+			encoded, err := activityEnv.ExecuteActivity(a.markInstanceAsUnhealthy, markInstanceAsUnhealthyArgs{
+				InstanceOCID: testInstanceOCID,
+			})
+
+			if len(mock.getInstanceRequests) != 1 {
+				t.Fatalf("GetInstance() calls = %d, want 1", len(mock.getInstanceRequests))
+			}
+			getReq := mock.getInstanceRequests[0]
+			if getReq.InstanceId == nil || *getReq.InstanceId != testInstanceOCID {
+				t.Fatalf("GetInstanceRequest.InstanceId = %v, want %q", getReq.InstanceId, testInstanceOCID)
+			}
+			if getReq.OpcRequestId == nil || *getReq.OpcRequestId == "" {
+				t.Fatal("GetInstanceRequest.OpcRequestId is empty")
+			}
+			if len(mock.updateInstanceRequests) != tt.wantUpdates {
+				t.Fatalf("UpdateInstance() calls = %d, want %d", len(mock.updateInstanceRequests), tt.wantUpdates)
+			}
+			if tt.wantUpdates > 0 {
+				req := mock.updateInstanceRequests[0]
+				if req.InstanceId == nil || *req.InstanceId != testInstanceOCID {
+					t.Fatalf("UpdateInstanceRequest.InstanceId = %v, want %q", req.InstanceId, testInstanceOCID)
+				}
+				wantTags := map[string]map[string]interface{}{
+					InstanceTagComputeInstanceHostActionsKey: {
+						InstanceTagCustomerReportedHostStatusKey: InstanceTagCustomerReportedStatusUnhealthyValue,
+					},
+				}
+				if !reflect.DeepEqual(req.DefinedTags, wantTags) {
+					t.Errorf("UpdateInstanceRequest.DefinedTags = %v, want %v", req.DefinedTags, wantTags)
+				}
+				if req.OpcRequestId == nil || *req.OpcRequestId == "" {
+					t.Fatal("UpdateInstanceRequest.OpcRequestId is empty")
+				}
+			}
+
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("markInstanceAsUnhealthy() error = %v, want %q", err, tt.wantErr)
+				}
+				var appErr *temporal.ApplicationError
+				if !errors.As(err, &appErr) {
+					t.Fatalf("markInstanceAsUnhealthy() error = %v, want application error", err)
+				}
+				if appErr.NonRetryable() != tt.wantNonRetryable {
+					t.Errorf("NonRetryable() = %v, want %v", appErr.NonRetryable(), tt.wantNonRetryable)
+				}
+				if tt.wantNonRetryable && appErr.Type() != errorCodeNotFoundOrNotAuthorized {
+					t.Errorf("application error type = %q, want %q", appErr.Type(), errorCodeNotFoundOrNotAuthorized)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("markInstanceAsUnhealthy() error = %v", err)
+			}
+			var result markInstanceAsUnhealthyResult
+			if err := encoded.Get(&result); err != nil {
+				t.Fatalf("decode markInstanceAsUnhealthy() result: %v", err)
+			}
+			want := markInstanceAsUnhealthyResult{InstanceOCID: testInstanceOCID, Success: true}
+			if result != want {
+				t.Errorf("markInstanceAsUnhealthy() result = %+v, want %+v", result, want)
+			}
+		})
+	}
+}
+
+func TestMarkClusterAsUnhealthyActivity(t *testing.T) {
+	const testClusterOCID = "test-cluster-ocid"
+	tests := []struct {
+		name             string
+		initialStatus    string
+		updatedStatus    string
+		getErr           error
+		updateErr        error
+		wantUpdates      int
+		wantErr          string
+		wantNonRetryable bool
+	}{
+		{
+			name:          "already unhealthy skips update",
+			initialStatus: InstanceTagCustomerReportedStatusUnhealthyValue,
+		},
+		{
+			name:          "marks healthy cluster unhealthy",
+			initialStatus: "healthy",
+			updatedStatus: InstanceTagCustomerReportedStatusUnhealthyValue,
+			wantUpdates:   1,
+		},
+		{
+			name:             "fetch not found stays retryable",
+			getErr:           mockServiceError(http.StatusNotFound, errorCodeNotFoundOrNotAuthorized),
+			wantErr:          errorCodeNotFoundOrNotAuthorized,
+			wantNonRetryable: false,
+		},
+		{
+			name:    "fetch server error stays retryable",
+			getErr:  mockServiceError(http.StatusServiceUnavailable, "ServiceUnavailable"),
+			wantErr: "ServiceUnavailable",
+		},
+		{
+			name:             "update not found is nonretryable",
+			initialStatus:    "healthy",
+			updateErr:        mockServiceError(http.StatusNotFound, errorCodeNotFoundOrNotAuthorized),
+			wantUpdates:      1,
+			wantErr:          errorCodeNotFoundOrNotAuthorized,
+			wantNonRetryable: true,
+		},
+		{
+			name:          "update server error stays retryable",
+			initialStatus: "healthy",
+			updateErr:     mockServiceError(http.StatusServiceUnavailable, "ServiceUnavailable"),
+			wantUpdates:   1,
+			wantErr:       "ServiceUnavailable",
+		},
+		{
+			name:          "update response still healthy stays retryable",
+			initialStatus: "healthy",
+			updatedStatus: "healthy",
+			wantUpdates:   1,
+			wantErr:       "failed to mark compute GPU memory cluster",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var suite testsuite.WorkflowTestSuite
+			activityEnv := suite.NewTestActivityEnvironment()
+			mock := &mockComputeClient{
+				getGpuMemoryClusterResponse: core.GetComputeGpuMemoryClusterResponse{ComputeGpuMemoryCluster: core.ComputeGpuMemoryCluster{
+					Id: ptr(testClusterOCID),
+					DefinedTags: map[string]map[string]interface{}{
+						InstanceTagComputeInstanceHostActionsKey: {
+							InstanceTagCustomerReportedGmcStatusKey: tt.initialStatus,
+						},
+					},
+				}},
+				getGpuMemoryClusterError: tt.getErr,
+				updateGpuMemoryClusterResponse: core.UpdateComputeGpuMemoryClusterResponse{
+					ComputeGpuMemoryCluster: core.ComputeGpuMemoryCluster{
+						Id: ptr(testClusterOCID),
+						DefinedTags: map[string]map[string]interface{}{
+							InstanceTagComputeInstanceHostActionsKey: {
+								InstanceTagCustomerReportedGmcStatusKey: tt.updatedStatus,
+							},
+						},
+					},
+				},
+				updateGpuMemoryClusterError: tt.updateErr,
+			}
+			a := newActivity(mock)
+			activityEnv.RegisterActivity(a.markClusterAsUnhealthy)
+
+			encoded, err := activityEnv.ExecuteActivity(a.markClusterAsUnhealthy, markClusterAsUnhealthyArgs{
+				ComputeGpuMemoryClusterOCID: testClusterOCID,
+			})
+
+			if len(mock.getGpuMemoryClusterRequests) != 1 {
+				t.Fatalf("GetComputeGpuMemoryCluster() calls = %d, want 1", len(mock.getGpuMemoryClusterRequests))
+			}
+			getReq := mock.getGpuMemoryClusterRequests[0]
+			if getReq.ComputeGpuMemoryClusterId == nil || *getReq.ComputeGpuMemoryClusterId != testClusterOCID {
+				t.Fatalf("GetComputeGpuMemoryClusterRequest.ComputeGpuMemoryClusterId = %v, want %q", getReq.ComputeGpuMemoryClusterId, testClusterOCID)
+			}
+			if getReq.OpcRequestId == nil || *getReq.OpcRequestId == "" {
+				t.Fatal("GetComputeGpuMemoryClusterRequest.OpcRequestId is empty")
+			}
+			if len(mock.updateGpuMemoryClusterRequests) != tt.wantUpdates {
+				t.Fatalf("UpdateComputeGpuMemoryCluster() calls = %d, want %d", len(mock.updateGpuMemoryClusterRequests), tt.wantUpdates)
+			}
+			if tt.wantUpdates > 0 {
+				req := mock.updateGpuMemoryClusterRequests[0]
+				if req.ComputeGpuMemoryClusterId == nil || *req.ComputeGpuMemoryClusterId != testClusterOCID {
+					t.Fatalf("UpdateComputeGpuMemoryClusterRequest.ComputeGpuMemoryClusterId = %v, want %q", req.ComputeGpuMemoryClusterId, testClusterOCID)
+				}
+				wantTags := map[string]map[string]interface{}{
+					InstanceTagComputeInstanceHostActionsKey: {
+						InstanceTagCustomerReportedGmcStatusKey: InstanceTagCustomerReportedStatusUnhealthyValue,
+					},
+				}
+				if !reflect.DeepEqual(req.DefinedTags, wantTags) {
+					t.Errorf("UpdateComputeGpuMemoryClusterRequest.DefinedTags = %v, want %v", req.DefinedTags, wantTags)
+				}
+				if req.OpcRequestId == nil || *req.OpcRequestId == "" {
+					t.Fatal("UpdateComputeGpuMemoryClusterRequest.OpcRequestId is empty")
+				}
+			}
+
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("markClusterAsUnhealthy() error = %v, want %q", err, tt.wantErr)
+				}
+				var appErr *temporal.ApplicationError
+				if !errors.As(err, &appErr) {
+					t.Fatalf("markClusterAsUnhealthy() error = %v, want application error", err)
+				}
+				if appErr.NonRetryable() != tt.wantNonRetryable {
+					t.Errorf("NonRetryable() = %v, want %v", appErr.NonRetryable(), tt.wantNonRetryable)
+				}
+				if tt.wantNonRetryable && appErr.Type() != errorCodeNotFoundOrNotAuthorized {
+					t.Errorf("application error type = %q, want %q", appErr.Type(), errorCodeNotFoundOrNotAuthorized)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("markClusterAsUnhealthy() error = %v", err)
+			}
+			var result markClusterAsUnhealthyResult
+			if err := encoded.Get(&result); err != nil {
+				t.Fatalf("decode markClusterAsUnhealthy() result: %v", err)
+			}
+			want := markClusterAsUnhealthyResult{ComputeGpuMemoryClusterOCID: testClusterOCID, Success: true}
+			if result != want {
+				t.Errorf("markClusterAsUnhealthy() result = %+v, want %+v", result, want)
+			}
+		})
 	}
 }
