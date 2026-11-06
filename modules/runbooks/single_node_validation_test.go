@@ -596,6 +596,47 @@ func TestHobbitsPresigning(t *testing.T) {
 	}
 }
 
+func TestHobbitsSlurmAccountArg(t *testing.T) {
+	t.Parallel()
+	for account, wantArg := range map[string]string{
+		"":                  "",
+		"synthetic-account": " --slurm-account 'synthetic-account'",
+		"synthetic'account": ` --slurm-account 'synthetic'"'"'account'`,
+	} {
+		t.Run("account="+account, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			storage, err := objectstore.NewModule("objectstore", &objectstore.ModuleConfig{Backend: "gcs", BucketName: "synthetic"}, worker.NewMockWorker())
+			if err != nil {
+				t.Fatal(err)
+			}
+			env.RegisterActivityWithOptions(func(context.Context, objectstore.CreateWritePresignedPostArgs) (*objectstore.CreateWritePresignedPostResult, error) {
+				return &objectstore.CreateWritePresignedPostResult{Post: &objectstore.PresignedPost{URL: "https://storage.example.test/upload", Fields: map[string]string{"key": "synthetic"}}}, nil
+			}, activity.RegisterOptions{Name: "objectstore/create_write_presigned_post"})
+			var gotCommand string
+			m := &Module{objectstore: storage, nodeRegistry: &noderegistry.MockNodeRegistry{Nodes: []*noderegistry.DatacenterNode{{DatacenterNodeID: "node", Hostname: "host.example.test"}}}}
+			m.ssh = &mockCommandModule{executeCommandFunc: func(_ workflow.Context, a command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+				gotCommand = a.Command
+				return &command.ExecuteCommandResult{Stdout: "----TESTBEGIN---\n{\"result\":\"PASS\"}\n----TESTEND---"}, nil
+			}}
+			args := &SingleNodeValidationArgs{config: &ClusterConfig{ScontrolNodeID: "control-1", HobbitsPath: "/operator/hobbits", SnstSlurmReservation: "synthetic", HobbitsSlurmAccount: account}, nodeID: "node"}
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				_, _, err := m.runHobbitsSnstTest(ctx, args, &hobbitsSnstTestSpec{featureFlag: FeatureFlagSnstLlmbNemotron, script: "/operator/validate", testLabel: "synthetic", timeout: time.Minute})
+				return err
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+			wantSuffix := "--slurm-reservation 'synthetic'" + wantArg
+			if !strings.HasSuffix(gotCommand, wantSuffix) {
+				t.Errorf("command=%q want suffix %q", gotCommand, wantSuffix)
+			}
+			if account == "" && strings.Contains(gotCommand, "--slurm-account") {
+				t.Errorf("unset account must not pass --slurm-account: %q", gotCommand)
+			}
+		})
+	}
+}
+
 func TestHobbitsValidationFailureBoundaries(t *testing.T) {
 	for _, mode := range []string{"pass", "fail", "empty", "validation failure", "presign failure", "transport failure"} {
 		t.Run(mode, func(t *testing.T) {

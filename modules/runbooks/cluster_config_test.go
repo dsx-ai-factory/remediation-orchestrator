@@ -102,7 +102,7 @@ func TestClusterConfig_Attrs(t *testing.T) {
 		// SNST migration configuration
 		"snst_config_file",
 		// Hobbits-based SNST (on scontrol)
-		"scontrol_node_id", "sdl_test_duration_seconds", "hobbits_path", "snst_slurm_reservation",
+		"scontrol_node_id", "sdl_test_duration_seconds", "hobbits_path", "snst_slurm_reservation", "hobbits_slurm_account",
 		// DCGM validation configuration
 		"dcgm_run_level",
 		// Sleep duration configurations

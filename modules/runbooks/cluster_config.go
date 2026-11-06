@@ -167,6 +167,9 @@ type ClusterConfig struct {
 	HobbitsPath string
 	// SnstSlurmReservation is the Slurm reservation name passed as --slurm-reservation to hobbits SNST tests (optional).
 	SnstSlurmReservation string
+	// HobbitsSlurmAccount is the Slurm account passed as --slurm-account to hobbits SNST tests (optional).
+	// Clusters that reject jobs without an explicit account need it set; empty leaves the account to hobbits.
+	HobbitsSlurmAccount string
 
 	// Configures how Remediation Orchestrator retries wfrun execution when the test reports a retryable infra error
 	WfrunRetryMaxAttempts   int     // Maximum number of retry attempts (default: 3)
@@ -239,6 +242,7 @@ func (c *ClusterConfig) Attrs() scriptrt.StarDict {
 		"sdl_test_duration_seconds": scriptrt.MakeStarValue("SDL test duration in seconds (0 = use default 60).", c.SdlTestDurationSeconds),
 		"hobbits_path":              scriptrt.MakeStarValue("Path to hobbits repo on scontrol node (required when a hobbits SNST feature flag is in feature_flags).", c.HobbitsPath),
 		"snst_slurm_reservation":    scriptrt.MakeStarValue("Slurm reservation for hobbits SNST tests (passed as --slurm-reservation).", c.SnstSlurmReservation),
+		"hobbits_slurm_account":     scriptrt.MakeStarValue("Slurm account for hobbits SNST tests (passed as --slurm-account when set).", c.HobbitsSlurmAccount),
 
 		// Wfrun retry configuration
 		"wfrun_retry_max_attempts":   scriptrt.MakeStarValue("Maximum number of retry attempts for infra errors (default: 3).", c.WfrunRetryMaxAttempts),

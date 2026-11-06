@@ -449,6 +449,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "hobbits_path", Doc: "Path to hobbits repo on scontrol node (required when a hobbits SNST feature flag is in feature_flags).", Optional: true, Default: ""},
 				{Name: "snst_slurm_reservation", Doc: "Slurm reservation for hobbits SNST tests (passed as --slurm-reservation).", Optional: true, Default: ""},
 				{Name: "healthcheck_script_path", Doc: "Path to healthcheck.py on the node; empty uses the configured module default.", Optional: true, Default: ""},
+				{Name: "hobbits_slurm_account", Doc: "Slurm account for hobbits SNST tests (passed as --slurm-account when set).", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "cluster_config", Doc: "The cluster configuration."},
@@ -504,6 +505,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				hobbitsPath string,
 				snstSlurmReservation string,
 				healthCheckScriptPath string,
+				hobbitsSlurmAccount string,
 			) (*ClusterConfig, error) {
 				return &ClusterConfig{
 					ClusterID:                 clusterID,
@@ -555,6 +557,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					HobbitsPath:               hobbitsPath,
 					SnstSlurmReservation:      snstSlurmReservation,
 					HealthCheckScriptPath:     healthCheckScriptPath,
+					HobbitsSlurmAccount:       hobbitsSlurmAccount,
 				}, nil
 			},
 			scriptrt.AllowDuringValidation(),
