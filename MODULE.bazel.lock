@@ -977,7 +977,7 @@
     "@@rules_oci+//oci:extensions.bzl%oci": {
       "general": {
         "bzlTransitiveDigest": "pRktkjxuGdTLfnxWwCom7kAxIn6acZ+NigEHdGsV9YE=",
-        "usagesDigest": "/n2qrRNGo7sK7CKqt/+aUxJIQsqubmBbDikzFYkl8no=",
+        "usagesDigest": "EtxYHxx4lsmFV7AA9sUHj5EWpNQbuTii9yophcdesfI=",
         "recordedInputs": [
           "REPO_MAPPING:aspect_bazel_lib+,bazel_tools bazel_tools",
           "REPO_MAPPING:bazel_features+,bazel_tools bazel_tools",
@@ -1051,7 +1051,7 @@
               "scheme": "https",
               "registry": "public.ecr.aws",
               "repository": "docker/library/ubuntu",
-              "identifier": "sha256:a08e551cb33850e4740772b38217fc1796a66da2506d312abe51acda354ff061",
+              "identifier": "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
               "platform": "linux/amd64",
               "target_name": "ubuntu_24_04_amd64_linux_amd64",
               "bazel_tags": []
@@ -1065,7 +1065,7 @@
               "scheme": "https",
               "registry": "public.ecr.aws",
               "repository": "docker/library/ubuntu",
-              "identifier": "sha256:a08e551cb33850e4740772b38217fc1796a66da2506d312abe51acda354ff061",
+              "identifier": "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
               "platforms": {
                 "@@platforms//cpu:x86_64": "@ubuntu_24_04_amd64_linux_amd64"
               },
@@ -1080,7 +1080,7 @@
               "scheme": "https",
               "registry": "public.ecr.aws",
               "repository": "docker/library/ubuntu",
-              "identifier": "sha256:a08e551cb33850e4740772b38217fc1796a66da2506d312abe51acda354ff061",
+              "identifier": "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
               "platform": "linux/arm64/v8",
               "target_name": "ubuntu_24_04_arm64_linux_arm64_v8",
               "bazel_tags": []
@@ -1094,7 +1094,7 @@
               "scheme": "https",
               "registry": "public.ecr.aws",
               "repository": "docker/library/ubuntu",
-              "identifier": "sha256:a08e551cb33850e4740772b38217fc1796a66da2506d312abe51acda354ff061",
+              "identifier": "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
               "platforms": {
                 "@@platforms//cpu:arm64": "@ubuntu_24_04_arm64_linux_arm64_v8"
               },
@@ -1109,7 +1109,7 @@
               "scheme": "https",
               "registry": "public.ecr.aws",
               "repository": "docker/library/ubuntu",
-              "identifier": "sha256:353675e2a41babd526e2b837d7ec780c2a05bca0164f7ea5dbbd433d21d166fc",
+              "identifier": "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
               "platform": "linux/amd64",
               "target_name": "ubuntu_noble_linux_amd64",
               "bazel_tags": []
@@ -1122,7 +1122,7 @@
               "scheme": "https",
               "registry": "public.ecr.aws",
               "repository": "docker/library/ubuntu",
-              "identifier": "sha256:353675e2a41babd526e2b837d7ec780c2a05bca0164f7ea5dbbd433d21d166fc",
+              "identifier": "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
               "platform": "linux/arm64/v8",
               "target_name": "ubuntu_noble_linux_arm64_v8",
               "bazel_tags": []
@@ -1136,7 +1136,7 @@
               "scheme": "https",
               "registry": "public.ecr.aws",
               "repository": "docker/library/ubuntu",
-              "identifier": "sha256:353675e2a41babd526e2b837d7ec780c2a05bca0164f7ea5dbbd433d21d166fc",
+              "identifier": "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
               "platforms": {
                 "@@platforms//cpu:x86_64": "@ubuntu_noble_linux_amd64",
                 "@@platforms//cpu:arm64": "@ubuntu_noble_linux_arm64_v8"

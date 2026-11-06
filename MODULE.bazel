@@ -322,7 +322,7 @@ oci.pull(
 )
 oci.pull(
     name = "ubuntu_24_04_amd64",
-    digest = "sha256:a08e551cb33850e4740772b38217fc1796a66da2506d312abe51acda354ff061",
+    digest = "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
     image = "public.ecr.aws/docker/library/ubuntu",
     platforms = [
         "linux/amd64",
@@ -330,7 +330,7 @@ oci.pull(
 )
 oci.pull(
     name = "ubuntu_24_04_arm64",
-    digest = "sha256:a08e551cb33850e4740772b38217fc1796a66da2506d312abe51acda354ff061",
+    digest = "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
     image = "public.ecr.aws/docker/library/ubuntu",
     platforms = [
         "linux/arm64/v8",
@@ -340,7 +340,7 @@ oci.pull(
 # Default base image for go_image
 oci.pull(
     name = "ubuntu_noble",
-    digest = "sha256:353675e2a41babd526e2b837d7ec780c2a05bca0164f7ea5dbbd433d21d166fc",
+    digest = "sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852",
     image = "public.ecr.aws/docker/library/ubuntu",
     platforms = [
         "linux/amd64",
@@ -435,9 +435,9 @@ use_repo(rules_ts_ext, "npm_typescript")
 http_archive(
     name = "ca-certificates",
     build_file_content = "exports_files(['data.tar.xz'])",
-    sha256 = "b2d488ad4d8d8adb3ba319fc9cb2cf9909fc42cb82ad239a26c570a2e749c389",
+    sha256 = "14a35850411e3a26ac4802638ccafe437dae4c79a1d10b3a264d1a404a286305",
     type = ".deb",
-    urls = ["https://snapshot.debian.org/archive/debian/20231106T210201Z/pool/main/c/ca-certificates/ca-certificates_20210119_all.deb"],
+    urls = ["https://snapshot.debian.org/archive/debian/20261105T000000Z/pool/main/c/ca-certificates/ca-certificates_20260816+nmu1_all.deb"],
 )
 
 apt = use_extension("@rules_distroless//apt:extensions.bzl", "apt")
