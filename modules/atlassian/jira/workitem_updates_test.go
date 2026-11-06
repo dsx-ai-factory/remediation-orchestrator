@@ -5,8 +5,10 @@ package jira
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
@@ -396,5 +398,194 @@ func TestCommentVisibilityNilReceiverAttrs(t *testing.T) {
 	}
 	if _, ok := dict["value"]; !ok {
 		t.Fatalf("Attrs missing value key on nil receiver: %v", dict)
+	}
+}
+
+func assertWorkItemUpdatePayload(t *testing.T, got, want workItemUpdates) {
+	t.Helper()
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("update payload = %s, want %s", gotJSON, wantJSON)
+	}
+	if got.IsEmpty() != want.IsEmpty() || got.IsSparse() != want.IsSparse() {
+		t.Error("update would select a different write path")
+	}
+	if len(got.Attachments) != 0 || len(got.AttachmentMediaIDs) != 0 || len(got.RemoteLinks) != 0 {
+		t.Error("update unexpectedly queued attachments or remote links")
+	}
+}
+
+func TestAddRevisionOperationSelection(t *testing.T) {
+	values := []any{"alpha", "beta"}
+	tests := []struct {
+		name       string
+		operations []string
+		itemHint   string
+		want       workItemUpdates
+	}{
+		{
+			name: "edit takes precedence with an item hint", operations: []string{"set", "add", "edit"}, itemHint: "existing",
+			want: workItemUpdates{Operations: map[string][]map[string]any{"customfield_1": {{"edit": "alpha"}, {"edit": "beta"}}}},
+		},
+		{
+			name: "edit without a hint adds", operations: []string{"edit", "set"},
+			want: workItemUpdates{Operations: map[string][]map[string]any{"customfield_1": {{"add": "alpha"}, {"add": "beta"}}}},
+		},
+		{
+			name: "add takes precedence over set", operations: []string{"set", "add"},
+			want: workItemUpdates{Operations: map[string][]map[string]any{"customfield_1": {{"add": "alpha"}, {"add": "beta"}}}},
+		},
+		{
+			name: "set uses fields", operations: []string{"set"},
+			want: workItemUpdates{Fields: map[string]any{"customfield_1": values}},
+		},
+		{name: "unsupported operations produce no update", operations: []string{"remove"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			meta := &atlassian.WorkItemFieldMetadata{
+				Key: "customfield_1", Operations: tt.operations,
+				Schema: &models.IssueFieldSchemaScheme{Type: "array", Items: "option"},
+			}
+			var got workItemUpdates
+			err := got.AddRevision(meta, true, nil, messaging.Field("customfield_1",
+				messaging.SetContent(messaging.FormatText, values),
+				messaging.SetHeader(MetadataKeyItemHint, tt.itemHint),
+			))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertWorkItemUpdatePayload(t, got, tt.want)
+		})
+	}
+}
+
+func TestAddRevisionAllowedValues(t *testing.T) {
+	allowed := map[string]any{"id": "100", "name": "Alpha"}
+	tests := []struct {
+		name   string
+		value  any
+		remove bool
+		hint   string
+		want   workItemUpdates
+	}{
+		{
+			name: "filter invalid array elements", value: []string{"unknown", "ALPHA"},
+			want: workItemUpdates{Fields: map[string]any{"customfield_1": []any{allowed}}},
+		},
+		{
+			name: "wrap an allowed scalar for an array field", value: "100",
+			want: workItemUpdates{Fields: map[string]any{"customfield_1": []any{allowed}}},
+		},
+		{name: "reject an unmatched scalar", value: "unknown"},
+		{
+			name: "remove an allowed value by hint", remove: true, hint: "alpha",
+			want: workItemUpdates{Operations: map[string][]map[string]any{"customfield_1": {{"remove": allowed}}}},
+		},
+		{name: "ignore removal of an unknown value", remove: true, hint: "unknown"},
+		{name: "ignore removal without a target", remove: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			meta := &atlassian.WorkItemFieldMetadata{
+				Key: "customfield_1", Operations: []string{"set", "remove"},
+				Schema: &models.IssueFieldSchemaScheme{Type: "array", Items: "option"}, AllowedValues: []any{allowed},
+			}
+			opts := []messaging.Option{messaging.SetHeader(MetadataKeyItemHint, tt.hint)}
+			if tt.remove {
+				opts = append(opts, messaging.Remove())
+			} else {
+				opts = append(opts, messaging.SetContent(messaging.FormatText, tt.value))
+			}
+			var got workItemUpdates
+			if err := got.AddRevision(meta, true, nil, messaging.Field(meta.Key, opts...)); err != nil {
+				t.Fatal(err)
+			}
+			assertWorkItemUpdatePayload(t, got, tt.want)
+		})
+	}
+}
+
+func TestAddRevisionMissingCommentTargets(t *testing.T) {
+	const self = "https://jira.example.com/rest/api/3/issue/1/comment/42"
+	page := &models.IssueCommentPageScheme{Comments: []*models.IssueCommentScheme{{ID: "42", Self: self}}}
+	tests := []struct {
+		name    string
+		current any
+		hint    string
+		remove  bool
+		wantOp  string
+		wantID  string
+	}{
+		{name: "missing edit target adds a comment", current: page, hint: self + "0", wantOp: "add"},
+		{name: "malformed comment page adds a comment", current: "invalid", hint: self, wantOp: "add"},
+		{name: "remove an existing comment", current: page, hint: self, remove: true, wantOp: "remove", wantID: "42"},
+		{name: "missing removal target is ignored", current: page, hint: self + "0", remove: true},
+		{name: "removal without a hint is ignored", current: page, remove: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			meta := &atlassian.WorkItemFieldMetadata{
+				Key: "comment", Operations: []string{"add", "edit", "remove"},
+				Schema: &models.IssueFieldSchemaScheme{Type: "comments-page", System: "comment"},
+			}
+			opts := []messaging.Option{
+				messaging.SetContent(messaging.FormatText, "updated"),
+				messaging.SetHeader(MetadataKeyItemHint, tt.hint),
+			}
+			if tt.remove {
+				opts = append(opts, messaging.Remove())
+			}
+			var got, want workItemUpdates
+			if err := got.AddRevision(meta, true, tt.current, messaging.Comment(opts...)); err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantOp != "" {
+				comment := &models.IssueCommentScheme{ID: tt.wantID}
+				if tt.wantOp == "add" {
+					comment.Body = &models.CommentNodeScheme{Type: "doc", Version: 1, Content: []*models.CommentNodeScheme{
+						{Type: "paragraph", Content: []*models.CommentNodeScheme{{Type: "text", Text: "updated"}}},
+					}}
+				}
+				want.Operations = map[string][]map[string]any{"comment": {{tt.wantOp: comment}}}
+			}
+			assertWorkItemUpdatePayload(t, got, want)
+		})
+	}
+}
+
+func TestAddRevisionTransitions(t *testing.T) {
+	transition := &models.IssueTransitionScheme{
+		ID: "31", Name: "Resolve", To: &models.StatusScheme{ID: "3", Name: "Done", Description: "Work completed"},
+	}
+	meta := &atlassian.WorkItemFieldMetadata{
+		Key: "status", Schema: &models.IssueFieldSchemaScheme{Type: "status", System: "status"}, AllowedValues: []any{transition},
+	}
+	current := &models.StatusScheme{ID: "1", Name: "Open", Description: "Work pending"}
+	for _, target := range []string{"resolve", "31", "DONE", "3", "work completed", "open", "unknown"} {
+		t.Run(target, func(t *testing.T) {
+			var got, want workItemUpdates
+			err := got.AddRevision(meta, true, current, Transition(target))
+			if target == "unknown" {
+				if !errors.Is(err, ErrTransitionNotFound) || !strings.Contains(err.Error(), "Resolve") {
+					t.Fatalf("AddRevision error = %v, want missing transition with available transition name", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if target != "open" {
+					want.Transition = transition
+				}
+			}
+			assertWorkItemUpdatePayload(t, got, want)
+		})
 	}
 }

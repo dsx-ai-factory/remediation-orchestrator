@@ -5,10 +5,14 @@ package jira
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
@@ -81,6 +85,132 @@ func TestCommentSyncRendersServerImagesInline(t *testing.T) {
 		if want := "!https://jira.example.com/attachment/123!"; wiki != want {
 			t.Errorf("rendered comment = %q, want %q", wiki, want)
 		}
+	}
+}
+
+func TestProcessRevisionsRejectsBeforeWriting(t *testing.T) {
+	for _, failFast := range []bool{false, true} {
+		name := "accumulate errors"
+		if failFast {
+			name = "fail fast"
+		}
+		t.Run(name, func(t *testing.T) {
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			wi := &WorkItem{Key: "DEMO-1", ID: "1", ConnectionName: "example"}
+			writes := 0
+			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {
+				switch info.ActivityType.Name {
+				case ModuleName + "/" + ActivityWorkItemUpdate,
+					ModuleName + "/" + ActivityWorkItemAttach,
+					ModuleName + "/" + ActivityWorkItemCommentAdd,
+					ModuleName + "/" + ActivityWorkItemRemoteLinkUpdate,
+					ModuleName + "/" + ActivityWorkItemTransition:
+					writes++
+				}
+			})
+			for _, a := range []struct {
+				name string
+				fn   any
+			}{
+				{ActivityWorkItemUpdate, func(context.Context, workItemEditArgs) (*workItemEditResult, error) {
+					return &workItemEditResult{WorkItem: wi}, nil
+				}},
+				{ActivityWorkItemAttach, func(context.Context, workItemAttachArgs) (*workItemAttachResult, error) {
+					return &workItemAttachResult{}, nil
+				}},
+				{ActivityWorkItemCommentAdd, func(context.Context, workItemCommentAddArgs) (*workItemCommentAddResult, error) {
+					return &workItemCommentAddResult{}, nil
+				}},
+				{ActivityWorkItemRemoteLinkUpdate, func(context.Context, workItemRemoteLinkUpdateArgs) (*workItemRemoteLinkUpdateResult, error) {
+					return &workItemRemoteLinkUpdateResult{}, nil
+				}},
+				{ActivityWorkItemTransition, func(context.Context, workItemTransitionArgs) (*workItemTransitionResult, error) {
+					return &workItemTransitionResult{}, nil
+				}},
+			} {
+				env.RegisterActivityWithOptions(a.fn, activity.RegisterOptions{Name: ModuleName + "/" + a.name})
+			}
+			var result *WorkItem
+			var revisionErr error
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				cfg := &config{
+					WorkItem: wi, FailFast: failFast,
+					FieldsMetadata: map[string]*atlassian.WorkItemFieldMetadata{
+						"summary":            {Key: "summary", Operations: []string{"set"}, Schema: &models.IssueFieldSchemaScheme{Type: "string", System: "summary"}},
+						"comment":            {Key: "comment", Operations: []string{"add"}, Schema: &models.IssueFieldSchemaScheme{Type: "comments-page", System: "comment"}},
+						"attachment":         {Key: "attachment", Schema: &models.IssueFieldSchemaScheme{Type: "array", System: "attachment"}},
+						"remoteworkitemlink": {Key: "RemoteWorkItemLink", Schema: &models.IssueFieldSchemaScheme{Type: "*RemoteWorkItemLink", System: "RemoteWorkItemLink"}},
+						"status":             {Key: "status", Schema: &models.IssueFieldSchemaScheme{Type: "status", System: "status"}},
+					},
+					FieldValues: map[string]any{
+						"comment": &models.IssueCommentPageScheme{},
+						"status":  &models.StatusScheme{ID: "1", Name: "Open", Description: "Work pending"},
+					},
+				}
+				result, revisionErr = processRevisions(ctx, cfg, []*messaging.Revision{
+					messaging.Message(messaging.SetContent(messaging.FormatText, "New summary")),
+					messaging.Attachment(messaging.SetContent(messaging.FormatFile, &scriptrt.File{FileSourceInternalID: "file-1"})),
+					messaging.Comment(messaging.SetContent(messaging.FormatText, "New comment")),
+					RemoteLink("https://example.com/runbook", "Runbook", "", "", "", nil),
+					Transition("unknown"),
+					messaging.Link(messaging.SetContent(messaging.FormatText, "unsupported link format")),
+				})
+				return nil
+			})
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatal(err)
+			}
+			if !errors.Is(revisionErr, ErrTransitionNotFound) {
+				t.Fatalf("processRevisions error = %v, want ErrTransitionNotFound", revisionErr)
+			}
+			if got := strings.Contains(revisionErr.Error(), "no expected content formats"); got == failFast {
+				t.Errorf("second revision error present = %v, failFast = %v: %v", got, failFast, revisionErr)
+			}
+			if result != nil || writes != 0 {
+				t.Errorf("processRevisions returned %#v and started %d writes", result, writes)
+			}
+		})
+	}
+}
+
+func TestProcessRevisionsCommentFetchFailurePreventsWrites(t *testing.T) {
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	writes := 0
+	env.RegisterActivityWithOptions(func(context.Context, workItemCommentPageArgs) (*workItemCommentPageResult, error) {
+		return nil, temporal.NewNonRetryableApplicationError("comment fetch failed", "test", nil)
+	}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemCommentPage})
+	env.RegisterActivityWithOptions(func(context.Context, workItemEditArgs) (*workItemEditResult, error) {
+		writes++
+		return nil, nil
+	}, activity.RegisterOptions{Name: ModuleName + "/" + ActivityWorkItemUpdate})
+	var result *WorkItem
+	var revisionErr error
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		cfg := &config{
+			WorkItem: &WorkItem{Key: "DEMO-1", ID: "1", ConnectionName: "example"}, narrowFetch: true,
+			FieldsMetadata: map[string]*atlassian.WorkItemFieldMetadata{
+				"summary": {Key: "summary", Operations: []string{"set"}, Schema: &models.IssueFieldSchemaScheme{Type: "string", System: "summary"}},
+				"comment": {Key: "comment", Operations: []string{"edit"}, Schema: &models.IssueFieldSchemaScheme{Type: "comments-page", System: "comment"}},
+			},
+			FieldValues: map[string]any{},
+		}
+		result, revisionErr = processRevisions(ctx, cfg, []*messaging.Revision{
+			messaging.Message(messaging.SetContent(messaging.FormatText, "New summary")),
+			messaging.Comment(
+				messaging.SetContent(messaging.FormatText, "Edited comment"),
+				messaging.SetHeader(MetadataKeyItemHint, "https://jira.example.com/rest/api/3/issue/1/comment/42"),
+			),
+		})
+		return nil
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	if revisionErr == nil || !strings.Contains(revisionErr.Error(), "comment fetch failed") {
+		t.Fatalf("processRevisions error = %v, want comment fetch failure", revisionErr)
+	}
+	if result != nil || writes != 0 {
+		t.Errorf("processRevisions returned %#v and wrote %d times", result, writes)
 	}
 }
 

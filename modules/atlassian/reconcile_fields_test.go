@@ -6,6 +6,7 @@ package atlassian
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/ctreminiom/go-atlassian/v2/pkg/infra/models"
@@ -225,5 +226,95 @@ func TestReconcileFieldComponentBeforeVersion(t *testing.T) {
 	}
 	if want := `could not reconcile schema type "component"`; err.Error() != want {
 		t.Errorf("unexpected error. Wanted %q, got %q", want, err.Error())
+	}
+}
+
+func TestReconcileFieldValuesAndErrors(t *testing.T) {
+	allowedOption := map[string]any{"id": "100", "name": "Approved"}
+	tests := []struct {
+		name        string
+		value       any
+		schema      models.RequestTypeJiraSchema
+		validValues []any
+		want        any
+		wantErr     bool
+	}{
+		{
+			name: "allowed option by name", value: "Approved",
+			schema: models.RequestTypeJiraSchema{Type: "option"}, validValues: []any{allowedOption}, want: allowedOption,
+		},
+		{
+			name: "allowed primitive", value: "approved",
+			schema: models.RequestTypeJiraSchema{Type: "string"}, validValues: []any{"approved"}, want: "approved",
+		},
+		{
+			name: "invalid allowed value", value: "rejected",
+			schema: models.RequestTypeJiraSchema{Type: "string"}, validValues: []any{"approved"}, wantErr: true,
+		},
+		{
+			name: "dictionary with string keys", value: map[any]any{"name": "operator", "id": "100"},
+			schema: models.RequestTypeJiraSchema{Type: "user"}, want: map[string]any{"name": "operator", "id": "100"},
+		},
+		{
+			name: "dictionary with non-string key", value: map[any]any{1: "operator"},
+			schema: models.RequestTypeJiraSchema{Type: "user"}, wantErr: true,
+		},
+		{
+			name: "object cannot use an array as its identifier", value: []string{"operator"},
+			schema: models.RequestTypeJiraSchema{Type: "user"}, wantErr: true,
+		},
+		{
+			name: "number parse failure", value: "many",
+			schema: models.RequestTypeJiraSchema{Type: "number"}, wantErr: true,
+		},
+		{
+			name: "number conversion failure", value: map[string]any{"number": 1},
+			schema: models.RequestTypeJiraSchema{Type: "number"}, wantErr: true,
+		},
+		{
+			name: "array element conversion failure", value: []any{1, "many"},
+			schema: models.RequestTypeJiraSchema{Type: "array", Items: "number"}, wantErr: true,
+		},
+		{
+			name: "date parse failure", value: "not-a-date",
+			schema: models.RequestTypeJiraSchema{Type: "date"}, wantErr: true,
+		},
+		{
+			name: "datetime conversion failure", value: []string{"not-a-date"},
+			schema: models.RequestTypeJiraSchema{Type: "datetime"}, wantErr: true,
+		},
+		{
+			name: "datetime preserves offset", value: "2026-01-02T03:04:05-05:00",
+			schema: models.RequestTypeJiraSchema{Type: "datetime"}, want: "2026-01-02T03:04:05-05:00",
+		},
+		{
+			name: "summary length limit", value: strings.Repeat("x", MaxSingleLineTextLen+1),
+			schema: models.RequestTypeJiraSchema{Type: "string", System: "summary"}, want: strings.Repeat("x", MaxSingleLineTextLen-3) + "...",
+		},
+		{
+			name: "text cannot use a map", value: map[string]any{"text": "summary"},
+			schema: models.RequestTypeJiraSchema{Type: "string"}, wantErr: true,
+		},
+		{
+			name: "unsupported schema", value: "value",
+			schema: models.RequestTypeJiraSchema{Type: "unsupported"}, wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := reconcileInWorkflow(t, nil, tt.value, &tt.schema, tt.validValues)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("ReconcileFieldValue accepted an invalid value")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("ReconcileFieldValue = %#v, want %#v", got, tt.want)
+			}
+		})
 	}
 }
