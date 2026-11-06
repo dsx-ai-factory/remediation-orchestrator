@@ -6,13 +6,21 @@ load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "config",
-    srcs = ["config.go"],
+    srcs = [
+        "config.go",
+        "temporal_storage.go",
+    ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/config",
     visibility = ["//visibility:public"],
+    deps = ["//sdk/temporalstorage"],
 )
 
 go_test(
     name = "config_test",
-    srcs = ["config_test.go"],
+    srcs = [
+        "config_test.go",
+        "temporal_storage_test.go",
+    ],
     embed = [":config"],
+    deps = ["//sdk/temporalstorage"],
 )

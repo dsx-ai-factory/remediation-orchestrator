@@ -19,6 +19,7 @@ import (
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/history/v1"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/interceptor"
 	"go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/worker"
@@ -28,6 +29,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalcodec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalstorage"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
@@ -456,6 +458,7 @@ func ReplayAndAnalyze(
 ) (*AnalysisLog, error) {
 	cfg := applyReplayerOptions(opts)
 	cfg.originalExecution = workflow.Execution{ID: workflowID, RunID: runID}
+	cfg.storageContext = ctx
 
 	historyEvents, err := fetchWorkflowHistory(ctx, temporalClient, workflowID, runID)
 	if err != nil {
@@ -724,6 +727,9 @@ func replayFromHistoryEventsIntoLog(
 	cfg *replayConfig,
 ) error {
 	hist := &history.History{Events: historyEvents}
+	if err := temporalstorage.ResolveHistory(cfg.storageContext, hist, cfg.storage); err != nil {
+		return err
+	}
 
 	if err := extractWorkflowMetadataFromHistory(analysisLog, historyEvents); err != nil {
 		return err
@@ -793,6 +799,8 @@ type workflowRegistration struct {
 
 // replayConfig carries the optional parameters for ReplayAndAnalyze.
 type replayConfig struct {
+	storage               *converter.ExternalStorage
+	storageContext        context.Context
 	cutoff                time.Time    // zero = replay full history
 	externalLog           *AnalysisLog // nil = allocate a new log
 	workflows             []workflowRegistration
@@ -807,7 +815,8 @@ type replayConfig struct {
 
 func applyReplayerOptions(opts []ReplayerOption) *replayConfig {
 	cfg := &replayConfig{
-		maxSpoolBytes: DefaultAnalysisMaxSpoolBytes,
+		maxSpoolBytes:  DefaultAnalysisMaxSpoolBytes,
+		storageContext: context.Background(),
 	}
 	for _, opt := range opts {
 		opt(cfg)
@@ -817,6 +826,13 @@ func applyReplayerOptions(opts []ReplayerOption) *replayConfig {
 
 // ReplayerOption configures a ReplayAndAnalyze call.
 type ReplayerOption func(*replayConfig)
+
+// WithExternalStorage allows exported histories to resolve stored payloads before
+// analysis reads their metadata. Supply current deployment credentials, never
+// credentials or endpoints recorded in workflow history.
+func WithExternalStorage(ctx context.Context, storage *converter.ExternalStorage) ReplayerOption {
+	return func(cfg *replayConfig) { cfg.storageContext, cfg.storage = ctx, storage }
+}
 
 // WithCutoff truncates the workflow history at the given time before replaying.
 // Events after the cutoff are discarded, preventing later activity from causing
@@ -952,6 +968,10 @@ func ReplayFromJSON(ctx context.Context, temporalClient client.Client, logger lo
 func replayFromHistory(ctx context.Context, logger log.Logger, rt *scriptrt.Runtime, h *history.History, temporalClient client.Client, cfg *replayConfig) (string, error) {
 	if h == nil || len(h.Events) == 0 {
 		return "", fmt.Errorf("history is empty")
+	}
+
+	if err := temporalstorage.ResolveHistory(ctx, h, cfg.storage); err != nil {
+		return "", err
 	}
 
 	runnerOpts := []WorkflowRunnerOption{}

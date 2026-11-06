@@ -55,6 +55,7 @@ go_library(
         "//sdk/telemetry",
         "//sdk/temporalcodec",
         "//sdk/temporalindexer",
+        "//sdk/temporalstorage",
         "//sdk/temporalutil",
         "//sdk/tenant",
         "//sdk/tenantcontext",

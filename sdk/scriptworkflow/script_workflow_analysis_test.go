@@ -10,27 +10,33 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/johannesboyne/gofakes3"
+	"github.com/johannesboyne/gofakes3/backend/s3mem"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/api/common/v1"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/history/v1"
 	"go.temporal.io/api/temporalproto"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/converter"
 	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalcodec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalstorage"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
@@ -1155,49 +1161,181 @@ func TestCorruptCompressedWorkflowMetadata(t *testing.T) {
 	}
 }
 
-// Compression must not make stored history unreadable to Maestro's replay and analysis tools.
-func TestReplayAndAnalyzeCompressedHistory(t *testing.T) {
+// Checks live replay and analysis with compressed payloads stored inline,
+// preserving the workflow name, completed status, and activity-start event.
+func TestReplayAndAnalyzeInlineCompressedHistory(t *testing.T) {
+	const completedStatus = "COMPLETED"
 	logger := slogt.New(t)
-	tc := temporaltest.GetSharedTemporal(t, func(o *client.Options) {
+	instance := temporaltest.GetSharedTemporal(t, func(o *client.Options) {
 		o.DataConverter = temporalcodec.NewDataConverter(true)
-	}).GetClient()
+	})
+	tc := instance.GetClient()
 	rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules())
+	// Repeat the name so compression saves space and the codec actually uses it.
+	expectedFunctionName := strings.Repeat("sync_nodes", 10000)
+	run, replayWorkflow := startCompressedHistoryWorkflow(t, tc, expectedFunctionName)
+	if err := run.Get(t.Context(), nil); err != nil {
+		t.Fatalf("complete fixture workflow: %v", err)
+	}
+
+	// Replay and analysis construct separate replayers; both must decode live history.
+	t.Run("replay live history", func(t *testing.T) {
+		if _, err := Replay(t.Context(), tc, logger, rt, run.GetID(), run.GetRunID(), replayWorkflow); err != nil {
+			t.Fatalf("replay live history: %v", err)
+		}
+	})
+	t.Run("analyze live history", func(t *testing.T) {
+		analysis, err := ReplayAndAnalyze(t.Context(), tc, logger, rt, run.GetID(), run.GetRunID(), replayWorkflow)
+		cleanupAnalysisLog(t, analysis)
+		if err != nil {
+			t.Fatalf("analyze live history: %v", err)
+		}
+		if analysis.WorkflowName != expectedFunctionName {
+			t.Errorf("workflow name = %q, want %q", analysis.WorkflowName, expectedFunctionName)
+		}
+		if analysis.WorkflowStatus != completedStatus {
+			t.Errorf("workflow status = %q, want %q", analysis.WorkflowStatus, completedStatus)
+		}
+		if got := countEventsByType(t, analysis, EventTypeActivityStart); got != 1 {
+			t.Errorf("activity starts = %d, want 1", got)
+		}
+	})
+}
+
+// Checks live and exported-JSON replay and analysis with compressed payloads in
+// fake S3. Storage references must be hydrated to recover workflow metadata.
+func TestReplayAndAnalyzeExternalHistory(t *testing.T) {
+	const completedStatus = "COMPLETED"
+	storage := newReplayTestStorage(t)
+	logger := slogt.New(t)
+	instance := temporaltest.GetSharedTemporal(t, func(o *client.Options) {
+		o.DataConverter = temporalcodec.NewDataConverter(true)
+		temporalstorage.ConfigureClient(o, storage)
+	})
+	tc := instance.GetClient()
+	rt := scriptrt.NewRuntimeWithModules(logger, scriptrt.NewModules())
+	// Repeat the name so compression saves space and the codec actually uses it.
+	expectedFunctionName := strings.Repeat("sync_nodes", 10000)
+	run, replayWorkflow := startCompressedHistoryWorkflow(t, tc, expectedFunctionName)
+	if err := run.Get(t.Context(), nil); err != nil {
+		t.Fatalf("complete fixture workflow: %v", err)
+	}
+
+	// Replay and analysis construct separate replayers; both must decode live history.
+	t.Run("replay live history", func(t *testing.T) {
+		historyCtx := temporalstorage.WithHistoryStorage(t.Context(), storage)
+		if _, err := Replay(historyCtx, tc, logger, rt, run.GetID(), run.GetRunID(), replayWorkflow); err != nil {
+			t.Fatalf("replay live history: %v", err)
+		}
+	})
+	t.Run("analyze live history", func(t *testing.T) {
+		historyCtx := temporalstorage.WithHistoryStorage(t.Context(), storage)
+		analysis, err := ReplayAndAnalyze(historyCtx, tc, logger, rt, run.GetID(), run.GetRunID(), replayWorkflow)
+		cleanupAnalysisLog(t, analysis)
+		if err != nil {
+			t.Fatalf("analyze live history: %v", err)
+		}
+		if analysis.WorkflowName != expectedFunctionName {
+			t.Errorf("workflow name = %q, want %q", analysis.WorkflowName, expectedFunctionName)
+		}
+		if analysis.WorkflowStatus != completedStatus {
+			t.Errorf("workflow status = %q, want %q", analysis.WorkflowStatus, completedStatus)
+		}
+		if got := countEventsByType(t, analysis, EventTypeActivityStart); got != 1 {
+			t.Errorf("activity starts = %d, want 1", got)
+		}
+	})
+
+	// Export raw references so the JSON paths must hydrate before inspecting metadata.
+	rawReader, err := client.Dial(client.Options{HostPort: instance.GetAddress(), Namespace: instance.GetNamespace()})
+	if err != nil {
+		t.Fatalf("create raw history reader: %v", err)
+	}
+	t.Cleanup(rawReader.Close)
+	rawHistory, err := fetchWorkflowHistory(t.Context(), rawReader, run.GetID(), run.GetRunID())
+	if err != nil {
+		t.Fatalf("fetch raw history: %v", err)
+	}
+	payload := rawHistory[0].GetWorkflowExecutionStartedEventAttributes().Input.Payloads[0]
+	if got := string(payload.Metadata[converter.MetadataMessageType]); got != temporalstorage.ReferenceMessageType {
+		t.Fatalf("workflow input message type = %q, want %q", got, temporalstorage.ReferenceMessageType)
+	}
+	encodedHistory, err := protojson.Marshal(&history.History{Events: rawHistory})
+	if err != nil {
+		t.Fatalf("encode raw history: %v", err)
+	}
+	rawHistoryPath := filepath.Join(t.TempDir(), "history.json")
+	if err := os.WriteFile(rawHistoryPath, encodedHistory, 0o600); err != nil {
+		t.Fatalf("export raw history: %v", err)
+	}
+	replayOptions := []ReplayerOption{replayWorkflow, WithExternalStorage(t.Context(), storage), WithOriginalExecution(run.GetID(), run.GetRunID())}
+
+	// Exercise replay and analysis independently with the exported storage references.
+	t.Run("replay exported JSON", func(t *testing.T) {
+		if _, err := ReplayFromJSON(t.Context(), tc, logger, rt, rawHistoryPath, replayOptions...); err != nil {
+			t.Fatalf("replay exported JSON: %v", err)
+		}
+	})
+	t.Run("analyze exported JSON", func(t *testing.T) {
+		analysis, err := ReplayAndAnalyzeFromJSON(logger, tc, rt, rawHistoryPath, replayOptions...)
+		cleanupAnalysisLog(t, analysis)
+		if err != nil {
+			t.Fatalf("analyze exported JSON: %v", err)
+		}
+		if analysis.WorkflowName != expectedFunctionName {
+			t.Errorf("workflow name = %q, want %q", analysis.WorkflowName, expectedFunctionName)
+		}
+		if analysis.WorkflowStatus != completedStatus {
+			t.Errorf("workflow status = %q, want %q", analysis.WorkflowStatus, completedStatus)
+		}
+	})
+}
+
+// Creates fake S3 storage with a low threshold so the compressed fixture is offloaded.
+func newReplayTestStorage(t *testing.T) *converter.ExternalStorage {
+	t.Helper()
+	const bucketName = "payloads"
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-access-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	backend := s3mem.New()
+	if err := backend.CreateBucket(bucketName); err != nil {
+		t.Fatalf("create fixture bucket: %v", err)
+	}
+	server := httptest.NewServer(gofakes3.New(backend).Server())
+	t.Cleanup(server.Close)
+	cfg := temporalstorage.DefaultConfig()
+	cfg.Mode, cfg.PayloadSizeThresholdBytes = temporalstorage.ModeReadWrite, 128
+	cfg.S3 = temporalstorage.S3Config{Bucket: bucketName, Region: "us-east-1", Endpoint: server.URL, UsePathStyle: true}
+	storage, err := temporalstorage.New(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("configure fixture storage: %v", err)
+	}
+	return storage
+}
+
+// Starts a workflow with one echo activity and returns its replay registration.
+func startCompressedHistoryWorkflow(t *testing.T, tc client.Client, functionName string) (client.WorkflowRun, ReplayerOption) {
+	t.Helper()
+	const workflowName = "compressed-history"
+	const activityName = "history-data"
 	historyWorkflow := func(ctx workflow.Context, args core.ScriptWorkflowArgs) (string, error) {
 		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
 		var result string
-		err := workflow.ExecuteActivity(ctx, "history-data", args.FunctionName).Get(ctx, &result)
+		err := workflow.ExecuteActivity(ctx, activityName, args.FunctionName).Get(ctx, &result)
 		return result, err
 	}
 	w := worker.NewTemporalWorker(tc, t.Name())
-	w.RegisterWorkflow("compressed-history", historyWorkflow)
-	w.RegisterActivity("history-data", func(_ context.Context, data string) (string, error) { return data, nil })
+	w.RegisterWorkflow(workflowName, historyWorkflow)
+	w.RegisterActivity(activityName, func(_ context.Context, data string) (string, error) { return data, nil })
 	if _, err := w.Start(); err != nil {
-		t.Fatal(err)
+		t.Fatalf("start fixture worker: %v", err)
 	}
-	defer w.Stop()
-	// Repeat the name so compression saves space and the codec actually uses it.
-	want := strings.Repeat("sync_nodes", 10000)
-	run, err := tc.ExecuteWorkflow(t.Context(), client.StartWorkflowOptions{TaskQueue: t.Name()}, "compressed-history", core.ScriptWorkflowArgs{FunctionName: want})
+	t.Cleanup(w.Stop)
+	run, err := tc.ExecuteWorkflow(t.Context(), client.StartWorkflowOptions{TaskQueue: t.Name()}, workflowName, core.ScriptWorkflowArgs{FunctionName: functionName})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("start fixture workflow: %v", err)
 	}
-	if checkErr := run.Get(t.Context(), nil); checkErr != nil {
-		t.Fatal(checkErr)
-	}
-	opt := WithWorkflow(historyWorkflow, workflow.RegisterOptions{Name: "compressed-history"})
-	// The replay and analysis paths construct separate replayers; both must decode history.
-	if _, replayErr := Replay(t.Context(), tc, logger, rt, run.GetID(), run.GetRunID(), opt); replayErr != nil {
-		t.Fatal(replayErr)
-	}
-	log, err := ReplayAndAnalyze(t.Context(), tc, logger, rt, run.GetID(), run.GetRunID(), opt)
-	cleanupAnalysisLog(t, log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if log.WorkflowName != want || log.WorkflowStatus != "COMPLETED" {
-		t.Fatal("compressed workflow metadata differs")
-	}
-	if got := countEventsByType(t, log, EventTypeActivityStart); got != 1 {
-		t.Fatalf("activity events = %d, want 1", got)
-	}
+	return run, WithWorkflow(historyWorkflow, workflow.RegisterOptions{Name: workflowName})
 }

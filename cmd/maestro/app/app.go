@@ -86,6 +86,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/telemetry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalcodec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalindexer"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalstorage"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -541,6 +542,13 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		},
 	}
 
+	externalStorage, err := temporalstorage.New(ctx, maestroConfig.TemporalExternalStorage)
+	if err != nil {
+		return err
+	}
+	temporalstorage.ConfigureClient(&clientOptions, externalStorage)
+	historyContext := temporalstorage.WithHistoryStorage(ctx, externalStorage)
+
 	// Create a context with timeout for the Temporal client connection
 	dialCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -582,6 +590,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		worker.WithTuner(resourceBasedWorkerTuner),
 		worker.WithMaxConcurrentTaskPollers(maestroConfig.TemporalTaskPollerCount),
 		worker.WithEnableSessions(),
+		worker.WithBackgroundActivityContext(historyContext),
 	)
 
 	// setup mux for the application
@@ -838,7 +847,9 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	authMux.HandlePublicFunc("GET /static/{file...}", staticfiles.Serve)
 	authMux.HandlePublic("GET /metrics", promhttp.Handler())
 	authz.RegisterTemporalWebAuthorization(authMux)
-	temporalcodec.RegisterRoutes(authMux, maestroConfig.TemporalPayloadCompression)
+	if routeErr := temporalcodec.RegisterRoutes(authMux, maestroConfig.TemporalPayloadCompression, externalStorage); routeErr != nil {
+		return fmt.Errorf("initialize Temporal payload endpoint: %w", routeErr)
+	}
 	preferenceStore, err := userpreference.NewStore(pgxStore.Pool())
 	if err != nil {
 		return fmt.Errorf("create user preference store: %w", err)
@@ -1114,6 +1125,7 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 			telemetryHandler := otelhttp.NewHandler(handler, "server")
 			compressedHandler := gzhttp.GzipHandler(telemetryHandler)
 			httpServer := &http.Server{
+				BaseContext: func(net.Listener) context.Context { return historyContext },
 				Handler: router.WithErrorLoggingHandler(logger,
 					router.WithRecoveryHandler(logger, compressedHandler)),
 			}

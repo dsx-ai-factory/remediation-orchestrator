@@ -9,6 +9,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalstorage"
 )
 
 type Config struct {
@@ -17,6 +19,7 @@ type Config struct {
 	TemporalNamespace               string // Temporal namespace; empty means SDK default ("default")
 	TemporalAPIKey                  string // Temporal API key; empty uses unauthenticated local/self-hosted Temporal
 	TemporalPayloadCompression      bool
+	TemporalExternalStorage         temporalstorage.Config
 	TemporalTLSEnabled              bool   // Enable mTLS for the Temporal client connection
 	TemporalTLSCertFile             string // Path to the client certificate presented to Temporal
 	TemporalTLSKeyFile              string // Path to the private key for the client certificate
@@ -97,11 +100,12 @@ type Config struct {
 
 // configOption represents a generic configuration option that can be set via flag or environment variable
 type configOption[T any] struct {
-	destination  *T
-	defaultValue T
-	description  string
-	flagName     string
-	envName      string
+	destination   *T
+	defaultValue  T
+	description   string
+	flagName      string
+	envName       string
+	parseEnvValue func(string) (T, error) // Optional override for the legacy environment parser.
 }
 
 type configOptions struct {
@@ -743,10 +747,11 @@ func newConfigOptions(c *Config) configOptions {
 		},
 	}
 
+	storageOptions := newTemporalExternalStorageOptions(&c.TemporalExternalStorage)
 	return configOptions{
-		stringOptions:   stringOptions,
-		boolOptions:     boolOptions,
-		intOptions:      intOptions,
+		stringOptions:   append(stringOptions, storageOptions.stringOptions...),
+		boolOptions:     append(boolOptions, storageOptions.boolOptions...),
+		intOptions:      append(intOptions, storageOptions.intOptions...),
 		float64Options:  float64Options,
 		durationOptions: durationOptions,
 	}
@@ -759,6 +764,14 @@ func processEnvVars[T any](options []configOption[T], explicitFlags map[string]b
 			continue
 		}
 		if envValue, ok := os.LookupEnv(opt.envName); ok {
+			if opt.parseEnvValue != nil {
+				value, err := opt.parseEnvValue(envValue)
+				if err != nil {
+					return fmt.Errorf("parse %s: %w", opt.envName, err)
+				}
+				*opt.destination = value
+				continue
+			}
 			switch dest := any(opt.destination).(type) {
 			case *string:
 				*dest = envValue

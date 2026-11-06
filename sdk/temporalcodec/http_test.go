@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	commonpb "go.temporal.io/api/common/v1"
+	"go.temporal.io/sdk/converter"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
@@ -47,14 +48,16 @@ func TestCodecEndpoint(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			RegisterRoutes(authz.NewAuthorizedMux(mux, tc.authorizer), true)
+			if err := RegisterRoutes(authz.NewAuthorizedMux(mux, tc.authorizer), true, nil); err != nil {
+				t.Fatal(err)
+			}
 			ctx := rbac.ContextWithRole(t.Context(), tc.role)
 			if tc.claims != nil {
 				ctx = token.ContextWithClaims(ctx, tc.claims)
 			}
-			for _, operation := range []string{"encode", "decode"} {
+			for _, operation := range []string{operationEncode, operationDecode} {
 				input, expected := plain, compressed
-				if operation == "decode" {
+				if operation == operationDecode {
 					input, expected = compressed, plain
 				}
 				body, err := protojson.Marshal(input)
@@ -76,6 +79,47 @@ func TestCodecEndpoint(t *testing.T) {
 					if !proto.Equal(&got, expected) {
 						t.Fatalf("%s returned wrong payloads", operation)
 					}
+				}
+			}
+		})
+	}
+}
+
+// Payload references carry no trusted tenant identity, so a tenant role alone
+// must never authorize object retrieval from the deployment's shared bucket.
+// With storage configured, checks that encode, decode, and download allow site
+// admins while rejecting viewers, tenant admins, anonymous callers, and disabled
+// authorization.
+func TestExternalStorageCodecRequiresSiteAdmin(t *testing.T) {
+	const siteAdminGroup = "site-admins"
+	for _, tc := range []struct {
+		name       string
+		authorizer authz.Authorizer
+		claims     *token.Claims
+		role       rbac.Role
+		want       int
+	}{
+		{"site admin", authz.NewRBACAuthorizer(siteAdminGroup), &token.Claims{Groups: []string{siteAdminGroup}}, rbac.RoleNoAccess, http.StatusOK},
+		{"viewer", authz.NewRBACAuthorizer(siteAdminGroup), &token.Claims{}, rbac.RoleViewer, http.StatusForbidden},
+		{"tenant admin", authz.NewRBACAuthorizer(siteAdminGroup), &token.Claims{}, rbac.RoleAdmin, http.StatusForbidden},
+		{"anonymous with RBAC", authz.NewRBACAuthorizer(siteAdminGroup), nil, rbac.RoleViewer, http.StatusUnauthorized},
+		{"authorization disabled", authz.NewAllowAllAuthorizer(), &token.Claims{Groups: []string{siteAdminGroup}}, rbac.RoleNoAccess, http.StatusForbidden},
+		{"anonymous with authorization disabled", authz.NewAllowAllAuthorizer(), nil, rbac.RoleNoAccess, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			if err := RegisterRoutes(authz.NewAuthorizedMux(mux, tc.authorizer), true, &converter.ExternalStorage{}); err != nil {
+				t.Fatal(err)
+			}
+			ctx := rbac.ContextWithRole(t.Context(), tc.role)
+			if tc.claims != nil {
+				ctx = token.ContextWithClaims(ctx, tc.claims)
+			}
+			for _, op := range []string{operationEncode, operationDecode, operationDownload} {
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, EndpointPath+"/"+op, strings.NewReader(`{"payloads":[]}`)).WithContext(ctx))
+				if rec.Code != tc.want {
+					t.Fatalf("%s status = %d, want %d: %s", op, rec.Code, tc.want, rec.Body)
 				}
 			}
 		})

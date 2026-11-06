@@ -25,6 +25,7 @@ go_library(
         "//sdk/store",
         "//sdk/telemetry",
         "//sdk/temporalcodec",
+        "//sdk/temporalstorage",
         "//sdk/temporalutil",
         "//sdk/tenant",
         "//sdk/tenantcontext",

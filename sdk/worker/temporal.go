@@ -4,6 +4,8 @@
 package worker
 
 import (
+	"context"
+
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/interceptor"
@@ -31,6 +33,11 @@ func NewTemporalWorker(client client.Client, taskQueue string, options ...Tempor
 }
 
 type TemporalWorkerOption func(*worker.Options)
+
+// WithBackgroundActivityContext supplies process dependencies to activity contexts.
+func WithBackgroundActivityContext(ctx context.Context) TemporalWorkerOption {
+	return func(o *worker.Options) { o.BackgroundActivityContext = ctx }
+}
 
 func WithInterceptors(interceptors ...interceptor.WorkerInterceptor) TemporalWorkerOption {
 	return func(o *worker.Options) {

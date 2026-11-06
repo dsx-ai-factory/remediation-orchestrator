@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalstorage"
+
 	"github.com/google/uuid"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
@@ -755,7 +757,7 @@ func (m *Maestro) QueryWorkflowResult(ctx workflow.Context, workflowID, runID, w
 // GetWorkflowArgs decodes the input of a workflow execution by parsing the WORKFLOW_EXECUTION_STARTED event.
 // It returns an error if the workflow input cannot be decoded or if the workflow history cannot be parsed.
 func (m *Maestro) GetWorkflowArgs(ctx context.Context, workflowID, runID string, output any) error {
-	historyIter := m.Client.GetWorkflowHistory(ctx, workflowID, runID, false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	historyIter := temporalstorage.GetWorkflowHistory(ctx, m.Client, workflowID, runID, false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 	for historyIter.HasNext() {
 		event, err := historyIter.Next()
 		if err != nil {

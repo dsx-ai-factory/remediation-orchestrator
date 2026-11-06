@@ -48,6 +48,7 @@ go_library(
         "//sdk/starlarkutil",
         "//sdk/store",
         "//sdk/temporalcodec",
+        "//sdk/temporalstorage",
         "//sdk/temporalutil",
         "//sdk/tenant",
         "//sdk/tenantcontext",

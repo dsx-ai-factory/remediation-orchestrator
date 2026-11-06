@@ -21,7 +21,7 @@ conversion covers activity inputs/results, workflow inputs/results, signals,
 queries, heartbeats, memos, and encoded failure details. Search attributes and
 manually encoded context headers retain their existing encoding. Existing histories
 are not rewritten. Compression reduces transport/storage size, not the size of the
-objects held in worker memory. Incompressible data can still exceed Temporal limits.
+objects held in worker memory. Incompressible data can still exceed Temporal limits. The optional [external storage safety net](../temporalstorage/README.md) offloads values that remain large after compression.
 
 Maestro always decodes both plain and `binary/zlib` payloads, even with the setting
 disabled. Replay, workflow analysis/timelines, agent history hydration, screentest
@@ -46,9 +46,7 @@ Workflow-level and context-free payloads omit these labels.
 
 For Temporal's separate UI, configure its codec endpoint as
 `https://<maestro-host>/api/v1/temporal-codec`. Maestro serves the SDK protocol at
-`POST .../encode` and `POST .../decode`. These routes require authenticated
-deployment-wide `site:admin` access and enforced authorization, like Temporal Web;
-tenant-admin access alone does not grant access.
+`POST .../encode`, `POST .../decode`, and `POST .../download`. Compression alone uses the application's standard workflow-view authorization. When external storage is enabled, the routes require authentication, enforced authorization, and deployment-wide `site:admin` access because caller-supplied object references have no trusted tenant identity; tenant-admin access alone is insufficient.
 
 Use Temporal Web hosted under the same origin as Maestro (`/temporal`). Configure
 the UI's `TEMPORAL_CODEC_ENDPOINT` and `TEMPORAL_CODEC_INCLUDE_CREDENTIALS=true`,

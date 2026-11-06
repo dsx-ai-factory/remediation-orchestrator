@@ -195,6 +195,8 @@ use_repo(
     "io_opentelemetry_go_otel_trace",
     "io_temporal_go_api",
     "io_temporal_go_sdk",
+    "io_temporal_go_sdk_contrib_aws_s3driver",
+    "io_temporal_go_sdk_contrib_aws_s3driver_awssdkv2",
     "io_temporal_go_sdk_contrib_opentelemetry",
     "io_temporal_go_sdk_contrib_sysinfo",
     "io_temporal_go_server",

@@ -97,6 +97,8 @@ require (
 	go.opentelemetry.io/otel/trace v1.46.0
 	go.temporal.io/api v1.63.5
 	go.temporal.io/sdk v1.50.0
+	go.temporal.io/sdk/contrib/aws/s3driver v0.2.1-0.20260914214002-58115b581391
+	go.temporal.io/sdk/contrib/aws/s3driver/awssdkv2 v0.2.1-0.20260914214002-58115b581391
 	go.temporal.io/sdk/contrib/opentelemetry v0.8.1
 	go.temporal.io/sdk/contrib/sysinfo v0.1.1
 	go.temporal.io/server v1.32.0

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalstorage"
+
 	"github.com/google/uuid"
 	"go.temporal.io/api/enums/v1"
 	workflowpb "go.temporal.io/api/workflow/v1"
@@ -169,7 +171,7 @@ func (mod *Module) hydratePageActivity(ctx context.Context, args hydratePageArgs
 func (mod *Module) hydrateOneWorkflow(ctx context.Context, workflowID, runID string, exec *workflowpb.WorkflowExecutionInfo) error {
 	// Get workflow input args from history
 	var wfArgs AgentWorkflowArgs
-	historyIter := activity.GetClient(ctx).GetWorkflowHistory(ctx, workflowID, runID, false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	historyIter := temporalstorage.GetWorkflowHistory(ctx, activity.GetClient(ctx), workflowID, runID, false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
 
 	var startTime time.Time
 	var completedAt *time.Time
