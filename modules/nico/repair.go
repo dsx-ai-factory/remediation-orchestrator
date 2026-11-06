@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
@@ -120,7 +121,8 @@ func (r *ReleaseRepairInstanceResult) Attrs() scriptrt.StarDict {
 
 func (m *Module) registerRepairActivities(w worker.Worker) {
 	const moduleName = "nico"
-	m.createRepairInstanceActFn = temporalutil.RegisterActivity(w, moduleName, "create_repair_instance", m.activities.CreateRepairInstanceActivity, temporalutil.DefaultSlowTimeout)
+	m.createRepairInstanceActFn = temporalutil.RegisterActivity(w, moduleName, "create_repair_instance", m.activities.CreateRepairInstanceActivity, temporalutil.DefaultSlowTimeout,
+		temporalutil.WithActivityScheduleToCloseTimeout(15*time.Minute))
 	m.setRepairOutcomeLabelsActFn = temporalutil.RegisterActivity(w, moduleName, "set_repair_outcome_labels", m.activities.SetRepairOutcomeLabelsActivity, temporalutil.DefaultFastTimeout)
 	m.releaseRepairInstanceActFn = temporalutil.RegisterActivity(w, moduleName, "release_repair_instance", m.activities.ReleaseRepairInstanceActivity, temporalutil.DefaultFastTimeout)
 }
