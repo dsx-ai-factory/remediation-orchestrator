@@ -13,9 +13,11 @@ import (
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/contrib/opentelemetry"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
@@ -505,6 +507,13 @@ func (wr *WorkflowRunner) GetScriptWorkflowDefinition() func(ctx workflow.Contex
 				}
 
 				return fmt.Errorf("couldn't find workflow with name %s: %w", args.FunctionName, err)
+			}
+
+			if span, ok := opentelemetry.SpanFromWorkflowContext(ctx); ok {
+				span.SetAttributes(
+					attribute.String("script_name", script.Name),
+					attribute.String("script_workflow_name", fn.MainFn.Name()),
+				)
 			}
 
 			// Create thread local storage and store in context
