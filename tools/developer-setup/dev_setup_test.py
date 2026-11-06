@@ -153,7 +153,7 @@ class DevSetupTest(unittest.TestCase):
         login = next(c for c in self.calls if c[:3] == ["gh", "auth", "login"])
         self.assertIn("workflow", login[-1].split(","))
         self.assertNotIn("--git-protocol", login)
-        self.assertFalse(any(c[:3] == ["gh", "auth", "setup-git"] for c in self.calls))
+        self.assertIn(["gh", "auth", "setup-git", "--hostname", "github.com"], self.calls)
         self.assertIn(
             ["git", "config", "--local", "--replace-all", "credential.https://github.com.helper", ""], self.calls
         )
@@ -194,12 +194,7 @@ class DevSetupTest(unittest.TestCase):
                 "user:email",
             },
         )
-        self.assertFalse(
-            any(
-                c[:3] in (["gh", "auth", "login"], ["gh", "auth", "switch"], ["gh", "auth", "setup-git"])
-                for c in self.calls
-            )
-        )
+        self.assertFalse(any(c[:3] in (["gh", "auth", "login"], ["gh", "auth", "switch"]) for c in self.calls))
         self.assertFalse(any("--git-protocol" in c or c[:2] == ["gh", "config"] for c in self.calls))
         invocation = next(c for c in self.process.call_args_list if c.args[0] == refresh)
         self.assertEqual(invocation.kwargs["env"]["GH_PROMPT_DISABLED"], "1")
@@ -208,7 +203,7 @@ class DevSetupTest(unittest.TestCase):
         self.existing_account("repo, read:org, gist, workflow, user:email, admin:ssh_signing_key")
         self.assertEqual(self.invoke(), 0)
         auth_commands = [c[2] for c in self.calls if c[:2] == ["gh", "auth"]]
-        self.assertEqual(auth_commands, ["status"])
+        self.assertEqual(auth_commands, ["status", "setup-git"])
 
     def test_broader_scopes_do_not_trigger_refresh(self):
         self.existing_account("repo, admin:org, workflow, user, admin:ssh_signing_key")
@@ -239,7 +234,7 @@ class DevSetupTest(unittest.TestCase):
         self.existing_account(",".join(sorted(dev_setup.REQUIRED_SCOPES)))
         with patch.dict(os.environ, {"GH_TOKEN": "test-token"}):
             self.assertEqual(self.invoke(), 0)
-        self.assertEqual([c[2] for c in self.calls if c[:2] == ["gh", "auth"]], ["status"])
+        self.assertEqual([c[2] for c in self.calls if c[:2] == ["gh", "auth"]], ["status", "setup-git"])
 
     def test_refresh_failure_stops_before_keys_or_fork(self):
         self.existing_account("repo")

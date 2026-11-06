@@ -44,7 +44,11 @@ existing scopes. This includes `workflow` so you can push GitHub Actions changes
 Your GitHub CLI protocol preference is preserved.
 
 Git identity, signing, aliases, and the HTTPS credential helper are configured
-only in the new checkout. The clone uses the same helper for that command.
+in the new checkout. The clone uses the same helper for that command. The
+script also runs `gh auth setup-git --hostname github.com`, so Git outside the
+checkout, such as a build that fetches this repository as a dependency, uses
+GitHub CLI credentials too. This replaces any other Git credential helper you
+have for github.com.
 GitHub CLI stores authentication for your account.
 
 If you use `GH_TOKEN` or `GITHUB_TOKEN`, the token must already grant the required

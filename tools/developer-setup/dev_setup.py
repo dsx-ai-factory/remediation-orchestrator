@@ -37,7 +37,7 @@ def authenticate():
     )
     accounts = status["hosts"].get("github.com", [])
     # Disable CLI configuration prompts, but keep browser authorization available.
-    # This avoids changing the host protocol or installing a global Git helper.
+    # This avoids changing the host protocol. Setup installs the Git helper itself after cloning.
     auth_env = {"GH_PROMPT_DISABLED": "1"}
     if not accounts:
         run(
@@ -142,6 +142,8 @@ def dev_setup(destination, name, email, signing_key):
     )
     run("git", "config", "--local", "--replace-all", CREDENTIAL_HELPER, "", cwd=destination)
     run("git", "config", "--local", "--add", CREDENTIAL_HELPER, "!gh auth git-credential", cwd=destination)
+    # Builds that fetch this repository as a dependency run Git outside the checkout.
+    run("gh", "auth", "setup-git", "--hostname", "github.com", cwd=destination)
     run("git", "remote", "add", "upstream", f"https://github.com/{REPOSITORY}.git", cwd=destination)
     run("gh", "repo", "set-default", REPOSITORY, cwd=destination)
     settings = {
