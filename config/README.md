@@ -66,7 +66,7 @@ invokes this mode directly, without a shell.
   - Description: Temporal namespace the client and worker use. Set to a dedicated namespace (e.g. `maestro`) on shared Temporal clusters so workflows don't collide with other tenants.
 
 - `temporal-payload-compression` (env: `MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION`)
-  - Default: false
+  - Default: true
   - Description: Compress Temporal payloads when the encoded payload is smaller. Applies to all tenants in the process and requires a restart. Decoding compressed payloads is always enabled.
 
 - `temporal-api-key` (env: `MAESTRO_TEMPORAL_API_KEY`)
@@ -270,10 +270,11 @@ When adding new configuration options:
 
 ## Temporal payload compression
 
-Set `MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION=true` or pass
-`--temporal-payload-compression=true` to enable smaller zlib payloads for the shared
-Temporal client. The setting defaults to false, applies to all tenants in the
-process, and requires a restart. Explicit CLI flags override environment variables.
+The shared Temporal client compresses payloads by default. Set
+`MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION=false` or pass
+`--temporal-payload-compression=false` to disable new compressed writes. The
+setting applies to all tenants in the process and requires a restart. Explicit
+CLI flags override environment variables.
 See [configuration and UI setup](../sdk/temporalcodec/README.md).
 
 ## Temporal external storage

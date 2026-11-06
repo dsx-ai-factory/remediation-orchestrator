@@ -472,7 +472,7 @@ func newConfigOptions(c *Config) configOptions {
 	boolOptions := []configOption[bool]{
 		{
 			destination:  &c.TemporalPayloadCompression,
-			defaultValue: false,
+			defaultValue: true,
 			description:  "compress Temporal payloads when smaller; applies to all tenants and requires a restart",
 			flagName:     "temporal-payload-compression",
 			envName:      "MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION",

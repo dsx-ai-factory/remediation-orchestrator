@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// Compression must stay opt-in, reject invalid deployment values, and allow explicit flag overrides.
 func TestTemporalPayloadCompressionConfig(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -22,16 +21,12 @@ func TestTemporalPayloadCompressionConfig(t *testing.T) {
 		want     bool
 		wantErr  string
 	}{
-		// Deployments must keep plain writes until explicitly enabled.
-		{name: "default"},
-		// Helm deployments enable compression through the container environment.
+		{name: "default", want: true},
 		{name: "environment", envValue: "true", envSet: true, want: true},
-		// Explicitly disabling compression must remain a valid deployment setting.
 		{name: "environment disables", envValue: "false", envSet: true},
-		// Direct invocations must also be able to opt in.
 		{name: "flag", args: []string{"--temporal-payload-compression=true"}, want: true},
-		// An explicit startup override must take precedence over deployment defaults.
 		{name: "flag overrides environment", envValue: "true", envSet: true, args: []string{"--temporal-payload-compression=false"}},
+		{name: "flag enables over environment", envValue: "false", envSet: true, args: []string{"--temporal-payload-compression=true"}, want: true},
 		// A deployment typo must fail startup rather than silently disable compression.
 		{name: "invalid environment", envValue: "tru", envSet: true, wantErr: "parse MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION"},
 		// An empty rendered value is a configuration error, not an omitted setting.

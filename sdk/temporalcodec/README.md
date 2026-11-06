@@ -1,16 +1,17 @@
 # Temporal payload compression
 
-Set this environment variable on the Maestro process:
+Compression is enabled by default. To disable new compressed writes, set this
+environment variable on the Maestro process:
 
 ```bash
-export MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION=true
+export MAESTRO_TEMPORAL_PAYLOAD_COMPRESSION=false
 ```
 
-Alternatively, pass `--temporal-payload-compression=true` when starting Maestro.
+Alternatively, pass `--temporal-payload-compression=false` when starting Maestro.
 Explicit CLI flags override environment variables. This setting belongs to
 deployment configuration, not the module TOML.
 
-The default is `false`. This is a process-wide Temporal client setting: it applies
+This is a process-wide Temporal client setting: it applies
 to all tenants sharing that process, requires a restart, and cannot be changed by
 updating a tenant's runtime module configuration. No SDK upgrade, object storage,
 external config file, or separate codec service is required.
@@ -46,7 +47,12 @@ Workflow-level and context-free payloads omit these labels.
 
 For Temporal's separate UI, configure its codec endpoint as
 `https://<maestro-host>/api/v1/temporal-codec`. Maestro serves the SDK protocol at
-`POST .../encode`, `POST .../decode`, and `POST .../download`. Compression alone uses the application's standard workflow-view authorization. When external storage is enabled, the routes require authentication, enforced authorization, and deployment-wide `site:admin` access because caller-supplied object references have no trusted tenant identity; tenant-admin access alone is insufficient.
+`POST .../encode`, `POST .../decode`, and `POST .../download`. These routes use
+the configured authorization provider and require the `workflow:view` scope when
+RBAC is enabled. When external storage is enabled, the routes require
+authentication, enforced authorization, and deployment-wide `site:admin` access
+because caller-supplied object references have no trusted tenant identity;
+tenant-admin access alone is insufficient.
 
 Use Temporal Web hosted under the same origin as Maestro (`/temporal`). Configure
 the UI's `TEMPORAL_CODEC_ENDPOINT` and `TEMPORAL_CODEC_INCLUDE_CREDENTIALS=true`,
