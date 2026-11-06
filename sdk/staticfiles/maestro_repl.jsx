@@ -373,8 +373,8 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
     })
 
     monaco.languages.registerCompletionItemProvider('python', {
-        triggerCharacters: ['.', '(', ',', '"'],
-        provideCompletionItems: async (model, position) => {
+        triggerCharacters: ['.', '(', ',', '"', ' '],
+        provideCompletionItems: async (model, position, context) => {
             await fetchCompletionData(workflowID)
             const modules = completionCache
             if (!modules) return { suggestions: [] }
@@ -382,6 +382,12 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
             const lineText = model.getLineContent(position.lineNumber)
             const col = position.column
             const textUntilPosition = lineText.substring(0, col - 1)
+            if (
+                context.triggerCharacter === ' ' &&
+                !/,\s+$/.test(textUntilPosition)
+            ) {
+                return { suggestions: [] }
+            }
             const wordInfo = model.getWordUntilPosition(position)
             const range = {
                 startLineNumber: position.lineNumber,
@@ -523,7 +529,7 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
                         kind: monaco.languages.CompletionItemKind.Property,
                         detail: p.type,
                         documentation: p.doc,
-                        insertText: `${p.name}=`,
+                        insertText: `${textUntilPosition.endsWith(',') ? ' ' : ''}${p.name}=`,
                         range,
                         sortText: `0_${String(index).padStart(3, '0')}`,
                     })
@@ -577,6 +583,8 @@ function registerStarlarkCompletions(monaco, workflowID, onError) {
                 raiseError(onError)
                 return { suggestions: callSuggestions }
             }
+
+            if (context.triggerCharacter === ' ') return { suggestions: [] }
 
             // Top-level: modules, variables, builtins -- return all, let Monaco filter
             const suggestions = []
