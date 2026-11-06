@@ -342,10 +342,11 @@ class WaffleChart extends HTMLElement {
         ) {
             const content = cell.getAttribute('data-tooltip-content')
             if (content) {
-                const container = document.createElement('div')
+                // Keep nested custom elements inert until the shared tooltip
+                // copies them; cloning already-rendered charts duplicates cells.
+                const container = document.createElement('template')
                 container.id = Math.random().toString(36).substring(2, 10)
                 container.innerHTML = content
-                container.style.display = 'none'
                 cell.setAttribute('data-tooltip-content-id', container.id)
                 cell.appendChild(container)
             }

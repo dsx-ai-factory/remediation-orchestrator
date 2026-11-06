@@ -123,6 +123,7 @@ filegroup(
         "timeline_event.test.ts",
         "tiny_timeline.test.ts",
         "tz_controls.test.ts",
+        "waffle_chart.test.ts",
         ":ts",
     ],
 )
