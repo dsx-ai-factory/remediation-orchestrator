@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	FeatureFlagHealthcheck = "healthcheck"
-	FeatureFlagNvssvt      = "nvssvt"
-	FeatureFlagEud         = "eud"
-	FeatureFlagFieldDiags  = "field_diags"
+	FeatureFlagWfrunSkipSSHMount = "wfrun_skip_ssh_mount"
+	FeatureFlagHealthcheck       = "healthcheck"
+	FeatureFlagNvssvt            = "nvssvt"
+	FeatureFlagEud               = "eud"
+	FeatureFlagFieldDiags        = "field_diags"
 	// SNST feature flags
 	FeatureFlagSnstEnabled      = "snst_enabled"
 	FeatureFlagSnstNcclLoopback = "snst_nccl_loopback"

@@ -49,6 +49,7 @@ func nvssvtTest(ctx workflow.Context, m *Module, args *NvssvtTestArgs) (*NvssvtT
 		return nil, fmt.Errorf("failed to get full image path: %w", err)
 	}
 	wfrunOptions := WfrunOptions{
+		SkipSSHMount:   args.config.IsFeatureEnabled(FeatureFlagWfrunSkipSSHMount),
 		Name:           fmt.Sprintf("nvssvt_%s", args.test),
 		Command:        fmt.Sprintf("/opt/screen_test/screen.py --debug nvssvt --test %s --profile %s", args.test, profile),
 		Image:          fmt.Sprintf("docker://%s", imagePath),

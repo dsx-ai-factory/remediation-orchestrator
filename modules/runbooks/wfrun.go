@@ -221,6 +221,7 @@ func validateNameField(name string) error {
 // They were sourced from src/wfrun/cmd/wfrun/exec.go
 // Options left empty will not be passed to wfrun.
 type WfrunOptions struct {
+	SkipSSHMount             bool              `wfrun:"skip-ssh-mount"`              // root-squashed NFS homes can block container startup; requires a supporting wfrun release
 	Platform                 string            `wfrun:"platform"`                    // execution platform to use, one of: (local, enroot)
 	Image                    string            `wfrun:"image"`                       // container image URI (required unless -squash-filepath is provided)
 	ImageDownloadTimeout     time.Duration     `wfrun:"image-download-timeout"`      // timeout for enroot to use when importing an image (per attempt)

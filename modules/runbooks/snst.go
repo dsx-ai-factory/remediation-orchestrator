@@ -119,6 +119,7 @@ func snstTest(ctx workflow.Context, m *Module, args *SnstTestArgs) (*SnstTestRes
 	)
 
 	wfrunOptions := &WfrunOptions{
+		SkipSSHMount:    args.config.IsFeatureEnabled(FeatureFlagWfrunSkipSSHMount),
 		Image:           fmt.Sprintf("docker://%s", imagePath),
 		Command:         testCommand,
 		Name:            fmt.Sprintf("SNST_%s", args.testName),

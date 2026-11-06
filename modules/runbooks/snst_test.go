@@ -208,6 +208,64 @@ func TestSnstTest(t *testing.T) {
 	}
 }
 
+func TestValidationSSHMountOptIn(t *testing.T) {
+	t.Parallel()
+
+	for _, suite := range []string{"snst", "nvssvt"} {
+		for _, enabled := range []bool{false, true} {
+			name := suite + "/default"
+			if enabled {
+				name = suite + "/skip"
+			}
+			t.Run(name, func(t *testing.T) {
+				env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+				called := false
+				env.ExecuteWorkflow(func(ctx workflow.Context) error {
+					image := &ImageConfig{Host: "registry.example.test", Org: "sample", Team: "validation", Name: "screen", Tag: "v1"}
+					config := &ClusterConfig{FeatureFlags: []string{FeatureFlagNvssvt}, ScreenTestImage: image, NvssvtProfile: "synthetic-profile"}
+					if enabled {
+						config.FeatureFlags = append(config.FeatureFlags, FeatureFlagWfrunSkipSSHMount)
+					}
+					m := &Module{command: &mockCommandModule{executeCommandFunc: func(workflow.Context, command.ExecuteCommandArgs) (*command.ExecuteCommandResult, error) {
+						return &command.ExecuteCommandResult{}, nil
+					}}}
+					m.createDirectoryImpl = func(workflow.Context, *Module, *CreateDirectoryArgs) (*CreateDirectoryResult, error) {
+						return &CreateDirectoryResult{}, nil
+					}
+					m.wfrunExecImpl = func(_ workflow.Context, _ *Module, a *wfrunExecArgs) (*wfrunExecResult, error) {
+						called = true
+						if a.options.SkipSSHMount != enabled || !a.options.WithSudo {
+							t.Errorf("SkipSSHMount=%t WithSudo=%t", a.options.SkipSSHMount, a.options.WithSudo)
+						}
+						found := false
+						for _, arg := range a.options.ToArgs() {
+							if arg == "-skip-ssh-mount=true" {
+								found = true
+							}
+						}
+						if found != enabled {
+							t.Errorf("serialized skip flag=%t, want=%t", found, enabled)
+						}
+						return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "PASS"})}, nil
+					}
+					if suite == "snst" {
+						_, err := snstTest(ctx, m, &SnstTestArgs{config: config, nodeID: "node-1", testName: SnstTestNccl, imageConfig: image})
+						return err
+					}
+					_, err := nvssvtTest(ctx, m, &NvssvtTestArgs{config: config, nodeID: "node-1", test: "dgemm"})
+					return err
+				})
+				if err := env.GetWorkflowError(); err != nil {
+					t.Fatal(err)
+				}
+				if !called {
+					t.Fatal("validation did not invoke wfrun")
+				}
+			})
+		}
+	}
+}
+
 func TestSnstValidationImpl(t *testing.T) {
 	t.Parallel()
 
