@@ -316,6 +316,39 @@ and a verylongwordthatshouldbewrapped.`,
 }`, // Note: AttrNames() sorts keys alphabetically
 		},
 		{
+			name: "result with wrapped struct",
+			input: func() starlark.Value {
+				return Ok(newWrapperStruct(testGoStruct{Name: "Test", Age: 30}, "testGoStruct", starlark.StringDict{
+					"Name": starlark.String("Test"),
+					"Age":  starlark.MakeInt(30),
+				}))
+			},
+			expected: `<Result: Ok(testGoStruct{
+    Age: 30,
+    Name: Test
+})>`,
+		},
+		{
+			name: "error result in list",
+			input: func() starlark.Value {
+				return starlark.NewList([]starlark.Value{
+					Err(starlarkstruct.FromStringDict(starlarkstruct.Default, starlark.StringDict{
+						"message": starlark.String("failed"),
+					})),
+				})
+			},
+			expected: `[
+    <Result: Err(struct{
+        message: failed
+    })>
+]`,
+		},
+		{
+			name:     "result with none",
+			input:    func() starlark.Value { return Ok(nil) },
+			expected: "<Result: Ok(None)>",
+		},
+		{
 			name: "deeply nested mixed types",
 			input: func() starlark.Value {
 				innerList := starlark.NewList([]starlark.Value{starlark.MakeInt(2), starlark.MakeInt(3)})

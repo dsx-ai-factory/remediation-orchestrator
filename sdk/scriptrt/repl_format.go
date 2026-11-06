@@ -58,6 +58,11 @@ func formatStarlarkValueRecursive(val starlark.Value, indentLevel int) string {
 		return formatStructWithIndent(v, indentLevel)
 	case *wrappedStarStruct:
 		return formatWrappedStarStructIdent(v, indentLevel)
+	case *Result:
+		if v.err != starlark.None {
+			return fmt.Sprintf("<Result: Err(%s)>", formatStarlarkValueRecursive(v.err, indentLevel))
+		}
+		return fmt.Sprintf("<Result: Ok(%s)>", formatStarlarkValueRecursive(v.value, indentLevel))
 	case starlark.NoneType:
 		return "None"
 	default:
