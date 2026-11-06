@@ -23,6 +23,8 @@ var approveOrDenySignalName = "approve-deny-code"
 
 const agentAmbientFeatureFlagsVersionKey = "agent-ambient-feature-flags"
 
+const responseFormatInstruction = "Return exactly one ```starlark code block per reply, with the closing ``` on its own line."
+
 // AgentWorkflow is the Temporal-compatible wrapper.
 func (mod *Module) AgentWorkflow(ctx workflow.Context, args AgentWorkflowArgs) (*AgentWorkflowResults, error) {
 	return mod.agentWorkflowImpl(ctx, args), nil
@@ -221,7 +223,7 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 			totalErrors++
 			mod.recordIterationError(ctx, "llm_extraction_failed")
 
-			userMsg := "**Code Extraction Failed**\n\nPlease try again."
+			userMsg := "**Code Extraction Failed**\n\n" + responseFormatInstruction
 			messages = append(messages, llm.Message{Role: "user", Content: userMsg})
 			msgSeqID++
 			if enableIndexing {
@@ -253,7 +255,7 @@ func (mod *Module) agentWorkflowImpl(ctx workflow.Context, args AgentWorkflowArg
 			totalErrors++
 			mod.recordIterationError(ctx, "code_validation_failed")
 
-			userMsg := fmt.Sprintf("```console\n%s\n```", vErr.Error())
+			userMsg := fmt.Sprintf("```console\n%s\n```\n\n%s", vErr.Error(), responseFormatInstruction)
 			messages = append(messages, llm.Message{Role: "user", Content: userMsg})
 			msgSeqID++
 			if enableIndexing {

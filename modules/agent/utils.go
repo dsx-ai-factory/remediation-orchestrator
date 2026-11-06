@@ -28,12 +28,11 @@ func (mod *Module) extractCodeFromResponse(response string) string {
 	for _, line := range lines {
 		trimmedLine := strings.TrimSpace(line)
 
-		if strings.HasPrefix(trimmedLine, "```starlark") {
+		if !inCodeBlock && strings.HasPrefix(trimmedLine, "```starlark") {
 			inCodeBlock = true
 			continue
 		}
-		if trimmedLine == "```" && inCodeBlock {
-			inCodeBlock = false
+		if inCodeBlock && strings.HasPrefix(trimmedLine, "```") {
 			break
 		}
 
