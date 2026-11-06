@@ -2,15 +2,47 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "gcpsim",
-    srcs = ["gcp_simulator.go"],
+    srcs = [
+        "fixture.go",
+        "gcp_simulator.go",
+        "json.go",
+        "operations.go",
+        "query.go",
+        "seed.go",
+    ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/integration/sim/gcpsim",
     visibility = ["//visibility:public"],
     deps = [
+        "@com_github_google_uuid//:uuid",
         "@com_google_cloud_go_compute//apiv1/computepb",
         "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//proto",
+    ],
+)
+
+go_test(
+    name = "gcp_simulator_test",
+    srcs = ["gcp_simulator_test.go"],
+    embed = [":gcpsim"],
+    deps = [
+        "@com_github_neilotoole_slogt//:slogt",
+        "@com_google_cloud_go_compute//apiv1/computepb",
+        "@org_golang_google_protobuf//encoding/protojson",
+        "@org_golang_google_protobuf//proto",
+    ],
+)
+
+go_test(
+    name = "seed_json_test",
+    srcs = ["seed_json_test.go"],
+    embed = [":gcpsim"],
+    deps = [
+        "@com_github_neilotoole_slogt//:slogt",
+        "@com_google_cloud_go_compute//apiv1/computepb",
         "@org_golang_google_protobuf//proto",
     ],
 )

@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -472,10 +473,8 @@ func TestCheckDomainInfraHealthy(t *testing.T) {
 }
 
 func TestGetSubblocksWithMaintenanceEvents(t *testing.T) {
-	// The GCP instances.list filter `reservationAffinity.values:"..."` is not
-	// modelled by the simulator, so every instance in test-project/test-zone
-	// will match. Tests that want "no matching instance" rely on the simulator
-	// being instance-empty; tests that want a match add a stub instance.
+	// Each sub-block below receives an explicitly associated instance so the
+	// provider's affinity filter cannot match unrelated resources.
 	instanceFixture := func() []*gcpsim.GCPSimulatorInstance {
 		return []*gcpsim.GCPSimulatorInstance{
 			gcpsim.NewGCPSimulatorInstance("stub-instance", "", []computepb.Instance_Status{computepb.Instance_RUNNING}, nil),
@@ -685,6 +684,19 @@ func TestGetSubblocksWithMaintenanceEvents(t *testing.T) {
 			}
 			for _, sb := range tt.subBlocks {
 				sim.AddSubBlock(testProject, testZone, sb.reservation, sb.block, sb.subBlock, sb.sb)
+			}
+			if len(tt.subBlocks) > 0 {
+				seed := sim.Snapshot()
+				seed.Instances = nil
+				for i, sb := range tt.subBlocks {
+					seed.Instances = append(seed.Instances, gcpsim.InstanceSeed{Project: testProject, Zone: testZone, Resource: &computepb.Instance{
+						Name: proto.String(fmt.Sprintf("associated-instance-%d", i)), Status: proto.String("RUNNING"),
+						ReservationAffinity: &computepb.ReservationAffinity{Values: []string{fmt.Sprintf("projects/123456789012/reservations/%s/reservationBlocks/%s/reservationSubBlocks/%s", sb.reservation, sb.block, sb.subBlock)}},
+					}})
+				}
+				if err := sim.Reset(seed); err != nil {
+					t.Fatal(err)
+				}
 			}
 
 			var env testsuite.WorkflowTestSuite

@@ -8,7 +8,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"regexp"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 
@@ -18,8 +19,14 @@ import (
 )
 
 type GCPSimulator struct {
-	mux *http.ServeMux
-	log *slog.Logger
+	mux                 *http.ServeMux
+	log                 *slog.Logger
+	requestMu           sync.Mutex
+	seed                Seed
+	seeded              bool
+	subBlockTransitions map[string][]SubBlockState
+	deduplicated        map[string]deduplicatedOperation
+	appliedActions      map[string]uint64
 
 	mu                              sync.RWMutex
 	instances                       map[string]*GCPSimulatorInstance
@@ -28,9 +35,13 @@ type GCPSimulator struct {
 	subBlocks                       map[string]*computepb.ReservationSubBlock // key: project/zone/reservation/block/subblock
 	lastReportHostAsFaultyRequest   *computepb.InstancesReportHostAsFaultyRequest
 	lastReportHostAsFaultyRequestID string
+	operations                      map[string]*computepb.Operation
+	generation                      uint64
+	operationCount                  uint64
 }
 
 type GCPSimulatorInstance struct {
+	base                    *computepb.Instance
 	id                      uint64
 	name                    string
 	statusHistory           []computepb.Instance_Status
@@ -69,7 +80,7 @@ func (i *GCPSimulatorInstance) GetInstance() *computepb.Instance {
 		}
 	}
 
-	return &computepb.Instance{
+	result := &computepb.Instance{
 		Id:             proto.Uint64(i.id),
 		Name:           proto.String(i.name),
 		Status:         proto.String(i.statusHistory[i.currentStatusIndex].String()),
@@ -77,6 +88,17 @@ func (i *GCPSimulatorInstance) GetInstance() *computepb.Instance {
 		Zone:           proto.String("https://www.googleapis.com/compute/v1/projects/test-project/zones/test-zone"),
 		ResourceStatus: resourceStatus,
 	}
+	if i.base != nil {
+		result = proto.Clone(i.base).(*computepb.Instance)
+		result.Status = proto.String(i.statusHistory[i.currentStatusIndex].String())
+		if len(i.maintenanceHistory) > 0 {
+			if result.ResourceStatus == nil {
+				result.ResourceStatus = &computepb.ResourceStatus{}
+			}
+			result.ResourceStatus.UpcomingMaintenance = i.maintenanceHistory[i.currentMaintenanceIndex]
+		}
+	}
+	return proto.Clone(result).(*computepb.Instance)
 }
 
 // DescribeInstance returns a new instance with the current status.
@@ -95,6 +117,8 @@ func (i *GCPSimulatorInstance) DescribeInstance() *computepb.Instance {
 func NewGCPSimulator(l *slog.Logger, instances []*GCPSimulatorInstance) *GCPSimulator {
 	sim := &GCPSimulator{
 		log:          l,
+		operations:   make(map[string]*computepb.Operation),
+		generation:   1,
 		instances:    make(map[string]*GCPSimulatorInstance),
 		reservations: make(map[string]*computepb.Reservation),
 		blocks:       make(map[string]*computepb.ReservationBlock),
@@ -134,8 +158,19 @@ func NewGCPSimulator(l *slog.Logger, instances []*GCPSimulatorInstance) *GCPSimu
 	}
 
 	for i, instance := range instances {
-		instance.id = uint64(i + 1) // Assign unique IDs to instances
-		sim.instances[fmt.Sprintf("%s/%s/%s", "test-project", "test-zone", instance.name)] = instance
+		owned := *instance
+		owned.id = uint64(i + 1) // Assign unique IDs to instances
+		owned.statusHistory = slices.Clone(instance.statusHistory)
+		owned.maintenanceHistory = make([]*computepb.UpcomingMaintenance, len(instance.maintenanceHistory))
+		for n, maintenance := range instance.maintenanceHistory {
+			if maintenance != nil {
+				owned.maintenanceHistory[n] = proto.Clone(maintenance).(*computepb.UpcomingMaintenance)
+			}
+		}
+		if instance.base != nil {
+			owned.base = proto.Clone(instance.base).(*computepb.Instance)
+		}
+		sim.instances[fmt.Sprintf("%s/%s/%s", "test-project", "test-zone", instance.name)] = &owned
 	}
 
 	sim.AddSubBlock("test-project", "test-zone", "reservation-1", "block-0001", "subblock-0001", &computepb.ReservationSubBlock{
@@ -186,11 +221,13 @@ func NewGCPSimulator(l *slog.Logger, instances []*GCPSimulatorInstance) *GCPSimu
 	mux.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/instances/{instance}", sim.getInstance)
 	mux.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/instances", sim.listInstances)
 	mux.HandleFunc("POST /compute/v1/projects/{project}/zones/{zone}/instances/{instance}/reset", sim.resetInstance)
+	mux.HandleFunc("POST /compute/v1/projects/{project}/zones/{zone}/instances/{instance}/start", sim.startInstance)
 	mux.HandleFunc("POST /compute/v1/projects/{project}/zones/{zone}/instances/{instance}/reportHostAsFaulty", sim.reportHostAsFaulty)
 	mux.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/operations/{operation}", sim.getOperation)
 	mux.HandleFunc("POST /compute/v1/projects/{project}/zones/{zone}/instances/{instance}/performMaintenance", sim.performMaintenance)
 	mux.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/reservations/{reservation}/reservationBlocks/{block}/reservationSubBlocks/{subblock}", sim.getReservationSubBlock)
 	mux.HandleFunc("POST /compute/v1/projects/{project}/zones/{zone}/reservations/{reservation}/reservationBlocks/{block}/reservationSubBlocks/{subblock}/performMaintenance", sim.performSubBlockMaintenance)
+	mux.HandleFunc("POST /compute/v1/projects/{project}/zones/{zone}/reservations/{reservation}/reservationBlocks/{block}/reservationSubBlocks/{subblock}/reportFaulty", sim.reportFaultySubBlock)
 	mux.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/reservations", sim.listReservations)
 	mux.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/reservations/{reservation}/reservationBlocks", sim.listReservationBlocks)
 	mux.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/reservations/{reservation}/reservationBlocks/{block}/reservationSubBlocks", sim.listReservationSubBlocks)
@@ -201,7 +238,20 @@ func NewGCPSimulator(l *slog.Logger, instances []*GCPSimulatorInstance) *GCPSimu
 }
 
 func (s *GCPSimulator) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mux.ServeHTTP(w, r)
+	if r.Method == http.MethodPost {
+		var ok bool
+		r, ok = prepareMutation(w, r)
+		if !ok {
+			return
+		}
+	}
+	response := httptest.NewRecorder()
+	func() {
+		s.requestMu.Lock()
+		defer s.requestMu.Unlock()
+		s.mux.ServeHTTP(response, r)
+	}()
+	writeResponse(w, response)
 }
 
 func (s *GCPSimulator) AdditionalModuleConfig(handlerAddress string) (string, string) {
@@ -226,9 +276,13 @@ func (s *GCPSimulator) getInstance(w http.ResponseWriter, r *http.Request) {
 		"key", key,
 		"available_keys", fmt.Sprintf("%v", s.listAvailableKeys()))
 
-	s.mu.RLock()
+	s.mu.Lock()
 	inst, exists := s.instances[key]
-	s.mu.RUnlock()
+	var instanceResource *computepb.Instance
+	if exists {
+		instanceResource = inst.DescribeInstance()
+	}
+	s.mu.Unlock()
 
 	if !exists {
 		s.log.Error("instance not found",
@@ -238,7 +292,7 @@ func (s *GCPSimulator) getInstance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := protojson.Marshal(inst.DescribeInstance())
+	data, err := protojson.Marshal(instanceResource)
 	if err != nil {
 		s.log.Error("failed to marshal instance", "error", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -270,6 +324,9 @@ func (s *GCPSimulator) resetInstance(w http.ResponseWriter, r *http.Request) {
 		OperationType: proto.String("compute.instances.reset"),
 		Status:        computepb.Operation_DONE.Enum(),
 		StatusMessage: proto.String("Reset completed successfully"),
+	}
+	if !s.acceptOperation(w, r, operation) {
+		return
 	}
 
 	data, err := protojson.Marshal(operation)
@@ -320,6 +377,9 @@ func (s *GCPSimulator) reportHostAsFaulty(w http.ResponseWriter, r *http.Request
 		Status:        computepb.Operation_DONE.Enum(),
 		StatusMessage: proto.String("Reported host as faulty successfully"),
 	}
+	if !s.acceptOperation(w, r, operation) {
+		return
+	}
 
 	data, err := protojson.Marshal(operation)
 	if err != nil {
@@ -334,6 +394,8 @@ func (s *GCPSimulator) reportHostAsFaulty(w http.ResponseWriter, r *http.Request
 
 // LastReportHostAsFaultyRequest gives tests an isolated snapshot so assertions
 // cannot mutate the simulator's recorded provider request.
+// It records the last parsed attempt, including requests rejected for an
+// invalid or conflicting request ID; accepted actions are counted separately.
 func (s *GCPSimulator) LastReportHostAsFaultyRequest() (*computepb.InstancesReportHostAsFaultyRequest, string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -365,6 +427,9 @@ func (s *GCPSimulator) performMaintenance(w http.ResponseWriter, r *http.Request
 		Status:        computepb.Operation_DONE.Enum(),
 		StatusMessage: proto.String("Maintenance performed successfully"),
 	}
+	if !s.acceptOperation(w, r, operation) {
+		return
+	}
 
 	data, err := protojson.Marshal(operation)
 	if err != nil {
@@ -378,14 +443,20 @@ func (s *GCPSimulator) performMaintenance(w http.ResponseWriter, r *http.Request
 }
 
 func (s *GCPSimulator) getOperation(w http.ResponseWriter, r *http.Request) {
-	operation := &computepb.Operation{
-		Name:          proto.String("operation-123"),
-		OperationType: proto.String("compute.instances.reset"),
-		Status:        computepb.Operation_DONE.Enum(),
-		StatusMessage: proto.String("Reset completed successfully"),
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	operation, exists := s.operations[r.PathValue("project")+"/"+r.PathValue("zone")+"/"+r.PathValue("operation")]
+	if !exists {
+		http.Error(w, "operation not found", http.StatusNotFound)
+		return
 	}
 
-	data, err := protojson.Marshal(operation)
+	response := proto.Clone(operation).(*computepb.Operation)
+	if operation.GetStatus() != computepb.Operation_DONE {
+		response.Error = nil
+		operation.Status = computepb.Operation_DONE.Enum()
+	}
+	data, err := protojson.Marshal(response)
 	if err != nil {
 		s.log.Error("failed to marshal operation", "error", err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -400,6 +471,11 @@ func (s *GCPSimulator) listInstances(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("project")
 	zone := r.PathValue("zone")
 	filter := r.URL.Query().Get("filter")
+	predicate, err := compileFilter(filter, &computepb.Instance{})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	s.log.Info("listing instances",
 		"project", project,
@@ -408,9 +484,14 @@ func (s *GCPSimulator) listInstances(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if !s.hasScopeLocked(project, zone) {
+		http.Error(w, "scope not found", http.StatusNotFound)
+		return
+	}
 
 	instances := make([]*computepb.Instance, 0)
-	for key, instance := range s.instances {
+	for _, key := range sortedKeys(s.instances) {
+		instance := s.instances[key]
 		computepbInstance := instance.GetInstance()
 		// Simple key matching for this zone/project
 		expectedKey := fmt.Sprintf("%s/%s/", project, zone)
@@ -419,15 +500,21 @@ func (s *GCPSimulator) listInstances(w http.ResponseWriter, r *http.Request) {
 			//   machineType=VALUE        (exact match on short machine type name)
 			//   name=VALUE               (exact match on instance name)
 			//   name=PREFIX*             (prefix wildcard match on instance name)
-			if filter != "" && !matchesFilter(computepbInstance, filter) {
+			if !predicate(filterFields(computepbInstance)) {
 				continue
 			}
 			instances = append(instances, computepbInstance)
 		}
 	}
 
+	instances, next, err := pageItems(instances, r, s.generation)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	response := &computepb.InstanceList{
-		Items: instances,
+		Items:         instances,
+		NextPageToken: proto.String(next),
 	}
 
 	data, err := protojson.Marshal(response)
@@ -439,85 +526,6 @@ func (s *GCPSimulator) listInstances(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(data)
-}
-
-// matchesFilter checks whether a GCP instance matches a filter expression.
-//
-// The real GCP Compute instances.list API (documented in computepb.ListInstancesRequest)
-// supports two mutually exclusive filter modes:
-//
-//  1. AIP-160 expressions: `field = value`, `field != value`, `field : value`, etc.
-//     Operators =, !=, <, >, <=, >=, : are supported. No wildcard support; = is exact equality.
-//
-//  2. Regular expression mode: `field eq "re2pattern"` / `field ne "re2pattern"`.
-//     The pattern uses GoogleRE2 syntax and must match the *entire* field value.
-//     Example: `name eq "example-cluster-v1-nvl72.*"` matches any instance whose name
-//     starts with that prefix (the trailing `.*` consumes the rest of the name).
-//     Example: `name eq ".*nvl72"` matches names ending with "nvl72".
-//
-// This simulator implements a subset sufficient for tests:
-//   - AIP-160 exact match:  `name = value` and `machineType = value`
-//   - Regex mode:           `name eq "re2pattern"` and `machineType eq "re2pattern"`
-//
-// Note: for machineType the real API compares against the full resource URL
-// (e.g. ".../machineTypes/a3-highgpu-8g"), so an AIP-160 filter like
-// `machineType = a3-highgpu-8g` would NOT match in production. In the simulator
-// the machine type is stored as a full URL and the eq-regex path is the correct
-// way to filter by machine type name (e.g. `machineType eq ".*a3-highgpu-8g"`).
-// The legacy `machineType = SHORT_NAME` path is retained for existing tests only.
-func matchesFilter(instance *computepb.Instance, filter string) bool {
-	// Regex mode: `field eq "pattern"` or `field ne "pattern"` (with or without quotes).
-	// Split on the first space to isolate the field name, then on " eq " or " ne ".
-	if field, rest, ok := strings.Cut(filter, " eq "); ok {
-		pattern := strings.Trim(strings.TrimSpace(rest), `"'`)
-		re, err := regexp.Compile("^(?:" + pattern + ")$")
-		if err != nil {
-			return true // malformed regex; pass through
-		}
-		return matchField(instance, strings.TrimSpace(field), re)
-	}
-	if field, rest, ok := strings.Cut(filter, " ne "); ok {
-		pattern := strings.Trim(strings.TrimSpace(rest), `"'`)
-		re, err := regexp.Compile("^(?:" + pattern + ")$")
-		if err != nil {
-			return true
-		}
-		return !matchField(instance, strings.TrimSpace(field), re)
-	}
-
-	// AIP-160 exact equality: `field = value`.
-	field, value, found := strings.Cut(filter, "=")
-	if !found {
-		return true // unrecognised format; pass through
-	}
-	field = strings.TrimSpace(field)
-	value = strings.TrimSpace(value)
-
-	switch field {
-	case "name":
-		return instance.Name != nil && *instance.Name == value
-	case "machineType":
-		// Simulator-only shorthand: compare against the short name extracted from the URL.
-		// The real GCP API compares against the full resource URL; use `machineType eq ".*SHORT_NAME"` for accuracy.
-		if instance.MachineType == nil {
-			return false
-		}
-		parts := strings.Split(*instance.MachineType, "/")
-		return parts[len(parts)-1] == value
-	}
-
-	return true // unrecognised field; pass through
-}
-
-// matchField returns true if the named field of instance matches re.
-func matchField(instance *computepb.Instance, field string, re *regexp.Regexp) bool {
-	switch field {
-	case "name":
-		return instance.Name != nil && re.MatchString(*instance.Name)
-	case "machineType":
-		return instance.MachineType != nil && re.MatchString(*instance.MachineType)
-	}
-	return true // unrecognised field; pass through
 }
 
 func (s *GCPSimulator) listAvailableKeys() []string {
@@ -541,6 +549,8 @@ func (s *GCPSimulator) AddSubBlock(project, zone, reservation, block, subBlock s
 
 	if resource == nil {
 		resource = &computepb.ReservationSubBlock{}
+	} else {
+		resource = proto.Clone(resource).(*computepb.ReservationSubBlock)
 	}
 	if resource.Name == nil {
 		resource.Name = proto.String(subBlock)
@@ -552,9 +562,16 @@ func (s *GCPSimulator) AddSubBlock(project, zone, reservation, block, subBlock s
 func (s *GCPSimulator) getReservationSubBlockWithParts(w http.ResponseWriter, project, zone, reservation, block, subBlock string) {
 	key := subBlockKey(project, zone, reservation, block, subBlock)
 
-	s.mu.RLock()
+	s.mu.Lock()
 	resource, exists := s.subBlocks[key]
-	s.mu.RUnlock()
+	if exists {
+		resource = proto.Clone(resource).(*computepb.ReservationSubBlock)
+		if states := s.subBlockTransitions[key]; len(states) > 0 {
+			s.applySubBlockStateLocked(key, states[0])
+			s.subBlockTransitions[key] = states[1:]
+		}
+	}
+	s.mu.Unlock()
 
 	if !exists {
 		http.Error(w, fmt.Sprintf("reservation subblock %s not found", key), http.StatusNotFound)
@@ -598,35 +615,54 @@ func blockKey(project, zone, reservation, block string) string {
 func (s *GCPSimulator) AddReservation(project, zone string, reservation *computepb.Reservation) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.reservations[reservationKey(project, zone, reservation.GetName())] = reservation
+	if reservation != nil {
+		s.reservations[reservationKey(project, zone, reservation.GetName())] = proto.Clone(reservation).(*computepb.Reservation)
+	}
 }
 
 func (s *GCPSimulator) AddBlock(project, zone, reservation string, block *computepb.ReservationBlock) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.blocks[blockKey(project, zone, reservation, block.GetName())] = block
+	if block != nil {
+		s.blocks[blockKey(project, zone, reservation, block.GetName())] = proto.Clone(block).(*computepb.ReservationBlock)
+	}
 }
 
 func (s *GCPSimulator) listReservations(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("project")
 	zone := r.PathValue("zone")
 	filter := r.URL.Query().Get("filter")
+	predicate, err := compileFilter(filter, &computepb.Reservation{})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	prefix := fmt.Sprintf("%s/%s/", project, zone)
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if !s.hasScopeLocked(project, zone) {
+		http.Error(w, "scope not found", http.StatusNotFound)
+		return
+	}
 
 	var items []*computepb.Reservation
-	for key, res := range s.reservations {
+	for _, key := range sortedKeys(s.reservations) {
+		res := s.reservations[key]
 		if strings.HasPrefix(key, prefix) {
-			if filter != "" && !matchesReservationFilter(res, filter) {
+			if !predicate(filterFields(res)) {
 				continue
 			}
 			items = append(items, res)
 		}
 	}
 
-	data, err := protojson.Marshal(&computepb.ReservationList{Items: items})
+	items, next, err := pageItems(items, r, s.generation)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	data, err := protojson.Marshal(&computepb.ReservationList{Items: items, NextPageToken: proto.String(next)})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -635,115 +671,38 @@ func (s *GCPSimulator) listReservations(w http.ResponseWriter, r *http.Request) 
 	w.Write(data)
 }
 
-func matchesReservationFilter(res *computepb.Reservation, filter string) bool {
-	filter = unwrapFilterParens(strings.TrimSpace(filter))
-	if filter == "" {
-		return true
-	}
-
-	if parts := splitTopLevelFilter(filter, " OR "); len(parts) > 1 {
-		for _, part := range parts {
-			if matchesReservationFilter(res, part) {
-				return true
-			}
-		}
-		return false
-	}
-	if parts := splitTopLevelFilter(filter, " AND "); len(parts) > 1 {
-		for _, part := range parts {
-			if !matchesReservationFilter(res, part) {
-				return false
-			}
-		}
-		return true
-	}
-
-	field, value, found := strings.Cut(filter, "=")
-	if !found {
-		return true
-	}
-	field = strings.TrimSpace(field)
-	value = strings.Trim(strings.TrimSpace(value), `"'`)
-
-	upcoming := res.GetResourceStatus().GetReservationMaintenance().GetUpcomingGroupMaintenance()
-	switch field {
-	case "name":
-		return res.GetName() == value
-	case "resourceStatus.reservationMaintenance.upcomingGroupMaintenance.type":
-		return upcoming.GetType() == value
-	case "resourceStatus.reservationMaintenance.upcomingGroupMaintenance.maintenanceStatus":
-		return upcoming.GetMaintenanceStatus() == value
-	}
-	return true
-}
-
-func unwrapFilterParens(filter string) string {
-	for strings.HasPrefix(filter, "(") && strings.HasSuffix(filter, ")") && hasBalancedOuterParens(filter) {
-		filter = strings.TrimSpace(filter[1 : len(filter)-1])
-	}
-	return filter
-}
-
-func hasBalancedOuterParens(filter string) bool {
-	depth := 0
-	for i, r := range filter {
-		switch r {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 && i != len(filter)-1 {
-				return false
-			}
-		}
-		if depth < 0 {
-			return false
-		}
-	}
-	return depth == 0
-}
-
-func splitTopLevelFilter(filter, sep string) []string {
-	var parts []string
-	depth := 0
-	start := 0
-	for i := 0; i < len(filter); i++ {
-		switch filter[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-		}
-		if depth == 0 && strings.HasPrefix(filter[i:], sep) {
-			parts = append(parts, strings.TrimSpace(filter[start:i]))
-			start = i + len(sep)
-			i = start - 1
-		}
-	}
-	if len(parts) == 0 {
-		return nil
-	}
-	parts = append(parts, strings.TrimSpace(filter[start:]))
-	return parts
-}
-
 func (s *GCPSimulator) listReservationBlocks(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("project")
 	zone := r.PathValue("zone")
 	reservation := r.PathValue("reservation")
 	prefix := fmt.Sprintf("%s/%s/%s/", project, zone, reservation)
+	predicate, err := compileFilter(r.URL.Query().Get("filter"), &computepb.ReservationBlock{})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.seeded && s.reservations[reservationKey(project, zone, reservation)] == nil {
+		http.Error(w, "reservation not found", http.StatusNotFound)
+		return
+	}
 
 	var items []*computepb.ReservationBlock
-	for key, blk := range s.blocks {
-		if strings.HasPrefix(key, prefix) {
+	for _, key := range sortedKeys(s.blocks) {
+		blk := s.blocks[key]
+		if strings.HasPrefix(key, prefix) && predicate(filterFields(blk)) {
 			items = append(items, blk)
 		}
 	}
 
-	data, err := protojson.Marshal(&computepb.ReservationBlocksListResponse{Items: items})
+	items, next, err := pageItems(items, r, s.generation)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	data, err := protojson.Marshal(&computepb.ReservationBlocksListResponse{Items: items, NextPageToken: proto.String(next)})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -758,70 +717,43 @@ func (s *GCPSimulator) listReservationSubBlocks(w http.ResponseWriter, r *http.R
 	reservation := r.PathValue("reservation")
 	block := r.PathValue("block")
 	filter := r.URL.Query().Get("filter")
+	predicate, err := compileFilter(filter, &computepb.ReservationSubBlock{})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	prefix := subBlockKey(project, zone, reservation, block, "")
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.seeded && s.blocks[blockKey(project, zone, reservation, block)] == nil {
+		http.Error(w, "block not found", http.StatusNotFound)
+		return
+	}
 
 	var items []*computepb.ReservationSubBlock
-	for key, sb := range s.subBlocks {
+	for _, key := range sortedKeys(s.subBlocks) {
+		sb := s.subBlocks[key]
 		if strings.HasPrefix(key, prefix) {
-			if filter != "" && !matchesReservationSubBlockFilter(sb, filter) {
+			if !predicate(filterFields(sb)) {
 				continue
 			}
 			items = append(items, sb)
 		}
 	}
 
-	data, err := protojson.Marshal(&computepb.ReservationSubBlocksListResponse{Items: items})
+	items, next, err := pageItems(items, r, s.generation)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	data, err := protojson.Marshal(&computepb.ReservationSubBlocksListResponse{Items: items, NextPageToken: proto.String(next)})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(data)
-}
-
-func matchesReservationSubBlockFilter(sb *computepb.ReservationSubBlock, filter string) bool {
-	filter = unwrapFilterParens(strings.TrimSpace(filter))
-	if filter == "" {
-		return true
-	}
-
-	if parts := splitTopLevelFilter(filter, " OR "); len(parts) > 1 {
-		for _, part := range parts {
-			if matchesReservationSubBlockFilter(sb, part) {
-				return true
-			}
-		}
-		return false
-	}
-	if parts := splitTopLevelFilter(filter, " AND "); len(parts) > 1 {
-		for _, part := range parts {
-			if !matchesReservationSubBlockFilter(sb, part) {
-				return false
-			}
-		}
-		return true
-	}
-
-	field, value, found := strings.Cut(filter, "=")
-	if !found {
-		return true
-	}
-	field = strings.TrimSpace(field)
-	value = strings.Trim(strings.TrimSpace(value), `"'`)
-
-	upcoming := sb.GetReservationSubBlockMaintenance().GetUpcomingGroupMaintenance()
-	switch field {
-	case "name":
-		return sb.GetName() == value
-	case "reservationSubBlockMaintenance.upcomingGroupMaintenance.type":
-		return upcoming.GetType() == value
-	case "reservationSubBlockMaintenance.upcomingGroupMaintenance.maintenanceStatus":
-		return upcoming.GetMaintenanceStatus() == value
-	}
-	return true
 }
 
 func (s *GCPSimulator) performSubBlockMaintenance(w http.ResponseWriter, r *http.Request) {
@@ -847,6 +779,9 @@ func (s *GCPSimulator) performSubBlockMaintenance(w http.ResponseWriter, r *http
 		OperationType: proto.String("compute.reservationSubBlocks.performMaintenance"),
 		Status:        computepb.Operation_DONE.Enum(),
 		StatusMessage: proto.String("Sub-block maintenance performed successfully"),
+	}
+	if !s.acceptOperation(w, r, operation) {
+		return
 	}
 
 	data, err := protojson.Marshal(operation)
