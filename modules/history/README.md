@@ -450,3 +450,16 @@ Tags:
     "multinode_status": "PASSED"
   }
 ```
+
+### Canceled and terminated workflows
+
+History reconciles open break-fix episodes once a minute. When the exact workflow
+run that recorded `ENTERED_BREAKFIX` is canceled or terminated, reconciliation
+records `EXITED_BREAKFIX` with the workflow status as its reason. Repeated
+reconciliation does not create another exit. Completed or failed runs and runs
+whose status cannot be retrieved retain their episodes for operator review.
+
+This closes the history episode only. It does not release external resources,
+resolve tickets, or indicate that the node is healthy. After stopping a workflow,
+operators must inspect and release any repair instance it created before allowing
+another repair attempt.

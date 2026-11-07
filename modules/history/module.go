@@ -45,6 +45,7 @@ func NewModule(mc *ModuleConfig, temporalUIBasePath string, pool *pgxpool.Pool, 
 		ticketPrefixURLMap: getTicketPrefixURLMap(mc),
 	}
 	mod.registerActivities(temporalWorker)
+	mod.registerReconciler(temporalWorker)
 
 	// Initialize OTEL meter and define counter for history events
 	mod.meter = otel.GetMeterProvider().Meter(
