@@ -325,9 +325,11 @@ class Quickstart:
         # in flight. Settle those empty runs before creating the drain request.
         self.wait(
             "scheduled pollers to finish before draining worker-1",
-            lambda: not json.loads(
-                self.temporal("schedule", "describe", "--schedule-id", schedule_id, "--output", "json")
-            )["info"].get("runningWorkflows"),
+            lambda: (
+                not json.loads(self.temporal("schedule", "describe", "--schedule-id", schedule_id, "--output", "json"))[
+                    "info"
+                ].get("runningWorkflows")
+            ),
         )
 
     def demonstrate(self):
