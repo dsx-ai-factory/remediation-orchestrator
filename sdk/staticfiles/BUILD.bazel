@@ -204,7 +204,10 @@ vite_bin.vite_binary(
         ":frontend_srcs",
         "@pnpm",
     ] + FRONTEND_NPM_DEPS,
-    env = {"PNPM_BIN": "$(rootpath @pnpm)"},
+    env = {
+        "MAESTRO_FRONTEND_SRC_PATH": package_name(),
+        "PNPM_BIN": "$(rootpath @pnpm)",
+    },
     fixed_args = ["--config vite.config.ts"],
     tags = ["no-sandbox"],
 )

@@ -17,17 +17,16 @@ const port = parseInt(
     10
 )
 
-// When running via `bazel run`, resolve root to the actual source tree so Vite
-// watches real files instead of Bazel runfiles symlinks. A workspace that holds
-// this module in a subfolder sets MAESTRO_FRONTEND_SRC_PATH to this folder's
-// path from the workspace root.
+// When running via `bazel run`, this module's own dev target sets
+// MAESTRO_FRONTEND_SRC_PATH so Vite serves and watches the source tree instead
+// of Bazel runfiles symlinks. A workspace that loads this config from a
+// dependency leaves it unset and serves the copy beside this file.
 const workspaceDir = process.env.BUILD_WORKSPACE_DIRECTORY
-const srcDir = workspaceDir
-    ? resolve(
-          workspaceDir,
-          process.env.MAESTRO_FRONTEND_SRC_PATH || 'sdk/staticfiles'
-      )
-    : resolve(__dirname)
+const srcPath = process.env.MAESTRO_FRONTEND_SRC_PATH
+const srcDir =
+    workspaceDir && srcPath
+        ? resolve(workspaceDir, srcPath)
+        : resolve(__dirname)
 
 // PNPM_BIN is set via env = {"PNPM_BIN": "$(rootpath @pnpm)"} on the
 // vite_binary target. rootpath returns a path relative to the workspace root
