@@ -5,6 +5,7 @@ package gcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	compute "cloud.google.com/go/compute/apiv1"
 	"cloud.google.com/go/compute/apiv1/computepb"
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"google.golang.org/api/option"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -87,6 +89,227 @@ func newTestActivities(t *testing.T, log *slog.Logger, instances []*gcpsim.GCPSi
 		},
 	}
 	return ga, sim
+}
+
+func TestCheckOperationDone(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      int
+		response    string
+		project     string
+		zone        string
+		wantErr     string
+		wantErrType string
+	}{
+		{name: "pending", response: `{"status":"PENDING"}`, wantErr: "operation not done yet, status: PENDING"},
+		{name: "running", response: `{"status":"RUNNING"}`, wantErr: "operation not done yet, status: RUNNING"},
+		{name: "complete", response: `{"status":"DONE"}`},
+		{name: "explicit project and zone", response: `{"status":"DONE"}`, project: "operation-project", zone: "operation-zone"},
+		{name: "terminal failure", response: `{"status":"DONE","error":{"errors":[{"code":"PERMISSION_DENIED","message":"repair denied"}]}}`, wantErr: "repair denied", wantErrType: "OPERATION_ERROR"},
+		{name: "rate limit", response: `{"status":"DONE","error":{"errors":[{"code":"RESOURCE_OPERATION_RATE_EXCEEDED"}]}}`, wantErr: "repair operation rate exceeded for operation-1", wantErrType: "OPERATION_RATE_EXCEEDED"},
+		{name: "rate limit after another error", response: `{"status":"DONE","error":{"errors":[{"code":"OTHER_ERROR"},{"code":"RESOURCE_OPERATION_RATE_EXCEEDED"}]}}`, wantErr: "repair operation rate exceeded for operation-1", wantErrType: "OPERATION_RATE_EXCEEDED"},
+		{name: "API failure", status: http.StatusForbidden, response: `{"error":{"code":403,"message":"operation access denied"}}`, wantErr: "failed to get operation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project, zone := tc.project, tc.zone
+			if project == "" {
+				project = testProject
+			}
+			if zone == "" {
+				zone = testZone
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				wantPath := []string{"", "compute", "v1", "projects", project, "zones", zone, "operations", "operation-1"}
+				if r.Method != http.MethodGet || !slices.Equal(strings.Split(r.URL.Path, "/"), wantPath) {
+					t.Errorf("request = %s %s, want GET path components %q", r.Method, r.URL.Path, wantPath)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
+				}
+				_, _ = io.WriteString(w, tc.response)
+			}))
+			t.Cleanup(server.Close)
+			client, err := compute.NewZoneOperationsRESTClient(t.Context(), option.WithEndpoint(server.URL), option.WithoutAuthentication())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			ga := &gcpActivities{
+				clientProvider: &lazyGCPClientProvider{clients: &gcpClients{zoneOperationsClient: client}},
+				config:         &ModuleConfig{Project: testProject, Zone: testZone, ReservationProject: "reservation-project"},
+			}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivity(ga.CheckOperationDone)
+			encoded, err := env.ExecuteActivity(ga.CheckOperationDone, checkOperationDoneArgs{OperationName: "operation-1", Project: tc.project, Zone: tc.zone})
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				var result checkOperationDoneResult
+				if decodeErr := encoded.Get(&result); decodeErr != nil {
+					t.Fatal(decodeErr)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tc.wantErr)
+			}
+			var appErr *temporal.ApplicationError
+			if !errors.As(err, &appErr) {
+				t.Fatalf("error = %v, want Temporal application error", err)
+			}
+			if appErr.NonRetryable() != (tc.wantErrType != "") {
+				t.Errorf("NonRetryable = %v, want %v", appErr.NonRetryable(), tc.wantErrType != "")
+			}
+			if tc.wantErrType != "" && appErr.Type() != tc.wantErrType {
+				t.Errorf("error type = %q, want %q", appErr.Type(), tc.wantErrType)
+			}
+		})
+	}
+}
+
+func TestStartInstance(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		zone   string
+		status int
+	}{
+		{name: "configured zone", status: http.StatusOK},
+		{name: "explicit zone", zone: "start-zone", status: http.StatusOK},
+		{name: "API failure", status: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			zone := tc.zone
+			if zone == "" {
+				zone = testZone
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				wantPath := []string{"", "compute", "v1", "projects", testProject, "zones", zone, "instances", "test-instance", "start"}
+				if r.Method != http.MethodPost || !slices.Equal(strings.Split(r.URL.Path, "/"), wantPath) {
+					t.Errorf("request = %s %s, want POST path components %q", r.Method, r.URL.Path, wantPath)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				if tc.status != http.StatusOK {
+					_, _ = io.WriteString(w, `{"error":{"code":403,"message":"start denied"}}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"name":"start-operation","status":"PENDING"}`)
+			}))
+			t.Cleanup(server.Close)
+			client, err := compute.NewInstancesRESTClient(t.Context(), option.WithEndpoint(server.URL), option.WithoutAuthentication())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			ga := &gcpActivities{
+				clientProvider: &lazyGCPClientProvider{clients: &gcpClients{instancesClient: client}},
+				config:         &ModuleConfig{Project: testProject, Zone: testZone},
+			}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivity(ga.StartInstance)
+			encoded, err := env.ExecuteActivity(ga.StartInstance, startInstanceArgs{InstanceName: "test-instance", Zone: tc.zone})
+			if tc.status != http.StatusOK {
+				if err == nil || !strings.Contains(err.Error(), "failed to start instance") || !strings.Contains(err.Error(), "start denied") {
+					t.Fatalf("error = %v, want start API failure", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result startInstanceResult
+			if err := encoded.Get(&result); err != nil {
+				t.Fatal(err)
+			}
+			if result.OperationName != "start-operation" {
+				t.Errorf("operation = %q, want start-operation", result.OperationName)
+			}
+		})
+	}
+}
+
+func TestListInstances(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failPage string
+	}{
+		{name: "all pages"},
+		{name: "first page failure", failPage: "first"},
+		{name: "later page failure", failPage: "second"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var pages []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				wantPath := []string{"", "compute", "v1", "projects", testProject, "zones", testZone, "instances"}
+				if r.Method != http.MethodGet || !slices.Equal(strings.Split(r.URL.Path, "/"), wantPath) {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+				if got := r.URL.Query().Get("filter"); got != "status = RUNNING" {
+					t.Errorf("filter = %q, want status = RUNNING", got)
+				}
+				page := r.URL.Query().Get("pageToken")
+				pages = append(pages, page)
+				w.Header().Set("Content-Type", "application/json")
+				if tc.failPage == "first" || tc.failPage == "second" && page == "next-page" {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = io.WriteString(w, `{"error":{"code":403,"message":"list denied"}}`)
+					return
+				}
+				switch page {
+				case "":
+					_, _ = io.WriteString(w, `{"items":[{"name":"instance-1","status":"RUNNING"}],"nextPageToken":"next-page"}`)
+				case "next-page":
+					_, _ = io.WriteString(w, `{"items":[{"name":"instance-2","status":"RUNNING"}]}`)
+				default:
+					t.Errorf("unexpected page token %q", page)
+					http.Error(w, "unexpected page", http.StatusBadRequest)
+				}
+			}))
+			t.Cleanup(server.Close)
+			client, err := compute.NewInstancesRESTClient(t.Context(), option.WithEndpoint(server.URL), option.WithoutAuthentication())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			ga := &gcpActivities{
+				clientProvider: &lazyGCPClientProvider{clients: &gcpClients{instancesClient: client}},
+				config:         &ModuleConfig{Project: testProject, Zone: testZone},
+			}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivity(ga.ListInstances)
+			encoded, err := env.ExecuteActivity(ga.ListInstances, listInstancesArgs{InstanceFilter: "status = RUNNING"})
+			wantPages := []string{"", "next-page"}
+			if tc.failPage == "first" {
+				wantPages = []string{""}
+			}
+			if !slices.Equal(pages, wantPages) {
+				t.Errorf("requested pages = %q, want %q", pages, wantPages)
+			}
+			if tc.failPage != "" {
+				if err == nil || !strings.Contains(err.Error(), "failed to iterate over instances") || !strings.Contains(err.Error(), "list denied") {
+					t.Fatalf("error = %v, want list API failure", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result listInstancesResult
+			if err := encoded.Get(&result); err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Instances) != 2 {
+				t.Fatalf("instances = %+v, want two", result.Instances)
+			}
+			for i, wantName := range []string{"instance-1", "instance-2"} {
+				if got := result.Instances[i]; got.Name != wantName || got.Status != "RUNNING" {
+					t.Errorf("instance %d = %+v, want %s RUNNING", i, got, wantName)
+				}
+			}
+		})
+	}
 }
 
 func TestReportHostAsFaultySendsStableRequestIDAndMultipleReasons(t *testing.T) {
