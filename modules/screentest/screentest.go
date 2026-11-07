@@ -340,7 +340,7 @@ const (
 	// ScreenTestContractOptionsKey identifies the validator's declared input/output protocol.
 	ScreenTestContractOptionsKey = "contract"
 
-	// ModuleName is the screentest module's name in the dynamic module loader.
+	// ModuleName is the name screentest registers under and its config table.
 	ModuleName = "screentest"
 
 	ScreenTestOrchestrationWorkflowName = workflownames.ScreenTestOrchestration

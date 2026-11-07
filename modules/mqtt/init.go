@@ -25,8 +25,8 @@ func init() {
 			return nil, fmt.Errorf("mqtt module requires the signalstore module: %w", err)
 		}
 		var opts []Option
-		// Workflow-side and metadata-only builds carry no store or runtime, so
-		// they have nothing to start a machine-state workflow with.
+		// Starting machine-state workflows requires the store, runtime and tenant
+		// workflow executor. Leave the starter disabled when those aren't available.
 		if infra.Store != nil && infra.Runtime != nil {
 			if infra.TenantWorkflowExecutor == nil {
 				return nil, errors.New("mqtt module requires a tenant workflow executor to start machine-state workflows")

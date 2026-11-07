@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"reflect"
 	"runtime/debug"
@@ -152,8 +153,8 @@ func parseDynamicDefinitionOptions(opts ...DynamicDefinitionOption) dynamicDefin
 	return parsedOpts
 }
 
-// moduleSpecs returns the specs for one config: the additional hand-written
-// specs, one per registered constructor, and one per configured table of a
+// moduleSpecs returns the specs for one config: one per registered
+// constructor, one per additional spec, and one per configured table of a
 // registered family that has no exact spec.
 func moduleSpecs(
 	parsed *ParsedTOMLConfig,
@@ -167,19 +168,37 @@ func moduleSpecs(
 
 	infra.WarnUnresolvedName = infra.unresolvedNameWarning(parsed)
 
-	moduleSpecs := []modules.ModuleSpec{}
+	specs := registrySpecs(parsed, infra)
+	registered := len(specs)
+	specIndexByName := make(map[string]int, len(specs)+len(additionalModuleSpecConstructors))
+	for i, spec := range specs {
+		specIndexByName[spec.Name] = i
+	}
+	// The loader keeps one spec per name, so a name defined twice fails its
+	// load instead of letting either copy win.
 	for _, msc := range additionalModuleSpecConstructors {
-		moduleSpecs = append(moduleSpecs, msc(parsed, infra))
+		spec := msc(parsed, infra)
+		if i, defined := specIndexByName[spec.Name]; defined {
+			reason := "names another additional spec"
+			if i < registered {
+				reason = "shadows a registered module"
+			}
+			specs[i] = definedTwiceSpec(spec.Name, reason)
+			continue
+		}
+		specIndexByName[spec.Name] = len(specs)
+		specs = append(specs, spec)
 	}
-	registry := registrySpecs(parsed, infra)
-	exact := make(map[string]bool, len(moduleSpecs)+len(registry))
-	for _, spec := range slices.Concat(moduleSpecs, registry) {
-		exact[spec.Name] = true
-	}
-	registry = append(registry, registeredFamilySpecs(parsed, infra, exact)...)
-	// mergeSpecs refuses a name that is both passed as an additional spec and
-	// registered through RegisterConstruct.
-	return mergeSpecs(moduleSpecs, registry)
+	return append(specs, registeredFamilySpecs(parsed, infra, specIndexByName)...)
+}
+
+// definedTwiceSpec fails the load of an additional spec whose name is already
+// taken. The error does not wrap ErrDependencyNotConfigured, so LoadAll
+// reports it instead of skipping it.
+func definedTwiceSpec(name, reason string) modules.ModuleSpec {
+	return modules.ModuleSpec{Name: name, Load: func(*modules.Loader) (modules.ModuleFeatures, error) {
+		return modules.ModuleFeatures{}, fmt.Errorf("additional spec %q %s; pick a name no other module uses", name, reason)
+	}}
 }
 
 // NewModuleSpecNoConfig requires the module to be present in the TOML config
@@ -194,16 +213,6 @@ func NewModuleSpecNoConfig(
 		}
 		return construct(parsed, infra, l, w)
 	})
-}
-
-// NewAlwaysLoadedModuleSpec always loads the module regardless of whether it
-// appears in the TOML config. This mirrors the static loader behavior for
-// infrastructure modules (like metrics) that are unconditionally created.
-func NewAlwaysLoadedModuleSpec(
-	name string,
-	construct func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error),
-) ModuleSpecConstructor {
-	return newModuleSpec(name, false, true, construct)
 }
 
 func newModuleSpec(
@@ -322,6 +331,9 @@ func loadHostInventoryProvider(l *modules.Loader, names []string) (hostinventory
 	return provider, nil
 }
 
+// NewModuleSpec builds a module that does not register itself, from its
+// decoded [modules.<name>] table. Tests pass it through WithAdditionalModuleSpec
+// to add a module without putting it in the process-wide registry.
 func NewModuleSpec[MC modules.ModuleConfig](
 	name string,
 	construct func(cfg *MC, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error),
@@ -420,14 +432,11 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 	// is skipped in dynamic mode so this route is not shadowed.
 	mcpserver.NewMcpServer(mcpserver.NewModuleRegistryFromMap(mods)).RegisterRoutes(authMux)
 
-	result := &DynamicMuxResult{Mux: httpMux, skipped: tenantRuntime.Skipped}
-	type maintenanceModeManager interface {
-		SetMaintenanceMode(ctx context.Context, enabled bool, updatedBy string) error
+	setter, err := findMaintenanceModeSetter(slices.Collect(maps.Values(tenantRuntime.Features)))
+	if err != nil {
+		return nil, err
 	}
-	if ff, ok := tenantRuntime.Features["featureflags"].Module.(maintenanceModeManager); ok {
-		result.MaintenanceModeSetter = ff.SetMaintenanceMode
-	}
-	return result, nil
+	return &DynamicMuxResult{Mux: httpMux, skipped: tenantRuntime.Skipped, MaintenanceModeSetter: setter}, nil
 }
 
 func moduleMapFromFeatures(featuresByName map[string]modules.ModuleFeatures) map[string]scriptrt.Module {

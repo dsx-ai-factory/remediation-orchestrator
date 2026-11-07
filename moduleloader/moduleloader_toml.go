@@ -15,7 +15,6 @@ import (
 	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -34,6 +33,17 @@ type scopedRouteProvider interface {
 
 type scopeContributor interface {
 	ScopeGrants() []rbac.ScopeGrant
+}
+
+// clusterIDSource is a module config that names the deployment's cluster.
+type clusterIDSource interface {
+	ResolveClusterID() string
+}
+
+// maintenanceModeManager is a module that switches the deployment in and out
+// of maintenance mode.
+type maintenanceModeManager interface {
+	SetMaintenanceMode(ctx context.Context, enabled bool, updatedBy string) error
 }
 
 func registerModuleRoutes(authMux *authz.AuthorizedMux, mods map[string]scriptrt.Module) {
@@ -100,12 +110,16 @@ func WithConstructorForTest[T any, PT interface {
 	}
 }
 
-// resolveClusterID returns the deployment cluster ID from the parsed slurm config,
-// falling back to the override when there is no slurm section.
+// resolveClusterID returns the validated, nonempty ID from the configured
+// source, or the override if that configuration is absent or invalid.
+// Slurm is the sole supported source, so no provider precedence is needed.
 func resolveClusterID(p *ParsedTOMLConfig) string {
-	if slurmCfg, err := getConfig[slurm.ModuleConfig](p, "slurm"); err == nil {
-		if id := slurmCfg.ResolveClusterID(); id != "" {
-			return id
+	for _, r := range modules.RegisteredConstructs() {
+		if _, ok := r.NewConfig().(clusterIDSource); !ok {
+			continue
+		}
+		if cfg, err := registryConfig(p, r); err == nil {
+			return cfg.(clusterIDSource).ResolveClusterID()
 		}
 	}
 	return p.clusterIDOverride
@@ -238,6 +252,10 @@ func NewModulesFromParsedTOMLConfig(
 	if err != nil {
 		return nil, err
 	}
+	maintenanceModeSetter, err := findMaintenanceModeSetter(loaded)
+	if err != nil {
+		return nil, err
+	}
 	slices.SortFunc(loaded, func(a, b modules.ModuleFeatures) int { return strings.Compare(a.Name, b.Name) })
 
 	mods := map[string]scriptrt.Module{}
@@ -289,19 +307,34 @@ func NewModulesFromParsedTOMLConfig(
 		}
 	}
 
-	var maintenanceModeSetter func(ctx context.Context, enabled bool, updatedBy string) error
-	type maintenanceModeManager interface {
-		SetMaintenanceMode(ctx context.Context, enabled bool, updatedBy string) error
-	}
-	if ff, ok := mods["featureflags"].(maintenanceModeManager); ok {
-		maintenanceModeSetter = ff.SetMaintenanceMode
-	}
-
 	return &ModuleLoadResult{
 		Modules:               scriptrt.NewModules(options...),
 		UIRegistry:            reg,
 		MaintenanceModeSetter: maintenanceModeSetter,
 	}, nil
+}
+
+// findMaintenanceModeSetter returns SetMaintenanceMode of the one loaded
+// module that is a maintenanceModeManager, or nil when none is loaded. Two
+// would leave the switch ambiguous, so they fail the load.
+func findMaintenanceModeSetter(loaded []modules.ModuleFeatures) (func(ctx context.Context, enabled bool, updatedBy string) error, error) {
+	var names []string
+	var manager maintenanceModeManager
+	for _, features := range loaded {
+		if m, ok := features.Module.(maintenanceModeManager); ok {
+			names = append(names, features.Name)
+			manager = m
+		}
+	}
+	switch len(names) {
+	case 0:
+		return nil, nil
+	case 1:
+		return manager.SetMaintenanceMode, nil
+	default:
+		slices.Sort(names)
+		return nil, fmt.Errorf("maintenance mode has more than one module to switch it: %s", strings.Join(names, ", "))
+	}
 }
 
 func registerPersistentWorkflows(ctx context.Context, moduleMap map[string]scriptrt.Module, w worker.Worker, tc client.Client) error {
