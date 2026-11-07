@@ -34,6 +34,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+	"k8s.io/client-go/tools/pager"
 	"k8s.io/client-go/tools/remotecommand"
 	watchtools "k8s.io/client-go/tools/watch"
 	executil "k8s.io/client-go/util/exec"
@@ -1522,13 +1523,20 @@ func (a *Activities) listCRs(ctx context.Context, args listCRsArgs) (*listCRsRes
 	}
 
 	gvr := args.GVR.GroupVersionResource
-	crList, err := dynamicClient.Resource(gvr).List(ctx, metaV1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("couldn't list CRs for %s: %w", gvr.Resource, err)
+	crs := make([]*CRDetail, 0)
+	// Starlark callers choose the GVR, so this can list every pod in a cluster.
+	// the full objects are pretty big, so a plain List() call can use GBs of
+	// memory. Paginate to cap worker memory usage.
+	listPager := &pager.ListPager{
+		PageFn: func(ctx context.Context, opts metaV1.ListOptions) (runtime.Object, error) {
+			return dynamicClient.Resource(gvr).List(ctx, opts)
+		},
+		PageSize:       2000,
+		PageBufferSize: 0,
 	}
+	listErr := listPager.EachListItem(ctx, metaV1.ListOptions{}, func(obj runtime.Object) error {
+		item := obj.(*unstructured.Unstructured)
 
-	crs := make([]*CRDetail, 0, len(crList.Items))
-	for _, item := range crList.Items {
 		cr := &CRDetail{
 			Name: item.GetName(),
 			GVR:  args.GVR,
@@ -1546,19 +1554,23 @@ func (a *Activities) listCRs(ctx context.Context, args listCRsArgs) (*listCRsRes
 
 		rawConditions, found, err := unstructured.NestedSlice(item.Object, "status", "conditions")
 		if err != nil {
-			return nil, fmt.Errorf("couldn't read conditions for CR %s: %w", cr.Name, err)
+			return fmt.Errorf("couldn't read conditions for CR %s: %w", cr.Name, err)
 		}
 		if found {
 			condJSON, err := json.Marshal(rawConditions)
 			if err != nil {
-				return nil, fmt.Errorf("couldn't marshal conditions for CR %s: %w", cr.Name, err)
+				return fmt.Errorf("couldn't marshal conditions for CR %s: %w", cr.Name, err)
 			}
 			if err := json.Unmarshal(condJSON, &cr.Conditions); err != nil {
-				return nil, fmt.Errorf("couldn't unmarshal conditions for CR %s: %w", cr.Name, err)
+				return fmt.Errorf("couldn't unmarshal conditions for CR %s: %w", cr.Name, err)
 			}
 		}
 
 		crs = append(crs, cr)
+		return nil
+	})
+	if listErr != nil {
+		return nil, fmt.Errorf("couldn't list CRs for %s: %w", gvr.Resource, listErr)
 	}
 
 	return &listCRsResult{CRs: crs}, nil

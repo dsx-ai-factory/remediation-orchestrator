@@ -9,8 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +27,8 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	temporalworker "go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 
@@ -1477,5 +1483,91 @@ func TestSyncNodesAndTriggerContinuesAfterIdleBlockerReconcileError(t *testing.T
 	}
 	if !strings.Contains(result.Errors[0], "idle blocker reconcile") {
 		t.Fatalf("Errors[0] = %q, want idle blocker reconcile error", result.Errors[0])
+	}
+}
+
+func TestListCRsPages(t *testing.T) {
+	type page struct {
+		status int
+		body   string
+	}
+	tests := []struct {
+		name        string
+		pages       map[string]page
+		wantNames   []string
+		wantExpired bool
+	}{
+		{
+			name: "returns every page",
+			pages: map[string]page{
+				"":       {http.StatusOK, `{"kind":"PodList","apiVersion":"v1","metadata":{"continue":"page-2"},"items":[{"metadata":{"name":"a"}}]}`},
+				"page-2": {http.StatusOK, `{"kind":"PodList","apiVersion":"v1","metadata":{"continue":"page-3"},"items":[{"metadata":{"name":"b"}}]}`},
+				"page-3": {http.StatusOK, `{"kind":"PodList","apiVersion":"v1","metadata":{},"items":[{"metadata":{"name":"c"}}]}`},
+			},
+			wantNames: []string{"a", "b", "c"},
+		},
+		{
+			name: "fails when the continue token expires",
+			pages: map[string]page{
+				"":       {http.StatusOK, `{"kind":"PodList","apiVersion":"v1","metadata":{"continue":"page-2"},"items":[{"metadata":{"name":"a"}}]}`},
+				"page-2": {http.StatusGone, `{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","reason":"Expired","code":410,"message":"continue token expired"}`},
+			},
+			wantExpired: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				p, ok := tt.pages[r.URL.Query().Get("continue")]
+				if !ok {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(p.status)
+				_, _ = w.Write([]byte(p.body))
+			}))
+			t.Cleanup(server.Close)
+			kubeConfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+users:
+- name: test
+  user: {}
+`, server.URL)
+			configPath := filepath.Join(t.TempDir(), "config")
+			if err := os.WriteFile(configPath, []byte(kubeConfig), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a := NewActivities(configPath)
+			gvr := &GVR{GroupVersionResource: schema.GroupVersionResource{Version: "v1", Resource: "pods"}}
+
+			got, err := a.listCRs(t.Context(), listCRsArgs{ClusterName: "test", GVR: gvr})
+			if tt.wantExpired {
+				if !k8serrors.IsResourceExpired(err) {
+					t.Fatalf("listCRs() error = %v, want an expired continue token error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("listCRs: %v", err)
+			}
+
+			var names []string
+			for _, cr := range got.CRs {
+				names = append(names, cr.Name)
+			}
+			if !slices.Equal(names, tt.wantNames) {
+				t.Errorf("listCRs() names = %v, want %v", names, tt.wantNames)
+			}
+		})
 	}
 }

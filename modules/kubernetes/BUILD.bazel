@@ -78,6 +78,7 @@ go_library(
         "@io_k8s_client_go//tools/cache",
         "@io_k8s_client_go//tools/clientcmd",
         "@io_k8s_client_go//tools/clientcmd/api",
+        "@io_k8s_client_go//tools/pager",
         "@io_k8s_client_go//tools/remotecommand",
         "@io_k8s_client_go//tools/watch",
         "@io_k8s_client_go//util/exec",
