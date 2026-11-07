@@ -112,6 +112,8 @@ func (m *Module) networkStarTypes() []scriptrt.StarType {
 
 func (m *Module) networkStarDict() scriptrt.StarDict {
 	return scriptrt.StarDict{
+		"INSTANCE_STATUS_READY": scriptrt.MakeStarValue(
+			"NICo instance status Ready, for use as the status filter in nico.list_instances. If the instance was created with phone home enabled, Ready also means cloud-init has run.", InstanceStatusReady),
 		"get_instance": scriptrt.MakeStarFn(
 			"Retrieve a NICo tenant instance by ID.",
 			[]scriptrt.Param{
@@ -132,22 +134,20 @@ func (m *Module) networkStarDict() scriptrt.StarDict {
 			},
 		),
 		"list_instances": scriptrt.MakeStarFn(
-			"List NICo instances in one VPC, each with its .machine relation expanded so "+
-				"the hardware serial number and interface IPs are available in one call. Example: "+
-				"r = nico.list_instances(\"dh1\", \"5e28ad7c-...\", site_id=\"site-a\"); "+
-				"serials = [i.machine.serial_number for i in r.instances]",
+			"List the NICo instances in a data hall's tenant-operations VPC, each with its .machine "+
+				"relation expanded so the hardware serial number is available in one call. Example: "+
+				"r = nico.list_instances(\"dh1\", status=nico.INSTANCE_STATUS_READY)",
 			[]scriptrt.Param{
 				{Name: "data_hall", Doc: dataHallParamDoc},
-				{Name: "vpc_id", Doc: "NICo VPC UUID whose instances should be listed."},
-				{Name: "site_id", Doc: "Optional NICo site UUID forwarded as the siteId filter.", Optional: true, Default: ""},
+				{Name: "status", Doc: "Keep only instances whose status matches exactly (e.g. \"Ready\"); empty keeps all.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{{Name: "result", Doc: "ListInstancesResult with the matching instances and source data hall."}},
-			func(ctx workflow.Context, dataHall, vpcID, siteID string) (*ListInstancesResult, error) {
+			func(ctx workflow.Context, dataHall, status string) (*ListInstancesResult, error) {
 				dataHall, err := m.routeDataHall(ctx, dataHall)
 				if err != nil {
 					return nil, err
 				}
-				result, err := m.listInstancesActFn(ctx, ListInstancesArgs{DataHall: dataHall, VPCID: vpcID, SiteID: siteID}).Get(ctx)
+				result, err := m.listInstancesActFn(ctx, ListInstancesArgs{DataHall: dataHall, Status: status}).Get(ctx)
 				if err != nil {
 					return nil, fmt.Errorf("list_instances activity failed: %w", err)
 				}

@@ -282,17 +282,12 @@ func routedOperations() []routedOperation {
 			_, err := executeTestActivity(t, a.ListVPCsActivity, ListVPCsArgs{DataHall: dataHall, SiteID: siteID})
 			return err
 		}},
-		{name: "list_instances", requests: 1, forwardsSite: true, run: func(t *testing.T, a *activities, dataHall, siteID string) error {
-			_, err := executeTestActivity(t, a.listInstancesActivity, ListInstancesArgs{DataHall: dataHall, VPCID: "vpc-1", SiteID: siteID})
+		{name: "list_instances", requests: 1, run: func(t *testing.T, a *activities, dataHall, _ string) error {
+			_, err := executeTestActivity(t, a.listInstancesActivity, ListInstancesArgs{DataHall: dataHall})
 			return err
 		}},
 		{name: "delete_vpc_peering", requests: 1, run: func(t *testing.T, a *activities, dataHall, _ string) error {
 			_, err := executeTestActivity(t, a.DeleteVPCPeeringActivity, DeleteVPCPeeringArgs{DataHall: dataHall, PeeringID: "peering-1"})
-			return err
-		}},
-		// claimed nodes
-		{name: "list_claimed_nodes", requests: 1, run: func(t *testing.T, a *activities, dataHall, _ string) error {
-			_, err := executeTestActivity(t, a.listClaimedNodesActivity, ListClaimedNodesArgs{DataHall: dataHall})
 			return err
 		}},
 		// rack: a query read and a JSON-body submission
@@ -403,7 +398,7 @@ func TestRoutedActivitiesUseExactlyTheNamedConnection(t *testing.T) {
 // A5: a 404 from the routed connection is final. No other connection is
 // consulted, whether the operation reports it as an error or a soft result.
 func TestRoutedActivitiesNeverProbeAnotherConnectionOnNotFound(t *testing.T) {
-	skip := map[string]bool{"list_machines": true, "admin_list_machines": true, "admin_power": true, "list_claimed_nodes": true, "delete_vpc_peering": true}
+	skip := map[string]bool{"list_machines": true, "admin_list_machines": true, "admin_power": true, "delete_vpc_peering": true}
 	for _, op := range routedOperations() {
 		if skip[op.name] {
 			continue
@@ -429,7 +424,7 @@ func TestRoutedActivitiesNeverProbeAnotherConnectionOnNotFound(t *testing.T) {
 // empty one fails before I/O.
 func TestSiteScopedActivitiesRejectEmptySiteWithoutIO(t *testing.T) {
 	for _, op := range routedOperations() {
-		if !op.forwardsSite || op.name == "list_vpcs" || op.name == "list_instances" || op.name == "list_machines" {
+		if !op.forwardsSite || op.name == "list_vpcs" || op.name == "list_machines" {
 			continue
 		}
 		t.Run(op.name, func(t *testing.T) {
@@ -637,8 +632,8 @@ func TestEveryNICoBindingLeadsWithRequiredDataHall(t *testing.T) {
 			t.Fatalf("%s closure = %s, want (workflow.Context, dataHall string, ...)", name, closure)
 		}
 	}
-	if routed != 76 {
-		t.Fatalf("routed bindings = %d, want 76", routed)
+	if routed != 75 {
+		t.Fatalf("routed bindings = %d, want 75", routed)
 	}
 }
 
@@ -712,17 +707,6 @@ func routedBindings() []routedBinding {
 					*calls = append(*calls, scheduledCall{dataHall: args.DataHall})
 					return &AdminListMachinesResult{Success: true, Cluster: args.DataHall}, nil
 				}, activity.RegisterOptions{Name: "nico/admin_list_machines"})
-			},
-		},
-		{
-			name: "list_claimed_nodes", positional: 1, call: func(d *string) string {
-				return `nico.list_claimed_nodes(` + strings.TrimSuffix(quoteRoute(d), ", ") + `)`
-			},
-			register: func(env *testsuite.TestWorkflowEnvironment, calls *[]scheduledCall) {
-				env.RegisterActivityWithOptions(func(_ context.Context, args ListClaimedNodesArgs) (*ListClaimedNodesResult, error) {
-					*calls = append(*calls, scheduledCall{dataHall: args.DataHall})
-					return &ListClaimedNodesResult{Success: true}, nil
-				}, activity.RegisterOptions{Name: "nico/list_claimed_nodes"})
 			},
 		},
 		{

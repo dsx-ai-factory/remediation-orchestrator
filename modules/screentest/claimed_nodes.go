@@ -70,17 +70,57 @@ func (n ClaimedNode) unusableReason(requireReady bool) string {
 	return ""
 }
 
-func projectClaimedNode(node nico.ClaimedNode) ClaimedNode {
-	return ClaimedNode{
-		Serial:                      node.Serial,
-		MachineID:                   node.MachineID,
-		InstanceID:                  node.InstanceID,
-		OverlayIP:                   node.OverlayIP,
-		Status:                      node.Status,
-		ExternalValidationRequestID: strings.TrimSpace(node.Labels[ClaimLabelExternalValidationRequestID]),
-		ExternalValidationHoldID:    strings.TrimSpace(node.Labels[ClaimLabelExternalValidationHoldID]),
-		DataHall:                    node.DataHall,
+// instanceOverlayIP returns the instance's address in its own (break-fix)
+// VPC, or the zero Addr when it has none yet. An interface that names another
+// VPC is never used. An interface that names the instance's VPC wins; one
+// with no VPCID (NICo leaves it empty when the caller picked the network
+// explicitly) is kept as a fallback.
+func instanceOverlayIP(instance *nico.Instance) netip.Addr {
+	var fallback netip.Addr
+	for _, instanceInterface := range instance.Interfaces {
+		if instanceInterface.VPCID != "" && instanceInterface.VPCID != instance.VPCID {
+			continue
+		}
+		address := firstParseableAddr(instanceInterface.IPAddresses)
+		if !address.IsValid() {
+			continue
+		}
+		if instanceInterface.VPCID != "" {
+			return address
+		}
+		if !fallback.IsValid() {
+			fallback = address
+		}
 	}
+	return fallback
+}
+
+func firstParseableAddr(candidates []string) netip.Addr {
+	for _, candidate := range candidates {
+		if parsed, err := netip.ParseAddr(candidate); err == nil {
+			return parsed
+		}
+	}
+	return netip.Addr{}
+}
+
+// projectClaimedNode builds screening's view of one NICo instance listed from
+// dataHall. Missing relations leave fields empty for unusableReason to reject;
+// whitespace-only labels count as absent.
+func projectClaimedNode(instance *nico.Instance, dataHall string) ClaimedNode {
+	node := ClaimedNode{
+		InstanceID:                  instance.ID,
+		OverlayIP:                   instanceOverlayIP(instance),
+		Status:                      instance.Status,
+		ExternalValidationRequestID: strings.TrimSpace(instance.Labels[ClaimLabelExternalValidationRequestID]),
+		ExternalValidationHoldID:    strings.TrimSpace(instance.Labels[ClaimLabelExternalValidationHoldID]),
+		DataHall:                    dataHall,
+	}
+	if instance.Machine != nil {
+		node.Serial = instance.Machine.SerialNumber
+		node.MachineID = instance.Machine.ID
+	}
+	return node
 }
 
 // getClaimedNodes lists the claimed nodes screening may use. dataHall names one
@@ -101,12 +141,16 @@ func (m *Module) getClaimedNodes(ctx context.Context, dataHall, status string) (
 	var claimed []ClaimedNode
 	for _, hall := range halls {
 		// The provider classifies its own errors; wrap, never re-classify.
-		nodes, err := m.nicoProvider.ListClaimedNodesCtx(ctx, hall, status)
+		instances, err := m.nicoProvider.ListInstancesCtx(ctx, hall, status)
 		if err != nil {
 			return nil, fmt.Errorf("list claimed nodes for data hall %q: %w", hall, err)
 		}
-		for _, node := range nodes {
-			claim := projectClaimedNode(node)
+		for _, instance := range instances {
+			if instance == nil {
+				m.logger.Warn("screentest: skipped a null instance in the NICo listing", "data_hall", hall)
+				continue
+			}
+			claim := projectClaimedNode(instance, hall)
 			// No claim labels at all means the instance is not screening's
 			// (e.g. an ordinary break-fix repair instance in the same VPC):
 			// skip quietly. Partial labels mean a broken claim and stay loud.

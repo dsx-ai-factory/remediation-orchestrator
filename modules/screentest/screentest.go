@@ -166,11 +166,11 @@ type NodeRegistryProvider interface {
 	WaitForNodeRegistryUpdate(ctx workflow.Context) error
 }
 
-// NicoProvider reports which nodes are currently claimed into a data
-// hall's break-fix VPC, keyed by hardware serial and carrying the overlay IP
-// Maestro can reach them on. Satisfied by the nico module.
+// NicoProvider reports the raw instances in a data hall's tenant-operations
+// VPC; screentest projects its claimed-node view on top. Satisfied by the nico
+// module.
 type NicoProvider interface {
-	ListClaimedNodesCtx(ctx context.Context, dataHall, status string) ([]nico.ClaimedNode, error)
+	ListInstancesCtx(ctx context.Context, dataHall, status string) ([]*nico.Instance, error)
 	// DataHallContexts describes the data halls a selection may scope to.
 	DataHallContexts() []*nico.DataHallContext
 }

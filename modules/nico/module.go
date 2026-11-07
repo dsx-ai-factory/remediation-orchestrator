@@ -4,6 +4,7 @@
 package nico
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -52,7 +53,6 @@ type Module struct {
 	releaseRepairInstanceActFn     temporalutil.ExecuteActivityFunc[ReleaseRepairInstanceArgs, ReleaseRepairInstanceResult]
 	getInstanceActFn               temporalutil.ExecuteActivityFunc[GetInstanceArgs, GetInstanceResult]
 	listInstancesActFn             temporalutil.ExecuteActivityFunc[ListInstancesArgs, ListInstancesResult]
-	listClaimedNodesActFn          temporalutil.ExecuteActivityFunc[ListClaimedNodesArgs, ListClaimedNodesResult]
 	listOperatingSystemsActFn      temporalutil.ExecuteActivityFunc[ListOperatingSystemsArgs, ListOperatingSystemsResult]
 	getSubnetActFn                 temporalutil.ExecuteActivityFunc[GetSubnetArgs, GetSubnetResult]
 	getVPCActFn                    temporalutil.ExecuteActivityFunc[GetVPCArgs, GetVPCResult]
@@ -257,7 +257,6 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 	m.registerHealthReportActivities(w, moduleName)
 	m.registerMachineValidationActivities(w, moduleName)
 	m.registerSSHActivities(w, moduleName)
-	m.registerClaimedNodeActivities(w, moduleName)
 	m.registerOperatingSystemActivities(w, moduleName)
 	m.listScreeningOSActFn = temporalutil.NewExecuteActivityFunc(moduleName, "list_operating_systems", m.activities.listOperatingSystemsActivity, screeningStepTimeout)
 	return m, nil
@@ -321,7 +320,6 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 	types = append(types, trayStarTypes()...)
 	types = append(types, taskRunStarTypes()...)
 	types = append(types, healthReportStarTypes()...)
-	types = append(types, claimedNodeStarTypes()...)
 	types = append(types, operatingSystemStarTypes()...)
 	types = append(types, sshStarTypes()...)
 	if m.grpc != nil || m.rest != nil {
@@ -649,6 +647,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	}
 	networkDict := m.networkStarDict()
 	for _, name := range []string{
+		"INSTANCE_STATUS_READY",
 		"get_instance",
 		"list_instances",
 		"get_subnet",
@@ -677,7 +676,6 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	m.addTaskRunBindings(dict)
 	m.addHealthReportBindings(dict)
 	m.addMachineValidationBindings(dict)
-	m.addClaimedNodeBindings(dict)
 	m.addOperatingSystemBindings(dict)
 	m.addDpuFirmwareBindings(dict)
 	m.addSSHBindings(dict)
@@ -688,4 +686,15 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		dict["rest"] = scriptrt.MakeStarValue(m.rest.Doc(), m.rest)
 	}
 	return dict
+}
+
+// ListInstancesCtx lists the instances in dataHall's tenant-operations VPC,
+// optionally filtered by status. It does live NICo I/O, so it must not be
+// called from workflow code.
+func (m *Module) ListInstancesCtx(ctx context.Context, dataHall, status string) ([]*Instance, error) {
+	instances, err := m.activities.listInstances(ctx, dataHall, status)
+	if err != nil {
+		return nil, classifyNICoActivityError(err)
+	}
+	return instances, nil
 }

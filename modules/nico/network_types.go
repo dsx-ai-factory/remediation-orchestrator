@@ -74,18 +74,19 @@ func (r *GetVPCResult) Attrs() scriptrt.StarDict {
 	}
 }
 
-// ListInstancesArgs identifies the VPC whose instances should be listed.
+// ListInstancesArgs names the data hall whose tenant-operations VPC instances
+// should be listed.
 type ListInstancesArgs struct {
-	VPCID    string `json:"vpc_id"`
-	SiteID   string `json:"site_id,omitempty"`
 	DataHall string `json:"data_hall,omitempty"`
+	// Status keeps only instances whose status matches; empty keeps every
+	// instance. It is passed through to NICo's instance listing as its status
+	// query parameter, so matching semantics are NICo's.
+	Status string `json:"status,omitempty"`
 }
 
-// ListInstancesResult contains the instances of one VPC, each with its
-// Machine relation expanded so callers can read the hardware serial number.
-// This is the raw record of a VPC the caller names. To list what is claimed
-// into a data hall, use list_claimed_nodes: it resolves the hall's
-// tenant-operations VPC and returns the trimmed ClaimedNode projection.
+// ListInstancesResult contains the instances of one data hall's
+// tenant-operations VPC, each with its Machine relation expanded so callers can
+// read the hardware serial number.
 type ListInstancesResult struct {
 	Success   bool        `json:"success"`
 	Error     string      `json:"error,omitempty"`

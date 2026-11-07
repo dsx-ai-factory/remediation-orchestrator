@@ -418,24 +418,41 @@ func (a *activities) ListVPCsActivity(ctx context.Context, args ListVPCsArgs) (*
 }
 
 func (a *activities) listInstancesActivity(ctx context.Context, args ListInstancesArgs) (*ListInstancesResult, error) {
-	if args.VPCID == "" {
-		return nil, nonRetryableNICoError(fmt.Errorf("vpc_id is required"))
-	}
 	entry, err := a.routeEntry(args.DataHall)
 	if err != nil {
 		return nil, err
+	}
+	instances, err := a.listInstances(ctx, entry.cluster, args.Status)
+	if err != nil {
+		return &ListInstancesResult{Success: false, Error: err.Error(), DataHall: entry.cluster}, classifyNICoActivityError(err)
+	}
+	activity.GetLogger(ctx).Info("nico.list_instances: ok",
+		"data_hall", entry.cluster, "site_id", entry.siteID, "status_filter", args.Status, "count", len(instances))
+	return &ListInstancesResult{Success: true, DataHall: entry.cluster, Instances: instances, Count: len(instances)}, nil
+}
+
+// listInstances is the activity's work as a plain function, so Go callers can
+// reach it without an activity context.
+func (a *activities) listInstances(ctx context.Context, dataHall, status string) ([]*Instance, error) {
+	if status != "" && !validInstanceStatus(status) {
+		return nil, nonRetryableNICoError(fmt.Errorf("unknown instance status %q", status))
+	}
+	entry, err := a.routeEntry(dataHall)
+	if err != nil {
+		return nil, err
+	}
+	if entry.siteID == "" {
+		return nil, nonRetryableNICoError(fmt.Errorf("site_id is not configured for data hall %q", entry.cluster))
+	}
+	vpcID, err := deriveTenantOperationsVPCID(entry.siteID)
+	if err != nil {
+		return nil, nonRetryableNICoError(fmt.Errorf("derive tenant operations VPC ID for data hall %q: %w", entry.cluster, err))
 	}
 	client, err := entry.restClient()
 	if err != nil {
 		return nil, err
 	}
-	instances, err := listAllInstancesInVPC(ctx, client, InstanceFilter{VPCID: args.VPCID, SiteID: args.SiteID})
-	if err != nil {
-		return &ListInstancesResult{Success: false, Error: err.Error(), DataHall: entry.cluster}, classifyNICoActivityError(err)
-	}
-	activity.GetLogger(ctx).Info("nico.list_instances: ok",
-		"data_hall", entry.cluster, "vpc_id", args.VPCID, "count", len(instances))
-	return &ListInstancesResult{Success: true, DataHall: entry.cluster, Instances: instances, Count: len(instances)}, nil
+	return listAllInstancesInVPC(ctx, client, InstanceFilter{VPCID: vpcID, Status: status})
 }
 
 // listAllInstancesInVPC pages through every instance matching filter with the

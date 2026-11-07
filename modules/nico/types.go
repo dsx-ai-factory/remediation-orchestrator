@@ -60,6 +60,16 @@ const (
 	InstanceStatusError        = "Error"
 )
 
+func validInstanceStatus(status string) bool {
+	switch status {
+	case InstanceStatusPending, InstanceStatusProvisioning, InstanceStatusConfiguring,
+		InstanceStatusReady, InstanceStatusUpdating, InstanceStatusRebooting,
+		InstanceStatusRepairing, InstanceStatusTerminating, InstanceStatusError:
+		return true
+	}
+	return false
+}
+
 // Instance is the nested .instance block; nil when no tenant instance attached.
 type Instance struct {
 	ID                string              `json:"id,omitempty"`
@@ -79,10 +89,14 @@ type Instance struct {
 
 // InstanceInterface is a NICo instance interface projection.
 type InstanceInterface struct {
-	ID          string   `json:"id,omitempty"`
-	InstanceID  string   `json:"instanceId,omitempty"`
-	SubnetID    string   `json:"subnetId,omitempty"`
-	VPCPrefixID string   `json:"vpcPrefixId,omitempty"`
+	ID          string `json:"id,omitempty"`
+	InstanceID  string `json:"instanceId,omitempty"`
+	SubnetID    string `json:"subnetId,omitempty"`
+	VPCPrefixID string `json:"vpcPrefixId,omitempty"`
+	// VPCID is the VPC the controller selected a prefix from; NICo leaves it
+	// empty when the caller picked the network explicitly via subnetId or
+	// vpcPrefixId.
+	VPCID       string   `json:"vpcId,omitempty"`
 	MACAddress  string   `json:"macAddress,omitempty"`
 	IPAddresses []string `json:"ipAddresses,omitempty"`
 	IsPhysical  bool     `json:"isPhysical,omitempty"`
