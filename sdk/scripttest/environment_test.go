@@ -18,7 +18,7 @@ func TestEnvironmentManifestScripts(t *testing.T) {
 	writeFixture(t, root, "maestro-repository.yaml", "schema_version: 1\n")
 	writeFixture(t, root, "deployments/example/tenants/team/maestro.yaml", "schema_version: 1\nscripts:\n  exclude: ['**/__tests__/**']\n")
 	writeFixture(t, root, "deployments/example/tenants/team/scripts/example.star", "def answer():\n    return 42\n")
-	writeFixture(t, root, "deployments/example/tenants/team/scripts/plans/nested.star", "def nested():\n    '''Return a value.'''\n    return 6\n\nregister_workflow(nested)\n")
+	writeFixture(t, root, "deployments/example/tenants/team/scripts/plans/nested.star", "def nested():\n    '''Return a value.\n\n    Returns:\n        int: nested result.\n    '''\n    return 6\n\nregister_workflow(nested)\n")
 	writeFixture(t, root, "template_registry.bzl", `TEMPLATE_NAMES = ["generated"]
 VARIANTS_DEFAULT = ["team"]
 TEMPLATE_VARIANTS = {}
@@ -26,7 +26,7 @@ VARIANT_SCRIPT_DIRS = {"team": "deployments/example/tenants/team/scripts"}
 `)
 	writeFixture(t, root, "_configs/generated-default.config.star", "GENERATED_VALUE = 7\n")
 	writeFixture(t, root, "_templates/generated.template.star", "def value():\n    return GENERATED_VALUE\n")
-	writeFixture(t, root, "examples/sample.star", "def sample():\n    '''Return a value.'''\n    return 5\n\nregister_workflow(sample)\n")
+	writeFixture(t, root, "examples/sample.star", "def sample():\n    \"\"\"Return a value.\n\n    Returns:\n        int: workflow result.\n    \"\"\"\n    return 5\n\nregister_workflow(sample)\n")
 	writeFixture(t, root, "deployments/example/tenants/team/scripts/__tests__/manifest_test.star", `load("maestro_test", "test", "assert")
 
 MANIFEST = "deployments/example/tenants/team/maestro.yaml"

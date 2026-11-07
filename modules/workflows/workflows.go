@@ -77,8 +77,8 @@ func (wm *workflowsModule) ToStarDict(s *scriptrt.Session, l *slog.Logger) scrip
 					return nil, fmt.Errorf("cannot call register_workflow in a temporal workflow")
 				}
 
-				if _, err := scriptrt.NewArgTypes(s.Runtime(), mainFn); err != nil {
-					return nil, fmt.Errorf("failed to get arg types for the workflow function %s: %w. Args should be in the docstring in Google format where each argument is listed like '<name>: <type>, <description>'", mainFn.Name(), err)
+				if err := s.ValidateWorkflowDocstring(mainFn); err != nil {
+					return nil, fmt.Errorf("invalid docstring for workflow function %s: %w", mainFn.Name(), err)
 				}
 
 				// Circuit breakers are now managed through the web UI, not during registration

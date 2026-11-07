@@ -312,3 +312,19 @@ func compareParsed(a, b Parsed) bool {
 
 	return true
 }
+
+func TestParseWithoutSummary(t *testing.T) {
+	for _, doc := range []string{
+		"\n    Returns:\n        string: result\n    ",
+		"Returns:\n    string: result",
+		"\n    Args:\n        node: string, node identifier.\n\n    Returns:\n        string: result\n    ",
+	} {
+		parsed := Parse(doc)
+		if parsed.ReturnsType() != "string" {
+			t.Errorf("Parse(%q) return type = %q", doc, parsed.ReturnsType())
+		}
+		if strings.Contains(doc, "Args:") && (len(parsed.Args()) != 1 || parsed.Args()[0].Name != "node") {
+			t.Errorf("Parse(%q) args = %+v", doc, parsed.Args())
+		}
+	}
+}

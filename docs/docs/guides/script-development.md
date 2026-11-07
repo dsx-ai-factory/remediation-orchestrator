@@ -73,7 +73,7 @@ def my_workflow(node_id, retries):
     ...
 ```
 
-Supported return types: `dict`, `list`, `tuple`, `int`, `int64`, `float`, `float64`, `bool`, `string`.
+Supported return types: `dict`, `list`, `tuple`, `int`, `int64`, `float`, `float64`, `bool`, `string`, `any`.
 
 ## Registering entrypoints
 

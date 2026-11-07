@@ -106,6 +106,9 @@ def read_synced(node_id):
 
     Args:
         node_id: string, node to read.
+
+    Returns:
+        string: synchronized node state.
     '''
     return slurm.get_node_by_key(node_id, wait_for_sync=True).scontrol_state
 

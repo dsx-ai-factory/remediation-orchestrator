@@ -266,12 +266,35 @@ func testReleasePayload(libraryContents string) scriptbundle.ScriptBundlePayload
 				Content: `load("library.star", "value")
 
 def repair():
-    """Repair a system."""
+    """Repair a system.
+
+    Returns:
+        int: repair result.
+    """
     return value
 
 register_workflow(repair)
 `,
 			},
 		},
+	}
+}
+
+func TestEngineRejectsUndocumentedWorkflowBeforeActivation(t *testing.T) {
+	store := &fakeStore{snapshot: testSnapshot(7, "")}
+	engine := New(store, workflowRuntime(t))
+	payload := testReleasePayload("value = 1\n")
+	payload.Files = []scriptbundle.ScriptBundleFile{{Path: "scripts/check.star", Content: `
+def check(node_id):
+    """Check a node and report which one was checked."""
+    return {"node_id": node_id}
+register_workflow(check)
+`}}
+	_, err := engine.Deploy(t.Context(), uuid.New(), payload, 0, Actor{Issuer: "test", Subject: "operator"})
+	if !errors.Is(err, ErrInvalidBundle) || !strings.Contains(err.Error(), `parameter "node_id"`) {
+		t.Fatalf("Deploy() error = %v, want missing parameter diagnostic", err)
+	}
+	if len(store.writes) != 0 {
+		t.Fatalf("release writes = %d, want 0", len(store.writes))
 	}
 }

@@ -4,7 +4,11 @@
 """Local node inventory used by the MiniSlurm example."""
 
 def populate_example_inventory():
-    """Register the MiniSlurm controller used to execute scontrol commands."""
+    """Register the MiniSlurm controller used to execute scontrol commands.
+
+    Returns:
+        list: workflow result.
+    """
     return [{
         "datacenter_node_id": "minislurm-controller",
         "cluster_id": "example",

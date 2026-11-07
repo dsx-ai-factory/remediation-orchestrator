@@ -162,6 +162,8 @@ register_workflow(myFunction, query=queryFunc)
 ```
 
 #### Return value from your main function
+
+Use `any` in a workflow's `Returns:` section for module-defined result objects or heterogeneous values. Explicit primitive return types continue to be checked when querying results.
 You may want to return value from your main func.
 
 ```starlark
