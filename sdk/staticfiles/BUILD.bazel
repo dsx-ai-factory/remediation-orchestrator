@@ -334,7 +334,6 @@ filegroup(
         ":js_copy_to_bin",
         "//moduleloader:templates_copy_to_bin",
         "//modules/agent:templates_copy_to_bin",
-        "//modules/healthmonitor:templates_copy_to_bin",
         "//modules/history:templates_copy_to_bin",
         "//modules/insights:templates_copy_to_bin",
         "//modules/screentest:templates_copy_to_bin",

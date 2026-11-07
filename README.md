@@ -335,7 +335,7 @@ The following groups are a navigation aid, with examples from this snapshot:
 | Node and fleet inventory | `noderegistry`, `nautobot`, `teleport` |
 | Remote execution and infrastructure | `command`, `ssh`, `redfish`, `enroot`, `kubernetes`, `gcp`, `oci` |
 | Scheduler and cluster management | `slurm`, `bcm` |
-| Observability and data | `grafana`, `metrics`, `history`, `monitor`, `analysis`, `signalstore` |
+| Observability and data | `metrics`, `history`, `monitor`, `analysis`, `signalstore` |
 | Storage and data transfer | `archive`, `objectstore`, `filetransfer`, `kv` |
 | Ticketing and messaging | `atlassian`, `slack`, `messaging`, `mqtt`, `http` |
 | Fleet reliability | `recidivism`, `providerrecidivism`, `claim` |

@@ -11,8 +11,13 @@ import (
 )
 
 // Production public binaries import this aggregate rather than individual modules.
-func TestScreenTestPublicAggregate(t *testing.T) {
-	for _, name := range []string{"screentest", "screentest_results", "touchless", "validation"} {
+func TestPublicAggregateModules(t *testing.T) {
+	for _, name := range []string{
+		"agent", "claim", "command", "featureflags", "history", "jira", "kv",
+		"llm", "monitor", "nautobot", "nico", "noderegistry", "redfish",
+		"screentest", "screentest_results", "scriptnoderegistrypopulator",
+		"signalstore", "slack", "ssh", "syncnoderegistry", "touchless", "validation",
+	} {
 		count := 0
 		for _, registered := range modules.RegisteredConstructs() {
 			if registered.Name == name {
