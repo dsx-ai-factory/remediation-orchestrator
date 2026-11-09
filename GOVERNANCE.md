@@ -109,7 +109,7 @@ transfer to a foundation.
 
 Routine implementation and documentation decisions are made through pull
 request review. A pull request may merge when it meets the requirements in
-`CONTRIBUTING.md`, passes required checks, and has the required maintainer
+`CONTRIBUTING.md`, passes required checks, and has the required code owner
 approval. Authors do not approve their own changes.
 
 ### Significant changes

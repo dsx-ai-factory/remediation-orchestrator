@@ -1,5 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# The maintainers route reviews to the area owners described in MAINTAINERS.md.
-* @dsx-ai-factory/remediation-orchestrator-maintainers
+# One approval from any owner on the last matching line is enough.
+* @dsx-ai-factory/remediation-orchestrator-contributors @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+
+/sdk/ @dsx-ai-factory/remediation-orchestrator-orchestration @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+/sdk/onboarding/testdata/ @dsx-ai-factory/remediation-orchestrator-contributors @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+/modules/slurm/ @dsx-ai-factory/remediation-orchestrator-orchestration @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+
+/modules/nautobot/ @dsx-ai-factory/remediation-orchestrator-contributors @dsx-ai-factory/remediation-orchestrator-bma @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+/modules/validation/ @dsx-ai-factory/remediation-orchestrator-contributors @dsx-ai-factory/remediation-orchestrator-bma @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+
+/.greptile/ @dsx-ai-factory/remediation-orchestrator-visual @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+/ui/ @dsx-ai-factory/remediation-orchestrator-visual @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+/sdk/staticfiles/ @dsx-ai-factory/remediation-orchestrator-visual @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+/sdk/htmlutil/ @dsx-ai-factory/remediation-orchestrator-visual @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+
+/modules/screentest/ @dsx-ai-factory/remediation-orchestrator-screen-test @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
+/validation/schemas/ @dsx-ai-factory/remediation-orchestrator-screen-test @dsx-ai-factory/remediation-orchestrator-bma @dsx-ai-factory/remediation-orchestrator-maintainers @dsx-ai-factory/remediation-orchestrator-admins
