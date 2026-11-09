@@ -389,7 +389,7 @@ needed. The cadence is a planning target, not a delivery or support commitment.
 
 ## Contributing
 
-We welcome contributions beginning November 30, 2026. Fork the repository and
+We accept contributions beginning November 30, 2026. Fork the repository and
 open a PR for your change.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, testing, and review requirements.
 
@@ -410,6 +410,8 @@ Bundled third-party software retains its respective license:
 | Component | License | License text |
 | --- | --- | --- |
 | google/starlark-go | BSD-3-Clause | [Starlark license](third_party/starlark-go/LICENSE) |
+| sluongng/nogo-analyzer | Apache-2.0 | [nogo-analyzer license](third_party/nogo-analyzer/LICENSE) |
+| quasilyte/go-ruleguard/dsl | BSD-3-Clause | [Ruleguard DSL license](tools/go/ruleguard/third_party/dsl/LICENSE) |
 | uiw react-codemirror themes | MIT | [Theme license](sdk/staticfiles/themes/LICENSE.txt) |
 | clsx | MIT | [clsx license](sdk/staticfiles/third_party/clsx.LICENSE.txt) |
 
@@ -417,6 +419,24 @@ See [Third-Party Notices](THIRD_PARTY_NOTICES.txt) for the complete bundled-sour
 license texts and [the third-party inventory](third_party/README.md) for source
 locations and upstream-derived patches. Packages referenced only by dependency
 manifests are outside this bundled-source inventory.
+
+The Helm deployment and both NVIDIA-authored charts use Apache-2.0:
+
+| Component | License | License text |
+| --- | --- | --- |
+| Helm deployment | Apache-2.0 | [Helm license](helm/LICENSE) |
+| Remediation Orchestrator chart | Apache-2.0 | [Chart license](helm/charts/remediation-orchestrator/LICENSE) |
+| Bootstrap chart | Apache-2.0 | [Bootstrap chart license](helm/charts/remediation-orchestrator-bootstrap/LICENSE) |
+
+For the downloaded Teleport dependency, license classification applies to the
+API module at the pinned revision:
+
+| Dependency | Version | License | License text |
+| --- | --- | --- | --- |
+| `github.com/gravitational/teleport/api` | `v0.0.0-20260109181918-1d85289ba58b` | Apache-2.0 | [API module license](https://github.com/gravitational/teleport/blob/1d85289ba58b/api/LICENSE) |
+
+The parent Teleport project's AGPL license does not apply to this separately
+licensed API module. Review the API module's license again when updating its pin.
 
 ## Reporting issues
 
