@@ -63,11 +63,6 @@ type routeForgeClient struct {
 	fake *routeFake
 }
 
-func (c *routeForgeClient) AdminPowerControl(context.Context, *nicopb.AdminPowerControlRequest, ...grpc.CallOption) (*nicopb.AdminPowerControlResponse, error) {
-	c.fake.requests.Add(1)
-	return &nicopb.AdminPowerControlResponse{}, nil
-}
-
 func (c *routeForgeClient) FindMachineIds(context.Context, *nicopb.MachineSearchConfig, ...grpc.CallOption) (*nicopb.MachineIdList, error) {
 	c.fake.requests.Add(1)
 	return &nicopb.MachineIdList{}, nil
@@ -245,10 +240,6 @@ func routedOperations() []routedOperation {
 			_, err := executeTestActivity(t, a.AdminListMachinesActivity, AdminListMachinesArgs{DataHall: dataHall})
 			return err
 		}},
-		{name: "admin_power", requests: 1, run: func(t *testing.T, a *activities, dataHall, _ string) error {
-			_, err := executeTestActivity(t, a.AdminPowerActivity, AdminPowerArgs{DataHall: dataHall, MachineID: "machine-1", Action: "On"})
-			return err
-		}},
 		// health report
 		{name: "machine_health_reports", requests: 1, run: func(t *testing.T, a *activities, dataHall, _ string) error {
 			_, err := executeTestActivity(t, a.MachineHealthReportsActivity, MachineHealthReportsArgs{DataHall: dataHall, MachineID: "machine-1"})
@@ -398,7 +389,7 @@ func TestRoutedActivitiesUseExactlyTheNamedConnection(t *testing.T) {
 // A5: a 404 from the routed connection is final. No other connection is
 // consulted, whether the operation reports it as an error or a soft result.
 func TestRoutedActivitiesNeverProbeAnotherConnectionOnNotFound(t *testing.T) {
-	skip := map[string]bool{"list_machines": true, "admin_list_machines": true, "admin_power": true, "delete_vpc_peering": true}
+	skip := map[string]bool{"list_machines": true, "admin_list_machines": true, "delete_vpc_peering": true}
 	for _, op := range routedOperations() {
 		if skip[op.name] {
 			continue
@@ -516,7 +507,7 @@ func TestRESTBackedActivitiesReportMissingRESTClientWithoutPanic(t *testing.T) {
 	if a.halls[0].client != nil {
 		t.Fatal("newActivities() configured a REST client with NICo REST disabled")
 	}
-	adminOnly := map[string]bool{"admin_list_machines": true, "admin_power": true}
+	adminOnly := map[string]bool{"admin_list_machines": true}
 	for _, op := range routedOperations() {
 		if adminOnly[op.name] {
 			continue
@@ -632,8 +623,8 @@ func TestEveryNICoBindingLeadsWithRequiredDataHall(t *testing.T) {
 			t.Fatalf("%s closure = %s, want (workflow.Context, dataHall string, ...)", name, closure)
 		}
 	}
-	if routed != 75 {
-		t.Fatalf("routed bindings = %d, want 75", routed)
+	if routed != 70 {
+		t.Fatalf("routed bindings = %d, want 70", routed)
 	}
 }
 
@@ -687,15 +678,6 @@ func routedBindings() []routedBinding {
 					*calls = append(*calls, scheduledCall{args.DataHall, args.SiteID})
 					return &ListMachinesResult{Success: true, Cluster: args.DataHall}, nil
 				}, activity.RegisterOptions{Name: "nico/list_machines"})
-			},
-		},
-		{
-			name: "admin_power", positional: 3, call: func(d *string) string { return `nico.admin_power(` + quoteRoute(d) + `"machine-1", "On")` },
-			register: func(env *testsuite.TestWorkflowEnvironment, calls *[]scheduledCall) {
-				env.RegisterActivityWithOptions(func(_ context.Context, args AdminPowerArgs) (*AdminPowerResult, error) {
-					*calls = append(*calls, scheduledCall{dataHall: args.DataHall})
-					return &AdminPowerResult{Success: true, Cluster: args.DataHall}, nil
-				}, activity.RegisterOptions{Name: "nico/admin_power"})
 			},
 		},
 		{
@@ -895,7 +877,7 @@ func TestWaitActivitiesPropagateTheRouteToTheirHelpers(t *testing.T) {
 	}
 }
 
-// A8: the live break-fix script's call shapes in their final form. Four
+// A8: the live break-fix script's call shapes in their final form. Three
 // machine calls name the direct route and the list names the Agent route; a
 // route-less call does not survive the binder.
 func TestLiveScriptShapesBindAndRoute(t *testing.T) {
@@ -918,8 +900,6 @@ func TestLiveScriptShapesBindAndRoute(t *testing.T) {
 				env.RegisterActivityWithOptions(mod.activities.GetMachineActivity, activity.RegisterOptions{Name: name})
 			case "nico/status_history":
 				env.RegisterActivityWithOptions(mod.activities.StatusHistoryActivity, activity.RegisterOptions{Name: name})
-			case "nico/admin_power":
-				env.RegisterActivityWithOptions(mod.activities.AdminPowerActivity, activity.RegisterOptions{Name: name})
 			case "nico/bmc_reset":
 				env.RegisterActivityWithOptions(mod.activities.BmcResetRESTActivity, activity.RegisterOptions{Name: name})
 			case "nico/list_machines":
@@ -934,10 +914,9 @@ func TestLiveScriptShapesBindAndRoute(t *testing.T) {
 def main():
     m = nico.get_machine("dh-direct", "machine-1", maestro = {"use_result": True})
     h = nico.status_history("dh-direct", "machine-1", 10, maestro = {"use_result": True})
-    p = nico.admin_power("dh-direct", "machine-1", "On", maestro = {"use_result": True})
     b = nico.bmc_reset("dh-direct", "machine-1", maestro = {"use_result": True})
     r = nico.list_machines("dh2-agent", site_id = "caller-site")
-    return [m.unwrap().success, h.unwrap().success, p.unwrap().success, b.unwrap().success, r.count, r.machines[0].data_hall]
+    return [m.unwrap().success, h.unwrap().success, b.unwrap().success, r.count, r.machines[0].data_hall]
 `
 	var value string
 	env := newEnv()
@@ -960,12 +939,12 @@ def main():
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}
-	if want := "[true true true true 1 dh2-agent]"; value != want {
+	if want := "[true true true 1 dh2-agent]"; value != want {
 		t.Fatalf("script result = %s, want %s", value, want)
 	}
-	// get_machine, status_history, bmc_reset over REST plus admin_power over gRPC.
-	if direct.count() != 4 {
-		t.Fatalf("direct requests = %d, want 4", direct.count())
+	// get_machine, status_history and bmc_reset over REST.
+	if direct.count() != 3 {
+		t.Fatalf("direct requests = %d, want 3", direct.count())
 	}
 	if agent.count() != 1 || agent.site() != "caller-site" {
 		t.Fatalf("agent requests = %d with siteId %q, want 1 carrying the caller's site", agent.count(), agent.site())
@@ -979,7 +958,7 @@ def main():
 	if err == nil || !strings.Contains(err.Error(), `expected 1 required argument, got 0: missing required argument "data_hall"`) {
 		t.Fatalf("bare list_machines error = %v, want binder rejection", err)
 	}
-	if agent.count() != 1 || direct.count() != 4 {
+	if agent.count() != 1 || direct.count() != 3 {
 		t.Fatalf("bare list_machines performed I/O: direct = %d, agent = %d", direct.count(), agent.count())
 	}
 }

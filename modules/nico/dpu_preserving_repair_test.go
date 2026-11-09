@@ -193,19 +193,15 @@ func TestPreservingRecoveryNeedsNewInitiationThenClearance(t *testing.T) {
 }
 
 func TestPreservingOverrideProtectsAllocationAndDeletion(t *testing.T) {
-	rpc, err := buildHealthOverride("dpu-preserving-repair")
-	if err != nil {
-		t.Fatal(err)
-	}
 	rest, err := buildHealthOverrideREST("dpu-preserving-repair")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rpc.GetReport().GetSource() != "overrides.dpu-preserving-repair" || rest.Source != rpc.GetReport().GetSource() || len(rest.Alerts) != 1 {
+	if rest.Source != "overrides.dpu-preserving-repair" || len(rest.Alerts) != 1 {
 		t.Fatal("mismatched override source")
 	}
 	for _, name := range []string{"PreventAllocations", "PreventInstanceDeletion"} {
-		if !strings.Contains(strings.Join(rpc.GetReport().GetAlerts()[0].GetClassifications(), ","), name) || !strings.Contains(strings.Join(rest.Alerts[0].Classifications, ","), name) {
+		if !strings.Contains(strings.Join(rest.Alerts[0].Classifications, ","), name) {
 			t.Fatalf("missing protection %s", name)
 		}
 	}

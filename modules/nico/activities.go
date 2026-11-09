@@ -372,7 +372,7 @@ func (a *activities) GetMachineActivity(ctx context.Context, args GetMachineArgs
 
 // PowerActivity sends a Redfish power action via the NICo REST surface
 // (PATCH nico/machine/{id}/power) using the SSA bearer-token client, avoiding
-// the admin gRPC mTLS/CA trust path used by AdminPowerActivity.
+// the admin gRPC mTLS/CA trust path.
 func (a *activities) PowerActivity(ctx context.Context, args AdminPowerArgs) (*AdminPowerResult, error) {
 	log := activity.GetLogger(ctx)
 	entry, err := a.routeEntry(args.DataHall)

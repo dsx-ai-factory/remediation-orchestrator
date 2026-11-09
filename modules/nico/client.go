@@ -291,8 +291,22 @@ func (c *client) HealthReportOverrideRemove(ctx context.Context, machineID, sour
 		nil, nil, nil, http.StatusNoContent)
 }
 
-// buildHealthOverrideREST maps a template name to its REST request body,
-// mirroring the gRPC buildHealthOverride payload so both paths behave the same.
+// templateToSource maps a template name to its override source string.
+func templateToSource(template string) (string, error) {
+	switch template {
+	case "host-update":
+		return "overrides.host-update", nil
+	case "dpu-preserving-repair":
+		return "overrides.dpu-preserving-repair", nil
+	case "request-repair":
+		// NICo clears this source on a repair-tenant release labeled repair_status=Completed.
+		return "repair-request", nil
+	default:
+		return "", fmt.Errorf("unknown health override template: %q (supported: host-update, request-repair, dpu-preserving-repair)", template)
+	}
+}
+
+// buildHealthOverrideREST maps a template name to its REST request body.
 func buildHealthOverrideREST(template string) (MachineHealthReportEntryRequest, error) {
 	source, err := templateToSource(template)
 	if err != nil {

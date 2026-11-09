@@ -119,13 +119,8 @@ type Module struct {
 	cancelSSHBashActFn           temporalutil.ExecuteActivityFunc[CancelSSHBashArgs, CancelSSHBashResult]
 
 	// admin functions
-	dpuPowerActFn             temporalutil.ExecuteActivityFunc[DpuPowerArgs, DpuPowerResult]
-	adminPowerActFn           temporalutil.ExecuteActivityFunc[AdminPowerArgs, AdminPowerResult]
-	adminListMachinesFn       temporalutil.ExecuteActivityFunc[AdminListMachinesArgs, AdminListMachinesResult]
-	healthOverrideAddActFn    temporalutil.ExecuteActivityFunc[HealthOverrideAddArgs, HealthOverrideAddResult]
-	healthOverrideRemoveActFn temporalutil.ExecuteActivityFunc[HealthOverrideRemoveArgs, HealthOverrideRemoveResult]
-	dpuReprovisionRestartFn   temporalutil.ExecuteActivityFunc[DpuReprovisionRestartArgs, DpuReprovisionRestartResult]
-	bmcResetActFn             temporalutil.ExecuteActivityFunc[BmcResetArgs, BmcResetResult]
+	dpuPowerActFn       temporalutil.ExecuteActivityFunc[DpuPowerArgs, DpuPowerResult]
+	adminListMachinesFn temporalutil.ExecuteActivityFunc[AdminListMachinesArgs, AdminListMachinesResult]
 }
 
 type moduleOptions struct {

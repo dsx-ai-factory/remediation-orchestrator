@@ -50,7 +50,7 @@ func TestNewModuleRegistersGeneratedUnaryMethods(t *testing.T) {
 	}
 
 	functions := module.ToStarDict(nil, nil)
-	for _, name := range []string{"retry_policy", "no_retry", "retry_until_timeout", "version"} {
+	for _, name := range []string{"retry_policy", "no_retry", "retry_until_timeout", "version", "admin_power_control", "admin_bmc_reset", "insert_machine_health_report", "remove_machine_health_report", "trigger_dpu_reprovisioning"} {
 		if _, ok := functions[name]; !ok {
 			t.Errorf("%s Starlark value was not exposed", name)
 		}

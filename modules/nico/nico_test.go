@@ -1626,7 +1626,7 @@ func TestListMachinesResultAttrs_Keys(t *testing.T) {
 	}
 }
 
-// --- admin proto mapping tests ---
+// --- health override mapping tests ---
 
 func TestTemplateToSource_HostUpdate(t *testing.T) {
 	src, err := templateToSource("host-update")
@@ -1645,22 +1645,19 @@ func TestTemplateToSource_Unknown(t *testing.T) {
 	}
 }
 
-func TestBuildHealthOverride_HostUpdate(t *testing.T) {
-	override, err := buildHealthOverride("host-update")
+func TestBuildHealthOverrideREST_HostUpdate(t *testing.T) {
+	request, err := buildHealthOverrideREST("host-update")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if override.Report == nil {
-		t.Fatal("expected non-nil Report")
+	if request.Source != "overrides.host-update" || request.Mode != "Merge" {
+		t.Fatalf("expected host-update source in Merge mode, got %q/%q", request.Source, request.Mode)
 	}
-	if override.Report.Source != "overrides.host-update" {
-		t.Fatalf("expected source 'overrides.host-update', got %q", override.Report.Source)
+	if len(request.Alerts) != 1 || request.Alerts[0].ID != "HostUpdateInProgress" {
+		t.Fatalf("expected one HostUpdateInProgress alert, got %#v", request.Alerts)
 	}
-	if len(override.Report.Alerts) != 1 {
-		t.Fatalf("expected 1 alert, got %d", len(override.Report.Alerts))
-	}
-	if override.Report.Alerts[0].Id != "HostUpdateInProgress" {
-		t.Fatalf("expected alert id 'HostUpdateInProgress', got %q", override.Report.Alerts[0].Id)
+	if !slices.Contains(request.Alerts[0].Classifications, "PreventAllocations") {
+		t.Fatalf("expected PreventAllocations classification, got %v", request.Alerts[0].Classifications)
 	}
 }
 
@@ -1671,29 +1668,6 @@ func TestTemplateToSource_RequestRepair(t *testing.T) {
 	}
 	if src != "repair-request" {
 		t.Fatalf("expected 'repair-request', got %q", src)
-	}
-}
-
-func TestBuildHealthOverride_RequestRepair(t *testing.T) {
-	override, err := buildHealthOverride("request-repair")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if override.Report == nil {
-		t.Fatal("expected non-nil Report")
-	}
-	if override.Report.Source != "repair-request" {
-		t.Fatalf("expected source 'repair-request', got %q", override.Report.Source)
-	}
-	if len(override.Report.Alerts) != 1 {
-		t.Fatalf("expected 1 alert, got %d", len(override.Report.Alerts))
-	}
-	alert := override.Report.Alerts[0]
-	if alert.Id != "RequestRepair" {
-		t.Fatalf("expected alert id 'RequestRepair', got %q", alert.Id)
-	}
-	if !slices.Contains(alert.Classifications, "PreventAllocations") {
-		t.Fatalf("expected PreventAllocations classification, got %v", alert.Classifications)
 	}
 }
 
@@ -1713,8 +1687,8 @@ func TestBuildHealthOverrideREST_RequestRepair(t *testing.T) {
 	}
 }
 
-func TestBuildHealthOverride_Unknown(t *testing.T) {
-	_, err := buildHealthOverride("bogus")
+func TestBuildHealthOverrideREST_Unknown(t *testing.T) {
+	_, err := buildHealthOverrideREST("bogus")
 	if err == nil {
 		t.Fatal("expected error for unknown template")
 	}

@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"slices"
 	"testing"
 
 	nicopb "github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1"
@@ -69,115 +68,6 @@ func TestAdminClientInvokeConnectionError(t *testing.T) {
 	}}
 	if err := client.Invoke(context.Background(), nicopb.Forge_Version_FullMethodName, &nicopb.VersionRequest{}, &nicopb.BuildInfo{}); !errors.Is(err, want) {
 		t.Errorf("Invoke() error = %v, want %v", err, want)
-	}
-}
-
-func TestAdminClientValidateDpuTarget(t *testing.T) {
-	conn, err := grpc.NewClient(
-		"passthrough:///unused",
-		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})),
-		grpc.WithUnaryInterceptor(func(_ context.Context, method string, _, response any, _ *grpc.ClientConn, _ grpc.UnaryInvoker, _ ...grpc.CallOption) error {
-			switch method {
-			case nicopb.Forge_FindMachinesByIds_FullMethodName:
-				response.(*nicopb.MachineList).Machines = []*nicopb.Machine{
-					{Id: &nicopb.MachineId{Id: "host-1"}, MachineType: nicopb.MachineType_HOST},
-					{
-						Id: &nicopb.MachineId{Id: "dpu-1"}, MachineType: nicopb.MachineType_DPU,
-						Status: &nicopb.MachineStatus{AssociatedHostMachineId: &nicopb.MachineId{Id: "host-1"}},
-					},
-				}
-			case nicopb.Forge_FindInstanceByMachineID_FullMethodName:
-				response.(*nicopb.InstanceList).Instances = []*nicopb.Instance{{
-					Id:     &nicopb.InstanceId{Value: "instance-1"},
-					Config: &nicopb.InstanceConfig{Tenant: &nicopb.TenantConfig{TenantOrganizationId: "tenant-1"}},
-				}}
-			default:
-				t.Fatalf("unexpected method %q", method)
-			}
-			return nil
-		}),
-	)
-	if err != nil {
-		t.Fatalf("create gRPC connection: %v", err)
-	}
-	client := &adminClient{connect: func() (*grpc.ClientConn, nicopb.ForgeClient, error) {
-		return conn, nicopb.NewForgeClient(conn), nil
-	}}
-	t.Cleanup(func() { _ = client.Close() })
-
-	req := DpuTargetRequest{
-		HostMachineID: "host-1", DpuMachineID: "dpu-1",
-		ExpectedInstanceID: "instance-1", ExpectedTenantID: "tenant-1",
-		AcknowledgeAttachedInstance: true,
-	}
-	if err := client.ValidateDpuTarget(context.Background(), "site-1", req); err != nil {
-		t.Fatalf("ValidateDpuTarget() with configured site default error = %v", err)
-	}
-	req.SiteID = "other-site"
-	if err := client.ValidateDpuTarget(context.Background(), "site-1", req); err == nil {
-		t.Fatal("ValidateDpuTarget() accepted a mismatched site")
-	}
-	req.SiteID = ""
-	req.ExpectedTenantID = "other-tenant"
-	if err := client.ValidateDpuTarget(context.Background(), "site-1", req); err == nil {
-		t.Fatal("ValidateDpuTarget() accepted a changed tenant")
-	}
-}
-
-func TestDpuReprovisionRestartActivityValidatesWithoutREST(t *testing.T) {
-	var calls []string
-	conn, err := grpc.NewClient(
-		"passthrough:///unused",
-		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})),
-		grpc.WithUnaryInterceptor(func(_ context.Context, method string, request, response any, _ *grpc.ClientConn, _ grpc.UnaryInvoker, _ ...grpc.CallOption) error {
-			calls = append(calls, method)
-			switch method {
-			case nicopb.Forge_FindMachinesByIds_FullMethodName:
-				response.(*nicopb.MachineList).Machines = []*nicopb.Machine{
-					{Id: &nicopb.MachineId{Id: "host-1"}, MachineType: nicopb.MachineType_HOST},
-					{
-						Id: &nicopb.MachineId{Id: "dpu-1"}, MachineType: nicopb.MachineType_DPU,
-						Status: &nicopb.MachineStatus{AssociatedHostMachineId: &nicopb.MachineId{Id: "host-1"}},
-					},
-				}
-			case nicopb.Forge_FindInstanceByMachineID_FullMethodName:
-				response.(*nicopb.InstanceList).Instances = nil
-			case nicopb.Forge_TriggerDpuReprovisioning_FullMethodName:
-				got := request.(*nicopb.DpuReprovisioningRequest)
-				if got.GetMachineId().GetId() != "host-1" || got.GetMode() != nicopb.DpuReprovisioningRequest_Restart {
-					t.Errorf("reprovision request = %#v", got)
-				}
-			default:
-				t.Fatalf("unexpected method %q", method)
-			}
-			return nil
-		}),
-	)
-	if err != nil {
-		t.Fatalf("create gRPC connection: %v", err)
-	}
-	client := &adminClient{connect: func() (*grpc.ClientConn, nicopb.ForgeClient, error) {
-		return conn, nicopb.NewForgeClient(conn), nil
-	}}
-	t.Cleanup(func() { _ = client.Close() })
-
-	a := &activities{
-		dpuRemediationEnabled: true,
-		halls:                 []dataHallEntry{{cluster: "dh1", siteID: "site-1", admin: client}},
-	}
-	result, err := executeTestActivity(t, a.DpuReprovisionRestartActivity, DpuReprovisionRestartArgs{
-		DataHall: "dh1", MachineID: "host-1", DpuMachineID: "dpu-1",
-	})
-	if err != nil || result == nil || !result.Success {
-		t.Fatalf("restart result = %#v, error = %v", result, err)
-	}
-	wantCalls := []string{
-		nicopb.Forge_FindMachinesByIds_FullMethodName,
-		nicopb.Forge_FindInstanceByMachineID_FullMethodName,
-		nicopb.Forge_TriggerDpuReprovisioning_FullMethodName,
-	}
-	if !slices.Equal(calls, wantCalls) {
-		t.Errorf("gRPC calls = %v, want %v", calls, wantCalls)
 	}
 }
 
