@@ -34,6 +34,9 @@ type AdvanceTaskRunRequest struct{ Record }
 // AdvanceTaskRunResponse is a generated NICo REST object.
 type AdvanceTaskRunResponse struct{ Record }
 
+// AggregateHealth is a generated NICo REST object.
+type AggregateHealth struct{ Record }
+
 // Allocation is a generated NICo REST object.
 type Allocation struct{ Record }
 
@@ -54,6 +57,9 @@ type AllocationUpdateRequest struct{ Record }
 
 // AuditEntry is a generated NICo REST object.
 type AuditEntry struct{ Record }
+
+// AuditEntryBody is a generated NICo REST object.
+type AuditEntryBody struct{ Record }
 
 // AuditEntryExtraData is a generated NICo REST object.
 type AuditEntryExtraData struct{ Record }
@@ -88,6 +94,9 @@ type BatchCreateInstanceResponse struct{ Record }
 // BatchInstanceCreateRequest is a generated NICo REST object.
 type BatchInstanceCreateRequest struct{ Record }
 
+// BatchNVLinkDomainFirmwareUpdateRequest is a generated NICo REST object.
+type BatchNVLinkDomainFirmwareUpdateRequest struct{ Record }
+
 // BatchRackFirmwareUpdateRequest is a generated NICo REST object.
 type BatchRackFirmwareUpdateRequest struct{ Record }
 
@@ -99,6 +108,9 @@ type BatchUpdateExpectedMachinesRequest struct{ Record }
 
 // BatchUpdateExpectedMachinesResponse is a generated NICo REST object.
 type BatchUpdateExpectedMachinesResponse struct{ Record }
+
+// BatchUpdateNVLinkDomainPowerStateRequest is a generated NICo REST object.
+type BatchUpdateNVLinkDomainPowerStateRequest struct{ Record }
 
 // BatchUpdateRackPowerStateRequest is a generated NICo REST object.
 type BatchUpdateRackPowerStateRequest struct{ Record }
@@ -168,6 +180,12 @@ type CreateExpectedPowerShelfRequest struct{ Record }
 
 // CreateExpectedPowerShelfResponse is a generated NICo REST object.
 type CreateExpectedPowerShelfResponse struct{ Record }
+
+// CreateExpectedRackGroupRequest is a generated NICo REST object.
+type CreateExpectedRackGroupRequest struct{ Record }
+
+// CreateExpectedRackGroupResponse is a generated NICo REST object.
+type CreateExpectedRackGroupResponse struct{ Record }
 
 // CreateExpectedRackRequest is a generated NICo REST object.
 type CreateExpectedRackRequest struct{ Record }
@@ -259,6 +277,12 @@ type CreateOrUpdateMachineHealthReportRequest struct{ Record }
 // CreateOrUpdateMachineHealthReportResponse is a generated NICo REST object.
 type CreateOrUpdateMachineHealthReportResponse struct{ Record }
 
+// CreateOrUpdateRackHealthReportRequest is a generated NICo REST object.
+type CreateOrUpdateRackHealthReportRequest struct{ Record }
+
+// CreateOrUpdateRackHealthReportResponse is a generated NICo REST object.
+type CreateOrUpdateRackHealthReportResponse struct{ Record }
+
 // CreateOrUpdateTenantIdentityConfigRequest is a generated NICo REST object.
 type CreateOrUpdateTenantIdentityConfigRequest struct{ Record }
 
@@ -270,6 +294,12 @@ type CreateOrUpdateTenantIdentityTokenDelegationRequest struct{ Record }
 
 // CreateOrUpdateTenantIdentityTokenDelegationResponse is a generated NICo REST object.
 type CreateOrUpdateTenantIdentityTokenDelegationResponse struct{ Record }
+
+// CreateOrUpdateTrayHealthReportRequest is a generated NICo REST object.
+type CreateOrUpdateTrayHealthReportRequest struct{ Record }
+
+// CreateOrUpdateTrayHealthReportResponse is a generated NICo REST object.
+type CreateOrUpdateTrayHealthReportResponse struct{ Record }
 
 // CreateRuleOperationRequest is a generated NICo REST object.
 type CreateRuleOperationRequest struct{ Record }
@@ -297,6 +327,12 @@ type CreateSkuRequest struct{ Record }
 
 // CreateSkuResponse is a generated NICo REST object.
 type CreateSkuResponse struct{ Record }
+
+// CreateSpectrumxPartitionRequest is a generated NICo REST object.
+type CreateSpectrumxPartitionRequest struct{ Record }
+
+// CreateSpectrumxPartitionResponse is a generated NICo REST object.
+type CreateSpectrumxPartitionResponse struct{ Record }
 
 // CreateSshKeyGroupRequest is a generated NICo REST object.
 type CreateSshKeyGroupRequest struct{ Record }
@@ -367,11 +403,41 @@ type CredentialRotationResult struct{ Record }
 // CredentialRotationStatus is a generated NICo REST object.
 type CredentialRotationStatus struct{ Record }
 
+// DecommissionMachineRequest is a generated NICo REST object.
+type DecommissionMachineRequest struct{ Record }
+
+// DecommissionMachineResponse is a generated NICo REST object.
+type DecommissionMachineResponse struct{ Record }
+
+// DeleteAllExpectedMachineRequest is a generated NICo REST object.
+type DeleteAllExpectedMachineRequest struct{ Record }
+
+// DeleteAllExpectedMachineResponse is a generated NICo REST object.
+type DeleteAllExpectedMachineResponse struct{ Record }
+
+// DeleteAllExpectedPowerShelfRequest is a generated NICo REST object.
+type DeleteAllExpectedPowerShelfRequest struct{ Record }
+
+// DeleteAllExpectedPowerShelfResponse is a generated NICo REST object.
+type DeleteAllExpectedPowerShelfResponse struct{ Record }
+
+// DeleteAllExpectedRackGroupRequest is a generated NICo REST object.
+type DeleteAllExpectedRackGroupRequest struct{ Record }
+
+// DeleteAllExpectedRackGroupResponse is a generated NICo REST object.
+type DeleteAllExpectedRackGroupResponse struct{ Record }
+
 // DeleteAllExpectedRackRequest is a generated NICo REST object.
 type DeleteAllExpectedRackRequest struct{ Record }
 
 // DeleteAllExpectedRackResponse is a generated NICo REST object.
 type DeleteAllExpectedRackResponse struct{ Record }
+
+// DeleteAllExpectedSwitchRequest is a generated NICo REST object.
+type DeleteAllExpectedSwitchRequest struct{ Record }
+
+// DeleteAllExpectedSwitchResponse is a generated NICo REST object.
+type DeleteAllExpectedSwitchResponse struct{ Record }
 
 // DeleteAllocationRequest is a generated NICo REST object.
 type DeleteAllocationRequest struct{ Record }
@@ -402,6 +468,12 @@ type DeleteExpectedPowerShelfRequest struct{ Record }
 
 // DeleteExpectedPowerShelfResponse is a generated NICo REST object.
 type DeleteExpectedPowerShelfResponse struct{ Record }
+
+// DeleteExpectedRackGroupRequest is a generated NICo REST object.
+type DeleteExpectedRackGroupRequest struct{ Record }
+
+// DeleteExpectedRackGroupResponse is a generated NICo REST object.
+type DeleteExpectedRackGroupResponse struct{ Record }
 
 // DeleteExpectedRackRequest is a generated NICo REST object.
 type DeleteExpectedRackRequest struct{ Record }
@@ -493,6 +565,12 @@ type DeleteOperatingSystemRequest struct{ Record }
 // DeleteOperatingSystemResponse is a generated NICo REST object.
 type DeleteOperatingSystemResponse struct{ Record }
 
+// DeleteRackHealthReportRequest is a generated NICo REST object.
+type DeleteRackHealthReportRequest struct{ Record }
+
+// DeleteRackHealthReportResponse is a generated NICo REST object.
+type DeleteRackHealthReportResponse struct{ Record }
+
 // DeleteRuleRequest is a generated NICo REST object.
 type DeleteRuleRequest struct{ Record }
 
@@ -510,6 +588,12 @@ type DeleteSkuRequest struct{ Record }
 
 // DeleteSkuResponse is a generated NICo REST object.
 type DeleteSkuResponse struct{ Record }
+
+// DeleteSpectrumxPartitionRequest is a generated NICo REST object.
+type DeleteSpectrumxPartitionRequest struct{ Record }
+
+// DeleteSpectrumxPartitionResponse is a generated NICo REST object.
+type DeleteSpectrumxPartitionResponse struct{ Record }
 
 // DeleteSshKeyGroupRequest is a generated NICo REST object.
 type DeleteSshKeyGroupRequest struct{ Record }
@@ -547,6 +631,12 @@ type DeleteTenantIdentityTokenDelegationRequest struct{ Record }
 // DeleteTenantIdentityTokenDelegationResponse is a generated NICo REST object.
 type DeleteTenantIdentityTokenDelegationResponse struct{ Record }
 
+// DeleteTrayHealthReportRequest is a generated NICo REST object.
+type DeleteTrayHealthReportRequest struct{ Record }
+
+// DeleteTrayHealthReportResponse is a generated NICo REST object.
+type DeleteTrayHealthReportResponse struct{ Record }
+
 // DeleteVpcPeeringRequest is a generated NICo REST object.
 type DeleteVpcPeeringRequest struct{ Record }
 
@@ -577,6 +667,9 @@ type DpuExtensionService struct{ Record }
 // DpuExtensionServiceCreateRequest is a generated NICo REST object.
 type DpuExtensionServiceCreateRequest struct{ Record }
 
+// DpuExtensionServiceCreateRequestData is a generated NICo REST object.
+type DpuExtensionServiceCreateRequestData struct{ Record }
+
 // DpuExtensionServiceCredentials is a generated NICo REST object.
 type DpuExtensionServiceCredentials struct{ Record }
 
@@ -585,6 +678,30 @@ type DpuExtensionServiceDeployment struct{ Record }
 
 // DpuExtensionServiceDeploymentRequest is a generated NICo REST object.
 type DpuExtensionServiceDeploymentRequest struct{ Record }
+
+// DpuExtensionServiceDpfHelmChartData is a generated NICo REST object.
+type DpuExtensionServiceDpfHelmChartData struct{ Record }
+
+// DpuExtensionServiceDpfHelmChartIntOrString is a generated NICo REST object.
+type DpuExtensionServiceDpfHelmChartIntOrString struct{ Record }
+
+// DpuExtensionServiceDpfHelmChartRollingUpdate is a generated NICo REST object.
+type DpuExtensionServiceDpfHelmChartRollingUpdate struct{ Record }
+
+// DpuExtensionServiceDpfHelmChartRollingUpdateMaxSurge is a generated NICo REST object.
+type DpuExtensionServiceDpfHelmChartRollingUpdateMaxSurge struct{ Record }
+
+// DpuExtensionServiceDpfHelmChartRollingUpdateMaxUnavailable is a generated NICo REST object.
+type DpuExtensionServiceDpfHelmChartRollingUpdateMaxUnavailable struct{ Record }
+
+// DpuExtensionServiceDpfHelmChartSecurity is a generated NICo REST object.
+type DpuExtensionServiceDpfHelmChartSecurity struct{ Record }
+
+// DpuExtensionServiceDpfHelmChartServiceDaemonSet is a generated NICo REST object.
+type DpuExtensionServiceDpfHelmChartServiceDaemonSet struct{ Record }
+
+// DpuExtensionServiceDpfHelmChartUpdateStrategy is a generated NICo REST object.
+type DpuExtensionServiceDpfHelmChartUpdateStrategy struct{ Record }
 
 // DpuExtensionServiceObservability is a generated NICo REST object.
 type DpuExtensionServiceObservability struct{ Record }
@@ -604,6 +721,9 @@ type DpuExtensionServiceSummary struct{ Record }
 // DpuExtensionServiceUpdateRequest is a generated NICo REST object.
 type DpuExtensionServiceUpdateRequest struct{ Record }
 
+// DpuExtensionServiceUpdateRequestData is a generated NICo REST object.
+type DpuExtensionServiceUpdateRequestData struct{ Record }
+
 // DpuExtensionServiceVersionInfo is a generated NICo REST object.
 type DpuExtensionServiceVersionInfo struct{ Record }
 
@@ -618,6 +738,24 @@ type DpuMachineInterface struct{ Record }
 
 // DpuMachineSoftwareComponent is a generated NICo REST object.
 type DpuMachineSoftwareComponent struct{ Record }
+
+// DpuMachineSummary is a generated NICo REST object.
+type DpuMachineSummary struct{ Record }
+
+// DpuMachineSummaryBmcInfo is a generated NICo REST object.
+type DpuMachineSummaryBmcInfo struct{ Record }
+
+// DpuMachineSummaryDmiData is a generated NICo REST object.
+type DpuMachineSummaryDmiData struct{ Record }
+
+// DpuMachineSummaryDpuNetworkConfig is a generated NICo REST object.
+type DpuMachineSummaryDpuNetworkConfig struct{ Record }
+
+// DpuMachineSummaryHealth is a generated NICo REST object.
+type DpuMachineSummaryHealth struct{ Record }
+
+// DpuMachineSummaryPlacementInRack is a generated NICo REST object.
+type DpuMachineSummaryPlacementInRack struct{ Record }
 
 // DpuNetworkConfig is a generated NICo REST object.
 type DpuNetworkConfig struct{ Record }
@@ -634,6 +772,9 @@ type ExpectedMachine struct{ Record }
 // ExpectedMachineCreateRequest is a generated NICo REST object.
 type ExpectedMachineCreateRequest struct{ Record }
 
+// ExpectedMachineList is a generated NICo REST object.
+type ExpectedMachineList struct{ Record }
+
 // ExpectedMachineUpdateRequest is a generated NICo REST object.
 type ExpectedMachineUpdateRequest struct{ Record }
 
@@ -643,6 +784,9 @@ type ExpectedPowerShelf struct{ Record }
 // ExpectedPowerShelfCreateRequest is a generated NICo REST object.
 type ExpectedPowerShelfCreateRequest struct{ Record }
 
+// ExpectedPowerShelfList is a generated NICo REST object.
+type ExpectedPowerShelfList struct{ Record }
+
 // ExpectedPowerShelfUpdateRequest is a generated NICo REST object.
 type ExpectedPowerShelfUpdateRequest struct{ Record }
 
@@ -651,6 +795,30 @@ type ExpectedRack struct{ Record }
 
 // ExpectedRackCreateRequest is a generated NICo REST object.
 type ExpectedRackCreateRequest struct{ Record }
+
+// ExpectedRackGroup is a generated NICo REST object.
+type ExpectedRackGroup struct{ Record }
+
+// ExpectedRackGroupCreateRequest is a generated NICo REST object.
+type ExpectedRackGroupCreateRequest struct{ Record }
+
+// ExpectedRackGroupList is a generated NICo REST object.
+type ExpectedRackGroupList struct{ Record }
+
+// ExpectedRackGroupMember is a generated NICo REST object.
+type ExpectedRackGroupMember struct{ Record }
+
+// ExpectedRackGroupRack is a generated NICo REST object.
+type ExpectedRackGroupRack struct{ Record }
+
+// ExpectedRackGroupSite is a generated NICo REST object.
+type ExpectedRackGroupSite struct{ Record }
+
+// ExpectedRackGroupUpdateRequest is a generated NICo REST object.
+type ExpectedRackGroupUpdateRequest struct{ Record }
+
+// ExpectedRackGroupUpdateRequestLabels is a generated NICo REST object.
+type ExpectedRackGroupUpdateRequestLabels struct{ Record }
 
 // ExpectedRackList is a generated NICo REST object.
 type ExpectedRackList struct{ Record }
@@ -663,6 +831,9 @@ type ExpectedSwitch struct{ Record }
 
 // ExpectedSwitchCreateRequest is a generated NICo REST object.
 type ExpectedSwitchCreateRequest struct{ Record }
+
+// ExpectedSwitchList is a generated NICo REST object.
+type ExpectedSwitchList struct{ Record }
 
 // ExpectedSwitchUpdateRequest is a generated NICo REST object.
 type ExpectedSwitchUpdateRequest struct{ Record }
@@ -727,6 +898,21 @@ type ExploredSystemStatus struct{ Record }
 // FieldDiff is a generated NICo REST object.
 type FieldDiff struct{ Record }
 
+// FirmwareAuthenticationData is a generated NICo REST object.
+type FirmwareAuthenticationData struct{ Record }
+
+// FirmwareUpdateNvlinkDomainRequest is a generated NICo REST object.
+type FirmwareUpdateNvlinkDomainRequest struct{ Record }
+
+// FirmwareUpdateNvlinkDomainResponse is a generated NICo REST object.
+type FirmwareUpdateNvlinkDomainResponse struct{ Record }
+
+// FirmwareUpdateNvlinkDomainsRequest is a generated NICo REST object.
+type FirmwareUpdateNvlinkDomainsRequest struct{ Record }
+
+// FirmwareUpdateNvlinkDomainsResponse is a generated NICo REST object.
+type FirmwareUpdateNvlinkDomainsResponse struct{ Record }
+
 // FirmwareUpdateRackRequest is a generated NICo REST object.
 type FirmwareUpdateRackRequest struct{ Record }
 
@@ -781,6 +967,24 @@ type GetAllDpuExtensionServiceRequest struct{ Record }
 // GetAllDpuExtensionServiceResponse is a generated NICo REST object.
 type GetAllDpuExtensionServiceResponse struct{ Record }
 
+// GetAllDpuMachinesRequest is a generated NICo REST object.
+type GetAllDpuMachinesRequest struct{ Record }
+
+// GetAllDpuMachinesResponse is a generated NICo REST object.
+type GetAllDpuMachinesResponse struct{ Record }
+
+// GetAllExpectedMachineLabelKeysRequest is a generated NICo REST object.
+type GetAllExpectedMachineLabelKeysRequest struct{ Record }
+
+// GetAllExpectedMachineLabelKeysResponse is a generated NICo REST object.
+type GetAllExpectedMachineLabelKeysResponse struct{ Record }
+
+// GetAllExpectedMachineLabelValuesRequest is a generated NICo REST object.
+type GetAllExpectedMachineLabelValuesRequest struct{ Record }
+
+// GetAllExpectedMachineLabelValuesResponse is a generated NICo REST object.
+type GetAllExpectedMachineLabelValuesResponse struct{ Record }
+
 // GetAllExpectedMachineRequest is a generated NICo REST object.
 type GetAllExpectedMachineRequest struct{ Record }
 
@@ -792,6 +996,12 @@ type GetAllExpectedPowerShelfRequest struct{ Record }
 
 // GetAllExpectedPowerShelfResponse is a generated NICo REST object.
 type GetAllExpectedPowerShelfResponse struct{ Record }
+
+// GetAllExpectedRackGroupRequest is a generated NICo REST object.
+type GetAllExpectedRackGroupRequest struct{ Record }
+
+// GetAllExpectedRackGroupResponse is a generated NICo REST object.
+type GetAllExpectedRackGroupResponse struct{ Record }
 
 // GetAllExpectedRackRequest is a generated NICo REST object.
 type GetAllExpectedRackRequest struct{ Record }
@@ -871,6 +1081,18 @@ type GetAllMachineHealthReportRequest struct{ Record }
 // GetAllMachineHealthReportResponse is a generated NICo REST object.
 type GetAllMachineHealthReportResponse struct{ Record }
 
+// GetAllMachineLabelKeysRequest is a generated NICo REST object.
+type GetAllMachineLabelKeysRequest struct{ Record }
+
+// GetAllMachineLabelKeysResponse is a generated NICo REST object.
+type GetAllMachineLabelKeysResponse struct{ Record }
+
+// GetAllMachineLabelValuesRequest is a generated NICo REST object.
+type GetAllMachineLabelValuesRequest struct{ Record }
+
+// GetAllMachineLabelValuesResponse is a generated NICo REST object.
+type GetAllMachineLabelValuesResponse struct{ Record }
+
 // GetAllMachineRequest is a generated NICo REST object.
 type GetAllMachineRequest struct{ Record }
 
@@ -907,6 +1129,12 @@ type GetAllNetworkSecurityGroupRequest struct{ Record }
 // GetAllNetworkSecurityGroupResponse is a generated NICo REST object.
 type GetAllNetworkSecurityGroupResponse struct{ Record }
 
+// GetAllNvlinkDomainRequest is a generated NICo REST object.
+type GetAllNvlinkDomainRequest struct{ Record }
+
+// GetAllNvlinkDomainResponse is a generated NICo REST object.
+type GetAllNvlinkDomainResponse struct{ Record }
+
 // GetAllNvlinkInterfaceRequest is a generated NICo REST object.
 type GetAllNvlinkInterfaceRequest struct{ Record }
 
@@ -924,6 +1152,12 @@ type GetAllOperatingSystemRequest struct{ Record }
 
 // GetAllOperatingSystemResponse is a generated NICo REST object.
 type GetAllOperatingSystemResponse struct{ Record }
+
+// GetAllRackHealthReportRequest is a generated NICo REST object.
+type GetAllRackHealthReportRequest struct{ Record }
+
+// GetAllRackHealthReportResponse is a generated NICo REST object.
+type GetAllRackHealthReportResponse struct{ Record }
 
 // GetAllRackRequest is a generated NICo REST object.
 type GetAllRackRequest struct{ Record }
@@ -948,6 +1182,12 @@ type GetAllSkuRequest struct{ Record }
 
 // GetAllSkuResponse is a generated NICo REST object.
 type GetAllSkuResponse struct{ Record }
+
+// GetAllSpectrumxPartitionRequest is a generated NICo REST object.
+type GetAllSpectrumxPartitionRequest struct{ Record }
+
+// GetAllSpectrumxPartitionResponse is a generated NICo REST object.
+type GetAllSpectrumxPartitionResponse struct{ Record }
 
 // GetAllSshKeyGroupRequest is a generated NICo REST object.
 type GetAllSshKeyGroupRequest struct{ Record }
@@ -979,11 +1219,23 @@ type GetAllTaskRunTargetRequest struct{ Record }
 // GetAllTaskRunTargetResponse is a generated NICo REST object.
 type GetAllTaskRunTargetResponse struct{ Record }
 
+// GetAllTasksRequest is a generated NICo REST object.
+type GetAllTasksRequest struct{ Record }
+
+// GetAllTasksResponse is a generated NICo REST object.
+type GetAllTasksResponse struct{ Record }
+
 // GetAllTenantAccountRequest is a generated NICo REST object.
 type GetAllTenantAccountRequest struct{ Record }
 
 // GetAllTenantAccountResponse is a generated NICo REST object.
 type GetAllTenantAccountResponse struct{ Record }
+
+// GetAllTrayHealthReportRequest is a generated NICo REST object.
+type GetAllTrayHealthReportRequest struct{ Record }
+
+// GetAllTrayHealthReportResponse is a generated NICo REST object.
+type GetAllTrayHealthReportResponse struct{ Record }
 
 // GetAllTrayRequest is a generated NICo REST object.
 type GetAllTrayRequest struct{ Record }
@@ -1051,6 +1303,12 @@ type GetCurrentTenantRequest struct{ Record }
 // GetCurrentTenantResponse is a generated NICo REST object.
 type GetCurrentTenantResponse struct{ Record }
 
+// GetCurrentTenantRoutingProfileRequest is a generated NICo REST object.
+type GetCurrentTenantRoutingProfileRequest struct{ Record }
+
+// GetCurrentTenantRoutingProfileResponse is a generated NICo REST object.
+type GetCurrentTenantRoutingProfileResponse struct{ Record }
+
 // GetCurrentTenantStatsRequest is a generated NICo REST object.
 type GetCurrentTenantStatsRequest struct{ Record }
 
@@ -1069,6 +1327,12 @@ type GetDpuExtensionServiceVersionRequest struct{ Record }
 // GetDpuExtensionServiceVersionResponse is a generated NICo REST object.
 type GetDpuExtensionServiceVersionResponse struct{ Record }
 
+// GetDpuMachineRequest is a generated NICo REST object.
+type GetDpuMachineRequest struct{ Record }
+
+// GetDpuMachineResponse is a generated NICo REST object.
+type GetDpuMachineResponse struct{ Record }
+
 // GetDpuMachinesRequest is a generated NICo REST object.
 type GetDpuMachinesRequest struct{ Record }
 
@@ -1086,6 +1350,12 @@ type GetExpectedPowerShelfRequest struct{ Record }
 
 // GetExpectedPowerShelfResponse is a generated NICo REST object.
 type GetExpectedPowerShelfResponse struct{ Record }
+
+// GetExpectedRackGroupRequest is a generated NICo REST object.
+type GetExpectedRackGroupRequest struct{ Record }
+
+// GetExpectedRackGroupResponse is a generated NICo REST object.
+type GetExpectedRackGroupResponse struct{ Record }
 
 // GetExpectedRackRequest is a generated NICo REST object.
 type GetExpectedRackRequest struct{ Record }
@@ -1189,6 +1459,12 @@ type GetNetworkSecurityGroupRequest struct{ Record }
 // GetNetworkSecurityGroupResponse is a generated NICo REST object.
 type GetNetworkSecurityGroupResponse struct{ Record }
 
+// GetNvlinkDomainRequest is a generated NICo REST object.
+type GetNvlinkDomainRequest struct{ Record }
+
+// GetNvlinkDomainResponse is a generated NICo REST object.
+type GetNvlinkDomainResponse struct{ Record }
+
 // GetNvlinkLogicalPartitionRequest is a generated NICo REST object.
 type GetNvlinkLogicalPartitionRequest struct{ Record }
 
@@ -1242,6 +1518,12 @@ type GetSkuRequest struct{ Record }
 
 // GetSkuResponse is a generated NICo REST object.
 type GetSkuResponse struct{ Record }
+
+// GetSpectrumxPartitionRequest is a generated NICo REST object.
+type GetSpectrumxPartitionRequest struct{ Record }
+
+// GetSpectrumxPartitionResponse is a generated NICo REST object.
+type GetSpectrumxPartitionResponse struct{ Record }
 
 // GetSpiffeJwksRequest is a generated NICo REST object.
 type GetSpiffeJwksRequest struct{ Record }
@@ -1339,6 +1621,18 @@ type GetVpcRequest struct{ Record }
 // GetVpcResponse is a generated NICo REST object.
 type GetVpcResponse struct{ Record }
 
+// GetVpcRoutingProfileRequest is a generated NICo REST object.
+type GetVpcRoutingProfileRequest struct{ Record }
+
+// GetVpcRoutingProfileResponse is a generated NICo REST object.
+type GetVpcRoutingProfileResponse struct{ Record }
+
+// HealthProbeAlert is a generated NICo REST object.
+type HealthProbeAlert struct{ Record }
+
+// HealthProbeSuccess is a generated NICo REST object.
+type HealthProbeSuccess struct{ Record }
+
 // HostFirmwareArtifact is a generated NICo REST object.
 type HostFirmwareArtifact struct{ Record }
 
@@ -1395,6 +1689,9 @@ type InstanceCreateRequest struct{ Record }
 
 // InstanceDeleteRequest is a generated NICo REST object.
 type InstanceDeleteRequest struct{ Record }
+
+// InstanceSpectrumXAttachmentCreateOrUpdateRequest is a generated NICo REST object.
+type InstanceSpectrumXAttachmentCreateOrUpdateRequest struct{ Record }
 
 // InstanceType is a generated NICo REST object.
 type InstanceType struct{ Record }
@@ -1603,6 +1900,12 @@ type NICoAPIError struct{ Record }
 // NICoAPIErrorData is a generated NICo REST object.
 type NICoAPIErrorData struct{ Record }
 
+// NVLinkDomain is a generated NICo REST object.
+type NVLinkDomain struct{ Record }
+
+// NVLinkDomainFirmwareUpdateRequest is a generated NICo REST object.
+type NVLinkDomainFirmwareUpdateRequest struct{ Record }
+
 // NVLinkInterface is a generated NICo REST object.
 type NVLinkInterface struct{ Record }
 
@@ -1675,8 +1978,23 @@ type PauseTaskRunRequest struct{ Record }
 // PauseTaskRunResponse is a generated NICo REST object.
 type PauseTaskRunResponse struct{ Record }
 
+// PerComponentFirmwareAuthenticationData is a generated NICo REST object.
+type PerComponentFirmwareAuthenticationData struct{ Record }
+
 // PlacementInRack is a generated NICo REST object.
 type PlacementInRack struct{ Record }
+
+// PowerControlNvlinkDomainRequest is a generated NICo REST object.
+type PowerControlNvlinkDomainRequest struct{ Record }
+
+// PowerControlNvlinkDomainResponse is a generated NICo REST object.
+type PowerControlNvlinkDomainResponse struct{ Record }
+
+// PowerControlNvlinkDomainsRequest is a generated NICo REST object.
+type PowerControlNvlinkDomainsRequest struct{ Record }
+
+// PowerControlNvlinkDomainsResponse is a generated NICo REST object.
+type PowerControlNvlinkDomainsResponse struct{ Record }
 
 // PowerControlRackRequest is a generated NICo REST object.
 type PowerControlRackRequest struct{ Record }
@@ -1708,8 +2026,17 @@ type Rack struct{ Record }
 // RackComponent is a generated NICo REST object.
 type RackComponent struct{ Record }
 
+// RackComponentHealth is a generated NICo REST object.
+type RackComponentHealth struct{ Record }
+
 // RackFilter is a generated NICo REST object.
 type RackFilter struct{ Record }
+
+// RackHealth is a generated NICo REST object.
+type RackHealth struct{ Record }
+
+// RackHealthReportEntryRequest is a generated NICo REST object.
+type RackHealthReportEntryRequest struct{ Record }
 
 // RackLocation is a generated NICo REST object.
 type RackLocation struct{ Record }
@@ -1717,11 +2044,59 @@ type RackLocation struct{ Record }
 // RackValidationResult is a generated NICo REST object.
 type RackValidationResult struct{ Record }
 
+// ReencryptTenantIdentitySecretsRequest is a generated NICo REST object.
+type ReencryptTenantIdentitySecretsRequest struct{ Record }
+
+// ReencryptTenantIdentitySecretsResponse is a generated NICo REST object.
+type ReencryptTenantIdentitySecretsResponse struct{ Record }
+
+// ReleaseVpcInactiveVniRequest is a generated NICo REST object.
+type ReleaseVpcInactiveVniRequest struct{ Record }
+
+// ReleaseVpcInactiveVniResponse is a generated NICo REST object.
+type ReleaseVpcInactiveVniResponse struct{ Record }
+
+// ReplaceAllExpectedMachineRequest is a generated NICo REST object.
+type ReplaceAllExpectedMachineRequest struct{ Record }
+
+// ReplaceAllExpectedMachineResponse is a generated NICo REST object.
+type ReplaceAllExpectedMachineResponse struct{ Record }
+
+// ReplaceAllExpectedPowerShelfRequest is a generated NICo REST object.
+type ReplaceAllExpectedPowerShelfRequest struct{ Record }
+
+// ReplaceAllExpectedPowerShelfResponse is a generated NICo REST object.
+type ReplaceAllExpectedPowerShelfResponse struct{ Record }
+
+// ReplaceAllExpectedRackGroupLegacyRequest is a generated NICo REST object.
+type ReplaceAllExpectedRackGroupLegacyRequest struct{ Record }
+
+// ReplaceAllExpectedRackGroupLegacyResponse is a generated NICo REST object.
+type ReplaceAllExpectedRackGroupLegacyResponse struct{ Record }
+
+// ReplaceAllExpectedRackGroupRequest is a generated NICo REST object.
+type ReplaceAllExpectedRackGroupRequest struct{ Record }
+
+// ReplaceAllExpectedRackGroupResponse is a generated NICo REST object.
+type ReplaceAllExpectedRackGroupResponse struct{ Record }
+
+// ReplaceAllExpectedRackLegacyRequest is a generated NICo REST object.
+type ReplaceAllExpectedRackLegacyRequest struct{ Record }
+
+// ReplaceAllExpectedRackLegacyResponse is a generated NICo REST object.
+type ReplaceAllExpectedRackLegacyResponse struct{ Record }
+
 // ReplaceAllExpectedRackRequest is a generated NICo REST object.
 type ReplaceAllExpectedRackRequest struct{ Record }
 
 // ReplaceAllExpectedRackResponse is a generated NICo REST object.
 type ReplaceAllExpectedRackResponse struct{ Record }
+
+// ReplaceAllExpectedSwitchRequest is a generated NICo REST object.
+type ReplaceAllExpectedSwitchRequest struct{ Record }
+
+// ReplaceAllExpectedSwitchResponse is a generated NICo REST object.
+type ReplaceAllExpectedSwitchResponse struct{ Record }
 
 // ReprovisionMachineDpuRequest is a generated NICo REST object.
 type ReprovisionMachineDpuRequest struct{ Record }
@@ -1734,6 +2109,12 @@ type ResetMachineBmcRequest struct{ Record }
 
 // ResetMachineBmcResponse is a generated NICo REST object.
 type ResetMachineBmcResponse struct{ Record }
+
+// ResetMachineChassisRequest is a generated NICo REST object.
+type ResetMachineChassisRequest struct{ Record }
+
+// ResetMachineChassisResponse is a generated NICo REST object.
+type ResetMachineChassisResponse struct{ Record }
 
 // ResolvedNetworkSecurityGroupRule is a generated NICo REST object.
 type ResolvedNetworkSecurityGroupRule struct{ Record }
@@ -1842,6 +2223,18 @@ type SkuTpm struct{ Record }
 
 // SkuUpdateRequest is a generated NICo REST object.
 type SkuUpdateRequest struct{ Record }
+
+// SpectrumXAttachment is a generated NICo REST object.
+type SpectrumXAttachment struct{ Record }
+
+// SpectrumXPartition is a generated NICo REST object.
+type SpectrumXPartition struct{ Record }
+
+// SpectrumXPartitionCreateRequest is a generated NICo REST object.
+type SpectrumXPartitionCreateRequest struct{ Record }
+
+// SpectrumXPartitionSummary is a generated NICo REST object.
+type SpectrumXPartitionSummary struct{ Record }
 
 // SshKey is a generated NICo REST object.
 type SshKey struct{ Record }
@@ -1972,6 +2365,9 @@ type TaskRunStatsObject struct{ Record }
 // TaskRunTarget is a generated NICo REST object.
 type TaskRunTarget struct{ Record }
 
+// TaskStats is a generated NICo REST object.
+type TaskStats struct{ Record }
+
 // Tenant is a generated NICo REST object.
 type Tenant struct{ Record }
 
@@ -2017,6 +2413,15 @@ type TenantIdentityJWKS struct{ Record }
 // TenantIdentityJWKSKeysItem is a generated NICo REST object.
 type TenantIdentityJWKSKeysItem struct{ Record }
 
+// TenantIdentityReencryptFailure is a generated NICo REST object.
+type TenantIdentityReencryptFailure struct{ Record }
+
+// TenantIdentityReencryptSecretsRequest is a generated NICo REST object.
+type TenantIdentityReencryptSecretsRequest struct{ Record }
+
+// TenantIdentityReencryptSecretsResponse is a generated NICo REST object.
+type TenantIdentityReencryptSecretsResponse struct{ Record }
+
 // TenantIdentitySigningKey is a generated NICo REST object.
 type TenantIdentitySigningKey struct{ Record }
 
@@ -2032,6 +2437,9 @@ type TenantInstanceTypeAllocationStats struct{ Record }
 // TenantInstanceTypeStats is a generated NICo REST object.
 type TenantInstanceTypeStats struct{ Record }
 
+// TenantRoutingProfile is a generated NICo REST object.
+type TenantRoutingProfile struct{ Record }
+
 // TenantStats is a generated NICo REST object.
 type TenantStats struct{ Record }
 
@@ -2043,6 +2451,12 @@ type Tray struct{ Record }
 
 // TrayFilter is a generated NICo REST object.
 type TrayFilter struct{ Record }
+
+// TrayHealth is a generated NICo REST object.
+type TrayHealth struct{ Record }
+
+// TrayHealthReportEntryRequest is a generated NICo REST object.
+type TrayHealthReportEntryRequest struct{ Record }
 
 // TrayPosition is a generated NICo REST object.
 type TrayPosition struct{ Record }
@@ -2082,6 +2496,12 @@ type UpdateExpectedPowerShelfRequest struct{ Record }
 
 // UpdateExpectedPowerShelfResponse is a generated NICo REST object.
 type UpdateExpectedPowerShelfResponse struct{ Record }
+
+// UpdateExpectedRackGroupRequest is a generated NICo REST object.
+type UpdateExpectedRackGroupRequest struct{ Record }
+
+// UpdateExpectedRackGroupResponse is a generated NICo REST object.
+type UpdateExpectedRackGroupResponse struct{ Record }
 
 // UpdateExpectedRackRequest is a generated NICo REST object.
 type UpdateExpectedRackRequest struct{ Record }
@@ -2206,6 +2626,12 @@ type UpdateVpcRequest struct{ Record }
 // UpdateVpcResponse is a generated NICo REST object.
 type UpdateVpcResponse struct{ Record }
 
+// UpdateVpcRoutingProfileRequest is a generated NICo REST object.
+type UpdateVpcRoutingProfileRequest struct{ Record }
+
+// UpdateVpcRoutingProfileResponse is a generated NICo REST object.
+type UpdateVpcRoutingProfileResponse struct{ Record }
+
 // UpdateVpcVirtualizationRequest is a generated NICo REST object.
 type UpdateVpcVirtualizationRequest struct{ Record }
 
@@ -2257,6 +2683,12 @@ type VpcCreateRequestRoutingProfileOverrides struct{ Record }
 // VpcEffectiveRoutingProfile is a generated NICo REST object.
 type VpcEffectiveRoutingProfile struct{ Record }
 
+// VpcInactiveVniReleaseRequest is a generated NICo REST object.
+type VpcInactiveVniReleaseRequest struct{ Record }
+
+// VpcInactiveVniReleaseResult is a generated NICo REST object.
+type VpcInactiveVniReleaseResult struct{ Record }
+
 // VpcPeering is a generated NICo REST object.
 type VpcPeering struct{ Record }
 
@@ -2275,14 +2707,32 @@ type VpcPrefix struct{ Record }
 // VpcPrefixCreateRequest is a generated NICo REST object.
 type VpcPrefixCreateRequest struct{ Record }
 
+// VpcPrefixCreateRequestAlternative1 is a generated NICo REST object.
+type VpcPrefixCreateRequestAlternative1 struct{ Record }
+
+// VpcPrefixCreateRequestAlternative2 is a generated NICo REST object.
+type VpcPrefixCreateRequestAlternative2 struct{ Record }
+
 // VpcPrefixUpdateRequest is a generated NICo REST object.
 type VpcPrefixUpdateRequest struct{ Record }
+
+// VpcRetainedVniAllocation is a generated NICo REST object.
+type VpcRetainedVniAllocation struct{ Record }
 
 // VpcRouteTarget is a generated NICo REST object.
 type VpcRouteTarget struct{ Record }
 
 // VpcRoutingProfileOverrides is a generated NICo REST object.
 type VpcRoutingProfileOverrides struct{ Record }
+
+// VpcRoutingProfileUpdateRequest is a generated NICo REST object.
+type VpcRoutingProfileUpdateRequest struct{ Record }
+
+// VpcRoutingState is a generated NICo REST object.
+type VpcRoutingState struct{ Record }
+
+// VpcRoutingStateRetainedAllocation is a generated NICo REST object.
+type VpcRoutingStateRetainedAllocation struct{ Record }
 
 // VpcUpdateRequest is a generated NICo REST object.
 type VpcUpdateRequest struct{ Record }
@@ -2301,6 +2751,7 @@ var generatedWrappers = map[string]func(Record) Record{
 	"AdvanceTaskRunOperationRequest":                              func(r Record) Record { return &AdvanceTaskRunOperationRequest{r} },
 	"AdvanceTaskRunRequest":                                       func(r Record) Record { return &AdvanceTaskRunRequest{r} },
 	"AdvanceTaskRunResponse":                                      func(r Record) Record { return &AdvanceTaskRunResponse{r} },
+	"AggregateHealth":                                             func(r Record) Record { return &AggregateHealth{r} },
 	"Allocation":                                                  func(r Record) Record { return &Allocation{r} },
 	"AllocationConstraint":                                        func(r Record) Record { return &AllocationConstraint{r} },
 	"AllocationConstraintCreateRequest":                           func(r Record) Record { return &AllocationConstraintCreateRequest{r} },
@@ -2308,6 +2759,7 @@ var generatedWrappers = map[string]func(Record) Record{
 	"AllocationCreateRequest":                                     func(r Record) Record { return &AllocationCreateRequest{r} },
 	"AllocationUpdateRequest":                                     func(r Record) Record { return &AllocationUpdateRequest{r} },
 	"AuditEntry":                                                  func(r Record) Record { return &AuditEntry{r} },
+	"AuditEntryBody":                                              func(r Record) Record { return &AuditEntryBody{r} },
 	"AuditEntryExtraData":                                         func(r Record) Record { return &AuditEntryExtraData{r} },
 	"BMCCredential":                                               func(r Record) Record { return &BMCCredential{r} },
 	"BMCCredentialRequest":                                        func(r Record) Record { return &BMCCredentialRequest{r} },
@@ -2319,10 +2771,12 @@ var generatedWrappers = map[string]func(Record) Record{
 	"BatchCreateInstanceRequest":                                  func(r Record) Record { return &BatchCreateInstanceRequest{r} },
 	"BatchCreateInstanceResponse":                                 func(r Record) Record { return &BatchCreateInstanceResponse{r} },
 	"BatchInstanceCreateRequest":                                  func(r Record) Record { return &BatchInstanceCreateRequest{r} },
+	"BatchNVLinkDomainFirmwareUpdateRequest":                      func(r Record) Record { return &BatchNVLinkDomainFirmwareUpdateRequest{r} },
 	"BatchRackFirmwareUpdateRequest":                              func(r Record) Record { return &BatchRackFirmwareUpdateRequest{r} },
 	"BatchTrayFirmwareUpdateRequest":                              func(r Record) Record { return &BatchTrayFirmwareUpdateRequest{r} },
 	"BatchUpdateExpectedMachinesRequest":                          func(r Record) Record { return &BatchUpdateExpectedMachinesRequest{r} },
 	"BatchUpdateExpectedMachinesResponse":                         func(r Record) Record { return &BatchUpdateExpectedMachinesResponse{r} },
+	"BatchUpdateNVLinkDomainPowerStateRequest":                    func(r Record) Record { return &BatchUpdateNVLinkDomainPowerStateRequest{r} },
 	"BatchUpdateRackPowerStateRequest":                            func(r Record) Record { return &BatchUpdateRackPowerStateRequest{r} },
 	"BatchUpdateTrayPowerStateRequest":                            func(r Record) Record { return &BatchUpdateTrayPowerStateRequest{r} },
 	"BringUpRackRequest":                                          func(r Record) Record { return &BringUpRackRequest{r} },
@@ -2346,6 +2800,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"CreateExpectedMachineResponse":                               func(r Record) Record { return &CreateExpectedMachineResponse{r} },
 	"CreateExpectedPowerShelfRequest":                             func(r Record) Record { return &CreateExpectedPowerShelfRequest{r} },
 	"CreateExpectedPowerShelfResponse":                            func(r Record) Record { return &CreateExpectedPowerShelfResponse{r} },
+	"CreateExpectedRackGroupRequest":                              func(r Record) Record { return &CreateExpectedRackGroupRequest{r} },
+	"CreateExpectedRackGroupResponse":                             func(r Record) Record { return &CreateExpectedRackGroupResponse{r} },
 	"CreateExpectedRackRequest":                                   func(r Record) Record { return &CreateExpectedRackRequest{r} },
 	"CreateExpectedRackResponse":                                  func(r Record) Record { return &CreateExpectedRackResponse{r} },
 	"CreateExpectedSwitchRequest":                                 func(r Record) Record { return &CreateExpectedSwitchRequest{r} },
@@ -2376,10 +2832,14 @@ var generatedWrappers = map[string]func(Record) Record{
 	"CreateOrUpdateHostFirmwareConfigResponse":                    func(r Record) Record { return &CreateOrUpdateHostFirmwareConfigResponse{r} },
 	"CreateOrUpdateMachineHealthReportRequest":                    func(r Record) Record { return &CreateOrUpdateMachineHealthReportRequest{r} },
 	"CreateOrUpdateMachineHealthReportResponse":                   func(r Record) Record { return &CreateOrUpdateMachineHealthReportResponse{r} },
+	"CreateOrUpdateRackHealthReportRequest":                       func(r Record) Record { return &CreateOrUpdateRackHealthReportRequest{r} },
+	"CreateOrUpdateRackHealthReportResponse":                      func(r Record) Record { return &CreateOrUpdateRackHealthReportResponse{r} },
 	"CreateOrUpdateTenantIdentityConfigRequest":                   func(r Record) Record { return &CreateOrUpdateTenantIdentityConfigRequest{r} },
 	"CreateOrUpdateTenantIdentityConfigResponse":                  func(r Record) Record { return &CreateOrUpdateTenantIdentityConfigResponse{r} },
 	"CreateOrUpdateTenantIdentityTokenDelegationRequest":          func(r Record) Record { return &CreateOrUpdateTenantIdentityTokenDelegationRequest{r} },
 	"CreateOrUpdateTenantIdentityTokenDelegationResponse":         func(r Record) Record { return &CreateOrUpdateTenantIdentityTokenDelegationResponse{r} },
+	"CreateOrUpdateTrayHealthReportRequest":                       func(r Record) Record { return &CreateOrUpdateTrayHealthReportRequest{r} },
+	"CreateOrUpdateTrayHealthReportResponse":                      func(r Record) Record { return &CreateOrUpdateTrayHealthReportResponse{r} },
 	"CreateRuleOperationRequest":                                  func(r Record) Record { return &CreateRuleOperationRequest{r} },
 	"CreateRuleRequest":                                           func(r Record) Record { return &CreateRuleRequest{r} },
 	"CreateRuleResponse":                                          func(r Record) Record { return &CreateRuleResponse{r} },
@@ -2389,6 +2849,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"CreateSiteResponse":                                          func(r Record) Record { return &CreateSiteResponse{r} },
 	"CreateSkuRequest":                                            func(r Record) Record { return &CreateSkuRequest{r} },
 	"CreateSkuResponse":                                           func(r Record) Record { return &CreateSkuResponse{r} },
+	"CreateSpectrumxPartitionRequest":                             func(r Record) Record { return &CreateSpectrumxPartitionRequest{r} },
+	"CreateSpectrumxPartitionResponse":                            func(r Record) Record { return &CreateSpectrumxPartitionResponse{r} },
 	"CreateSshKeyGroupRequest":                                    func(r Record) Record { return &CreateSshKeyGroupRequest{r} },
 	"CreateSshKeyGroupResponse":                                   func(r Record) Record { return &CreateSshKeyGroupResponse{r} },
 	"CreateSshKeyRequest":                                         func(r Record) Record { return &CreateSshKeyRequest{r} },
@@ -2412,8 +2874,18 @@ var generatedWrappers = map[string]func(Record) Record{
 	"CredentialRotationRequest":                                   func(r Record) Record { return &CredentialRotationRequest{r} },
 	"CredentialRotationResult":                                    func(r Record) Record { return &CredentialRotationResult{r} },
 	"CredentialRotationStatus":                                    func(r Record) Record { return &CredentialRotationStatus{r} },
+	"DecommissionMachineRequest":                                  func(r Record) Record { return &DecommissionMachineRequest{r} },
+	"DecommissionMachineResponse":                                 func(r Record) Record { return &DecommissionMachineResponse{r} },
+	"DeleteAllExpectedMachineRequest":                             func(r Record) Record { return &DeleteAllExpectedMachineRequest{r} },
+	"DeleteAllExpectedMachineResponse":                            func(r Record) Record { return &DeleteAllExpectedMachineResponse{r} },
+	"DeleteAllExpectedPowerShelfRequest":                          func(r Record) Record { return &DeleteAllExpectedPowerShelfRequest{r} },
+	"DeleteAllExpectedPowerShelfResponse":                         func(r Record) Record { return &DeleteAllExpectedPowerShelfResponse{r} },
+	"DeleteAllExpectedRackGroupRequest":                           func(r Record) Record { return &DeleteAllExpectedRackGroupRequest{r} },
+	"DeleteAllExpectedRackGroupResponse":                          func(r Record) Record { return &DeleteAllExpectedRackGroupResponse{r} },
 	"DeleteAllExpectedRackRequest":                                func(r Record) Record { return &DeleteAllExpectedRackRequest{r} },
 	"DeleteAllExpectedRackResponse":                               func(r Record) Record { return &DeleteAllExpectedRackResponse{r} },
+	"DeleteAllExpectedSwitchRequest":                              func(r Record) Record { return &DeleteAllExpectedSwitchRequest{r} },
+	"DeleteAllExpectedSwitchResponse":                             func(r Record) Record { return &DeleteAllExpectedSwitchResponse{r} },
 	"DeleteAllocationRequest":                                     func(r Record) Record { return &DeleteAllocationRequest{r} },
 	"DeleteAllocationResponse":                                    func(r Record) Record { return &DeleteAllocationResponse{r} },
 	"DeleteDpuExtensionServiceRequest":                            func(r Record) Record { return &DeleteDpuExtensionServiceRequest{r} },
@@ -2424,6 +2896,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"DeleteExpectedMachineResponse":                               func(r Record) Record { return &DeleteExpectedMachineResponse{r} },
 	"DeleteExpectedPowerShelfRequest":                             func(r Record) Record { return &DeleteExpectedPowerShelfRequest{r} },
 	"DeleteExpectedPowerShelfResponse":                            func(r Record) Record { return &DeleteExpectedPowerShelfResponse{r} },
+	"DeleteExpectedRackGroupRequest":                              func(r Record) Record { return &DeleteExpectedRackGroupRequest{r} },
+	"DeleteExpectedRackGroupResponse":                             func(r Record) Record { return &DeleteExpectedRackGroupResponse{r} },
 	"DeleteExpectedRackRequest":                                   func(r Record) Record { return &DeleteExpectedRackRequest{r} },
 	"DeleteExpectedRackResponse":                                  func(r Record) Record { return &DeleteExpectedRackResponse{r} },
 	"DeleteExpectedSwitchRequest":                                 func(r Record) Record { return &DeleteExpectedSwitchRequest{r} },
@@ -2454,12 +2928,16 @@ var generatedWrappers = map[string]func(Record) Record{
 	"DeleteNvlinkLogicalPartitionResponse":                        func(r Record) Record { return &DeleteNvlinkLogicalPartitionResponse{r} },
 	"DeleteOperatingSystemRequest":                                func(r Record) Record { return &DeleteOperatingSystemRequest{r} },
 	"DeleteOperatingSystemResponse":                               func(r Record) Record { return &DeleteOperatingSystemResponse{r} },
+	"DeleteRackHealthReportRequest":                               func(r Record) Record { return &DeleteRackHealthReportRequest{r} },
+	"DeleteRackHealthReportResponse":                              func(r Record) Record { return &DeleteRackHealthReportResponse{r} },
 	"DeleteRuleRequest":                                           func(r Record) Record { return &DeleteRuleRequest{r} },
 	"DeleteRuleResponse":                                          func(r Record) Record { return &DeleteRuleResponse{r} },
 	"DeleteSiteRequest":                                           func(r Record) Record { return &DeleteSiteRequest{r} },
 	"DeleteSiteResponse":                                          func(r Record) Record { return &DeleteSiteResponse{r} },
 	"DeleteSkuRequest":                                            func(r Record) Record { return &DeleteSkuRequest{r} },
 	"DeleteSkuResponse":                                           func(r Record) Record { return &DeleteSkuResponse{r} },
+	"DeleteSpectrumxPartitionRequest":                             func(r Record) Record { return &DeleteSpectrumxPartitionRequest{r} },
+	"DeleteSpectrumxPartitionResponse":                            func(r Record) Record { return &DeleteSpectrumxPartitionResponse{r} },
 	"DeleteSshKeyGroupRequest":                                    func(r Record) Record { return &DeleteSshKeyGroupRequest{r} },
 	"DeleteSshKeyGroupResponse":                                   func(r Record) Record { return &DeleteSshKeyGroupResponse{r} },
 	"DeleteSshKeyRequest":                                         func(r Record) Record { return &DeleteSshKeyRequest{r} },
@@ -2472,6 +2950,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"DeleteTenantIdentityConfigResponse":                          func(r Record) Record { return &DeleteTenantIdentityConfigResponse{r} },
 	"DeleteTenantIdentityTokenDelegationRequest":                  func(r Record) Record { return &DeleteTenantIdentityTokenDelegationRequest{r} },
 	"DeleteTenantIdentityTokenDelegationResponse":                 func(r Record) Record { return &DeleteTenantIdentityTokenDelegationResponse{r} },
+	"DeleteTrayHealthReportRequest":                               func(r Record) Record { return &DeleteTrayHealthReportRequest{r} },
+	"DeleteTrayHealthReportResponse":                              func(r Record) Record { return &DeleteTrayHealthReportResponse{r} },
 	"DeleteVpcPeeringRequest":                                     func(r Record) Record { return &DeleteVpcPeeringRequest{r} },
 	"DeleteVpcPeeringResponse":                                    func(r Record) Record { return &DeleteVpcPeeringResponse{r} },
 	"DeleteVpcPrefixRequest":                                      func(r Record) Record { return &DeleteVpcPrefixRequest{r} },
@@ -2482,35 +2962,62 @@ var generatedWrappers = map[string]func(Record) Record{
 	"DeviceCredentialRotationStatus":                              func(r Record) Record { return &DeviceCredentialRotationStatus{r} },
 	"DpuExtensionService":                                         func(r Record) Record { return &DpuExtensionService{r} },
 	"DpuExtensionServiceCreateRequest":                            func(r Record) Record { return &DpuExtensionServiceCreateRequest{r} },
+	"DpuExtensionServiceCreateRequestData":                        func(r Record) Record { return &DpuExtensionServiceCreateRequestData{r} },
 	"DpuExtensionServiceCredentials":                              func(r Record) Record { return &DpuExtensionServiceCredentials{r} },
 	"DpuExtensionServiceDeployment":                               func(r Record) Record { return &DpuExtensionServiceDeployment{r} },
 	"DpuExtensionServiceDeploymentRequest":                        func(r Record) Record { return &DpuExtensionServiceDeploymentRequest{r} },
+	"DpuExtensionServiceDpfHelmChartData":                         func(r Record) Record { return &DpuExtensionServiceDpfHelmChartData{r} },
+	"DpuExtensionServiceDpfHelmChartIntOrString":                  func(r Record) Record { return &DpuExtensionServiceDpfHelmChartIntOrString{r} },
+	"DpuExtensionServiceDpfHelmChartRollingUpdate":                func(r Record) Record { return &DpuExtensionServiceDpfHelmChartRollingUpdate{r} },
+	"DpuExtensionServiceDpfHelmChartRollingUpdateMaxSurge":        func(r Record) Record { return &DpuExtensionServiceDpfHelmChartRollingUpdateMaxSurge{r} },
+	"DpuExtensionServiceDpfHelmChartRollingUpdateMaxUnavailable":  func(r Record) Record { return &DpuExtensionServiceDpfHelmChartRollingUpdateMaxUnavailable{r} },
+	"DpuExtensionServiceDpfHelmChartSecurity":                     func(r Record) Record { return &DpuExtensionServiceDpfHelmChartSecurity{r} },
+	"DpuExtensionServiceDpfHelmChartServiceDaemonSet":             func(r Record) Record { return &DpuExtensionServiceDpfHelmChartServiceDaemonSet{r} },
+	"DpuExtensionServiceDpfHelmChartUpdateStrategy":               func(r Record) Record { return &DpuExtensionServiceDpfHelmChartUpdateStrategy{r} },
 	"DpuExtensionServiceObservability":                            func(r Record) Record { return &DpuExtensionServiceObservability{r} },
 	"DpuExtensionServiceObservabilityConfig":                      func(r Record) Record { return &DpuExtensionServiceObservabilityConfig{r} },
 	"DpuExtensionServiceObservabilityLogging":                     func(r Record) Record { return &DpuExtensionServiceObservabilityLogging{r} },
 	"DpuExtensionServiceObservabilityPrometheus":                  func(r Record) Record { return &DpuExtensionServiceObservabilityPrometheus{r} },
 	"DpuExtensionServiceSummary":                                  func(r Record) Record { return &DpuExtensionServiceSummary{r} },
 	"DpuExtensionServiceUpdateRequest":                            func(r Record) Record { return &DpuExtensionServiceUpdateRequest{r} },
+	"DpuExtensionServiceUpdateRequestData":                        func(r Record) Record { return &DpuExtensionServiceUpdateRequestData{r} },
 	"DpuExtensionServiceVersionInfo":                              func(r Record) Record { return &DpuExtensionServiceVersionInfo{r} },
 	"DpuInterfaceConfig":                                          func(r Record) Record { return &DpuInterfaceConfig{r} },
 	"DpuMachine":                                                  func(r Record) Record { return &DpuMachine{r} },
 	"DpuMachineInterface":                                         func(r Record) Record { return &DpuMachineInterface{r} },
 	"DpuMachineSoftwareComponent":                                 func(r Record) Record { return &DpuMachineSoftwareComponent{r} },
+	"DpuMachineSummary":                                           func(r Record) Record { return &DpuMachineSummary{r} },
+	"DpuMachineSummaryBmcInfo":                                    func(r Record) Record { return &DpuMachineSummaryBmcInfo{r} },
+	"DpuMachineSummaryDmiData":                                    func(r Record) Record { return &DpuMachineSummaryDmiData{r} },
+	"DpuMachineSummaryDpuNetworkConfig":                           func(r Record) Record { return &DpuMachineSummaryDpuNetworkConfig{r} },
+	"DpuMachineSummaryHealth":                                     func(r Record) Record { return &DpuMachineSummaryHealth{r} },
+	"DpuMachineSummaryPlacementInRack":                            func(r Record) Record { return &DpuMachineSummaryPlacementInRack{r} },
 	"DpuNetworkConfig":                                            func(r Record) Record { return &DpuNetworkConfig{r} },
 	"DpuReprovisionRequest":                                       func(r Record) Record { return &DpuReprovisionRequest{r} },
 	"EndpointExplorationReport":                                   func(r Record) Record { return &EndpointExplorationReport{r} },
 	"ExpectedMachine":                                             func(r Record) Record { return &ExpectedMachine{r} },
 	"ExpectedMachineCreateRequest":                                func(r Record) Record { return &ExpectedMachineCreateRequest{r} },
+	"ExpectedMachineList":                                         func(r Record) Record { return &ExpectedMachineList{r} },
 	"ExpectedMachineUpdateRequest":                                func(r Record) Record { return &ExpectedMachineUpdateRequest{r} },
 	"ExpectedPowerShelf":                                          func(r Record) Record { return &ExpectedPowerShelf{r} },
 	"ExpectedPowerShelfCreateRequest":                             func(r Record) Record { return &ExpectedPowerShelfCreateRequest{r} },
+	"ExpectedPowerShelfList":                                      func(r Record) Record { return &ExpectedPowerShelfList{r} },
 	"ExpectedPowerShelfUpdateRequest":                             func(r Record) Record { return &ExpectedPowerShelfUpdateRequest{r} },
 	"ExpectedRack":                                                func(r Record) Record { return &ExpectedRack{r} },
 	"ExpectedRackCreateRequest":                                   func(r Record) Record { return &ExpectedRackCreateRequest{r} },
+	"ExpectedRackGroup":                                           func(r Record) Record { return &ExpectedRackGroup{r} },
+	"ExpectedRackGroupCreateRequest":                              func(r Record) Record { return &ExpectedRackGroupCreateRequest{r} },
+	"ExpectedRackGroupList":                                       func(r Record) Record { return &ExpectedRackGroupList{r} },
+	"ExpectedRackGroupMember":                                     func(r Record) Record { return &ExpectedRackGroupMember{r} },
+	"ExpectedRackGroupRack":                                       func(r Record) Record { return &ExpectedRackGroupRack{r} },
+	"ExpectedRackGroupSite":                                       func(r Record) Record { return &ExpectedRackGroupSite{r} },
+	"ExpectedRackGroupUpdateRequest":                              func(r Record) Record { return &ExpectedRackGroupUpdateRequest{r} },
+	"ExpectedRackGroupUpdateRequestLabels":                        func(r Record) Record { return &ExpectedRackGroupUpdateRequestLabels{r} },
 	"ExpectedRackList":                                            func(r Record) Record { return &ExpectedRackList{r} },
 	"ExpectedRackUpdateRequest":                                   func(r Record) Record { return &ExpectedRackUpdateRequest{r} },
 	"ExpectedSwitch":                                              func(r Record) Record { return &ExpectedSwitch{r} },
 	"ExpectedSwitchCreateRequest":                                 func(r Record) Record { return &ExpectedSwitchCreateRequest{r} },
+	"ExpectedSwitchList":                                          func(r Record) Record { return &ExpectedSwitchList{r} },
 	"ExpectedSwitchUpdateRequest":                                 func(r Record) Record { return &ExpectedSwitchUpdateRequest{r} },
 	"ExploredBootOption":                                          func(r Record) Record { return &ExploredBootOption{r} },
 	"ExploredBootOrder":                                           func(r Record) Record { return &ExploredBootOrder{r} },
@@ -2532,6 +3039,11 @@ var generatedWrappers = map[string]func(Record) Record{
 	"ExploredService":                                             func(r Record) Record { return &ExploredService{r} },
 	"ExploredSystemStatus":                                        func(r Record) Record { return &ExploredSystemStatus{r} },
 	"FieldDiff":                                                   func(r Record) Record { return &FieldDiff{r} },
+	"FirmwareAuthenticationData":                                  func(r Record) Record { return &FirmwareAuthenticationData{r} },
+	"FirmwareUpdateNvlinkDomainRequest":                           func(r Record) Record { return &FirmwareUpdateNvlinkDomainRequest{r} },
+	"FirmwareUpdateNvlinkDomainResponse":                          func(r Record) Record { return &FirmwareUpdateNvlinkDomainResponse{r} },
+	"FirmwareUpdateNvlinkDomainsRequest":                          func(r Record) Record { return &FirmwareUpdateNvlinkDomainsRequest{r} },
+	"FirmwareUpdateNvlinkDomainsResponse":                         func(r Record) Record { return &FirmwareUpdateNvlinkDomainsResponse{r} },
 	"FirmwareUpdateRackRequest":                                   func(r Record) Record { return &FirmwareUpdateRackRequest{r} },
 	"FirmwareUpdateRackResponse":                                  func(r Record) Record { return &FirmwareUpdateRackResponse{r} },
 	"FirmwareUpdateRacksRequest":                                  func(r Record) Record { return &FirmwareUpdateRacksRequest{r} },
@@ -2550,10 +3062,18 @@ var generatedWrappers = map[string]func(Record) Record{
 	"GetAllDerivedIpblockResponse":                                func(r Record) Record { return &GetAllDerivedIpblockResponse{r} },
 	"GetAllDpuExtensionServiceRequest":                            func(r Record) Record { return &GetAllDpuExtensionServiceRequest{r} },
 	"GetAllDpuExtensionServiceResponse":                           func(r Record) Record { return &GetAllDpuExtensionServiceResponse{r} },
+	"GetAllDpuMachinesRequest":                                    func(r Record) Record { return &GetAllDpuMachinesRequest{r} },
+	"GetAllDpuMachinesResponse":                                   func(r Record) Record { return &GetAllDpuMachinesResponse{r} },
+	"GetAllExpectedMachineLabelKeysRequest":                       func(r Record) Record { return &GetAllExpectedMachineLabelKeysRequest{r} },
+	"GetAllExpectedMachineLabelKeysResponse":                      func(r Record) Record { return &GetAllExpectedMachineLabelKeysResponse{r} },
+	"GetAllExpectedMachineLabelValuesRequest":                     func(r Record) Record { return &GetAllExpectedMachineLabelValuesRequest{r} },
+	"GetAllExpectedMachineLabelValuesResponse":                    func(r Record) Record { return &GetAllExpectedMachineLabelValuesResponse{r} },
 	"GetAllExpectedMachineRequest":                                func(r Record) Record { return &GetAllExpectedMachineRequest{r} },
 	"GetAllExpectedMachineResponse":                               func(r Record) Record { return &GetAllExpectedMachineResponse{r} },
 	"GetAllExpectedPowerShelfRequest":                             func(r Record) Record { return &GetAllExpectedPowerShelfRequest{r} },
 	"GetAllExpectedPowerShelfResponse":                            func(r Record) Record { return &GetAllExpectedPowerShelfResponse{r} },
+	"GetAllExpectedRackGroupRequest":                              func(r Record) Record { return &GetAllExpectedRackGroupRequest{r} },
+	"GetAllExpectedRackGroupResponse":                             func(r Record) Record { return &GetAllExpectedRackGroupResponse{r} },
 	"GetAllExpectedRackRequest":                                   func(r Record) Record { return &GetAllExpectedRackRequest{r} },
 	"GetAllExpectedRackResponse":                                  func(r Record) Record { return &GetAllExpectedRackResponse{r} },
 	"GetAllExpectedSwitchRequest":                                 func(r Record) Record { return &GetAllExpectedSwitchRequest{r} },
@@ -2580,6 +3100,10 @@ var generatedWrappers = map[string]func(Record) Record{
 	"GetAllMachineCapabilitiesResponse":                           func(r Record) Record { return &GetAllMachineCapabilitiesResponse{r} },
 	"GetAllMachineHealthReportRequest":                            func(r Record) Record { return &GetAllMachineHealthReportRequest{r} },
 	"GetAllMachineHealthReportResponse":                           func(r Record) Record { return &GetAllMachineHealthReportResponse{r} },
+	"GetAllMachineLabelKeysRequest":                               func(r Record) Record { return &GetAllMachineLabelKeysRequest{r} },
+	"GetAllMachineLabelKeysResponse":                              func(r Record) Record { return &GetAllMachineLabelKeysResponse{r} },
+	"GetAllMachineLabelValuesRequest":                             func(r Record) Record { return &GetAllMachineLabelValuesRequest{r} },
+	"GetAllMachineLabelValuesResponse":                            func(r Record) Record { return &GetAllMachineLabelValuesResponse{r} },
 	"GetAllMachineRequest":                                        func(r Record) Record { return &GetAllMachineRequest{r} },
 	"GetAllMachineResponse":                                       func(r Record) Record { return &GetAllMachineResponse{r} },
 	"GetAllMachineValidationResultsRequest":                       func(r Record) Record { return &GetAllMachineValidationResultsRequest{r} },
@@ -2592,12 +3116,16 @@ var generatedWrappers = map[string]func(Record) Record{
 	"GetAllMeasuredBootTrustedProfileResponse":                    func(r Record) Record { return &GetAllMeasuredBootTrustedProfileResponse{r} },
 	"GetAllNetworkSecurityGroupRequest":                           func(r Record) Record { return &GetAllNetworkSecurityGroupRequest{r} },
 	"GetAllNetworkSecurityGroupResponse":                          func(r Record) Record { return &GetAllNetworkSecurityGroupResponse{r} },
+	"GetAllNvlinkDomainRequest":                                   func(r Record) Record { return &GetAllNvlinkDomainRequest{r} },
+	"GetAllNvlinkDomainResponse":                                  func(r Record) Record { return &GetAllNvlinkDomainResponse{r} },
 	"GetAllNvlinkInterfaceRequest":                                func(r Record) Record { return &GetAllNvlinkInterfaceRequest{r} },
 	"GetAllNvlinkInterfaceResponse":                               func(r Record) Record { return &GetAllNvlinkInterfaceResponse{r} },
 	"GetAllNvlinkLogicalPartitionRequest":                         func(r Record) Record { return &GetAllNvlinkLogicalPartitionRequest{r} },
 	"GetAllNvlinkLogicalPartitionResponse":                        func(r Record) Record { return &GetAllNvlinkLogicalPartitionResponse{r} },
 	"GetAllOperatingSystemRequest":                                func(r Record) Record { return &GetAllOperatingSystemRequest{r} },
 	"GetAllOperatingSystemResponse":                               func(r Record) Record { return &GetAllOperatingSystemResponse{r} },
+	"GetAllRackHealthReportRequest":                               func(r Record) Record { return &GetAllRackHealthReportRequest{r} },
+	"GetAllRackHealthReportResponse":                              func(r Record) Record { return &GetAllRackHealthReportResponse{r} },
 	"GetAllRackRequest":                                           func(r Record) Record { return &GetAllRackRequest{r} },
 	"GetAllRackResponse":                                          func(r Record) Record { return &GetAllRackResponse{r} },
 	"GetAllSiteExplorerEndpointRequest":                           func(r Record) Record { return &GetAllSiteExplorerEndpointRequest{r} },
@@ -2606,6 +3134,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"GetAllSiteResponse":                                          func(r Record) Record { return &GetAllSiteResponse{r} },
 	"GetAllSkuRequest":                                            func(r Record) Record { return &GetAllSkuRequest{r} },
 	"GetAllSkuResponse":                                           func(r Record) Record { return &GetAllSkuResponse{r} },
+	"GetAllSpectrumxPartitionRequest":                             func(r Record) Record { return &GetAllSpectrumxPartitionRequest{r} },
+	"GetAllSpectrumxPartitionResponse":                            func(r Record) Record { return &GetAllSpectrumxPartitionResponse{r} },
 	"GetAllSshKeyGroupRequest":                                    func(r Record) Record { return &GetAllSshKeyGroupRequest{r} },
 	"GetAllSshKeyGroupResponse":                                   func(r Record) Record { return &GetAllSshKeyGroupResponse{r} },
 	"GetAllSshKeyRequest":                                         func(r Record) Record { return &GetAllSshKeyRequest{r} },
@@ -2616,8 +3146,12 @@ var generatedWrappers = map[string]func(Record) Record{
 	"GetAllTaskRunResponse":                                       func(r Record) Record { return &GetAllTaskRunResponse{r} },
 	"GetAllTaskRunTargetRequest":                                  func(r Record) Record { return &GetAllTaskRunTargetRequest{r} },
 	"GetAllTaskRunTargetResponse":                                 func(r Record) Record { return &GetAllTaskRunTargetResponse{r} },
+	"GetAllTasksRequest":                                          func(r Record) Record { return &GetAllTasksRequest{r} },
+	"GetAllTasksResponse":                                         func(r Record) Record { return &GetAllTasksResponse{r} },
 	"GetAllTenantAccountRequest":                                  func(r Record) Record { return &GetAllTenantAccountRequest{r} },
 	"GetAllTenantAccountResponse":                                 func(r Record) Record { return &GetAllTenantAccountResponse{r} },
+	"GetAllTrayHealthReportRequest":                               func(r Record) Record { return &GetAllTrayHealthReportRequest{r} },
+	"GetAllTrayHealthReportResponse":                              func(r Record) Record { return &GetAllTrayHealthReportResponse{r} },
 	"GetAllTrayRequest":                                           func(r Record) Record { return &GetAllTrayRequest{r} },
 	"GetAllTrayResponse":                                          func(r Record) Record { return &GetAllTrayResponse{r} },
 	"GetAllVpcPeeringRequest":                                     func(r Record) Record { return &GetAllVpcPeeringRequest{r} },
@@ -2640,18 +3174,24 @@ var generatedWrappers = map[string]func(Record) Record{
 	"GetCurrentServiceAccountResponse":                            func(r Record) Record { return &GetCurrentServiceAccountResponse{r} },
 	"GetCurrentTenantRequest":                                     func(r Record) Record { return &GetCurrentTenantRequest{r} },
 	"GetCurrentTenantResponse":                                    func(r Record) Record { return &GetCurrentTenantResponse{r} },
+	"GetCurrentTenantRoutingProfileRequest":                       func(r Record) Record { return &GetCurrentTenantRoutingProfileRequest{r} },
+	"GetCurrentTenantRoutingProfileResponse":                      func(r Record) Record { return &GetCurrentTenantRoutingProfileResponse{r} },
 	"GetCurrentTenantStatsRequest":                                func(r Record) Record { return &GetCurrentTenantStatsRequest{r} },
 	"GetCurrentTenantStatsResponse":                               func(r Record) Record { return &GetCurrentTenantStatsResponse{r} },
 	"GetDpuExtensionServiceRequest":                               func(r Record) Record { return &GetDpuExtensionServiceRequest{r} },
 	"GetDpuExtensionServiceResponse":                              func(r Record) Record { return &GetDpuExtensionServiceResponse{r} },
 	"GetDpuExtensionServiceVersionRequest":                        func(r Record) Record { return &GetDpuExtensionServiceVersionRequest{r} },
 	"GetDpuExtensionServiceVersionResponse":                       func(r Record) Record { return &GetDpuExtensionServiceVersionResponse{r} },
+	"GetDpuMachineRequest":                                        func(r Record) Record { return &GetDpuMachineRequest{r} },
+	"GetDpuMachineResponse":                                       func(r Record) Record { return &GetDpuMachineResponse{r} },
 	"GetDpuMachinesRequest":                                       func(r Record) Record { return &GetDpuMachinesRequest{r} },
 	"GetDpuMachinesResponse":                                      func(r Record) Record { return &GetDpuMachinesResponse{r} },
 	"GetExpectedMachineRequest":                                   func(r Record) Record { return &GetExpectedMachineRequest{r} },
 	"GetExpectedMachineResponse":                                  func(r Record) Record { return &GetExpectedMachineResponse{r} },
 	"GetExpectedPowerShelfRequest":                                func(r Record) Record { return &GetExpectedPowerShelfRequest{r} },
 	"GetExpectedPowerShelfResponse":                               func(r Record) Record { return &GetExpectedPowerShelfResponse{r} },
+	"GetExpectedRackGroupRequest":                                 func(r Record) Record { return &GetExpectedRackGroupRequest{r} },
+	"GetExpectedRackGroupResponse":                                func(r Record) Record { return &GetExpectedRackGroupResponse{r} },
 	"GetExpectedRackRequest":                                      func(r Record) Record { return &GetExpectedRackRequest{r} },
 	"GetExpectedRackResponse":                                     func(r Record) Record { return &GetExpectedRackResponse{r} },
 	"GetExpectedSwitchRequest":                                    func(r Record) Record { return &GetExpectedSwitchRequest{r} },
@@ -2686,6 +3226,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"GetMetadataResponse":                                         func(r Record) Record { return &GetMetadataResponse{r} },
 	"GetNetworkSecurityGroupRequest":                              func(r Record) Record { return &GetNetworkSecurityGroupRequest{r} },
 	"GetNetworkSecurityGroupResponse":                             func(r Record) Record { return &GetNetworkSecurityGroupResponse{r} },
+	"GetNvlinkDomainRequest":                                      func(r Record) Record { return &GetNvlinkDomainRequest{r} },
+	"GetNvlinkDomainResponse":                                     func(r Record) Record { return &GetNvlinkDomainResponse{r} },
 	"GetNvlinkLogicalPartitionRequest":                            func(r Record) Record { return &GetNvlinkLogicalPartitionRequest{r} },
 	"GetNvlinkLogicalPartitionResponse":                           func(r Record) Record { return &GetNvlinkLogicalPartitionResponse{r} },
 	"GetOpenidConfigurationRequest":                               func(r Record) Record { return &GetOpenidConfigurationRequest{r} },
@@ -2704,6 +3246,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"GetSiteStatusHistoryResponse":                                func(r Record) Record { return &GetSiteStatusHistoryResponse{r} },
 	"GetSkuRequest":                                               func(r Record) Record { return &GetSkuRequest{r} },
 	"GetSkuResponse":                                              func(r Record) Record { return &GetSkuResponse{r} },
+	"GetSpectrumxPartitionRequest":                                func(r Record) Record { return &GetSpectrumxPartitionRequest{r} },
+	"GetSpectrumxPartitionResponse":                               func(r Record) Record { return &GetSpectrumxPartitionResponse{r} },
 	"GetSpiffeJwksRequest":                                        func(r Record) Record { return &GetSpiffeJwksRequest{r} },
 	"GetSpiffeJwksResponse":                                       func(r Record) Record { return &GetSpiffeJwksResponse{r} },
 	"GetSshKeyGroupRequest":                                       func(r Record) Record { return &GetSshKeyGroupRequest{r} },
@@ -2736,6 +3280,10 @@ var generatedWrappers = map[string]func(Record) Record{
 	"GetVpcPrefixResponse":                                        func(r Record) Record { return &GetVpcPrefixResponse{r} },
 	"GetVpcRequest":                                               func(r Record) Record { return &GetVpcRequest{r} },
 	"GetVpcResponse":                                              func(r Record) Record { return &GetVpcResponse{r} },
+	"GetVpcRoutingProfileRequest":                                 func(r Record) Record { return &GetVpcRoutingProfileRequest{r} },
+	"GetVpcRoutingProfileResponse":                                func(r Record) Record { return &GetVpcRoutingProfileResponse{r} },
+	"HealthProbeAlert":                                            func(r Record) Record { return &HealthProbeAlert{r} },
+	"HealthProbeSuccess":                                          func(r Record) Record { return &HealthProbeSuccess{r} },
 	"HostFirmwareArtifact":                                        func(r Record) Record { return &HostFirmwareArtifact{r} },
 	"HostFirmwareComponent":                                       func(r Record) Record { return &HostFirmwareComponent{r} },
 	"HostFirmwareComponentConfig":                                 func(r Record) Record { return &HostFirmwareComponentConfig{r} },
@@ -2755,6 +3303,7 @@ var generatedWrappers = map[string]func(Record) Record{
 	"InstanceCountByStatus":                                       func(r Record) Record { return &InstanceCountByStatus{r} },
 	"InstanceCreateRequest":                                       func(r Record) Record { return &InstanceCreateRequest{r} },
 	"InstanceDeleteRequest":                                       func(r Record) Record { return &InstanceDeleteRequest{r} },
+	"InstanceSpectrumXAttachmentCreateOrUpdateRequest":            func(r Record) Record { return &InstanceSpectrumXAttachmentCreateOrUpdateRequest{r} },
 	"InstanceType":                                                func(r Record) Record { return &InstanceType{r} },
 	"InstanceTypeAllocationStats":                                 func(r Record) Record { return &InstanceTypeAllocationStats{r} },
 	"InstanceTypeCapabilityCreateRequest":                         func(r Record) Record { return &InstanceTypeCapabilityCreateRequest{r} },
@@ -2824,6 +3373,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"Metadata":                                                    func(r Record) Record { return &Metadata{r} },
 	"NICoAPIError":                                                func(r Record) Record { return &NICoAPIError{r} },
 	"NICoAPIErrorData":                                            func(r Record) Record { return &NICoAPIErrorData{r} },
+	"NVLinkDomain":                                                func(r Record) Record { return &NVLinkDomain{r} },
+	"NVLinkDomainFirmwareUpdateRequest":                           func(r Record) Record { return &NVLinkDomainFirmwareUpdateRequest{r} },
 	"NVLinkInterface":                                             func(r Record) Record { return &NVLinkInterface{r} },
 	"NVLinkInterfaceCreateOrUpdateRequest":                        func(r Record) Record { return &NVLinkInterfaceCreateOrUpdateRequest{r} },
 	"NVLinkLogicalPartition":                                      func(r Record) Record { return &NVLinkLogicalPartition{r} },
@@ -2848,7 +3399,12 @@ var generatedWrappers = map[string]func(Record) Record{
 	"PaginationMetadata":                                          func(r Record) Record { return &PaginationMetadata{r} },
 	"PauseTaskRunRequest":                                         func(r Record) Record { return &PauseTaskRunRequest{r} },
 	"PauseTaskRunResponse":                                        func(r Record) Record { return &PauseTaskRunResponse{r} },
+	"PerComponentFirmwareAuthenticationData":                      func(r Record) Record { return &PerComponentFirmwareAuthenticationData{r} },
 	"PlacementInRack":                                             func(r Record) Record { return &PlacementInRack{r} },
+	"PowerControlNvlinkDomainRequest":                             func(r Record) Record { return &PowerControlNvlinkDomainRequest{r} },
+	"PowerControlNvlinkDomainResponse":                            func(r Record) Record { return &PowerControlNvlinkDomainResponse{r} },
+	"PowerControlNvlinkDomainsRequest":                            func(r Record) Record { return &PowerControlNvlinkDomainsRequest{r} },
+	"PowerControlNvlinkDomainsResponse":                           func(r Record) Record { return &PowerControlNvlinkDomainsResponse{r} },
 	"PowerControlRackRequest":                                     func(r Record) Record { return &PowerControlRackRequest{r} },
 	"PowerControlRackResponse":                                    func(r Record) Record { return &PowerControlRackResponse{r} },
 	"PowerControlRacksRequest":                                    func(r Record) Record { return &PowerControlRacksRequest{r} },
@@ -2859,15 +3415,36 @@ var generatedWrappers = map[string]func(Record) Record{
 	"PowerControlTraysResponse":                                   func(r Record) Record { return &PowerControlTraysResponse{r} },
 	"Rack":                                                        func(r Record) Record { return &Rack{r} },
 	"RackComponent":                                               func(r Record) Record { return &RackComponent{r} },
+	"RackComponentHealth":                                         func(r Record) Record { return &RackComponentHealth{r} },
 	"RackFilter":                                                  func(r Record) Record { return &RackFilter{r} },
+	"RackHealth":                                                  func(r Record) Record { return &RackHealth{r} },
+	"RackHealthReportEntryRequest":                                func(r Record) Record { return &RackHealthReportEntryRequest{r} },
 	"RackLocation":                                                func(r Record) Record { return &RackLocation{r} },
 	"RackValidationResult":                                        func(r Record) Record { return &RackValidationResult{r} },
+	"ReencryptTenantIdentitySecretsRequest":                       func(r Record) Record { return &ReencryptTenantIdentitySecretsRequest{r} },
+	"ReencryptTenantIdentitySecretsResponse":                      func(r Record) Record { return &ReencryptTenantIdentitySecretsResponse{r} },
+	"ReleaseVpcInactiveVniRequest":                                func(r Record) Record { return &ReleaseVpcInactiveVniRequest{r} },
+	"ReleaseVpcInactiveVniResponse":                               func(r Record) Record { return &ReleaseVpcInactiveVniResponse{r} },
+	"ReplaceAllExpectedMachineRequest":                            func(r Record) Record { return &ReplaceAllExpectedMachineRequest{r} },
+	"ReplaceAllExpectedMachineResponse":                           func(r Record) Record { return &ReplaceAllExpectedMachineResponse{r} },
+	"ReplaceAllExpectedPowerShelfRequest":                         func(r Record) Record { return &ReplaceAllExpectedPowerShelfRequest{r} },
+	"ReplaceAllExpectedPowerShelfResponse":                        func(r Record) Record { return &ReplaceAllExpectedPowerShelfResponse{r} },
+	"ReplaceAllExpectedRackGroupLegacyRequest":                    func(r Record) Record { return &ReplaceAllExpectedRackGroupLegacyRequest{r} },
+	"ReplaceAllExpectedRackGroupLegacyResponse":                   func(r Record) Record { return &ReplaceAllExpectedRackGroupLegacyResponse{r} },
+	"ReplaceAllExpectedRackGroupRequest":                          func(r Record) Record { return &ReplaceAllExpectedRackGroupRequest{r} },
+	"ReplaceAllExpectedRackGroupResponse":                         func(r Record) Record { return &ReplaceAllExpectedRackGroupResponse{r} },
+	"ReplaceAllExpectedRackLegacyRequest":                         func(r Record) Record { return &ReplaceAllExpectedRackLegacyRequest{r} },
+	"ReplaceAllExpectedRackLegacyResponse":                        func(r Record) Record { return &ReplaceAllExpectedRackLegacyResponse{r} },
 	"ReplaceAllExpectedRackRequest":                               func(r Record) Record { return &ReplaceAllExpectedRackRequest{r} },
 	"ReplaceAllExpectedRackResponse":                              func(r Record) Record { return &ReplaceAllExpectedRackResponse{r} },
+	"ReplaceAllExpectedSwitchRequest":                             func(r Record) Record { return &ReplaceAllExpectedSwitchRequest{r} },
+	"ReplaceAllExpectedSwitchResponse":                            func(r Record) Record { return &ReplaceAllExpectedSwitchResponse{r} },
 	"ReprovisionMachineDpuRequest":                                func(r Record) Record { return &ReprovisionMachineDpuRequest{r} },
 	"ReprovisionMachineDpuResponse":                               func(r Record) Record { return &ReprovisionMachineDpuResponse{r} },
 	"ResetMachineBmcRequest":                                      func(r Record) Record { return &ResetMachineBmcRequest{r} },
 	"ResetMachineBmcResponse":                                     func(r Record) Record { return &ResetMachineBmcResponse{r} },
+	"ResetMachineChassisRequest":                                  func(r Record) Record { return &ResetMachineChassisRequest{r} },
+	"ResetMachineChassisResponse":                                 func(r Record) Record { return &ResetMachineChassisResponse{r} },
 	"ResolvedNetworkSecurityGroupRule":                            func(r Record) Record { return &ResolvedNetworkSecurityGroupRule{r} },
 	"ResumeTaskRunRequest":                                        func(r Record) Record { return &ResumeTaskRunRequest{r} },
 	"ResumeTaskRunResponse":                                       func(r Record) Record { return &ResumeTaskRunResponse{r} },
@@ -2904,6 +3481,10 @@ var generatedWrappers = map[string]func(Record) Record{
 	"SkuStorage":                                                  func(r Record) Record { return &SkuStorage{r} },
 	"SkuTpm":                                                      func(r Record) Record { return &SkuTpm{r} },
 	"SkuUpdateRequest":                                            func(r Record) Record { return &SkuUpdateRequest{r} },
+	"SpectrumXAttachment":                                         func(r Record) Record { return &SpectrumXAttachment{r} },
+	"SpectrumXPartition":                                          func(r Record) Record { return &SpectrumXPartition{r} },
+	"SpectrumXPartitionCreateRequest":                             func(r Record) Record { return &SpectrumXPartitionCreateRequest{r} },
+	"SpectrumXPartitionSummary":                                   func(r Record) Record { return &SpectrumXPartitionSummary{r} },
 	"SshKey":                                                      func(r Record) Record { return &SshKey{r} },
 	"SshKeyCreateRequest":                                         func(r Record) Record { return &SshKeyCreateRequest{r} },
 	"SshKeyGroup":                                                 func(r Record) Record { return &SshKeyGroup{r} },
@@ -2947,6 +3528,7 @@ var generatedWrappers = map[string]func(Record) Record{
 	"TaskRunStats":                                                func(r Record) Record { return &TaskRunStats{r} },
 	"TaskRunStatsObject":                                          func(r Record) Record { return &TaskRunStatsObject{r} },
 	"TaskRunTarget":                                               func(r Record) Record { return &TaskRunTarget{r} },
+	"TaskStats":                                                   func(r Record) Record { return &TaskStats{r} },
 	"Tenant":                                                      func(r Record) Record { return &Tenant{r} },
 	"TenantAccount":                                               func(r Record) Record { return &TenantAccount{r} },
 	"TenantAccountCountByStatus":                                  func(r Record) Record { return &TenantAccountCountByStatus{r} },
@@ -2962,15 +3544,21 @@ var generatedWrappers = map[string]func(Record) Record{
 	"TenantIdentityConfigCreateOrUpdateRequestWithoutKeyRotation": func(r Record) Record { return &TenantIdentityConfigCreateOrUpdateRequestWithoutKeyRotation{r} },
 	"TenantIdentityJWKS":                                          func(r Record) Record { return &TenantIdentityJWKS{r} },
 	"TenantIdentityJWKSKeysItem":                                  func(r Record) Record { return &TenantIdentityJWKSKeysItem{r} },
+	"TenantIdentityReencryptFailure":                              func(r Record) Record { return &TenantIdentityReencryptFailure{r} },
+	"TenantIdentityReencryptSecretsRequest":                       func(r Record) Record { return &TenantIdentityReencryptSecretsRequest{r} },
+	"TenantIdentityReencryptSecretsResponse":                      func(r Record) Record { return &TenantIdentityReencryptSecretsResponse{r} },
 	"TenantIdentitySigningKey":                                    func(r Record) Record { return &TenantIdentitySigningKey{r} },
 	"TenantIdentityTokenDelegation":                               func(r Record) Record { return &TenantIdentityTokenDelegation{r} },
 	"TenantIdentityTokenDelegationCreateOrUpdateRequest":          func(r Record) Record { return &TenantIdentityTokenDelegationCreateOrUpdateRequest{r} },
 	"TenantInstanceTypeAllocationStats":                           func(r Record) Record { return &TenantInstanceTypeAllocationStats{r} },
 	"TenantInstanceTypeStats":                                     func(r Record) Record { return &TenantInstanceTypeStats{r} },
+	"TenantRoutingProfile":                                        func(r Record) Record { return &TenantRoutingProfile{r} },
 	"TenantStats":                                                 func(r Record) Record { return &TenantStats{r} },
 	"TenantSummary":                                               func(r Record) Record { return &TenantSummary{r} },
 	"Tray":                                                        func(r Record) Record { return &Tray{r} },
 	"TrayFilter":                                                  func(r Record) Record { return &TrayFilter{r} },
+	"TrayHealth":                                                  func(r Record) Record { return &TrayHealth{r} },
+	"TrayHealthReportEntryRequest":                                func(r Record) Record { return &TrayHealthReportEntryRequest{r} },
 	"TrayPosition":                                                func(r Record) Record { return &TrayPosition{r} },
 	"UEFICredential":                                              func(r Record) Record { return &UEFICredential{r} },
 	"UEFICredentialRequest":                                       func(r Record) Record { return &UEFICredentialRequest{r} },
@@ -2984,6 +3572,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"UpdateExpectedMachineResponse":                               func(r Record) Record { return &UpdateExpectedMachineResponse{r} },
 	"UpdateExpectedPowerShelfRequest":                             func(r Record) Record { return &UpdateExpectedPowerShelfRequest{r} },
 	"UpdateExpectedPowerShelfResponse":                            func(r Record) Record { return &UpdateExpectedPowerShelfResponse{r} },
+	"UpdateExpectedRackGroupRequest":                              func(r Record) Record { return &UpdateExpectedRackGroupRequest{r} },
+	"UpdateExpectedRackGroupResponse":                             func(r Record) Record { return &UpdateExpectedRackGroupResponse{r} },
 	"UpdateExpectedRackRequest":                                   func(r Record) Record { return &UpdateExpectedRackRequest{r} },
 	"UpdateExpectedRackResponse":                                  func(r Record) Record { return &UpdateExpectedRackResponse{r} },
 	"UpdateExpectedSwitchRequest":                                 func(r Record) Record { return &UpdateExpectedSwitchRequest{r} },
@@ -3025,6 +3615,8 @@ var generatedWrappers = map[string]func(Record) Record{
 	"UpdateVpcPrefixResponse":                                     func(r Record) Record { return &UpdateVpcPrefixResponse{r} },
 	"UpdateVpcRequest":                                            func(r Record) Record { return &UpdateVpcRequest{r} },
 	"UpdateVpcResponse":                                           func(r Record) Record { return &UpdateVpcResponse{r} },
+	"UpdateVpcRoutingProfileRequest":                              func(r Record) Record { return &UpdateVpcRoutingProfileRequest{r} },
+	"UpdateVpcRoutingProfileResponse":                             func(r Record) Record { return &UpdateVpcRoutingProfileResponse{r} },
 	"UpdateVpcVirtualizationRequest":                              func(r Record) Record { return &UpdateVpcVirtualizationRequest{r} },
 	"UpdateVpcVirtualizationResponse":                             func(r Record) Record { return &UpdateVpcVirtualizationResponse{r} },
 	"User":                                                        func(r Record) Record { return &User{r} },
@@ -3042,15 +3634,23 @@ var generatedWrappers = map[string]func(Record) Record{
 	"VpcCreateRequest":                                            func(r Record) Record { return &VpcCreateRequest{r} },
 	"VpcCreateRequestRoutingProfileOverrides":                     func(r Record) Record { return &VpcCreateRequestRoutingProfileOverrides{r} },
 	"VpcEffectiveRoutingProfile":                                  func(r Record) Record { return &VpcEffectiveRoutingProfile{r} },
+	"VpcInactiveVniReleaseRequest":                                func(r Record) Record { return &VpcInactiveVniReleaseRequest{r} },
+	"VpcInactiveVniReleaseResult":                                 func(r Record) Record { return &VpcInactiveVniReleaseResult{r} },
 	"VpcPeering":                                                  func(r Record) Record { return &VpcPeering{r} },
 	"VpcPeeringCreateRequest":                                     func(r Record) Record { return &VpcPeeringCreateRequest{r} },
 	"VpcPeeringTenantSummary":                                     func(r Record) Record { return &VpcPeeringTenantSummary{r} },
 	"VpcPeeringVpcSummary":                                        func(r Record) Record { return &VpcPeeringVpcSummary{r} },
 	"VpcPrefix":                                                   func(r Record) Record { return &VpcPrefix{r} },
 	"VpcPrefixCreateRequest":                                      func(r Record) Record { return &VpcPrefixCreateRequest{r} },
+	"VpcPrefixCreateRequestAlternative1":                          func(r Record) Record { return &VpcPrefixCreateRequestAlternative1{r} },
+	"VpcPrefixCreateRequestAlternative2":                          func(r Record) Record { return &VpcPrefixCreateRequestAlternative2{r} },
 	"VpcPrefixUpdateRequest":                                      func(r Record) Record { return &VpcPrefixUpdateRequest{r} },
+	"VpcRetainedVniAllocation":                                    func(r Record) Record { return &VpcRetainedVniAllocation{r} },
 	"VpcRouteTarget":                                              func(r Record) Record { return &VpcRouteTarget{r} },
 	"VpcRoutingProfileOverrides":                                  func(r Record) Record { return &VpcRoutingProfileOverrides{r} },
+	"VpcRoutingProfileUpdateRequest":                              func(r Record) Record { return &VpcRoutingProfileUpdateRequest{r} },
+	"VpcRoutingState":                                             func(r Record) Record { return &VpcRoutingState{r} },
+	"VpcRoutingStateRetainedAllocation":                           func(r Record) Record { return &VpcRoutingStateRetainedAllocation{r} },
 	"VpcUpdateRequest":                                            func(r Record) Record { return &VpcUpdateRequest{r} },
 	"VpcUpdateRequestRoutingProfileOverrides":                     func(r Record) Record { return &VpcUpdateRequestRoutingProfileOverrides{r} },
 	"VpcVirtualizationUpdateRequest":                              func(r Record) Record { return &VpcVirtualizationUpdateRequest{r} },
@@ -3061,6 +3661,7 @@ var generatedNames = []string{
 	"AdvanceTaskRunOperationRequest",
 	"AdvanceTaskRunRequest",
 	"AdvanceTaskRunResponse",
+	"AggregateHealth",
 	"Allocation",
 	"AllocationConstraint",
 	"AllocationConstraintCreateRequest",
@@ -3068,6 +3669,7 @@ var generatedNames = []string{
 	"AllocationCreateRequest",
 	"AllocationUpdateRequest",
 	"AuditEntry",
+	"AuditEntryBody",
 	"AuditEntryExtraData",
 	"BMCCredential",
 	"BMCCredentialRequest",
@@ -3079,10 +3681,12 @@ var generatedNames = []string{
 	"BatchCreateInstanceRequest",
 	"BatchCreateInstanceResponse",
 	"BatchInstanceCreateRequest",
+	"BatchNVLinkDomainFirmwareUpdateRequest",
 	"BatchRackFirmwareUpdateRequest",
 	"BatchTrayFirmwareUpdateRequest",
 	"BatchUpdateExpectedMachinesRequest",
 	"BatchUpdateExpectedMachinesResponse",
+	"BatchUpdateNVLinkDomainPowerStateRequest",
 	"BatchUpdateRackPowerStateRequest",
 	"BatchUpdateTrayPowerStateRequest",
 	"BringUpRackRequest",
@@ -3106,6 +3710,8 @@ var generatedNames = []string{
 	"CreateExpectedMachineResponse",
 	"CreateExpectedPowerShelfRequest",
 	"CreateExpectedPowerShelfResponse",
+	"CreateExpectedRackGroupRequest",
+	"CreateExpectedRackGroupResponse",
 	"CreateExpectedRackRequest",
 	"CreateExpectedRackResponse",
 	"CreateExpectedSwitchRequest",
@@ -3136,10 +3742,14 @@ var generatedNames = []string{
 	"CreateOrUpdateHostFirmwareConfigResponse",
 	"CreateOrUpdateMachineHealthReportRequest",
 	"CreateOrUpdateMachineHealthReportResponse",
+	"CreateOrUpdateRackHealthReportRequest",
+	"CreateOrUpdateRackHealthReportResponse",
 	"CreateOrUpdateTenantIdentityConfigRequest",
 	"CreateOrUpdateTenantIdentityConfigResponse",
 	"CreateOrUpdateTenantIdentityTokenDelegationRequest",
 	"CreateOrUpdateTenantIdentityTokenDelegationResponse",
+	"CreateOrUpdateTrayHealthReportRequest",
+	"CreateOrUpdateTrayHealthReportResponse",
 	"CreateRuleOperationRequest",
 	"CreateRuleRequest",
 	"CreateRuleResponse",
@@ -3149,6 +3759,8 @@ var generatedNames = []string{
 	"CreateSiteResponse",
 	"CreateSkuRequest",
 	"CreateSkuResponse",
+	"CreateSpectrumxPartitionRequest",
+	"CreateSpectrumxPartitionResponse",
 	"CreateSshKeyGroupRequest",
 	"CreateSshKeyGroupResponse",
 	"CreateSshKeyRequest",
@@ -3172,8 +3784,18 @@ var generatedNames = []string{
 	"CredentialRotationRequest",
 	"CredentialRotationResult",
 	"CredentialRotationStatus",
+	"DecommissionMachineRequest",
+	"DecommissionMachineResponse",
+	"DeleteAllExpectedMachineRequest",
+	"DeleteAllExpectedMachineResponse",
+	"DeleteAllExpectedPowerShelfRequest",
+	"DeleteAllExpectedPowerShelfResponse",
+	"DeleteAllExpectedRackGroupRequest",
+	"DeleteAllExpectedRackGroupResponse",
 	"DeleteAllExpectedRackRequest",
 	"DeleteAllExpectedRackResponse",
+	"DeleteAllExpectedSwitchRequest",
+	"DeleteAllExpectedSwitchResponse",
 	"DeleteAllocationRequest",
 	"DeleteAllocationResponse",
 	"DeleteDpuExtensionServiceRequest",
@@ -3184,6 +3806,8 @@ var generatedNames = []string{
 	"DeleteExpectedMachineResponse",
 	"DeleteExpectedPowerShelfRequest",
 	"DeleteExpectedPowerShelfResponse",
+	"DeleteExpectedRackGroupRequest",
+	"DeleteExpectedRackGroupResponse",
 	"DeleteExpectedRackRequest",
 	"DeleteExpectedRackResponse",
 	"DeleteExpectedSwitchRequest",
@@ -3214,12 +3838,16 @@ var generatedNames = []string{
 	"DeleteNvlinkLogicalPartitionResponse",
 	"DeleteOperatingSystemRequest",
 	"DeleteOperatingSystemResponse",
+	"DeleteRackHealthReportRequest",
+	"DeleteRackHealthReportResponse",
 	"DeleteRuleRequest",
 	"DeleteRuleResponse",
 	"DeleteSiteRequest",
 	"DeleteSiteResponse",
 	"DeleteSkuRequest",
 	"DeleteSkuResponse",
+	"DeleteSpectrumxPartitionRequest",
+	"DeleteSpectrumxPartitionResponse",
 	"DeleteSshKeyGroupRequest",
 	"DeleteSshKeyGroupResponse",
 	"DeleteSshKeyRequest",
@@ -3232,6 +3860,8 @@ var generatedNames = []string{
 	"DeleteTenantIdentityConfigResponse",
 	"DeleteTenantIdentityTokenDelegationRequest",
 	"DeleteTenantIdentityTokenDelegationResponse",
+	"DeleteTrayHealthReportRequest",
+	"DeleteTrayHealthReportResponse",
 	"DeleteVpcPeeringRequest",
 	"DeleteVpcPeeringResponse",
 	"DeleteVpcPrefixRequest",
@@ -3242,35 +3872,62 @@ var generatedNames = []string{
 	"DeviceCredentialRotationStatus",
 	"DpuExtensionService",
 	"DpuExtensionServiceCreateRequest",
+	"DpuExtensionServiceCreateRequestData",
 	"DpuExtensionServiceCredentials",
 	"DpuExtensionServiceDeployment",
 	"DpuExtensionServiceDeploymentRequest",
+	"DpuExtensionServiceDpfHelmChartData",
+	"DpuExtensionServiceDpfHelmChartIntOrString",
+	"DpuExtensionServiceDpfHelmChartRollingUpdate",
+	"DpuExtensionServiceDpfHelmChartRollingUpdateMaxSurge",
+	"DpuExtensionServiceDpfHelmChartRollingUpdateMaxUnavailable",
+	"DpuExtensionServiceDpfHelmChartSecurity",
+	"DpuExtensionServiceDpfHelmChartServiceDaemonSet",
+	"DpuExtensionServiceDpfHelmChartUpdateStrategy",
 	"DpuExtensionServiceObservability",
 	"DpuExtensionServiceObservabilityConfig",
 	"DpuExtensionServiceObservabilityLogging",
 	"DpuExtensionServiceObservabilityPrometheus",
 	"DpuExtensionServiceSummary",
 	"DpuExtensionServiceUpdateRequest",
+	"DpuExtensionServiceUpdateRequestData",
 	"DpuExtensionServiceVersionInfo",
 	"DpuInterfaceConfig",
 	"DpuMachine",
 	"DpuMachineInterface",
 	"DpuMachineSoftwareComponent",
+	"DpuMachineSummary",
+	"DpuMachineSummaryBmcInfo",
+	"DpuMachineSummaryDmiData",
+	"DpuMachineSummaryDpuNetworkConfig",
+	"DpuMachineSummaryHealth",
+	"DpuMachineSummaryPlacementInRack",
 	"DpuNetworkConfig",
 	"DpuReprovisionRequest",
 	"EndpointExplorationReport",
 	"ExpectedMachine",
 	"ExpectedMachineCreateRequest",
+	"ExpectedMachineList",
 	"ExpectedMachineUpdateRequest",
 	"ExpectedPowerShelf",
 	"ExpectedPowerShelfCreateRequest",
+	"ExpectedPowerShelfList",
 	"ExpectedPowerShelfUpdateRequest",
 	"ExpectedRack",
 	"ExpectedRackCreateRequest",
+	"ExpectedRackGroup",
+	"ExpectedRackGroupCreateRequest",
+	"ExpectedRackGroupList",
+	"ExpectedRackGroupMember",
+	"ExpectedRackGroupRack",
+	"ExpectedRackGroupSite",
+	"ExpectedRackGroupUpdateRequest",
+	"ExpectedRackGroupUpdateRequestLabels",
 	"ExpectedRackList",
 	"ExpectedRackUpdateRequest",
 	"ExpectedSwitch",
 	"ExpectedSwitchCreateRequest",
+	"ExpectedSwitchList",
 	"ExpectedSwitchUpdateRequest",
 	"ExploredBootOption",
 	"ExploredBootOrder",
@@ -3292,6 +3949,11 @@ var generatedNames = []string{
 	"ExploredService",
 	"ExploredSystemStatus",
 	"FieldDiff",
+	"FirmwareAuthenticationData",
+	"FirmwareUpdateNvlinkDomainRequest",
+	"FirmwareUpdateNvlinkDomainResponse",
+	"FirmwareUpdateNvlinkDomainsRequest",
+	"FirmwareUpdateNvlinkDomainsResponse",
 	"FirmwareUpdateRackRequest",
 	"FirmwareUpdateRackResponse",
 	"FirmwareUpdateRacksRequest",
@@ -3310,10 +3972,18 @@ var generatedNames = []string{
 	"GetAllDerivedIpblockResponse",
 	"GetAllDpuExtensionServiceRequest",
 	"GetAllDpuExtensionServiceResponse",
+	"GetAllDpuMachinesRequest",
+	"GetAllDpuMachinesResponse",
+	"GetAllExpectedMachineLabelKeysRequest",
+	"GetAllExpectedMachineLabelKeysResponse",
+	"GetAllExpectedMachineLabelValuesRequest",
+	"GetAllExpectedMachineLabelValuesResponse",
 	"GetAllExpectedMachineRequest",
 	"GetAllExpectedMachineResponse",
 	"GetAllExpectedPowerShelfRequest",
 	"GetAllExpectedPowerShelfResponse",
+	"GetAllExpectedRackGroupRequest",
+	"GetAllExpectedRackGroupResponse",
 	"GetAllExpectedRackRequest",
 	"GetAllExpectedRackResponse",
 	"GetAllExpectedSwitchRequest",
@@ -3340,6 +4010,10 @@ var generatedNames = []string{
 	"GetAllMachineCapabilitiesResponse",
 	"GetAllMachineHealthReportRequest",
 	"GetAllMachineHealthReportResponse",
+	"GetAllMachineLabelKeysRequest",
+	"GetAllMachineLabelKeysResponse",
+	"GetAllMachineLabelValuesRequest",
+	"GetAllMachineLabelValuesResponse",
 	"GetAllMachineRequest",
 	"GetAllMachineResponse",
 	"GetAllMachineValidationResultsRequest",
@@ -3352,12 +4026,16 @@ var generatedNames = []string{
 	"GetAllMeasuredBootTrustedProfileResponse",
 	"GetAllNetworkSecurityGroupRequest",
 	"GetAllNetworkSecurityGroupResponse",
+	"GetAllNvlinkDomainRequest",
+	"GetAllNvlinkDomainResponse",
 	"GetAllNvlinkInterfaceRequest",
 	"GetAllNvlinkInterfaceResponse",
 	"GetAllNvlinkLogicalPartitionRequest",
 	"GetAllNvlinkLogicalPartitionResponse",
 	"GetAllOperatingSystemRequest",
 	"GetAllOperatingSystemResponse",
+	"GetAllRackHealthReportRequest",
+	"GetAllRackHealthReportResponse",
 	"GetAllRackRequest",
 	"GetAllRackResponse",
 	"GetAllSiteExplorerEndpointRequest",
@@ -3366,6 +4044,8 @@ var generatedNames = []string{
 	"GetAllSiteResponse",
 	"GetAllSkuRequest",
 	"GetAllSkuResponse",
+	"GetAllSpectrumxPartitionRequest",
+	"GetAllSpectrumxPartitionResponse",
 	"GetAllSshKeyGroupRequest",
 	"GetAllSshKeyGroupResponse",
 	"GetAllSshKeyRequest",
@@ -3376,8 +4056,12 @@ var generatedNames = []string{
 	"GetAllTaskRunResponse",
 	"GetAllTaskRunTargetRequest",
 	"GetAllTaskRunTargetResponse",
+	"GetAllTasksRequest",
+	"GetAllTasksResponse",
 	"GetAllTenantAccountRequest",
 	"GetAllTenantAccountResponse",
+	"GetAllTrayHealthReportRequest",
+	"GetAllTrayHealthReportResponse",
 	"GetAllTrayRequest",
 	"GetAllTrayResponse",
 	"GetAllVpcPeeringRequest",
@@ -3400,18 +4084,24 @@ var generatedNames = []string{
 	"GetCurrentServiceAccountResponse",
 	"GetCurrentTenantRequest",
 	"GetCurrentTenantResponse",
+	"GetCurrentTenantRoutingProfileRequest",
+	"GetCurrentTenantRoutingProfileResponse",
 	"GetCurrentTenantStatsRequest",
 	"GetCurrentTenantStatsResponse",
 	"GetDpuExtensionServiceRequest",
 	"GetDpuExtensionServiceResponse",
 	"GetDpuExtensionServiceVersionRequest",
 	"GetDpuExtensionServiceVersionResponse",
+	"GetDpuMachineRequest",
+	"GetDpuMachineResponse",
 	"GetDpuMachinesRequest",
 	"GetDpuMachinesResponse",
 	"GetExpectedMachineRequest",
 	"GetExpectedMachineResponse",
 	"GetExpectedPowerShelfRequest",
 	"GetExpectedPowerShelfResponse",
+	"GetExpectedRackGroupRequest",
+	"GetExpectedRackGroupResponse",
 	"GetExpectedRackRequest",
 	"GetExpectedRackResponse",
 	"GetExpectedSwitchRequest",
@@ -3446,6 +4136,8 @@ var generatedNames = []string{
 	"GetMetadataResponse",
 	"GetNetworkSecurityGroupRequest",
 	"GetNetworkSecurityGroupResponse",
+	"GetNvlinkDomainRequest",
+	"GetNvlinkDomainResponse",
 	"GetNvlinkLogicalPartitionRequest",
 	"GetNvlinkLogicalPartitionResponse",
 	"GetOpenidConfigurationRequest",
@@ -3464,6 +4156,8 @@ var generatedNames = []string{
 	"GetSiteStatusHistoryResponse",
 	"GetSkuRequest",
 	"GetSkuResponse",
+	"GetSpectrumxPartitionRequest",
+	"GetSpectrumxPartitionResponse",
 	"GetSpiffeJwksRequest",
 	"GetSpiffeJwksResponse",
 	"GetSshKeyGroupRequest",
@@ -3496,6 +4190,10 @@ var generatedNames = []string{
 	"GetVpcPrefixResponse",
 	"GetVpcRequest",
 	"GetVpcResponse",
+	"GetVpcRoutingProfileRequest",
+	"GetVpcRoutingProfileResponse",
+	"HealthProbeAlert",
+	"HealthProbeSuccess",
 	"HostFirmwareArtifact",
 	"HostFirmwareComponent",
 	"HostFirmwareComponentConfig",
@@ -3515,6 +4213,7 @@ var generatedNames = []string{
 	"InstanceCountByStatus",
 	"InstanceCreateRequest",
 	"InstanceDeleteRequest",
+	"InstanceSpectrumXAttachmentCreateOrUpdateRequest",
 	"InstanceType",
 	"InstanceTypeAllocationStats",
 	"InstanceTypeCapabilityCreateRequest",
@@ -3584,6 +4283,8 @@ var generatedNames = []string{
 	"Metadata",
 	"NICoAPIError",
 	"NICoAPIErrorData",
+	"NVLinkDomain",
+	"NVLinkDomainFirmwareUpdateRequest",
 	"NVLinkInterface",
 	"NVLinkInterfaceCreateOrUpdateRequest",
 	"NVLinkLogicalPartition",
@@ -3608,7 +4309,12 @@ var generatedNames = []string{
 	"PaginationMetadata",
 	"PauseTaskRunRequest",
 	"PauseTaskRunResponse",
+	"PerComponentFirmwareAuthenticationData",
 	"PlacementInRack",
+	"PowerControlNvlinkDomainRequest",
+	"PowerControlNvlinkDomainResponse",
+	"PowerControlNvlinkDomainsRequest",
+	"PowerControlNvlinkDomainsResponse",
 	"PowerControlRackRequest",
 	"PowerControlRackResponse",
 	"PowerControlRacksRequest",
@@ -3619,15 +4325,36 @@ var generatedNames = []string{
 	"PowerControlTraysResponse",
 	"Rack",
 	"RackComponent",
+	"RackComponentHealth",
 	"RackFilter",
+	"RackHealth",
+	"RackHealthReportEntryRequest",
 	"RackLocation",
 	"RackValidationResult",
+	"ReencryptTenantIdentitySecretsRequest",
+	"ReencryptTenantIdentitySecretsResponse",
+	"ReleaseVpcInactiveVniRequest",
+	"ReleaseVpcInactiveVniResponse",
+	"ReplaceAllExpectedMachineRequest",
+	"ReplaceAllExpectedMachineResponse",
+	"ReplaceAllExpectedPowerShelfRequest",
+	"ReplaceAllExpectedPowerShelfResponse",
+	"ReplaceAllExpectedRackGroupLegacyRequest",
+	"ReplaceAllExpectedRackGroupLegacyResponse",
+	"ReplaceAllExpectedRackGroupRequest",
+	"ReplaceAllExpectedRackGroupResponse",
+	"ReplaceAllExpectedRackLegacyRequest",
+	"ReplaceAllExpectedRackLegacyResponse",
 	"ReplaceAllExpectedRackRequest",
 	"ReplaceAllExpectedRackResponse",
+	"ReplaceAllExpectedSwitchRequest",
+	"ReplaceAllExpectedSwitchResponse",
 	"ReprovisionMachineDpuRequest",
 	"ReprovisionMachineDpuResponse",
 	"ResetMachineBmcRequest",
 	"ResetMachineBmcResponse",
+	"ResetMachineChassisRequest",
+	"ResetMachineChassisResponse",
 	"ResolvedNetworkSecurityGroupRule",
 	"ResumeTaskRunRequest",
 	"ResumeTaskRunResponse",
@@ -3664,6 +4391,10 @@ var generatedNames = []string{
 	"SkuStorage",
 	"SkuTpm",
 	"SkuUpdateRequest",
+	"SpectrumXAttachment",
+	"SpectrumXPartition",
+	"SpectrumXPartitionCreateRequest",
+	"SpectrumXPartitionSummary",
 	"SshKey",
 	"SshKeyCreateRequest",
 	"SshKeyGroup",
@@ -3707,6 +4438,7 @@ var generatedNames = []string{
 	"TaskRunStats",
 	"TaskRunStatsObject",
 	"TaskRunTarget",
+	"TaskStats",
 	"Tenant",
 	"TenantAccount",
 	"TenantAccountCountByStatus",
@@ -3722,15 +4454,21 @@ var generatedNames = []string{
 	"TenantIdentityConfigCreateOrUpdateRequestWithoutKeyRotation",
 	"TenantIdentityJWKS",
 	"TenantIdentityJWKSKeysItem",
+	"TenantIdentityReencryptFailure",
+	"TenantIdentityReencryptSecretsRequest",
+	"TenantIdentityReencryptSecretsResponse",
 	"TenantIdentitySigningKey",
 	"TenantIdentityTokenDelegation",
 	"TenantIdentityTokenDelegationCreateOrUpdateRequest",
 	"TenantInstanceTypeAllocationStats",
 	"TenantInstanceTypeStats",
+	"TenantRoutingProfile",
 	"TenantStats",
 	"TenantSummary",
 	"Tray",
 	"TrayFilter",
+	"TrayHealth",
+	"TrayHealthReportEntryRequest",
 	"TrayPosition",
 	"UEFICredential",
 	"UEFICredentialRequest",
@@ -3744,6 +4482,8 @@ var generatedNames = []string{
 	"UpdateExpectedMachineResponse",
 	"UpdateExpectedPowerShelfRequest",
 	"UpdateExpectedPowerShelfResponse",
+	"UpdateExpectedRackGroupRequest",
+	"UpdateExpectedRackGroupResponse",
 	"UpdateExpectedRackRequest",
 	"UpdateExpectedRackResponse",
 	"UpdateExpectedSwitchRequest",
@@ -3785,6 +4525,8 @@ var generatedNames = []string{
 	"UpdateVpcPrefixResponse",
 	"UpdateVpcRequest",
 	"UpdateVpcResponse",
+	"UpdateVpcRoutingProfileRequest",
+	"UpdateVpcRoutingProfileResponse",
 	"UpdateVpcVirtualizationRequest",
 	"UpdateVpcVirtualizationResponse",
 	"User",
@@ -3802,15 +4544,23 @@ var generatedNames = []string{
 	"VpcCreateRequest",
 	"VpcCreateRequestRoutingProfileOverrides",
 	"VpcEffectiveRoutingProfile",
+	"VpcInactiveVniReleaseRequest",
+	"VpcInactiveVniReleaseResult",
 	"VpcPeering",
 	"VpcPeeringCreateRequest",
 	"VpcPeeringTenantSummary",
 	"VpcPeeringVpcSummary",
 	"VpcPrefix",
 	"VpcPrefixCreateRequest",
+	"VpcPrefixCreateRequestAlternative1",
+	"VpcPrefixCreateRequestAlternative2",
 	"VpcPrefixUpdateRequest",
+	"VpcRetainedVniAllocation",
 	"VpcRouteTarget",
 	"VpcRoutingProfileOverrides",
+	"VpcRoutingProfileUpdateRequest",
+	"VpcRoutingState",
+	"VpcRoutingStateRetainedAllocation",
 	"VpcUpdateRequest",
 	"VpcUpdateRequestRoutingProfileOverrides",
 	"VpcVirtualizationUpdateRequest",

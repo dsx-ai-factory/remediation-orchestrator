@@ -37,8 +37,8 @@ func TestRESTCatalogAndDocumentation(t *testing.T) {
 			count++
 		}
 	}
-	if got := count; got != 218 {
-		t.Fatalf("registered %d activities, want 218", got)
+	if got := count; got != 263 {
+		t.Fatalf("registered %d activities, want 263", got)
 	}
 	docs, err := scriptrt.GenerateModuleDocs(rt, scriptrt.MarkdownDocGenerator())
 	if err != nil {

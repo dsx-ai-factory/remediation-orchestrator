@@ -13,6 +13,7 @@ import (
 	proto "google.golang.org/protobuf/proto"
 	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	emptypb "google.golang.org/protobuf/types/known/emptypb"
+	fieldmaskpb "google.golang.org/protobuf/types/known/fieldmaskpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 
 	scriptrt "github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -87,6 +88,9 @@ type OperatingSystemId struct{ Message }
 
 // PowerShelfId exposes common.PowerShelfId to Starlark without losing protobuf field presence.
 type PowerShelfId struct{ Message }
+
+// RackGroupId exposes common.RackGroupId to Starlark without losing protobuf field presence.
+type RackGroupId struct{ Message }
 
 // RackHardwareType exposes common.RackHardwareType to Starlark without losing protobuf field presence.
 type RackHardwareType struct{ Message }
@@ -190,6 +194,18 @@ type AdminBmcResetRequest struct{ Message }
 // AdminBmcResetResponse exposes forge.AdminBmcResetResponse to Starlark without losing protobuf field presence.
 type AdminBmcResetResponse struct{ Message }
 
+// AdminChassisResetRequest exposes forge.AdminChassisResetRequest to Starlark without losing protobuf field presence.
+type AdminChassisResetRequest struct{ Message }
+
+// AdminChassisResetResponse exposes forge.AdminChassisResetResponse to Starlark without losing protobuf field presence.
+type AdminChassisResetResponse struct{ Message }
+
+// AdminFindReservedAddressesRequest exposes forge.AdminFindReservedAddressesRequest to Starlark without losing protobuf field presence.
+type AdminFindReservedAddressesRequest struct{ Message }
+
+// AdminFindReservedAddressesResponse exposes forge.AdminFindReservedAddressesResponse to Starlark without losing protobuf field presence.
+type AdminFindReservedAddressesResponse struct{ Message }
+
 // AdminForceDeleteMachineRequest exposes forge.AdminForceDeleteMachineRequest to Starlark without losing protobuf field presence.
 type AdminForceDeleteMachineRequest struct{ Message }
 
@@ -219,6 +235,18 @@ type AdminPowerControlRequest struct{ Message }
 
 // AdminPowerControlResponse exposes forge.AdminPowerControlResponse to Starlark without losing protobuf field presence.
 type AdminPowerControlResponse struct{ Message }
+
+// AdminReleaseReservedAddressesRequest exposes forge.AdminReleaseReservedAddressesRequest to Starlark without losing protobuf field presence.
+type AdminReleaseReservedAddressesRequest struct{ Message }
+
+// AdminReleaseReservedAddressesResponse exposes forge.AdminReleaseReservedAddressesResponse to Starlark without losing protobuf field presence.
+type AdminReleaseReservedAddressesResponse struct{ Message }
+
+// AdminReservedAddressIdList exposes forge.AdminReservedAddressIdList to Starlark without losing protobuf field presence.
+type AdminReservedAddressIdList struct{ Message }
+
+// AdminReservedAddressesByIdsRequest exposes forge.AdminReservedAddressesByIdsRequest to Starlark without losing protobuf field presence.
+type AdminReservedAddressesByIdsRequest struct{ Message }
 
 // AppliedRemediation exposes forge.AppliedRemediation to Starlark without losing protobuf field presence.
 type AppliedRemediation struct{ Message }
@@ -271,6 +299,18 @@ type AttestQuoteRequest struct{ Message }
 // AttestQuoteResponse exposes forge.AttestQuoteResponse to Starlark without losing protobuf field presence.
 type AttestQuoteResponse struct{ Message }
 
+// AttestationCoverageEntry exposes forge.AttestationCoverageEntry to Starlark without losing protobuf field presence.
+type AttestationCoverageEntry struct{ Message }
+
+// AttestationProfile exposes forge.AttestationProfile to Starlark without losing protobuf field presence.
+type AttestationProfile struct{ Message }
+
+// AttesterSelection exposes forge.AttesterSelection to Starlark without losing protobuf field presence.
+type AttesterSelection struct{ Message }
+
+// AttesterSet exposes forge.AttesterSet to Starlark without losing protobuf field presence.
+type AttesterSet struct{ Message }
+
 // AvailableHostFirmware exposes forge.AvailableHostFirmware to Starlark without losing protobuf field presence.
 type AvailableHostFirmware struct{ Message }
 
@@ -291,6 +331,12 @@ type BatchInstanceAllocationRequest struct{ Message }
 
 // BatchInstanceAllocationResponse exposes forge.BatchInstanceAllocationResponse to Starlark without losing protobuf field presence.
 type BatchInstanceAllocationResponse struct{ Message }
+
+// BatchInstanceReleaseRequest exposes forge.BatchInstanceReleaseRequest to Starlark without losing protobuf field presence.
+type BatchInstanceReleaseRequest struct{ Message }
+
+// BatchInstanceReleaseResponse exposes forge.BatchInstanceReleaseResponse to Starlark without losing protobuf field presence.
+type BatchInstanceReleaseResponse struct{ Message }
 
 // BmcCredentialRotationRequest exposes forge.BmcCredentialRotationRequest to Starlark without losing protobuf field presence.
 type BmcCredentialRotationRequest struct{ Message }
@@ -355,6 +401,9 @@ type ComponentConfigureSwitchCertificateRequest struct{ Message }
 // ComponentConfigureSwitchCertificateResponse exposes forge.ComponentConfigureSwitchCertificateResponse to Starlark without losing protobuf field presence.
 type ComponentConfigureSwitchCertificateResponse struct{ Message }
 
+// ComponentIdMatch exposes forge.ComponentIdMatch to Starlark without losing protobuf field presence.
+type ComponentIdMatch struct{ Message }
+
 // ComponentInventoryEntry exposes forge.ComponentInventoryEntry to Starlark without losing protobuf field presence.
 type ComponentInventoryEntry struct{ Message }
 
@@ -396,6 +445,9 @@ type ControllerStateSourceReference struct{ Message }
 
 // CopyBfbToDpuRshimRequest exposes forge.CopyBfbToDpuRshimRequest to Starlark without losing protobuf field presence.
 type CopyBfbToDpuRshimRequest struct{ Message }
+
+// CreateAttestationProfileRequest exposes forge.CreateAttestationProfileRequest to Starlark without losing protobuf field presence.
+type CreateAttestationProfileRequest struct{ Message }
 
 // CreateBmcUserRequest exposes forge.CreateBmcUserRequest to Starlark without losing protobuf field presence.
 type CreateBmcUserRequest struct{ Message }
@@ -480,6 +532,30 @@ type DPFStateResponse_DPFState struct{ Message }
 
 // DPUServiceSyncReleaseResult exposes forge.DPUServiceSyncReleaseResult to Starlark without losing protobuf field presence.
 type DPUServiceSyncReleaseResult struct{ Message }
+
+// DecommissionManagedHostRequest exposes forge.DecommissionManagedHostRequest to Starlark without losing protobuf field presence.
+type DecommissionManagedHostRequest struct{ Message }
+
+// DecommissionManagedHostResponse exposes forge.DecommissionManagedHostResponse to Starlark without losing protobuf field presence.
+type DecommissionManagedHostResponse struct{ Message }
+
+// DecommissionPowerShelfRequest exposes forge.DecommissionPowerShelfRequest to Starlark without losing protobuf field presence.
+type DecommissionPowerShelfRequest struct{ Message }
+
+// DecommissionPowerShelfResponse exposes forge.DecommissionPowerShelfResponse to Starlark without losing protobuf field presence.
+type DecommissionPowerShelfResponse struct{ Message }
+
+// DecommissionSwitchRequest exposes forge.DecommissionSwitchRequest to Starlark without losing protobuf field presence.
+type DecommissionSwitchRequest struct{ Message }
+
+// DecommissionSwitchResponse exposes forge.DecommissionSwitchResponse to Starlark without losing protobuf field presence.
+type DecommissionSwitchResponse struct{ Message }
+
+// DeleteAttestationProfileRequest exposes forge.DeleteAttestationProfileRequest to Starlark without losing protobuf field presence.
+type DeleteAttestationProfileRequest struct{ Message }
+
+// DeleteAttestationProfileResponse exposes forge.DeleteAttestationProfileResponse to Starlark without losing protobuf field presence.
+type DeleteAttestationProfileResponse struct{ Message }
 
 // DeleteAttribution exposes forge.DeleteAttribution to Starlark without losing protobuf field presence.
 type DeleteAttribution struct{ Message }
@@ -739,6 +815,30 @@ type ExpectedPowerShelfRequest struct{ Message }
 // ExpectedRack exposes forge.ExpectedRack to Starlark without losing protobuf field presence.
 type ExpectedRack struct{ Message }
 
+// ExpectedRackGroup exposes forge.ExpectedRackGroup to Starlark without losing protobuf field presence.
+type ExpectedRackGroup struct{ Message }
+
+// ExpectedRackGroupIdList exposes forge.ExpectedRackGroupIdList to Starlark without losing protobuf field presence.
+type ExpectedRackGroupIdList struct{ Message }
+
+// ExpectedRackGroupList exposes forge.ExpectedRackGroupList to Starlark without losing protobuf field presence.
+type ExpectedRackGroupList struct{ Message }
+
+// ExpectedRackGroupMember exposes forge.ExpectedRackGroupMember to Starlark without losing protobuf field presence.
+type ExpectedRackGroupMember struct{ Message }
+
+// ExpectedRackGroupRack exposes forge.ExpectedRackGroupRack to Starlark without losing protobuf field presence.
+type ExpectedRackGroupRack struct{ Message }
+
+// ExpectedRackGroupRequest exposes forge.ExpectedRackGroupRequest to Starlark without losing protobuf field presence.
+type ExpectedRackGroupRequest struct{ Message }
+
+// ExpectedRackGroupSearchFilter exposes forge.ExpectedRackGroupSearchFilter to Starlark without losing protobuf field presence.
+type ExpectedRackGroupSearchFilter struct{ Message }
+
+// ExpectedRackGroupsByIdsRequest exposes forge.ExpectedRackGroupsByIdsRequest to Starlark without losing protobuf field presence.
+type ExpectedRackGroupsByIdsRequest struct{ Message }
+
 // ExpectedRackList exposes forge.ExpectedRackList to Starlark without losing protobuf field presence.
 type ExpectedRackList struct{ Message }
 
@@ -933,6 +1033,12 @@ type ForgeScoutErrorReport struct{ Message }
 
 // ForgeScoutErrorReportResult exposes forge.ForgeScoutErrorReportResult to Starlark without losing protobuf field presence.
 type ForgeScoutErrorReportResult struct{ Message }
+
+// GetAttestationCoverageResponse exposes forge.GetAttestationCoverageResponse to Starlark without losing protobuf field presence.
+type GetAttestationCoverageResponse struct{ Message }
+
+// GetAttestationProfileRequest exposes forge.GetAttestationProfileRequest to Starlark without losing protobuf field presence.
+type GetAttestationProfileRequest struct{ Message }
 
 // GetBmcCredentialsRequest exposes forge.GetBmcCredentialsRequest to Starlark without losing protobuf field presence.
 type GetBmcCredentialsRequest struct{ Message }
@@ -1291,6 +1397,9 @@ type InstancePowerRequest struct{ Message }
 // InstancePowerResult exposes forge.InstancePowerResult to Starlark without losing protobuf field presence.
 type InstancePowerResult struct{ Message }
 
+// InstanceReleaseOutcome exposes forge.InstanceReleaseOutcome to Starlark without losing protobuf field presence.
+type InstanceReleaseOutcome struct{ Message }
+
 // InstanceReleaseRequest exposes forge.InstanceReleaseRequest to Starlark without losing protobuf field presence.
 type InstanceReleaseRequest struct{ Message }
 
@@ -1348,8 +1457,14 @@ type InterfaceDeleteQuery struct{ Message }
 // InterfaceList exposes forge.InterfaceList to Starlark without losing protobuf field presence.
 type InterfaceList struct{ Message }
 
+// InterfaceLldp exposes forge.InterfaceLldp to Starlark without losing protobuf field presence.
+type InterfaceLldp struct{ Message }
+
 // InterfaceSearchQuery exposes forge.InterfaceSearchQuery to Starlark without losing protobuf field presence.
 type InterfaceSearchQuery struct{ Message }
+
+// IpAddress exposes forge.IpAddress to Starlark without losing protobuf field presence.
+type IpAddress struct{ Message }
 
 // IpAddressMatch exposes forge.IpAddressMatch to Starlark without losing protobuf field presence.
 type IpAddressMatch struct{ Message }
@@ -1426,6 +1541,9 @@ type LinkedExpectedSwitch struct{ Message }
 // LinkedExpectedSwitchList exposes forge.LinkedExpectedSwitchList to Starlark without losing protobuf field presence.
 type LinkedExpectedSwitchList struct{ Message }
 
+// ListAttestationProfilesResponse exposes forge.ListAttestationProfilesResponse to Starlark without losing protobuf field presence.
+type ListAttestationProfilesResponse struct{ Message }
+
 // ListComponentFirmwareVersionsRequest exposes forge.ListComponentFirmwareVersionsRequest to Starlark without losing protobuf field presence.
 type ListComponentFirmwareVersionsRequest struct{ Message }
 
@@ -1474,6 +1592,12 @@ type ListResourcePoolsRequest struct{ Message }
 // ListSwitchHealthReportsRequest exposes forge.ListSwitchHealthReportsRequest to Starlark without losing protobuf field presence.
 type ListSwitchHealthReportsRequest struct{ Message }
 
+// LldpNeighborReport exposes forge.LldpNeighborReport to Starlark without losing protobuf field presence.
+type LldpNeighborReport struct{ Message }
+
+// LldpReport exposes forge.LldpReport to Starlark without losing protobuf field presence.
+type LldpReport struct{ Message }
+
 // LockdownRequest exposes forge.LockdownRequest to Starlark without losing protobuf field presence.
 type LockdownRequest struct{ Message }
 
@@ -1485,6 +1609,9 @@ type LockdownStatusRequest struct{ Message }
 
 // MacAddressBmcIp exposes forge.MacAddressBmcIp to Starlark without losing protobuf field presence.
 type MacAddressBmcIp struct{ Message }
+
+// MacAddressList exposes forge.MacAddressList to Starlark without losing protobuf field presence.
+type MacAddressList struct{ Message }
 
 // Machine exposes forge.Machine to Starlark without losing protobuf field presence.
 type Machine struct{ Message }
@@ -1669,6 +1796,27 @@ type MachineValidationAttempt struct{ Message }
 // MachineValidationAttemptGetRequest exposes forge.MachineValidationAttemptGetRequest to Starlark without losing protobuf field presence.
 type MachineValidationAttemptGetRequest struct{ Message }
 
+// MachineValidationAttemptList exposes forge.MachineValidationAttemptList to Starlark without losing protobuf field presence.
+type MachineValidationAttemptList struct{ Message }
+
+// MachineValidationAttemptLogAppendRequest exposes forge.MachineValidationAttemptLogAppendRequest to Starlark without losing protobuf field presence.
+type MachineValidationAttemptLogAppendRequest struct{ Message }
+
+// MachineValidationAttemptLogAppendResponse exposes forge.MachineValidationAttemptLogAppendResponse to Starlark without losing protobuf field presence.
+type MachineValidationAttemptLogAppendResponse struct{ Message }
+
+// MachineValidationAttemptLogChunk exposes forge.MachineValidationAttemptLogChunk to Starlark without losing protobuf field presence.
+type MachineValidationAttemptLogChunk struct{ Message }
+
+// MachineValidationAttemptLogGetRequest exposes forge.MachineValidationAttemptLogGetRequest to Starlark without losing protobuf field presence.
+type MachineValidationAttemptLogGetRequest struct{ Message }
+
+// MachineValidationAttemptLogList exposes forge.MachineValidationAttemptLogList to Starlark without losing protobuf field presence.
+type MachineValidationAttemptLogList struct{ Message }
+
+// MachineValidationAttemptSearchFilter exposes forge.MachineValidationAttemptSearchFilter to Starlark without losing protobuf field presence.
+type MachineValidationAttemptSearchFilter struct{ Message }
+
 // MachineValidationCompletedRequest exposes forge.MachineValidationCompletedRequest to Starlark without losing protobuf field presence.
 type MachineValidationCompletedRequest struct{ Message }
 
@@ -1692,6 +1840,9 @@ type MachineValidationOnDemandRequest struct{ Message }
 
 // MachineValidationOnDemandResponse exposes forge.MachineValidationOnDemandResponse to Starlark without losing protobuf field presence.
 type MachineValidationOnDemandResponse struct{ Message }
+
+// MachineValidationPlugin exposes forge.MachineValidationPlugin to Starlark without losing protobuf field presence.
+type MachineValidationPlugin struct{ Message }
 
 // MachineValidationResult exposes forge.MachineValidationResult to Starlark without losing protobuf field presence.
 type MachineValidationResult struct{ Message }
@@ -1750,6 +1901,12 @@ type MachineValidationTestEnableDisableTestRequest struct{ Message }
 // MachineValidationTestEnableDisableTestResponse exposes forge.MachineValidationTestEnableDisableTestResponse to Starlark without losing protobuf field presence.
 type MachineValidationTestEnableDisableTestResponse struct{ Message }
 
+// MachineValidationTestFullHostApprovalRequest exposes forge.MachineValidationTestFullHostApprovalRequest to Starlark without losing protobuf field presence.
+type MachineValidationTestFullHostApprovalRequest struct{ Message }
+
+// MachineValidationTestFullHostApprovalResponse exposes forge.MachineValidationTestFullHostApprovalResponse to Starlark without losing protobuf field presence.
+type MachineValidationTestFullHostApprovalResponse struct{ Message }
+
 // MachineValidationTestNextVersionRequest exposes forge.MachineValidationTestNextVersionRequest to Starlark without losing protobuf field presence.
 type MachineValidationTestNextVersionRequest struct{ Message }
 
@@ -1803,6 +1960,18 @@ type ManagedHostNetworkStatusResponse struct{ Message }
 
 // ManagedHostQuarantineState exposes forge.ManagedHostQuarantineState to Starlark without losing protobuf field presence.
 type ManagedHostQuarantineState struct{ Message }
+
+// ManagedHostResetListRequest exposes forge.ManagedHostResetListRequest to Starlark without losing protobuf field presence.
+type ManagedHostResetListRequest struct{ Message }
+
+// ManagedHostResetListResponse exposes forge.ManagedHostResetListResponse to Starlark without losing protobuf field presence.
+type ManagedHostResetListResponse struct{ Message }
+
+// ManagedHostResetListResponse_ManagedHostResetListItem exposes forge.ManagedHostResetListResponse.ManagedHostResetListItem to Starlark without losing protobuf field presence.
+type ManagedHostResetListResponse_ManagedHostResetListItem struct{ Message }
+
+// ManagedHostResetRequest exposes forge.ManagedHostResetRequest to Starlark without losing protobuf field presence.
+type ManagedHostResetRequest struct{ Message }
 
 // Metadata exposes forge.Metadata to Starlark without losing protobuf field presence.
 type Metadata struct{ Message }
@@ -1921,9 +2090,6 @@ type NetworkSegmentSearchFilter struct{ Message }
 // NetworkSegmentStateHistoriesRequest exposes forge.NetworkSegmentStateHistoriesRequest to Starlark without losing protobuf field presence.
 type NetworkSegmentStateHistoriesRequest struct{ Message }
 
-// NetworkSegmentStateHistory exposes forge.NetworkSegmentStateHistory to Starlark without losing protobuf field presence.
-type NetworkSegmentStateHistory struct{ Message }
-
 // NetworkSegmentStatus exposes forge.NetworkSegmentStatus to Starlark without losing protobuf field presence.
 type NetworkSegmentStatus struct{ Message }
 
@@ -1935,6 +2101,9 @@ type NetworkTopologyData struct{ Message }
 
 // NetworkTopologyRequest exposes forge.NetworkTopologyRequest to Starlark without losing protobuf field presence.
 type NetworkTopologyRequest struct{ Message }
+
+// NicLockdownCredentialRotationRequest exposes forge.NicLockdownCredentialRotationRequest to Starlark without losing protobuf field presence.
+type NicLockdownCredentialRotationRequest struct{ Message }
 
 // NmxcBrowseRequest exposes forge.NmxcBrowseRequest to Starlark without losing protobuf field presence.
 type NmxcBrowseRequest struct{ Message }
@@ -1981,6 +2150,18 @@ type OsImage struct{ Message }
 // OsImageAttributes exposes forge.OsImageAttributes to Starlark without losing protobuf field presence.
 type OsImageAttributes struct{ Message }
 
+// PatchExpectedMachineRequest exposes forge.PatchExpectedMachineRequest to Starlark without losing protobuf field presence.
+type PatchExpectedMachineRequest struct{ Message }
+
+// PatchExpectedMachinesRequest exposes forge.PatchExpectedMachinesRequest to Starlark without losing protobuf field presence.
+type PatchExpectedMachinesRequest struct{ Message }
+
+// PatchExpectedPowerShelfRequest exposes forge.PatchExpectedPowerShelfRequest to Starlark without losing protobuf field presence.
+type PatchExpectedPowerShelfRequest struct{ Message }
+
+// PatchExpectedSwitchRequest exposes forge.PatchExpectedSwitchRequest to Starlark without losing protobuf field presence.
+type PatchExpectedSwitchRequest struct{ Message }
+
 // PauseExploredEndpointRemediationRequest exposes forge.PauseExploredEndpointRemediationRequest to Starlark without losing protobuf field presence.
 type PauseExploredEndpointRemediationRequest struct{ Message }
 
@@ -2016,6 +2197,9 @@ type PowerShelfDeletionRequest struct{ Message }
 
 // PowerShelfDeletionResult exposes forge.PowerShelfDeletionResult to Starlark without losing protobuf field presence.
 type PowerShelfDeletionResult struct{ Message }
+
+// PowerShelfHealthHistoriesRequest exposes forge.PowerShelfHealthHistoriesRequest to Starlark without losing protobuf field presence.
+type PowerShelfHealthHistoriesRequest struct{ Message }
 
 // PowerShelfIdList exposes forge.PowerShelfIdList to Starlark without losing protobuf field presence.
 type PowerShelfIdList struct{ Message }
@@ -2085,6 +2269,9 @@ type RackCapabilitySwitch struct{ Message }
 
 // RackConfig exposes forge.RackConfig to Starlark without losing protobuf field presence.
 type RackConfig struct{ Message }
+
+// RackHealthHistoriesRequest exposes forge.RackHealthHistoriesRequest to Starlark without losing protobuf field presence.
+type RackHealthHistoriesRequest struct{ Message }
 
 // RackIdList exposes forge.RackIdList to Starlark without losing protobuf field presence.
 type RackIdList struct{ Message }
@@ -2235,6 +2422,9 @@ type RemoveStaticAddressResponse struct{ Message }
 
 // RemoveSwitchHealthReportRequest exposes forge.RemoveSwitchHealthReportRequest to Starlark without losing protobuf field presence.
 type RemoveSwitchHealthReportRequest struct{ Message }
+
+// ReservedAddress exposes forge.ReservedAddress to Starlark without losing protobuf field presence.
+type ReservedAddress struct{ Message }
 
 // ResolvedNetworkSecurityGroupRule exposes forge.ResolvedNetworkSecurityGroupRule to Starlark without losing protobuf field presence.
 type ResolvedNetworkSecurityGroupRule struct{ Message }
@@ -2509,6 +2699,9 @@ type SwitchDeletionRequest struct{ Message }
 // SwitchDeletionResult exposes forge.SwitchDeletionResult to Starlark without losing protobuf field presence.
 type SwitchDeletionResult struct{ Message }
 
+// SwitchHealthHistoriesRequest exposes forge.SwitchHealthHistoriesRequest to Starlark without losing protobuf field presence.
+type SwitchHealthHistoriesRequest struct{ Message }
+
 // SwitchIdList exposes forge.SwitchIdList to Starlark without losing protobuf field presence.
 type SwitchIdList struct{ Message }
 
@@ -2520,6 +2713,9 @@ type SwitchMetadataUpdateRequest struct{ Message }
 
 // SwitchNvosInfo exposes forge.SwitchNvosInfo to Starlark without losing protobuf field presence.
 type SwitchNvosInfo struct{ Message }
+
+// SwitchNvosPortInfo exposes forge.SwitchNvosPortInfo to Starlark without losing protobuf field presence.
+type SwitchNvosPortInfo struct{ Message }
 
 // SwitchQuery exposes forge.SwitchQuery to Starlark without losing protobuf field presence.
 type SwitchQuery struct{ Message }
@@ -2641,6 +2837,9 @@ type UnexpectedMachine struct{ Message }
 // UnexpectedMachineList exposes forge.UnexpectedMachineList to Starlark without losing protobuf field presence.
 type UnexpectedMachineList struct{ Message }
 
+// UpdateAttestationProfileRequest exposes forge.UpdateAttestationProfileRequest to Starlark without losing protobuf field presence.
+type UpdateAttestationProfileRequest struct{ Message }
+
 // UpdateComponentFirmwareRequest exposes forge.UpdateComponentFirmwareRequest to Starlark without losing protobuf field presence.
 type UpdateComponentFirmwareRequest struct{ Message }
 
@@ -2725,6 +2924,9 @@ type VersionRequest struct{ Message }
 // Vpc exposes forge.Vpc to Starlark without losing protobuf field presence.
 type Vpc struct{ Message }
 
+// VpcChangeRoutingProfileRequest exposes forge.VpcChangeRoutingProfileRequest to Starlark without losing protobuf field presence.
+type VpcChangeRoutingProfileRequest struct{ Message }
+
 // VpcConfig exposes forge.VpcConfig to Starlark without losing protobuf field presence.
 type VpcConfig struct{ Message }
 
@@ -2806,8 +3008,23 @@ type VpcPrefixStatus struct{ Message }
 // VpcPrefixUpdateRequest exposes forge.VpcPrefixUpdateRequest to Starlark without losing protobuf field presence.
 type VpcPrefixUpdateRequest struct{ Message }
 
+// VpcReleaseInactiveVniRequest exposes forge.VpcReleaseInactiveVniRequest to Starlark without losing protobuf field presence.
+type VpcReleaseInactiveVniRequest struct{ Message }
+
+// VpcReleaseInactiveVniResult exposes forge.VpcReleaseInactiveVniResult to Starlark without losing protobuf field presence.
+type VpcReleaseInactiveVniResult struct{ Message }
+
+// VpcRetainedVniAllocation exposes forge.VpcRetainedVniAllocation to Starlark without losing protobuf field presence.
+type VpcRetainedVniAllocation struct{ Message }
+
 // VpcRoutingProfileOverrides exposes forge.VpcRoutingProfileOverrides to Starlark without losing protobuf field presence.
 type VpcRoutingProfileOverrides struct{ Message }
+
+// VpcRoutingState exposes forge.VpcRoutingState to Starlark without losing protobuf field presence.
+type VpcRoutingState struct{ Message }
+
+// VpcRoutingStateRequest exposes forge.VpcRoutingStateRequest to Starlark without losing protobuf field presence.
+type VpcRoutingStateRequest struct{ Message }
 
 // VpcSearchFilter exposes forge.VpcSearchFilter to Starlark without losing protobuf field presence.
 type VpcSearchFilter struct{ Message }
@@ -2838,6 +3055,9 @@ type Duration struct{ Message }
 
 // Empty exposes google.protobuf.Empty to Starlark without losing protobuf field presence.
 type Empty struct{ Message }
+
+// FieldMask exposes google.protobuf.FieldMask to Starlark without losing protobuf field presence.
+type FieldMask struct{ Message }
 
 // Timestamp exposes google.protobuf.Timestamp to Starlark without losing protobuf field presence.
 type Timestamp struct{ Message }
@@ -2886,6 +3106,9 @@ type LldpSwitchData struct{ Message }
 
 // MemoryDevice exposes machine_discovery.MemoryDevice to Starlark without losing protobuf field presence.
 type MemoryDevice struct{ Message }
+
+// MemoryDeviceGroup exposes machine_discovery.MemoryDeviceGroup to Starlark without losing protobuf field presence.
+type MemoryDeviceGroup struct{ Message }
 
 // NetworkInterface exposes machine_discovery.NetworkInterface to Starlark without losing protobuf field presence.
 type NetworkInterface struct{ Message }
@@ -3791,6 +4014,15 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "RackGroupId",
+		Documentation: "Construct common.RackGroupId.",
+		NewMessage:    func() proto.Message { return &v1.RackGroupId{} },
+		Wrap:          func(value Message) Message { return &RackGroupId{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field common.RackGroupId.id.",
+		},
+	},
+	{
 		Name:          "RackHardwareType",
 		Documentation: "Construct common.RackHardwareType.",
 		NewMessage:    func() proto.Message { return &v1.RackHardwareType{} },
@@ -3932,7 +4164,8 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.CreateDomainRequest{} },
 		Wrap:          func(value Message) Message { return &CreateDomainRequest{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field dns.CreateDomainRequest.name.",
+			"Reverse DNS serves inventory-derived PTRs, not managed zones. Names at or below\nin-addr.arpa or ip6.arpa are rejected with INVALID_ARGUMENT, ignoring case,\nsurrounding whitespace, and trailing dots.",
+			"Default record TTL in seconds, 30 to 86400 inclusive; values outside that\nrange are rejected with INVALID_ARGUMENT. Absent means the site default\nof 300.",
 		},
 	},
 	{
@@ -3970,7 +4203,10 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.DnsResourceRecordLookupResponse{} },
 		Wrap:          func(value Message) Message { return &DnsResourceRecordLookupResponse{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field dns.DnsResourceRecordLookupResponse.records.",
+			"Records of the requested type at the queried name, or the zone SOA for an\napex SOA query. Empty unless `outcome` is RECORDS.",
+			"How the lookup was classified.",
+			"The SOA of the zone the name falls in, for the authority section of a\nnegative answer. Always set for NO_DATA and NO_SUCH_NAME, never for the\nother outcomes. A client treats a negative without it as a broken reply.",
+			"The AA bit. True exactly when `outcome` is RECORDS, NO_DATA, or\nNO_SUCH_NAME. A client that receives an `outcome` value it does not\nrecognise answers SERVFAIL rather than guessing an RCODE.",
 		},
 	},
 	{
@@ -3986,6 +4222,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field dns.Domain.deleted.",
 			"Protobuf field dns.Domain.metadata.",
 			"Protobuf field dns.Domain.soa.",
+			"Default TTL in seconds for the zone's records, 30 to 86400 inclusive.\nAbsent means the site default of 300. On UpdateDomain,\nabsent preserves the stored value and a present value replaces it; the\nfield cannot be cleared once set.",
 		},
 	},
 	{
@@ -4086,7 +4323,7 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.UpdateDomainRequest{} },
 		Wrap:          func(value Message) Message { return &UpdateDomainRequest{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field dns.UpdateDomainRequest.domain.",
+			"Only `id` is required. `name` may be empty or must equal the stored name;\nrenaming is not supported and is rejected with INVALID_ARGUMENT. See\nDomain.default_ttl for how an absent TTL is treated.",
 		},
 	},
 	{
@@ -4102,13 +4339,15 @@ var messageSpecs = []MessageSpec{
 	},
 	{
 		Name:          "AdminBmcResetRequest",
-		Documentation: "Must provide either machine_id or ip/mac pair",
+		Documentation: "Must provide exactly one target: bmc_endpoint_request or device_id (the\ndeprecated machine_id is still accepted as sugar for device_id.machine_id).",
 		NewMessage:    func() proto.Message { return &v1.AdminBmcResetRequest{} },
 		Wrap:          func(value Message) Message { return &AdminBmcResetRequest{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.AdminBmcResetRequest.bmc_endpoint_request.",
-			"Protobuf field forge.AdminBmcResetRequest.machine_id.",
+			"A direct BMC endpoint (IP/MAC), resolved server-side. Alternative to device_id.",
+			"Deprecated: use device_id (DeviceId.machine_id) instead. Still accepted.",
 			"When true, reset the BMC via ipmitool instead of Redfish.\nipmitool bmc reset requests may be silently ignored if the BMC is in lockdown mode.",
+			"ID of the device that owns the target BMC: a machine (host or DPU BMC), a\nswitch (switch BMC), or a power shelf (its PMC).",
+			"Redfish Manager.Reset type. Applies to the Redfish path only (not ipmitool).",
 		},
 	},
 	{
@@ -4117,6 +4356,43 @@ var messageSpecs = []MessageSpec{
 		NewMessage:         func() proto.Message { return &v1.AdminBmcResetResponse{} },
 		Wrap:               func(value Message) Message { return &AdminBmcResetResponse{Message: value} },
 		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "AdminChassisResetRequest",
+		Documentation: "Construct forge.AdminChassisResetRequest.",
+		NewMessage:    func() proto.Message { return &v1.AdminChassisResetRequest{} },
+		Wrap:          func(value Message) Message { return &AdminChassisResetRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Machine whose BMC is targeted. Required.",
+			"Redfish Chassis id to reset, e.g. \"HGX_Chassis_0\". Required.",
+			"Required. v1 accepts only ForceRestart; omission uses proto3's On default\nand is rejected with INVALID_ARGUMENT.",
+		},
+	},
+	{
+		Name:               "AdminChassisResetResponse",
+		Documentation:      "Construct forge.AdminChassisResetResponse.",
+		NewMessage:         func() proto.Message { return &v1.AdminChassisResetResponse{} },
+		Wrap:               func(value Message) Message { return &AdminChassisResetResponse{Message: value} },
+		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "AdminFindReservedAddressesRequest",
+		Documentation: "Filter for listing or releasing parked address reservations. An empty filter\nmatches every parked reservation; setting both narrows to a single row.",
+		NewMessage:    func() proto.Message { return &v1.AdminFindReservedAddressesRequest{} },
+		Wrap:          func(value Message) Message { return &AdminFindReservedAddressesRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Restrict to reservations owned by this MAC address.",
+			"Restrict to the reservation for this exact IP address.",
+		},
+	},
+	{
+		Name:          "AdminFindReservedAddressesResponse",
+		Documentation: "Construct forge.AdminFindReservedAddressesResponse.",
+		NewMessage:    func() proto.Message { return &v1.AdminFindReservedAddressesResponse{} },
+		Wrap:          func(value Message) Message { return &AdminFindReservedAddressesResponse{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.AdminFindReservedAddressesResponse.reserved_addresses.",
+		},
 	},
 	{
 		Name:          "AdminForceDeleteMachineRequest",
@@ -4129,6 +4405,9 @@ var messageSpecs = []MessageSpec{
 			"Should we delete BMC interfaces? Please note, this will depend on if BMC interfaces\nare associated with machine.",
 			"Should we delete the BMC credentials? Please note, this will depend on if site explore configured\ncredentials for this machine.",
 			"Allow force delete of machine with orphaned dpf crds",
+			"Delete Site Explorer and DHCP BMC suppressions for the host/DPU BMC MACs\nand underlay (OOB) interface MACs. Without this, rediscovery may stay\nsuppressed after the machine rows are gone.",
+			"Remove retained boot-interface pairs for the host/DPU BMC and interface\nMACs. By default, deleting interfaces keeps those pairs so a re-ingested\nmachine can recover its boot target; set this when a clean rediscovery\nwithout prior boot-target memory is intended.",
+			"Release preserved address reservations for the deleted interfaces instead\nof parking them. By default, deleting an interface parks any address it\nmarked for preservation so the same MAC can reclaim it on re-ingestion; set\nthis when a permanent wipe should free those addresses immediately.",
 		},
 	},
 	{
@@ -4161,12 +4440,13 @@ var messageSpecs = []MessageSpec{
 	},
 	{
 		Name:          "AdminForceDeletePowerShelfRequest",
-		Documentation: "Force deletes a Power Shelf and optionally its associated interfaces.",
+		Documentation: "Force deletes a Power Shelf and optionally its associated interfaces\nand BMC suppressions.",
 		NewMessage:    func() proto.Message { return &v1.AdminForceDeletePowerShelfRequest{} },
 		Wrap:          func(value Message) Message { return &AdminForceDeletePowerShelfRequest{Message: value} },
 		FieldDocumentation: []string{
 			"The Power Shelf ID to force delete.",
 			"Should we delete the machine interfaces associated with this power shelf?",
+			"Should we delete BMC suppressions (site explorer and DHCP) for this power\nshelf's BMC MAC?",
 		},
 	},
 	{
@@ -4204,7 +4484,8 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &AdminForceDeleteSwitchRequest{Message: value} },
 		FieldDocumentation: []string{
 			"The Switch ID to force delete.",
-			"Should we delete the machine interfaces associated with this switch?",
+			"Should we delete the machine interfaces associated with this switch?\nWhen set, also deletes interfaces whose MACs match the switch BMC MAC or\ndeclared NVOS MACs.",
+			"Should we delete BMC suppressions (DHCP and Site Explorer) for the switch\nBMC MAC and declared NVOS MACs?",
 		},
 	},
 	{
@@ -4235,6 +4516,43 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &AdminPowerControlResponse{Message: value} },
 		FieldDocumentation: []string{
 			"Protobuf field forge.AdminPowerControlResponse.msg.",
+		},
+	},
+	{
+		Name:          "AdminReleaseReservedAddressesRequest",
+		Documentation: "Release parked reservations matching the filter. At least one of the filter\nfields must be set so a release cannot clear every reservation by accident.",
+		NewMessage:    func() proto.Message { return &v1.AdminReleaseReservedAddressesRequest{} },
+		Wrap:          func(value Message) Message { return &AdminReleaseReservedAddressesRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Release reservations owned by this MAC address.",
+			"Release the reservation for this exact IP address.",
+		},
+	},
+	{
+		Name:          "AdminReleaseReservedAddressesResponse",
+		Documentation: "Construct forge.AdminReleaseReservedAddressesResponse.",
+		NewMessage:    func() proto.Message { return &v1.AdminReleaseReservedAddressesResponse{} },
+		Wrap:          func(value Message) Message { return &AdminReleaseReservedAddressesResponse{Message: value} },
+		FieldDocumentation: []string{
+			"The IP addresses that were released.",
+		},
+	},
+	{
+		Name:          "AdminReservedAddressIdList",
+		Documentation: "The IP addresses of parked reservations matching a find filter. Each address\nis an id for AdminFindReservedAddressesByIds.",
+		NewMessage:    func() proto.Message { return &v1.AdminReservedAddressIdList{} },
+		Wrap:          func(value Message) Message { return &AdminReservedAddressIdList{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.AdminReservedAddressIdList.ip_addresses.",
+		},
+	},
+	{
+		Name:          "AdminReservedAddressesByIdsRequest",
+		Documentation: "Fetch parked reservations by their IP-address ids, bounded by max_find_by_ids.",
+		NewMessage:    func() proto.Message { return &v1.AdminReservedAddressesByIdsRequest{} },
+		Wrap:          func(value Message) Message { return &AdminReservedAddressesByIdsRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.AdminReservedAddressesByIdsRequest.ip_addresses.",
 		},
 	},
 	{
@@ -4425,6 +4743,53 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "AttestationCoverageEntry",
+		Documentation: "Construct forge.AttestationCoverageEntry.",
+		NewMessage:    func() proto.Message { return &v1.AttestationCoverageEntry{} },
+		Wrap:          func(value Message) Message { return &AttestationCoverageEntry{Message: value} },
+		FieldDocumentation: []string{
+			"The class recorded on these endpoints, empty for the endpoints carrying\nnone.",
+			"How many explored endpoints carry it.",
+			"Protobuf field forge.AttestationCoverageEntry.coverage.",
+			"The mode of the profile that would apply, absent when none would.",
+			"The distinct sets of SPDM-capable attesters recorded for this class, one\nentry per digest, ordered by digest. Empty until an exploration records\none. More than one means the class has reported different attestable\ncomponents, which a profile's patterns cannot show on their own; a set\nkeeps its entry after the endpoints reporting it are gone, so read\n`reporting_endpoints` for which of them the class carries now.",
+		},
+	},
+	{
+		Name:          "AttestationProfile",
+		Documentation: "Construct forge.AttestationProfile.",
+		NewMessage:    func() proto.Message { return &v1.AttestationProfile{} },
+		Wrap:          func(value Message) Message { return &AttestationProfile{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.AttestationProfile.hardware_class.",
+			"Protobuf field forge.AttestationProfile.version.",
+			"Protobuf field forge.AttestationProfile.selection.",
+			"Protobuf field forge.AttestationProfile.updated_at.",
+			"Derived by the server from the calling principal; ignored on requests.",
+		},
+	},
+	{
+		Name:          "AttesterSelection",
+		Documentation: "Construct forge.AttesterSelection.",
+		NewMessage:    func() proto.Message { return &v1.AttesterSelection{} },
+		Wrap:          func(value Message) Message { return &AttesterSelection{Message: value} },
+		FieldDocumentation: []string{
+			"Required. An omitted mode decodes to the unset sentinel and is rejected.",
+			"Required for ALLOWLIST and DENYLIST, and must be empty for ALL and NONE.",
+		},
+	},
+	{
+		Name:          "AttesterSet",
+		Documentation: "One set of SPDM-capable attesters recorded for a hardware class.",
+		NewMessage:    func() proto.Message { return &v1.AttesterSet{} },
+		Wrap:          func(value Message) Message { return &AttesterSet{Message: value} },
+		FieldDocumentation: []string{
+			"Identifies the set: a digest over the attester IDs, which moves with\nmembership and not with whether a member's integrity reporting is on.",
+			"Explored endpoints of this class last reporting this set. Sums to at most\nthe entry's `explored_endpoints`, since an endpoint explored before this\nwas recorded carries no digest yet.",
+			"How many attesters the set holds. Zero where the BMC reported an SPDM\ncollection with no SPDM members, which is a set in its own right and\ndistinct from a class that has recorded none.",
+		},
+	},
+	{
 		Name:          "AvailableHostFirmware",
 		Documentation: "Construct forge.AvailableHostFirmware.",
 		NewMessage:    func() proto.Message { return &v1.AvailableHostFirmware{} },
@@ -4464,6 +4829,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.BMCMetaDataGetResponse.ssh_port.",
 			"Protobuf field forge.BMCMetaDataGetResponse.ipmi_port.",
 			"Protobuf field forge.BMCMetaDataGetResponse.vendor.",
+			"SSH port for the managed system's serial console, not the manager CLI.",
 		},
 	},
 	{
@@ -4501,6 +4867,24 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &BatchInstanceAllocationResponse{Message: value} },
 		FieldDocumentation: []string{
 			"List of successfully allocated instances",
+		},
+	},
+	{
+		Name:          "BatchInstanceReleaseRequest",
+		Documentation: "Batch instance release request",
+		NewMessage:    func() proto.Message { return &v1.BatchInstanceReleaseRequest{} },
+		Wrap:          func(value Message) Message { return &BatchInstanceReleaseRequest{Message: value} },
+		FieldDocumentation: []string{
+			"List of instance release requests. Processed best-effort: a failure on\none does not prevent the rest from being attempted. An empty list is not\nan error -- the response comes back with an empty `results`. An entry\nwith no `id` set is reported as a failed result with `id` unset, rather\nthan silently skipped.",
+		},
+	},
+	{
+		Name:          "BatchInstanceReleaseResponse",
+		Documentation: "Batch instance release response",
+		NewMessage:    func() proto.Message { return &v1.BatchInstanceReleaseResponse{} },
+		Wrap:          func(value Message) Message { return &BatchInstanceReleaseResponse{Message: value} },
+		FieldDocumentation: []string{
+			"One result per requested release, in request order.",
 		},
 	},
 	{
@@ -4587,6 +4971,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.BuildInfo.rust_version.",
 			"Protobuf field forge.BuildInfo.build_user.",
 			"Protobuf field forge.BuildInfo.build_hostname.",
+			"An empty `capabilities` list advertises no optional capabilities.\nCallers ignore unknown values and treat an absent recognized capability\nas unsupported.",
 			"Protobuf field forge.BuildInfo.runtime_config.",
 		},
 	},
@@ -4669,6 +5054,7 @@ var messageSpecs = []MessageSpec{
 			"The layout for any desired additional bridging between\nhost PF/VFs and HBN.",
 			"Bridge that intercept patch ports attach to during BlueField provisioning.",
 			"How the DPU obtains the CA used to authenticate NICo. The zero value\npreserves the legacy download behavior for rolling upgrades.",
+			"Fixed platform mlxconfig profile to apply while provisioning the DPU.\nOmitting this field is equivalent to DPU_NV_CONFIG_PROFILE_UNSPECIFIED\nand applies no additional platform settings.",
 		},
 	},
 	{
@@ -4702,6 +5088,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.CloudInitMetaData.instance_id.",
 			"Protobuf field forge.CloudInitMetaData.cloud_name.",
 			"Protobuf field forge.CloudInitMetaData.platform.",
+			"Protobuf field forge.CloudInitMetaData.local_hostname.",
 		},
 	},
 	{
@@ -4725,6 +5112,16 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "ComponentIdMatch",
+		Documentation: "One matcher against a ComponentIntegrity Id. Matching is case-sensitive,\nbecause Redfish treats Id as opaque.",
+		NewMessage:    func() proto.Message { return &v1.ComponentIdMatch{} },
+		Wrap:          func(value Message) Message { return &ComponentIdMatch{Message: value} },
+		FieldDocumentation: []string{
+			"One ID, matched in full.",
+			"Every ID starting with the given string.",
+		},
+	},
+	{
 		Name:          "ComponentInventoryEntry",
 		Documentation: "Construct forge.ComponentInventoryEntry.",
 		NewMessage:    func() proto.Message { return &v1.ComponentInventoryEntry{} },
@@ -4743,6 +5140,9 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.ComponentPowerControlRequest.machine_ids.",
 			"Protobuf field forge.ComponentPowerControlRequest.switch_ids.",
 			"Protobuf field forge.ComponentPowerControlRequest.power_shelf_ids.",
+			"Protobuf field forge.ComponentPowerControlRequest.compute_bmc_macs.",
+			"Protobuf field forge.ComponentPowerControlRequest.switch_bmc_macs.",
+			"Protobuf field forge.ComponentPowerControlRequest.power_shelf_pmc_macs.",
 			"Protobuf field forge.ComponentPowerControlRequest.action.",
 			"When true, bypass the state controller and dispatch directly to the\nconfigured HAL backend (NSM, PSM, Redfish, etc.).",
 		},
@@ -4762,9 +5162,10 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.ComponentResult{} },
 		Wrap:          func(value Message) Message { return &ComponentResult{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.ComponentResult.component_id.",
+			"Absent when the target was a MAC with no ingested component row yet.",
 			"Protobuf field forge.ComponentResult.status.",
 			"Protobuf field forge.ComponentResult.error.",
+			"Echoed for MAC-targeted requests so callers can correlate results when\ncomponent_id is absent. Populated for ID targets too when known.",
 		},
 	},
 	{
@@ -4874,6 +5275,16 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "CreateAttestationProfileRequest",
+		Documentation: "Construct forge.CreateAttestationProfileRequest.",
+		NewMessage:    func() proto.Message { return &v1.CreateAttestationProfileRequest{} },
+		Wrap:          func(value Message) Message { return &CreateAttestationProfileRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.CreateAttestationProfileRequest.hardware_class.",
+			"Protobuf field forge.CreateAttestationProfileRequest.selection.",
+		},
+	},
+	{
 		Name:          "CreateBmcUserRequest",
 		Documentation: "Must provide either machine_id or ip/mac pair",
 		NewMessage:    func() proto.Message { return &v1.CreateBmcUserRequest{} },
@@ -4929,6 +5340,7 @@ var messageSpecs = []MessageSpec{
 			"Versioned extension service spec",
 			"Protobuf field forge.CreateDpuExtensionServiceRequest.credential.",
 			"Metrics configuration to be added to the existing\nmetrics collection service that runs on the DPU.",
+			"Required for Helm: PRIMARY, ALL_ACTIVE, or ALL. Immutable; forbidden for Kubernetes Pod.",
 		},
 	},
 	{
@@ -5060,9 +5472,10 @@ var messageSpecs = []MessageSpec{
 		FieldDocumentation: []string{
 			"Credential type",
 			"The username of credential.\nNo need specify it for HostBMC, DPUBMC, DpuUefi.\nFor UFM, the username is the URL of UFM.",
-			"The password of credential for HostBMC, DPUBMC, DpuUefi.\nFor UFM, the password is the token of UFM.",
+			"The password of credential for HostBMC, DPUBMC, DpuUefi.\nFor UFM, the password is the token of UFM.\nFor FirmwareArtifactAccessToken, the password is the non-empty artifact\naccess token. Its contents are stored verbatim, including whitespace and\nline endings.",
 			"For the BMC factory default credential: \"dell\", \"lenovo\", \"hpe\", \"supermicro\", etc",
 			"Protobuf field forge.CredentialCreationRequest.mac_address.",
+			"Required and non-empty for FirmwareArtifactAccessToken. The server returns\nInvalidArgument when this field is omitted or empty. This is an opaque,\nnon-secret lookup name. Setting the same name replaces the stored token;\nusername, vendor, and mac_address are ignored for this credential type.",
 		},
 	},
 	{
@@ -5081,6 +5494,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.CredentialDeletionRequest.credential_type.",
 			"Protobuf field forge.CredentialDeletionRequest.username.",
 			"Protobuf field forge.CredentialDeletionRequest.mac_address.",
+			"Required and non-empty for FirmwareArtifactAccessToken. The server returns\nInvalidArgument when this field is omitted or empty. This opaque,\nnon-secret lookup name selects the token to delete; username and\nmac_address are ignored for this credential type.",
 		},
 	},
 	{
@@ -5173,10 +5587,75 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.DPUServiceSyncReleaseResult{} },
 		Wrap:          func(value Message) Message { return &DPUServiceSyncReleaseResult{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.DPUServiceSyncReleaseResult.machine_id.",
+			"The predicted or stable host acted on.",
 			"Protobuf field forge.DPUServiceSyncReleaseResult.status.",
 			"Names the DPU or instance responsible on the deferred statuses, and the\nerror on FAILED. Empty otherwise.",
 		},
+	},
+	{
+		Name:          "DecommissionManagedHostRequest",
+		Documentation: "Construct forge.DecommissionManagedHostRequest.",
+		NewMessage:    func() proto.Message { return &v1.DecommissionManagedHostRequest{} },
+		Wrap:          func(value Message) Message { return &DecommissionManagedHostRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.DecommissionManagedHostRequest.machine_id.",
+		},
+	},
+	{
+		Name:               "DecommissionManagedHostResponse",
+		Documentation:      "Construct forge.DecommissionManagedHostResponse.",
+		NewMessage:         func() proto.Message { return &v1.DecommissionManagedHostResponse{} },
+		Wrap:               func(value Message) Message { return &DecommissionManagedHostResponse{Message: value} },
+		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "DecommissionPowerShelfRequest",
+		Documentation: "Construct forge.DecommissionPowerShelfRequest.",
+		NewMessage:    func() proto.Message { return &v1.DecommissionPowerShelfRequest{} },
+		Wrap:          func(value Message) Message { return &DecommissionPowerShelfRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.DecommissionPowerShelfRequest.power_shelf_id.",
+		},
+	},
+	{
+		Name:               "DecommissionPowerShelfResponse",
+		Documentation:      "Construct forge.DecommissionPowerShelfResponse.",
+		NewMessage:         func() proto.Message { return &v1.DecommissionPowerShelfResponse{} },
+		Wrap:               func(value Message) Message { return &DecommissionPowerShelfResponse{Message: value} },
+		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "DecommissionSwitchRequest",
+		Documentation: "Construct forge.DecommissionSwitchRequest.",
+		NewMessage:    func() proto.Message { return &v1.DecommissionSwitchRequest{} },
+		Wrap:          func(value Message) Message { return &DecommissionSwitchRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.DecommissionSwitchRequest.switch_id.",
+		},
+	},
+	{
+		Name:               "DecommissionSwitchResponse",
+		Documentation:      "Construct forge.DecommissionSwitchResponse.",
+		NewMessage:         func() proto.Message { return &v1.DecommissionSwitchResponse{} },
+		Wrap:               func(value Message) Message { return &DecommissionSwitchResponse{Message: value} },
+		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "DeleteAttestationProfileRequest",
+		Documentation: "Construct forge.DeleteAttestationProfileRequest.",
+		NewMessage:    func() proto.Message { return &v1.DeleteAttestationProfileRequest{} },
+		Wrap:          func(value Message) Message { return &DeleteAttestationProfileRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.DeleteAttestationProfileRequest.hardware_class.",
+			"If the field here is set, the delete will only be applied if the version\nis equivalent to the current version on the NICo Site.\nIf a concurrent update changed the site configuration, the API will return\na `ConcurrentModificationError`.",
+		},
+	},
+	{
+		Name:               "DeleteAttestationProfileResponse",
+		Documentation:      "Construct forge.DeleteAttestationProfileResponse.",
+		NewMessage:         func() proto.Message { return &v1.DeleteAttestationProfileResponse{} },
+		Wrap:               func(value Message) Message { return &DeleteAttestationProfileResponse{Message: value} },
+		FieldDocumentation: []string{},
 	},
 	{
 		Name:          "DeleteAttribution",
@@ -5686,6 +6165,8 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.DpuExtensionService.description.",
 			"Protobuf field forge.DpuExtensionService.created.",
 			"Protobuf field forge.DpuExtensionService.updated.",
+			"The lifecycle of the extension service registration itself. This is\nindependent from deployment status on individual instances.",
+			"Required primary/all-active/all policy for Helm; absent for Kubernetes Pod services.",
 		},
 	},
 	{
@@ -5882,6 +6363,7 @@ var messageSpecs = []MessageSpec{
 			"Extension service status reported by DPU",
 			"Protobuf field forge.DpuNetworkStatus.dpu_extension_services.",
 			"Protobuf field forge.DpuNetworkStatus.astra_config_status.",
+			"LLDP neighbors this DPU sees, attached to the status push rather than sent\non its own RPC. Absent when the agent did not attempt a collection.",
 		},
 	},
 	{
@@ -6128,8 +6610,84 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &ExpectedRack{Message: value} },
 		FieldDocumentation: []string{
 			"The rack identifier. Same rack_id referenced by expected machines, switches, and power shelves.",
-			"The rack profile ID. Determines expected counts of compute trays, switches, and power shelves.",
+			"Output: configured profile derived on creation from the matching group's topology and this rack's manufacturers.\nIgnored on writes. Metadata updates preserve the stored profile; replacement derives it again.",
 			"Metadata that will be associated with the rack.\nThis includes things like chassis and location attributes,\nwhich has some \"well known\" definitions in api-model::rack.",
+		},
+	},
+	{
+		Name:          "ExpectedRackGroup",
+		Documentation: "Construct forge.ExpectedRackGroup.",
+		NewMessage:    func() proto.Message { return &v1.ExpectedRackGroup{} },
+		Wrap:          func(value Message) Message { return &ExpectedRackGroup{Message: value} },
+		FieldDocumentation: []string{
+			"Required external identifier, non-blank and at most 128 characters.",
+			"External group-level NVLink topology identifier, non-blank and at most 128 characters.",
+			"Descriptive attributes such as name, manufacturer, and location labels.",
+			"Ordered racks and their devices. Rack IDs and device identities are unique across the group.\nMay be empty; updates replace the complete list.",
+		},
+	},
+	{
+		Name:          "ExpectedRackGroupIdList",
+		Documentation: "Construct forge.ExpectedRackGroupIdList.",
+		NewMessage:    func() proto.Message { return &v1.ExpectedRackGroupIdList{} },
+		Wrap:          func(value Message) Message { return &ExpectedRackGroupIdList{Message: value} },
+		FieldDocumentation: []string{
+			"Identifiers sorted lexicographically by the database.",
+		},
+	},
+	{
+		Name:          "ExpectedRackGroupList",
+		Documentation: "Construct forge.ExpectedRackGroupList.",
+		NewMessage:    func() proto.Message { return &v1.ExpectedRackGroupList{} },
+		Wrap:          func(value Message) Message { return &ExpectedRackGroupList{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.ExpectedRackGroupList.expected_rack_groups.",
+		},
+	},
+	{
+		Name:          "ExpectedRackGroupMember",
+		Documentation: "Construct forge.ExpectedRackGroupMember.",
+		NewMessage:    func() proto.Message { return &v1.ExpectedRackGroupMember{} },
+		Wrap:          func(value Message) Message { return &ExpectedRackGroupMember{Message: value} },
+		FieldDocumentation: []string{
+			"Core rack capability spelling: Compute, Switch, or PowerShelf (case-sensitive).",
+			"Non-blank external manufacturer name.",
+			"Non-blank external inventory identifier.",
+		},
+	},
+	{
+		Name:          "ExpectedRackGroupRack",
+		Documentation: "Construct forge.ExpectedRackGroupRack.",
+		NewMessage:    func() proto.Message { return &v1.ExpectedRackGroupRack{} },
+		Wrap:          func(value Message) Message { return &ExpectedRackGroupRack{Message: value} },
+		FieldDocumentation: []string{
+			"Required non-blank external rack identifier.",
+			"Ordered devices belonging to this rack; may be empty.",
+		},
+	},
+	{
+		Name:          "ExpectedRackGroupRequest",
+		Documentation: "Construct forge.ExpectedRackGroupRequest.",
+		NewMessage:    func() proto.Message { return &v1.ExpectedRackGroupRequest{} },
+		Wrap:          func(value Message) Message { return &ExpectedRackGroupRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Required external identifier, non-blank and at most 128 characters.",
+		},
+	},
+	{
+		Name:               "ExpectedRackGroupSearchFilter",
+		Documentation:      "Lists identifiers only; callers fetch complete records in bounded batches.",
+		NewMessage:         func() proto.Message { return &v1.ExpectedRackGroupSearchFilter{} },
+		Wrap:               func(value Message) Message { return &ExpectedRackGroupSearchFilter{Message: value} },
+		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "ExpectedRackGroupsByIdsRequest",
+		Documentation: "Construct forge.ExpectedRackGroupsByIdsRequest.",
+		NewMessage:    func() proto.Message { return &v1.ExpectedRackGroupsByIdsRequest{} },
+		Wrap:          func(value Message) Message { return &ExpectedRackGroupsByIdsRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Non-empty batch, limited by the server's max_find_by_ids setting.\nInvalid identifiers are rejected; valid but absent identifiers are omitted.\nResults contain each existing record once, sorted by rack_group_id.",
 		},
 	},
 	{
@@ -6472,7 +7030,7 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.FindPendingDPUServiceSyncsByIdsRequest{} },
 		Wrap:          func(value Message) Message { return &FindPendingDPUServiceSyncsByIdsRequest{Message: value} },
 		FieldDocumentation: []string{
-			"Bounded by the server's `max_find_by_ids`, like every other by-ids call.",
+			"Predicted and stable host IDs are accepted. Bounded by the server's\n`max_find_by_ids`, like every other by-ids call.",
 		},
 	},
 	{
@@ -6491,6 +7049,7 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &FindTenantResponse{Message: value} },
 		FieldDocumentation: []string{
 			"Protobuf field forge.FindTenantResponse.tenant.",
+			"Named VPC routing profiles whose access tier is permitted for this Tenant.\nOmitted and empty are equivalent. The list is empty when the Tenant, FNN,\nor the Tenant's configured routing profile is unavailable. Otherwise it\nincludes that profile and every profile with an equal or higher access\ntier, sorted by profile name.",
 		},
 	},
 	{
@@ -6536,15 +7095,15 @@ var messageSpecs = []MessageSpec{
 			"boot_url",
 			"vpc_vni is the L3VNI used for FNN-enabled VPCs. The VNI\nitself comes from a pool of VNIs allocated to us by GNI,\nis then configured as a resource pool per site (the vpc-vni\npool), and is done in such a way that each VNI is globally\nunique per VPC.",
 			"Deprecated: use addresses.\nsvi_ip (also known as the gateway IP), is the local DPU-hosted\ngateway to be used by an instance in an FNN-L3 configuration (as\nin the host actually sets this IP as its gateway). This is the 3rd\nIP allocated from the /30, where the /30 is broken into two /31s,\nand the SVI IP is the first IP in the second /31.",
-			"tenant_vrf_loopback_ip is an administrative IP assigned from\nthe FNN L3 allocated /30 DPU prefix. The tenant is not expected\nto be able to access this IP; it is intended for monitoring\nand debugging by operators.",
+			"tenant_vrf_loopback_ip is an administrative IP assigned from\nthe FNN L3 allocated /30 DPU prefix. The tenant is not expected\nto be able to access this IP; it is intended for monitoring\nand debugging by operators. This IPv4-only compatibility field\nis absent when the loopback is IPv6; use addresses for that value.\nDeprecated: use addresses.",
 			"Is this interface using L2 or L3.",
-			"Protobuf field forge.FlatInterfaceConfig.vpc_peer_prefixes.",
-			"Protobuf field forge.FlatInterfaceConfig.vpc_peer_vnis.",
+			"Peer prefixes retained for ETV and older DPU agents. Current FNN agents\nestablish peering only by importing the peer VNIs below.",
+			"Peer VNIs imported as EVPN route targets by FNN. Empty when stored VPC\npeerings are disabled by vpc_peering_policy_on_existing.",
 			"MTU size",
-			"IPv6 configuration for FNN interfaces that include IPv6.",
+			"IPv6 configuration for FNN interfaces that include IPv6.\nDeprecated: use addresses.",
 			"Route imports and tagging details for exports used by FNN configs.\nThis is scoped to the VPC that owns this interface.",
 			"Interface-local routing profile details. These narrow the VPC routing\nprofile for this interface.",
-			"Family-neutral replacement for gateway, ip, interface_prefix, prefix, svi_ip,\nand ipv6_interface_config. An empty list identifies a legacy payload. Writers\nmust emit at most one entry per family, ordered V4 before V6. A family absent\nfrom this list has empty deprecated compatibility fields. Readers must select\nentries by address_family rather than position.",
+			"Family-neutral replacement for gateway, ip, interface_prefix, prefix,\nsvi_ip, tenant_vrf_loopback_ip, and ipv6_interface_config. An empty list\nidentifies a legacy payload. Writers must emit at most one entry per\nfamily, ordered V4 before V6. Readers must select entries by address_family\nrather than position. Writers leave a family's deprecated compatibility\nfields absent when that family is absent. Readers may preserve a deprecated\ntenant_vrf_loopback_ip or prefixless IPv6 sidecar when a populated list\nomits that value. At most one entry may contain tenant_vrf_loopback_ip.",
 			"The details of the network security group associated with\neither the instance or its parent VPC.\nCurrently, source would either be INSTANCE or VPC.\nWe only expect to actually support VPC and instance-level\nfor the foreseeable future, but an instance with multiple\nDPUs that each have a network segment that leads back to\na different VPC would need to track their NSG details\nseparately.",
 			"A UUID used to associate a network status with an interface config.",
 		},
@@ -6555,8 +7114,8 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.FlatInterfaceIpv6Config{} },
 		Wrap:          func(value Message) Message { return &FlatInterfaceIpv6Config{Message: value} },
 		FieldDocumentation: []string{
-			"Host IPv6 address (e.g. \"2001:db8::1\").",
-			"Interface-specific prefix allocation (e.g. \"2001:db8::/127\").",
+			"Host IPv6 address (e.g. \"2001:db8::1\"). Empty only when the owning VPC\nhas SLAAC enabled.",
+			"Interface-specific tenant allocation. Like IPv4's concrete /32 host\nbinding, stateful FNN uses a /128. SLAAC uses the /64 allocated to this\ninterface.",
 			"SVI IP for L2 FNN segments — the DPU's IPv6 gateway address on the VLAN.\nOnly set for L2 segments (can_stretch = true).",
 		},
 	},
@@ -6801,6 +7360,25 @@ var messageSpecs = []MessageSpec{
 		FieldDocumentation: []string{},
 	},
 	{
+		Name:          "GetAttestationCoverageResponse",
+		Documentation: "Construct forge.GetAttestationCoverageResponse.",
+		NewMessage:    func() proto.Message { return &v1.GetAttestationCoverageResponse{} },
+		Wrap:          func(value Message) Message { return &GetAttestationCoverageResponse{Message: value} },
+		FieldDocumentation: []string{
+			"One entry per class recorded across explored endpoints, ordered by class,\nwith the endpoints carrying no class last.",
+			"The mode of the reserved \"any\" profile, absent when none is stored. Kept\napart from the entries because \"any\" is never a recorded class, and the\nsite's posture for everything unprofiled should be visible rather than\ninferred from which classes are missing.",
+		},
+	},
+	{
+		Name:          "GetAttestationProfileRequest",
+		Documentation: "Construct forge.GetAttestationProfileRequest.",
+		NewMessage:    func() proto.Message { return &v1.GetAttestationProfileRequest{} },
+		Wrap:          func(value Message) Message { return &GetAttestationProfileRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.GetAttestationProfileRequest.hardware_class.",
+		},
+	},
+	{
 		Name:          "GetBmcCredentialsRequest",
 		Documentation: "Construct forge.GetBmcCredentialsRequest.",
 		NewMessage:    func() proto.Message { return &v1.GetBmcCredentialsRequest{} },
@@ -6828,6 +7406,9 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.GetComponentFirmwareStatusRequest.switch_ids.",
 			"Protobuf field forge.GetComponentFirmwareStatusRequest.power_shelf_ids.",
 			"Protobuf field forge.GetComponentFirmwareStatusRequest.rack_ids.",
+			"Protobuf field forge.GetComponentFirmwareStatusRequest.compute_bmc_macs.",
+			"Protobuf field forge.GetComponentFirmwareStatusRequest.switch_bmc_macs.",
+			"Protobuf field forge.GetComponentFirmwareStatusRequest.power_shelf_pmc_macs.",
 		},
 	},
 	{
@@ -6848,6 +7429,9 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.GetComponentInventoryRequest.machine_ids.",
 			"Protobuf field forge.GetComponentInventoryRequest.switch_ids.",
 			"Protobuf field forge.GetComponentInventoryRequest.power_shelf_ids.",
+			"Protobuf field forge.GetComponentInventoryRequest.compute_bmc_macs.",
+			"Protobuf field forge.GetComponentInventoryRequest.switch_bmc_macs.",
+			"Protobuf field forge.GetComponentInventoryRequest.power_shelf_pmc_macs.",
 		},
 	},
 	{
@@ -6997,6 +7581,8 @@ var messageSpecs = []MessageSpec{
 			"Current managed-host state, including the BootConfiguring phase when\nreconciliation is active.",
 			"Desired generation captured by an active BootConfiguring pass. This can\ndiffer from `desired_version` while older in-flight work finishes safely.",
 			"Persisted terminal boot-reconciliation failure, when one exists.",
+			"Mechanism or authority that selected the current desired target. When\nomitted, the proto3 zero value `UNSPECIFIED` means the server reported no\nsource; that wire sentinel is distinct from persisted `LEGACY_UNKNOWN`.",
+			"Time the current target and source decision was established. Adding a\nRedfish interface ID for the same MAC preserves it. Absent for legacy\nrows whose selection history predates source tracking.",
 		},
 	},
 	{
@@ -7850,13 +8436,13 @@ var messageSpecs = []MessageSpec{
 		FieldDocumentation: []string{
 			"If the interface is defined as a virtual function (associated\n`InstanceInterfaceConfig.function_type == InterfaceFunctionType::VIRTUAL_FUNCTION`,\nthen this value is set and specifies the virtual function ID that is configured\nfor this network interface.",
 			"The MAC address which has been assigned to this interface\nThe list will be empty if interface configuration hasn't been completed\nand therefore the address is unknown.",
-			"The list of IP addresses that had been assigned to this interface,\nbased on the requested subnet.\nIPv4 precedes IPv6 when both families are assigned.\nThe list will be empty if interface configuration hasn't been completed",
+			"The IP addresses reported for this interface, ordered IPv4 before IPv6.\nThis list is independent from `prefixes` and is empty when no address is\navailable.",
 			"The explicitly configured gateways, in CIDR notation. There is at most one\ngateway per address family, associated with the same-family address and\nprefix. A family without an explicit gateway is omitted, so this list can\nbe shorter than `addresses` and is not positionally aligned. IPv4 precedes\nIPv6 when both gateways are explicitly configured.",
-			"The list of IP prefixes that have been assigned to this interface\nout of the requested subnet (where the prefix allocated to the interface\nmay be a /30 in the case of FNN, or just a /32 in the case of ETV).\n\nThere is one prefix for each entry in `addresses`, in the same\nIPv4-before-IPv6 order.",
+			"The prefixes reported for this interface in CIDR notation, ordered IPv4\nbefore IPv6. Prefix lengths follow the selected network and allocation\npolicy. This list is independent from `addresses`: SLAAC reports an IPv6\nprefix without a fixed host address. Consumers must match values by address\nfamily rather than list position. The list is empty when no prefix is\navailable.",
 			"Protobuf field forge.InstanceInterfaceStatus.device.",
 			"Protobuf field forge.InstanceInterfaceStatus.device_instance.",
 			"The logical VPC this interface belongs to.",
-			"Prefixes resolved from explicit-prefix or automatic VPC intent.",
+			"Prefixes resolved from explicit selections or automatic VPC intent.",
 		},
 	},
 	{
@@ -7868,9 +8454,9 @@ var messageSpecs = []MessageSpec{
 			"Whether the interface is a physical or virtual function\nIn the case of a virtual function the associated\n`virtual_function_id` describes the ID of the interface",
 			"If the interface is defined as a virtual function (associated\n`function_type == InterfaceFunctionType::VIRTUAL_FUNCTION`,\nthen this value is set and specifies the virtual function ID that is configured\nfor this network interface.",
 			"The MAC address which has been assigned to this interface\nThe list will be empty if interface configuration hasn't been completed\nand therefore the address is unknown.",
-			"The list of IP addresses that had been assigned to this interface,\nbased on the requested subnet.\nIPv4 precedes IPv6 when both families are assigned.\nThe list will be empty if interface configuration hasn't been completed",
+			"The IP addresses reported for this interface, ordered IPv4 before IPv6.\nThis list is independent from `prefixes` and is empty when no address is\navailable.",
 			"The explicitly configured gateways, in CIDR notation. There is at most one\ngateway per address family, associated with the same-family address and\nprefix. A family without an explicit gateway is omitted, so this list can\nbe shorter than `addresses` and is not positionally aligned. IPv4 precedes\nIPv6 when both gateways are explicitly configured.",
-			"The list of IP prefixes that have been assigned to this interface\nout of the requested subnet (where the prefix allocated to the interface\nmay be a /30 in the case of FNN, or just a /32 in the case of ETV).\n\nThere is one prefix for each entry in `addresses`, in the same\nIPv4-before-IPv6 order.",
+			"The prefixes reported for this interface in CIDR notation, ordered IPv4\nbefore IPv6. Prefix lengths follow the selected network and allocation\npolicy. This list is independent from `addresses`: SLAAC reports an IPv6\nprefix without a fixed host address. Consumers must match values by address\nfamily rather than list position. The list is empty when no prefix is\navailable.",
 			"The NSG details for the observed NSG of the interface",
 			"an internal uuid that identifies the interface this status is for",
 		},
@@ -8035,6 +8621,17 @@ var messageSpecs = []MessageSpec{
 		NewMessage:         func() proto.Message { return &v1.InstancePowerResult{} },
 		Wrap:               func(value Message) Message { return &InstancePowerResult{Message: value} },
 		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "InstanceReleaseOutcome",
+		Documentation: "One ordered result per requested release, in the same order as\n`BatchInstanceReleaseRequest.release_requests`. Mirrors\n`ExpectedMachineOperationResult`'s one-result-per-operation shape so\ncallers get explicit request/result correlation instead of having to\nsearch two separate lists by ID.\n\nRetry lifecycle: release only soft-deletes an instance (marks it deleted;\nthe row and its history persist while an async reconciler completes\nsecure-erase). Retrying the same id while that row still exists returns\nSUCCESS again -- release is idempotent, safe to retry with the exact same\nbatch request after any failure, including a partial one. Only once the\nrow is eventually purged does the same id start returning NOT_FOUND\ninstead. There is no bound on how long that takes in practice, but callers\nshould not assume SUCCESS is available forever for an id already released.",
+		NewMessage:    func() proto.Message { return &v1.InstanceReleaseOutcome{} },
+		Wrap:          func(value Message) Message { return &InstanceReleaseOutcome{Message: value} },
+		FieldDocumentation: []string{
+			"Echoes the request's id. Unset only when the corresponding request\nitself had no id set (see `status` in that case:\nINSTANCE_RELEASE_STATUS_CODE_INVALID_ARGUMENT).",
+			"Protobuf field forge.InstanceReleaseOutcome.status.",
+			"Human-readable detail. Empty on success.",
+		},
 	},
 	{
 		Name:          "InstanceReleaseRequest",
@@ -8231,11 +8828,12 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &InterfaceAddressConfig{Message: value} },
 		FieldDocumentation: []string{
 			"Family shared by every address and prefix in this entry. Must be V4 or V6.",
-			"IPv4 gateway CIDR. For IPv6, the DPU-side port/linknet CIDR used as\ngateway_cidr, matching FlatInterfaceIpv6Config.interface_prefix.",
-			"Host address, without a prefix length.",
-			"Prefix allocated to this interface, such as an FNN linknet or host route.",
-			"Prefix for the network segment that contains this interface.",
+			"IPv4 gateway CIDR. IPv6 entries omit this value. For routed tenant FNN,\nthe agent derives the DPU address as the first address of prefix and uses\nthat prefix as the RA PIO for supported /127 and /64 modes. As with IPv4's\n/32 host binding, stateful interface_prefix retains the tenant /128.\nSLAAC uses the matching /64 in prefix and interface_prefix.",
+			"Host address, without a prefix length. This may be empty for SLAAC or an\nentry that contains only a loopback.",
+			"Prefix allocated to this interface, such as an FNN linknet or host route.\nThis may be empty for a prefixless persisted IPv6 interface or an entry\nthat contains only a loopback.",
+			"Prefix for the network segment that contains this interface. This may be\nempty when the entry contains only a loopback.",
 			"DPU-hosted SVI address used as the host gateway when configured.",
+			"Administrative FNN tenant VRF loopback used by operators for monitoring\nand debugging; the tenant is not expected to access this address. Writers\nmust set this value on at most one family entry.",
 		},
 	},
 	{
@@ -8258,6 +8856,16 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "InterfaceLldp",
+		Documentation: "Construct forge.InterfaceLldp.",
+		NewMessage:    func() proto.Message { return &v1.InterfaceLldp{} },
+		Wrap:          func(value Message) Message { return &InterfaceLldp{Message: value} },
+		FieldDocumentation: []string{
+			"Local NIC MAC address (the machine's own port).",
+			"Protobuf field forge.InterfaceLldp.lldp.",
+		},
+	},
+	{
 		Name:          "InterfaceSearchQuery",
 		Documentation: "Construct forge.InterfaceSearchQuery.",
 		NewMessage:    func() proto.Message { return &v1.InterfaceSearchQuery{} },
@@ -8265,6 +8873,16 @@ var messageSpecs = []MessageSpec{
 		FieldDocumentation: []string{
 			"Protobuf field forge.InterfaceSearchQuery.id.",
 			"Protobuf field forge.InterfaceSearchQuery.ip.",
+		},
+	},
+	{
+		Name:          "IpAddress",
+		Documentation: "An IP address paired with its explicitly identified address family. The\nfamily must be V4 or V6 and must match the address string.",
+		NewMessage:    func() proto.Message { return &v1.IpAddress{} },
+		Wrap:          func(value Message) Message { return &IpAddress{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.IpAddress.address_family.",
+			"Protobuf field forge.IpAddress.address.",
 		},
 	},
 	{
@@ -8539,6 +9157,15 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "ListAttestationProfilesResponse",
+		Documentation: "Construct forge.ListAttestationProfilesResponse.",
+		NewMessage:    func() proto.Message { return &v1.ListAttestationProfilesResponse{} },
+		Wrap:          func(value Message) Message { return &ListAttestationProfilesResponse{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.ListAttestationProfilesResponse.profiles.",
+		},
+	},
+	{
 		Name:          "ListComponentFirmwareVersionsRequest",
 		Documentation: "Construct forge.ListComponentFirmwareVersionsRequest.",
 		NewMessage:    func() proto.Message { return &v1.ListComponentFirmwareVersionsRequest{} },
@@ -8548,6 +9175,9 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.ListComponentFirmwareVersionsRequest.switch_ids.",
 			"Protobuf field forge.ListComponentFirmwareVersionsRequest.power_shelf_ids.",
 			"Protobuf field forge.ListComponentFirmwareVersionsRequest.rack_ids.",
+			"Protobuf field forge.ListComponentFirmwareVersionsRequest.compute_bmc_macs.",
+			"Protobuf field forge.ListComponentFirmwareVersionsRequest.switch_bmc_macs.",
+			"Protobuf field forge.ListComponentFirmwareVersionsRequest.power_shelf_pmc_macs.",
 		},
 	},
 	{
@@ -8565,7 +9195,7 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.ListDPUServiceSyncHistoryRequest{} },
 		Wrap:          func(value Message) Message { return &ListDPUServiceSyncHistoryRequest{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.ListDPUServiceSyncHistoryRequest.machine_id.",
+			"The predicted or stable host whose history to return.",
 		},
 	},
 	{
@@ -8682,6 +9312,26 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "LldpNeighborReport",
+		Documentation: "Full snapshot of a machine's current LLDP neighbors, keyed by local NIC MAC.\nSent by a scout; a DPU agent reports through DpuNetworkStatus.lldp instead.",
+		NewMessage:    func() proto.Message { return &v1.LldpNeighborReport{} },
+		Wrap:          func(value Message) Message { return &LldpNeighborReport{Message: value} },
+		FieldDocumentation: []string{
+			"Required. A report that names no machine is rejected.",
+			"Required. An absent report is rejected; use\nLLDP_REPORT_RESULT_COLLECTION_FAILED to say the neighbors could not be\nread.",
+		},
+	},
+	{
+		Name:          "LldpReport",
+		Documentation: "One LLDP collection attempt on a machine.",
+		NewMessage:    func() proto.Message { return &v1.LldpReport{} },
+		Wrap:          func(value Message) Message { return &LldpReport{Message: value} },
+		FieldDocumentation: []string{
+			"Required. LLDP_REPORT_RESULT_UNSPECIFIED will be rejected, so a\ndefault-constructed report cannot be mistaken for a fresh snapshot.",
+			"Populated only for LLDP_REPORT_RESULT_UPDATED, where an empty list is\nmeaningful: the machine genuinely sees no neighbors.",
+		},
+	},
+	{
 		Name:          "LockdownRequest",
 		Documentation: "Construct forge.LockdownRequest.",
 		NewMessage:    func() proto.Message { return &v1.LockdownRequest{} },
@@ -8717,6 +9367,15 @@ var messageSpecs = []MessageSpec{
 		FieldDocumentation: []string{
 			"Protobuf field forge.MacAddressBmcIp.bmc_ip.",
 			"Protobuf field forge.MacAddressBmcIp.mac_address.",
+		},
+	},
+	{
+		Name:          "MacAddressList",
+		Documentation: "A list of device MAC addresses used to target component operations (BMC MAC for compute/switch, PMC MAC for power shelf).",
+		NewMessage:    func() proto.Message { return &v1.MacAddressList{} },
+		Wrap:          func(value Message) Message { return &MacAddressList{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.MacAddressList.mac_addresses.",
 		},
 	},
 	{
@@ -8877,8 +9536,8 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.MachineCapabilityAttributesNetwork{} },
 		Wrap:          func(value Message) Message { return &MachineCapabilityAttributesNetwork{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.MachineCapabilityAttributesNetwork.name.",
-			"Protobuf field forge.MachineCapabilityAttributesNetwork.count.",
+			"For SPECTRUM_X, the exact value accepted by InstanceSpxAttachment.device.",
+			"For SPECTRUM_X, valid device_instance values are [0, count), resolved in PCI-name order.",
 			"Protobuf field forge.MachineCapabilityAttributesNetwork.vendor.",
 			"Protobuf field forge.MachineCapabilityAttributesNetwork.device_type.",
 		},
@@ -9462,6 +10121,80 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "MachineValidationAttemptList",
+		Documentation: "Construct forge.MachineValidationAttemptList.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationAttemptList{} },
+		Wrap:          func(value Message) Message { return &MachineValidationAttemptList{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.MachineValidationAttemptList.attempts.",
+		},
+	},
+	{
+		Name:          "MachineValidationAttemptLogAppendRequest",
+		Documentation: "Construct forge.MachineValidationAttemptLogAppendRequest.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationAttemptLogAppendRequest{} },
+		Wrap:          func(value Message) Message { return &MachineValidationAttemptLogAppendRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.MachineValidationAttemptLogAppendRequest.attempt_id.",
+			"The next positive, contiguous sequence number for this attempt.",
+			"The stdout or stderr source stream. UNSPECIFIED is invalid.",
+			"Non-empty UTF-8 content within the site's configured chunk limit.",
+		},
+	},
+	{
+		Name:          "MachineValidationAttemptLogAppendResponse",
+		Documentation: "Construct forge.MachineValidationAttemptLogAppendResponse.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationAttemptLogAppendResponse{} },
+		Wrap:          func(value Message) Message { return &MachineValidationAttemptLogAppendResponse{Message: value} },
+		FieldDocumentation: []string{
+			"True when the chunk was accepted, including an idempotent retry.\nFalse when logging is disabled, the attempt is no longer active, or the\nper-attempt size limit was reached. Disabled storage and inactive attempts\nboth return accepted=false and truncated=false. Invalid input returns an\nRPC error.",
+			"True only when the per-attempt size limit prevented acceptance.",
+		},
+	},
+	{
+		Name:          "MachineValidationAttemptLogChunk",
+		Documentation: "One stdout or stderr chunk emitted by a running validation attempt. Sequence\nnumbers start at one, are contiguous within an attempt, and are assigned by\nthe producer. Retrying an accepted sequence with identical stream and content\nsucceeds without adding a duplicate; reusing it with different data fails.\nTimestamps are set by the server when the chunk is first accepted.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationAttemptLogChunk{} },
+		Wrap:          func(value Message) Message { return &MachineValidationAttemptLogChunk{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.MachineValidationAttemptLogChunk.attempt_id.",
+			"Protobuf field forge.MachineValidationAttemptLogChunk.sequence.",
+			"Protobuf field forge.MachineValidationAttemptLogChunk.stream.",
+			"Protobuf field forge.MachineValidationAttemptLogChunk.created_at.",
+			"Protobuf field forge.MachineValidationAttemptLogChunk.content.",
+		},
+	},
+	{
+		Name:          "MachineValidationAttemptLogGetRequest",
+		Documentation: "Construct forge.MachineValidationAttemptLogGetRequest.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationAttemptLogGetRequest{} },
+		Wrap:          func(value Message) Message { return &MachineValidationAttemptLogGetRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.MachineValidationAttemptLogGetRequest.attempt_id.",
+			"Return chunks with a sequence strictly greater than this value. Use zero\nfor the first page and the last returned sequence for the next page.",
+			"Maximum chunks to return. Zero defaults to 100; values from 1 through 100\nare accepted and larger values return INVALID_ARGUMENT, even when storage\nis disabled. Disabled storage otherwise returns an empty page.",
+		},
+	},
+	{
+		Name:          "MachineValidationAttemptLogList",
+		Documentation: "Construct forge.MachineValidationAttemptLogList.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationAttemptLogList{} },
+		Wrap:          func(value Message) Message { return &MachineValidationAttemptLogList{Message: value} },
+		FieldDocumentation: []string{
+			"Chunks in ascending sequence order.",
+			"True when more chunks remain after this page's last sequence.",
+		},
+	},
+	{
+		Name:          "MachineValidationAttemptSearchFilter",
+		Documentation: "Construct forge.MachineValidationAttemptSearchFilter.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationAttemptSearchFilter{} },
+		Wrap:          func(value Message) Message { return &MachineValidationAttemptSearchFilter{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.MachineValidationAttemptSearchFilter.run_item_id.",
+		},
+	},
+	{
 		Name:          "MachineValidationCompletedRequest",
 		Documentation: "Construct forge.MachineValidationCompletedRequest.",
 		NewMessage:    func() proto.Message { return &v1.MachineValidationCompletedRequest{} },
@@ -9549,6 +10282,20 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "MachineValidationPlugin",
+		Documentation: "A generic OCI plugin. The image is an immutable digest-pinned reference and\nentrypoint arguments are passed directly to the container runtime.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationPlugin{} },
+		Wrap:          func(value Message) Message { return &MachineValidationPlugin{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.MachineValidationPlugin.image.",
+			"Protobuf field forge.MachineValidationPlugin.entrypoint.",
+			"JSON object of non-secret site-defined values included in input.json.",
+			"Protobuf field forge.MachineValidationPlugin.privileged.",
+			"Protobuf field forge.MachineValidationPlugin.host_access_full.",
+			"Plugin implementation type. `container` is the currently supported type.",
+		},
+	},
+	{
 		Name:          "MachineValidationResult",
 		Documentation: "Construct forge.MachineValidationResult.",
 		NewMessage:    func() proto.Message { return &v1.MachineValidationResult{} },
@@ -9627,6 +10374,8 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.MachineValidationRunItem.skip_reason.",
 			"Protobuf field forge.MachineValidationRunItem.failure_reason.",
 			"Protobuf field forge.MachineValidationRunItem.current_attempt_id.",
+			"Immutable plugin configuration selected when the run plan was created.",
+			"Full-host approval captured with the selected plugin revision.",
 		},
 	},
 	{
@@ -9747,6 +10496,8 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.MachineValidationTest.components.",
 			"Protobuf field forge.MachineValidationTest.last_modified_at.",
 			"Protobuf field forge.MachineValidationTest.is_enabled.",
+			"OCI plugin configuration for this immutable revision, if plugin-backed.",
+			"Server-managed approval required for plugin.host_access_full.",
 		},
 	},
 	{
@@ -9773,6 +10524,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.MachineValidationTestAddRequest.custom_tags.",
 			"Protobuf field forge.MachineValidationTestAddRequest.components.",
 			"Protobuf field forge.MachineValidationTestAddRequest.is_enabled.",
+			"Protobuf field forge.MachineValidationTestAddRequest.plugin.",
 		},
 	},
 	{
@@ -9803,6 +10555,25 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &MachineValidationTestEnableDisableTestResponse{Message: value} },
 		FieldDocumentation: []string{
 			"Protobuf field forge.MachineValidationTestEnableDisableTestResponse.message.",
+		},
+	},
+	{
+		Name:          "MachineValidationTestFullHostApprovalRequest",
+		Documentation: "Construct forge.MachineValidationTestFullHostApprovalRequest.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationTestFullHostApprovalRequest{} },
+		Wrap:          func(value Message) Message { return &MachineValidationTestFullHostApprovalRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.MachineValidationTestFullHostApprovalRequest.test_id.",
+			"Protobuf field forge.MachineValidationTestFullHostApprovalRequest.version.",
+		},
+	},
+	{
+		Name:          "MachineValidationTestFullHostApprovalResponse",
+		Documentation: "Construct forge.MachineValidationTestFullHostApprovalResponse.",
+		NewMessage:    func() proto.Message { return &v1.MachineValidationTestFullHostApprovalResponse{} },
+		Wrap:          func(value Message) Message { return &MachineValidationTestFullHostApprovalResponse{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.MachineValidationTestFullHostApprovalResponse.message.",
 		},
 	},
 	{
@@ -9859,6 +10630,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.MachineValidationTestUpdateRequest.Payload.custom_tags.",
 			"Protobuf field forge.MachineValidationTestUpdateRequest.Payload.components.",
 			"Protobuf field forge.MachineValidationTestUpdateRequest.Payload.is_enabled.",
+			"Plugin revisions are immutable. This field is accepted only when creating\na new revision and cannot modify an existing plugin revision.",
 		},
 	},
 	{
@@ -9997,13 +10769,16 @@ var messageSpecs = []MessageSpec{
 			"IP prefixes to be denied in the DPU ACL rules.\nThis is an old field that was hijacked to hold\na combination of site_fabric_prefixes _and_ the\nactual deny_prefixes.  We need to keep populating it\nto keep older agents happy, but it should eventually go\naway.",
 			"Network monitor pinger type",
 			"IP prefixes to be denied in the DPU ACL rules.",
-			"List of IP prefixes (in CIDR notation) that are assigned for tenant\nuse within this site.",
+			"Minimal exact union of configured site_fabric_prefixes and every retained\ntenant-managed SitePrefix. Retiring operator roots and explicit null-route\noverrides do not change this legacy input. New FNN agents prefer the\noptional site_fabric_null_routes field below. When that field is\nabsent in a response from an older Core, a new FNN agent reduces this list\nto its minimal exact union before rendering fallback blackhole routes.\nOther virtualizers consume this field directly. With mutual isolation,\nFNN installs floating blackhole routes while ETV enforces an IPv4\nisolation ACL only when the rendered configuration has no NSG. Open\nisolation installs neither form of enforcement.",
 			"Level of VPC isolation to apply",
 			"Whether stateful ACLs are possible and the DPU\nshould perform any extra config to prepare\nfor them.",
 			"Site-level NTP server IPs. If empty, the agent may use its configured fallback.",
+			"True when Core authoritatively applied its stored-peering activation\npolicy to every FlatInterfaceConfig.vpc_peer_vnis list in this response.\nAgents must ignore those lists when this is false. Older Core versions do\nnot send this field, so rolling upgrades fail closed.",
+			"Final FNN blackhole routes resolved by Core. Presence is authoritative,\nincluding a present empty list, and each distinct prefix boundary must be\nrendered. New agents fall back to site_fabric_prefixes only when this is\nabsent in a response from an older Core. Non-FNN responses omit it.\nUnlike RuntimeConfig, inherited routes include all retained tenant-managed\nSitePrefixes. An explicit override keeps its distinct boundaries. Under\nmutual isolation, Core rejects every FNN response, including Admin-only\nresponses, if that override leaves a retained tenant root without a covering\nroute. Unused roots and roots in Deleting still require coverage in that mode.",
+			"DHCPv6 Preference sent by the DPU server in ADVERTISE messages. The valid\nrange is 0 through 255, and agents reject larger values. Core omits the\nfield by default, preserving the DHCPv6 protocol preference of zero. An\nexplicitly configured zero remains present.",
 			"Enable nico DHCP on HBN.\nDeprecated: It is always enabled now.",
 			"Host primary interface id",
-			"temporary flag for telling a DPU how many links it needs to have up to be considered healthy.\nif not set, all links must be up.",
+			"Minimum number of functioning DPU ToR links. The default is two. Zero\ndisables ToR uplink health checks, one allows either link to satisfy the\nminimum, and values above two produce a configuration health alert. When\nchecks are enabled, a failed primary link is still reported because PXE\nboot depends on it.",
 			"Is it a primary DPU",
 			"internet_l3_vni is the GNI-supplied VNI to use to allow\nVPCs in a given site to get out to the internet. If unset,\nVPCs in the site will not be configured to get out to\nthe Internet.",
 			"Protobuf field forge.ManagedHostNetworkConfigResponse.instance.",
@@ -10015,7 +10790,7 @@ var messageSpecs = []MessageSpec{
 			"Route imports and tagging details for exports\nused by FNN configs.\nDeprecated: use FlatInterfaceConfig.vpc_routing_profile for per-VPC routing.\nNOTE: This will replace internet_l3_vni and common_internal_route_target but could allow\ncommon_internal_route_target to be renamed/repurposed as a site-level RT.\nto become a site-level common route target.\nThis does _not_ replace additional_route_target_imports, which are global\nimports",
 			"List of aggregate IP prefixes (in CIDR notation) that contain prefixes assigned\nto tenants so that they themselves can announce to the DPU.  E.g., BYOIP",
 			"An ASN allocated for tenants to use\nwhen they peer with the DPU.\nIf configured, the DPU will expect the host\nto peer with this ASN.  If left unset\nremote-as external will be used, allowing\nany ASN.",
-			"Due to limitations in Cumulus Linux route-leaking,\nsome sites may require all VRFs to use the same VNI.\nIsolation is still possible via ACLs, and route-imports\nwill still use the dynamically allocated VNI for deriving\nroute-targets.",
+			"Due to limitations in Cumulus Linux route-leaking,\nsome sites may require all VRFs to use the same VNI.\nFNN isolation still uses per-VRF site-fabric null routes, and\nroute-imports still use the dynamically allocated VNI for deriving\nroute-targets.",
 			"The password the DPU should use when configuring a\nBGP session with the its TOR",
 			"Protobuf field forge.ManagedHostNetworkConfigResponse.astra_config.",
 			"Tracks admin->tenant and tenant->admin change. The DPU agent will\nrestart openvswitch-switch if this is set. Other actions could also\nbe added based on this tracking variable.",
@@ -10045,6 +10820,50 @@ var messageSpecs = []MessageSpec{
 		FieldDocumentation: []string{
 			"Protobuf field forge.ManagedHostQuarantineState.mode.",
 			"Protobuf field forge.ManagedHostQuarantineState.reason.",
+		},
+	},
+	{
+		Name:               "ManagedHostResetListRequest",
+		Documentation:      "Construct forge.ManagedHostResetListRequest.",
+		NewMessage:         func() proto.Message { return &v1.ManagedHostResetListRequest{} },
+		Wrap:               func(value Message) Message { return &ManagedHostResetListRequest{Message: value} },
+		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "ManagedHostResetListResponse",
+		Documentation: "Construct forge.ManagedHostResetListResponse.",
+		NewMessage:    func() proto.Message { return &v1.ManagedHostResetListResponse{} },
+		Wrap:          func(value Message) Message { return &ManagedHostResetListResponse{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.ManagedHostResetListResponse.hosts.",
+		},
+	},
+	{
+		Name:          "ManagedHostResetListResponse_ManagedHostResetListItem",
+		Documentation: "Construct forge.ManagedHostResetListResponse.ManagedHostResetListItem.",
+		NewMessage:    func() proto.Message { return &v1.ManagedHostResetListResponse_ManagedHostResetListItem{} },
+		Wrap: func(value Message) Message {
+			return &ManagedHostResetListResponse_ManagedHostResetListItem{Message: value}
+		},
+		FieldDocumentation: []string{
+			"Protobuf field forge.ManagedHostResetListResponse.ManagedHostResetListItem.id.",
+			"Protobuf field forge.ManagedHostResetListResponse.ManagedHostResetListItem.state.",
+			"Protobuf field forge.ManagedHostResetListResponse.ManagedHostResetListItem.initiator.",
+			"Protobuf field forge.ManagedHostResetListResponse.ManagedHostResetListItem.requested_at.",
+			"Protobuf field forge.ManagedHostResetListResponse.ManagedHostResetListItem.started_at.",
+		},
+	},
+	{
+		Name:          "ManagedHostResetRequest",
+		Documentation: "Construct forge.ManagedHostResetRequest.",
+		NewMessage:    func() proto.Message { return &v1.ManagedHostResetRequest{} },
+		Wrap:          func(value Message) Message { return &ManagedHostResetRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Host to reset. Not a DPU: a reset tears down every DPU attached to the\nhost, so it is only expressible against the host.",
+			"Protobuf field forge.ManagedHostResetRequest.mode.",
+			"Protobuf field forge.ManagedHostResetRequest.initiator.",
+			"Operator acknowledgment that resetting an assigned host destroys the live\ntenant instance and its data. The server rejects a Set on an assigned host\nunless this is set.",
+			"Skip host cleanup after the live instance is deleted.",
 		},
 	},
 	{
@@ -10381,24 +11200,12 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &NetworkSegment{Message: value} },
 		FieldDocumentation: []string{
 			"Protobuf field forge.NetworkSegment.id.",
-			"Deprecated: use config.vpc_id",
-			"Deprecated: use metadata.name",
-			"Deprecated: use config.subdomain_id",
-			"Deprecated: use config.mtu",
-			"Deprecated: use config.prefixes",
 			"Not sure if we actually still need those",
 			"Protobuf field forge.NetworkSegment.updated.",
 			"Protobuf field forge.NetworkSegment.deleted.",
-			"Deprecated: use config.segment_type",
-			"Deprecated: use status.flags",
 			"Protobuf field forge.NetworkSegment.config.",
 			"Protobuf field forge.NetworkSegment.status.",
 			"Protobuf field forge.NetworkSegment.metadata.",
-			"Deprecated: use status.lifecycle.version",
-			"Deprecated: use status.tenant_state (coarse) or status.lifecycle.state (full controller state)",
-			"Deprecated: use FindNetworkSegmentStateHistories RPC",
-			"Deprecated: use status.lifecycle.state_reason",
-			"Deprecated: use status.lifecycle.sla",
 		},
 	},
 	{
@@ -10485,17 +11292,6 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
-		Name:          "NetworkSegmentStateHistory",
-		Documentation: "Deprecated: use FindNetworkSegmentStateHistories RPC instead",
-		NewMessage:    func() proto.Message { return &v1.NetworkSegmentStateHistory{} },
-		Wrap:          func(value Message) Message { return &NetworkSegmentStateHistory{Message: value} },
-		FieldDocumentation: []string{
-			"Protobuf field forge.NetworkSegmentStateHistory.state.",
-			"Protobuf field forge.NetworkSegmentStateHistory.version.",
-			"Protobuf field forge.NetworkSegmentStateHistory.time.",
-		},
-	},
-	{
 		Name:          "NetworkSegmentStatus",
 		Documentation: "Construct forge.NetworkSegmentStatus.",
 		NewMessage:    func() proto.Message { return &v1.NetworkSegmentStatus{} },
@@ -10533,6 +11329,16 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &NetworkTopologyRequest{Message: value} },
 		FieldDocumentation: []string{
 			"Protobuf field forge.NetworkTopologyRequest.id.",
+		},
+	},
+	{
+		Name:          "NicLockdownCredentialRotationRequest",
+		Documentation: "Construct forge.NicLockdownCredentialRotationRequest.",
+		NewMessage:    func() proto.Message { return &v1.NicLockdownCredentialRotationRequest{} },
+		Wrap:          func(value Message) Message { return &NicLockdownCredentialRotationRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.NicLockdownCredentialRotationRequest.mode.",
+			"Protobuf field forge.NicLockdownCredentialRotationRequest.machine_id.",
 		},
 	},
 	{
@@ -10717,6 +11523,45 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "PatchExpectedMachineRequest",
+		Documentation: "Partial update of an existing expected machine, selected by ID.",
+		NewMessage:    func() proto.Message { return &v1.PatchExpectedMachineRequest{} },
+		Wrap:          func(value Message) Message { return &PatchExpectedMachineRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Required. id identifies the row. A nonempty BMC MAC may reassert the stored\nidentity but cannot change it.",
+			"Required; an empty mask checks existence without changing the row.\nPaths: bmc_username, bmc_password, chassis_serial_number,\nfallback_dpu_serial_numbers, sku_id, rack_id, is_dpf_enabled,\ndefault_pause_ingestion_and_poweron, bmc_retain_credentials, dpu_mode,\nbmc_ip_address, bmc_ip_allocation, host_nics,\nhost_lifecycle_profile.disable_lockdown,\nmetadata.name, metadata.description, metadata.labels.\n\nUnselected values are ignored. Selected values replace the stored field,\nincluding empty collections, false, and absent `sku_id` or `rack_id` (clear).\nA selected `bmc_ip_address` must be present: an empty string clears it,\notherwise it must parse as IPv4 or IPv6. Selected optional booleans and\nenums must be present. False disables the selected setting; for\n`disable_lockdown`, it restores lockdown. `DPU_MODE_UNSPECIFIED` resets to\nsite inheritance. Selecting only `bmc_ip_address` preserves the merged\nallocation policy; an address incompatible with that policy is rejected.\nSelect `bmc_ip_allocation` with `BMC_IP_ALLOCATION_TYPE_UNSPECIFIED` to\nreset allocation to inference from the BMC address. Unknown enum values\nare rejected.\nSelecting Dynamic or Retained allocation clears a stored fixed address;\nselecting a nonempty BMC address with either policy is invalid.\n\nSelecting `host_nics` replaces the entire list, including an empty list.\nMatched interfaces retain omitted roles and allocation policies under\n`ExpectedHostNic`'s update rules; explicit Unspecified resets them.\nSelected top-level `bmc_ip_address` and `bmc_ip_allocation` override the\nnested Host BMC values. The legacy `replace_host_nics` flag is ignored;\nonly the mask selects interface replacement.\n\nA selected `chassis_serial_number` must contain 4-32 ASCII letters,\ndigits, hyphens, or underscores. Selected `fallback_dpu_serial_numbers`\nmust not contain duplicate strings.\n\nSelected metadata leaves use empty values when metadata is absent.\nSelected labels replace the collection; keys must be unique, and absent\nlabel values become empty strings. Label order is not preserved.\nEvery nonempty patch validates the complete merged metadata. The name\nmust contain 0-256 ASCII bytes; the description may contain up to 1024\nUTF-8 bytes. At most 16 labels are allowed. Label keys must contain\n1-255 ASCII bytes, and label values may contain up to 255 UTF-8 bytes.\n\nBMC username and password can be selected independently; unselected values\nstay unchanged. Selected credentials must be nonempty and cannot be cleared.\nOnly the listed paths are accepted; duplicate paths have no additional effect.",
+		},
+	},
+	{
+		Name:          "PatchExpectedMachinesRequest",
+		Documentation: "Atomic batch of expected-machine patches. Each ID may appear only once.",
+		NewMessage:    func() proto.Message { return &v1.PatchExpectedMachinesRequest{} },
+		Wrap:          func(value Message) Message { return &PatchExpectedMachinesRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Each item follows PatchExpectedMachineRequest. All validation and writes\nsucceed together or no row changes. No resource or credentials are echoed\nin the response. An empty list is invalid.",
+		},
+	},
+	{
+		Name:          "PatchExpectedPowerShelfRequest",
+		Documentation: "Partial update of an existing expected power shelf, selected by ID.",
+		NewMessage:    func() proto.Message { return &v1.PatchExpectedPowerShelfRequest{} },
+		Wrap:          func(value Message) Message { return &PatchExpectedPowerShelfRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Required. expected_power_shelf_id identifies the row. A nonempty BMC MAC\nmay reassert the stored identity but cannot change it.",
+			"Required; an empty mask checks existence without changing the row.\nPaths: bmc_username, bmc_password, shelf_serial_number, bmc_ip_address,\nbmc_retain_credentials, rack_id, metadata.name, metadata.description,\nmetadata.labels.\nUnselected values are ignored. Selected values replace the stored field,\nincluding empty labels, an absent `rack_id` (clear), and an empty BMC IP\n(clear). Nonempty IPs must parse as IPv4 or IPv6. A selected\n`bmc_retain_credentials` must be present; false is an update.\nBMC username and password can be selected independently; unselected values\nstay unchanged. Selected credentials must be nonempty and cannot be cleared.\nOnly the listed paths are accepted; duplicate paths have no additional effect.\nSelected metadata leaves use empty values when metadata is absent.\nSelected labels replace the collection; keys must be unique, and absent\nlabel values become empty strings. Label order is not preserved.",
+		},
+	},
+	{
+		Name:          "PatchExpectedSwitchRequest",
+		Documentation: "Partial update of an existing expected switch, selected by ID.",
+		NewMessage:    func() proto.Message { return &v1.PatchExpectedSwitchRequest{} },
+		Wrap:          func(value Message) Message { return &PatchExpectedSwitchRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Required. expected_switch_id identifies the row. A nonempty BMC MAC\nmay reassert the stored identity but cannot change it.",
+			"Required; an empty mask checks existence without changing the row.\nPaths: bmc_username, bmc_password, switch_serial_number, bmc_ip_address,\nbmc_retain_credentials, rack_id, nvos_mac_addresses, nvos_ip_address,\nnvos_username, nvos_password, metadata.name, metadata.description,\nmetadata.labels.\nUnselected values are ignored. Selected values replace the stored field,\nincluding empty collections, an absent `rack_id` (clear), and an empty BMC\nIP (clear). A selected `nvos_ip_address` clears with an absent or empty value.\nNonempty IPs must parse as IPv4 or IPv6. A selected `bmc_retain_credentials`\nmust be present; false is an update. BMC and NVOS usernames and passwords\ncan each be selected independently; unselected values stay unchanged.\nSelected credentials must be present and nonempty and cannot be cleared.\nIf either NVOS credential is set after merging, both must be present and\nnonempty. Configuring them for the first time requires both values.\nThe merged NVOS IP, when set, requires exactly one NVOS MAC; both fields\ncan change in the same patch. Only the listed paths are accepted;\nduplicate paths have no additional effect.\nSelected metadata leaves use empty values when metadata is absent.\nSelected labels replace the collection; keys must be unique, and absent\nlabel values become empty strings. Label order is not preserved.",
+		},
+	},
+	{
 		Name:          "PauseExploredEndpointRemediationRequest",
 		Documentation: "Construct forge.PauseExploredEndpointRemediationRequest.",
 		NewMessage:    func() proto.Message { return &v1.PauseExploredEndpointRemediationRequest{} },
@@ -10732,7 +11577,7 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.PendingDPUServiceSync{} },
 		Wrap:          func(value Message) Message { return &PendingDPUServiceSync{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.PendingDPUServiceSync.machine_id.",
+			"The predicted or stable host waiting for service sync.",
 			"First time DPF was seen waiting on this machine. Survives repeat requests,\nso it measures the whole wait rather than the last observation.",
 			"The host's managed state. NICo only releases on its own from Ready, so\nthis is the field that says why a machine is still waiting.",
 			"Set when the host is currently allocated, so tenant impact is visible before\nany machine is named.",
@@ -10820,6 +11665,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.PowerShelf.bmc_info.",
 			"Version string for the current controller state (e.g. \"V3-T1774905143273055\").",
 			"The rack that this powershelf is associated with",
+			"NVLink domain UUID of the shelf's rack, as last reported by the rack's\nNMX-C endpoint. Unset until a valid domain has been observed.",
 		},
 	},
 	{
@@ -10848,6 +11694,17 @@ var messageSpecs = []MessageSpec{
 		NewMessage:         func() proto.Message { return &v1.PowerShelfDeletionResult{} },
 		Wrap:               func(value Message) Message { return &PowerShelfDeletionResult{Message: value} },
 		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "PowerShelfHealthHistoriesRequest",
+		Documentation: "Construct forge.PowerShelfHealthHistoriesRequest.",
+		NewMessage:    func() proto.Message { return &v1.PowerShelfHealthHistoriesRequest{} },
+		Wrap:          func(value Message) Message { return &PowerShelfHealthHistoriesRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.PowerShelfHealthHistoriesRequest.power_shelf_ids.",
+			"Optional: Start time of the range (inclusive) for filtering health history",
+			"Optional: End time of the range (inclusive) for filtering health history",
+		},
 	},
 	{
 		Name:          "PowerShelfIdList",
@@ -11099,6 +11956,17 @@ var messageSpecs = []MessageSpec{
 		NewMessage:         func() proto.Message { return &v1.RackConfig{} },
 		Wrap:               func(value Message) Message { return &RackConfig{Message: value} },
 		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "RackHealthHistoriesRequest",
+		Documentation: "Construct forge.RackHealthHistoriesRequest.",
+		NewMessage:    func() proto.Message { return &v1.RackHealthHistoriesRequest{} },
+		Wrap:          func(value Message) Message { return &RackHealthHistoriesRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.RackHealthHistoriesRequest.rack_ids.",
+			"Optional: Start time of the range (inclusive) for filtering health history",
+			"Optional: End time of the range (inclusive) for filtering health history",
+		},
 	},
 	{
 		Name:          "RackIdList",
@@ -11427,8 +12295,8 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.ReleaseDPUServiceSyncHoldRequest{} },
 		Wrap:          func(value Message) Message { return &ReleaseDPUServiceSyncHoldRequest{Message: value} },
 		FieldDocumentation: []string{
-			"Host machines to release. DPU machine ids are rejected: the hold is per\nnode, so accepting one would silently widen the request from a single DPU\nto every DPU on its host. Assigned hosts are declined -- name the instance\ninstead.",
-			"Release the hosts currently holding these instances, even though they are\nassigned. Naming an instance is the acknowledgement that its tenant will\nbe disrupted, and each consent covers only the instance named: if a host\nhas since been reallocated, that release is declined.",
+			"Predicted or stable host machines to release. DPU machine ids are\nrejected: the hold is per node, so accepting one would silently widen the\nrequest from a single DPU to every DPU on its host. Assigned hosts are\ndeclined -- name the instance instead.",
+			"Release the hosts currently holding these instances, even though they are\nassigned. Naming an instance is the acknowledgement that its tenant will\nbe disrupted, and each consent covers only the instance named: if a host\nhas since been reallocated, that release is declined. Instances resolve\nonly to stable host machines.",
 		},
 	},
 	{
@@ -11602,6 +12470,17 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "ReservedAddress",
+		Documentation: "A parked address reservation owned by its MAC with no active interface row.",
+		NewMessage:    func() proto.Message { return &v1.ReservedAddress{} },
+		Wrap:          func(value Message) Message { return &ReservedAddress{Message: value} },
+		FieldDocumentation: []string{
+			"The reserved IP address.",
+			"The MAC address that owns the reservation.",
+			"The runtime allocation type of the reserved address (e.g. \"static\").",
+		},
+	},
+	{
 		Name:          "ResolvedNetworkSecurityGroupRule",
 		Documentation: "This holds the resulting rule after any\nobject references have been resolved.\nFor example, a rule that references a VPC ID\nwould be resolved to the actual prefixes associated\nwith that VPC.  This is the message that is\nactually used by the DPU to generate its NVUE config.",
 		NewMessage:    func() proto.Message { return &v1.ResolvedNetworkSecurityGroupRule{} },
@@ -11759,7 +12638,6 @@ var messageSpecs = []MessageSpec{
 			"BOM Validation Configuration",
 			"Protobuf field forge.RuntimeConfig.bom_validation_ignore_unassigned_machines.",
 			"Protobuf field forge.RuntimeConfig.dpu_nic_firmware_update_versions.",
-			"Protobuf field forge.RuntimeConfig.dpa_enabled.",
 			"Protobuf field forge.RuntimeConfig.mqtt_endpoint.",
 			"Protobuf field forge.RuntimeConfig.sitename.",
 			"Protobuf field forge.RuntimeConfig.bom_validation_auto_generate_missing_sku.",
@@ -11776,6 +12654,10 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.RuntimeConfig.compile_time_docker_version.",
 			"Protobuf field forge.RuntimeConfig.restart_ovs_on_use_admin_network_change.",
 			"Protobuf field forge.RuntimeConfig.max_site_prefixes_per_tenant.",
+			"Protobuf field forge.RuntimeConfig.svpc_enabled.",
+			"Protobuf field forge.RuntimeConfig.astra_enabled.",
+			"Protobuf field forge.RuntimeConfig.ewethers_enabled.",
+			"Operator FNN null routes reported by the anonymous Version RPC. When\nsite_fabric_null_routes is omitted from site configuration, this includes\nsite_fabric_prefixes and removed operator-managed roots while they contain\na VpcPrefix or VPC-attached direct NetworkPrefix. Tenant-managed roots are\nnot added here; this is not a complete audit of DPU isolation routes. Use\nGetManagedHostNetworkConfig for the tenant-inclusive FNN response, with RBAC\nenforced. An explicit list is returned without checking tenant coverage.\nOlder Core versions omit this field; an empty items list is authoritative.",
 		},
 	},
 	{
@@ -12427,6 +13309,11 @@ var messageSpecs = []MessageSpec{
 		FieldDocumentation: []string{
 			"Protobuf field forge.SpdmMachineAttestationTriggerResponse.machine_id.",
 			"Protobuf field forge.SpdmMachineAttestationTriggerResponse.devices_under_attestation.",
+			"The hardware class recorded for the machine's BMC, empty when exploration\nhas not recorded one.",
+			"Why nothing was scheduled, or that something was.",
+			"Whether the reserved \"any\" profile supplied the policy rather than one\nwritten for this machine's own class.",
+			"Version of the profile that decided this call, absent when no profile\napplied. Scoped to this call: a later trigger replaces the machine's whole\nwork set, so this is not a lasting claim about the attestation in flight.",
+			"When the scheduled devices were written, absent unless something was\nscheduled. Every device row this call wrote carries it, so a caller can\ntell whether its scheduling is still the live one or was replaced. The same\nvalue is reported as SpdmAttestationDetails.started_at.",
 		},
 	},
 	{
@@ -12573,7 +13460,7 @@ var messageSpecs = []MessageSpec{
 			"The rack that this switch is associated with",
 			"Protobuf field forge.Switch.placement_in_rack.",
 			"Protobuf field forge.Switch.is_primary.",
-			"NVOS host endpoint",
+			"Deprecated: use status.nvos_ports. A resolved endpoint is retained here\nfor compatibility, preferring IPv4 and then the lowest-MAC port.",
 			"NVLink domain UUID",
 		},
 	},
@@ -12603,6 +13490,17 @@ var messageSpecs = []MessageSpec{
 		NewMessage:         func() proto.Message { return &v1.SwitchDeletionResult{} },
 		Wrap:               func(value Message) Message { return &SwitchDeletionResult{Message: value} },
 		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "SwitchHealthHistoriesRequest",
+		Documentation: "Construct forge.SwitchHealthHistoriesRequest.",
+		NewMessage:    func() proto.Message { return &v1.SwitchHealthHistoriesRequest{} },
+		Wrap:          func(value Message) Message { return &SwitchHealthHistoriesRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.SwitchHealthHistoriesRequest.switch_ids.",
+			"Optional: Start time of the range (inclusive) for filtering health history",
+			"Optional: End time of the range (inclusive) for filtering health history",
+		},
 	},
 	{
 		Name:          "SwitchIdList",
@@ -12642,6 +13540,17 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.SwitchNvosInfo.ip.",
 			"Protobuf field forge.SwitchNvosInfo.mac.",
 			"Protobuf field forge.SwitchNvosInfo.port.",
+		},
+	},
+	{
+		Name:          "SwitchNvosPortInfo",
+		Documentation: "Address information for one physical NVOS management port.",
+		NewMessage:    func() proto.Message { return &v1.SwitchNvosPortInfo{} },
+		Wrap:          func(value Message) Message { return &SwitchNvosPortInfo{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.SwitchNvosPortInfo.mac.",
+			"Optional TCP service port used to reach NVOS on this management endpoint.",
+			"At most one address per family, ordered IPv4 before IPv6.",
 		},
 	},
 	{
@@ -12694,6 +13603,7 @@ var messageSpecs = []MessageSpec{
 			"Lifecycle related status",
 			"Protobuf field forge.SwitchStatus.fabric_manager_status.",
 			"Protobuf field forge.SwitchStatus.fabric_manager_status_details.",
+			"NVOS management ports, ordered by MAC address. Addresses within each port\nare ordered by address family, IPv4 before IPv6.",
 		},
 	},
 	{
@@ -13068,6 +13978,17 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "UpdateAttestationProfileRequest",
+		Documentation: "Construct forge.UpdateAttestationProfileRequest.",
+		NewMessage:    func() proto.Message { return &v1.UpdateAttestationProfileRequest{} },
+		Wrap:          func(value Message) Message { return &UpdateAttestationProfileRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Protobuf field forge.UpdateAttestationProfileRequest.hardware_class.",
+			"Protobuf field forge.UpdateAttestationProfileRequest.selection.",
+			"If the field here is set, the update will only be applied if the version\nis equivalent to the current version on the NICo Site.\nIf a concurrent update changed the site configuration, the API will return\na `ConcurrentModificationError`.",
+		},
+	},
+	{
 		Name:          "UpdateComponentFirmwareRequest",
 		Documentation: "Construct forge.UpdateComponentFirmwareRequest.",
 		NewMessage:    func() proto.Message { return &v1.UpdateComponentFirmwareRequest{} },
@@ -13121,8 +14042,9 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.UpdateComputeTrayFirmwareTarget{} },
 		Wrap:          func(value Message) Message { return &UpdateComputeTrayFirmwareTarget{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.UpdateComputeTrayFirmwareTarget.machine_ids.",
+			"Exactly one of machine_ids or bmc_macs must be set (the server rejects\nneither/both). machine_ids targets ingested trays; bmc_macs targets by BMC\nMAC, including pre-ingestion. These are plain fields rather than a oneof so\nfield 1 stays wire-compatible with earlier releases that predate bmc_macs.",
 			"Protobuf field forge.UpdateComputeTrayFirmwareTarget.components.",
+			"Protobuf field forge.UpdateComputeTrayFirmwareTarget.bmc_macs.",
 		},
 	},
 	{
@@ -13249,8 +14171,9 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.UpdatePowerShelfFirmwareTarget{} },
 		Wrap:          func(value Message) Message { return &UpdatePowerShelfFirmwareTarget{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.UpdatePowerShelfFirmwareTarget.power_shelf_ids.",
+			"Exactly one of power_shelf_ids or pmc_macs must be set (the server rejects\nneither/both). power_shelf_ids targets ingested power shelves; pmc_macs\ntargets by PMC MAC, including pre-ingestion. These are plain fields rather\nthan a oneof so field 1 stays wire-compatible with earlier releases that\npredate pmc_macs.",
 			"Protobuf field forge.UpdatePowerShelfFirmwareTarget.components.",
+			"Protobuf field forge.UpdatePowerShelfFirmwareTarget.pmc_macs.",
 		},
 	},
 	{
@@ -13259,8 +14182,9 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.UpdateSwitchFirmwareTarget{} },
 		Wrap:          func(value Message) Message { return &UpdateSwitchFirmwareTarget{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.UpdateSwitchFirmwareTarget.switch_ids.",
+			"Exactly one of switch_ids or bmc_macs must be set (the server rejects\nneither/both). switch_ids targets ingested switches; bmc_macs targets by\nBMC MAC, including pre-ingestion. These are plain fields rather than a oneof\nso field 1 stays wire-compatible with earlier releases that predate\nbmc_macs.",
 			"Protobuf field forge.UpdateSwitchFirmwareTarget.components.",
+			"Protobuf field forge.UpdateSwitchFirmwareTarget.bmc_macs.",
 		},
 	},
 	{
@@ -13291,7 +14215,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.UpdateTenantRequest.organization_id.",
 			"Protobuf field forge.UpdateTenantRequest.metadata.",
 			"if this field is set and non-empty, the request will only update the tenant if the version matches the server's view,\notherwise it will return a concurrency related error.",
-			"Updating will only be allowed if the tenant has no active VPCs",
+			"Core treats omission as a replacement with no profile, not patch-preserve behavior.\nWhen FNN is enabled, omission is rejected. When FNN is disabled, omission clears any existing\nprofile, subject to the restriction against profile changes while active FNN VPCs exist.",
 		},
 	},
 	{
@@ -13371,21 +14295,25 @@ var messageSpecs = []MessageSpec{
 		FieldDocumentation: []string{
 			"Protobuf field forge.Vpc.id.",
 			"Protobuf field forge.Vpc.name.",
-			"Deprecated: use config.tenant_organization_id\nTODO change to reserved once rest component uses `VpcConfig`",
 			"Protobuf field forge.Vpc.version.",
 			"Not sure if we actually still need those",
 			"Protobuf field forge.Vpc.updated.",
 			"Protobuf field forge.Vpc.deleted.",
-			"Deprecated: use config.tenant_keyset_id\nTODO Change to reserved once rest component uses `VpcConfig`",
-			"Deprecated: use status.vni\nTODO change to reserved once rest component uses `VpcStatus`",
-			"Deprecated: use config.network_virtualization_type\nTODO change to reserved once rest component uses `VpcConfig`",
 			"Protobuf field forge.Vpc.metadata.",
-			"Deprecated: use config.network_security_group_id\nTODO Change to reserved once rest component uses `VpcConfig`",
-			"Deprecated: use config.default_nvlink_logical_partition_id\nTODO change to reserved once rest component uses `VpcConfig`",
 			"Protobuf field forge.Vpc.status.",
-			"Deprecated: use config.vni\nTODO change to reserved once rest component uses `VpcConfig`",
-			"Deprecated: use config.routing_profile_type\nTODO change to reserved once rest-component uses `VpcConfig`",
 			"Protobuf field forge.Vpc.config.",
+		},
+	},
+	{
+		Name:          "VpcChangeRoutingProfileRequest",
+		Documentation: "Changes a supported FNN VPC between configured profiles with opposite\ninternal settings. The destination must satisfy the persisted tenant's\naccess tier (omitted tiers retain the creation-time default of zero).\nReuses an existing destination allocation, otherwise claims the requested\nVNI or automatically selects an available VNI from the destination pool.\nThe previous allocation remains reserved; ReleaseVpcInactiveVni is a\nseparate operator action.\n\nRequires FNN configuration, named source/destination profiles, distinct\nnonoverlapping materialized pools, and VNIs in 1..16777215. Site-global VNIs,\nsubstantive VPC/interface routing overrides, and tenant-managed SitePrefix\nattachments are unsupported. Empty override reset objects are allowed.\nSame-polarity changes and a destination pool already holding the active VNI\nare rejected. Unsupported configurations and inconsistent ownership fail\nFAILED_PRECONDITION; missing profiles/VPCs fail NOT_FOUND; automatic allocation\nfrom an exhausted pool fails RESOURCE_EXHAUSTED. Rejected requests commit\nno changes.\n\nPreserves the VPC ID, prefixes, instances, addresses, NSGs, metadata, and\ncreation-time requested VNI. External routing does not supply public\naddressing, NAT, fabric routes, or firewall changes.\n\nOperators must hold attachment, peering, deletion, and profile-definition\nchanges until all attached and directly peered DPUs and fabric routes have\nbeen independently verified and the inactive allocation released. Core\ndoes not enforce that hold or verify convergence. A later change back must\nname the desired profile and pass current validation; retained ownership\ndoes not guarantee reversal or authorize broader tenant access.",
+		NewMessage:    func() proto.Message { return &v1.VpcChangeRoutingProfileRequest{} },
+		Wrap:          func(value Message) Message { return &VpcChangeRoutingProfileRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Required live VPC ID. Omission fails INVALID_ARGUMENT.",
+			"Required version from the original observation; missing/malformed values\nfail INVALID_ARGUMENT and stale versions fail FAILED_PRECONDITION. Keep this exact\nversion on retries. A lost response leaves commit status unknown: inspect\nGetVpcRoutingState and never automatically substitute a fresh version.",
+			"Required nonempty configuration-defined destination name, not a closed\nINTERNAL/EXTERNAL enum. Omission or an empty name fails INVALID_ARGUMENT.",
+			"Optional exact destination VNI. Omission reuses a retained destination,\notherwise allocates automatically. A retained destination must match an\nexplicit request; a different value fails FAILED_PRECONDITION even if free.\nWithout a retained destination, the requested value must be a free\nmaterialized destination-pool entry, regardless of its auto_assign flag.\nMissing or occupied entries and the active VNI fail FAILED_PRECONDITION\nwithout falling back. Zero and values above 16777215 fail INVALID_ARGUMENT.\nUse only when every serving Core supports this field: older Core ignores\nit and may choose another VNI. Verify the returned profile and active VNI;\na mismatched or lost response does not undo a committed change.",
 		},
 	},
 	{
@@ -13403,6 +14331,7 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.VpcConfig.routing_profile_type.",
 			"Protobuf field forge.VpcConfig.routing_profile_overrides.",
 			"Resource group managed by the external power provisioning service. Unset\nmeans that the VPC has no associated resource group; empty values are not\npersisted.",
+			"Selects SLAAC mode for instance IPv6 interfaces in this FNN VPC. When\ntrue, an interface selected from a VPC prefix receives an allocated /64\nwithout a concrete IPv6 host address. An explicit segment-backed interface\nretains the segment prefix. The DPU agent configures tenant router\nadvertisement (RA) only when the resulting prefix is an exact /64 and the\nFNN interface is routed. Stretched L2 or SVI tenant interfaces and retained\nprefixes with another length remain outside that support boundary.\nThis policy is fixed when the VPC is created and cannot be changed through\n`VpcUpdateRequest`. Other virtualization types remain outside that support\nboundary. Core reports this field explicitly. An absent value indicates a\nresponse from a Core version that predates SLAAC support.",
 		},
 	},
 	{
@@ -13412,7 +14341,7 @@ var messageSpecs = []MessageSpec{
 		Wrap:          func(value Message) Message { return &VpcCreationRequest{Message: value} },
 		FieldDocumentation: []string{
 			"Protobuf field forge.VpcCreationRequest.name.",
-			"Protobuf field forge.VpcCreationRequest.tenantOrganizationId.",
+			"Must identify an existing tenant with a routing profile when creating an FNN VPC.",
 			"this keyset will enable any key contained within it to access any instance associated with this VPC.",
 			"Protobuf field forge.VpcCreationRequest.network_virtualization_type.",
 			"Desired ID for this VPC. If the ID is not provided, NICo will generate\na random ID.\nThe VPC ID must be unique within the NICo site.",
@@ -13423,6 +14352,7 @@ var messageSpecs = []MessageSpec{
 			"Desired routing profile type for this VPC.\nThe access tier for the requested type must be as broad or broader than\ntype of the tenant.\nFor example, an internal tenant can request internal or external VPCs,\nbut an external tenant can only request external VPCs.",
 			"Properties to overlay on the selected named routing profile. Properties\nleft unset inherit from the base profile.",
 			"Resource group managed by the external power provisioning service. During\ncreation, omission or an empty value creates no association.",
+			"Selects SLAAC mode for instance IPv6 interfaces in this VPC. When true,\nthis is supported only for FNN VPCs. An interface selected from a VPC prefix\nreceives an allocated /64 without a concrete IPv6 host address. An explicit\nsegment-backed interface retains the segment prefix. The DPU agent\nconfigures tenant router advertisement (RA) only when the resulting prefix\nis an exact /64 and the FNN interface is routed. Stretched L2 or SVI tenant\ninterfaces, retained prefixes with another length, and other virtualization\ntypes remain outside that support boundary. False or omission disables\nSLAAC. Core evaluates this value only during VPC creation.\n`VpcUpdateRequest` cannot change the resulting policy.",
 		},
 	},
 	{
@@ -13493,7 +14423,7 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.VpcPeeringCreationRequest{} },
 		Wrap:          func(value Message) Message { return &VpcPeeringCreationRequest{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field forge.VpcPeeringCreationRequest.vpc_id.",
+			"ETV and FNN VPCs are incompatible. Requests that pair them return\nINVALID_ARGUMENT regardless of the configured VPC peering policy.",
 			"Protobuf field forge.VpcPeeringCreationRequest.peer_vpc_id.",
 			"The desired ID for this VPC peering. If the ID is not provided, a random one will be generated.",
 		},
@@ -13668,8 +14598,8 @@ var messageSpecs = []MessageSpec{
 		FieldDocumentation: []string{
 			"Protobuf field forge.VpcPrefixStatus.total_31_segments.",
 			"Protobuf field forge.VpcPrefixStatus.available_31_segments.",
-			"Protobuf field forge.VpcPrefixStatus.total_linknet_segments.",
-			"Protobuf field forge.VpcPrefixStatus.available_linknet_segments.",
+			"Total interface prefixes this VPC prefix can provide. IPv4 uses /31;\nstateful IPv6 uses /127; SLAAC IPv6 uses /64. An IPv6 VPC prefix must be\nwider than the interface prefix, so an exact /64 in SLAAC mode has zero\ninterface capacity. Both capacity counters report values larger than\nuint64 as uint64 max.",
+			"Interface prefixes not currently occupied, using the same prefix length\nselected by the VPC mode as total_linknet_segments.",
 			"Protobuf field forge.VpcPrefixStatus.lifecycle.",
 			"Coarse tenant-facing state derived from lifecycle.state at the server side.",
 		},
@@ -13688,6 +14618,37 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
+		Name:          "VpcReleaseInactiveVniRequest",
+		Documentation: "Releases the VNI retained after a routing-profile change. The active VNI and\nVPC configuration remain unchanged. Before calling, operators must verify\nthat affected DPUs (including peers) and fabric routes no longer use the\ninactive VNI, and prevent attachment, peering, and routing changes through\ncleanup. Unreachable consumers require retaining the allocation unless they\nhave been isolated. Core validates ownership, not dataplane convergence.",
+		NewMessage:    func() proto.Message { return &v1.VpcReleaseInactiveVniRequest{} },
+		Wrap:          func(value Message) Message { return &VpcReleaseInactiveVniRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Required VPC whose inactive allocation will be released.",
+			"Required version from the operator's original observation. Repeating that\nexact request cannot release a later allocation. A lost response leaves the\noutcome unknown: a stale-version error does not prove whether cleanup ran.\nInspect current state; never substitute a fresh version in an automatic retry.",
+			"Required exact inactive VNI observed with this version, in 1..16777215.\nIt must differ from the active VNI and match the VPC-owned allocation in\nthe other pool. Cleanup fails on missing or inconsistent allocations.",
+		},
+	},
+	{
+		Name:          "VpcReleaseInactiveVniResult",
+		Documentation: "Construct forge.VpcReleaseInactiveVniResult.",
+		NewMessage:    func() proto.Message { return &v1.VpcReleaseInactiveVniResult{} },
+		Wrap:          func(value Message) Message { return &VpcReleaseInactiveVniResult{Message: value} },
+		FieldDocumentation: []string{
+			"Authoritative VPC with its advanced version after cleanup committed.",
+			"Exact inactive allocation released by this operation.",
+		},
+	},
+	{
+		Name:          "VpcRetainedVniAllocation",
+		Documentation: "Allocation retained by the VPC in the pool other than its active allocation.",
+		NewMessage:    func() proto.Message { return &v1.VpcRetainedVniAllocation{} },
+		Wrap:          func(value Message) Message { return &VpcRetainedVniAllocation{Message: value} },
+		FieldDocumentation: []string{
+			"Exact resource-pool name: vpc-vni or external-vpc-vni.",
+			"Persisted nonnegative VNI. Distinct from the active VNI; inspection does\nnot establish whether it is valid for a routing-profile transition.",
+		},
+	},
+	{
 		Name:          "VpcRoutingProfileOverrides",
 		Documentation: "Routing-profile properties set directly on a VPC. Present properties\noverride its named routing profile; omitted properties inherit from it.\n`internal` and `access_tier` are intentionally not exposed because allocation\nand access controls must always come from the named base profile.",
 		NewMessage:    func() proto.Message { return &v1.VpcRoutingProfileOverrides{} },
@@ -13700,6 +14661,28 @@ var messageSpecs = []MessageSpec{
 			"Protobuf field forge.VpcRoutingProfileOverrides.tenant_leak_communities_accepted.",
 			"Protobuf field forge.VpcRoutingProfileOverrides.accepted_leaks_from_underlay.",
 			"Protobuf field forge.VpcRoutingProfileOverrides.allowed_anycast_prefixes.",
+		},
+	},
+	{
+		Name:          "VpcRoutingState",
+		Documentation: "Persisted routing state, read together with the VPC-owned allocations.\nSupports any virtualization type with one owned allocation matching its\nactive VNI and at most one distinct allocation in the other pool. Missing,\nduplicate, or inconsistent ownership fails instead of reporting no retained\nallocation. VPCs without pool ownership (including configured admin VPCs)\nfail FAILED_PRECONDITION. Pool values that cannot be parsed as signed 32-bit\nintegers fail INTERNAL; parsed negative values fail FAILED_PRECONDITION.\nThis is not an effective routing profile or evidence of DPU/fabric convergence;\na site-global VNI override is not reflected here. Inspection must not silently\nreplace the version or VNI an operator approved for a mutation.",
+		NewMessage:    func() proto.Message { return &v1.VpcRoutingState{} },
+		Wrap:          func(value Message) Message { return &VpcRoutingState{Message: value} },
+		FieldDocumentation: []string{
+			"VPC whose persisted state was read.",
+			"VPC version observed with these allocations. Profile changes advance it;\ninspection does not.",
+			"Persisted profile name, omitted when none is configured on the VPC.\nThe name is returned even if its runtime profile definition is unavailable.",
+			"Persisted active VNI, verified against exact pool ownership. Inspection\naccepts stored nonnegative values, including zero in non-FNN pools.",
+			"Omitted only when the valid active allocation is the VPC's sole allocation.",
+		},
+	},
+	{
+		Name:          "VpcRoutingStateRequest",
+		Documentation: "Selects one VPC for authoritative allocation inspection.",
+		NewMessage:    func() proto.Message { return &v1.VpcRoutingStateRequest{} },
+		Wrap:          func(value Message) Message { return &VpcRoutingStateRequest{Message: value} },
+		FieldDocumentation: []string{
+			"Required VPC ID. Missing IDs fail INVALID_ARGUMENT; unknown or deleted\nVPCs fail NOT_FOUND.",
 		},
 	},
 	{
@@ -13729,7 +14712,7 @@ var messageSpecs = []MessageSpec{
 		NewMessage:    func() proto.Message { return &v1.VpcStatus{} },
 		Wrap:          func(value Message) Message { return &VpcStatus{Message: value} },
 		FieldDocumentation: []string{
-			"The actual VNI allocated to the VPC. If a VNI had been\nexplicitly requested, we'd expect this to match config.vni.\nIf not explicitly requested, we'd expect config.vni to be unset.",
+			"Active VNI allocated to the VPC. `config.vni` retains the optional\ncreation-time request and can differ after a routing-profile change.",
 			"Computed from the API server's current named profile and the persisted\nVPC overrides. This value is not persisted and may change when the API\nserver configuration changes.",
 		},
 	},
@@ -13801,6 +14784,15 @@ var messageSpecs = []MessageSpec{
 		NewMessage:         func() proto.Message { return &emptypb.Empty{} },
 		Wrap:               func(value Message) Message { return &Empty{Message: value} },
 		FieldDocumentation: []string{},
+	},
+	{
+		Name:          "FieldMask",
+		Documentation: "`FieldMask` represents a set of symbolic field paths, for example:\n\npaths: \"f.a\"\npaths: \"f.b.d\"\n\nHere `f` represents a field in some root message, `a` and `b`\nfields in the message found in `f`, and `d` a field found in the\nmessage in `f.b`.\n\nField masks are used to specify a subset of fields that should be\nreturned by a get operation or modified by an update operation.\nField masks also have a custom JSON encoding (see below).\n\n# Field Masks in Projections\n\nWhen used in the context of a projection, a response message or\nsub-message is filtered by the API to only contain those fields as\nspecified in the mask. For example, if the mask in the previous\nexample is applied to a response message as follows:\n\nf {\na : 22\nb {\nd : 1\nx : 2\n}\ny : 13\n}\nz: 8\n\nThe result will not contain specific values for fields x,y and z\n(their value will be set to the default, and omitted in proto text\noutput):\n\n\nf {\na : 22\nb {\nd : 1\n}\n}\n\nA repeated field is not allowed except at the last position of a\npaths string.\n\nIf a FieldMask object is not present in a get operation, the\noperation applies to all fields (as if a FieldMask of all fields\nhad been specified).\n\nNote that a field mask does not necessarily apply to the\ntop-level response message. In case of a REST get operation, the\nfield mask applies directly to the response, but in case of a REST\nlist operation, the mask instead applies to each individual message\nin the returned resource list. In case of a REST custom method,\nother definitions may be used. Where the mask applies will be\nclearly documented together with its declaration in the API.  In\nany case, the effect on the returned resource/resources is required\nbehavior for APIs.\n\n# Field Masks in Update Operations\n\nA field mask in update operations specifies which fields of the\ntargeted resource are going to be updated. The API is required\nto only change the values of the fields as specified in the mask\nand leave the others untouched. If a resource is passed in to\ndescribe the updated values, the API ignores the values of all\nfields not covered by the mask.\n\nIf a repeated field is specified for an update operation, new values will\nbe appended to the existing repeated field in the target resource. Note that\na repeated field is only allowed in the last position of a `paths` string.\n\nIf a sub-message is specified in the last position of the field mask for an\nupdate operation, then new value will be merged into the existing sub-message\nin the target resource.\n\nFor example, given the target message:\n\nf {\nb {\nd: 1\nx: 2\n}\nc: [1]\n}\n\nAnd an update message:\n\nf {\nb {\nd: 10\n}\nc: [2]\n}\n\nthen if the field mask is:\n\npaths: [\"f.b\", \"f.c\"]\n\nthen the result will be:\n\nf {\nb {\nd: 10\nx: 2\n}\nc: [1, 2]\n}\n\nAn implementation may provide options to override this default behavior for\nrepeated and message fields.\n\nNote that libraries which implement FieldMask resolution have various\ndifferent behaviors in the face of empty masks or the special \"*\" mask.\nWhen implementing a service you should confirm these cases have the\nappropriate behavior in the underlying FieldMask library that you desire,\nand you may need to special case those cases in your application code if\nthe underlying field mask library behavior differs from your intended\nservice semantics.\n\nUpdate methods implementing https://google.aip.dev/134\n- MUST support the special value * meaning \"full replace\"\n- MUST treat an omitted field mask as \"replace fields which are present\".\n\nOther methods implementing https://google.aip.dev/157\n- SHOULD support the special value \"*\" to mean \"get all\".\n- MUST treat an omitted field mask to mean \"get all\", unless otherwise\ndocumented.\n\n## Considerations for HTTP REST\n\nThe HTTP kind of an update operation which uses a field mask must\nbe set to PATCH instead of PUT in order to satisfy HTTP semantics\n(PUT must only be used for full updates).\n\n# JSON Encoding of Field Masks\n\nIn JSON, a field mask is encoded as a single string where paths are\nseparated by a comma. Fields name in each path are converted\nto/from lower-camel naming conventions.\n\nAs an example, consider the following message declarations:\n\nmessage Profile {\nUser user = 1;\nPhoto photo = 2;\n}\nmessage User {\nstring display_name = 1;\nstring address = 2;\n}\n\nIn proto a field mask for `Profile` may look as such:\n\nmask {\npaths: \"user.display_name\"\npaths: \"photo\"\n}\n\nIn JSON, the same mask is represented as below:\n\n{\nmask: \"user.displayName,photo\"\n}\n\n# Field Masks and Oneof Fields\n\nField masks treat fields in oneofs just as regular fields. Consider the\nfollowing message:\n\nmessage SampleMessage {\noneof test_oneof {\nstring name = 4;\nSubMessage sub_message = 9;\n}\n}\n\nThe field mask can be:\n\nmask {\npaths: \"name\"\n}\n\nOr:\n\nmask {\npaths: \"sub_message\"\n}\n\nNote that oneof type names (\"test_oneof\" in this case) cannot be used in\npaths.\n\n## Field Mask Verification\n\nThe implementation of any API method which has a FieldMask type field in the\nrequest should verify the included field paths, and return an\n`INVALID_ARGUMENT` error if any path is unmappable.",
+		NewMessage:    func() proto.Message { return &fieldmaskpb.FieldMask{} },
+		Wrap:          func(value Message) Message { return &FieldMask{Message: value} },
+		FieldDocumentation: []string{
+			"The set of field mask paths.",
+		},
 	},
 	{
 		Name:          "Timestamp",
@@ -13900,11 +14892,12 @@ var messageSpecs = []MessageSpec{
 			"Enumerates discovered infiniband interfaces on the host",
 			"DPU specific data",
 			"Enumerates GPU devices on the host",
-			"Enumerates Memory devices on the host",
+			"Deprecated: legacy flat list, one entry per physical DIMM. Writers must\nemit only memory_device_groups (field 17) and leave this field empty.\nReaders must still accept this field: when memory_device_groups has no\ngroup with count > 0 (including when it is empty), readers fall back to\ncondensing this field (see memory_device_groups for condensation\nrules). Otherwise this field is ignored.",
 			"output of dmidecode -t 43 (TPM description)",
 			"Protobuf field machine_discovery.DiscoveryInfo.machine_arch.",
 			"Protobuf field machine_discovery.DiscoveryInfo.attest_key_info.",
 			"CPU info on the host per model (even though only one model is expected)",
+			"Condensed memory devices: consecutive runs of identical DIMMs (same\nsize_mb and mem_type) rolled up into a single group with a count. This\nis the preferred field for new writes; readers use it exclusively\nwhenever it contains at least one group with count > 0 (see\nmemory_devices, field 12, for the legacy fallback). Only adjacent\nidentical devices are merged, so groups preserve the original discovery\norder and the same (size_mb, mem_type) pair may appear in more than one\nnon-adjacent group. The sum of `count` across all groups is bounded\n(implementations should reject payloads whose total exceeds a fixed\nmaximum, set far beyond any real DIMM slot count, to avoid unbounded\nallocation when a group is expanded back into individual devices; see\nMAX_MEMORY_DEVICE_COUNT in crates/api-model/src/hardware_info.rs for the\ncurrent value). Groups with count == 0 carry no information and are\ndropped by readers rather than treated as an error.",
 		},
 	},
 	{
@@ -14012,12 +15005,23 @@ var messageSpecs = []MessageSpec{
 	},
 	{
 		Name:          "MemoryDevice",
-		Documentation: "Construct machine_discovery.MemoryDevice.",
+		Documentation: "A single physical memory device (DIMM). Deprecated in favor of\nMemoryDeviceGroup; see DiscoveryInfo.memory_devices (field 12).",
 		NewMessage:    func() proto.Message { return &v1.MemoryDevice{} },
 		Wrap:          func(value Message) Message { return &MemoryDevice{Message: value} },
 		FieldDocumentation: []string{
-			"Protobuf field machine_discovery.MemoryDevice.size_mb.",
-			"Protobuf field machine_discovery.MemoryDevice.mem_type.",
+			"Capacity in MiB. Absent when the size could not be determined.",
+			"Memory type, e.g. \"DDR4\", \"DDR5\". Absent when the type could not be\ndetermined.",
+		},
+	},
+	{
+		Name:          "MemoryDeviceGroup",
+		Documentation: "A run of `count` consecutive, identical DIMMs: same size_mb and same\nmem_type (including both being absent). See DiscoveryInfo.memory_device_groups\n(field 17) for condensation, ordering, and bounds semantics.",
+		NewMessage:    func() proto.Message { return &v1.MemoryDeviceGroup{} },
+		Wrap:          func(value Message) Message { return &MemoryDeviceGroup{Message: value} },
+		FieldDocumentation: []string{
+			"Same semantics as MemoryDevice.size_mb; shared by every device in the group.",
+			"Same semantics as MemoryDevice.mem_type; shared by every device in the group.",
+			"Number of identical devices this group represents. Zero-count groups\nare dropped by readers rather than rejected. The sum of `count` across\nall groups in a DiscoveryInfo is bounded; see field 17 above.",
 		},
 	},
 	{
@@ -16228,11 +17232,13 @@ var messageSpecs = []MessageSpec{
 		},
 	},
 	{
-		Name:               "ExploredEndpointSearchFilter",
-		Documentation:      "Construct site_explorer.ExploredEndpointSearchFilter.",
-		NewMessage:         func() proto.Message { return &v1.ExploredEndpointSearchFilter{} },
-		Wrap:               func(value Message) Message { return &ExploredEndpointSearchFilter{Message: value} },
-		FieldDocumentation: []string{},
+		Name:          "ExploredEndpointSearchFilter",
+		Documentation: "Construct site_explorer.ExploredEndpointSearchFilter.",
+		NewMessage:    func() proto.Message { return &v1.ExploredEndpointSearchFilter{} },
+		Wrap:          func(value Message) Message { return &ExploredEndpointSearchFilter{Message: value} },
+		FieldDocumentation: []string{
+			"Match only endpoints whose exploration report has this machine ID.\nOmission returns all endpoints, including reports without a machine ID.\nEmpty or malformed IDs return INVALID_ARGUMENT.",
+		},
 	},
 	{
 		Name:          "ExploredEndpointsByIdsRequest",

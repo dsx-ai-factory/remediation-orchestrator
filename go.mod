@@ -15,7 +15,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/KimMachineGun/automemlimit v0.7.5
 	github.com/Masterminds/sprig/v3 v3.3.0
-	github.com/NVIDIA/infra-controller/rest-api v0.0.0-20260820042211-4b53b3ee95c8
+	github.com/NVIDIA/infra-controller/rest-api v0.0.0-20260930192531-4ddddb103b24
 	github.com/alecthomas/chroma/v2 v2.24.1
 	github.com/araddon/dateparse v0.0.0-20210429162001-6b43995a97de
 	github.com/aws/aws-sdk-go-v2 v1.43.4

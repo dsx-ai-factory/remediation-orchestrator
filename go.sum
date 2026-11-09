@@ -85,8 +85,8 @@ github.com/Masterminds/sprig/v3 v3.3.0 h1:mQh0Yrg1XPo6vjYXgtf5OtijNAKJRNcTdOOGZe
 github.com/Masterminds/sprig/v3 v3.3.0/go.mod h1:Zy1iXRYNqNLUolqCpL4uhk6SHUMAOSCzdgBfDb35Lz0=
 github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
 github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
-github.com/NVIDIA/infra-controller/rest-api v0.0.0-20260820042211-4b53b3ee95c8 h1:f4p4qXfJNmSx5fFdDWUqyhzh+sPjN80yXATtOBxCzdk=
-github.com/NVIDIA/infra-controller/rest-api v0.0.0-20260820042211-4b53b3ee95c8/go.mod h1:iZ+f2feUfwfMPrpAIwtcgJ6HRAg+fk+SE541dYVGLHo=
+github.com/NVIDIA/infra-controller/rest-api v0.0.0-20260930192531-4ddddb103b24 h1:qZBiW/WOMpMD8iJg1JDtgHH7WnPhc5hBl3uIYvxwS+M=
+github.com/NVIDIA/infra-controller/rest-api v0.0.0-20260930192531-4ddddb103b24/go.mod h1:CCcnvogHlrUzyDq/Ig50hHgosKZBW4LRd/9zMhrnkC0=
 github.com/agext/levenshtein v1.2.3 h1:YB2fHEn0UJagG8T1rrWknE3ZQzWM06O8AMAatNn7lmo=
 github.com/agext/levenshtein v1.2.3/go.mod h1:JEDfjyjHDjOF/1e4FlBE/PkbqA9OfWu2ki2W0IB5558=
 github.com/agnivade/levenshtein v1.2.2 h1:fI8RgiztYX1Nn5pBHHqQ9EMCCklhrmXqPRIedFmx5M4=
