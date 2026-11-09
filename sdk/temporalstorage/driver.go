@@ -32,7 +32,7 @@ const (
 	claimBucketKey = "bucket"
 )
 
-// A reference contains its own bucket name. Restrict reads even when the AWS
+// A reference contains its own bucket name. Restrict reads even when the cloud
 // identity can access other buckets, particularly for caller-supplied UI input.
 type storageDriver struct {
 	converter.StorageDriver

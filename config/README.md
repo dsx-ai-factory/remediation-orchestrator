@@ -281,19 +281,21 @@ See [configuration and UI setup](../sdk/temporalcodec/README.md).
 
 The optional [external storage safety net](../sdk/temporalstorage/README.md) uses
 the process flags and environment variables below. It is disabled by default and
-offloads payloads at or above 1.8 MB **after compression** to S3. Settings apply to
+offloads payloads at or above 1.8 MB **after compression** to S3 or GCS. Settings apply to
 all tenants and require a restart. Explicit flags override environment variables;
 tenant TOML does not configure storage.
 
 | CLI flag | Environment variable | Default |
 | --- | --- | --- |
 | `--temporal-external-storage-mode` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_MODE` | `disabled` (`read-only` retrieves; `read-write` also offloads) |
-| `--temporal-external-storage-s3-bucket` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_S3_BUCKET` | Empty; required when enabled |
-| `--temporal-external-storage-s3-region` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_S3_REGION` | Empty; required when enabled |
+| `--temporal-external-storage-backend` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_BACKEND` | `gcs` (Google Application Default Credentials); select `s3` explicitly for S3-compatible storage |
+| `--temporal-external-storage-gcs-bucket` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_GCS_BUCKET` | Empty; required for GCS |
+| `--temporal-external-storage-s3-bucket` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_S3_BUCKET` | Empty; required for S3 |
+| `--temporal-external-storage-s3-region` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_S3_REGION` | Empty; required for S3 |
 | `--temporal-external-storage-s3-endpoint` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_S3_ENDPOINT` | Empty; uses the AWS S3 endpoint |
 | `--temporal-external-storage-s3-use-path-style` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_S3_USE_PATH_STYLE` | `false` |
 | `--temporal-external-storage-payload-size-threshold-bytes` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_PAYLOAD_SIZE_THRESHOLD_BYTES` | `1800000` (1.8 MB) |
 | `--temporal-external-storage-max-payload-size-bytes` | `MAESTRO_TEMPORAL_EXTERNAL_STORAGE_MAX_PAYLOAD_SIZE_BYTES` | `52428800` (50 MiB) |
 
-Credentials use the AWS SDK default credential chain. See the linked guide for
+Credentials use the AWS SDK default credential chain for S3 or Google Application Default Credentials for GCS. See the linked guide for
 read-only rollback, UI authorization and rollout requirements.

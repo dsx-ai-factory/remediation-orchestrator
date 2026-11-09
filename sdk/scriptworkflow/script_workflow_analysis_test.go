@@ -1306,6 +1306,7 @@ func newReplayTestStorage(t *testing.T) *converter.ExternalStorage {
 	server := httptest.NewServer(gofakes3.New(backend).Server())
 	t.Cleanup(server.Close)
 	cfg := temporalstorage.DefaultConfig()
+	cfg.Backend = temporalstorage.BackendS3
 	cfg.Mode, cfg.PayloadSizeThresholdBytes = temporalstorage.ModeReadWrite, 128
 	cfg.S3 = temporalstorage.S3Config{Bucket: bucketName, Region: "us-east-1", Endpoint: server.URL, UsePathStyle: true}
 	storage, err := temporalstorage.New(t.Context(), cfg)

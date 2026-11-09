@@ -17,9 +17,9 @@ import (
 	"go.temporal.io/sdk/converter"
 )
 
-// Modes control reading stored payloads from S3 and offloading new payloads to it.
+// Modes control reading stored payloads and offloading new payloads.
 const (
-	// ModeDisabled disables external storage without loading AWS configuration.
+	// ModeDisabled disables external storage without loading cloud credentials.
 	ModeDisabled = "disabled"
 	// ModeReadOnly resolves existing references without offloading new payloads.
 	ModeReadOnly = "read-only"
@@ -27,13 +27,20 @@ const (
 	ModeReadWrite = "read-write"
 )
 
+const (
+	BackendS3  = "s3"
+	BackendGCS = "gcs"
+)
+
 // Config controls process-wide Temporal payload storage. Credentials come from
-// the standard AWS credential chain, separately from these settings.
+// the selected backend's default credential chain, separately from these settings.
 type Config struct {
 	Mode                      string
+	Backend                   string
 	PayloadSizeThresholdBytes int
 	MaxPayloadSizeBytes       int
 	S3                        S3Config
+	GCS                       GCSConfig
 }
 
 // S3Config selects the bucket and optional S3-compatible service endpoint.
@@ -42,6 +49,11 @@ type S3Config struct {
 	Region       string
 	Endpoint     string
 	UsePathStyle bool
+}
+
+// GCSConfig selects a bucket accessed through Google Application Default Credentials.
+type GCSConfig struct {
+	Bucket string
 }
 
 // Validate rejects unsafe or ambiguous storage configuration before dialing Temporal.
@@ -55,7 +67,14 @@ func (c Config) Validate() error {
 	if c.PayloadSizeThresholdBytes <= 0 || c.MaxPayloadSizeBytes < c.PayloadSizeThresholdBytes {
 		return fmt.Errorf("payload sizes must be positive and the maximum payload size must be at least the offloading threshold")
 	}
-	return c.S3.Validate()
+	switch c.Backend {
+	case BackendS3:
+		return c.S3.Validate()
+	case "", BackendGCS:
+		return c.GCS.Validate()
+	default:
+		return fmt.Errorf("backend must be s3 or gcs")
+	}
 }
 
 // Validate checks the S3 destination without making network requests.
@@ -72,14 +91,22 @@ func (c S3Config) Validate() error {
 	return nil
 }
 
+// Validate checks the GCS destination without making network requests.
+func (c GCSConfig) Validate() error {
+	if c.Bucket == "" {
+		return fmt.Errorf("GCS bucket is required")
+	}
+	return nil
+}
+
 // DefaultConfig leaves offloading disabled until explicitly enabled at startup.
 func DefaultConfig() Config {
 	// Offload at 1.8 MB after compression; maximum payload size is 50 MiB (~52.43 MB).
-	return Config{Mode: ModeDisabled, PayloadSizeThresholdBytes: 1_800_000, MaxPayloadSizeBytes: 50 * 1024 * 1024}
+	return Config{Mode: ModeDisabled, Backend: BackendGCS, PayloadSizeThresholdBytes: 1_800_000, MaxPayloadSizeBytes: 50 * 1024 * 1024}
 }
 
 // New validates startup settings and constructs the native Temporal storage driver.
-// Disabled mode returns nil without loading AWS configuration.
+// Disabled mode returns nil without loading cloud credentials.
 func New(ctx context.Context, c Config) (*converter.ExternalStorage, error) {
 	if err := c.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid Temporal external storage config: %w", err)
@@ -87,23 +114,19 @@ func New(ctx context.Context, c Config) (*converter.ExternalStorage, error) {
 	if c.Mode == ModeDisabled {
 		return nil, nil
 	}
-	awsConfig, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(c.S3.Region))
-	if err != nil {
-		return nil, fmt.Errorf("load Temporal storage AWS configuration: %w", err)
+	var driver converter.StorageDriver
+	var err error
+	bucket := c.GCS.Bucket
+	if c.Backend == BackendS3 {
+		bucket = c.S3.Bucket
+		driver, err = newS3Driver(ctx, c.S3, c.MaxPayloadSizeBytes)
+	} else {
+		driver, err = newGCSDriver(ctx, c.GCS, c.MaxPayloadSizeBytes)
 	}
-	s3Client := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
-		o.UsePathStyle = c.S3.UsePathStyle
-		if c.S3.Endpoint != "" {
-			o.BaseEndpoint = &c.S3.Endpoint
-		}
-	})
-	driver, err := s3driver.NewDriver(s3driver.Options{
-		Client: awssdkv2.NewClient(s3Client), Bucket: s3driver.StaticBucket(c.S3.Bucket), MaxPayloadSize: c.MaxPayloadSizeBytes,
-	})
 	if err != nil {
-		return nil, fmt.Errorf("create Temporal S3 storage driver: %w", err)
+		return nil, fmt.Errorf("create Temporal storage driver: %w", err)
 	}
-	meteredStorageDriver, err := newMeteredStorageDriver(driver, c.S3.Bucket)
+	meteredStorageDriver, err := newMeteredStorageDriver(driver, bucket)
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +135,22 @@ func New(ctx context.Context, c Config) (*converter.ExternalStorage, error) {
 		storage.DriverSelector = readOnlySelector{}
 	}
 	return storage, nil
+}
+
+func newS3Driver(ctx context.Context, c S3Config, maxPayloadSize int) (converter.StorageDriver, error) {
+	awsConfig, err := awsconfig.LoadDefaultConfig(ctx, awsconfig.WithRegion(c.Region))
+	if err != nil {
+		return nil, fmt.Errorf("load Temporal storage AWS configuration: %w", err)
+	}
+	s3Client := s3.NewFromConfig(awsConfig, func(o *s3.Options) {
+		o.UsePathStyle = c.UsePathStyle
+		if c.Endpoint != "" {
+			o.BaseEndpoint = &c.Endpoint
+		}
+	})
+	return s3driver.NewDriver(s3driver.Options{
+		Client: awssdkv2.NewClient(s3Client), Bucket: s3driver.StaticBucket(c.Bucket), MaxPayloadSize: maxPayloadSize,
+	})
 }
 
 type readOnlySelector struct{}

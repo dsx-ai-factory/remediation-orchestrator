@@ -355,6 +355,7 @@ func newExternalStorageTestFixture(t *testing.T) *externalStorageTestFixture {
 	}))
 	t.Cleanup(server.Close)
 	cfg := temporalstorage.DefaultConfig()
+	cfg.Backend = temporalstorage.BackendS3
 	cfg.Mode = temporalstorage.ModeReadWrite
 	cfg.S3 = temporalstorage.S3Config{Bucket: bucketName, Region: "us-east-1", Endpoint: server.URL, UsePathStyle: true}
 	storage, err := temporalstorage.New(t.Context(), cfg)

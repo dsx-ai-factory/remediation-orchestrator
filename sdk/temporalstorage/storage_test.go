@@ -33,7 +33,7 @@ const (
 	payloadCharacter = "x"
 )
 
-// Rejects missing/unknown modes, a missing bucket, invalid size limits, and
+// Rejects missing/unknown modes or backends, missing buckets, invalid size limits, and
 // credentials in the endpoint URL. Each case must return an error and no storage.
 func TestNewRejectsInvalidConfigBeforeInitializingStorage(t *testing.T) {
 	for _, tc := range []struct {
@@ -41,6 +41,8 @@ func TestNewRejectsInvalidConfigBeforeInitializingStorage(t *testing.T) {
 		change func(*Config)
 	}{
 		{name: "missing mode", change: func(c *Config) { c.Mode = "" }},
+		{name: "unknown backend", change: func(c *Config) { c.Backend = "unknown" }},
+		{name: "missing GCS bucket", change: func(c *Config) { c.Backend = BackendGCS }},
 		{name: "unknown mode", change: func(c *Config) { c.Mode = "enabled" }},
 		{name: "missing bucket", change: func(c *Config) { c.S3.Bucket = "" }},
 		{name: "zero threshold", change: func(c *Config) { c.PayloadSizeThresholdBytes = 0 }},
@@ -49,6 +51,7 @@ func TestNewRejectsInvalidConfigBeforeInitializingStorage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := DefaultConfig()
+			cfg.Backend = BackendS3
 			cfg.Mode = ModeReadWrite
 			cfg.S3 = S3Config{Bucket: "payloads", Region: testRegion}
 			tc.change(&cfg)
@@ -279,6 +282,7 @@ func newTestStorage(t *testing.T) (*converter.ExternalStorage, *converter.Extern
 	t.Cleanup(server.Close)
 	load := func(mode string) *converter.ExternalStorage {
 		cfg := DefaultConfig()
+		cfg.Backend = BackendS3
 		cfg.Mode = mode
 		cfg.S3 = S3Config{Bucket: bucketName, Region: testRegion, Endpoint: server.URL, UsePathStyle: true}
 		storage, err := New(t.Context(), cfg)

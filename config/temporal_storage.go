@@ -32,6 +32,20 @@ func newTemporalExternalStorageOptions(c *temporalstorage.Config) configOptions 
 				envName:      "MAESTRO_TEMPORAL_EXTERNAL_STORAGE_MODE",
 			},
 			{
+				destination:  &c.Backend,
+				defaultValue: defaults.Backend,
+				description:  "Temporal payload storage backend: s3 or gcs",
+				flagName:     "temporal-external-storage-backend",
+				envName:      "MAESTRO_TEMPORAL_EXTERNAL_STORAGE_BACKEND",
+			},
+			{
+				destination:  &c.GCS.Bucket,
+				defaultValue: defaults.GCS.Bucket,
+				description:  "GCS bucket for offloaded Temporal payloads; uses Google Application Default Credentials",
+				flagName:     "temporal-external-storage-gcs-bucket",
+				envName:      "MAESTRO_TEMPORAL_EXTERNAL_STORAGE_GCS_BUCKET",
+			},
+			{
 				destination:  &c.S3.Bucket,
 				defaultValue: defaults.S3.Bucket,
 				description:  "S3 bucket for offloaded Temporal payloads",
@@ -66,7 +80,7 @@ func newTemporalExternalStorageOptions(c *temporalstorage.Config) configOptions 
 			{
 				destination:   &c.PayloadSizeThresholdBytes,
 				defaultValue:  defaults.PayloadSizeThresholdBytes,
-				description:   "payload size in bytes after compression at which to offload to S3",
+				description:   "payload size in bytes after compression at which to offload to object storage",
 				flagName:      "temporal-external-storage-payload-size-threshold-bytes",
 				envName:       "MAESTRO_TEMPORAL_EXTERNAL_STORAGE_PAYLOAD_SIZE_THRESHOLD_BYTES",
 				parseEnvValue: strconv.Atoi,
@@ -74,7 +88,7 @@ func newTemporalExternalStorageOptions(c *temporalstorage.Config) configOptions 
 			{
 				destination:   &c.MaxPayloadSizeBytes,
 				defaultValue:  defaults.MaxPayloadSizeBytes,
-				description:   "maximum encoded Temporal payload size in bytes accepted by S3 storage",
+				description:   "maximum encoded Temporal payload size in bytes accepted by object storage",
 				flagName:      "temporal-external-storage-max-payload-size-bytes",
 				envName:       "MAESTRO_TEMPORAL_EXTERNAL_STORAGE_MAX_PAYLOAD_SIZE_BYTES",
 				parseEnvValue: strconv.Atoi,
