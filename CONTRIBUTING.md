@@ -2,12 +2,7 @@
 
 # Contributing to Remediation Orchestrator
 
-**Status:** This repository is being prepared for the Apache-2.0 distribution of
-Remediation Orchestrator. It currently contains a generated snapshot of the primary
-source tree. Changes made directly here can be replaced by the next projection.
-This snapshot does not announce public availability or production support.
-
-We welcome contributions beginning November 30, 2026. Everyone follows the same
+We accept contributions beginning November 30, 2026. Everyone follows the same
 fork and pull request process, including NVIDIA engineers.
 
 All participants must follow the [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -181,6 +176,25 @@ changes. Approval to run CI is separate from approval to merge.
 
 Contributions use the [Apache-2.0](LICENSE) license. Third-party components keep
 their own licenses. Every commit must include a DCO sign-off.
+
+### Signing Off Your Work
+
+We require that all contributors "sign-off" on their commits. This certifies that
+the contribution is your original work, or you have rights to submit it under
+the same license, or a compatible license.
+
+Any contribution which contains commits that are not Signed-Off will not be accepted.
+To sign off on a commit you simply use the --signoff (or -s) option when committing your changes:
+
+```sh
+git commit -s -m "Add cool feature."
+```
+
+This will append the following to your commit message:
+
+```text
+Signed-off-by: Your Name <your@email.com>
+```
 
 ### Developer Certificate of Origin
 
