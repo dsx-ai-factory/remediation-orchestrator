@@ -32,7 +32,10 @@ type fakeScreentest struct {
 	batches [][]pipeline.BatchApplyNodeTransitionArgs
 	// result answers each record of a call
 	result pipeline.BatchApplyNodeTransitionResult
-	err    error
+	// resultOnWrite answers result only on the numbered activity call
+	// (1-based) and lands every other call; 0 answers it on every call
+	resultOnWrite int
+	err           error
 	// errOnWrite fails the numbered activity call (1-based) instead of err
 	// failing every call
 	errOnWrite int
@@ -268,8 +271,10 @@ func (f *fakeScreentest) ApplyTransitionRecords(_ workflow.Context, args pipelin
 		return nil, f.err
 	}
 	results := make([]pipeline.UnwrittenNodes, len(args.Records))
-	for i := range results {
-		results[i] = f.result.UnwrittenNodes
+	if f.resultOnWrite == 0 || f.resultOnWrite == f.writes {
+		for i := range results {
+			results[i] = f.result.UnwrittenNodes
+		}
 	}
 	return &pipeline.ApplyTransitionRecordsResult{Records: results}, nil
 }
@@ -1096,7 +1101,8 @@ func (f *fakeCluster) recordShouldFail(records []PlannedAction) bool {
 	return false
 }
 
-func (f *fakeCluster) RecordTransitions(_ workflow.Context, _ int64, records []PlannedAction) error {
+// recordFailure is the error a write of these records meets, nil when it lands
+func (f *fakeCluster) recordFailure(records []PlannedAction) error {
 	if f.recordErr != nil && f.recordShouldFail(records) {
 		return f.recordErr
 	}
@@ -1107,6 +1113,34 @@ func (f *fakeCluster) RecordTransitions(_ workflow.Context, _ int64, records []P
 			}
 		}
 	}
+	return nil
+}
+
+func (f *fakeCluster) RecordTransitions(_ workflow.Context, _ int64, records []PlannedAction) error {
+	if err := f.recordFailure(records); err != nil {
+		return err
+	}
+	f.land(records)
+	return nil
+}
+
+// RecordTransitionsEach lands every record that would not fail on its own in
+// one write, the way the real recorder keeps writing past a failed record
+func (f *fakeCluster) RecordTransitionsEach(_ workflow.Context, _ int64, records []PlannedAction) []error {
+	errs := make([]error, len(records))
+	var landing []PlannedAction
+	for i, record := range records {
+		if errs[i] = f.recordFailure([]PlannedAction{record}); errs[i] == nil {
+			landing = append(landing, record)
+		}
+	}
+	if len(landing) > 0 {
+		f.land(landing)
+	}
+	return errs
+}
+
+func (f *fakeCluster) land(records []PlannedAction) {
 	f.log(fmt.Sprintf("record:%d", len(records)))
 	f.recorded = append(f.recorded, records...)
 	// the projection is stateful like the store's: recorded rows become the
@@ -1141,7 +1175,6 @@ func (f *fakeCluster) RecordTransitions(_ workflow.Context, _ int64, records []P
 			}
 		}
 	}
-	return nil
 }
 
 // Send and Standing carry no store logic of their own: both run through the

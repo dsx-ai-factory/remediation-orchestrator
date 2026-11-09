@@ -82,6 +82,9 @@ func (t *tickRun) runBatchActions(ctx workflow.Context, pacing *launchPacing) ([
 		}
 		rest[i] = batch.actions
 	}
+	if changeVersion(ctx, phaseWideRecordsChangeID) != workflow.DefaultVersion {
+		t.recordObservations(ctx, reports, errs, rest)
+	}
 	for {
 		var movers []int
 		var requests []moveRequest
@@ -129,6 +132,80 @@ func (t *tickRun) runBatchActions(ctx workflow.Context, pacing *launchPacing) ([
 	}
 }
 
+// recordObservations writes every batch's leading records, the ones planned
+// before the batch's first effect, in one call, so each observation lands
+// before any effect runs. A batch whose record failed stays unperformed, the
+// way a failed flush in front of its first effect leaves it; the other
+// batches' records and effects proceed
+func (t *tickRun) recordObservations(ctx workflow.Context, reports []*runReport, errs []error, rest [][]PlannedAction) {
+	leading := make([][]PlannedAction, len(rest))
+	for i := range rest {
+		n := 0
+		for n < len(rest[i]) && rest[i][n].Kind == ActionRecord {
+			n++
+		}
+		leading[i], rest[i] = rest[i][:n], rest[i][n:]
+	}
+	failures := t.recordPerBatch(ctx, leading)
+	for i := range leading {
+		if len(leading[i]) == 0 {
+			continue
+		}
+		if failures[i] == nil {
+			reports[i].Performed = append(reports[i].Performed, leading[i]...)
+			continue
+		}
+		reports[i].failRecords(leading[i], failures[i])
+		reports[i].Skipped = append(reports[i].Skipped, rest[i]...)
+		errs[i], rest[i] = failures[i], nil
+	}
+}
+
+// failRecords fails each record with the same cause: a record write that
+// errored may have landed in part of its nodes, so its records are failed,
+// never skipped
+func (r *runReport) failRecords(records []PlannedAction, cause error) {
+	for _, record := range records {
+		r.Failed = append(r.Failed, actionFailure{action: record, cause: cause})
+	}
+}
+
+// recordPerBatch sends every batch's records in one call, so a phase pays one
+// write instead of one per group, and still answers each batch's failure
+// apart, nil for a batch whose records all landed, so one group's failure does
+// not fail the others
+func (t *tickRun) recordPerBatch(ctx workflow.Context, perBatch [][]PlannedAction) []error {
+	var all []PlannedAction
+	var owner []int
+	for i, records := range perBatch {
+		all = append(all, records...)
+		for range records {
+			owner = append(owner, i)
+		}
+	}
+	failures := make([]error, len(perBatch))
+	if len(all) == 0 {
+		return failures
+	}
+	errs := t.tick.deps.Recorder.RecordTransitionsEach(ctx, t.tick.pipelineRunID, all)
+	if len(errs) != len(all) {
+		// no answer can be attributed to its record, so every batch that sent one fails
+		err := fmt.Errorf("recorder answered %d errors for %d records; refusing a producer bug", len(errs), len(all))
+		for i, records := range perBatch {
+			if len(records) > 0 {
+				failures[i] = err
+			}
+		}
+		return failures
+	}
+	for at, err := range errs {
+		if err != nil && failures[owner[at]] == nil {
+			failures[owner[at]] = fmt.Errorf("record %d transitions: %w", len(perBatch[owner[at]]), err)
+		}
+	}
+	return failures
+}
+
 // moveGroups sends the requests to placement and answers one result each; an
 // answer of any other length fails every request, since no result could be
 // attributed to its request
@@ -169,8 +246,18 @@ func (t *tickRun) performBatches(ctx workflow.Context) error {
 	// one pacing state for the whole loop: the batch boundary isolates
 	// failures, not launch spacing
 	pacing := &launchPacing{}
-	pending := make([]pendingReceipts, len(t.batches))
+	phaseWide := changeVersion(ctx, phaseWideRecordsChangeID) != workflow.DefaultVersion
 	reports, runErrs := t.runBatchActions(ctx, pacing)
+	pending := t.collectExecutions(reports, runErrs)
+	receipts, receiptErrs := t.prepareReceipts(ctx, pending)
+	t.writeReceipts(ctx, pending, receipts, receiptErrs, phaseWide, pacing)
+	return nil
+}
+
+// collectExecutions turns each batch's run into its execution and pending
+// receipts, and folds its launches into the tick's outcome and refusals
+func (t *tickRun) collectExecutions(reports []*runReport, runErrs []error) []pendingReceipts {
+	pending := make([]pendingReceipts, len(t.batches))
 	for i, batch := range t.batches {
 		report, runErr := reports[i], runErrs[i]
 		execution := GroupExecution{Batch: batch.label, Performed: report.Performed, Skipped: report.Skipped}
@@ -199,15 +286,23 @@ func (t *tickRun) performBatches(ctx workflow.Context) error {
 			}
 		}
 	}
-	// one read backs every batch's receipts this tick, taken once every
-	// batch's own effects already ran, rather than once per batch
+	return pending
+}
+
+// prepareReceipts thins and validates every batch's receipts, answering each
+// batch's receipts and its error. One read backs every batch's receipts this
+// tick, taken once every batch's own effects already ran, rather than once per
+// batch
+func (t *tickRun) prepareReceipts(ctx workflow.Context, pending []pendingReceipts) ([][]PlannedAction, []error) {
 	rawReceipts := make([][]PlannedAction, len(pending))
 	for i, p := range pending {
 		rawReceipts[i] = p.receipts
 	}
 	thinned, thinErr := t.m.thinRestatedBatches(ctx, t.tick, rawReceipts)
+	finalReceipts := make([][]PlannedAction, len(pending))
+	receiptErrs := make([]error, len(pending))
 	for i, p := range pending {
-		execution, receiptErr := p.execution, p.receiptErr
+		receiptErr := p.receiptErr
 		receipts := p.receipts
 		// only a batch that actually fed the shared read takes its error: a
 		// batch with nothing to thin never touched the read that failed
@@ -222,29 +317,63 @@ func (t *tickRun) performBatches(ctx workflow.Context) error {
 			// never a bare error
 			receiptErr = validatePlan(receipts)
 		}
+		finalReceipts[i], receiptErrs[i] = receipts, receiptErr
+	}
+	return finalReceipts, receiptErrs
+}
+
+// writeReceipts writes the prepared receipts and appends every batch's
+// execution to the outcome. Under the phase-wide change every batch's effects
+// already ran, so one write carries every receipt whose effect succeeded and a
+// batch whose receipt failed is the only one marked; before it, each batch
+// wrote its own receipts
+func (t *tickRun) writeReceipts(ctx workflow.Context, pending []pendingReceipts, finalReceipts [][]PlannedAction, receiptErrs []error, phaseWide bool, pacing *launchPacing) {
+	var writeErrs []error
+	if phaseWide {
+		landing := make([][]PlannedAction, len(pending))
+		for i := range pending {
+			if receiptErrs[i] == nil {
+				landing[i] = finalReceipts[i]
+			}
+		}
+		writeErrs = t.recordPerBatch(ctx, landing)
+	}
+	for i, p := range pending {
+		execution, receipts := p.execution, finalReceipts[i]
+		receiptErr := receiptErrs[i]
 		var receiptReport *runReport
-		if receiptErr == nil && len(receipts) > 0 {
+		if phaseWide {
+			if receiptErr == nil && writeErrs[i] != nil {
+				receiptErr = writeErrs[i]
+				receiptReport = &runReport{}
+				receiptReport.failRecords(receipts, receiptErr)
+			}
+		} else if receiptErr == nil && len(receipts) > 0 {
 			// receipts are records only, so the shared pacing passes through
 			// them untouched
 			receiptReport, receiptErr = t.tick.exec.run(ctx, t.tick.scope, t.tick.pipelineRunID, receipts, pacing)
 		}
 		if receiptErr != nil {
-			// receipts that never landed leave the batch dirty for threshold-override consumption and clears
-			t.markFailed(t.batches[i])
-			t.failures = append(t.failures, fmt.Errorf("group %s receipts: %w", t.batches[i].label, receiptErr))
-			if execution.Failed == nil {
-				// the dirty batch must reach its raise: an execution with no
-				// attributed failure derives an empty action_failed — a clear
-				attribution := receipts
-				if len(attribution) == 0 {
-					attribution = t.batches[i].actions
-				}
-				execution.Failed = failedActionFrom(attribution, receiptReport, receiptErr)
-			}
+			t.failReceipts(i, &execution, receipts, receiptReport, receiptErr)
 		}
 		t.outcome.Executions = append(t.outcome.Executions, execution)
 	}
-	return nil
+}
+
+// failReceipts marks the batch whose receipts never landed: it stays dirty for
+// threshold-override consumption and clears
+func (t *tickRun) failReceipts(i int, execution *GroupExecution, receipts []PlannedAction, receiptReport *runReport, receiptErr error) {
+	t.markFailed(t.batches[i])
+	t.failures = append(t.failures, fmt.Errorf("group %s receipts: %w", t.batches[i].label, receiptErr))
+	if execution.Failed == nil {
+		// the dirty batch must reach its raise: an execution with no
+		// attributed failure derives an empty action_failed — a clear
+		attribution := receipts
+		if len(attribution) == 0 {
+			attribution = t.batches[i].actions
+		}
+		execution.Failed = failedActionFrom(attribution, receiptReport, receiptErr)
+	}
 }
 
 // consumeThresholdOverrides marks each override used only once its own

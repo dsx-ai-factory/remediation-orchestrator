@@ -1246,6 +1246,16 @@ func TestExecuteTestRoundsAllParkedWithUpstreamComingMemberRaisesNoInsufficientN
 // phase pass delivers them
 func performLockstep(t *testing.T, cluster *fakeCluster, batches ...[]PlannedAction) *tickRun {
 	t.Helper()
+	run := lockstepRun(t, cluster, batches...)
+	if err := run.performBatches(nil); err != nil {
+		t.Fatalf("performBatches: %v", err)
+	}
+	return run
+}
+
+// lockstepRun builds a tick positioned at the perform stage over the batches
+func lockstepRun(t *testing.T, cluster *fakeCluster, batches ...[]PlannedAction) *tickRun {
+	t.Helper()
 	module, tick, phase := engineFixture(t, cluster)
 	run := &tickRun{
 		m: module, tick: tick, phase: phase,
@@ -1264,7 +1274,18 @@ func performLockstep(t *testing.T, cluster *fakeCluster, batches ...[]PlannedAct
 		label := fmt.Sprintf("b%d", i+1)
 		run.batches = append(run.batches, groupBatch{label: label, actions: actions, groups: []string{label}})
 	}
-	if err := run.performBatches(nil); err != nil {
+	return run
+}
+
+// performLockstepBeforeChange runs the perform stage the way a tick recorded
+// before the phase-wide writes replays it
+func performLockstepBeforeChange(t *testing.T, cluster *fakeCluster, batches ...[]PlannedAction) *tickRun {
+	t.Helper()
+	run := lockstepRun(t, cluster, batches...)
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.OnGetVersion(phaseWideRecordsChangeID, workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+	env.ExecuteWorkflow(func(ctx workflow.Context) error { return run.performBatches(ctx) })
+	if err := env.GetWorkflowError(); err != nil {
 		t.Fatalf("performBatches: %v", err)
 	}
 	return run
@@ -1280,21 +1301,34 @@ func moveBatch(host, role string) []PlannedAction {
 }
 
 func TestPerformBatchesSendsAllMovesInOneMoveGroupsCall(t *testing.T) {
-	cluster := newFakeCluster()
-	run := performLockstep(t, cluster, moveBatch("n1", "breakfix"), moveBatch("n2", "breakfix"))
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		perform func(*testing.T, *fakeCluster, ...[]PlannedAction) *tickRun
+		// every batch's observation lands before the shared call and each receipt after it
+		want []string
+	}{
+		{"phase-wide records", performLockstep, []string{"record:2", "move:n1>breakfix", "move:n2>breakfix", "record:1", "record:1"}},
+		{"before the change", performLockstepBeforeChange, []string{"record:1", "record:1", "move:n1>breakfix", "move:n2>breakfix", "record:1", "record:1"}},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cluster := newFakeCluster()
+			run := tc.perform(t, cluster, moveBatch("n1", "breakfix"), moveBatch("n2", "breakfix"))
 
-	if len(cluster.moveGroupCalls) != 1 || len(cluster.moveGroupCalls[0]) != 2 {
-		t.Fatalf("MoveGroups calls = %+v, want one call carrying both groups' moves", cluster.moveGroupCalls)
-	}
-	// each batch's observation lands before the shared call and each receipt after it
-	want := []string{"record:1", "record:1", "move:n1>breakfix", "move:n2>breakfix", "record:1", "record:1"}
-	if got := cluster.calls[len(cluster.calls)-len(want):]; !reflect.DeepEqual(got, want) {
-		t.Errorf("call order = %v, want %v", got, want)
-	}
-	for i, execution := range run.outcome.Executions {
-		if execution.Failed != nil || len(execution.Performed) != 3 {
-			t.Errorf("batch %d: failed = %+v performed = %d, want a clean run of all three actions", i, execution.Failed, len(execution.Performed))
-		}
+			if len(cluster.moveGroupCalls) != 1 || len(cluster.moveGroupCalls[0]) != 2 {
+				t.Fatalf("MoveGroups calls = %+v, want one call carrying both groups' moves", cluster.moveGroupCalls)
+			}
+			if got := cluster.calls[len(cluster.calls)-len(tc.want):]; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("call order = %v, want %v", got, tc.want)
+			}
+			for i, execution := range run.outcome.Executions {
+				if execution.Failed != nil || len(execution.Performed) != 3 {
+					t.Errorf("batch %d: failed = %+v performed = %d, want a clean run of all three actions", i, execution.Failed, len(execution.Performed))
+				}
+			}
+		})
 	}
 }
 

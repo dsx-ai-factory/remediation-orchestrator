@@ -241,6 +241,10 @@ type RecorderCapability interface {
 	// rows under the run they belong to; identical re-emission within a run
 	// is safe (the store dedups it)
 	RecordTransitions(ctx workflow.Context, pipelineRunID int64, records []PlannedAction) error
+	// RecordTransitionsEach writes the same records but answers one error per
+	// record, nil for a landed one, and keeps writing past a failed record so
+	// one group's failure leaves the other groups' records written
+	RecordTransitionsEach(ctx workflow.Context, pipelineRunID int64, records []PlannedAction) []error
 }
 
 // NotifierCapability sends pipeline notifications. A clearing condition
@@ -732,6 +736,9 @@ const (
 	compactReadsChangeID = "touchless_compact_reads"
 	// a member under repair holds its group wherever it sits and is never routed
 	repairingHoldsChangeID = "touchless_repairing_holds"
+	// a phase's observation records and its receipts each ride one write
+	// across all groups instead of one write per group
+	phaseWideRecordsChangeID = "touchless_phase_wide_records"
 )
 
 // changeVersion takes the new behavior under a nil ctx, which engine unit
@@ -783,11 +790,7 @@ func (e *executor) run(ctx workflow.Context, scope pipeline.ResolvedScope, pipel
 		}
 		if err := e.deps.Recorder.RecordTransitions(ctx, pipelineRunID, slices.Clone(pending)); err != nil {
 			err = fmt.Errorf("record %d transitions: %w", len(pending), err)
-			// the one write may have partially landed, so its actions are
-			// failed, never skipped
-			for _, record := range pending {
-				report.Failed = append(report.Failed, actionFailure{action: record, cause: err})
-			}
+			report.failRecords(pending, err)
 			return err
 		}
 		report.Performed = append(report.Performed, pending...)
