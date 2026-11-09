@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_python//python:defs.bzl", "py_binary")
+
+# The license gate, for repositories that consume this one as a Bazel module and
+# run it with `bazel run`.
+py_binary(
+    name = "check_licenses",
+    srcs = ["check_licenses.py"],
+    args = [
+        "--allowlist",
+        "$(rootpath allowlist.json)",
+    ],
+    data = ["allowlist.json"],
+)
+
+py_binary(
+    name = "list_go_modules",
+    srcs = ["list_go_modules.py"],
+)
+
+exports_files([
+    "allowlist.json",
+    "trivy.yaml",
+])
