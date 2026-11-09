@@ -16,8 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 )
 
 func TestExecutorPodKeepsArgumentsLiteral(t *testing.T) {
@@ -105,4 +110,160 @@ users:
 	default:
 		t.Fatal("exec activity never reached the API server")
 	}
+}
+
+func TestPodEnvScriptKeepsValuesLiteral(t *testing.T) {
+	env := map[string]string{
+		"B_TWO":     "two words",
+		"A_QUOTE":   `single'quote "double" $(printf injected)`,
+		"C_NEWLINE": "line1\nline2",
+	}
+	cmd := podShellCommand(`printf '%s\000' "$A_QUOTE" "$B_TWO" "$C_NEWLINE"`, nil)
+	run := exec.Command("/bin/sh", "-s")
+	run.Stdin = strings.NewReader(podEnvScript(cmd, env))
+	output, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("env script failed: %v: %s", err, output)
+	}
+	got := strings.Split(strings.TrimSuffix(string(output), "\x00"), "\x00")
+	want := []string{env["A_QUOTE"], env["B_TWO"], env["C_NEWLINE"]}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("received values = %q, want %q", got, want)
+	}
+}
+
+// Secrets only resolve inside an activity that a workflow authorized. The fake server rejects the
+// connection upgrade, so tests can read the exec request without a real pod.
+func runExecInPod(t *testing.T, secretValues map[string]string, args execInPodArgs) ([]string, error) {
+	t.Helper()
+	requests := make(chan string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.URL.String()
+		http.Error(w, "test stops before SPDY upgrade", http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	activities := NewActivities(writeTestKubeconfig(t, server.URL))
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetContextPropagators([]workflow.ContextPropagator{secrets.NewManager(secretValues, slogt.New(t)).NewContextPropagator()})
+	env.RegisterActivity(activities.execInPod)
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		ctx = secrets.Provide(ctx, secrets.NamesFromEnvironment(args.Env))
+		ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+			StartToCloseTimeout: time.Minute,
+			RetryPolicy:         &temporal.RetryPolicy{MaximumAttempts: 1},
+		})
+		return workflow.ExecuteActivity(ctx, activities.execInPod, args).Get(ctx, nil)
+	})
+	err := env.GetWorkflowError()
+	close(requests)
+	var urls []string
+	for url := range requests {
+		urls = append(urls, url)
+	}
+	return urls, err
+}
+
+func TestExecInPodKeepsSecretsOutOfTheRequest(t *testing.T) {
+	urls, err := runExecInPod(t, map[string]string{"TOKEN": "s3cret-value"}, execInPodArgs{
+		ClusterName: "test", Namespace: "default", PodName: "example",
+		Command: "true",
+		Env:     map[string]string{"TOKEN": "{secret:TOKEN}"},
+		Timeout: 5 * time.Minute,
+	})
+	if err == nil {
+		t.Fatal("expected the test server to reject the SPDY upgrade")
+	}
+	execRequests := 0
+	for _, url := range urls {
+		if strings.Contains(url, "s3cret-value") || strings.Contains(url, "TOKEN") {
+			t.Fatalf("request URL carries env data: %s", url)
+		}
+		if strings.Contains(url, "/exec") {
+			execRequests++
+			if !strings.Contains(url, "stdin=true") || !strings.Contains(url, "command=-s") {
+				t.Fatalf("exec URL = %s, want stdin and a /bin/sh -s command", url)
+			}
+		}
+	}
+	if execRequests == 0 {
+		t.Fatal("exec activity never sent an exec request")
+	}
+}
+
+func TestExecInPodTargetsTheRequestedContainer(t *testing.T) {
+	for _, tt := range []struct{ container, want string }{
+		{"", "container=executor"},
+		{"veracity", "container=veracity"},
+	} {
+		urls, err := runExecInPod(t, nil, execInPodArgs{
+			ClusterName: "test", Namespace: "default", PodName: "example",
+			Command: "true", Container: tt.container,
+			Timeout: 5 * time.Minute,
+		})
+		if err == nil {
+			t.Fatal("expected the test server to reject the SPDY upgrade")
+		}
+		found := false
+		for _, url := range urls {
+			if strings.Contains(url, "/exec") && strings.Contains(url, tt.want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("no exec request carried %q in %q", tt.want, urls)
+		}
+	}
+}
+
+func TestExecInPodRefusesBadEnvBeforeAnyExec(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"missing secret", map[string]string{"TOKEN": "{secret:MISSING}"}, "secret not authorized or loaded"},
+		{"option like name", map[string]string{"-S": "x"}, "invalid environment variable name"},
+		{"name with equals", map[string]string{"A=B": "x"}, "invalid environment variable name"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			urls, err := runExecInPod(t, map[string]string{"OTHER": "value"}, execInPodArgs{
+				ClusterName: "test", Namespace: "default", PodName: "example",
+				Command: "true",
+				Env:     tt.env,
+				Timeout: 5 * time.Minute,
+			})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want %q", err, tt.want)
+			}
+			if len(urls) > 0 {
+				t.Fatal("a command with bad env reached the API server")
+			}
+		})
+	}
+}
+
+func writeTestKubeconfig(t *testing.T, server string) string {
+	t.Helper()
+	kubeConfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: %s
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+users:
+- name: test
+  user: {}
+`, server)
+	configPath := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(configPath, []byte(kubeConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return configPath
 }

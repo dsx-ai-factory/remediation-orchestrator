@@ -27,6 +27,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
@@ -1066,11 +1067,13 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "command", Doc: "The command to execute."},
 				{Name: "args", Doc: "Literal arguments to append to the command; shell syntax belongs in command.", Optional: true, Default: []string{}},
 				{Name: "timeout", Doc: "Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m.", Optional: true, Default: "5m"},
+				{Name: "env", Doc: "Environment variables as a dict. Values may use {secret:NAME} placeholders. Names must be shell identifiers.", Optional: true, Default: map[string]string{}},
+				{Name: "container", Doc: "Container to exec into. Defaults to 'executor', the create_pod container name.", Optional: true, Default: defaultExecutorContainerName},
 			},
 			[]scriptrt.Return{
 				{Name: "result", Doc: "ExecResult with exit_code, stdout, and stderr."},
 			},
-			func(ctx workflow.Context, pod *PodHandle, command string, args []string, timeoutStr string) (*ExecResult, error) {
+			func(ctx workflow.Context, pod *PodHandle, command string, args []string, timeoutStr string, env map[string]string, container string) (*ExecResult, error) {
 				timeout, err := time.ParseDuration(timeoutStr)
 				if err != nil {
 					return nil, fmt.Errorf("invalid timeout duration %q: %w", timeoutStr, err)
@@ -1078,8 +1081,15 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				if timeout > maxExecTimeout {
 					return nil, fmt.Errorf("timeout %v exceeds maximum allowed duration of %v", timeout, maxExecTimeout)
 				}
+				if container == "" {
+					return nil, fmt.Errorf("container must be a non-empty container name")
+				}
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, pod.Cluster); validationErr != nil {
 					return nil, validationErr
+				}
+
+				if secretNames := secrets.NamesFromEnvironment(env); len(secretNames) > 0 {
+					ctx = secrets.Provide(ctx, secretNames)
 				}
 
 				result, err := m.execInPodFn(ctx, execInPodArgs{
@@ -1088,6 +1098,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					PodName:     pod.PodName,
 					Command:     command,
 					Args:        args,
+					Env:         env,
+					Container:   container,
 					Timeout:     timeout,
 				}).Get(ctx)
 				if err != nil {

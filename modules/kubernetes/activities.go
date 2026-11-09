@@ -9,9 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
+	"regexp"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	pgx "github.com/jackc/pgx/v5"
@@ -41,6 +45,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/shellquote"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -146,6 +151,7 @@ const (
 	nonRetryableErrorTypeExecExceedsPodLifetime = "KubernetesExecTimeoutExceedsPodLifetime"
 	nonRetryableErrorTypePodNotRunning          = "KubernetesPodNotRunningError"
 	nonRetryableErrorTypeInvalidArgs            = "KubernetesInvalidArgsError"
+	nonRetryableErrorTypeExecSecretNotFound     = "KubernetesExecSecretNotFoundError"
 )
 
 var errPodStillRunning = errors.New("pod is still running")
@@ -295,6 +301,38 @@ func podShellCommand(command string, args []string) []string {
 		command += " " + shellquote.Quote(arg)
 	}
 	return []string{"/bin/sh", "-c", command}
+}
+
+var podEnvVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// Names go into shell export lines unquoted, so a bad name could run code or change a command's
+// options. A NUL byte ends a C string, so the shell would silently cut the value short.
+// Same contract as prepareBashEnvironment in sdk/sshexec.
+func validatePodEnv(env map[string]string) error {
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		if !podEnvVarName.MatchString(name) {
+			return fmt.Errorf("invalid environment variable name %q", name)
+		}
+		if strings.IndexByte(env[name], 0) >= 0 {
+			return fmt.Errorf("environment variable %q contains NUL", name)
+		}
+	}
+	return nil
+}
+
+// podEnvScript exports env, then execs cmd so the command keeps stdin. Sent on stdin so secret
+// values stay out of the exec URL and the process arguments.
+func podEnvScript(cmd []string, env map[string]string) string {
+	var script strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		fmt.Fprintf(&script, "export %s=%s\n", k, shellquote.Quote(env[k]))
+	}
+	script.WriteString("exec")
+	for _, word := range cmd {
+		script.WriteString(" " + shellquote.Quote(word))
+	}
+	script.WriteString("\n")
+	return script.String()
 }
 
 // createExecutorPod creates an ephemeral pod that runs the specified command on a node.
@@ -1794,7 +1832,10 @@ type (
 		PodName     string
 		Command     string
 		Args        []string
-		Timeout     time.Duration
+		// Placeholders stay unresolved here so secret values never enter workflow history.
+		Env       map[string]string
+		Container string
+		Timeout   time.Duration
 	}
 	execInPodResult struct {
 		ExitCode int
@@ -1807,6 +1848,20 @@ type (
 // Supports a user-specified timeout and sends heartbeats to Temporal for long-running commands.
 func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execInPodResult, error) {
 	activityInfo := activity.GetInfo(ctx)
+
+	env, err := secrets.ResolveEnvironment(ctx, args.Env, secrets.Get)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"secret not authorized or loaded",
+			nonRetryableErrorTypeExecSecretNotFound,
+			err)
+	}
+	if vErr := validatePodEnv(env); vErr != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			vErr.Error(),
+			nonRetryableErrorTypeInvalidArgs,
+			nil)
+	}
 
 	// Check if user timeout has expired across retries
 	if args.Timeout > 0 && time.Since(activityInfo.ScheduledTime) > args.Timeout {
@@ -1855,6 +1910,16 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	}
 
 	cmd := podShellCommand(args.Command, args.Args)
+	var stdin *strings.Reader
+	if len(env) > 0 {
+		stdin = strings.NewReader(podEnvScript(cmd, env))
+		cmd = []string{"/bin/sh", "-s"}
+	}
+
+	container := args.Container
+	if container == "" {
+		container = defaultExecutorContainerName
+	}
 
 	req := clientset.CoreV1().RESTClient().Post().
 		Resource("pods").
@@ -1862,8 +1927,9 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		Namespace(args.Namespace).
 		SubResource("exec").
 		VersionedParams(&coreV1.PodExecOptions{
-			Container: defaultExecutorContainerName,
+			Container: container,
 			Command:   cmd,
+			Stdin:     stdin != nil,
 			Stdout:    true,
 			Stderr:    true,
 		}, scheme.ParameterCodec)
@@ -1890,10 +1956,11 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	}()
 
 	var stdout, stderr bytes.Buffer
-	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{
-		Stdout: &stdout,
-		Stderr: &stderr,
-	})
+	streamOpts := remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr}
+	if stdin != nil {
+		streamOpts.Stdin = stdin
+	}
+	err = executor.StreamWithContext(ctx, streamOpts)
 
 	stdoutStr := stdout.String()
 	if len(stdoutStr) > defaultMaxLogBytes {
