@@ -457,13 +457,13 @@ func owedFromChain(chain []phaseFold) owedWork {
 		}
 	}
 	if furthestPass >= 0 && chain[furthestPass].phase.Terminal() {
-		verdict.Graduated, verdict.Phase = true, chain[furthestPass].phase
-		verdict.Snapshot = chain[furthestPass].snapshot
+		verdict.Graduated, verdict.Phase = true, *chain[furthestPass].phase
+		verdict.Snapshot = *chain[furthestPass].snapshot
 		return verdict
 	}
 	owed := chain[furthestPass+1]
-	verdict.Phase = owed.phase
-	verdict.Snapshot = owed.snapshot
+	verdict.Phase = *owed.phase
+	verdict.Snapshot = *owed.snapshot
 	return verdict
 }
 
@@ -575,6 +575,12 @@ func (v memberVerdict) owedHere(phase phaseSpec) bool {
 	return v.Owed == phase.Name
 }
 
+// overdueHere is a member whose repair outlived its wait, owed at this phase:
+// its group raises the notice
+func (v memberVerdict) overdueHere(phase phaseSpec) bool {
+	return v.State == stateIgnored && (v.Ignored == ignoredOverdue || v.Ignored == ignoredReturnedLate) && v.owedHere(phase)
+}
+
 // parkedHere is a park whose one review this phase raises
 func (v memberVerdict) parkedHere(phase phaseSpec) bool {
 	return v.State == stateParked && v.owedHere(phase)
@@ -652,26 +658,26 @@ type memberFacts struct {
 
 // ourWorkInFlight says a run, a dispatch this tick, or our lock holds the
 // member somewhere
-func (f memberFacts) ourWorkInFlight() bool {
+func (f *memberFacts) ourWorkInFlight() bool {
 	return (f.Live != nil && f.Live.LockCustody) || f.Walk.RunningAnywhere || f.Launched
 }
 
 // vanished says no place is left to judge or label the member by
-func (f memberFacts) vanished() bool {
+func (f *memberFacts) vanished() bool {
 	return !f.Discovered && f.Located == nil && !f.Unplaced
 }
 
 // passedOn says the member's group let it go past the phase: it passed
 // there and left the phase's role or began the work after it, so a peer
 // still owing the phase no longer shares its run
-func (f memberFacts) passedOn(spec *pipelineSpec, phase phaseSpec) bool {
+func (f *memberFacts) passedOn(spec *pipelineSpec, phase phaseSpec) bool {
 	left := f.Located == nil || f.Located.name != phase.Role
 	return f.Walk.pastPhase(spec, phase.Name) && (left || f.beganAfter(phase))
 }
 
 // beganAfter says the member is at work past the phase it passed; a terminal
 // phase's own graduation is still that phase's work
-func (f memberFacts) beganAfter(phase phaseSpec) bool {
+func (f *memberFacts) beganAfter(phase phaseSpec) bool {
 	if f.Walk.Graduated {
 		return !phase.Terminal()
 	}
@@ -685,7 +691,7 @@ func classifyMember(spec *pipelineSpec, phase phaseSpec, f memberFacts, now time
 	if !f.Walk.Graduated && f.Walk.Phase.Name == "" {
 		return memberVerdict{}, fmt.Errorf("member %s carries no evidence walk; refusing a producer bug", f.Hostname)
 	}
-	w, err := workFor(spec, phase, f)
+	w, err := workFor(spec, phase, &f)
 	if err != nil {
 		return memberVerdict{}, err
 	}
@@ -694,7 +700,7 @@ func classifyMember(spec *pipelineSpec, phase phaseSpec, f memberFacts, now time
 
 // workFor picks the work a member is judged by: this phase's own evidence
 // once a discovered member's walk reaches it, else the work its walk owes
-func workFor(spec *pipelineSpec, phase phaseSpec, f memberFacts) (workAt, error) {
+func workFor(spec *pipelineSpec, phase phaseSpec, f *memberFacts) (workAt, error) {
 	// a member its group passed on never rejoins the phase, present or not
 	passedBeyond := f.passedOn(spec, phase)
 	if !f.Discovered && passedBeyond {
@@ -778,7 +784,7 @@ func judgeWork(f memberFacts, w workAt, now time.Time) (memberVerdict, error) {
 	if place.ignored != "" {
 		return memberVerdict{State: stateIgnored, Ignored: place.ignored, Owed: w.phase, Wait: place.wait, SentTo: place.sentTo}, nil
 	}
-	reason := comingFor(f, w, place.repair)
+	reason := comingFor(&f, w, place.repair)
 	switch {
 	case place.repair:
 		return memberVerdict{State: stateComing, Coming: reason, Owed: w.phase, Repairing: true, Wait: place.wait}, nil
@@ -796,10 +802,10 @@ func judgeWork(f memberFacts, w workAt, now time.Time) (memberVerdict, error) {
 		}
 		return parked, nil
 	}
-	if live, reached, err := liveVerdict(f, w); reached || err != nil {
+	if live, reached, err := liveVerdict(&f, w); reached || err != nil {
 		return live, err
 	}
-	return dueVerdict(f, w)
+	return dueVerdict(&f, w)
 }
 
 // location is what a member's whereabouts alone decide: a place it never
@@ -815,12 +821,12 @@ type location struct {
 // routeTook says the member's failure route is what took it from its work: it
 // stands in the owed role with its attempts spent, or sits outside every pipeline role with a
 // run on record and attempts spent
-func (f memberFacts) routeTook(w workAt) bool {
+func (f *memberFacts) routeTook(w workAt) bool {
 	return w.routed() || (f.Located == nil && f.Participated && w.exhaustedOnRoute())
 }
 
 // locate classifies where the member sits
-func locate(f memberFacts, w workAt) (location, error) {
+func locate(f *memberFacts, w workAt) (location, error) {
 	if f.routeTook(w) && w.route.destination.class == roleClassUnhealthyFailure {
 		// it never returns from there, so no later exit reopens it
 		return location{ignored: ignoredWrittenOff, sentTo: w.route.toRole}, nil
@@ -858,7 +864,7 @@ func locate(f memberFacts, w workAt) (location, error) {
 
 // an open breakfix entry puts a member in repair even while it sits in a
 // testing role, where breakfix repairs in place; the phase's failure route sets the wait
-func openEntryRepair(f memberFacts, w workAt) location {
+func openEntryRepair(f *memberFacts, w workAt) location {
 	if !f.OpenRemediationEntry || !w.route.awaitsReturn() {
 		return location{}
 	}
@@ -867,7 +873,7 @@ func openEntryRepair(f memberFacts, w workAt) location {
 
 // placeOf turns where the member sits into what that alone decides
 func placeOf(f memberFacts, w workAt, now time.Time) (location, error) {
-	at, err := locate(f, w)
+	at, err := locate(&f, w)
 	if err != nil {
 		return location{}, err
 	}
@@ -875,7 +881,7 @@ func placeOf(f memberFacts, w workAt, now time.Time) (location, error) {
 		return at, nil
 	}
 	if at.repair {
-		return repairPlace(f, at.wait, now)
+		return repairPlace(&f, at.wait, now)
 	}
 	if returnedLate(f.RepairWindowStart, f.ReturnedAt, w.route) {
 		return location{ignored: ignoredReturnedLate, wait: w.route.destination.wait}, nil
@@ -884,7 +890,7 @@ func placeOf(f memberFacts, w workAt, now time.Time) (location, error) {
 }
 
 // where says where the member sits, for a reason's prose: a locative phrase
-func (f memberFacts) where() string {
+func (f *memberFacts) where() string {
 	if f.Located == nil {
 		return "outside every pipeline role"
 	}
@@ -892,7 +898,7 @@ func (f memberFacts) where() string {
 }
 
 // repairPlace judges a member in repair against its wait
-func repairPlace(f memberFacts, wait time.Duration, now time.Time) (location, error) {
+func repairPlace(f *memberFacts, wait time.Duration, now time.Time) (location, error) {
 	if wait <= 0 {
 		return location{}, fmt.Errorf("repair member %s carries no wait window; refusing a producer bug", f.Hostname)
 	}
@@ -919,7 +925,7 @@ func returnedLate(start, returnedAt time.Time, route failureRoute) bool {
 }
 
 // comingFor names why the member returns on its own, empty when it does not
-func comingFor(f memberFacts, w workAt, repairing bool) comingReason {
+func comingFor(f *memberFacts, w workAt, repairing bool) comingReason {
 	switch {
 	case w.evidence == dispositionRetestPending:
 		return comingRetest
@@ -942,7 +948,7 @@ func comingFor(f memberFacts, w workAt, repairing bool) comingReason {
 
 // liveVerdict is the live-state rung: reached says the platform decided the
 // state, a launchable member falls through to the work it owes
-func liveVerdict(f memberFacts, w workAt) (memberVerdict, bool, error) {
+func liveVerdict(f *memberFacts, w workAt) (memberVerdict, bool, error) {
 	if f.Live == nil {
 		return memberVerdict{}, false, nil
 	}
@@ -960,7 +966,7 @@ func liveVerdict(f memberFacts, w workAt) (memberVerdict, bool, error) {
 
 // dueVerdict is the last rung: stranded refines due, work owed where its
 // group no longer runs
-func dueVerdict(f memberFacts, w workAt) (memberVerdict, error) {
+func dueVerdict(f *memberFacts, w workAt) (memberVerdict, error) {
 	switch {
 	case !w.evidence.due():
 		return memberVerdict{}, fmt.Errorf("member %s got unmapped disposition %q; refusing a producer bug", f.Hostname, w.evidence)

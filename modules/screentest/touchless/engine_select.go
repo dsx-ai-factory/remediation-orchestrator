@@ -32,14 +32,12 @@ func (m *Module) selectReady(ctx workflow.Context, tick *TickContext, phase phas
 	if err != nil {
 		return nil, nil, err
 	}
-	verdicts := map[string]memberVerdict{}
 	owedReasons := map[string]string{}
 	for _, node := range discovered.Nodes {
 		verdict, verdictErr := members.verdict(tick.spec, node.Hostname)
 		if verdictErr != nil {
 			return nil, nil, verdictErr
 		}
-		verdicts[node.Hostname] = verdict
 		if prerequisite != nil && !verdict.owedHere(phase) {
 			owedReasons[node.Hostname] = owedWorkReason(members.facts[node.Hostname].Walk, *prerequisite)
 		}
@@ -53,14 +51,18 @@ func (m *Module) selectReady(ctx workflow.Context, tick *TickContext, phase phas
 	if err != nil {
 		return nil, nil, err
 	}
-	overdueByGroup, err := planOverdue(tick.spec, phase, members.all(), members.now)
+	overdue, err := members.overdue(tick.spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	overdueByGroup, err := planOverdue(tick.spec, phase, overdue, members.now)
 	if err != nil {
 		return nil, nil, err
 	}
 	selected, conditions, err := selectReadyNodes(selectReadyNodesInput{
 		phase:              phase,
 		discovered:         discovered,
-		verdicts:           verdicts,
+		verdicts:           members.verdicts,
 		owedReasons:        owedReasons,
 		participants:       accounted.participants,
 		absentHolds:        accounted.holds,
@@ -90,8 +92,12 @@ type phaseMembers struct {
 	refs  map[string]NodeRef
 	// now is the phase's one repair clock
 	now time.Time
-	// indexed is built on first use
+	// sorted and indexed are built on first use
+	sorted  []string
 	indexed *membersIndex
+	// verdicts is each member's classification, kept where it is first
+	// computed so every reader of the member judges the same answer
+	verdicts map[string]memberVerdict
 }
 
 // membersKey names one build: the phase judged, and the phase whose census,
@@ -102,11 +108,34 @@ type membersKey struct {
 }
 
 func (p *phaseMembers) verdict(spec *pipelineSpec, hostname string) (memberVerdict, error) {
+	if v, judged := p.verdicts[hostname]; judged {
+		return v, nil
+	}
 	f, known := p.facts[hostname]
 	if !known {
 		return memberVerdict{}, fmt.Errorf("member %s has no facts at %s; refusing a producer bug", hostname, p.phase.Name)
 	}
-	return classifyMember(spec, p.phase, f, p.now)
+	v, err := classifyMember(spec, p.phase, f, p.now)
+	if err != nil {
+		return memberVerdict{}, err
+	}
+	if p.verdicts == nil {
+		p.verdicts = make(map[string]memberVerdict, len(p.facts))
+	}
+	p.verdicts[hostname] = v
+	return v, nil
+}
+
+// setFacts replaces a located member's facts and drops its verdict, so no
+// reader judges the member by facts it no longer has; a member the build
+// never located would sit outside every scan of the sorted hostnames
+func (p *phaseMembers) setFacts(hostname string, f memberFacts) error {
+	if _, known := p.facts[hostname]; !known {
+		return fmt.Errorf("member %s was never located at %s; refusing a producer bug", hostname, p.phase.Name)
+	}
+	p.facts[hostname] = f
+	delete(p.verdicts, hostname)
+	return nil
 }
 
 // membersIndex files the sorted hostnames by group, so a per-group reader does not rescan every member
@@ -115,12 +144,21 @@ type membersIndex struct {
 	byGroup   map[string][]string
 }
 
+// hostnames is every member's hostname, sorted once: building a member set
+// walks it in this order, and membership does not change after the build
+func (p *phaseMembers) hostnames() []string {
+	if p.sorted == nil {
+		p.sorted = slices.Sorted(maps.Keys(p.facts))
+	}
+	return p.sorted
+}
+
 // index is built once; a writer that changes membership or a member's group calls reindex
 func (p *phaseMembers) index() *membersIndex {
 	if p.indexed != nil {
 		return p.indexed
 	}
-	idx := &membersIndex{hostnames: slices.Sorted(maps.Keys(p.facts)), byGroup: map[string][]string{}}
+	idx := &membersIndex{hostnames: p.hostnames(), byGroup: map[string][]string{}}
 	for _, hostname := range idx.hostnames {
 		group := p.facts[hostname].Group
 		idx.byGroup[group] = append(idx.byGroup[group], hostname)
@@ -131,13 +169,19 @@ func (p *phaseMembers) index() *membersIndex {
 
 // a writer that regroups members after a read calls this, or the index keeps
 // filing them under their old groups
-func (p *phaseMembers) reindex() {
+func (p *phaseMembers) regroup() {
 	p.indexed = nil
+}
+
+// a writer that adds or drops members calls this, so the sorted hostnames
+// are rebuilt with the index
+func (p *phaseMembers) reindex() {
+	p.sorted, p.indexed = nil, nil
 }
 
 // all is every member, by hostname
 func (p *phaseMembers) all() []memberFacts {
-	hostnames := p.index().hostnames
+	hostnames := p.hostnames()
 	out := make([]memberFacts, 0, len(hostnames))
 	for _, hostname := range hostnames {
 		out = append(out, p.facts[hostname])
@@ -145,9 +189,38 @@ func (p *phaseMembers) all() []memberFacts {
 	return out
 }
 
+// overdue is every member whose repair outlived its wait at the judged phase,
+// by hostname
+func (p *phaseMembers) overdue(spec *pipelineSpec) ([]memberFacts, error) {
+	var out []memberFacts
+	for _, hostname := range p.hostnames() {
+		verdict, err := p.verdict(spec, hostname)
+		if err != nil {
+			return nil, err
+		}
+		if verdict.overdueHere(p.phase) {
+			out = append(out, p.facts[hostname])
+		}
+	}
+	return out, nil
+}
+
 // absent is every member outside the phase's own role, by hostname
 func (p *phaseMembers) absent() []memberFacts {
-	return slices.DeleteFunc(p.all(), func(f memberFacts) bool { return f.Discovered })
+	hostnames := p.hostnames()
+	count := 0
+	for _, hostname := range hostnames {
+		if !p.facts[hostname].Discovered {
+			count++
+		}
+	}
+	out := make([]memberFacts, 0, count)
+	for _, hostname := range hostnames {
+		if f := p.facts[hostname]; !f.Discovered {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // inGroup returns a copy, so a caller cannot reorder the index
@@ -173,8 +246,8 @@ func (m *Module) members(ctx workflow.Context, tick *TickContext, phase phaseSpe
 		return nil, err
 	}
 	seeds := make([]memberSeed, 0, len(discovered.Nodes))
-	for _, node := range discovered.Nodes {
-		seeds = append(seeds, memberSeed{NodeRef: node.NodeRef, role: phase.Role, live: &node})
+	for i := range discovered.Nodes {
+		seeds = append(seeds, memberSeed{NodeRef: discovered.Nodes[i].NodeRef, role: phase.Role, live: &discovered.Nodes[i]})
 	}
 	for _, hostname := range slices.Sorted(maps.Keys(tick.participation)) {
 		if !census.discoveredSet[hostname] {
@@ -240,7 +313,9 @@ func (m *Module) membersAt(ctx workflow.Context, tick *TickContext, judged, at p
 	if err = m.readEvidenceHere(ctx, tick, members); err != nil {
 		return nil, err
 	}
-	stampGroups(members)
+	if err = stampGroups(members); err != nil {
+		return nil, err
+	}
 	members.now = tick.repairNow(ctx, at.Name)
 	if err = markPeerPassedOn(tick.spec, members); err != nil {
 		return nil, err
@@ -274,7 +349,10 @@ func (m *Module) locateSeeds(ctx workflow.Context, tick *TickContext, judged pha
 	if err != nil {
 		return nil, err
 	}
-	members := &phaseMembers{phase: judged, facts: map[string]memberFacts{}, refs: map[string]NodeRef{}}
+	members := &phaseMembers{phase: judged, facts: make(map[string]memberFacts, len(seeds)), refs: make(map[string]NodeRef, len(seeds))}
+	records := map[string]*role{}
+	// sorted here once: every later scan of the members walks this order
+	names := make([]string, 0, len(seeds))
 	for _, seed := range seeds {
 		if seed.owedOnly && !walked[seed.Hostname].owes(judged) {
 			continue
@@ -290,30 +368,40 @@ func (m *Module) locateSeeds(ctx workflow.Context, tick *TickContext, judged pha
 			Launched: tick.launchedAnywhere(seed.Hostname), Participated: participated, RepairWindowStart: row.RepairWindowStart, ReturnedAt: row.ReturnedAt, OpenRemediationEntry: row.OpenRemediationEntry, RepairingHoldsChange: tick.repairingHoldsChange,
 		}
 		if seed.role != "" {
-			record, roleErr := tick.spec.roleFor(seed.role)
-			if roleErr != nil {
-				return nil, roleErr
+			record, known := records[seed.role]
+			if !known {
+				declared, roleErr := tick.spec.roleFor(seed.role)
+				if roleErr != nil {
+					return nil, roleErr
+				}
+				record = &declared
+				records[seed.role] = record
 			}
-			f.Located, f.Discovered = &record, seed.role == judged.Role
+			f.Located, f.Discovered = record, seed.role == judged.Role
 		}
 		members.facts[seed.Hostname], members.refs[seed.Hostname] = f, seed.NodeRef
+		names = append(names, seed.Hostname)
 	}
+	slices.Sort(names)
+	members.sorted = slices.Compact(names)
 	return members, nil
 }
 
 // stampGroups files each member under its group at the judged unit; a
 // vanished member has no place to be filed by
-//
-//workflowcheck:ignore the map range only stamps each member independently; no order is observable
-func stampGroups(members *phaseMembers) {
-	for hostname, f := range members.facts {
+func stampGroups(members *phaseMembers) error {
+	for _, hostname := range members.hostnames() {
+		f := members.facts[hostname]
 		if f.vanished() {
 			continue
 		}
 		f.Group = groupOf(members.refs[hostname], members.phase.GroupingUnit)
-		members.facts[hostname] = f
+		if err := members.setFacts(hostname, f); err != nil {
+			return err
+		}
 	}
-	members.reindex()
+	members.regroup()
+	return nil
 }
 
 // readLive reads the classification discovery would take for each member in a
@@ -321,7 +409,7 @@ func stampGroups(members *phaseMembers) {
 // BCM and lock overlay
 func (m *Module) readLive(ctx workflow.Context, tick *TickContext, judged, at phaseSpec, members *phaseMembers) error {
 	unread := make([]string, 0)
-	for _, hostname := range slices.Sorted(maps.Keys(members.facts)) {
+	for _, hostname := range members.hostnames() {
 		f := members.facts[hostname]
 		if f.Live == nil && ((f.Located != nil && f.Located.class == roleClassTesting) || f.Unplaced) {
 			unread = append(unread, hostname)
@@ -349,7 +437,9 @@ func (m *Module) readLive(ctx workflow.Context, tick *TickContext, judged, at ph
 		if locked {
 			f.Lock = &holder
 		}
-		members.facts[hostname] = f
+		if err = members.setFacts(hostname, f); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -358,7 +448,7 @@ func (m *Module) readLive(ctx workflow.Context, tick *TickContext, judged, at ph
 // its role; a superseded member still needs its own disposition here
 func (m *Module) readEvidenceHere(ctx workflow.Context, tick *TickContext, members *phaseMembers) error {
 	inRole := make([]NodeRef, 0, len(members.facts))
-	for _, hostname := range slices.Sorted(maps.Keys(members.facts)) {
+	for _, hostname := range members.hostnames() {
 		if members.facts[hostname].Discovered {
 			inRole = append(inRole, members.refs[hostname])
 		}
@@ -373,7 +463,9 @@ func (m *Module) readEvidenceHere(ctx workflow.Context, tick *TickContext, membe
 	for _, snapshot := range snapshots {
 		f := members.facts[snapshot.Hostname]
 		f.Evidence = snapshot.Disposition
-		members.facts[snapshot.Hostname] = f
+		if err = members.setFacts(snapshot.Hostname, f); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -381,27 +473,52 @@ func (m *Module) readEvidenceHere(ctx workflow.Context, tick *TickContext, membe
 // markPeerPassedOn marks every member whose wider-than-node group has a peer
 // passed on past the earlier phase the member owes; an ignored peer is out of
 // the group's story
-//
-//workflowcheck:ignore the map range only stamps each member independently; no order is observable
 func markPeerPassedOn(spec *pipelineSpec, members *phaseMembers) error {
-	peers := map[string][]memberFacts{}
-	for _, hostname := range members.index().hostnames {
-		f := members.facts[hostname]
+	hostnames := members.hostnames()
+	// every verdict is read before any mark is written, so no peer is judged
+	// by a mark another member just received
+	ignored := map[string]bool{}
+	for _, hostname := range hostnames {
 		verdict, err := members.verdict(spec, hostname)
 		if err != nil {
 			return err
 		}
-		if f.Group != "" && verdict.State != stateIgnored {
-			peers[f.Group] = append(peers[f.Group], f)
+		if verdict.State == stateIgnored {
+			ignored[hostname] = true
 		}
 	}
-	for hostname, f := range members.facts {
-		owed := f.Walk
+	// a peer's answer depends only on the group and the phase the member owes,
+	// so a group is scanned once per owed phase, not once per member
+	type groupOwes struct {
+		group string
+		owed  pipeline.PhaseType
+	}
+	passedOn := map[groupOwes]bool{}
+	byGroup := members.index().byGroup
+	for _, hostname := range hostnames {
+		f := members.facts[hostname]
+		owed := &f.Walk
 		if f.Group == "" || owed.Graduated || owed.owes(members.phase) || owed.Phase.GroupingUnit == groupingUnitNode {
 			continue
 		}
-		f.PeerPassedOn = slices.ContainsFunc(peers[f.Group], func(peer memberFacts) bool { return peer.passedOn(spec, owed.Phase) })
-		members.facts[hostname] = f
+		key := groupOwes{group: f.Group, owed: owed.Phase.Name}
+		answer, known := passedOn[key]
+		if !known {
+			for _, peer := range byGroup[f.Group] {
+				if peerFacts := members.facts[peer]; !ignored[peer] && peerFacts.passedOn(spec, owed.Phase) {
+					answer = true
+					break
+				}
+			}
+			passedOn[key] = answer
+		}
+		if f.PeerPassedOn == answer {
+			continue
+		}
+		f.PeerPassedOn = answer
+		if err := members.setFacts(hostname, f); err != nil {
+			return err
+		}
 	}
 	return nil
 }

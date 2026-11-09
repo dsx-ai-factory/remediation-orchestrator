@@ -883,6 +883,7 @@ func TestSelectReadyStrandedRelaunchDoesNotBlockPeersDownstream(t *testing.T) {
 // while n1 and n2 were passed on into multirack, so n3 is stranded wherever
 // it sits, and MNST launches n1 and n2 without it
 func TestSelectReadyStrandedMemberIsStrandedInEitherRole(t *testing.T) {
+	t.Parallel()
 	root := map[string]any{
 		"name":     "touchless",
 		"bindings": testBindings([]string{"screening", "multirack"}, []string{"healthy"}),
@@ -906,7 +907,9 @@ func TestSelectReadyStrandedMemberIsStrandedInEitherRole(t *testing.T) {
 		},
 	}
 	for name, n3Role := range map[string]string{"absent": "screening", "present": "multirack"} {
+		name, n3Role := name, n3Role
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			cluster := newFakeCluster().
 				withRole("multirack", "n1", "n2").withRole(n3Role, "n3").
 				withTestStatus("st/snst", "d-n1", nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1}).
@@ -930,7 +933,35 @@ func TestSelectReadyStrandedMemberIsStrandedInEitherRole(t *testing.T) {
 			if len(selected.Withheld) != 0 || len(selected.Ready) != 1 {
 				t.Errorf("selected = %+v, want dom1 ready without stranded n3", selected)
 			}
+			requireVerdictsMatchFacts(t, module, spec, engineDiscoveryFor("MNST", discovered...))
 		})
+	}
+}
+
+// the peer mark flips n3 after the build already judged it, so a cached
+// verdict that outlived its facts shows up as a mismatch against a fresh
+// classification of those facts
+func requireVerdictsMatchFacts(t *testing.T, module *Module, spec *pipelineSpec, discovered *DiscoverResult) {
+	t.Helper()
+	mnst, err := spec.phaseByName("MNST")
+	if err != nil {
+		t.Fatalf("phaseByName: %v", err)
+	}
+	members, err := module.members(nil, mustTick(t, module, spec), mnst, discovered)
+	if err != nil {
+		t.Fatalf("members: %v", err)
+	}
+	if !members.facts["n3"].PeerPassedOn || len(members.verdicts) == 0 {
+		t.Fatalf("n3 peer passed on = %v with %d cached verdicts, want the mark flipped beside cached verdicts", members.facts["n3"].PeerPassedOn, len(members.verdicts))
+	}
+	for hostname, cached := range members.verdicts {
+		fresh, err := classifyMember(spec, members.phase, members.facts[hostname], members.now)
+		if err != nil {
+			t.Fatalf("classifyMember(%s): %v", hostname, err)
+		}
+		if cached != fresh {
+			t.Errorf("cached verdict for %s = %+v, its facts classify as %+v", hostname, cached, fresh)
+		}
 	}
 }
 
@@ -3075,6 +3106,58 @@ func TestPhaseMembersIndexFilesEveryGroup(t *testing.T) {
 	first[0] = "mutated"
 	if again := members.inGroup("dom000"); again[0] == "mutated" {
 		t.Errorf("inGroup handed out the index's own slice")
+	}
+}
+
+// a write to a member the build never located would add a key that no scan
+// of the sorted hostnames visits
+func TestPhaseMembersSetFactsRefusesAnUnlocatedMember(t *testing.T) {
+	t.Parallel()
+	members := &phaseMembers{facts: map[string]memberFacts{"a": {Hostname: "a"}}}
+	if err := members.setFacts("ghost", memberFacts{Hostname: "ghost"}); err == nil || !strings.Contains(err.Error(), "ghost") {
+		t.Errorf("setFacts(ghost) = %v, want a refusal naming the member", err)
+	}
+	if _, added := members.facts["ghost"]; added {
+		t.Errorf("facts hold ghost after the refusal, want it left out")
+	}
+}
+
+// the peer mark lands after the build judged the member, so the verdict
+// cached before it must give way to one judged on the marked facts
+func TestPhaseMembersSetFactsDropsTheCachedVerdict(t *testing.T) {
+	t.Parallel()
+	spec := memberStateSpec(t)
+	a, err := spec.phaseByName("SNST")
+	if err != nil {
+		t.Fatalf("phaseByName: %v", err)
+	}
+	b, err := spec.phaseByName("MNST")
+	if err != nil {
+		t.Fatalf("phaseByName: %v", err)
+	}
+	r1, err := spec.roleFor("r1")
+	if err != nil {
+		t.Fatalf("roleFor: %v", err)
+	}
+	behind := memberFacts{Hostname: "n3", Group: "dom1", Located: &r1, Walk: owedWork{Phase: a, Snapshot: nodePhaseSnapshot{Disposition: dispositionRelaunch}}}
+	members := &phaseMembers{phase: b, facts: map[string]memberFacts{"n3": behind}}
+	before, err := members.verdict(spec, "n3")
+	if err != nil {
+		t.Fatalf("verdict: %v", err)
+	}
+	if before.State == stateStranded {
+		t.Fatalf("verdict before the mark = %+v, want anything but stranded", before)
+	}
+	behind.PeerPassedOn = true
+	if err = members.setFacts("n3", behind); err != nil {
+		t.Fatalf("setFacts: %v", err)
+	}
+	after, err := members.verdict(spec, "n3")
+	if err != nil {
+		t.Fatalf("verdict: %v", err)
+	}
+	if after.State != stateStranded {
+		t.Errorf("verdict after the mark = %+v, want stranded behind its group", after)
 	}
 }
 

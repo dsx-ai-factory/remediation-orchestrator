@@ -48,14 +48,15 @@ func planParticipantAccounting(spec *pipelineSpec, phase phaseSpec, prerequisite
 	if prerequisite != nil {
 		owedAgainst = prerequisite.Name
 	}
-	for _, facts := range absent {
+	for i := range absent {
+		facts := &absent[i]
 		if facts.Hostname == "" {
 			return memberAccounting{}, fmt.Errorf("absent member carries no hostname; refusing a producer bug")
 		}
 		if facts.Discovered {
 			return memberAccounting{}, fmt.Errorf("member %s in the phase's own role reached the absent accounting; refusing a producer bug", facts.Hostname)
 		}
-		verdict, err := classifyMember(spec, phase, facts, now)
+		verdict, err := classifyMember(spec, phase, *facts, now)
 		if err != nil {
 			return memberAccounting{}, err
 		}
@@ -104,7 +105,7 @@ func planParticipantAccounting(spec *pipelineSpec, phase phaseSpec, prerequisite
 }
 
 // unlabeled refuses a member its group would file under no label
-func unlabeled(f memberFacts, phase phaseSpec) error {
+func unlabeled(f *memberFacts, phase phaseSpec) error {
 	return fmt.Errorf("member %s has no group label at unit %s; refusing to file it under none", f.Hostname, phase.GroupingUnit)
 }
 
@@ -112,12 +113,13 @@ func unlabeled(f memberFacts, phase phaseSpec) error {
 // wherever it sits, so a late return keeps the notice its repair raised
 func planOverdue(spec *pipelineSpec, phase phaseSpec, members []memberFacts, now time.Time) (map[string][]overdueParticipant, error) {
 	out := map[string][]overdueParticipant{}
-	for _, facts := range members {
-		verdict, err := classifyMember(spec, phase, facts, now)
+	for i := range members {
+		facts := &members[i]
+		verdict, err := classifyMember(spec, phase, *facts, now)
 		if err != nil {
 			return nil, err
 		}
-		if verdict.State != stateIgnored || (verdict.Ignored != ignoredOverdue && verdict.Ignored != ignoredReturnedLate) || !verdict.owedHere(phase) {
+		if !verdict.overdueHere(phase) {
 			continue
 		}
 		if facts.Group == "" {
@@ -150,7 +152,7 @@ func withRepairWindow(participant runParticipant, events remediationEvents) runP
 }
 
 // absentReason is a hold's log prose, naming where the member sits
-func absentReason(phase phaseSpec, f memberFacts, repairing bool) string {
+func absentReason(phase phaseSpec, f *memberFacts, repairing bool) string {
 	switch {
 	case repairing && f.Participated:
 		return fmt.Sprintf("%s participant under repair %s", f.Walk.Phase.Name, f.where())

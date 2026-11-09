@@ -51,20 +51,26 @@ func (o owedWork) pastPhase(spec *pipelineSpec, phase pipeline.PhaseType) bool {
 }
 
 // phaseFold is one stop of a node's evidence walk: the phase and the node's
-// folded evidence there
+// folded evidence there. Both point into the walk's per-phase reads, so a
+// chain costs no copy of either
 type phaseFold struct {
-	phase    phaseSpec
-	snapshot nodePhaseSnapshot
+	phase    *phaseSpec
+	snapshot *nodePhaseSnapshot
+}
+
+// walkStop keeps the batch's snapshots in walked-node order, so each node's
+// chain points into them and the walk copies nothing per node
+type walkStop struct {
+	phase     *phaseSpec
+	snapshots []nodePhaseSnapshot
 }
 
 // walkFolds folds every node's evidence at each phase from start through the
 // passing chain to a terminal phase, one read per phase, folded across the
 // batch, never per node — walkedByHostname is the walk's one answerer, and
 // every caller reads through it so none can disagree
-//
-//workflowcheck:ignore the map only collects keyed results; no order is observable
-func (m *Module) walkFolds(ctx workflow.Context, tick *TickContext, start phaseSpec, nodes []NodeRef) (map[string][]phaseFold, error) {
-	chains := make(map[string][]phaseFold, len(nodes))
+func (m *Module) walkFolds(ctx workflow.Context, tick *TickContext, start phaseSpec, nodes []NodeRef) ([]walkStop, error) {
+	stops := make([]walkStop, 0, len(tick.spec.Phases))
 	current := start
 	// bounded by the phase count: the graph was validated acyclic at load
 	for range tick.spec.Phases {
@@ -72,50 +78,57 @@ func (m *Module) walkFolds(ctx workflow.Context, tick *TickContext, start phaseS
 		if foldErr != nil {
 			return nil, foldErr
 		}
-		for _, snapshot := range snapshots {
-			chains[snapshot.Hostname] = append(chains[snapshot.Hostname], phaseFold{phase: current, snapshot: snapshot})
-		}
+		// a fresh variable per stop, so a later stop does not rewrite this one's phase
+		stopPhase := current
+		stops = append(stops, walkStop{phase: &stopPhase, snapshots: snapshots})
 		if current.Terminal() {
-			return chains, nil
+			return stops, nil
 		}
-		var err error
-		if current, err = tick.spec.phaseByName(current.OnPassTo); err != nil {
+		next, err := tick.spec.phaseByName(current.OnPassTo)
+		if err != nil {
 			return nil, err
 		}
+		current = next
 	}
 	return nil, fmt.Errorf("evidence walk from %s never reached a terminal phase; refusing a producer bug", start.Name)
 }
 
 // walkedByHostname runs the memoized owed-work walk for every node in one
 // batched pass — the walk's one answerer, so every caller judging the same
-// nodes at the same tick reads one answer
+// nodes at the same tick reads one answer. The map is the tick's memo itself,
+// a superset of the nodes asked: callers look nodes up and never write it
 func (m *Module) walkedByHostname(ctx workflow.Context, tick *TickContext, nodes []NodeRef) (map[string]owedWork, error) {
-	walked := make(map[string]owedWork, len(nodes))
 	missing := make([]NodeRef, 0, len(nodes))
 	for _, node := range nodes {
-		if owed, asked := tick.memo.owedByHostname[node.Hostname]; asked {
-			walked[node.Hostname] = owed
-			continue
+		if _, asked := tick.memo.owedByHostname[node.Hostname]; !asked {
+			missing = append(missing, node)
 		}
-		missing = append(missing, node)
 	}
 	if len(missing) == 0 {
-		return walked, nil
+		return tick.memo.owedByHostname, nil
 	}
 	entry, err := tick.spec.entryPhase()
 	if err != nil {
 		return nil, err
 	}
-	chains, err := m.walkFolds(ctx, tick, entry, missing)
+	stops, err := m.walkFolds(ctx, tick, entry, missing)
 	if err != nil {
 		return nil, err
 	}
-	for _, node := range missing {
-		owed := owedFromChain(chains[node.Hostname])
-		tick.memo.owedByHostname[node.Hostname] = owed
-		walked[node.Hostname] = owed
+	if len(tick.memo.owedByHostname) == 0 {
+		// the first batch fills an empty memo; sizing it up front spares the
+		// rehash of every doubling
+		tick.memo.owedByHostname = make(map[string]owedWork, len(missing))
 	}
-	return walked, nil
+	chain := make([]phaseFold, 0, len(stops))
+	for i, node := range missing {
+		chain = chain[:0]
+		for _, stop := range stops {
+			chain = append(chain, phaseFold{phase: stop.phase, snapshot: &stop.snapshots[i]})
+		}
+		tick.memo.owedByHostname[node.Hostname] = owedFromChain(chain)
+	}
+	return tick.memo.owedByHostname, nil
 }
 
 // occupantCensus is one phase's occupant scan: every other role's occupant,

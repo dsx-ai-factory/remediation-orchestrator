@@ -299,3 +299,24 @@ func TestBeginTickRefusesAPhaseTheRunningScopeDoesNotRegister(t *testing.T) {
 		t.Errorf("err = %v runs = %v, want the phase refused before a run is minted", beginErr, cluster.runScopes)
 	}
 }
+
+// discovery walks its cohort before it labels the nodes, so the phase's first
+// fold carries no labels and the launch reuses it with discovery's labels;
+// the launch record must carry the labels the launch asked with
+func TestReusedFoldCarriesTheCallersLabels(t *testing.T) {
+	t.Parallel()
+	module, cluster := runPipelineFixture()
+	cluster.racks["n1"], cluster.racks["n2"] = "r1", "r1"
+	if _, err := module.runPipeline(nil, engineRootDict(), liveScope(t), false); err != nil {
+		t.Fatalf("runPipeline: %v", err)
+	}
+	started := recordWith(cluster.recorded, pipeline.NodeTransitionPhaseStarted)
+	if started == nil || len(started.Nodes) != 2 {
+		t.Fatalf("recorded = %+v, want one PHASE_STARTED row for n1 and n2", cluster.recorded)
+	}
+	for _, node := range started.Nodes {
+		if node.Domain != "dom1" || node.Rack != "r1" {
+			t.Errorf("started node %s labeled (%q, %q), want (dom1, r1)", node.Hostname, node.Domain, node.Rack)
+		}
+	}
+}

@@ -106,6 +106,42 @@ type tickMemo struct {
 	// membersByPhase holds each build of member facts; keyed per phase like
 	// the census it reads, since moves land between phases
 	membersByPhase map[membersKey]*phaseMembers
+	// foldByPhase holds each phase's first fold: it reads only the memoized
+	// reads above, the spec and participation, which is fixed once the tick
+	// begins, so a later read of the same nodes folds the same answer
+	foldByPhase map[pipeline.PhaseType]phaseFoldRead
+}
+
+// phaseFoldRead keeps the evidence read with its fold, so a later caller
+// asking for the same nodes reuses both instead of reading and folding again
+type phaseFoldRead struct {
+	reads     []testRead
+	snapshots []nodePhaseSnapshot
+}
+
+// snapshotsFor answers the fold for these nodes when it was made over the same
+// identities in the same order; the fold never reads a node's labels, so only
+// the snapshots' refs are restamped when the caller's differ
+func (r phaseFoldRead) snapshotsFor(members []NodeRef) ([]nodePhaseSnapshot, bool) {
+	if len(r.snapshots) != len(members) {
+		return nil, false
+	}
+	relabeled := false
+	for i, node := range members {
+		folded := r.snapshots[i].NodeRef
+		if folded.Hostname != node.Hostname || folded.DatacenterNodeID != node.DatacenterNodeID {
+			return nil, false
+		}
+		relabeled = relabeled || folded != node
+	}
+	if !relabeled {
+		return r.snapshots, true
+	}
+	out := slices.Clone(r.snapshots)
+	for i := range out {
+		out[i].NodeRef = members[i]
+	}
+	return out, true
 }
 
 // readMemo holds a keyed read's answers for the tick; presence says asked
@@ -450,6 +486,11 @@ func (m *Module) phaseEvidenceRaw(ctx workflow.Context, tick *TickContext, tests
 }
 
 func (m *Module) readPhaseSnapshots(ctx workflow.Context, tick *TickContext, phase phaseSpec, members []NodeRef) ([]testRead, []nodePhaseSnapshot, error) {
+	if folded, known := tick.memo.foldByPhase[phase.Name]; known {
+		if snapshots, same := folded.snapshotsFor(members); same {
+			return folded.reads, snapshots, nil
+		}
+	}
 	reads, err := m.phaseEvidenceRaw(ctx, tick, phase.Suites, members)
 	if err != nil {
 		return nil, nil, err
@@ -475,6 +516,12 @@ func (m *Module) readPhaseSnapshots(ctx workflow.Context, tick *TickContext, pha
 	snapshots, err := planPhaseEvidence(phase, members, reads, remediation, route, marks)
 	if err != nil {
 		return nil, nil, err
+	}
+	if _, kept := tick.memo.foldByPhase[phase.Name]; !kept && len(members) > 0 {
+		if tick.memo.foldByPhase == nil {
+			tick.memo.foldByPhase = map[pipeline.PhaseType]phaseFoldRead{}
+		}
+		tick.memo.foldByPhase[phase.Name] = phaseFoldRead{reads: reads, snapshots: snapshots}
 	}
 	return reads, snapshots, nil
 }
