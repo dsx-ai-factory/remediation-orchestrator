@@ -72,7 +72,8 @@ if [[ "$(file_uid "$run_directory")" != "$caller_uid" ]]; then
 fi
 
 # Step 5: Restore traversal and remove the tree in one bounded privilege
-# window. The static child never follows links or crosses a mounted filesystem.
+# window. With stable paths and mounts, the child does not follow links or
+# cross a mounted filesystem.
 timeout --signal=TERM --kill-after=10s 10s "${filesystem_runtime[@]}" -c '
 set -euo pipefail
 run_directory="$1"
@@ -84,18 +85,7 @@ file_uid() {
 directory_device() {
 	stat -c "%d" "$1" 2>/dev/null || stat -f "%d" "$1"
 }
-reject_mountpoint() {
-	local status
-	if mountpoint -q -- "$1"; then
-		return 73
-	else
-		status=$?
-	fi
-	if ((status != 1)); then
-		return 74
-	fi
-	return 0
-}
+# MOUNT_GUARD
 if [[ ! -d "$run_directory" || -L "$run_directory" || "$(file_uid "$run_directory")" != "$caller_uid" ]]; then
 	exit 73
 fi
@@ -107,6 +97,7 @@ for ((index = 0; index < ${#directories[@]}; index++)); do
 	reject_mountpoint "$directory"
 	chmod u+rwx "$directory"
 	for child in "$directory"/*; do
+		if [[ ! -L "$child" ]]; then reject_mountpoint "$child"; fi
 		if [[ -d "$child" && ! -L "$child" ]]; then
 			if [[ "$(directory_device "$child")" != "$root_device" ]]; then
 				exit 73
@@ -116,6 +107,6 @@ for ((index = 0; index < ${#directories[@]}; index++)); do
 	done
 done
 
-# Keep recursive removal from entering another mounted filesystem.
+# Limit removal to this device; same-device bind mounts require the guard.
 rm -rf --one-file-system -- "$run_directory"
 ' maestro-container-filesystem-cleanup "$run_directory" "$caller_uid"

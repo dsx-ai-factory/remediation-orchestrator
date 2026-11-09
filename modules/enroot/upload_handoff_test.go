@@ -127,7 +127,7 @@ func TestUploadHandoffScriptMakesRootOutputReadableWithoutFollowingLinks(t *test
 		t.Fatal(err)
 	}
 	writeTestExecutable(t, binDirectory, "timeout", passthroughTimeoutScript)
-	writeTestExecutable(t, binDirectory, "mountpoint", "#!/bin/bash\nexit 1\n")
+	writeMountTableFixture(t, binDirectory, ordinaryMountTable, 0)
 	writeTestExecutable(t, binDirectory, "sudo", `#!/bin/bash
 set -euo pipefail
 printf 'SUDO' >>"$FAKE_ENROOT_CAPTURE"
@@ -212,7 +212,7 @@ func TestUploadHandoffScriptRejectsHardlinkedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestExecutable(t, binDirectory, "timeout", passthroughTimeoutScript)
-	writeTestExecutable(t, binDirectory, "mountpoint", "#!/bin/bash\nexit 1\n")
+	writeMountTableFixture(t, binDirectory, ordinaryMountTable, 0)
 	writeTestExecutable(t, binDirectory, "sudo", "#!/bin/bash\nset -euo pipefail\nwhile [[ \"${1:-}\" == --* ]]; do shift; done\nexec \"$@\"\n")
 
 	runDirectory := filepath.Join(root, "run-0123456789abcdef")
@@ -256,7 +256,7 @@ func TestUploadHandoffScriptRevalidatesAfterPrivilegeBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeTestExecutable(t, binDirectory, "timeout", passthroughTimeoutScript)
-	writeTestExecutable(t, binDirectory, "mountpoint", "#!/bin/bash\nexit 1\n")
+	writeMountTableFixture(t, binDirectory, ordinaryMountTable, 0)
 	writeTestExecutable(t, binDirectory, "sudo", `#!/bin/bash
 set -euo pipefail
 rm -rf -- "$FAKE_LOG_DIRECTORY"

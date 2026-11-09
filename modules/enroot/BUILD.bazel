@@ -8,6 +8,7 @@ go_test(
     name = "enroot_test",
     srcs = [
         "attempt_test.go",
+        "mount_guard_test.go",
         "result_test.go",
         "run_test.go",
         "script_test.go",
@@ -34,6 +35,7 @@ go_library(
         "config.go",
         "enroot.go",
         "init.go",
+        "mount_guard.go",
         "paths.go",
         "result.go",
         "run.go",
@@ -44,6 +46,7 @@ go_library(
         "attempt.sh",
         "cleanup.sh",
         "upload_handoff.sh",
+        "mount_guard.sh",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/enroot",
     visibility = ["//visibility:public"],

@@ -48,18 +48,7 @@ directory_device() {
 file_links() {
 	stat -c "%h" "$1" 2>/dev/null || stat -f "%l" "$1"
 }
-reject_mountpoint() {
-	local status
-	if mountpoint -q -- "$1"; then
-		return 73
-	else
-		status=$?
-	fi
-	if ((status != 1)); then
-		return 74
-	fi
-	return 0
-}
+# MOUNT_GUARD
 
 if [[ ! -d "$run_directory" || -L "$run_directory" || ! -d "$log_directory" || -L "$log_directory" ]]; then
 	exit 73
@@ -68,6 +57,7 @@ if [[ "$(file_uid "$run_directory")" != "$caller_uid" || "$(file_uid "$log_direc
 	exit 73
 fi
 
+reject_mountpoint "$run_directory"
 root_device="$(directory_device "$log_directory")"
 directories=("$log_directory")
 files=()
@@ -81,6 +71,7 @@ for ((index = 0; index < ${#directories[@]}; index++)); do
 	chown -h "$owner" "$directory"
 	chmod u+rwx "$directory"
 	for child in "$directory"/*; do
+		if [[ ! -L "$child" ]]; then reject_mountpoint "$child"; fi
 		if [[ -d "$child" && ! -L "$child" ]]; then
 			directories+=("$child")
 		elif [[ -f "$child" && ! -L "$child" ]]; then
