@@ -12,7 +12,11 @@
 # or cluster instead of a Remediation Orchestrator error.
 
 def smoke():
-    """Verify Kubernetes server discovery and bounded node and pod lists."""
+    """Verify Kubernetes server discovery and bounded node and pod lists.
+
+    Returns:
+        dict: connectivity check result.
+    """
     check = kubernetes.check_connectivity(maestro = {"use_result": True})
     if check.is_err():
         print("Kubernetes connectivity check failed: {}".format(check.error))

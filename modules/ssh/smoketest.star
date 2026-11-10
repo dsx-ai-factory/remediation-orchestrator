@@ -54,6 +54,9 @@ def smoke(hostname):
 
     Args:
         hostname: string, the host to run ssh.bash and command.execute against.
+
+    Returns:
+        dict: workflow result.
     """
     print("target host: {}".format(hostname))
     print("")

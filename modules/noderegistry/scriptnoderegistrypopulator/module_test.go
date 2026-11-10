@@ -63,7 +63,11 @@ func TestSetNodeRegistryPopulatorInMetadataValidationSession(t *testing.T) {
 	_, err = runtime.LoadScript(
 		&scriptrt.Script{Name: "script_noderegistry_populator.star", Contents: `
 def populate_noderegistry():
-    """Populate the node registry."""
+    """Populate the node registry.
+
+    Returns:
+        list: nodes to register.
+    """
     return []
 
 workflow = register_workflow(populate_noderegistry)

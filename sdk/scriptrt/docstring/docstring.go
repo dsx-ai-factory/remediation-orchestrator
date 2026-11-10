@@ -287,6 +287,12 @@ func normalizedLines(doc string) []string {
 		return nil
 	}
 
+	// A leading section title shares indentation with other section titles,
+	// rather than with its indented fields.
+	if _, ok := parseBlockTitle(strings.TrimSpace(lines[0])); ok {
+		return deindent(lines)
+	}
+
 	// 'lines' here is something like:
 	//
 	// ["This function is blah-blah, see", "  also blah", "", "  More blah"].

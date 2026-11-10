@@ -890,6 +890,9 @@ def main(seconds, ratio=1.0, payload=None):
     Kwargs:
         ratio: float, scaling factor.
         payload: any, optional data.
+
+    Returns:
+        dict: supplied arguments.
     """
     return {"seconds": seconds, "ratio": ratio, "payload": payload}
 
@@ -980,6 +983,9 @@ def main(payload):
 
     Args:
         payload: string, data from the request body.
+
+    Returns:
+        int: payload length.
     """
     return len(payload)
 

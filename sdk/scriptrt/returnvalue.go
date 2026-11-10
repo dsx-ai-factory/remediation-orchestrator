@@ -19,6 +19,9 @@ func ParseReturnType(fn *starlark.Function) string {
 }
 
 func ValidateType(result any, returnType string) error {
+	if returnType == "any" {
+		return nil
+	}
 	switch v := result.(type) {
 	case int:
 		if returnType != "int64" && returnType != "int" {
