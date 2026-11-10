@@ -15,6 +15,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
@@ -34,14 +35,14 @@ func (s TouchlessSeam) ResolveScreenTest(ctx workflow.Context, scriptName, workf
 		return touchless.ResolvedScreenTest{}, err
 	}
 	declaredLaunchArgs := validator.DeclaredLaunchArgNames()
-	acceptsDispatch := slices.Contains(declaredLaunchArgs, dispatchContractLaunchArg)
+	acceptsDispatch := slices.Contains(declaredLaunchArgs, sharedresultstore.DispatchContractLaunchArg)
 	declaresDispatch := validator.Contract() == ContractDispatch
 	// Recorded ticks can resolve validators registered before protocol declarations.
 	if acceptsDispatch != declaresDispatch && sharedStoreExecutionEnabled(ctx) {
 		if acceptsDispatch {
-			return touchless.ResolvedScreenTest{}, fmt.Errorf("validator %s/%s declares launch argument %q but requires contract=%q for dispatch suites", scriptName, workflowName, dispatchContractLaunchArg, ContractDispatch)
+			return touchless.ResolvedScreenTest{}, fmt.Errorf("validator %s/%s declares launch argument %q but requires contract=%q for dispatch suites", scriptName, workflowName, sharedresultstore.DispatchContractLaunchArg, ContractDispatch)
 		}
-		return touchless.ResolvedScreenTest{}, fmt.Errorf("dispatch validator %s/%s must declare launch argument %q", scriptName, workflowName, dispatchContractLaunchArg)
+		return touchless.ResolvedScreenTest{}, fmt.Errorf("dispatch validator %s/%s must declare launch argument %q", scriptName, workflowName, sharedresultstore.DispatchContractLaunchArg)
 	}
 	if acceptsDispatch &&
 		(len(validator.phaseConfigs) != 1 || validator.phaseConfigs[0] == nil || validator.phaseConfigs[0].PhaseType != fixedPhaseTypeSingle) {

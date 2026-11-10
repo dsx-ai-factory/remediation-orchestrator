@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 )
 
 // touchlessEngineIdentity attributes the engine's own resets
@@ -72,19 +73,19 @@ func (l *screentestLauncher) ResolveTests(ctx workflow.Context, phase pipeline.P
 // after can_launch and repeat on every tick.
 func validateDispatchContractBinding(phase pipeline.PhaseType, test suite, resolved ResolvedScreenTest) error {
 	hasInvocations := len(test.Invocations) > 0
-	declaresContract := resolved.DeclaresLaunchArg(dispatchContractLaunchArg)
+	declaresContract := resolved.DeclaresLaunchArg(sharedresultstore.DispatchContractLaunchArg)
 	if hasInvocations == declaresContract {
 		return nil
 	}
 	if hasInvocations {
 		return fmt.Errorf(
 			"phase %s suite %q test %s/%s declares invocations, but its validator does not declare launch argument %q",
-			phase, test.SuiteName, test.ScriptName, test.WorkflowName, dispatchContractLaunchArg,
+			phase, test.SuiteName, test.ScriptName, test.WorkflowName, sharedresultstore.DispatchContractLaunchArg,
 		)
 	}
 	return fmt.Errorf(
 		"phase %s suite %q test %s/%s uses a validator that declares launch argument %q, but its suite entry declares no invocations",
-		phase, test.SuiteName, test.ScriptName, test.WorkflowName, dispatchContractLaunchArg,
+		phase, test.SuiteName, test.ScriptName, test.WorkflowName, sharedresultstore.DispatchContractLaunchArg,
 	)
 }
 

@@ -1,0 +1,221 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package sharedresultstore
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
+	"github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/validator"
+)
+
+const dispatchTestRunID = "99999999-9999-4999-8999-999999999999"
+
+func validDispatchContractInput() DispatchContractInput {
+	return DispatchContractInput{
+		RunID:          dispatchTestRunID,
+		LaunchSequence: 1,
+		SentAt:         time.Date(2026, time.October, 16, 12, 34, 56, 123000000, time.FixedZone("PDT", -7*60*60)),
+		SuiteName:      "snst",
+		Sender:         "maestro/touchless",
+		Nodes: []DispatchNode{
+			{Hostname: "node-b", DatacenterNodeID: "registry-b"},
+			{Hostname: "node-a", DatacenterNodeID: "registry-a"},
+		},
+		Invocations: []DispatchInvocation{
+			{TestEntryPoint: v3.TestEntryPoint{Reference: "snst-nvssvt:smoke", TestType: "SNST"}},
+			{
+				TestEntryPoint: v3.TestEntryPoint{Reference: "fast-nccl:single_node", TestType: "SNST"},
+				Criteria: []v3.Criterion{{
+					CriterionID: "busbw-floor",
+					MetricName:  "busbw",
+					Operation:   v3.OperationGE,
+					Limit:       600.0,
+				}},
+			},
+		},
+	}
+}
+
+func TestBuildDispatchContractProducesStableMessage(t *testing.T) {
+	t.Parallel()
+	input := validDispatchContractInput()
+	originalNodes := slices.Clone(input.Nodes)
+	got, err := BuildDispatchContract(input)
+	if err != nil {
+		t.Fatalf("BuildDispatchContract: %v", err)
+	}
+	schema := validator.NewValidator(validator.NewEmbeddedDispatchSchemaLoader())
+	if schemaErr := schema.Validate([]byte(got), v3.SchemaVersion300); schemaErr != nil {
+		t.Fatalf("built contract does not match dispatch schema: %v\ncontract: %s", schemaErr, got)
+	}
+	if !slices.Equal(input.Nodes, originalNodes) {
+		t.Error("building dispatch targets changed the caller's node order")
+	}
+
+	// Target order is not contract meaning, so node discovery order must not
+	// change the message identity or bytes a replay sends.
+	reordered := input
+	reordered.Nodes = slices.Clone(input.Nodes)
+	slices.Reverse(reordered.Nodes)
+	again, err := BuildDispatchContract(reordered)
+	if err != nil {
+		t.Fatalf("BuildDispatchContract with reordered nodes: %v", err)
+	}
+	if got != again {
+		t.Errorf("reordered node discovery changed the contract:\nfirst:  %s\nsecond: %s", got, again)
+	}
+
+	const want = `{"schema_version":"3.0.0","message_id":"7a15ffdf-3526-5a6f-992a-1f27eccac88e","correlation_id":"13996a73-5e84-5aaf-a0b3-8f71a4f9137f","kind":"TEST_INVOCATION","sender":"maestro/touchless","sent_at":"2026-10-16T19:34:56.123Z","test_invocation":{"invocations":[{"invocation_id":"d902cd8e-9adb-53d0-87f0-15e6229e4380","test_entry_point":{"reference":"snst-nvssvt:smoke","test_type":"SNST"},"targets":[{"target_identifiers":[{"target_id":"node-a","target_id_type":"HOSTNAME"},{"target_id":"registry-a","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"},{"target_identifiers":[{"target_id":"node-b","target_id_type":"HOSTNAME"},{"target_id":"registry-b","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"}]},{"invocation_id":"218da6b5-5da3-5a62-b953-73cbaf30eb2c","test_entry_point":{"reference":"fast-nccl:single_node","test_type":"SNST"},"targets":[{"target_identifiers":[{"target_id":"node-a","target_id_type":"HOSTNAME"},{"target_id":"registry-a","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"},{"target_identifiers":[{"target_id":"node-b","target_id_type":"HOSTNAME"},{"target_id":"registry-b","target_id_type":"REGISTRY_ID"}],"target_type":"NODE"}],"criteria":[{"criterion_id":"busbw-floor","metric_name":"busbw","operation":"GE","limit":600}]}]}}`
+	if got != want {
+		t.Errorf("contract = %s", got)
+	}
+}
+
+func TestBuildDispatchContractGivesRepeatedTestsDistinctInvocationIDs(t *testing.T) {
+	t.Parallel()
+	input := validDispatchContractInput()
+	input.Invocations = []DispatchInvocation{input.Invocations[0], input.Invocations[0]}
+	contract, err := BuildDispatchContract(input)
+	if err != nil {
+		t.Fatalf("BuildDispatchContract: %v", err)
+	}
+	var message v3.TestInvocationMessage
+	if err := json.Unmarshal([]byte(contract), &message); err != nil {
+		t.Fatalf("decode contract: %v", err)
+	}
+	invocations := message.TestInvocation.Invocations
+	if len(invocations) != 2 {
+		t.Fatalf("invocations = %d, want 2", len(invocations))
+	}
+	ids := []string{message.MessageID, message.CorrelationID}
+	for _, invocation := range invocations {
+		ids = append(ids, invocation.InvocationID)
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, value := range ids {
+		id, err := uuid.Parse(value)
+		if err != nil || id.Version() != 5 {
+			t.Errorf("id %q is not UUIDv5: %v", value, err)
+		}
+		if seen[value] {
+			t.Errorf("dispatch reuses id %q across purposes or repeated tests", value)
+		}
+		seen[value] = true
+	}
+}
+
+func TestBuildDispatchContractRefusesIncompleteInputs(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		mutate func(*DispatchContractInput)
+		want   string
+	}{
+		{"run identity", func(in *DispatchContractInput) { in.RunID = "" }, "build dispatch ids"},
+		{"send time", func(in *DispatchContractInput) { in.SentAt = time.Time{} }, "send time"},
+		{"sender", func(in *DispatchContractInput) { in.Sender = " " }, "no sender"},
+		{"invocations", func(in *DispatchContractInput) { in.Invocations = nil }, "invocations"},
+		{"targets", func(in *DispatchContractInput) { in.Nodes = nil }, "target nodes"},
+		{"hostname", func(in *DispatchContractInput) { in.Nodes[0].Hostname = "" }, "hostname"},
+		{"blank hostname", func(in *DispatchContractInput) { in.Nodes[0].Hostname = " \t" }, "hostname"},
+		{"node id", func(in *DispatchContractInput) { in.Nodes[0].DatacenterNodeID = "" }, "durable node id"},
+		{"blank node id", func(in *DispatchContractInput) { in.Nodes[0].DatacenterNodeID = " \t" }, "durable node id"},
+		{"duplicate target", func(in *DispatchContractInput) { in.Nodes = append(in.Nodes, in.Nodes[0]) }, "appears twice"},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			input := validDispatchContractInput()
+			tt.mutate(&input)
+			_, err := BuildDispatchContract(input)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error = %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestDispatchLaunchNamespaceIdentity(t *testing.T) {
+	t.Parallel()
+	first, err := dispatchLaunchNamespace(dispatchTestRunID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name     string
+		runID    string
+		sequence uint64
+		wantSame bool
+	}{
+		{"same launch", dispatchTestRunID, 1, true},
+		{"later launch in same run", dispatchTestRunID, 2, false},
+		{"another workflow run", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", 1, false},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := dispatchLaunchNamespace(tt.runID, tt.sequence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (got == first) != tt.wantSame {
+				t.Errorf("namespace = %s, first = %s, want same = %t", got, first, tt.wantSame)
+			}
+			if got.Version() != 5 {
+				t.Errorf("namespace %s is not UUIDv5", got)
+			}
+		})
+	}
+}
+
+func TestDispatchLaunchNamespaceRejectsMissingIdentity(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		runID    string
+		sequence uint64
+		want     string
+	}{
+		{"missing run", "", 1, "workflow run UUID"},
+		{"invalid run", "not-a-uuid", 1, "workflow run UUID"},
+		{"zero run", uuid.Nil.String(), 1, "workflow run UUID"},
+		{"missing sequence", dispatchTestRunID, 0, "launch sequence"},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := dispatchLaunchNamespace(tt.runID, tt.sequence)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("dispatchLaunchNamespace error = %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildDispatchContractNamesTheGivenSender(t *testing.T) {
+	t.Parallel()
+	input := validDispatchContractInput()
+	input.Sender = "example/sender"
+	contract, err := BuildDispatchContract(input)
+	if err != nil {
+		t.Fatalf("BuildDispatchContract: %v", err)
+	}
+	var message v3.TestInvocationMessage
+	if err := json.Unmarshal([]byte(contract), &message); err != nil {
+		t.Fatalf("decode contract: %v", err)
+	}
+	if message.Sender != input.Sender {
+		t.Errorf("sender = %q, want the caller's %q", message.Sender, input.Sender)
+	}
+}

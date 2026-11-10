@@ -22,6 +22,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/tracker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
@@ -38,7 +39,7 @@ func TestDispatchOrchestrationZeroNodesSkipsContractLookup(t *testing.T) {
 			fixture := newDispatchOrchestrationFixture(t, test.nodes)
 			fixture.lockedNodes = nil
 			options := dispatchOrchestrationOptions()
-			options.LaunchArgs = map[string]any{dispatchContractLaunchArg: "not JSON"}
+			options.LaunchArgs = map[string]any{sharedresultstore.DispatchContractLaunchArg: "not JSON"}
 			fixture.execute(options)
 			if err := fixture.env.GetWorkflowError(); err != nil {
 				t.Fatalf("zero-node orchestration failed: %v", err)

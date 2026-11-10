@@ -3,9 +3,11 @@
 
 package screentest
 
-import "fmt"
+import (
+	"fmt"
 
-const dispatchContractLaunchArg = "dispatch_contract"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
+)
 
 // Groups currently share LaunchArgs, so multiple groups, sequential phases or
 // sieve passes would reuse the same contract and invocation IDs. Before relaxing
@@ -13,7 +15,7 @@ const dispatchContractLaunchArg = "dispatch_contract"
 // distinct message/invocation IDs for each new framework execution, and preserve
 // result linkage to the original request; removing the check alone is unsafe.
 func validateDispatchSingleGroupOptions(options ScreenTestOptions) error {
-	if _, dispatch := options.LaunchArgs[dispatchContractLaunchArg]; !dispatch {
+	if _, dispatch := options.LaunchArgs[sharedresultstore.DispatchContractLaunchArg]; !dispatch {
 		return nil
 	}
 	if len(options.FixedPhaseConfigs) != 1 || options.FixedPhaseConfigs[0].PhaseType != fixedPhaseTypeSingle {

@@ -19,6 +19,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/touchless"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -60,9 +61,9 @@ func TestTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T) {
 
 func testTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T, multitenant bool) {
 	defaults := map[string]any{
-		dispatchContractLaunchArg: "template",
-		"dispatch_schema":         "dispatch-contract/3.0.0",
-		"results_format":          "maestro3.0,maestro2.0",
+		sharedresultstore.DispatchContractLaunchArg: "template",
+		"dispatch_schema": "dispatch-contract/3.0.0",
+		"results_format":  "maestro3.0,maestro2.0",
 	}
 	scriptID := uuid.New()
 	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
@@ -137,7 +138,7 @@ func testTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T, multitenant boo
 			return nil, err
 		}
 		contract = string(encoded)
-		return map[string]any{dispatchContractLaunchArg: contract}, nil
+		return map[string]any{sharedresultstore.DispatchContractLaunchArg: contract}, nil
 	}
 	seam := TouchlessSeam{Module: m}
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
@@ -173,7 +174,7 @@ func testTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T, multitenant boo
 	if resolveArgs.ScriptName != "screen.star" || resolveArgs.EntrypointName != createEntrypointName("contract") {
 		t.Errorf("resolution args = %+v, want the requested screen test", resolveArgs)
 	}
-	if !resolved.DeclaresLaunchArg(dispatchContractLaunchArg) || !resolved.DeclaresLaunchArg("results_format") || resolved.DeclaresLaunchArg("undeclared") {
+	if !resolved.DeclaresLaunchArg(sharedresultstore.DispatchContractLaunchArg) || !resolved.DeclaresLaunchArg("results_format") || resolved.DeclaresLaunchArg("undeclared") {
 		t.Error("resolved seam metadata does not match the registered launch argument names")
 	}
 	validator, ok := resolved.Handle().(*Validator)
@@ -229,7 +230,7 @@ func testTouchlessSeamForwardsGateSubsetLaunchArgs(t *testing.T, multitenant boo
 		t.Errorf("child node selection = %+v, want the gate's accepted subset", got.NodeSelection)
 	}
 	wantArgs := maps.Clone(defaults)
-	wantArgs[dispatchContractLaunchArg] = contract
+	wantArgs[sharedresultstore.DispatchContractLaunchArg] = contract
 	if contract == "" || !reflect.DeepEqual(got.LaunchArgs, wantArgs) {
 		t.Errorf("child launch args = %v, want %v", got.LaunchArgs, wantArgs)
 	}
@@ -292,7 +293,7 @@ func TestTouchlessSeamValidatesDispatchPresetDuringResolution(t *testing.T) {
 			}
 			launchArgs := map[string]any{}
 			if tt.acceptsDispatch {
-				launchArgs[dispatchContractLaunchArg] = "template"
+				launchArgs[sharedresultstore.DispatchContractLaunchArg] = "template"
 			}
 			m := &Module{
 				resolveScreenTestOptionsFn: temporalutil.NewExecuteActivityFunc[resolveScreenTestOptionsArgs, screenTestOptions](

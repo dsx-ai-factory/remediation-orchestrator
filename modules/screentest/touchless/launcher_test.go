@@ -14,6 +14,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 )
 
 // launchInWorkflow runs Launch inside a real workflow context: it reads its
@@ -287,7 +288,7 @@ func TestLauncherValidatesDispatchContractBindingBeforeLaunch(t *testing.T) {
 		{name: "legacy validator and suite", wantErrorSubstring: ""},
 		{
 			name:               "dispatch validator and suite",
-			declaredLaunchArgs: []string{dispatchContractLaunchArg},
+			declaredLaunchArgs: []string{sharedresultstore.DispatchContractLaunchArg},
 			invocations:        []specInvocation{{}},
 		},
 		{
@@ -297,7 +298,7 @@ func TestLauncherValidatesDispatchContractBindingBeforeLaunch(t *testing.T) {
 		},
 		{
 			name:               "dispatch validator without invocations",
-			declaredLaunchArgs: []string{dispatchContractLaunchArg},
+			declaredLaunchArgs: []string{sharedresultstore.DispatchContractLaunchArg},
 			wantErrorSubstring: "declares no invocations",
 		},
 	}

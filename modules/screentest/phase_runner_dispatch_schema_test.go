@@ -11,6 +11,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/testresultstore/routes"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 )
@@ -55,14 +56,14 @@ func TestPhaseRunnerPublishesOnlySupportedDispatchSchema(t *testing.T) {
 				if test.payload != "" {
 					state.contract = test.payload
 				}
-				input.Options.LaunchArgs[dispatchContractLaunchArg] = state.contract
+				input.Options.LaunchArgs[sharedresultstore.DispatchContractLaunchArg] = state.contract
 			}
 			input.Options.LaunchArgs["dispatch_schema"] = test.schema
 			ops := m.wfOps.(WorkflowOps)
 			start := ops.ExecuteChildWorkflowFn
 			ops.ExecuteChildWorkflowFn = func(ctx workflow.Context, req core.WorkflowExecutionRequest) (*core.ChildWorkflowResult, error) {
 				args, ok := req.Args["launch_args"].(map[string]any)
-				if !ok || args[dispatchContractLaunchArg] != state.contract || args["dispatch_schema"] != test.schema {
+				if !ok || args[sharedresultstore.DispatchContractLaunchArg] != state.contract || args["dispatch_schema"] != test.schema {
 					t.Fatalf("validator did not receive the original arguments: %+v", req.Args)
 				}
 				return start(ctx, req)

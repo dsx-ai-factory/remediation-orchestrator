@@ -19,6 +19,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/tracker"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/testresultstore/routes"
 )
@@ -161,7 +162,7 @@ func dispatchPublicationPhaseResult(input PhaseRunInput, passed bool, publicatio
 func dispatchPublicationOptions(t *testing.T) ScreenTestOptions {
 	t.Helper()
 	options := dispatchOrchestrationOptions()
-	options.LaunchArgs = map[string]any{dispatchContractLaunchArg: testDispatchDocument(t, nil)}
+	options.LaunchArgs = map[string]any{sharedresultstore.DispatchContractLaunchArg: testDispatchDocument(t, nil)}
 	return options
 }
 

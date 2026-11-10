@@ -71,7 +71,7 @@ func (a *dispatchDocumentActivities) loadDispatchContract(ctx context.Context, r
 	if err != nil {
 		return "", fmt.Errorf("read dispatch run: %w", err)
 	}
-	contract, ok := run.LaunchArgs[dispatchContractLaunchArg].(string)
+	contract, ok := run.LaunchArgs[sharedresultstore.DispatchContractLaunchArg].(string)
 	if !ok {
 		return "", invalidDispatchPublication(fmt.Errorf("stored dispatch run requires a string dispatch_contract launch argument"))
 	}

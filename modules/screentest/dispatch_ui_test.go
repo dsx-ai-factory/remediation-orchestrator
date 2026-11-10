@@ -17,6 +17,7 @@ import (
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/mocks"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
@@ -107,7 +108,7 @@ func TestHandleScreenTestStartDispatchGrouping(t *testing.T) {
 				"entrypoint_name": "dispatch",
 				"node_selection":  NodeSelectionConfig{ExplicitNodes: []string{"node-a"}},
 				"tags":            []string{"dispatch-test"},
-				"launch_args":     map[string]any{dispatchContractLaunchArg: "test-contract"},
+				"launch_args":     map[string]any{sharedresultstore.DispatchContractLaunchArg: "test-contract"},
 			}
 			if tt.phases != nil {
 				request["fixed_phase_configs"] = tt.phases

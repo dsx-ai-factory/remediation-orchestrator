@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
 )
 
@@ -112,7 +113,7 @@ func TestDispatchIDsReplayAndReset(t *testing.T) {
 						if started.WorkflowIDPipelineName != "" {
 							return fmt.Errorf("recorded launch %d changed its workflow naming to %q", i, started.WorkflowIDPipelineName)
 						}
-						contract, present := started.LaunchArgs[dispatchContractLaunchArg].(string)
+						contract, present := started.LaunchArgs[sharedresultstore.DispatchContractLaunchArg].(string)
 						if !present || contract == "" {
 							return fmt.Errorf("launch %d has no dispatch contract", i)
 						}

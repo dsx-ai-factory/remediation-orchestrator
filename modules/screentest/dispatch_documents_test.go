@@ -59,7 +59,7 @@ func dispatchValidationTestActivities(contract string) *dispatchDocumentActiviti
 		if runID != "dispatch-run" {
 			return nil, fmt.Errorf("unexpected dispatch run ID %q", runID)
 		}
-		return &ScreenTestRun{LaunchArgs: map[string]any{dispatchContractLaunchArg: contract}}, nil
+		return &ScreenTestRun{LaunchArgs: map[string]any{sharedresultstore.DispatchContractLaunchArg: contract}}, nil
 	}}
 }
 
@@ -75,13 +75,13 @@ func TestValidateDispatchContractRequiresStoredContract(t *testing.T) {
 		{name: "missing run ID", change: func(args *validateDispatchContractArgs, _ *ScreenTestRun) { args.RunID = "" }, want: "requires a screentest run ID"},
 		{name: "missing stored argument", change: func(_ *validateDispatchContractArgs, run *ScreenTestRun) { run.LaunchArgs = nil }, want: "requires a string dispatch_contract"},
 		{name: "wrong stored argument type", change: func(_ *validateDispatchContractArgs, run *ScreenTestRun) {
-			run.LaunchArgs[dispatchContractLaunchArg] = 97
+			run.LaunchArgs[sharedresultstore.DispatchContractLaunchArg] = 97
 		}, want: "requires a string dispatch_contract"},
 		{name: "database unavailable", readErr: errors.New("database unavailable"), want: "read dispatch run", retryable: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			args := dispatchValidationTestArgs([]string{"node-1"})
-			run := &ScreenTestRun{LaunchArgs: map[string]any{dispatchContractLaunchArg: contract}}
+			run := &ScreenTestRun{LaunchArgs: map[string]any{sharedresultstore.DispatchContractLaunchArg: contract}}
 			if test.change != nil {
 				test.change(&args, run)
 			}
@@ -121,7 +121,7 @@ func TestValidateDispatchContractLoadsTenantScopedRun(t *testing.T) {
 		if err := Insert(run.ctx, db, &ScreenTestRun{
 			RunID: "dispatch-run", WorkflowID: "dispatch-workflow",
 			NodeSelection: &NodeSelectionConfig{ExplicitNodes: []string{"node-1"}},
-			LaunchArgs:    map[string]any{dispatchContractLaunchArg: run.contract},
+			LaunchArgs:    map[string]any{sharedresultstore.DispatchContractLaunchArg: run.contract},
 		}); err != nil {
 			t.Fatal(err)
 		}

@@ -23,6 +23,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
@@ -1411,7 +1412,7 @@ func TestLaunchScreenTestRefusesDispatchGroupingBeforeChildStarts(t *testing.T) 
 	validator := &Validator{
 		scriptName:   "test.star",
 		workflowName: "dispatch",
-		launchArgs:   map[string]any{dispatchContractLaunchArg: "template"},
+		launchArgs:   map[string]any{sharedresultstore.DispatchContractLaunchArg: "template"},
 		phaseConfigs: []*FixedPhaseConfig{{PhaseName: "per-node", PhaseType: fixedPhaseTypeIndividual}},
 	}
 	var launched bool
@@ -1423,7 +1424,7 @@ func TestLaunchScreenTestRefusesDispatchGroupingBeforeChildStarts(t *testing.T) 
 				Hostnames: []string{"node-a", "node-b"}, Tags: []string{"pipeline-test"},
 				MaxParallelTests: 1, MinLaunchable: 1,
 				LaunchArgsFor: func([]string) (map[string]any, error) {
-					return map[string]any{dispatchContractLaunchArg: "contract"}, nil
+					return map[string]any{sharedresultstore.DispatchContractLaunchArg: "contract"}, nil
 				},
 			},
 		})

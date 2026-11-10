@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 )
 
 func sharedValidatorTest(suiteName string) suite {
@@ -115,7 +116,7 @@ func TestDispatchWorkflowNamingUsesSuiteAndPreservesRecordedNames(t *testing.T) 
 	run := func(runID string, legacyNaming bool) []startCall {
 		t.Helper()
 		module := &fakeScreentest{declaredLaunchArgs: map[testIdentity][]string{
-			{scriptName: "example.star", workflowName: "dispatch"}: {dispatchContractLaunchArg},
+			{scriptName: "example.star", workflowName: "dispatch"}: {sharedresultstore.DispatchContractLaunchArg},
 		}}
 		launcher := newScreentestLauncher(module, validBindings())
 		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()

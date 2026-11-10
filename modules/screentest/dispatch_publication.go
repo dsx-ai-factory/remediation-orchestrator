@@ -59,7 +59,7 @@ func (m *Module) prepareDispatchExecution(ctx workflow.Context, input PhaseRunIn
 	if len(input.Groups) != 1 {
 		return nil, fmt.Errorf("dispatch execution requires exactly one node group")
 	}
-	if _, ok := input.Options.LaunchArgs[dispatchContractLaunchArg].(string); !ok {
+	if _, ok := input.Options.LaunchArgs[sharedresultstore.DispatchContractLaunchArg].(string); !ok {
 		return nil, fmt.Errorf("dispatch validator requires a string dispatch_contract launch argument")
 	}
 	// Record validation independently so an upload timeout cannot erase it.

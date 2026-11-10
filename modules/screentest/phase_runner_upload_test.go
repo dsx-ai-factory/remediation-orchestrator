@@ -127,7 +127,7 @@ func phaseUploadTestInput(t *testing.T) PhaseRunInput {
 		Groups:          []*tracker.NodeGroup{{ID: "group-1", Nodes: []string{"node-1"}}},
 		Options: ScreenTestOptions{
 			EntrypointName: createEntrypointName("validate"), ScriptName: "validator.star", MaxParallelTests: 1,
-			LaunchArgs:        map[string]any{dispatchContractLaunchArg: testDispatchDocument(t, nil)},
+			LaunchArgs:        map[string]any{sharedresultstore.DispatchContractLaunchArg: testDispatchDocument(t, nil)},
 			FixedPhaseConfigs: []FixedPhaseConfig{{PhaseName: "single", PhaseType: fixedPhaseTypeSingle}},
 		},
 		PhaseName: "single",
@@ -247,16 +247,16 @@ func TestPhaseRunnerSkipsPublicationOutsideSupportedDispatchExecutions(t *testin
 			case "no contract":
 				input.Options.LaunchArgs = nil
 			case "NPI contract":
-				input.Options.LaunchArgs[dispatchContractLaunchArg] = "[invocation]\n"
+				input.Options.LaunchArgs[sharedresultstore.DispatchContractLaunchArg] = "[invocation]\n"
 				input.Options.LaunchArgs["dispatch_schema"] = "npi-contract/0.2"
 			case "wrong dispatch argument type":
-				input.Options.LaunchArgs[dispatchContractLaunchArg] = 97
+				input.Options.LaunchArgs[sharedresultstore.DispatchContractLaunchArg] = 97
 			case "unmarked pinned validator":
 				scriptID := entrypoint.ScriptID()
 				input.Options.ScriptID = &scriptID
 				input.Options.ScriptName = entrypoint.ScriptName()
 				input.Options.EntrypointName = entrypoint.Name()
-				input.Options.LaunchArgs[dispatchContractLaunchArg] = testDispatchDocument(t, nil)
+				input.Options.LaunchArgs[sharedresultstore.DispatchContractLaunchArg] = testDispatchDocument(t, nil)
 				input.Options.LaunchArgs["contract"] = "dispatch"
 				ops := m.wfOps.(WorkflowOps)
 				ops.GetEntrypointsByScriptIDFn = func(_ workflow.Context, requested uuid.UUID, _ scriptrt.EntrypointType) ([]*scriptrt.Entrypoint, error) {
@@ -316,7 +316,7 @@ func TestPhaseRunnerPublishesDispatchBeforeValidatorAndPinsDestination(t *testin
 			t.Fatalf("dispatch body entered activity input: %s", payload)
 		}
 		launchArgs, ok := request.Args["launch_args"].(map[string]any)
-		if !ok || launchArgs[dispatchContractLaunchArg] != state.contract {
+		if !ok || launchArgs[sharedresultstore.DispatchContractLaunchArg] != state.contract {
 			t.Fatalf("validator did not receive the original contract: %v", request.Args)
 		}
 		changed := *publicationTestConfig()
@@ -390,7 +390,7 @@ func TestPhaseRunnerDispatchPreflightFailureDoesNotStartValidator(t *testing.T) 
 			input.Options.LaunchArgs = nil
 		}, want: "requires a string dispatch_contract"},
 		{name: "wrong payload type", change: func(input *PhaseRunInput, _ *phaseUploadTestState) {
-			input.Options.LaunchArgs[dispatchContractLaunchArg] = 97
+			input.Options.LaunchArgs[sharedresultstore.DispatchContractLaunchArg] = 97
 		}, want: "requires a string dispatch_contract"},
 		{name: "different actual nodes", change: func(input *PhaseRunInput, _ *phaseUploadTestState) {
 			input.Groups[0].Nodes = []string{"node-2"}

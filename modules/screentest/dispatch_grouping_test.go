@@ -12,6 +12,8 @@ import (
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
 )
 
 func TestValidateDispatchSingleGroupOptions(t *testing.T) {
@@ -33,20 +35,20 @@ func TestValidateDispatchSingleGroupOptions(t *testing.T) {
 		{
 			name: "disabled sieve is allowed",
 			options: ScreenTestOptions{
-				LaunchArgs:        map[string]any{dispatchContractLaunchArg: "contract"},
+				LaunchArgs:        map[string]any{sharedresultstore.DispatchContractLaunchArg: "contract"},
 				FixedPhaseConfigs: []FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}},
 				SieveConfig:       &SieveConfig{SieveEnabled: false, MinimumGroupSize: 2, MaxNodeAttempts: 3},
 			},
 		},
 		{
 			name:    "missing fixed phase",
-			options: ScreenTestOptions{LaunchArgs: map[string]any{dispatchContractLaunchArg: "contract"}},
+			options: ScreenTestOptions{LaunchArgs: map[string]any{sharedresultstore.DispatchContractLaunchArg: "contract"}},
 			wantErr: true,
 		},
 		{
 			name: "multiple single phases",
 			options: ScreenTestOptions{
-				LaunchArgs:        map[string]any{dispatchContractLaunchArg: "contract"},
+				LaunchArgs:        map[string]any{sharedresultstore.DispatchContractLaunchArg: "contract"},
 				FixedPhaseConfigs: []FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}, {PhaseType: fixedPhaseTypeSingle}},
 			},
 			wantErr: true,
@@ -54,7 +56,7 @@ func TestValidateDispatchSingleGroupOptions(t *testing.T) {
 		{
 			name: "enabled sieve would reuse the contract across retries",
 			options: ScreenTestOptions{
-				LaunchArgs:        map[string]any{dispatchContractLaunchArg: "contract"},
+				LaunchArgs:        map[string]any{sharedresultstore.DispatchContractLaunchArg: "contract"},
 				FixedPhaseConfigs: []FixedPhaseConfig{{PhaseType: fixedPhaseTypeSingle}},
 				SieveConfig:       &SieveConfig{SieveEnabled: true},
 			},
@@ -63,7 +65,7 @@ func TestValidateDispatchSingleGroupOptions(t *testing.T) {
 		{
 			name: "present nil contract still opts in",
 			options: ScreenTestOptions{
-				LaunchArgs:        map[string]any{dispatchContractLaunchArg: nil},
+				LaunchArgs:        map[string]any{sharedresultstore.DispatchContractLaunchArg: nil},
 				FixedPhaseConfigs: []FixedPhaseConfig{{PhaseType: fixedPhaseTypeIndividual}},
 			},
 			wantErr: true,
@@ -84,7 +86,7 @@ func TestValidateDispatchSingleGroupOptions(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("validateDispatchSingleGroupOptions() = %v, want error %t", err, tt.wantErr)
 			}
-			if err != nil && !strings.Contains(err.Error(), dispatchContractLaunchArg) {
+			if err != nil && !strings.Contains(err.Error(), sharedresultstore.DispatchContractLaunchArg) {
 				t.Errorf("error = %v, want dispatch contract named", err)
 			}
 		})
@@ -102,7 +104,7 @@ func TestDispatchGroupingOrchestrationRefusesBeforeSideEffects(t *testing.T) {
 		return ScreenTestOrchestrationWorkflow_v3(ctx, nil, options)
 	})
 	err := env.GetWorkflowError()
-	if err == nil || !strings.Contains(err.Error(), dispatchContractLaunchArg) {
+	if err == nil || !strings.Contains(err.Error(), sharedresultstore.DispatchContractLaunchArg) {
 		t.Fatalf("workflow error = %v, want dispatch grouping refusal", err)
 	}
 	// A nil module also ensures the refusal precedes all dependency access.
@@ -113,7 +115,7 @@ func TestDispatchGroupingOrchestrationRefusesBeforeSideEffects(t *testing.T) {
 
 func singleGroupDispatchOptions() ScreenTestOptions {
 	return ScreenTestOptions{
-		LaunchArgs:        map[string]any{dispatchContractLaunchArg: "contract"},
+		LaunchArgs:        map[string]any{sharedresultstore.DispatchContractLaunchArg: "contract"},
 		FixedPhaseConfigs: []FixedPhaseConfig{{PhaseName: "dispatch", PhaseType: fixedPhaseTypeSingle}},
 	}
 }
