@@ -114,6 +114,7 @@ type Module struct {
 	triageDefaultImpl             func(workflow.Context, *Module, *TriageDefaultArgs) (*TriageDefaultResult, error)
 	triageGpuTempHistoryImpl      func(workflow.Context, *Module, *TriageGpuTempHistoryArgs) (*TriageGpuTempHistoryResult, error)
 	triageIbInterfaceImpl         func(workflow.Context, *Module, *TriageIbInterfaceArgs) (*TriageIbInterfaceResult, error)
+	triageKillTaskImpl            func(workflow.Context, *Module, *TriageKillTaskArgs) (*TriageKillTaskResult, error)
 	triageMlxFwResetImpl          func(workflow.Context, *Module, *TriageMlxFwResetArgs) (*TriageMlxFwResetResult, error)
 	validateHostPresentImpl       func(workflow.Context, *Module, *validateHostPresentArgs) (*validateHostPresentResult, error)
 	getControlHostImpl            func(workflow.Context, *Module, *getControlHostArgs) (*getControlHostResult, error)
@@ -244,6 +245,7 @@ func NewModule(mc *ModuleConfig, commandModule command.CommandExecutor, nodeRegi
 	m.mnstMegatronTestImpl = MNSTMegatronTestImpl
 	m.triageDefaultImpl = triageDefaultProdRunbook
 	m.triageIbInterfaceImpl = triageIbInterface
+	m.triageKillTaskImpl = triageKillTask
 	m.triageMlxFwResetImpl = triageMlxFwResetProdRunbook
 
 	m.wfrunExecImpl = WfrunExec
@@ -1236,6 +1238,30 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}
 				return &Results{
 					Success: result.Success,
+					TestID:  testID,
+				}, nil
+			},
+		),
+		"triage_kill_task": scriptrt.MakeStarFn(
+			"Check whether a node drained with 'Kill task failed' is safe to return, without changing it.",
+			[]scriptrt.Param{
+				{Name: "cluster_config", Doc: "The cluster configuration."},
+				{Name: "node_id", Doc: "The ID of the node to run kill task triage on."},
+			},
+			[]scriptrt.Return{
+				{Name: "test_results", Doc: "Triage results. Success means the node has no stuck processes, no GPU holders, enough disk space and a passing health check."},
+			},
+			func(ctx workflow.Context, clusterConfig *ClusterConfig, nodeID NodeID) (*Results, error) {
+				ctx, testID := withTestID(ctx, "triage_kill_task")
+				result, err := m.triageKillTaskImpl(ctx, m, &TriageKillTaskArgs{
+					config: clusterConfig,
+					nodeID: nodeID,
+				})
+				if err != nil {
+					return nil, err
+				}
+				return &Results{
+					Success: result.Healthy,
 					TestID:  testID,
 				}, nil
 			},
