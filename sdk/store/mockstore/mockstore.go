@@ -643,7 +643,7 @@ func (ms *MockStore) AddOrUpdateEntrypoint(ctx context.Context, e *scriptrt.Entr
 	return nil
 }
 
-func (ms *MockStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, scriptName, workflowName string) (shouldReject bool, err error) {
+func (ms *MockStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, scriptName, workflowName string) (shouldReject, wasTripped bool, err error) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 
@@ -651,12 +651,12 @@ func (ms *MockStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, sc
 	workflowKey := fmt.Sprintf("%s:%s", scriptName, workflowName)
 	workflow, workflowExists := ms.workflows[workflowKey]
 	if !workflowExists {
-		return false, nil // No workflow configured
+		return false, false, nil // No workflow configured
 	}
 
 	// If no circuit breaker configured, allow the request
 	if workflow.CircuitBreakerThreshold == nil || workflow.CircuitBreakerInterval == nil {
-		return false, nil
+		return false, false, nil
 	}
 
 	threshold := *workflow.CircuitBreakerThreshold
@@ -680,9 +680,10 @@ func (ms *MockStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, sc
 	}
 
 	now := time.Now()
+	wasTripped = cb.State == store.CircuitBreakerStateTripped
 
 	// Check if breaker is tripped and should auto-reset
-	if cb.State == store.CircuitBreakerStateTripped {
+	if wasTripped {
 		// Use workflow.CircuitBreakerAutoReset (from workflow config) instead of cb.AutoReset
 		if cb.TrippedAt != nil && now.Sub(*cb.TrippedAt) > interval && workflow.CircuitBreakerAutoReset {
 			// Auto-reset
@@ -693,7 +694,7 @@ func (ms *MockStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, sc
 			// Clear events
 			delete(ms.circuitBreakerEvents, workflowKey)
 		} else {
-			return true, nil
+			return true, wasTripped, nil
 		}
 	}
 
@@ -715,7 +716,7 @@ func (ms *MockStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, sc
 		cb.State = store.CircuitBreakerStateTripped
 		cb.TrippedAt = &now
 		cb.LastEventAt = &now
-		return true, nil
+		return true, wasTripped, nil
 	}
 
 	// Record the event and allow
@@ -724,7 +725,7 @@ func (ms *MockStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, sc
 
 	cb.Count = len(ms.circuitBreakerEvents[workflowKey])
 
-	return false, nil
+	return false, wasTripped, nil
 }
 
 func (ms *MockStore) ResetCircuitBreaker(ctx context.Context, scriptName, workflowName string) error {

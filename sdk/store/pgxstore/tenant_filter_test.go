@@ -592,7 +592,7 @@ func TestTenantIsolation_Workflows(t *testing.T) {
 			if err := s.UpdateCircuitBreakerConfig(ctx, scriptName, removeName, &threshold, &interval, true); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, removeName); err != nil {
+			if _, _, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, removeName); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -771,14 +771,14 @@ func TestTenantIsolation_Workflows(t *testing.T) {
 
 		// Trip tenant A's circuit breaker (3 events: 2 allowed + 1 trips)
 		for i := 0; i < 3; i++ {
-			_, err = s.CheckIncrementAndTripCircuitBreaker(ctxA, cbScript, cbWf)
+			_, _, err = s.CheckIncrementAndTripCircuitBreaker(ctxA, cbScript, cbWf)
 			if err != nil {
 				t.Fatal(err)
 			}
 		}
 
 		// Tenant A's breaker should be tripped
-		rejected, err := s.CheckIncrementAndTripCircuitBreaker(ctxA, cbScript, cbWf)
+		rejected, _, err := s.CheckIncrementAndTripCircuitBreaker(ctxA, cbScript, cbWf)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -787,7 +787,7 @@ func TestTenantIsolation_Workflows(t *testing.T) {
 		}
 
 		// Tenant B's breaker should still be closed
-		rejected, err = s.CheckIncrementAndTripCircuitBreaker(ctxB, cbScript, cbWf)
+		rejected, _, err = s.CheckIncrementAndTripCircuitBreaker(ctxB, cbScript, cbWf)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -842,7 +842,7 @@ func TestTenantIsolation_Workflows(t *testing.T) {
 		}
 
 		// Tenant A is no longer rejected
-		rejected, err := s.CheckIncrementAndTripCircuitBreaker(ctxA, cbScript, cbWf)
+		rejected, _, err := s.CheckIncrementAndTripCircuitBreaker(ctxA, cbScript, cbWf)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -851,7 +851,7 @@ func TestTenantIsolation_Workflows(t *testing.T) {
 		}
 
 		// Tenant B is still tripped
-		rejected, err = s.CheckIncrementAndTripCircuitBreaker(ctxB, cbScript, cbWf)
+		rejected, _, err = s.CheckIncrementAndTripCircuitBreaker(ctxB, cbScript, cbWf)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -891,7 +891,7 @@ func TestTenantIsolation_Workflows(t *testing.T) {
 
 		// Fire some events for tenant A
 		for i := 0; i < 3; i++ {
-			_, err = s.CheckIncrementAndTripCircuitBreaker(ctxA, infoScript, infoWf)
+			_, _, err = s.CheckIncrementAndTripCircuitBreaker(ctxA, infoScript, infoWf)
 			if err != nil {
 				t.Fatal(err)
 			}

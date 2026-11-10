@@ -561,26 +561,13 @@ func (m *Maestro) validateWorkflowExecution(
 
 	// Check circuit breaker if needed
 	if shouldCheckCircuitBreaker {
-		// Get current state before the check to detect transitions
-		cbInfo, cbErr := m.Store.GetCircuitBreakerInfo(ctx, scriptName, workflowName)
-		if cbErr != nil && cbErr != store.ErrRowNotFound {
-			return fmt.Errorf("failed to get circuit breaker info for %s/%s: %w", scriptName, workflowName, cbErr)
-		}
-		wasClosed := (cbInfo == nil || cbInfo.State != store.CircuitBreakerStateTripped)
-		// Only consider it a valid auto-reset if CB is actually configured with auto-reset enabled
-		wasTrippedWithAutoReset := (cbInfo != nil &&
-			cbInfo.State == store.CircuitBreakerStateTripped &&
-			cbInfo.AutoReset &&
-			cbInfo.Threshold > 0 &&
-			cbInfo.Interval > 0)
-
-		shouldReject, tripErr := m.Store.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
+		shouldReject, wasTripped, tripErr := m.Store.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
 		if tripErr != nil {
 			return fmt.Errorf("circuit breaker check failed: %w", tripErr)
 		}
 		if shouldReject {
 			// Trigger entrypoints on first trip (state transition from closed to tripped)
-			if wasClosed {
+			if !wasTripped {
 				m.TriggerCircuitBreakerEntrypoints(ctx, scriptName, workflowName, "tripped", "")
 			}
 
@@ -590,8 +577,8 @@ func (m *Maestro) validateWorkflowExecution(
 			return fmt.Errorf("circuit breaker tripped for workflow %s/%s: %w", scriptName, workflowName, ErrCircuitBreakerOpen)
 		}
 
-		// Detect auto-reset: was tripped with auto-reset enabled, but request was allowed
-		if wasTrippedWithAutoReset {
+		// A tripped breaker only allows a request by auto-resetting
+		if wasTripped {
 			m.TriggerCircuitBreakerEntrypoints(ctx, scriptName, workflowName, "auto_reset", "")
 		}
 

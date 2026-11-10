@@ -1067,10 +1067,10 @@ func (p *PGXStore) AddOrUpdateEntrypoint(ctx context.Context, e *scriptrt.Entryp
 	})
 }
 
-func (p *PGXStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, scriptName, workflowName string) (shouldReject bool, err error) {
+func (p *PGXStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, scriptName, workflowName string) (shouldReject, wasTripped bool, err error) {
 	tx, err := p.p.Begin(ctx)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -1080,7 +1080,7 @@ func (p *PGXStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, scri
 
 	_, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2 || ':' || COALESCE($3, '')))`, scriptName, workflowName, tenantStr)
 	if err != nil {
-		return false, fmt.Errorf("failed to acquire circuit breaker lock: %w", err)
+		return false, false, fmt.Errorf("failed to acquire circuit breaker lock: %w", err)
 	}
 
 	args := pgx.NamedArgs{
@@ -1097,14 +1097,14 @@ func (p *PGXStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, scri
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			p.logger.Info("no workflow found", "script_name", scriptName, "workflow_name", workflowName)
-			return false, nil
+			return false, false, nil
 		}
-		return false, err
+		return false, false, err
 	}
 
 	// If no circuit breaker configured, allow the request
 	if threshold == nil || intervalNanos == nil {
-		return false, nil
+		return false, false, nil
 	}
 
 	// Get current breaker state from circuit_breakers table
@@ -1124,34 +1124,35 @@ func (p *PGXStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, scri
 					"tenant_uuid":  tenantUUID,
 				})
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			state = string(store.CircuitBreakerStateClosed)
 			generation = 1
 		} else {
-			return false, err
+			return false, false, err
 		}
 	}
 
+	wasTripped = state == string(store.CircuitBreakerStateTripped)
 	interval := time.Duration(*intervalNanos)
 	now := time.Now()
 
 	// Check if breaker is tripped and should auto-reset, using the workflow's auto_reset setting
-	if state == string(store.CircuitBreakerStateTripped) {
+	if wasTripped {
 		// Use workflowAutoReset (from workflow config) instead of circuit breaker record's auto_reset
 		if (trippedAt != nil && now.Sub(*trippedAt) > interval) && workflowAutoReset {
 			// Auto-reset
 			_, err = tx.Exec(ctx, `UPDATE circuit_breakers SET state = @state, generation = generation + 1, tripped_at = NULL WHERE script_name = @scriptName AND workflow_name = @workflowName AND tenant_uuid = @tenant_uuid`,
 				pgx.NamedArgs{"state": store.CircuitBreakerStateClosed, "scriptName": scriptName, "workflowName": workflowName, "tenant_uuid": tenantUUID})
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 			_, err = tx.Exec(ctx, `DELETE FROM circuit_breaker_events WHERE script_name = @scriptName AND workflow_name = @workflowName AND tenant_uuid = @tenant_uuid`, args)
 			if err != nil {
-				return false, err
+				return false, false, err
 			}
 		} else {
-			return true, tx.Commit(ctx)
+			return true, wasTripped, tx.Commit(ctx)
 		}
 	}
 
@@ -1161,7 +1162,7 @@ func (p *PGXStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, scri
 	err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM circuit_breaker_events WHERE script_name = @scriptName AND workflow_name = @workflowName AND created_at >= @since AND tenant_uuid = @tenant_uuid`,
 		pgx.NamedArgs{"scriptName": scriptName, "workflowName": workflowName, "since": since, "tenant_uuid": tenantUUID}).Scan(&count)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 
 	// Check if adding this event would reach the threshold
@@ -1171,25 +1172,25 @@ func (p *PGXStore) CheckIncrementAndTripCircuitBreaker(ctx context.Context, scri
 		_, err = tx.Exec(ctx, `UPDATE circuit_breakers SET state = @state, tripped_at = NOW() WHERE script_name = @scriptName AND workflow_name = @workflowName AND tenant_uuid = @tenant_uuid`,
 			pgx.NamedArgs{"state": store.CircuitBreakerStateTripped, "scriptName": scriptName, "workflowName": workflowName, "tenant_uuid": tenantUUID})
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
-		return true, tx.Commit(ctx)
+		return true, wasTripped, tx.Commit(ctx)
 	}
 
 	// Record the event and allow the request
 	_, err = tx.Exec(ctx, `INSERT INTO circuit_breaker_events (script_name, workflow_name, tenant_uuid) VALUES (@scriptName, @workflowName, @tenant_uuid)`,
 		args)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 
 	// Update last event time
 	_, err = tx.Exec(ctx, `UPDATE circuit_breakers SET last_event_at = NOW() WHERE script_name = @scriptName AND workflow_name = @workflowName AND tenant_uuid = @tenant_uuid`, args)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 
-	return false, tx.Commit(ctx)
+	return false, wasTripped, tx.Commit(ctx)
 }
 
 func (p *PGXStore) ResetCircuitBreaker(ctx context.Context, scriptName, workflowName string) error {

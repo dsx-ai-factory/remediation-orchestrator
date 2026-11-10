@@ -233,7 +233,9 @@ type Store interface {
 	GetWorkflow(ctx context.Context, scriptName, workflowName string) (*Workflow, error)
 
 	// Circuit Breakers (integral to workflows themsevles)
-	CheckIncrementAndTripCircuitBreaker(ctx context.Context, scriptName, workflowName string) (shouldReject bool, err error)
+	// CheckIncrementAndTripCircuitBreaker reports wasTripped, the breaker state it read under its lock, so callers can
+	// tell whether this call tripped the breaker or auto-reset it.
+	CheckIncrementAndTripCircuitBreaker(ctx context.Context, scriptName, workflowName string) (shouldReject, wasTripped bool, err error)
 	ResetCircuitBreaker(ctx context.Context, scriptName, workflowName string) error
 	GetCircuitBreakerInfo(ctx context.Context, scriptName, workflowName string) (*CircuitBreakerInfo, error)
 	GetAllCircuitBreakers(ctx context.Context) ([]CircuitBreakerInfo, error)

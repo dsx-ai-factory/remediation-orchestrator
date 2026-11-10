@@ -907,22 +907,28 @@ func circuitBreakerTests(t *testing.T, runTest storeTestRunner) {
 
 		// 3. Test CheckIncrementAndTripCircuitBreaker - should not trip initially
 		for i := 0; i < threshold; i++ {
-			shouldReject, cbErr := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
+			shouldReject, wasTripped, cbErr := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
 			if cbErr != nil {
 				t.Fatalf("failed to check circuit breaker on attempt %d: %v", i+1, cbErr)
 			}
 			if shouldReject {
 				t.Fatalf("circuit breaker should not have tripped on attempt %d", i+1)
 			}
+			if wasTripped {
+				t.Fatalf("expected the check to report a closed breaker on attempt %d", i+1)
+			}
 		}
 
 		// 4. The next call should trip the breaker
-		shouldReject, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
+		shouldReject, wasTripped, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
 		if err != nil {
 			t.Fatalf("failed to check circuit breaker on trip attempt: %v", err)
 		}
 		if !shouldReject {
 			t.Error("circuit breaker should have tripped")
+		}
+		if wasTripped {
+			t.Error("expected the tripping check to report a closed breaker")
 		}
 
 		// 5. Verify it's tripped
@@ -965,12 +971,15 @@ func circuitBreakerTests(t *testing.T, runTest storeTestRunner) {
 		}
 
 		// 8. Test that we can use the breaker again after reset
-		shouldReject, err = s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
+		shouldReject, wasTripped, err = s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
 		if err != nil {
 			t.Fatalf("failed to check circuit breaker after reset: %v", err)
 		}
 		if shouldReject {
 			t.Error("circuit breaker should not reject after reset")
+		}
+		if wasTripped {
+			t.Error("expected the check after a manual reset to report a closed breaker")
 		}
 	})
 
@@ -1046,12 +1055,15 @@ func circuitBreakerTests(t *testing.T, runTest storeTestRunner) {
 
 		// 7. Even though the interval has "passed" (tiny interval), auto_reset=false
 		// should keep it tripped.
-		shouldReject, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
+		shouldReject, wasTripped, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
 		if err != nil {
 			t.Fatalf("failed to check circuit breaker after interval: %v", err)
 		}
 		if !shouldReject {
 			t.Error("circuit breaker should still reject requests since auto_reset is false")
+		}
+		if !wasTripped {
+			t.Error("expected the check to report that it found the breaker tripped")
 		}
 
 		// 8. Verify it's still tripped
@@ -1083,12 +1095,15 @@ func circuitBreakerTests(t *testing.T, runTest storeTestRunner) {
 		}
 
 		// 11. Verify auto-reset works: interval has passed and auto_reset=true
-		shouldReject, err = s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
+		shouldReject, wasTripped, err = s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
 		if err != nil {
 			t.Fatalf("failed to check circuit breaker after re-enable: %v", err)
 		}
 		if shouldReject {
 			t.Error("circuit breaker should have auto-reset and allowed the request")
+		}
+		if !wasTripped {
+			t.Error("expected the auto-reset check to report that it found the breaker tripped")
 		}
 
 		// 12. Verify it's now closed
@@ -1128,8 +1143,9 @@ func circuitBreakerTests(t *testing.T, runTest storeTestRunner) {
 
 		const goroutines = 20
 		type result struct {
-			rejected bool
-			err      error
+			rejected   bool
+			wasTripped bool
+			err        error
 		}
 		results := make(chan result, goroutines)
 
@@ -1138,14 +1154,14 @@ func circuitBreakerTests(t *testing.T, runTest storeTestRunner) {
 		for i := 0; i < goroutines; i++ {
 			go func() {
 				defer wg.Done()
-				rejected, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
-				results <- result{rejected: rejected, err: err}
+				rejected, wasTripped, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, workflowName)
+				results <- result{rejected: rejected, wasTripped: wasTripped, err: err}
 			}()
 		}
 		wg.Wait()
 		close(results)
 
-		var allowed, rejected int
+		var allowed, rejected, trips int
 		for r := range results {
 			if r.err != nil {
 				t.Fatalf("unexpected error: %v", r.err)
@@ -1155,6 +1171,9 @@ func circuitBreakerTests(t *testing.T, runTest storeTestRunner) {
 			} else {
 				allowed++
 			}
+			if r.rejected && !r.wasTripped {
+				trips++
+			}
 		}
 
 		if allowed != threshold {
@@ -1162,6 +1181,9 @@ func circuitBreakerTests(t *testing.T, runTest storeTestRunner) {
 		}
 		if rejected != goroutines-threshold {
 			t.Errorf("expected exactly %d rejected calls, got %d", goroutines-threshold, rejected)
+		}
+		if trips != 1 {
+			t.Errorf("expected exactly 1 call to trip the breaker, got %d", trips)
 		}
 	})
 }
@@ -1345,10 +1367,10 @@ func testSyncWorkflowsForScript(t *testing.T, s store.Store) {
 		t.Fatal(err)
 	}
 	for i := 0; i <= threshold; i++ {
-		if _, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, keepName); err != nil {
+		if _, _, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, keepName); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, removeName); err != nil {
+		if _, _, err := s.CheckIncrementAndTripCircuitBreaker(ctx, scriptName, removeName); err != nil {
 			t.Fatal(err)
 		}
 	}
