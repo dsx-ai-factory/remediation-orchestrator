@@ -22,9 +22,7 @@ whether an unfamiliar name or explanation is confidential.
    do not activate public hosting for evaluation-only content.
 3. Configure the `github-pages` environment to allow deployments only from the
    default branch. Apply any required reviewer protection there.
-4. Ensure the existing `BUILDBUDDY_ORG_API_KEY` repository secret is available to
-   the build job, just as it is for the other Bazel workflows.
-5. Set the repository Actions variable `DOCS_PAGES_ENABLED=true`, then run the
+4. Set the repository Actions variable `DOCS_PAGES_ENABLED=true`, then run the
    Documentation workflow on the default branch.
 
 With activation off, builds still validate the site under the standard project

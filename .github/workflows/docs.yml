@@ -28,6 +28,8 @@ jobs:
     permissions:
       contents: read
       pages: read
+      # The remote cache's credential helper requests an OIDC token.
+      id-token: write
     outputs:
       deploy: ${{ steps.pages.outcome == 'success' }}
     steps:
@@ -64,17 +66,11 @@ jobs:
       - name: Build site and generated references
         shell: bash
         env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
           DOCS_SITE_URL: ${{ steps.pages.outputs.origin || 'https://dsx-ai-factory.github.io' }}
           DOCS_BASE_URL: ${{ steps.pages.outcome == 'success' && format('{0}/', steps.pages.outputs.base_path) || '/remediation-orchestrator/' }}
         run: |
           set -euo pipefail
-          if [[ -z "${BUILDBUDDY_ORG_API_KEY}" ]]; then
-            echo "::error::The BUILDBUDDY_ORG_API_KEY repository secret is not configured."
-            exit 1
-          fi
           "${RUNNER_TEMP}/bazelisk" build --config=ci \
-            --remote_header="x-buildbuddy-api-key=${BUILDBUDDY_ORG_API_KEY}" \
             --remote_download_outputs=toplevel \
             --define="DOCS_SITE_URL=${DOCS_SITE_URL}" \
             --define="DOCS_BASE_URL=${DOCS_BASE_URL}" \

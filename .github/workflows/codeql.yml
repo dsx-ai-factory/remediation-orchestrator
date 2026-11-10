@@ -31,6 +31,8 @@ jobs:
       actions: read
       contents: read
       security-events: write
+      # The remote cache's credential helper requests an OIDC token.
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -70,12 +72,10 @@ jobs:
           echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
           chmod +x "${RUNNER_TEMP}/bazelisk"
 
-      # Bazel generation can use RBE and cached outputs. It must finish before
+      # Bazel generation can use cached outputs. It must finish before
       # CodeQL initialization: Bazel's Go compilation is not supported tracing.
       - name: Prepare generated Go sources
         if: matrix.language == 'go'
-        env:
-          BUILDBUDDY_ORG_API_KEY: ${{ secrets.BUILDBUDDY_ORG_API_KEY }}
         run: |
           python3 .github/scripts/prepare_codeql_go.py "${RUNNER_TEMP}/bazelisk" \
             --config=ci \
