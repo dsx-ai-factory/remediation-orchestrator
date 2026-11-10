@@ -495,3 +495,16 @@ maven.install(
     lock_file = "//third_party/java:maven_install.json",
 )
 use_repo(maven, maven = "maestro_maven")
+
+# The rules generator explicitly requests this interpreter even when an
+# independent consumer selects a different default Python version.
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(python_version = "3.11")
+
+pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip")
+pip.parse(
+    hub_name = "nv_maestro_rules_source_pip",
+    python_version = "3.11",
+    requirements_lock = "//.rules-source:requirements_lock.txt",
+)
+use_repo(pip, "nv_maestro_rules_source_pip")

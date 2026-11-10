@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@nv_maestro_rules_source_pip//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("@rules_python//python:pip.bzl", "compile_pip_requirements")
+
+# Convenience rule to update requirements lock file
+compile_pip_requirements(
+    name = "requirements",
+    src = "requirements.txt",
+    python_version = "3.11",
+    requirements_txt = "requirements_lock.txt",
+)
+
+RULES_PY_SRCS = glob(
+    ["*.py"],
+    exclude = ["*_test.py"],
+)
+
+RULES_TEST_SRCS = glob(["*_test.py"])
+
+py_binary(
+    name = "generate-rules",
+    srcs = RULES_PY_SRCS,
+    main = "generate-rules.py",
+    python_version = "3.11",
+    visibility = ["//visibility:public"],
+    deps = [
+        requirement("pyyaml"),
+    ],
+)
+
+py_test(
+    name = "codex_generation_test",
+    srcs = RULES_PY_SRCS + RULES_TEST_SRCS,
+    data = glob([
+        "*.md",
+        "skills/**",
+    ]),
+    python_version = "3.11",
+    deps = [
+        requirement("pyyaml"),
+    ],
+)
+
+py_test(
+    name = "generate_rules_test",
+    srcs = RULES_PY_SRCS + RULES_TEST_SRCS,
+    data = glob([
+        "*.md",
+        "skills/**",
+    ]),
+    python_version = "3.11",
+    deps = [
+        requirement("pyyaml"),
+    ],
+)
+
+py_test(
+    name = "rules_sync_test",
+    srcs = RULES_PY_SRCS + RULES_TEST_SRCS,
+    data = glob([
+        "*.md",
+        "skills/**",
+    ]),
+    python_version = "3.11",
+    deps = [
+        requirement("pyyaml"),
+    ],
+)

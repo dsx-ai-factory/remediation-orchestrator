@@ -220,6 +220,12 @@ jobs:
           "${RUNNER_TEMP}/bazelisk" run --config=ci \
             //tools/moduleforms -- --check
 
+      - name: Rules
+        shell: bash
+        run: |
+          "${RUNNER_TEMP}/bazelisk" run --config=ci \
+            //.rules-source:generate-rules -- --check
+
       - name: Gazelle
         shell: bash
         run: |

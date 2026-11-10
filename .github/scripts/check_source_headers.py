@@ -143,6 +143,7 @@ BLOCK_COMMENT_FILE_NAMES = {"go.mod", "go.work"}
 NON_SOURCE_SUFFIXES = {
     ".json": "JSON data has no comment syntax",
     ".md": "Markdown documentation (MDX implementation is checked separately)",
+    ".mdc": "Cursor rule Markdown",
     ".mmd": "Mermaid diagram documentation",
     ".txt": "Plain-text documentation, notices or fixture data",
     ".png": "PNG binary image",

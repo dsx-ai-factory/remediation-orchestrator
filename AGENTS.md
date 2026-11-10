@@ -1,4 +1,4 @@
-<!-- Generated file: remediation-orchestrator/AGENTS.md. In the primary source repository, edit `.rules-source/remediation-orchestrator.md` and run `bazel run //.rules-source:generate-rules` there. -->
+<!-- Generated file: AGENTS.md. Edit `.rules-source/` and run `bazel run //.rules-source:generate-rules`. -->
 
 # Remediation Orchestrator Instructions
 
@@ -25,7 +25,7 @@ Remediation Orchestrator manages automated diagnostic and remediation workflows 
 
 - Use Bazel for builds and tests. Check `MODULE.bazel`, `BUILD.bazel` files, `.bazelrc`, and `.bazel/*.bazelrc` for configuration. Commands below run from the standalone repository root; in the primary monorepo, use its root Bazel workspace and corresponding targets.
 - GitHub CI workflows are defined in `.github/workflows/`. Follow [CONTRIBUTING.md](CONTRIBUTING.md) for the current contribution status, fork workflow, signed commits, DCO sign-off, and pull-request CI.
-- This file is generated in the primary source repository. Edit `.rules-source/remediation-orchestrator.md` there and run `bazel run //.rules-source:generate-rules`; the generator and its source are not included in the standalone distribution.
+- This file and the `.claude/`, `.cursor/` and `.agents/` agent files are generated. Edit `.rules-source/` and run `bazel run //.rules-source:generate-rules`.
 - Commit messages and PR titles must follow Conventional Commits.
 - After adding files or changing imports, run `bazel run //tools/gazelle`.
 - Use `bazel run //tools/format` when formatting or import cleanup is required. Follow neighboring code and the repository's formatters.
