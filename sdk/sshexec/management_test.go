@@ -67,7 +67,7 @@ func TestTerminationCommandWaitsForKillToTakeEffect(t *testing.T) {
 
 func TestTerminationCommandStopsRemoteProcessGroup(t *testing.T) {
 	command := exec.Command("tail", "-f", "/dev/null")
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
 		t.Fatalf("start process group: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestTerminationCommandFailsWhenLaunchedProcessHasNoPID(t *testing.T) {
 
 func TestTerminationCommandDoesNotTrustCompletedFileWithLiveProcessGroup(t *testing.T) {
 	command := exec.Command("tail", "-f", "/dev/null")
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
 		t.Fatalf("start process group: %v", err)
 	}
@@ -181,10 +181,14 @@ func TestTerminationCommandHandlesExitDuringIdentityRead(t *testing.T) {
 				// Make the process disappear between the liveness and identity probes.
 				ps := `#!/bin/sh
 case "$*" in
-  '-eo pgid=,sess=,stat=')
-    [ -f "$SSH_TEST_EXITED" ] || printf '2147483647 2147483647 S\n'
+  '-eo pid=,pgid=,sess=,stat=')
+    [ -f "$SSH_TEST_EXITED" ] || printf '2147483647 2147483647 2147483647 S\n'
     ;;
   '-p 2147483647') test ! -f "$SSH_TEST_EXITED" ;;
+  '-o pgid=,sess=,stat= -p 2147483647')
+    [ ! -f "$SSH_TEST_EXITED" ] || exit 1
+    printf '2147483647 2147483647 S\n'
+    ;;
   '-o stat= -p 2147483647')
     [ ! -f "$SSH_TEST_EXITED" ] || exit 1
     printf 'S\n'
@@ -223,7 +227,7 @@ esac
 
 func TestTerminationCommandKeepsDescendantsAliveWhenRequested(t *testing.T) {
 	command := exec.CommandContext(t.Context(), "bash", "-c", `tail -f /dev/null & printf '%s\n' "$!"; wait`)
-	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	childPIDStream, pipeErr := command.StdoutPipe()
 	if pipeErr != nil {
 		t.Fatalf("open descendant PID stream: %v", pipeErr)

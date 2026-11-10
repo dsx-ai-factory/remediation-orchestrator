@@ -376,7 +376,7 @@ func TestCleanupScriptRemovesKnownAttemptContainersAndOwnedRunDirectory(t *testi
 set -euo pipefail
 printf '%s\n' "$*" >>"$FAKE_ENROOT_CAPTURE"
 `)
-	writeTestExecutable(t, binDirectory, "mountpoint", "#!/bin/bash\nexit 1\n")
+	writeMountTableFixture(t, binDirectory, ordinaryMountTable, 0)
 	writeTestExecutable(t, binDirectory, "rm", `#!/bin/bash
 set -euo pipefail
 arguments=()

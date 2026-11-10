@@ -22,7 +22,8 @@ const (
 )
 
 // The fixed program validates the helper-owned run basename before removing
-// anything, and it never follows a top-level symlink or crosses a mountpoint.
+// anything. With stable paths and mounts, it does not follow a top-level symlink
+// or cross a mountpoint.
 //
 //go:embed cleanup.sh
 var cleanupScript string
@@ -41,7 +42,7 @@ func (m *Module) bestEffortCleanup(ctx workflow.Context, nodeID string, paths ru
 func cleanupCommandArgs(nodeID string, paths runPaths, attemptCount uint, runAsRoot bool) command.ExecuteCommandArgs {
 	return command.ExecuteCommandArgs{
 		NodeID:  nodeID,
-		Command: cleanupScript,
+		Command: withMountGuard(cleanupScript),
 		Environment: map[string]string{
 			"MAESTRO_CONTAINER_ATTEMPT_COUNT": strconv.FormatUint(uint64(attemptCount), 10),
 			"MAESTRO_CONTAINER_NAME_PREFIX":   paths.containerName,

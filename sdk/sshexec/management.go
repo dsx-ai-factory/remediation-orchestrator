@@ -4,6 +4,7 @@
 package sshexec
 
 import (
+	_ "embed"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -94,12 +95,15 @@ func ManagementDirectory(baseDirectory, runID, activityID, executionHandle strin
 	return filepath.Join(baseDirectory, runID, executionHandle), nil
 }
 
+//go:embed termination_session.sh
+var sessionTerminationScript string
+
 // TerminationCommand renders the POSIX shell script that stops the invocation in
 // managementDirectory and prints one of the Outcome constants. It writes the
 // cancellation tombstone first so a launch racing this cleanup never starts, and
 // matches the recorded session and start time before signalling to avoid killing
 // an unrelated process that reused the PID. keepDescendantsAlive signals only the
-// launched process rather than its whole process group. gracePeriod is how long
+// launched process rather than its whole dedicated session. gracePeriod is how long
 // the script waits after SIGTERM before escalating to SIGKILL; zero or negative
 // keeps the default.
 func TerminationCommand(managementDirectory string, keepDescendantsAlive bool, gracePeriod time.Duration) string {
@@ -108,29 +112,11 @@ func TerminationCommand(managementDirectory string, keepDescendantsAlive bool, g
 	}
 	graceAttempts := int((gracePeriod + cancellationProbeInterval - 1) / cancellationProbeInterval)
 	quotedDirectory := shellquote.Quote(managementDirectory)
-	target := `target="-$pid"`
-	probe := `
-	ps -eo pgid=,sess=,stat= | awk -v pgid="$pid" -v session="$expected_session" '
-		$1 == pgid && $3 !~ /^Z/ { found=1; if ($2 != session) mismatch=1 }
-		END { if (mismatch) exit 2; exit found ? 0 : 1 }
-	'
-	status=$?
-	[ "$status" -eq 1 ] && return 1
-	[ "$status" -eq 0 ] || return 2
-	if [ -r "/proc/$pid/stat" ] || ps -p "$pid" >/dev/null 2>&1; then
-		current_session=$(ps -o sess= -p "$pid" 2>/dev/null | tr -d ' ')
-		if current_started=$(read_process_started "$pid") &&
-			[ "$current_session" = "$expected_session" ] && [ "$current_started" = "$expected_started" ]; then
-			return 0
-		fi
-		if [ -r "/proc/$pid/stat" ] || ps -p "$pid" >/dev/null 2>&1; then
-			return 2
-		fi
-		continue
-	fi
-	return 0`
+	target := sessionTerminationScript
+	probe := `probe_session; return $?`
 	if keepDescendantsAlive {
-		target = `target="$pid"`
+		target = `target="$pid"
+signal_target() { kill -"$1" -- "$target" 2>/dev/null || true; }`
 		probe = `
 	state=$(ps -o stat= -p "$pid" 2>/dev/null) || return 1
 	case "$state" in Z*) return 1 ;; esac
@@ -229,7 +215,10 @@ if [ "$status" -ne 0 ]; then
 	printf 'ssh_cancel_cleanup_identity_mismatch\n' >&2
 	exit 1
 fi
-kill -TERM -- "$target" 2>/dev/null || true
+if ! signal_target TERM; then
+    printf 'ssh_cancel_cleanup_identity_mismatch\n' >&2
+    exit 1
+fi
 attempt=0
 while [ "$attempt" -lt %d ]; do
 	probe_target
@@ -245,7 +234,10 @@ while [ "$attempt" -lt %d ]; do
 	attempt=$((attempt + 1))
 	sleep 0.1
 done
-kill -KILL -- "$target" 2>/dev/null || true
+if ! signal_target KILL; then
+    printf 'ssh_cancel_cleanup_identity_mismatch\n' >&2
+    exit 1
+fi
 attempt=0
 while [ "$attempt" -lt 50 ]; do
 	probe_target
@@ -258,8 +250,12 @@ while [ "$attempt" -lt 50 ]; do
 		printf 'ssh_cancel_cleanup_identity_mismatch\n' >&2
 		exit 1
 	fi
-	attempt=$((attempt + 1))
-	sleep 0.1
+    if ! signal_target KILL; then
+        printf 'ssh_cancel_cleanup_identity_mismatch\n' >&2
+        exit 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 0.1
 done
 printf 'ssh_cancel_cleanup_survived_kill\n' >&2
 exit 1

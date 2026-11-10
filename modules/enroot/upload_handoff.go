@@ -12,8 +12,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 )
 
-// The container has stopped before this program runs, so it can validate the
-// complete immutable log tree before changing any file ownership.
+// The caller must stop the container and prevent concurrent path or mount
+// changes. Validation is not atomic with the later ownership changes.
 //
 //go:embed upload_handoff.sh
 var uploadHandoffScript string
@@ -30,7 +30,7 @@ func (m *Module) prepareRootOutputForUpload(ctx workflow.Context, nodeID string,
 func uploadHandoffCommandArgs(nodeID string, paths runPaths) command.ExecuteCommandArgs {
 	return command.ExecuteCommandArgs{
 		NodeID:  nodeID,
-		Command: uploadHandoffScript,
+		Command: withMountGuard(uploadHandoffScript),
 		Environment: map[string]string{
 			"MAESTRO_CONTAINER_LOG_DIRECTORY": path.Clean(paths.logDirectory),
 			"MAESTRO_CONTAINER_RUN_DIRECTORY": path.Dir(paths.logDirectory),

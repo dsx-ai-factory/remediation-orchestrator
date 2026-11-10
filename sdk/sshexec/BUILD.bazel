@@ -10,6 +10,7 @@ go_library(
         "management.go",
         "sshexec.go",
     ],
+    embedsrcs = ["termination_session.sh"],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/sshexec",
     visibility = ["//visibility:public"],
     deps = [
@@ -28,6 +29,7 @@ go_test(
     size = "large",
     srcs = [
         "management_test.go",
+        "session_linux_test.go",
         "setsid_nohup_test.go",
         "sshexec_test.go",
     ],
