@@ -46,5 +46,6 @@ go_test(
     deps = [
         "//sdk/dbtest",
         "//sdk/knowledge",
+        "//sdk/tenantcontext",
     ],
 )
