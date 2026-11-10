@@ -1058,7 +1058,7 @@ func TestTerminationCommandQuotesPathAndPreservesDescendantPolicy(t *testing.T) 
 		keepDescendantsAlive bool
 		wantTarget           string
 	}{
-		{name: "process group", wantTarget: `target="-$pid"`},
+		{name: "dedicated session", wantTarget: `probe_session`},
 		{name: "wrapper only", keepDescendantsAlive: true, wantTarget: `target="$pid"`},
 	}
 	for _, test := range tests {
@@ -1067,8 +1067,8 @@ func TestTerminationCommandQuotesPathAndPreservesDescendantPolicy(t *testing.T) 
 			for _, want := range []string{
 				`management_directory='/tmp/handle'\''s directory'`,
 				test.wantTarget,
-				`kill -TERM -- "$target"`,
-				`kill -KILL -- "$target"`,
+				`signal_target TERM`,
+				`signal_target KILL`,
 				`ssh_cancel_cleanup_survived_kill`,
 			} {
 				if !strings.Contains(got, want) {
