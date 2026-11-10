@@ -393,16 +393,10 @@ func (m *Maestro) prepareWorkflowExecutionFromScript(
 	argsMap map[string]any,
 	configRef tenant.ConfigRef,
 ) (*preparedWorkflow, error) {
-	loadOptions := []scriptrt.SessionOption{
-		scriptrt.WithScriptSource(func(ctx context.Context, scriptName string) (*scriptrt.Script, error) {
-			return m.Store.GetLatestVersionOfScript(ctx, scriptName)
-		}),
-	}
-
+	var loadOptions []scriptrt.SessionOption
 	rt := m.Runtime
 	runtimeWasBuiltFromRequestedConfigVersion := false
 	if stdCtx, ok := ctx.(context.Context); ok {
-		// Keep request context out of the legacy workflow replay path.
 		loadOptions = []scriptrt.SessionOption{
 			scriptrt.WithScriptSource(func(_ context.Context, scriptName string) (*scriptrt.Script, error) {
 				return m.Store.GetLatestVersionOfScript(stdCtx, scriptName)
@@ -435,22 +429,21 @@ func (m *Maestro) prepareWorkflowExecutionFromScript(
 	} else if wfCtx, ok := ctx.(workflow.Context); ok {
 		// Pin load() deps via activity so replay does not hit the store (version-gated).
 		// TODO (Nico): load dynamic modules from workflow context.
-		if v := childPrepareDepsVersion(wfCtx); v != workflow.DefaultVersion {
-			res, err := m.resolveDependencyScriptsFn(wfCtx, resolveDependencyScriptsArgs{RootScriptID: script.ID}).Get(wfCtx)
-			if err != nil {
-				return nil, fmt.Errorf("failed to resolve dependency scripts for %s: %w", script.Name, err)
+		v := childPrepareDepsVersion(wfCtx)
+		res, err := m.resolveDependencyScriptsFn(wfCtx, resolveDependencyScriptsArgs{RootScriptID: script.ID}).Get(wfCtx)
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve dependency scripts for %s: %w", script.Name, err)
+		}
+		if v == 1 {
+			// v1 also bound the parent context, running CleanupWorkflow on the
+			// parent; kept for replay determinism only.
+			loadOptions = []scriptrt.SessionOption{
+				scriptrt.WithWorkflowContext(wfCtx),
+				scriptrt.WithDependencyScripts(res.DependencyScripts),
 			}
-			if v == 1 {
-				// v1 also bound the parent context, running CleanupWorkflow on the
-				// parent; kept for replay determinism only.
-				loadOptions = []scriptrt.SessionOption{
-					scriptrt.WithWorkflowContext(wfCtx),
-					scriptrt.WithDependencyScripts(res.DependencyScripts),
-				}
-			} else {
-				loadOptions = []scriptrt.SessionOption{
-					scriptrt.WithDependencyScripts(res.DependencyScripts),
-				}
+		} else {
+			loadOptions = []scriptrt.SessionOption{
+				scriptrt.WithDependencyScripts(res.DependencyScripts),
 			}
 		}
 	}

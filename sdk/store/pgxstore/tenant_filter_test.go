@@ -138,9 +138,7 @@ func TestTenantIsolation(t *testing.T) {
 
 	ctxA := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantA.String())
 	ctxB := tenantcontext.WithTenantUUIDInContext(t.Context(), tenantB.String())
-	// A tenant-less context scopes reads to the default tenant, except for
-	// GetScript/GetLatestVersionOfScript which keep the nil-widening needed by
-	// the dependency loader's Background-context script sources.
+	// A tenant-less context scopes reads to the default tenant.
 	ctxNone := t.Context()
 
 	// Seed: each tenant adds a script with the same name, plus one unique script each.
@@ -182,14 +180,14 @@ func TestTenantIsolation(t *testing.T) {
 			t.Fatalf("tenant A reading tenant B's script: expected ErrRowNotFound, got %v", err)
 		}
 
-		// No-tenant context can read both
+		// No-tenant scopes to the default tenant, which owns neither script
 		_, err = s.GetScript(ctxNone, scriptA.ID)
-		if err != nil {
-			t.Fatalf("no-tenant reading script A: %v", err)
+		if !errors.Is(err, store.ErrRowNotFound) {
+			t.Fatalf("no-tenant reading script A: expected ErrRowNotFound, got %v", err)
 		}
 		_, err = s.GetScript(ctxNone, scriptB.ID)
-		if err != nil {
-			t.Fatalf("no-tenant reading script B: %v", err)
+		if !errors.Is(err, store.ErrRowNotFound) {
+			t.Fatalf("no-tenant reading script B: expected ErrRowNotFound, got %v", err)
 		}
 	})
 
@@ -216,6 +214,12 @@ func TestTenantIsolation(t *testing.T) {
 		_, err = s.GetLatestVersionOfScript(ctxA, uniqueB)
 		if !errors.Is(err, store.ErrRowNotFound) {
 			t.Fatalf("expected ErrRowNotFound, got %v", err)
+		}
+
+		// No-tenant scopes to the default tenant, which owns no version
+		_, err = s.GetLatestVersionOfScript(ctxNone, sharedName)
+		if !errors.Is(err, store.ErrRowNotFound) {
+			t.Fatalf("no-tenant: expected ErrRowNotFound, got %v", err)
 		}
 	})
 

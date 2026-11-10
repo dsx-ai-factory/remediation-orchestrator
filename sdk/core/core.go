@@ -347,20 +347,15 @@ type (
 
 const entrypointLoadDepScriptsVersion = "entrypoint-load-dependency-scripts"
 
-func usePreResolvedEntrypointDeps(ctx workflow.Context) bool {
-	return workflow.GetVersion(ctx, entrypointLoadDepScriptsVersion, workflow.DefaultVersion, 1) != workflow.DefaultVersion
-}
-
 // childPrepareLoadDepScriptsVersion: pin load() deps when preparing a child from workflow code.
 const childPrepareLoadDepScriptsVersion = "child-prepare-load-dependency-scripts"
 
 // childPrepareDepsVersion gates how child-prepare pins load() deps:
 //
-//	DefaultVersion: legacy, no pinning.
 //	1: pin deps but bind the parent context (bug: runs parent CleanupWorkflow); kept for replay.
 //	2: pin deps only.
 func childPrepareDepsVersion(ctx workflow.Context) workflow.Version {
-	return workflow.GetVersion(ctx, childPrepareLoadDepScriptsVersion, workflow.DefaultVersion, 2)
+	return workflow.GetVersion(ctx, childPrepareLoadDepScriptsVersion, 1, 2)
 }
 
 // loadEntrypointsWithDeps loads store entrypoints into runtime entrypoints via
@@ -372,6 +367,7 @@ func loadEntrypointsWithDeps(
 	entrypoints []*store.Entrypoint,
 	depsByRoot map[uuid.UUID]map[string]*scriptrt.Script,
 ) ([]*scriptrt.Entrypoint, error) {
+	workflow.GetVersion(ctx, entrypointLoadDepScriptsVersion, 1, 1)
 	loaded := make([]*scriptrt.Entrypoint, 0, len(entrypoints))
 	var errs []error
 
@@ -384,35 +380,6 @@ func loadEntrypointsWithDeps(
 			scriptrt.WithWorkflowContext(ctx),
 			scriptrt.WithDependencyScripts(deps),
 		)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("failed to load script %q: %w", e.Script.Name, err))
-			continue
-		}
-		ep, err := s.GetEntrypoint(e.Type, e.Name)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("failed to get entrypoint %q: %w", e.Name, err))
-			continue
-		}
-		loaded = append(loaded, ep)
-	}
-
-	if len(errs) > 0 {
-		return loaded, fmt.Errorf("failed to load some entrypoints: %w", errors.Join(errs...))
-	}
-
-	return loaded, nil
-}
-
-// loadEntrypointsLegacy is retained only so existing poller workflow histories
-// can replay the pre-version-gate DB-backed load() path.
-func loadEntrypointsLegacy(m *Maestro, entrypoints []*store.Entrypoint) ([]*scriptrt.Entrypoint, error) {
-	loaded := make([]*scriptrt.Entrypoint, 0, len(entrypoints))
-	var errs []error
-
-	for _, e := range entrypoints {
-		s, err := m.Runtime.LoadScript(e.Script, scriptrt.WithScriptSource(func(ctx context.Context, scriptName string) (*scriptrt.Script, error) {
-			return m.Store.GetLatestVersionOfScript(ctx, scriptName)
-		}))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to load script %q: %w", e.Script.Name, err))
 			continue
@@ -489,12 +456,7 @@ func (m *Maestro) GetEntrypoint(ctx workflow.Context, et scriptrt.EntrypointType
 	// Loading scripts runs cleanup hooks that can schedule activities. Load the
 	// entire recorded result before filtering to preserve legacy replay commands;
 	// new scoped activity results contain only the requested entrypoint.
-	var loaded []*scriptrt.Entrypoint
-	if usePreResolvedEntrypointDeps(ctx) {
-		loaded, err = loadEntrypointsWithDeps(ctx, m, res.Entrypoints, res.DependencyScripts)
-	} else {
-		loaded, err = loadEntrypointsLegacy(m, res.Entrypoints)
-	}
+	loaded, err := loadEntrypointsWithDeps(ctx, m, res.Entrypoints, res.DependencyScripts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load entrypoint %q: %w", entrypointName, err)
 	}
@@ -512,10 +474,7 @@ func getEntrypoints(ctx workflow.Context, m *Maestro, et scriptrt.EntrypointType
 	if err != nil {
 		return nil, fmt.Errorf("failed to get entrypoints: %w", err)
 	}
-	if usePreResolvedEntrypointDeps(ctx) {
-		return loadEntrypointsWithDeps(ctx, m, res.Entrypoints, res.DependencyScripts)
-	}
-	return loadEntrypointsLegacy(m, res.Entrypoints)
+	return loadEntrypointsWithDeps(ctx, m, res.Entrypoints, res.DependencyScripts)
 }
 
 // GetEntrypointsByScriptID gets entrypoints for a specific script version.
@@ -527,10 +486,7 @@ func (m *Maestro) GetEntrypointsByScriptID(ctx workflow.Context, scriptID uuid.U
 	if err != nil {
 		return nil, fmt.Errorf("failed to get entrypoints by script id: %w", err)
 	}
-	if usePreResolvedEntrypointDeps(ctx) {
-		return loadEntrypointsWithDeps(ctx, m, res.Entrypoints, res.DependencyScripts)
-	}
-	return loadEntrypointsLegacy(m, res.Entrypoints)
+	return loadEntrypointsWithDeps(ctx, m, res.Entrypoints, res.DependencyScripts)
 }
 
 // CreateOrUpdateWorkflowSchedule creates or updates a workflow schedule.

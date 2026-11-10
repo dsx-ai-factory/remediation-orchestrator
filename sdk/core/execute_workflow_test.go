@@ -681,7 +681,7 @@ func TestPrepareWorkflowExecutionFromScript_WorkflowContextLoadDeps(t *testing.T
 
 			var suite testsuite.WorkflowTestSuite
 			env := suite.NewTestWorkflowEnvironment()
-			env.OnGetVersion(childPrepareLoadDepScriptsVersion, workflow.DefaultVersion, workflow.Version(2)).Return(tc.version)
+			env.OnGetVersion(childPrepareLoadDepScriptsVersion, workflow.Version(1), workflow.Version(2)).Return(tc.version)
 			env.RegisterActivityWithOptions(
 				(&activities{store: depStore}).resolveDependencyScripts,
 				activity.RegisterOptions{Name: "core/resolve_dependency_scripts"},

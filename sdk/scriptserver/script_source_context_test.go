@@ -55,15 +55,10 @@ func TestScriptUploadsPreserveTenantContext(t *testing.T) {
 					insertScriptSourceTestTenant(t, db, conflictTenant)
 				}
 				conflictCtx := tenantcontext.WithTenantUUIDInContext(t.Context(), conflictTenant.String())
-				conflicting, err := db.WriteScriptsAtomically(conflictCtx, []store.ScriptWrite{
+				if _, err := db.WriteScriptsAtomically(conflictCtx, []store.ScriptWrite{
 					{ScriptName: "repair.star", ScriptContents: "unrelated_value = True\n"},
-				}, store.DefaultUser)
-				if err != nil {
+				}, store.DefaultUser); err != nil {
 					t.Fatal(err)
-				}
-				latest, err := db.GetLatestVersionOfScript(t.Context(), "repair.star")
-				if err != nil || latest.ID != conflicting[0].ID {
-					t.Fatalf("unscoped fixture lookup = %+v, %v; want conflicting script %s", latest, err, conflicting[0].ID)
 				}
 
 				recorder := httptest.NewRecorder()

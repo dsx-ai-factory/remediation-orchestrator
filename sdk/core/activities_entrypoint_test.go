@@ -282,7 +282,7 @@ const getEntrypointsFromStoreActivityName = "core/get_entrypoints_from_store"
 // testScheduleRegistrar is a minimal inline module exposing a "register"
 // builtin that calls RegisterWorkflow+RegisterEntrypoint, so a script's own
 // top-level Starlark code can self-register a schedule entrypoint the same
-// way production modules do. This is required for loadEntrypointsLegacy /
+// way production modules do. This is required for
 // loadEntrypointsWithDeps to resolve an entrypoint on a freshly reloaded
 // session: entrypoints live in a session's in-memory map populated only by
 // executing the script, never by copying an earlier session's registrations.
@@ -312,7 +312,7 @@ func testScheduleRegistrar() *scriptrt.Modules {
 
 // persistScheduleEntrypoint registers a real, loadable schedule entrypoint in
 // st via testScheduleRegistrar, so GetEntrypoint's workflow-side reload-and-load
-// step (loadEntrypointsLegacy / loadEntrypointsWithDeps) resolves it end to end,
+// step (loadEntrypointsWithDeps) resolves it end to end,
 // the same way PersistEntrypoints indexes a production script's registrations.
 func persistScheduleEntrypoint(t *testing.T, ctx context.Context, st store.Store, rt *scriptrt.Runtime, scriptName, entrypointName string) {
 	t.Helper()
@@ -394,12 +394,10 @@ func TestGetEntrypointResolvesFromLegacyUnscopedResult(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		entrypointName   string
-		version          workflow.Version
 		wantCleanupCalls int
 	}{
-		{name: "found", entrypointName: "target_entrypoint", version: 1, wantCleanupCalls: 2},
-		{name: "missing", entrypointName: "missing", version: 1, wantCleanupCalls: 2},
-		{name: "legacy loader", entrypointName: "target_entrypoint", version: workflow.DefaultVersion},
+		{name: "found", entrypointName: "target_entrypoint", wantCleanupCalls: 2},
+		{name: "missing", entrypointName: "missing", wantCleanupCalls: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, st := newGetEntrypointTestMaestro(t)
@@ -419,7 +417,6 @@ func TestGetEntrypointResolvesFromLegacyUnscopedResult(t *testing.T) {
 			})))
 
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.OnGetVersion(entrypointLoadDepScriptsVersion, workflow.DefaultVersion, 1).Return(tc.version)
 			cleanupActivities := 0
 			env.RegisterActivityWithOptions(func(context.Context, struct{}) (struct{}, error) {
 				cleanupActivities++

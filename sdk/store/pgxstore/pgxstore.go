@@ -146,11 +146,11 @@ func (p *PGXStore) getQuerier(ctx context.Context) Querier {
 }
 
 func (p *PGXStore) GetScript(ctx context.Context, id uuid.UUID) (*scriptrt.Script, error) {
-	tenantUUID := tenantcontext.ResolveUUIDFromContext(ctx)
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	q := p.getQuerier(ctx)
 
 	rows, err := q.Query(ctx,
-		"select id, created_at, name, contents, contents_sha256, tags, archived_at, COALESCE(created_by, '') AS created_by, COALESCE(archived_by, '') AS archived_by, tenant_uuid from scripts where id = @scriptID and archived_at is null and (@tenant_uuid::uuid IS NULL OR tenant_uuid = @tenant_uuid)",
+		"select id, created_at, name, contents, contents_sha256, tags, archived_at, COALESCE(created_by, '') AS created_by, COALESCE(archived_by, '') AS archived_by, tenant_uuid from scripts where id = @scriptID and archived_at is null and tenant_uuid = @tenant_uuid",
 		pgx.NamedArgs{"scriptID": id, "tenant_uuid": tenantUUID})
 	if err != nil {
 		return nil, fmt.Errorf("failed to start query from DB: %w", err)
@@ -184,7 +184,7 @@ func (p *PGXStore) GetAllScripts(ctx context.Context, scriptName string) ([]*scr
 }
 
 func (p *PGXStore) GetLatestVersionOfScript(ctx context.Context, scriptName string) (*scriptrt.Script, error) {
-	tenantUUID := tenantcontext.ResolveUUIDFromContext(ctx)
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	q := p.getQuerier(ctx)
 	// "Latest" means the tenant's active script, not the newest stored version.
 	rows, err := q.Query(ctx,
@@ -194,7 +194,7 @@ func (p *PGXStore) GetLatestVersionOfScript(ctx context.Context, scriptName stri
 			tenant_uuid
 		 FROM tenant_visible_scripts
 		 WHERE name = @scriptName
-		   AND (@tenant_uuid::uuid IS NULL OR tenant_uuid = @tenant_uuid)
+		   AND tenant_uuid = @tenant_uuid
 		 ORDER BY created_at DESC, id DESC
 		 LIMIT 1`,
 		pgx.NamedArgs{"scriptName": scriptName, "tenant_uuid": tenantUUID})

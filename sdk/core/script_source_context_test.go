@@ -114,14 +114,10 @@ testmod.register(child)
 	}
 
 	for _, conflictTenant := range []uuid.UUID{tenant.DefaultTenantUUID, otherTenant} {
-		// A newer same-named script makes an unscoped lookup select the wrong tenant.
+		// A newer same-named script in another tenant must not replace the active tenant's dependency.
 		conflictCtx := tenantcontext.WithTenantUUIDInContext(t.Context(), conflictTenant.String())
 		if _, err := db.AddNewScript(conflictCtx, "repair.star", "old_value = True\n", store.DefaultUser); err != nil {
 			t.Fatal(err)
-		}
-		newest, err := db.GetLatestVersionOfScript(t.Context(), "repair.star")
-		if err != nil || newest.TenantUUID != conflictTenant {
-			t.Fatalf("unscoped lookup = %+v, %v; want tenant %s", newest, err, conflictTenant)
 		}
 		for _, path := range paths {
 			for _, cancelDependency := range []bool{false, true} {
