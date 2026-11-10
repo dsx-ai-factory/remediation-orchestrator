@@ -36,7 +36,7 @@ for usage questions.
 
 ### Issue triage and priority
 
-[Maintainers](MAINTAINERS.md) own issue triage and prioritization. They consider
+[Maintainers](GOVERNANCE.md#maintainer) own issue triage and prioritization. They consider
 the impact on users, affected functionality, available workarounds, and fit with
 the [project scope](GOVERNANCE.md#project-scope). Include those details in your
 report so maintainers can assess its urgency. The `needs-triage` label marks an
@@ -255,7 +255,7 @@ signatures or sign-offs before requesting review.
 
 ## Review process
 
-[Maintainers](MAINTAINERS.md) and code owners review PRs. Address review comments and keep required
+[Maintainers](GOVERNANCE.md#maintainer) and code owners review PRs. Address review comments and keep required
 checks passing. A maintainer can merge through the merge queue once the PR has
 the required approvals and checks. Authors do not approve their own changes.
 
