@@ -49,6 +49,17 @@ func (dh *dataHallEntry) restClient() (*client, error) {
 	return dh.client, nil
 }
 
+// grpcClient returns the configured NICo gRPC client or a non-retryable error.
+func (dh *dataHallEntry) grpcClient() (*adminClient, error) {
+	if dh.admin == nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("nico admin gRPC client not configured for data hall %q", dh.cluster),
+			"nico_admin_unavailable", nil,
+		)
+	}
+	return dh.admin, nil
+}
+
 // nicoActivityMetrics groups the module's observability instruments apart
 // from the functional members of activities.
 type nicoActivityMetrics struct {

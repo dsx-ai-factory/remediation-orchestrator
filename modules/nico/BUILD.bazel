@@ -9,9 +9,7 @@ go_library(
     srcs = [
         "activities.go",
         "activity_results.go",
-        "admin_activities.go",
         "admin_client.go",
-        "admin_module.go",
         "admin_types.go",
         "agent_client.go",
         "callhome_client.go",

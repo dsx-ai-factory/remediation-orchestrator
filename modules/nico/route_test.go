@@ -16,26 +16,22 @@ import (
 	"sync/atomic"
 	"testing"
 
-	nicopb "github.com/NVIDIA/infra-controller/rest-api/proto/core/gen/v1"
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
-	"google.golang.org/grpc"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
-// routeFake is one configured connection: a permissive NICo REST fake plus
-// an admin gRPC fake, each counting every request it receives. The routing
-// contract is about which connection is touched, so the fakes answer every
-// path an activity under test can reach with a plausible success, or with
-// 404 when notFound is set.
+// routeFake is one configured NICo REST connection, counting every request
+// it receives. The routing contract is about which connection is touched, so
+// the fakes answer every path an activity under test can reach with a plausible
+// success, or with 404 when notFound is set.
 type routeFake struct {
 	rest     *client
-	admin    *adminClient
 	requests atomic.Int32
 	notFound bool
 	// lastVPCCreate captures the body of POST nico/vpc for the site_id
@@ -54,19 +50,6 @@ func (f *routeFake) site() string {
 }
 
 func (f *routeFake) count() int32 { return f.requests.Load() }
-
-// routeForgeClient answers only the admin RPCs the routed admin operations
-// reach. The embedded interface is nil, so any other RPC would panic and
-// expose an operation this contract did not account for.
-type routeForgeClient struct {
-	nicopb.ForgeClient
-	fake *routeFake
-}
-
-func (c *routeForgeClient) FindMachineIds(context.Context, *nicopb.MachineSearchConfig, ...grpc.CallOption) (*nicopb.MachineIdList, error) {
-	c.fake.requests.Add(1)
-	return &nicopb.MachineIdList{}, nil
-}
 
 func newRouteFake(t *testing.T, siteID string) *routeFake {
 	t.Helper()
@@ -157,9 +140,6 @@ func newRouteFake(t *testing.T, siteID string) *routeFake {
 		}
 	})
 
-	f.admin = &adminClient{connect: func() (*grpc.ClientConn, nicopb.ForgeClient, error) {
-		return nil, &routeForgeClient{fake: f}, nil
-	}}
 	return f
 }
 
@@ -182,8 +162,8 @@ func twoRouteActivities(t *testing.T, sharedSite bool) (*activities, *routeFake,
 	dh1 := newRouteFake(t, dh1Site)
 	dh2 := newRouteFake(t, routeTestSiteDH2)
 	a := &activities{halls: []dataHallEntry{
-		{cluster: "dh1", siteID: dh1Site, client: dh1.rest, admin: dh1.admin},
-		{cluster: "dh2", siteID: routeTestSiteDH2, client: dh2.rest, admin: dh2.admin},
+		{cluster: "dh1", siteID: dh1Site, client: dh1.rest},
+		{cluster: "dh2", siteID: routeTestSiteDH2, client: dh2.rest},
 	}}
 	return a, dh1, dh2
 }
@@ -233,11 +213,6 @@ func routedOperations() []routedOperation {
 		}},
 		{name: "status_history", requests: 1, run: func(t *testing.T, a *activities, dataHall, _ string) error {
 			_, err := executeTestActivity(t, a.StatusHistoryActivity, StatusHistoryArgs{DataHall: dataHall, MachineID: "machine-1", Limit: 10})
-			return err
-		}},
-		// admin gRPC
-		{name: "admin_list_machines", requests: 1, run: func(t *testing.T, a *activities, dataHall, _ string) error {
-			_, err := executeTestActivity(t, a.AdminListMachinesActivity, AdminListMachinesArgs{DataHall: dataHall})
 			return err
 		}},
 		// health report
@@ -389,7 +364,7 @@ func TestRoutedActivitiesUseExactlyTheNamedConnection(t *testing.T) {
 // A5: a 404 from the routed connection is final. No other connection is
 // consulted, whether the operation reports it as an error or a soft result.
 func TestRoutedActivitiesNeverProbeAnotherConnectionOnNotFound(t *testing.T) {
-	skip := map[string]bool{"list_machines": true, "admin_list_machines": true, "delete_vpc_peering": true}
+	skip := map[string]bool{"list_machines": true, "delete_vpc_peering": true}
 	for _, op := range routedOperations() {
 		if skip[op.name] {
 			continue
@@ -507,11 +482,7 @@ func TestRESTBackedActivitiesReportMissingRESTClientWithoutPanic(t *testing.T) {
 	if a.halls[0].client != nil {
 		t.Fatal("newActivities() configured a REST client with NICo REST disabled")
 	}
-	adminOnly := map[string]bool{"admin_list_machines": true}
 	for _, op := range routedOperations() {
-		if adminOnly[op.name] {
-			continue
-		}
 		t.Run(op.name, func(t *testing.T) {
 			err := op.run(t, a, "dh1", routeTestSiteDH2)
 			var applicationError *temporal.ApplicationError
@@ -623,8 +594,8 @@ func TestEveryNICoBindingLeadsWithRequiredDataHall(t *testing.T) {
 			t.Fatalf("%s closure = %s, want (workflow.Context, dataHall string, ...)", name, closure)
 		}
 	}
-	if routed != 70 {
-		t.Fatalf("routed bindings = %d, want 70", routed)
+	if routed != 69 {
+		t.Fatalf("routed bindings = %d, want 69", routed)
 	}
 }
 
@@ -678,17 +649,6 @@ func routedBindings() []routedBinding {
 					*calls = append(*calls, scheduledCall{args.DataHall, args.SiteID})
 					return &ListMachinesResult{Success: true, Cluster: args.DataHall}, nil
 				}, activity.RegisterOptions{Name: "nico/list_machines"})
-			},
-		},
-		{
-			name: "admin_list_machines", positional: 1, call: func(d *string) string {
-				return `nico.admin_list_machines(` + strings.TrimSuffix(quoteRoute(d), ", ") + `)`
-			},
-			register: func(env *testsuite.TestWorkflowEnvironment, calls *[]scheduledCall) {
-				env.RegisterActivityWithOptions(func(_ context.Context, args AdminListMachinesArgs) (*AdminListMachinesResult, error) {
-					*calls = append(*calls, scheduledCall{dataHall: args.DataHall})
-					return &AdminListMachinesResult{Success: true, Cluster: args.DataHall}, nil
-				}, activity.RegisterOptions{Name: "nico/admin_list_machines"})
 			},
 		},
 		{
@@ -884,8 +844,8 @@ func TestLiveScriptShapesBindAndRoute(t *testing.T) {
 	mod := newRoutingModule(t)
 	direct := newRouteFake(t, routeTestSiteDH1)
 	agent := newRouteFake(t, routeTestSiteDH2)
-	mod.activities.halls[0].client, mod.activities.halls[0].admin = direct.rest, direct.admin
-	mod.activities.halls[1].client, mod.activities.halls[1].admin = agent.rest, agent.admin
+	mod.activities.halls[0].client = direct.rest
+	mod.activities.halls[1].client = agent.rest
 
 	w := workertest.NewRecordingWorker()
 	if _, err := NewModule(mod.config, w); err != nil {

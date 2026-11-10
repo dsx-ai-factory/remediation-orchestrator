@@ -13,8 +13,8 @@ so REST and gRPC models with the same name remain distinct in Starlark type look
 
 ## Configure a connection
 
-The parent `nico` module owns data-hall connections. Generated calls reuse the
-connections used by `nico.admin_*`, including Agent routes. For direct gRPC access:
+The parent `nico` module owns data-hall connections. Generated calls use its
+configured gRPC connections, including Agent routes. For direct gRPC access:
 
 ```toml
 [modules.nico]

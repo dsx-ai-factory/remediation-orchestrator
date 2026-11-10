@@ -12,7 +12,6 @@ import (
 	"sort"
 	"sync"
 
-	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -94,8 +93,7 @@ func (a *adminClient) init() error {
 	return nil
 }
 
-// Invoke lets generated NICo bindings use the same lazy gRPC connection as the
-// hand-written admin calls.
+// Invoke lets generated NICo bindings use the shared lazy gRPC connection.
 func (a *adminClient) Invoke(ctx context.Context, method string, request, response any, opts ...grpc.CallOption) error {
 	if err := a.init(); err != nil {
 		return err
@@ -144,70 +142,6 @@ func (a *adminClient) AdminPower(ctx context.Context, machineID, action string) 
 		return fmt.Errorf("admin_power(%s, %s): %w", machineID, action, err)
 	}
 	return nil
-}
-
-func (a *adminClient) ListMachines(ctx context.Context, onlyUnhealthy, onlyAboveSLA bool) ([]*AdminMachine, error) {
-	log := activity.GetLogger(ctx)
-	if err := a.init(); err != nil {
-		return nil, err
-	}
-
-	// get the machine IDs
-	ids, err := a.forge.FindMachineIds(ctx, &nicopb.MachineSearchConfig{
-		IncludeDpus:          false,
-		IncludeHistory:       false,
-		IncludePredictedHost: false,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("admin_list_machines(): %w", err)
-	}
-
-	// now paginate over the machines and get their details
-	// the maximum page size is 100.
-	const pageSize = 100
-	var all []*AdminMachine
-
-	for start := 0; start < len(ids.MachineIds); start += pageSize {
-		end := start + pageSize
-		if end > len(ids.MachineIds) {
-			end = len(ids.MachineIds)
-		}
-
-		log.Info("nico.admin_list_machines: processing batch", "start", start, "end", end)
-		batch := ids.MachineIds[start:end]
-		machineList, err := a.forge.FindMachinesByIds(ctx, &nicopb.MachinesByIdsRequest{
-			MachineIds: batch,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("admin_list_machines(): %w", err)
-		}
-
-		for _, machine := range machineList.Machines {
-			machineHealth := readMachineHealth(machine)
-			if onlyUnhealthy && len(machineHealth.Alerts) == 0 {
-				continue
-			}
-
-			stateSLA := convertStateSLA(machine.StateSla)
-			if onlyAboveSLA && !stateSLA.TimeInStateAboveSLA {
-				continue
-			}
-
-			// Map only a subset of relevant properties of the the legacy machine type.
-			// We can add new properties as we need them, don't add everything.
-			all = append(all, &AdminMachine{
-				ID:          machine.Id.Id,
-				State:       machine.State,
-				StateReason: readStateReason(machine),
-				StateSLA:    stateSLA,
-				Metadata:    convertMachineMetadata(machine.Metadata),
-				Interfaces:  readMachineInterfaces(machine),
-				Health:      machineHealth,
-			})
-		}
-	}
-
-	return all, nil
 }
 
 func (a *adminClient) Close() error {

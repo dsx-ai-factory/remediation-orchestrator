@@ -118,9 +118,7 @@ type Module struct {
 	sshBashActFn                 temporalutil.ExecuteActivityFunc[SSHBashArgs, SSHBashResult]
 	cancelSSHBashActFn           temporalutil.ExecuteActivityFunc[CancelSSHBashArgs, CancelSSHBashResult]
 
-	// admin functions
-	dpuPowerActFn       temporalutil.ExecuteActivityFunc[DpuPowerArgs, DpuPowerResult]
-	adminListMachinesFn temporalutil.ExecuteActivityFunc[AdminListMachinesArgs, AdminListMachinesResult]
+	dpuPowerActFn temporalutil.ExecuteActivityFunc[DpuPowerArgs, DpuPowerResult]
 }
 
 type moduleOptions struct {
@@ -239,7 +237,6 @@ func NewModule(cfg *ModuleConfig, w worker.Worker, opts ...ModuleOption) (*Modul
 		w, moduleName, "status_history",
 		m.activities.StatusHistoryActivity, temporalutil.DefaultFastTimeout,
 	)
-	m.registerAdminActivities(w, moduleName)
 	m.registerRepairActivities(w)
 	m.registerNetworkActivities(w)
 	m.registerScreeningOperatingSystemActivities(w, moduleName)
@@ -297,6 +294,11 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("A NICo machine capability (e.g. {type:'GPU', count:8})", &Capability{}),
 		scriptrt.MakeStarType("Result of nico.list_machines()", &ListMachinesResult{}),
 		scriptrt.MakeStarType("Result of nico.get_machine()", &GetMachineResult{}),
+		scriptrt.MakeStarType("Result of nico.power()", &AdminPowerResult{}),
+		scriptrt.MakeStarType("Result of nico.health_override_add()", &HealthOverrideAddResult{}),
+		scriptrt.MakeStarType("Result of nico.health_override_remove()", &HealthOverrideRemoveResult{}),
+		scriptrt.MakeStarType("Result of nico.dpu_reprovision_restart()", &DpuReprovisionRestartResult{}),
+		scriptrt.MakeStarType("Result of nico.bmc_reset()", &BmcResetResult{}),
 		scriptrt.MakeStarType("Result of nico.set_maintenance()/nico.clear_maintenance()", &SetMaintenanceResult{}),
 		scriptrt.MakeStarType("Result of nico.status_history()", &StatusHistoryResult{}),
 		scriptrt.MakeStarType("A single status transition entry", &StatusEntry{}),
@@ -309,7 +311,6 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 	types = append(types, dpuSafetyStarTypes()...)
 	types = append(types, scriptrt.MakeStarType("Explicit DPU recovery policy", &DpuRecoveryPolicy{}), scriptrt.MakeStarType("Verified DPU recovery or escalation", &dpurecovery.Result{}))
 	types = append(types, scriptrt.MakeStarType("Accepted NICo DPU power request", &DpuPowerResult{}))
-	types = append(types, adminStarTypes()...)
 	types = append(types, m.networkStarTypes()...)
 	types = append(types, rackStarTypes()...)
 	types = append(types, trayStarTypes()...)
@@ -661,7 +662,6 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 	} {
 		dict[name] = networkDict[name]
 	}
-	m.addAdminBindings(dict)
 	m.addDpuSafetyBindings(dict)
 	m.addDpuRecoveryBindings(dict)
 	m.addDpuPowerBinding(dict)
