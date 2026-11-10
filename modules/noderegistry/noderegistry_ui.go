@@ -360,6 +360,10 @@ func (p *noderegistryNodeTableProvider) GetData(ctx context.Context, req htmluti
 		args.PartialTagsFilter = tagsFilter
 	}
 
+	if categoryFilter, ok := req.Filters["categories"]; ok && categoryFilter != "" {
+		args.ExactCategories = []string{categoryFilter}
+	}
+
 	// Get nodes with pagination from the activities
 	result, err := p.store.listNodesWithPagination(ctx, args)
 	if err != nil {
@@ -382,6 +386,7 @@ func (p *noderegistryNodeTableProvider) GetData(ctx context.Context, req htmluti
 			"version":            strconv.Itoa(node.Version),
 			"sync_info":          SyncInfoWithID{Sync: node.Sync, ContentID: "noderegistry-sync-" + sanitizeForHTMLID(node.DatacenterNodeID), DataSourceName: dataSourceName},
 			"tags":               node.Tags,
+			"categories":         node.Categories,
 		}
 		rows[i] = rowData
 	}
@@ -403,9 +408,10 @@ func (ui *noderegistryUI) createNoderegistryNodeTable() (*htmlutil.Table, error)
 	// Create our table
 	table, err := htmlutil.NewTable(
 		htmlutil.TableOptions{
-			ID:        "noderegistry-nodes",
-			BasePath:  "/system/noderegistry",
-			PageSizes: []int{25, 50, 100, 250},
+			ID:               "noderegistry-nodes",
+			BasePath:         "/system/noderegistry",
+			PageSizes:        []int{25, 50, 100, 250},
+			ResizableColumns: true,
 			FieldFormatters: map[string]htmlutil.FieldFormatter{
 				"ip": func(value any) template.HTML {
 					ipStr := value.(string)
@@ -446,12 +452,22 @@ func (ui *noderegistryUI) createNoderegistryNodeTable() (*htmlutil.Table, error)
 					}
 					return template.HTML(strings.Join(badges, ""))
 				},
+				"categories": func(value any) template.HTML {
+					categories := value.([]string)
+					var badges []string
+					for _, category := range categories {
+						badge := fmt.Sprintf(`<nve-badge color="blue-cobalt">%s</nve-badge> `, html.EscapeString(category))
+						badges = append(badges, badge)
+					}
+					return template.HTML(strings.Join(badges, ""))
+				},
 			},
 			Columns: []htmlutil.Column{
 				{
 					ID:                "datacenter_node_id",
 					Header:            "Datacenter Node ID",
 					Field:             "datacenter_node_id",
+					Width:             "180px",
 					Sortable:          false,
 					Filterable:        true,
 					FilterDescription: slurmutil.NodeListFilterDescription,
@@ -460,6 +476,7 @@ func (ui *noderegistryUI) createNoderegistryNodeTable() (*htmlutil.Table, error)
 					ID:                "cluster_id",
 					Header:            "Cluster ID",
 					Field:             "cluster_id",
+					Width:             "160px",
 					Sortable:          false,
 					Filterable:        true,
 					FilterDescription: htmlutil.RegexFilterDescription,
@@ -468,6 +485,7 @@ func (ui *noderegistryUI) createNoderegistryNodeTable() (*htmlutil.Table, error)
 					ID:                "hostname",
 					Header:            "Hostname",
 					Field:             "hostname",
+					Width:             "minmax(320px, 1fr)",
 					Sortable:          false,
 					Filterable:        true,
 					FilterDescription: slurmutil.NodeListFilterDescription,
@@ -481,6 +499,7 @@ func (ui *noderegistryUI) createNoderegistryNodeTable() (*htmlutil.Table, error)
 					ID:                "ip",
 					Header:            "IP",
 					Field:             "ip",
+					Width:             "140px",
 					Sortable:          false,
 					Filterable:        true,
 					FilterDescription: htmlutil.RegexFilterDescription,
@@ -497,6 +516,8 @@ func (ui *noderegistryUI) createNoderegistryNodeTable() (*htmlutil.Table, error)
 					ID:                "system_node_ids",
 					Header:            "System Node IDs",
 					Field:             "system_node_ids",
+					Width:             "180px",
+					WrapContent:       true,
 					Sortable:          false,
 					Filterable:        true,
 					FilterDescription: htmlutil.RegexFilterDescription,
@@ -505,9 +526,20 @@ func (ui *noderegistryUI) createNoderegistryNodeTable() (*htmlutil.Table, error)
 					ID:                "tags",
 					Header:            "Tags",
 					Field:             "tags",
+					Width:             "240px",
+					WrapContent:       true,
 					Sortable:          false,
 					Filterable:        true,
 					FilterDescription: htmlutil.RegexFilterDescription,
+				},
+				{
+					ID:                "categories",
+					Header:            "Categories",
+					Field:             "categories",
+					HiddenByDefault:   true,
+					Filterable:        true,
+					FilterDescription: "Exact category name.",
+					WrapContent:       true,
 				},
 				{
 					ID:     "version",

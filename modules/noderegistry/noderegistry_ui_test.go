@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -533,6 +534,7 @@ func TestNodeRegistryUI_CSVExport(t *testing.T) {
 		Hostname:         "host001.example.com",
 		IP:               mustParseAddr("192.168.1.10"),
 		Tags:             []string{"gpu", "production"},
+		Categories:       []string{"host", "model:Compute"},
 		Identifiers:      map[string]*SystemNodeIdentifier{},
 	}
 
@@ -561,6 +563,117 @@ func TestNodeRegistryUI_CSVExport(t *testing.T) {
 	}
 	if !strings.Contains(rec.Header().Get("Content-Type"), "text/csv") {
 		t.Errorf("expected CSV Content-Type, got %s", rec.Header().Get("Content-Type"))
+	}
+	for _, value := range []string{"Categories", "model:Compute"} {
+		if !strings.Contains(rec.Body.String(), value) {
+			t.Errorf("CSV export does not contain %q", value)
+		}
+	}
+}
+
+func TestNodeRegistryUI_Categories(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.NewMaestroTestDB(t)
+	t.Cleanup(pool.Close)
+
+	store := NewNodeRegistryStore(pool, nil)
+	ui := newNoderegistryUI(store, nil)
+	nodes := []*DatacenterNode{
+		{
+			DatacenterNodeID: "node-001",
+			ClusterID:        "cluster-a",
+			Hostname:         "host-001",
+			Categories:       []string{"host", "model:Compute [Gen2]+"},
+		},
+		{
+			DatacenterNodeID: "node-002",
+			ClusterID:        "cluster-a",
+			Hostname:         "host-002",
+			Categories:       []string{"host", "model:Compute [Gen2]+ XL"},
+		},
+		{
+			DatacenterNodeID: "node-003",
+			ClusterID:        "cluster-a",
+			Hostname:         "host-003",
+		},
+		{
+			DatacenterNodeID: "node-004",
+			ClusterID:        "cluster-b",
+			Hostname:         "host-004",
+			Categories:       []string{"model:<Compute & More>"},
+		},
+	}
+	_, err := store.SetNodeIdentifiers(ctx, SetNodeIdentifiersArgs{
+		Nodes:      nodes,
+		SyncSource: SyncSourceDangerousInsert,
+	})
+	if err != nil {
+		t.Fatalf("SetNodeIdentifiers() failed: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	ui.registerRoutes(authz.NewAuthorizedMux(router.WithRouteTags(mux), authz.NewAllowAllAuthorizer()))
+	handler := routertest.WithContext("test-dc", "#000", staticurl.NoopProvider(), mux)
+
+	tests := []struct {
+		name       string
+		category   string
+		cluster    string
+		wantIDs    []string
+		wantBadges []string
+	}{
+		{
+			name:       "displays categories and retains uncategorized nodes",
+			wantIDs:    []string{"node-001", "node-002", "node-003", "node-004"},
+			wantBadges: []string{"host", "model:Compute [Gen2]+", "model:&lt;Compute &amp; More&gt;"},
+		},
+		{
+			name:       "matches the full category literally",
+			category:   "model:Compute [Gen2]+",
+			wantIDs:    []string{"node-001"},
+			wantBadges: []string{"host", "model:Compute [Gen2]+"},
+		},
+		{
+			name:     "does not match a partial category",
+			category: "model:Compute",
+		},
+		{
+			name:     "combines category and cluster filters",
+			category: "model:Compute [Gen2]+",
+			cluster:  "^cluster-b$",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/system/noderegistry", nil)
+			query := req.URL.Query()
+			query.Set("filter_categories", tt.category)
+			query.Set("filter_cluster_id", tt.cluster)
+			req.URL.RawQuery = query.Encode()
+			rec := httptest.NewRecorder()
+
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected status %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
+			}
+
+			body := rec.Body.String()
+			if !strings.Contains(body, `data-col-id="categories"`) {
+				t.Error("category column is missing")
+			}
+			for _, node := range nodes {
+				want := slices.Contains(tt.wantIDs, node.DatacenterNodeID)
+				if got := strings.Contains(body, node.DatacenterNodeID); got != want {
+					t.Errorf("node %q presence = %t, want %t", node.DatacenterNodeID, got, want)
+				}
+			}
+			for _, category := range tt.wantBadges {
+				if !strings.Contains(body, `<nve-badge color="blue-cobalt">`+category+`</nve-badge>`) {
+					t.Errorf("category badge %q is missing", category)
+				}
+			}
+		})
 	}
 }
 
