@@ -63,6 +63,7 @@ type Module struct {
 	execInPodFn                  temporalutil.ExecuteActivityFunc[execInPodArgs, execInPodResult]
 	deletePodFn                  temporalutil.ExecuteActivityFunc[deletePodArgs, deletePodResult]
 	listNodePodsFn               temporalutil.ExecuteActivityFunc[listNodePodsArgs, listNodePodsResult]
+	listPodsFn                   temporalutil.ExecuteActivityFunc[listPodsArgs, listPodsResult]
 	getSessionPodFn              temporalutil.ExecuteActivityFunc[getSessionPodArgs, getSessionPodResult]
 	listNodesFn                  temporalutil.ExecuteActivityFunc[listNodesArgs, listNodesResult]
 	getNodeFn                    temporalutil.ExecuteActivityFunc[getNodeArgs, getNodeResult]
@@ -162,6 +163,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 	km.execInPodFn = temporalutil.RegisterActivity(w, ModuleName, "exec_in_pod", acts.execInPod, execInPodTimeout, execInPodRetryPolicy)
 	km.deletePodFn = temporalutil.RegisterActivity(w, ModuleName, "delete_pod", acts.deletePod, temporalutil.DefaultFastTimeout)
 	km.listNodePodsFn = temporalutil.RegisterActivity(w, ModuleName, "list_node_pods", acts.listNodePods, temporalutil.DefaultFastTimeout)
+	km.listPodsFn = temporalutil.RegisterActivity(w, ModuleName, "list_pods", acts.listPods, temporalutil.DefaultFastTimeout)
 	km.getSessionPodFn = temporalutil.RegisterActivity(w, ModuleName, "get_session_pod", acts.getSessionPod, temporalutil.DefaultFastTimeout)
 
 	km.listNodesFn = temporalutil.RegisterActivity(w, ModuleName, "list_nodes", acts.listNodes, temporalutil.DefaultFastTimeout)
@@ -281,6 +283,8 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Result of executing a command in a pod via exec_in_pod", &ExecResult{}),
 		scriptrt.MakeStarType("Details about a Remediation Orchestrator session pod", &SessionPodDetail{}),
 		scriptrt.MakeStarType("List of session pods returned by list_session_pods", &SessionPodList{}),
+		scriptrt.MakeStarType("Details about any pod, including its labels", &PodDetail{}),
+		scriptrt.MakeStarType("List of pods returned by list_pods", &PodList{}),
 	}
 }
 
@@ -1162,6 +1166,35 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				return &SessionPodList{Pods: details}, nil
 			},
 		),
+		"list_pods": scriptrt.MakeStarFn(
+			"List pods in a namespace, optionally filtered by a label selector and a node. The cluster is the tenant's single configured cluster, never a parameter. Labels are not unique in Kubernetes, so callers select the pod they want from the result (e.g. via pod_handle).",
+			[]scriptrt.Param{
+				{Name: "namespace", Doc: "The namespace to list pods in."},
+				{Name: "label_selector", Doc: "A Kubernetes label selector (e.g. \"app=veracity,role=management\").", Optional: true, Default: ""},
+				{Name: "node", Doc: "Only list pods scheduled on this node.", Optional: true, Default: ""},
+				{Name: "limit", Doc: "Maximum number of pods to return. Must be positive. Defaults to 500.", Optional: true, Default: defaultListPodsLimit},
+			},
+			[]scriptrt.Return{
+				{Name: "pods", Doc: "PodList with a list of PodDetail objects."},
+			},
+			func(ctx workflow.Context, namespace, labelSelector, node string, limit int) (*PodList, error) {
+				cluster, err := m.tenantClusterName(ctx)
+				if err != nil {
+					return nil, err
+				}
+				result, err := m.listPodsFn(ctx, listPodsArgs{
+					ClusterName:   cluster,
+					Namespace:     namespace,
+					LabelSelector: labelSelector,
+					NodeName:      node,
+					Limit:         limit,
+				}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &PodList{Pods: result.Pods}, nil
+			},
+		),
 		"describe_pod": scriptrt.MakeStarFn(
 			"Get details about a pod.",
 			[]scriptrt.Param{
@@ -1513,6 +1546,61 @@ func (l *SessionPodList) Attrs() scriptrt.StarDict {
 	}
 }
 
+// defaultListPodsLimit is the list_pods limit when the caller gives none.
+const defaultListPodsLimit = 500
+
+// PodDetail is the Starlark-exposed type for any pod, not just pods this
+// module created. Unlike SessionPodDetail it carries the pod's labels, which
+// callers selecting by label need to pick one pod from several matches.
+type PodDetail struct {
+	Name      string
+	Namespace string
+	NodeName  string
+	Phase     string
+	Image     string
+	Labels    map[string]string
+	CreatedAt time.Time
+}
+
+func (p *PodDetail) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"name":       scriptrt.MakeStarValue("Pod name.", p.Name),
+		"namespace":  scriptrt.MakeStarValue("Pod namespace.", p.Namespace),
+		"node_name":  scriptrt.MakeStarValue("Node the pod is running on.", p.NodeName),
+		"phase":      scriptrt.MakeStarValue("Pod phase (Pending, Running, Succeeded, Failed).", p.Phase),
+		"image":      scriptrt.MakeStarValue("Container image.", p.Image),
+		"labels":     scriptrt.MakeStarValue("The pod's labels.", p.Labels),
+		"created_at": scriptrt.MakeStarValue("Pod creation timestamp.", p.CreatedAt),
+	}
+}
+
+// PodList is the Starlark-exposed result type for kubernetes.list_pods().
+type PodList struct {
+	Pods []*PodDetail
+}
+
+func (l *PodList) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"pods": scriptrt.MakeStarValue("List of pod details.", l.Pods),
+	}
+}
+
+func podDetailFromPod(p *coreV1.Pod) *PodDetail {
+	image := ""
+	if len(p.Spec.Containers) > 0 {
+		image = p.Spec.Containers[0].Image
+	}
+	return &PodDetail{
+		Name:      p.Name,
+		Namespace: p.Namespace,
+		NodeName:  p.Spec.NodeName,
+		Phase:     string(p.Status.Phase),
+		Image:     image,
+		Labels:    p.Labels,
+		CreatedAt: p.CreationTimestamp.Time,
+	}
+}
+
 func sessionPodDetailFromPod(p *coreV1.Pod) *SessionPodDetail {
 	image := ""
 	if len(p.Spec.Containers) > 0 {
@@ -1529,6 +1617,28 @@ func sessionPodDetailFromPod(p *coreV1.Pod) *SessionPodDetail {
 		Image:      image,
 		CreatedAt:  p.CreationTimestamp.Time,
 	}
+}
+
+// tenantClusterName resolves the tenant's single cluster without a caller
+// parameter: the one cluster_names entry when set, otherwise the one context
+// in the kubeconfig. Anything else is a config shape this builtin refuses,
+// since a multi-cluster tenant should be split into one tenant per cluster.
+func (m *Module) tenantClusterName(ctx workflow.Context) (string, error) {
+	clusterNames, err := m.config.GetClusterNames(ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(clusterNames) == 0 {
+		result, err := m.getClustersFromConfigFn(ctx, getClustersFromConfigArgs{}).Get(ctx)
+		if err != nil {
+			return "", err
+		}
+		clusterNames = result.Clusters
+	}
+	if len(clusterNames) != 1 {
+		return "", fmt.Errorf("the tenant must have exactly one kubernetes cluster; got %d", len(clusterNames))
+	}
+	return clusterNames[0], nil
 }
 
 // GetActivities returns the module's Activities for use as a TopologyProvider.

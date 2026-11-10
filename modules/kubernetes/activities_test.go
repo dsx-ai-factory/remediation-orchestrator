@@ -27,10 +27,14 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	temporalworker "go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
+	coreV1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -1484,6 +1488,144 @@ func TestSyncNodesAndTriggerContinuesAfterIdleBlockerReconcileError(t *testing.T
 	if !strings.Contains(result.Errors[0], "idle blocker reconcile") {
 		t.Fatalf("Errors[0] = %q, want idle blocker reconcile error", result.Errors[0])
 	}
+}
+
+func TestListPods(t *testing.T) {
+	newPod := func(name, namespace string, podLabels map[string]string) *coreV1.Pod {
+		return &coreV1.Pod{ObjectMeta: metaV1.ObjectMeta{Name: name, Namespace: namespace, Labels: podLabels}}
+	}
+	clientset := fake.NewSimpleClientset(
+		newPod("mgmt-pod", "veracity", map[string]string{"app": "veracity", "role": "management"}),
+		newPod("worker-pod", "veracity", map[string]string{"app": "veracity"}),
+		newPod("other-ns-pod", "default", map[string]string{"app": "veracity", "role": "management"}),
+	)
+	a := &Activities{
+		allowedClusterNames: newAllowedClusterNames([]string{"alpha"}),
+		clientsetFactory: func(string) (kubernetes.Interface, error) {
+			return clientset, nil
+		},
+	}
+
+	tests := []struct {
+		name      string
+		args      listPodsArgs
+		wantNames []string
+		wantErr   string
+	}{
+		{
+			name:      "matches label and namespace",
+			args:      listPodsArgs{ClusterName: "alpha", Namespace: "veracity", LabelSelector: "app=veracity,role=management", Limit: 100},
+			wantNames: []string{"mgmt-pod"},
+		},
+		{
+			name:      "matches several pods",
+			args:      listPodsArgs{ClusterName: "alpha", Namespace: "veracity", LabelSelector: "app=veracity", Limit: 100},
+			wantNames: []string{"mgmt-pod", "worker-pod"},
+		},
+		{
+			name:      "no matches",
+			args:      listPodsArgs{ClusterName: "alpha", Namespace: "veracity", LabelSelector: "role=unknown", Limit: 100},
+			wantNames: []string{},
+		},
+		{
+			name:    "empty namespace rejected",
+			args:    listPodsArgs{ClusterName: "alpha", Namespace: "", LabelSelector: "app=veracity"},
+			wantErr: "namespace must not be empty",
+		},
+		{
+			name:      "no filters lists the namespace",
+			args:      listPodsArgs{ClusterName: "alpha", Namespace: "veracity", Limit: 100},
+			wantNames: []string{"mgmt-pod", "worker-pod"},
+		},
+		{
+			name:    "negative limit rejected",
+			args:    listPodsArgs{ClusterName: "alpha", Namespace: "veracity", LabelSelector: "app=veracity", Limit: -1},
+			wantErr: "limit must be positive",
+		},
+		{
+			name:    "zero limit rejected",
+			args:    listPodsArgs{ClusterName: "alpha", Namespace: "veracity", LabelSelector: "app=veracity"},
+			wantErr: "limit must be positive",
+		},
+		{
+			name:    "invalid selector rejected",
+			args:    listPodsArgs{ClusterName: "alpha", Namespace: "veracity", LabelSelector: "=bad=", Limit: 100},
+			wantErr: "invalid label selector",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := a.listPods(t.Context(), tt.args)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("listPods() error = %v, want error containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("listPods() error = %v", err)
+			}
+			gotNames := make([]string, 0, len(result.Pods))
+			for _, p := range result.Pods {
+				gotNames = append(gotNames, p.Name)
+			}
+			slices.Sort(gotNames)
+			if !slices.Equal(gotNames, tt.wantNames) {
+				t.Fatalf("listPods() pods = %v, want %v", gotNames, tt.wantNames)
+			}
+		})
+	}
+
+	t.Run("limit trims the result", func(t *testing.T) {
+		result, err := a.listPods(t.Context(), listPodsArgs{
+			ClusterName: "alpha", Namespace: "veracity", LabelSelector: "app=veracity", Limit: 1,
+		})
+		if err != nil {
+			t.Fatalf("listPods() error = %v", err)
+		}
+		if len(result.Pods) != 1 {
+			t.Fatalf("listPods() returned %d pods, want 1", len(result.Pods))
+		}
+	})
+
+	t.Run("labels are returned", func(t *testing.T) {
+		result, err := a.listPods(t.Context(), listPodsArgs{
+			ClusterName: "alpha", Namespace: "veracity", LabelSelector: "role=management", Limit: 100,
+		})
+		if err != nil {
+			t.Fatalf("listPods() error = %v", err)
+		}
+		if len(result.Pods) != 1 || result.Pods[0].Labels["role"] != "management" {
+			t.Fatalf("listPods() pods = %+v, want one pod carrying the role=management label", result.Pods)
+		}
+	})
+
+	// The fake clientset ignores field selectors, so node filtering is
+	// asserted on the request here and on real behavior in the k3s
+	// integration test.
+	t.Run("node filter alone sets a field selector", func(t *testing.T) {
+		var gotFields string
+		filtered := fake.NewSimpleClientset(newPod("mgmt-pod", "veracity", map[string]string{"app": "veracity"}))
+		filtered.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+			gotFields = action.(k8stesting.ListAction).GetListRestrictions().Fields.String()
+			return false, nil, nil
+		})
+		a := &Activities{
+			allowedClusterNames: newAllowedClusterNames([]string{"alpha"}),
+			clientsetFactory: func(string) (kubernetes.Interface, error) {
+				return filtered, nil
+			},
+		}
+		_, err := a.listPods(t.Context(), listPodsArgs{
+			ClusterName: "alpha", Namespace: "veracity", NodeName: "node-a", Limit: 100,
+		})
+		if err != nil {
+			t.Fatalf("listPods() error = %v", err)
+		}
+		if gotFields != "spec.nodeName=node-a" {
+			t.Fatalf("field selector = %q, want %q", gotFields, "spec.nodeName=node-a")
+		}
+	})
 }
 
 func TestListCRsPages(t *testing.T) {

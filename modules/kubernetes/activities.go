@@ -29,6 +29,7 @@ import (
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
@@ -2082,6 +2083,89 @@ func (a *Activities) listNodePods(ctx context.Context, args listNodePodsArgs) (*
 	}
 
 	return &listNodePodsResult{Pods: podList.Items}, nil
+}
+
+type (
+	listPodsArgs struct {
+		ClusterName   string `json:"cluster_name"`
+		Namespace     string `json:"namespace"`
+		LabelSelector string `json:"label_selector"`
+		NodeName      string `json:"node_name"`
+		Limit         int    `json:"limit"`
+	}
+	listPodsResult struct {
+		Pods []*PodDetail `json:"pods"`
+	}
+)
+
+// errListPodsLimitReached stops the pager once the caller's limit is hit. It
+// never leaves listPods.
+var errListPodsLimitReached = errors.New("list_pods limit reached")
+
+// listPodsMaxPageSize caps how many pods one API request may return.
+const listPodsMaxPageSize = 2000
+
+// listPods lists pods in a namespace, optionally filtered by a label
+// selector and a node name. The namespace must be set because an empty one
+// means the whole cluster in client-go. The limit must be positive and caps
+// how many pods are returned. The list is paginated and projected to PodDetail to cap
+// worker memory and activity payload size.
+func (a *Activities) listPods(ctx context.Context, args listPodsArgs) (*listPodsResult, error) {
+	if args.Namespace == "" {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"namespace must not be empty",
+			nonRetryableErrorTypeInvalidArgs,
+			nil)
+	}
+	if args.Limit <= 0 {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"limit must be positive",
+			nonRetryableErrorTypeInvalidArgs,
+			nil)
+	}
+	selector, err := labels.Parse(args.LabelSelector)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("invalid label selector %q: %v", args.LabelSelector, err),
+			nonRetryableErrorTypeInvalidArgs,
+			nil)
+	}
+
+	clientset, err := a.ClientsetForContext(args.ClusterName)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get clientset: %w", err)
+	}
+
+	listOpts := metaV1.ListOptions{LabelSelector: selector.String()}
+	if args.NodeName != "" {
+		listOpts.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", args.NodeName).String()
+	}
+
+	pageSize := int64(listPodsMaxPageSize)
+	if int64(args.Limit) < pageSize {
+		pageSize = int64(args.Limit)
+	}
+
+	pods := make([]*PodDetail, 0)
+	listPager := &pager.ListPager{
+		PageFn: func(ctx context.Context, opts metaV1.ListOptions) (runtime.Object, error) {
+			return clientset.CoreV1().Pods(args.Namespace).List(ctx, opts)
+		},
+		PageSize:       pageSize,
+		PageBufferSize: 0,
+	}
+	listErr := listPager.EachListItem(ctx, listOpts, func(obj runtime.Object) error {
+		pods = append(pods, podDetailFromPod(obj.(*coreV1.Pod)))
+		if len(pods) >= args.Limit {
+			return errListPodsLimitReached
+		}
+		return nil
+	})
+	if listErr != nil && !errors.Is(listErr, errListPodsLimitReached) {
+		return nil, fmt.Errorf("couldn't list pods: %w", listErr)
+	}
+
+	return &listPodsResult{Pods: pods}, nil
 }
 
 type (
