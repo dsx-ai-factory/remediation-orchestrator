@@ -45,17 +45,6 @@ Nodes that repeatedly fail within a time window are flagged by the recidivism mo
 
 Alert on a rising recidivism count often indicates hardware that needs replacement rather than remediation.
 
-## Dependency Health
-
-Operators can register cluster-facing dependency probes in their scripts using `healthmonitor.register_dependency()`. Probe state is visible at `/dashboards/dependency` and emitted as:
-
-| Metric | Description |
-|--------|-------------|
-| `healthmonitor_total_probe_count` | Total probe executions, tagged by dependency and cluster |
-| `healthmonitor_probe_failure_count` | Failed probe executions |
-
-Use this to monitor connectivity to Slurm, BCM, or other cluster dependencies your scripts rely on.
-
 ## Escalation
 
 For platform-level signals (database, Temporal, API), see [Remediation Orchestrator Platform SLOs](./platform-slos.md).

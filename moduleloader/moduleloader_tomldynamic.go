@@ -33,8 +33,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/builtins"
 	causalgraphmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
@@ -48,8 +46,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/globals"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/healthmonitor"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/insights"
@@ -57,10 +53,8 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
-	maestromod "github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
@@ -83,12 +77,10 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/stringutils"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport"
 	temporalmod "github.com/dsx-ai-factory/remediation-orchestrator/modules/temporal"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/cspdiscovereddomainsstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/hostinventory"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/mcpserver"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
@@ -259,42 +251,6 @@ var moduleFamilies = []struct {
 	}},
 	{"bcm_", bcmModuleSpec},
 	{"llm", llmModuleSpec},
-	// jirasm and jsmassets keep each instance in a process-wide map keyed by
-	// module name, which reattaches clients to objects that crossed an
-	// activity boundary. Built per tenant, a second tenant with the same table
-	// name would replace the first one's entry, and the per-activity rebuilds
-	// would write the map concurrently.
-	// TODO: build them per tenant once that map is keyed by tenant and config
-	// instance and safe for concurrent use.
-	{"jirasm_", func(name string) ModuleSpecConstructor {
-		return NewModuleSpec(name, func(cfg *jirasm.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-			if err := infra.RequireCore(name); err != nil {
-				return nil, err
-			}
-			sm, sw, err := cfg.JiraClients()
-			if err != nil {
-				return nil, err
-			}
-			signalstoreMod, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
-			if err != nil {
-				return nil, err
-			}
-			m := infra.Maestro(w)
-			return jirasm.New(cfg, name, infra.Store, w, sm, sw, signalstoreMod, parsed.moduleConfig.Datacenter, m.GetEntrypoints, m.ExecuteWorkflowFromWorkflow)
-		})
-	}},
-	{"jsmassets_", func(name string) ModuleSpecConstructor {
-		return NewModuleSpec(name, func(cfg *jsmassets.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-			if err := infra.RequireCore(name); err != nil {
-				return nil, err
-			}
-			jsma, err := cfg.JiraAssetsClient()
-			if err != nil {
-				return nil, err
-			}
-			return jsmassets.New(cfg, name, w, jsma), nil
-		})
-	}},
 }
 
 // familySpecs returns one spec per configured table that belongs to a family,
@@ -505,18 +461,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		return nico.NewModule(cfg, w, nico.WithTenantWorkflowExecutor(infra.TenantWorkflowExecutor), nico.WithCallHomeDispatcher(infra.NICoCallHomeDispatcher))
 	}),
 
-	NewModuleSpec("modelrec", func(cfg *modelrec.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		llmMod, err := modules.LoadDependency[*llm.Module](l, cfg.LLMModuleName)
-		if err != nil {
-			return nil, err
-		}
-		objectstoreMod, err := modules.LoadDependency[*objectstore.Module](l, "objectstore")
-		if err != nil {
-			return nil, err
-		}
-		return modelrec.NewModule(cfg, llmMod, objectstoreMod, infra.Pool, w)
-	}),
-
 	NewModuleSpec(agent.ModuleName, func(cfg *agent.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		llmMod, err := modules.LoadDependency[*llm.Module](l, llm.ModuleName)
 		if err != nil {
@@ -599,9 +543,8 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 		}
 		// TODO: give nautobot's callback launcher an activity-context task queue
 		// fallback. w.TaskQueue() is empty under the capturing worker and the
-		// launcher uses it for client-side workflow starts, the defect that keeps
-		// truant, grafana and forge single-tenant. The rest of the module works,
-		// so the spec stays.
+		// launcher uses it for client-side workflow starts. The rest of the module
+		// works, so the spec stays.
 		return nautobot.NewModule(cfg, w, infra.Store, infra.Pool, w.TaskQueue(), executeWorkflow, executeFnForScript)
 	}),
 
@@ -911,64 +854,6 @@ var defaultModuleSpecConstructors = []ModuleSpecConstructor{
 
 	NewAlwaysLoadedModuleSpec("cycletracker", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
 		return cycletracker.NewModule(), nil
-	}),
-
-	NewAlwaysLoadedModuleSpec("healthmonitor", func(parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if err := infra.RequireCore("healthmonitor"); err != nil {
-			return nil, err
-		}
-		m := infra.Core
-		return healthmonitor.NewModule(
-			w,
-			m.Client,
-			infra.Store,
-			m.GetEntrypoints,
-			m.ExecuteChildWorkflow,
-			m.QueryWorkflowResult,
-			infra.Logger,
-			parsed.moduleConfig.TemporalUIBaseURL,
-			infra.TenantWorkflowExecutor,
-			identity.TenantIdentity{
-				TenantUUID: tenant.DefaultTenantUUID.String(),
-				TenantID:   tenant.DefaultTenantID,
-			},
-		)
-	}),
-
-	NewModuleSpec("grafana", func(cfg *grafana.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if err := infra.RequireCore("grafana"); err != nil {
-			return nil, err
-		}
-		return grafana.NewModule(cfg, infra.Store, w.TaskQueue(), infra.Core.ExecuteWorkflow)
-	}),
-
-	NewModuleSpec("truant", func(cfg *truant.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if err := infra.RequireCore("truant"); err != nil {
-			return nil, err
-		}
-		slurmMod, _, err := modules.LoadOptionalDependency[*slurm.Module](l, "slurm")
-		if err != nil {
-			return nil, err
-		}
-		if fc := cfg.FactCheckActionHandlerConfig; fc != nil && fc.Enabled && slurmMod != nil && fc.ClusterID != slurmMod.GetClusterID() {
-			return nil, fmt.Errorf("truant fact_check cluster_id (%s) must match the slurm module cluster ID (%s)", fc.ClusterID, slurmMod.GetClusterID())
-		}
-		metricsMod, err := modules.LoadDependency[*metrics.Module](l, "metrics")
-		if err != nil {
-			return nil, err
-		}
-		return truant.NewModule(cfg, w, infra.Store, w.TaskQueue(), infra.Core.ExecuteWorkflow, slurmMod, metricsMod, parsed.moduleConfig.Datacenter)
-	}),
-
-	NewModuleSpec("maestro", func(cfg *maestromod.ModuleConfig, parsed *ParsedTOMLConfig, infra ModuleInfra, l *modules.Loader, w worker.Worker) (scriptrt.Module, error) {
-		if err := infra.RequireCore("maestro"); err != nil {
-			return nil, err
-		}
-		signalstoreMod, err := modules.LoadDependency[*signalstoremod.Module](l, signalstoremod.ModuleName)
-		if err != nil {
-			return nil, err
-		}
-		return maestromod.NewModule(cfg, infra.Store, w, signalstoreMod, infra.Core)
 	}),
 }
 

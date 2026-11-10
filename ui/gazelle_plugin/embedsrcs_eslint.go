@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	languageName  = "maestro_embedsrcs_eslint"
-	jsLibraryKind = "js_library"
-	jsLoad        = "@aspect_rules_js//js:defs.bzl"
+	languageName      = "maestro_embedsrcs_eslint"
+	jsLibraryKind     = "js_library"
+	jsLoad            = "@aspect_rules_js//js:defs.bzl"
+	tailwindDirective = "embedsrcs_tailwind"
 )
 
 func NewLanguage() language.Language {
@@ -54,10 +55,19 @@ func (e *embedsrcsLang) CheckFlags(fs *flag.FlagSet, c *config.Config) error {
 }
 
 func (e *embedsrcsLang) KnownDirectives() []string {
-	return nil
+	return []string{tailwindDirective}
 }
 
-func (e *embedsrcsLang) Configure(c *config.Config, rel string, f *rule.File) {}
+func (e *embedsrcsLang) Configure(c *config.Config, rel string, f *rule.File) {
+	if f == nil {
+		return
+	}
+	for _, d := range f.Directives {
+		if d.Key == tailwindDirective {
+			c.Exts[tailwindDirective] = d.Value
+		}
+	}
+}
 
 func (e *embedsrcsLang) GenerateRules(args language.GenerateArgs) language.GenerateResult {
 	var gen []*rule.Rule
@@ -86,7 +96,11 @@ func (e *embedsrcsLang) GenerateRules(args language.GenerateArgs) language.Gener
 		jsLib := rule.NewRule(jsLibraryKind, jsLibName)
 		jsLib.SetAttr("srcs", []string{":" + templateFilegroup})
 		jsLib.SetAttr("visibility", []string{"//visibility:public"})
-		jsLib.SetAttr("deps", []string{"//sdk/staticfiles:tailwind_srcs_js_library"})
+		tailwind := "//sdk/staticfiles:tailwind_srcs_js_library"
+		if configured, ok := args.Config.Exts[tailwindDirective].(string); ok {
+			tailwind = configured
+		}
+		jsLib.SetAttr("deps", []string{tailwind})
 
 		gen = append(gen, jsLib)
 		imports = append(imports, nil)

@@ -4,6 +4,7 @@
 load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@aspect_rules_js//js:defs.bzl", "js_library")
 load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "moduleloader",
@@ -28,8 +29,6 @@ go_library(
         "//modules/analysis",
         "//modules/archive",
         "//modules/atlassian/jira",
-        "//modules/atlassian/jirasm",
-        "//modules/atlassian/jsmassets",
         "//modules/bcm",
         "//modules/builtins",
         "//modules/causalgraph",
@@ -43,8 +42,6 @@ go_library(
         "//modules/filetransfer",
         "//modules/gcp",
         "//modules/globals",
-        "//modules/grafana",
-        "//modules/healthmonitor",
         "//modules/history",
         "//modules/http",
         "//modules/insights",
@@ -52,10 +49,8 @@ go_library(
         "//modules/kv",
         "//modules/lakehouse",
         "//modules/llm",
-        "//modules/maestro",
         "//modules/messaging",
         "//modules/metrics",
-        "//modules/modelrec",
         "//modules/monitor",
         "//modules/mqtt",
         "//modules/nautobot",
@@ -78,7 +73,6 @@ go_library(
         "//modules/stringutils",
         "//modules/teleport",
         "//modules/temporal",
-        "//modules/truant",
         "//sdk/auth/authz",
         "//sdk/auth/rbac",
         "//sdk/core",
@@ -132,4 +126,11 @@ js_library(
     srcs = [":templates"],
     visibility = ["//visibility:public"],
     deps = ["//sdk/staticfiles:tailwind_srcs_js_library"],
+)
+
+go_test(
+    name = "moduleloader_test",
+    srcs = ["public_modules_test.go"],
+    embed = [":moduleloader"],
+    deps = ["//modules/all"],
 )

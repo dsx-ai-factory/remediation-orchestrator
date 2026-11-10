@@ -18,8 +18,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jirasm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jsmassets"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/bcm"
 	causalgraphmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/causalgraph"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/claim"
@@ -28,7 +26,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/filetransfer"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/gcp"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/grafana"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/history"
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/insights"
@@ -36,8 +33,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/maestro"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/modelrec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/mqtt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nautobot"
@@ -56,7 +51,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slack"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/truant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -240,7 +234,6 @@ var staticModuleConfigValidators = map[string]moduleConfigValidator{
 	"filetransfer":                validateModuleConfig[filetransfer.ModuleConfig],
 	"enroot":                      validateModuleConfig[enroot.ModuleConfig],
 	"insights":                    validateModuleConfig[insights.ModuleConfig],
-	"grafana":                     validateModuleConfig[grafana.ModuleConfig],
 	"ocicompute":                  validateModuleConfig[ocicompute.ModuleConfig],
 	"nico":                        validateModuleConfig[nico.ModuleConfig],
 	"gcp":                         validateModuleConfig[gcp.ModuleConfig],
@@ -251,16 +244,13 @@ var staticModuleConfigValidators = map[string]moduleConfigValidator{
 	"syncnoderegistry":            validateModuleConfig[syncnoderegistry.ModuleConfig],
 	"monitor":                     validateModuleConfig[monitor.ModuleConfig],
 	"causalgraph":                 validateModuleConfig[causalgraphmodule.ModuleConfig],
-	"modelrec":                    validateModuleConfig[modelrec.ModuleConfig],
 	"analysis":                    validateModuleConfig[analysis.ModuleConfig],
 	"providerrecidivism":          validateModuleConfig[providerrecidivism.ModuleConfig],
 	"agent":                       validateModuleConfig[agent.ModuleConfig],
-	"truant":                      validateModuleConfig[truant.ModuleConfig],
 	"http":                        validateModuleConfig[httpmodule.ModuleConfig],
 	"kv":                          validateModuleConfig[kv.ModuleConfig],
 	"jira":                        validateModuleConfig[jira.ModuleConfig],
 	"teleport":                    validateModuleConfig[teleport.ModuleConfig],
-	"maestro":                     validateModuleConfig[maestro.ModuleConfig],
 }
 
 // staticModulePrefixValidators covers the named-instance families
@@ -271,8 +261,6 @@ var staticModulePrefixValidators = []struct {
 	validate moduleConfigValidator
 }{
 	{prefix: "objectstore_", validate: validateModuleConfig[objectstore.ModuleConfig]},
-	{prefix: "jirasm_", validate: validateModuleConfig[jirasm.ModuleConfig]},
-	{prefix: "jsmassets_", validate: validateModuleConfig[jsmassets.ModuleConfig]},
 	{prefix: "bcm_", validate: validateModuleConfig[bcm.ModuleConfig]},
 	{prefix: "llm", validate: validateModuleConfig[llm.ModuleConfig]},
 }

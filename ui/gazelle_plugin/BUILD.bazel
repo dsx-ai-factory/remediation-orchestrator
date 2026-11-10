@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
 
 go_library(
     name = "gazelle_plugin",
@@ -14,6 +15,17 @@ go_library(
         "@gazelle//language",
         "@gazelle//repo",
         "@gazelle//resolve",
+        "@gazelle//rule",
+    ],
+)
+
+go_test(
+    name = "gazelle_plugin_test",
+    srcs = ["embedsrcs_eslint_test.go"],
+    embed = [":gazelle_plugin"],
+    deps = [
+        "@gazelle//config",
+        "@gazelle//language",
         "@gazelle//rule",
     ],
 )
