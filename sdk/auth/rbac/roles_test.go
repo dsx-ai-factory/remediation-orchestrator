@@ -408,9 +408,9 @@ func TestRoleScopeCompleteness(t *testing.T) {
 		}
 	})
 
-	t.Run("maintainer has every scope except workflow:terminate, tenant:write, and site:admin", func(t *testing.T) {
+	t.Run("maintainer has every scope except workflow:terminate, tenant:write, screentest:delete, and site:admin", func(t *testing.T) {
 		for _, scope := range AllScopes {
-			if scope == ScopeWorkflowTerminate || scope == ScopeTenantWrite || scope == ScopeSiteAdmin {
+			if scope == ScopeWorkflowTerminate || scope == ScopeTenantWrite || scope == ScopeScreentestDelete || scope == ScopeSiteAdmin {
 				if RoleMaintainer.Scopes[scope] {
 					t.Errorf("maintainer role should not have scope %s", scope)
 				}
@@ -440,6 +440,9 @@ func TestRoleScopeCompleteness(t *testing.T) {
 			ScopeMCPRead:           true,
 			ScopeNodeView:          true,
 			ScopeUserPreferences:   true,
+			ScopeScreentestView:    true,
+			ScopeScreentestManage:  true,
+			ScopeScreentestIngest:  true,
 		}
 		for _, scope := range AllScopes {
 			if operatorExpected[scope] && !RoleOperator.Scopes[scope] {
@@ -465,6 +468,7 @@ func TestRoleScopeCompleteness(t *testing.T) {
 			ScopeNodeView:        true,
 			ScopeTenantList:      true,
 			ScopeUserPreferences: true,
+			ScopeScreentestView:  true,
 		}
 		for _, scope := range AllScopes {
 			if viewerExpected[scope] && !RoleViewer.Scopes[scope] {
@@ -556,42 +560,6 @@ func TestScriptScopeAssignment(t *testing.T) {
 			t.Error("operator should not have script:admin")
 		}
 	})
-}
-
-func TestRegisterScope(t *testing.T) {
-	const scope = "test:module-manage"
-
-	originalScopes := append([]string(nil), AllScopes...)
-	originalRegistered := registeredExtra
-	registeredExtra = map[string]bool{}
-	t.Cleanup(func() {
-		AllScopes = originalScopes
-		registeredExtra = originalRegistered
-		for _, role := range roleHierarchy {
-			delete(role.Scopes, scope)
-		}
-	})
-
-	RegisterScope(scope, RoleOperator)
-	RegisterScope(scope, RoleOperator)
-
-	if RoleNoAccess.Scopes[scope] {
-		t.Error("no-access should never receive module-defined scopes")
-	}
-	if RoleViewer.Scopes[scope] {
-		t.Error("viewer should not receive an operator scope")
-	}
-	for _, role := range []Role{RoleOperator, RoleMaintainer, RoleAdmin} {
-		if !role.Scopes[scope] {
-			t.Errorf("%s should receive an operator scope", role.Name)
-		}
-	}
-	if len(AllScopes) != len(originalScopes)+1 {
-		t.Fatalf("AllScopes length = %d, want %d", len(AllScopes), len(originalScopes)+1)
-	}
-	if got := AllScopes[len(AllScopes)-1]; got != scope {
-		t.Errorf("last scope = %q, want %q", got, scope)
-	}
 }
 
 // Tenant config is hand-edited TOML, so a role name only counts as unknown

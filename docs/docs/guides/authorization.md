@@ -42,10 +42,10 @@ Use the least-privileged role that supports the identity's work. The human roles
 | --- | --- | --- |
 | `no-access` | Deny tenant access unless an explicit mapping grants a role. Per-tenant opt-in; the platform default stays `viewer`. | No scopes |
 | `script-uploader` | Let automated delivery plan and deploy script bundles. | `script:read`, `script:write`, `script:delete` |
-| `viewer` | Observe workflow, node, and configuration state. | `slurm:view`, `workflow:list`, `workflow:view`, `script:read`, `indexer:read`, `repl:read`, `featureflag:read`, `signals:read`, `mcp:read`, `node:view` |
-| `operator` | Start and manage routine workflow activity. | `workflow:operate`, `repl:write`, `tenant:read`, `featureflag:update` |
+| `viewer` | Observe workflow, node, and configuration state. | `slurm:view`, `workflow:list`, `workflow:view`, `script:read`, `indexer:read`, `repl:read`, `featureflag:read`, `signals:read`, `mcp:read`, `node:view`, `screentest:view` |
+| `operator` | Start and manage routine workflow activity. | `workflow:operate`, `repl:write`, `tenant:read`, `featureflag:update`, `screentest:manage`, `screentest:ingest` |
 | `maintainer` | Maintain scripts and workflow settings. | `workflow:admin`, `script:write`, `script:admin`, `script:delete`, `indexer:write`, `featureflag:admin`, `signals:write`, `slurm:rack_admin` |
-| `admin` | Perform tenant-level configuration changes and terminate workflows. | `workflow:terminate`, `tenant:write` |
+| `admin` | Perform tenant-level configuration changes and terminate workflows. | `workflow:terminate`, `tenant:write`, `screentest:delete` |
 
 For example, a `maintainer` has every `viewer` and `operator` scope in addition to the scopes listed for `maintainer`.
 
@@ -83,8 +83,10 @@ Scopes identify the permission required by an action. The following table lists 
 | Slurm | `slurm:rack_admin` | Maintainer | Update Slurm rack metadata. |
 | MCP | `mcp:read` | Viewer | Use read-only MCP tools. |
 | Nodes | `node:view` | Viewer | View node monitoring, history, and insights. |
-
-Modules can add scopes. A module-defined scope is granted to its configured minimum role and every more-privileged built-in role.
+| Screen tests | `screentest:view` | Viewer | View screen tests, test results, and acceptance and fitness data. |
+| Screen tests | `screentest:manage` | Operator | Start and cancel screen tests, and edit their tags, overrides, notes, and notifications. |
+| Screen tests | `screentest:ingest` | Operator | Post test results, dispatches, fitness policies, and fitness decisions. |
+| Screen tests | `screentest:delete` | Admin | Delete a kept test result record. |
 
 ## Site Admin
 

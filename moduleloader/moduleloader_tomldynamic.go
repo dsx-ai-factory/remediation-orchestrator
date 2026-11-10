@@ -421,7 +421,6 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 	}
 	authMux := authz.NewAuthorizedMux(router.WithRouteTags(httpMux), authorizer)
 	mods := moduleMapFromFeatures(tenantRuntime.Features)
-	registerModuleScopes(mods)
 	registerModuleRoutes(authMux, mods)
 	registerDisabledModulePages(authMux, mods)
 

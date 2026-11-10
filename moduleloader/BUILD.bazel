@@ -26,7 +26,6 @@ go_library(
         "//modules",
         "//modules/temporal",
         "//sdk/auth/authz",
-        "//sdk/auth/rbac",
         "//sdk/core",
         "//sdk/hostinventory",
         "//sdk/htmlutil",

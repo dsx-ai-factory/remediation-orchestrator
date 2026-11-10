@@ -16,7 +16,6 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
@@ -29,10 +28,6 @@ var DynamicLoading bool
 
 type scopedRouteProvider interface {
 	RegisterAuthorizedRoutes(*authz.AuthorizedMux)
-}
-
-type scopeContributor interface {
-	ScopeGrants() []rbac.ScopeGrant
 }
 
 // clusterIDSource is a module config that names the deployment's cluster.
@@ -53,18 +48,6 @@ func registerModuleRoutes(authMux *authz.AuthorizedMux, mods map[string]scriptrt
 	for _, mod := range mods {
 		if scoped, ok := mod.(scopedRouteProvider); ok {
 			scoped.RegisterAuthorizedRoutes(authMux)
-		}
-	}
-}
-
-func registerModuleScopes(mods map[string]scriptrt.Module) {
-	for _, mod := range mods {
-		contributor, ok := mod.(scopeContributor)
-		if !ok {
-			continue
-		}
-		for _, grant := range contributor.ScopeGrants() {
-			rbac.RegisterScope(grant.Scope, grant.MinRole)
 		}
 	}
 }
@@ -201,8 +184,8 @@ func loadStaticModules(specs []modules.ModuleSpec) ([]modules.ModuleFeatures, er
 
 // NewModulesFromParsedTOMLConfig builds the single-tenant module set from the
 // same spec list the dynamic loader uses, against the process worker and
-// Maestro, then wires routes, scopes, file sources, materialized views,
-// persistent workflows and the UI registry, which stay process-wide.
+// Maestro, then wires routes, file sources, materialized views, persistent
+// workflows and the UI registry, which stay process-wide.
 func NewModulesFromParsedTOMLConfig(
 	ctx context.Context,
 	parsedTOMLConfig *ParsedTOMLConfig,
@@ -272,7 +255,6 @@ func NewModulesFromParsedTOMLConfig(
 		options = append(options, scriptrt.WithModule(features.Name, features.Module))
 	}
 
-	registerModuleScopes(mods)
 	registerModuleRoutes(authMux, mods)
 	registerFileSources(mods)
 

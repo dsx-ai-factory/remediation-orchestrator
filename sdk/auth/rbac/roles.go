@@ -69,6 +69,11 @@ const (
 	ScopeNodeView = "node:view" // view node monitoring, history, and insights
 	// Personal table settings are available to every authenticated viewer.
 	ScopeUserPreferences = "user:preferences"
+	// Screentest scopes
+	ScopeScreentestView   = "screentest:view"   // view screen tests, test results, and acceptance and fitness data
+	ScopeScreentestManage = "screentest:manage" // start and cancel screen tests, and edit their tags, overrides, notes and notifications
+	ScopeScreentestIngest = "screentest:ingest" // post test results, dispatches, fitness policies and fitness decisions
+	ScopeScreentestDelete = "screentest:delete" // delete a kept test result record
 )
 
 // AllScopes is the canonical list of every authorization scope. Adding a new
@@ -101,19 +106,16 @@ var AllScopes = []string{
 	ScopeMCPRead,
 	ScopeNodeView,
 	ScopeUserPreferences,
+	ScopeScreentestView,
+	ScopeScreentestManage,
+	ScopeScreentestIngest,
+	ScopeScreentestDelete,
 }
 
 // Role represents a named set of authorization scopes.
 type Role struct {
 	Name   string
 	Scopes map[string]bool
-}
-
-// ScopeGrant describes a module-defined scope and the least-privileged role
-// that should receive it.
-type ScopeGrant struct {
-	Scope   string
-	MinRole Role
 }
 
 // mergeScopes returns a new scope set containing every scope in base plus any
@@ -138,14 +140,13 @@ var (
 	// RoleNoAccess is an explicit deny-by-default role, intended as the
 	// default_role for tenants that opt into lockdown: callers whose claims
 	// match no mapping get no scopes at all. It intentionally sits outside
-	// roleHierarchy so neither built-in inheritance nor module scope
-	// registration can grant it permissions.
+	// the role hierarchy so built-in inheritance cannot grant it permissions.
 	RoleNoAccess = Role{
 		Name:   "no-access",
 		Scopes: map[string]bool{},
 	}
 
-	// RoleScriptUploader is intentionally outside roleHierarchy so CI can
+	// RoleScriptUploader is intentionally outside the role hierarchy so CI can
 	// manage script bundles without inheriting unrelated human permissions.
 	RoleScriptUploader = Role{
 		Name: "script-uploader",
@@ -171,6 +172,7 @@ var (
 			ScopeNodeView,
 			ScopeTenantList,
 			ScopeUserPreferences,
+			ScopeScreentestView,
 		),
 	}
 
@@ -181,6 +183,8 @@ var (
 			ScopeREPLWrite,
 			ScopeTenantRead,
 			ScopeFeatureFlagUpdate,
+			ScopeScreentestManage,
+			ScopeScreentestIngest,
 		),
 	}
 
@@ -203,6 +207,7 @@ var (
 		Scopes: mergeScopes(RoleMaintainer.Scopes,
 			ScopeWorkflowTerminate,
 			ScopeTenantWrite,
+			ScopeScreentestDelete,
 		),
 	}
 
@@ -212,31 +217,6 @@ var (
 	// this, since the allow-all authorizer short-circuits before role lookup.
 	DefaultRole = RoleNoAccess
 )
-
-var (
-	roleHierarchy   = []Role{RoleViewer, RoleOperator, RoleMaintainer, RoleAdmin}
-	registeredExtra = map[string]bool{}
-)
-
-// RegisterScope adds a module-defined scope to the built-in role hierarchy.
-// It mutates startup-owned package state and is not safe for concurrent use.
-func RegisterScope(scope string, minRole Role) {
-	if registeredExtra[scope] {
-		return
-	}
-	registeredExtra[scope] = true
-	AllScopes = append(AllScopes, scope)
-
-	grant := false
-	for _, role := range roleHierarchy {
-		if role.Name == minRole.Name {
-			grant = true
-		}
-		if grant {
-			role.Scopes[scope] = true
-		}
-	}
-}
 
 // builtinRoles maps role name strings to their Role definitions.
 var builtinRoles = map[string]Role{

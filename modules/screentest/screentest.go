@@ -57,8 +57,8 @@ import (
 )
 
 const (
-	ScopeScreentestView   = "screentest:view"
-	ScopeScreentestManage = "screentest:manage"
+	ScopeScreentestView   = rbac.ScopeScreentestView
+	ScopeScreentestManage = rbac.ScopeScreentestManage
 )
 
 // ResultsStoreProvider defines the interface for reading screen test results.
@@ -790,14 +790,6 @@ type ScreentestWorkflowOperations interface {
 	GetEntrypoint(workflow.Context, scriptrt.EntrypointType, string, string) (*scriptrt.Entrypoint, error)
 	ExecuteFn(context.Context, *starlark.Function, map[string]any) (*scriptrt.ExecuteHandle, error)
 	GetEntrypointsByScriptID(workflow.Context, uuid.UUID, scriptrt.EntrypointType) ([]*scriptrt.Entrypoint, error)
-}
-
-// ScopeGrants declares the permissions supplied by the screentest module.
-func (m *Module) ScopeGrants() []rbac.ScopeGrant {
-	return []rbac.ScopeGrant{
-		{Scope: ScopeScreentestView, MinRole: rbac.RoleViewer},
-		{Scope: ScopeScreentestManage, MinRole: rbac.RoleOperator},
-	}
 }
 
 // Module is the screentest module for multi-rack screen testing
