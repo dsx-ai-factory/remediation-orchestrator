@@ -62,7 +62,10 @@ go_test(
         "review_regression_test.go",
         "runner_test.go",
     ],
+    # Go must print its goroutine dump before Bazel stops the test at five minutes.
+    args = ["-test.timeout=240s"],
     embed = [":dpulivetest"],
+    use_default_xunit_viewer = True,
     deps = [
         "//modules/mqtt",
         "//modules/nico",
