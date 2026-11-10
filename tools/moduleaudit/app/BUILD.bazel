@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_test")
+
+go_library(
+    name = "app",
+    srcs = [
+        "audit.go",
+        "render.go",
+        "run.go",
+    ],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/tools/moduleaudit/app",
+    visibility = ["//visibility:public"],
+    deps = ["//sdk/analysis/passes/constructorcheck"],
+)
+
+go_test(
+    name = "app_test",
+    srcs = [
+        "audit_test.go",
+        "run_test.go",
+    ],
+    embed = [":app"],
+)
