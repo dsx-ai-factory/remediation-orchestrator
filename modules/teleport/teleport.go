@@ -72,7 +72,11 @@ func NewModule(config *ModuleConfig, w worker.Worker, metricsModule *metrics.Mod
 
 // Doc returns the documentation for the module.
 func (m *Module) Doc() string {
-	return "This module provides utilities for interacting with Teleport."
+	return "This module provides utilities for interacting with Teleport.\n\n" +
+		"When knowledge graph sync is enabled, each sync treats the discovered nodes as the " +
+		"complete set of Teleport facts for the tenant. Nodes that are no longer discovered, " +
+		"including every node when discovery returns none, are closed and remain queryable " +
+		"as history. Facts from other systems and other tenants are not changed."
 }
 
 // StarTypes returns the Starlark types exposed by this module.

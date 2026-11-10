@@ -21,6 +21,7 @@ const (
 	KnowledgeGraphSyncScheduleID   = "teleport-sync-knowledge-graph"
 
 	knowledgeGraphSyncInterval = 5 * time.Minute
+	knowledgeGraphSystem       = "teleport"
 )
 
 type (
@@ -52,7 +53,7 @@ func nodesToFacts(nodes []*Node, allowedLabels []string) []*knowledge.Fact {
 			}
 		}
 		facts = append(facts, &knowledge.Fact{
-			System:     "teleport",
+			System:     knowledgeGraphSystem,
 			SystemKey:  node.Name,
 			Properties: properties,
 		})
@@ -65,7 +66,9 @@ func (a *activities) insertKnowledgeGraphFacts(ctx context.Context, kg knowledge
 		return &insertKnowledgeGraphFactsResult{}, nil
 	}
 	facts := nodesToFacts(args.Nodes, a.config.effectivePropertyLabels())
-	if _, err := kg.Insert(ctx, facts, knowledge.WithFullSnapshot()); err != nil {
+	// Scope the snapshot to the Teleport system so an empty discovery result
+	// still closes this tenant's current Teleport facts.
+	if _, err := kg.Insert(ctx, facts, knowledge.WithFullSnapshotSystem(knowledgeGraphSystem)); err != nil {
 		return nil, fmt.Errorf("failed to insert facts: %w", err)
 	}
 	return &insertKnowledgeGraphFactsResult{}, nil

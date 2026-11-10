@@ -6,9 +6,11 @@ package teleport
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/knowledge"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 // makeNode builds a Node for use in tests.
@@ -291,5 +293,86 @@ func TestInsertKnowledgeGraphFacts_NodePath(t *testing.T) {
 	}
 	if !hasProp(facts[0], "hostname", "dgx-001") {
 		t.Errorf("expected hostname property 'dgx-001'")
+	}
+}
+
+// TestSyncKnowledgeGraph_EmptySnapshotClosesTeleportFacts verifies that an
+// empty discovery result passed through the activity closes the tenant's
+// current Teleport facts while leaving other systems, other tenants, and
+// history untouched.
+func TestSyncKnowledgeGraph_EmptySnapshotClosesTeleportFacts(t *testing.T) {
+	pool := dbtest.NewMaestroTestDB(t)
+	kg := knowledge.New(pool)
+	a := &activities{}
+	tenantA := tenantcontext.WithTenantUUIDInContext(t.Context(), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+	tenantB := tenantcontext.WithTenantUUIDInContext(t.Context(), "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
+
+	query := func(ctx context.Context, q *knowledge.Query) []*knowledge.Fact {
+		t.Helper()
+		seq, _, err := kg.Query(ctx, q)
+		if err != nil {
+			t.Fatalf("Query failed: %v", err)
+		}
+		var facts []*knowledge.Fact
+		for fact, err := range seq {
+			if err != nil {
+				t.Fatalf("query iteration failed: %v", err)
+			}
+			facts = append(facts, fact)
+		}
+		return facts
+	}
+	one := func(ctx context.Context, system string) *knowledge.Fact {
+		t.Helper()
+		facts := query(ctx, &knowledge.Query{System: system})
+		if len(facts) != 1 || facts[0].SystemKey != "uuid-001" || facts[0].ValidTo != nil {
+			t.Fatalf("expected one current %s fact for uuid-001, got %d facts", system, len(facts))
+		}
+		return facts[0]
+	}
+
+	for _, ctx := range []context.Context{tenantA, tenantB} {
+		_, err := a.insertKnowledgeGraphFacts(ctx, kg, insertKnowledgeGraphFactsArgs{
+			Nodes: []*Node{makeNode("uuid-001", "dgx-001", "", nil)},
+		})
+		if err != nil {
+			t.Fatalf("nonempty activity failed: %v", err)
+		}
+	}
+	if _, err := kg.Insert(tenantA, []*knowledge.Fact{{System: "other", SystemKey: "uuid-001"}}); err != nil {
+		t.Fatalf("insert other system failed: %v", err)
+	}
+	initial := one(tenantA, "teleport")
+	other := one(tenantA, "other")
+	secondTenant := one(tenantB, "teleport")
+	historicalQuery := &knowledge.Query{
+		System: "teleport", SystemKeys: []string{"uuid-001"}, ValidAt: &initial.ValidFrom,
+	}
+
+	var closedAt *time.Time
+	for round := range 2 {
+		if _, err := a.insertKnowledgeGraphFacts(tenantA, kg, insertKnowledgeGraphFactsArgs{Nodes: []*Node{}}); err != nil {
+			t.Fatalf("empty activity round %d failed: %v", round, err)
+		}
+		if facts := query(tenantA, &knowledge.Query{System: "teleport"}); len(facts) != 0 {
+			t.Fatalf("round %d: expected no current tenant A teleport facts, got %d", round, len(facts))
+		}
+		if got := one(tenantA, "other"); got.ID != other.ID || !got.ValidFrom.Equal(other.ValidFrom) {
+			t.Fatalf("round %d: other-system fact changed", round)
+		}
+		if got := one(tenantB, "teleport"); got.ID != secondTenant.ID || !got.ValidFrom.Equal(secondTenant.ValidFrom) {
+			t.Fatalf("round %d: other-tenant fact changed", round)
+		}
+		history := query(tenantA, historicalQuery)
+		if len(history) != 1 || history[0].ID != initial.ID || history[0].ValidTo == nil {
+			t.Fatalf("round %d: expected original fact to be retained as closed history, got %d facts", round, len(history))
+		}
+		if !history[0].ValidFrom.Equal(initial.ValidFrom) {
+			t.Fatalf("round %d: historical start changed", round)
+		}
+		if closedAt != nil && !history[0].ValidTo.Equal(*closedAt) {
+			t.Fatalf("round %d: repeated empty snapshot changed closure time from %v to %v", round, *closedAt, *history[0].ValidTo)
+		}
+		closedAt = history[0].ValidTo
 	}
 }
