@@ -71,7 +71,7 @@ Scopes identify the permission required by an action. The following table lists 
 | Indexer | `indexer:read` | Viewer | View indexed data. |
 | Indexer | `indexer:write` | Maintainer | Change indexed data. |
 | REPL | `repl:read` | Viewer | View REPL content. |
-| REPL | `repl:write` | Operator | Run REPL actions. |
+| REPL | `repl:write` | Operator | Run REPL actions. Only the user who started a session can send code to it, cancel its cells or rename it. |
 | Tenants | `tenant:read` | Operator | View tenant information. |
 | Tenants | `tenant:write` | Admin | Update an existing tenant's configuration. |
 | Feature flags | `featureflag:read` | Viewer | View feature flags. |

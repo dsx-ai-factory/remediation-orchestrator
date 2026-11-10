@@ -1803,13 +1803,33 @@ function ReplApp({ temporalUIBasePath }) {
         if (!result.confirmed) return
         try {
             setIsSending(true)
-            await window.maestro.fetch(`/debug/repl/${workflowID}/message`, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/x-www-form-urlencoded',
-                },
-                body: new URLSearchParams({ message: '!exit' }),
-            })
+            const response = await window.maestro.fetch(
+                `/debug/repl/${workflowID}/message`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    body: new URLSearchParams({ message: '!exit' }),
+                }
+            )
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => {
+                    return {
+                        error: 'Failed to end session and parse error response.',
+                    }
+                })
+                console.error(
+                    `Error ending session: ${response.status}`,
+                    errorData.error
+                )
+                window.maestro.displayNotification({
+                    title: 'Error ending session',
+                    description: errorData.error || response.statusText,
+                    type: 'error',
+                })
+                return
+            }
             // Backend waits for workflow to stop before responding,
             // so fetchState will see the final state
             await fetchState()

@@ -230,6 +230,32 @@ func (rs *REPLServer) describeRunForTenant(w http.ResponseWriter, r *http.Reques
 	return info, true
 }
 
+// sessionCreatedBy returns the user who started the session, as recorded in
+// its CreatedBy search attribute.
+func sessionCreatedBy(info *workflowpb.WorkflowExecutionInfo) string {
+	var createdBy string
+	if sa := info.GetSearchAttributes(); sa != nil {
+		if payload, ok := sa.GetIndexedFields()["CreatedBy"]; ok {
+			if err := json.Unmarshal(payload.GetData(), &createdBy); err != nil {
+				slog.Warn("failed to unmarshal CreatedBy search attribute", "error", err)
+			}
+		}
+	}
+	return createdBy
+}
+
+// requireSessionOwner writes 403 unless the caller started the session. A
+// session runs as the user who started it, so only that user may change it.
+func requireSessionOwner(w http.ResponseWriter, r *http.Request, workflowID, owner string) bool {
+	caller := router.UserFromRequest(r)
+	if caller == owner {
+		return true
+	}
+	slog.Warn("rejected REPL write from a user who does not own the session", "caller", caller, "workflow_id", workflowID)
+	writeJSONError(w, "REPL session belongs to a different user", http.StatusForbidden)
+	return false
+}
+
 // sendMessageHandler sends a message to the workflow and returns JSON status
 func (rs *REPLServer) sendMessageHandler(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
@@ -253,7 +279,8 @@ func (rs *REPLServer) sendMessageHandler(w http.ResponseWriter, r *http.Request)
 	message = html.UnescapeString(message)
 	message = strings.ReplaceAll(message, "\u00a0", " ")
 
-	if _, ok := rs.describeRunForTenant(w, r, workflowID); !ok {
+	info, ok := rs.describeRunForTenant(w, r, workflowID)
+	if !ok || !requireSessionOwner(w, r, workflowID, sessionCreatedBy(info)) {
 		return
 	}
 
@@ -330,14 +357,7 @@ func (rs *REPLServer) getSessionStateHandler(w http.ResponseWriter, r *http.Requ
 		SessionName *string       `json:"session_name"`
 	}
 
-	var startedBy string
-	if sa := info.GetSearchAttributes(); sa != nil {
-		if payload, ok := sa.GetIndexedFields()["CreatedBy"]; ok {
-			if err = json.Unmarshal(payload.GetData(), &startedBy); err != nil {
-				slog.Warn("failed to unmarshal CreatedBy search attribute", "error", err)
-			}
-		}
-	}
+	startedBy := sessionCreatedBy(info)
 
 	var startTime time.Time
 	if ts := info.GetStartTime(); ts != nil {
@@ -511,6 +531,11 @@ func (rs *REPLServer) updateSessionNameHandler(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	info, ok := rs.describeRunForTenant(w, r, workflowID)
+	if !ok || !requireSessionOwner(w, r, workflowID, sessionCreatedBy(info)) {
+		return
+	}
+
 	if err := rs.store.UpdateREPLSessionName(r.Context(), workflowID, sessionName); err != nil {
 		writeJSONError(w, fmt.Sprintf("Failed to update session name: %v", err), http.StatusInternalServerError)
 		return
@@ -619,7 +644,8 @@ func (rs *REPLServer) cancelExecutionHandler(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if _, ok := rs.describeRunForTenant(w, r, workflowID); !ok {
+	info, ok := rs.describeRunForTenant(w, r, workflowID)
+	if !ok || !requireSessionOwner(w, r, workflowID, sessionCreatedBy(info)) {
 		return
 	}
 	// Send the cancel signal to the workflow with the message ID
