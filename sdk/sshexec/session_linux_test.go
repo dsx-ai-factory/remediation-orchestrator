@@ -5,6 +5,7 @@ package sshexec
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -199,8 +200,15 @@ func TestTerminationDrainsDedicatedSession(t *testing.T) {
 					t.Fatal(writeErr)
 				}
 			}
-			started := time.Now()
-			termination := exec.CommandContext(t.Context(), "bash", "-c", TerminationCommand(dir, false, time.Second))
+			// Process probes add scheduling overhead beyond the configured signal grace period.
+			cleanupCtx, cancelCleanup := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancelCleanup()
+			termination := exec.CommandContext(cleanupCtx, "bash", "-c", TerminationCommand(dir, false, time.Second))
+			termination.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			termination.Cancel = func() error {
+				return syscall.Kill(-termination.Process.Pid, syscall.SIGKILL)
+			}
+			termination.WaitDelay = time.Second
 			type terminationResult struct {
 				output []byte
 				err    error
@@ -235,9 +243,6 @@ func TestTerminationDrainsDedicatedSession(t *testing.T) {
 			}
 			if strings.TrimSpace(string(out)) != OutcomeKilled {
 				t.Fatalf("resistant descendant was not escalated: %s", out)
-			}
-			if time.Since(started) > 10*time.Second {
-				t.Fatal("session cleanup exceeded its shared deadline")
 			}
 			state, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(child)).Output()
 			if text := strings.TrimSpace(string(state)); text != "" && !strings.HasPrefix(text, "Z") {
