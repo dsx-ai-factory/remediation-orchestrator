@@ -17,6 +17,7 @@ go_library(
         "noderegistry_seed.go",
         "noderegistry_store.go",
         "noderegistry_ui.go",
+        "topology_per_node.go",
         "ui_registry.go",
     ],
     embedsrcs = [
@@ -38,6 +39,7 @@ go_library(
         "//sdk/temporalutil",
         "//sdk/tenant",
         "//sdk/tenantcontext",
+        "//sdk/topology",
         "//sdk/wfutil",
         "//sdk/worker",
         "//sdk/workflowexec",
@@ -67,6 +69,7 @@ go_test(
         "noderegistry_test.go",
         "noderegistry_ui_test.go",
         "testmain_test.go",
+        "topology_per_node_test.go",
     ],
     embed = [":noderegistry"],
     tags = [
@@ -84,6 +87,7 @@ go_test(
         "//sdk/router/routertest",
         "//sdk/staticurl",
         "//sdk/tenantcontext",
+        "//sdk/topology",
         "//sdk/worker",
         "//sdk/workflowexec",
         "@com_github_google_uuid//:uuid",

@@ -99,7 +99,6 @@ func TestParseConfig_EmptyAppliesRuntimeDefaults(t *testing.T) {
 	if cfg.SharedResultStorePublisher != nil {
 		t.Error("empty onboarding payload must leave shared-store publishing disabled")
 	}
-
 	if cfg.MaxParallelTests != defaultMaxParallelTests {
 		t.Errorf("MaxParallelTests = %d, want %d", cfg.MaxParallelTests, defaultMaxParallelTests)
 	}
@@ -237,10 +236,18 @@ func TestConfigDescriptor_DeclaresDependencies(t *testing.T) {
 	if !ok {
 		t.Fatal("screentest module not registered with a ConfigDescriptor")
 	}
-	for _, dep := range []string{"noderegistry", "slurm"} {
+	for _, dep := range []string{"noderegistry"} {
 		if !slices.Contains(desc.Dependencies, dep) {
 			t.Errorf("descriptor Dependencies = %v, want to include %q", desc.Dependencies, dep)
 		}
+	}
+	// The topology requirement is "slurm OR nautobot.topology OR
+	// [modules.noderegistry] topology_provider = per_node", which Dependencies
+	// cannot express; it is enforced at load time by pickTopologyProvider.
+	// Declaring slurm here would over-reject nautobot-only and per-node
+	// tenants at onboarding.
+	if slices.Contains(desc.Dependencies, "slurm") {
+		t.Errorf("descriptor Dependencies = %v, must not unconditionally require slurm", desc.Dependencies)
 	}
 }
 

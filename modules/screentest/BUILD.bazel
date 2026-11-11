@@ -345,6 +345,7 @@ go_test(
         "tenant_fetch_test.go",
         "test_helpers_test.go",
         "testmain_test.go",
+        "topology_per_node_test.go",
         "touchless_seam_test.go",
         "validator_contract_test.go",
         "validator_result_test.go",

@@ -636,6 +636,21 @@ func (mc *ModuleConfig) ApplyDefaults() {
 	}
 }
 
+// disableSlurmTopologyGrouping hides the slurm_topology strategy from the
+// launch form. With per-node topology every slurm_topology block is one host,
+// so the strategy degenerates to individual while mislabelling results MNST.
+// It errors instead when the tenant explicitly enabled the strategy, so the
+// contradiction fails the load rather than being silently overridden.
+func (mc *ModuleConfig) disableSlurmTopologyGrouping() error {
+	if slices.Contains(mc.GroupingStrategiesEnabled, fixedPhaseTypeSlurmTopology) {
+		return fmt.Errorf("grouping strategy %q cannot be enabled with per-node topology: every block would be a single host", fixedPhaseTypeSlurmTopology)
+	}
+	if !slices.Contains(mc.GroupingStrategiesDisabled, fixedPhaseTypeSlurmTopology) {
+		mc.GroupingStrategiesDisabled = append(mc.GroupingStrategiesDisabled, fixedPhaseTypeSlurmTopology)
+	}
+	return nil
+}
+
 // applyRuntimeDefaults fills execution parameters left unset by the operator
 // with the module's built-in defaults. Kept separate from ApplyDefaults (which
 // derives grouping state) so the defaults can be asserted against the onboarding
@@ -668,18 +683,19 @@ func (mc *ModuleConfig) applyRuntimeDefaults() {
 // Dependencies declares modules that must be configured alongside screentest,
 // so onboarding can reject an incomplete combination upfront rather than
 // having it silently skip screentest at runtime load. noderegistry is a hard
-// LoadDependency failure: the loader errors directly if it's absent. slurm is
-// loaded optionally and its SlurmProvider call sites are nil-gated, but it's
-// still declared here because pickTopologyProvider prefers it over
-// nautobot when both are configured: with slurm absent and no nautobot
-// topology configured either, the loader rejects screentest indirectly via
-// the topology-provider check instead. A tenant using nautobot as its sole
-// TopologyProvider is a valid configuration this list currently over-rejects.
+// LoadDependency failure: the loader errors directly if it's absent.
 //
-// TODO: drop slurm from this list once onboarding can express
-// "slurm OR nautobot.topology" instead of an unconditional requirement.
+// The topology requirement ("slurm OR nautobot.topology OR
+// [modules.noderegistry] topology_provider = per_node") is deliberately not
+// declared, even though onboarding's
+// checkModuleDependencies does call this method on the parsed config: the
+// wizard's auto-lock closure comes from ModuleDependencies, which parses a
+// null config, so a value-dependent slurm entry would re-lock slurm for every
+// tenant at module selection — before topology_provider is even entered —
+// defeating per-node and nautobot-only tenants. pickTopologyProvider enforces
+// the requirement at load time instead, via the not-configured sentinel.
 func (ModuleConfig) Dependencies() []string {
-	return []string{"noderegistry", "slurm"}
+	return []string{"noderegistry"}
 }
 
 // LegacyWorkflowNames lists the screentest workflows, which register under

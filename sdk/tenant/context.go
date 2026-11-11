@@ -218,10 +218,20 @@ func (pc *ParsedConfig) HasSlurmRackNamingPattern() bool {
 }
 
 // IsTopologyAvailable returns true if any module provides topology data.
-// Currently checks [modules.slurm.topology_enabled].
+// Checks [modules.slurm.topology_enabled] and
+// [modules.noderegistry.topology_provider] = "per_node".
 func (pc *ParsedConfig) IsTopologyAvailable() bool {
 	if pc == nil {
 		return false
+	}
+	if nodeRegistryRaw, ok := pc.Modules["noderegistry"]; ok {
+		if nodeRegistryMap, ok := nodeRegistryRaw.(map[string]any); ok {
+			// Keep in sync with noderegistry.TopologyProviderPerNode; this
+			// package cannot import the module.
+			if provider, ok := nodeRegistryMap["topology_provider"].(string); ok && provider == "per_node" {
+				return true
+			}
+		}
 	}
 	slurmRaw, ok := pc.Modules["slurm"]
 	if !ok {
