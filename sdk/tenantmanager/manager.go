@@ -18,7 +18,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
@@ -36,8 +35,7 @@ type TenantManager struct {
 	// staticUIRegistry is merged into the default tenant's UIRegistry at load
 	// time. This is the bridge for modules registered at compile time; it goes
 	// away once every module is loaded dynamically.
-	staticUIRegistry          *tenant.UIRegistry
-	fileSourceRegistryBuilder func(string) (*scriptrt.FileSourceRegistry, error)
+	staticUIRegistry *tenant.UIRegistry
 }
 
 // TenantManagerOption configures a TenantManager.
@@ -56,13 +54,6 @@ func WithDynamicUIBuilder(opts ...moduleloader.DynamicDefinitionOption) TenantMa
 func WithStaticModules(reg *tenant.UIRegistry) TenantManagerOption {
 	return func(m *TenantManager) {
 		m.staticUIRegistry = reg
-	}
-}
-
-// WithFileSourceRegistryBuilder keeps tenantmanager ownership separate from module construction.
-func WithFileSourceRegistryBuilder(builder func(string) (*scriptrt.FileSourceRegistry, error)) TenantManagerOption {
-	return func(m *TenantManager) {
-		m.fileSourceRegistryBuilder = builder
 	}
 }
 
@@ -137,51 +128,7 @@ func (m *TenantManager) loadTenantConfig(ctx context.Context, t *tenantstore.Ten
 	if config != nil {
 		configTOML = config.ConfigTOML
 	}
-	return m.buildTenantInfo(t, configTOML), nil
-}
 
-// ResolveTenantByRef builds TenantInfo pinned to a specific config version
-// rather than the tenant's active config. Dynamic activity dispatch uses it for
-// onboarding smoke tests, which run against a draft config that is not yet
-// active. The SHA, when set, guards against the draft changing under the run.
-func (m *TenantManager) ResolveTenantByRef(ctx context.Context, identifier string, ref tenant.ConfigRef) (*tenant.TenantInfo, error) {
-	t, config, err := m.resolveConfigByRef(ctx, identifier, ref)
-	if err != nil {
-		return nil, err
-	}
-	return m.buildTenantInfo(t, config.ConfigTOML), nil
-}
-
-// resolveConfigByRef resolves a tenant record and a pinned config version,
-// validating the ref's ID and (when set) SHA. Shared by ResolveTenantByRef and
-// GetDynamicConfigSnapshotByRef so the lookup and guard semantics stay in one
-// place and can't drift apart.
-func (m *TenantManager) resolveConfigByRef(ctx context.Context, identifier string, ref tenant.ConfigRef) (*tenantstore.Tenant, *tenantstore.TenantConfig, error) {
-	t, err := m.resolveTenantRecord(ctx, identifier)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get tenant %q: %w", identifier, err)
-	}
-	if t.IsDeleted() || (t.Status != tenantstore.TenantStatusActive && t.Status != tenantstore.TenantStatusConfiguring) {
-		// Configuring tenants need pinned config access for onboarding smoke tests.
-		return nil, nil, fmt.Errorf("failed to get tenant %q: %w", identifier, tenantstore.ErrTenantNotFound)
-	}
-	if ref.ConfigID == 0 {
-		return nil, nil, fmt.Errorf("config ID is required")
-	}
-	config, err := m.store.GetConfigByID(ctx, t.UUID, ref.ConfigID)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get config %d for tenant %q: %w", ref.ConfigID, identifier, err)
-	}
-	if ref.ConfigSHA != "" && config.ConfigSHA != ref.ConfigSHA {
-		return nil, nil, fmt.Errorf("config SHA mismatch for tenant %q config %d", identifier, ref.ConfigID)
-	}
-	return t, config, nil
-}
-
-// buildTenantInfo assembles request-scoped TenantInfo for a tenant from a
-// specific config TOML (active or a pinned draft). Callers must not use this
-// from workflow context; it parses TOML and builds UI metadata.
-func (m *TenantManager) buildTenantInfo(t *tenantstore.Tenant, configTOML string) *tenant.TenantInfo {
 	info := &tenant.TenantInfo{
 		Tenant:     t,
 		ConfigTOML: configTOML,
@@ -214,18 +161,7 @@ func (m *TenantManager) buildTenantInfo(t *tenantstore.Tenant, configTOML string
 		}
 	}
 
-	if m.fileSourceRegistryBuilder != nil {
-		if configTOML == "" {
-			info.FileSources = scriptrt.NewFileSourceRegistry()
-		} else if reg, err := m.fileSourceRegistryBuilder(configTOML); err == nil {
-			info.FileSources = reg
-		} else {
-			slog.Warn("failed to build FileSourceRegistry from tenant config",
-				"tenantUUID", t.UUID, "error", err)
-		}
-	}
-
-	return info
+	return info, nil
 }
 
 // GetTenants loads active tenant info for multiple UUIDs.
@@ -383,9 +319,23 @@ func derefString(value *string) string {
 // GetDynamicConfigSnapshotByRef fetches the exact config version referenced by
 // a running workflow. The SHA check catches accidental ID/tenant mismatches.
 func (m *TenantManager) GetDynamicConfigSnapshotByRef(ctx context.Context, tenantID string, ref tenant.ConfigRef) (*tenant.ConfigSnapshot, error) {
-	_, config, err := m.resolveConfigByRef(ctx, tenantID, ref)
+	t, err := m.resolveTenantRecord(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to get tenant %q: %w", tenantID, err)
+	}
+	if t.IsDeleted() || (t.Status != tenantstore.TenantStatusActive && t.Status != tenantstore.TenantStatusConfiguring) {
+		// Configuring tenants need pinned config access for onboarding smoke tests.
+		return nil, fmt.Errorf("failed to get tenant %q: %w", tenantID, tenantstore.ErrTenantNotFound)
+	}
+	if ref.ConfigID == 0 {
+		return nil, fmt.Errorf("config ID is required")
+	}
+	config, err := m.store.GetConfigByID(ctx, t.UUID, ref.ConfigID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get config %d for tenant %q: %w", ref.ConfigID, tenantID, err)
+	}
+	if ref.ConfigSHA != "" && config.ConfigSHA != ref.ConfigSHA {
+		return nil, fmt.Errorf("config SHA mismatch for tenant %q config %d", tenantID, ref.ConfigID)
 	}
 	return tenantConfigSnapshot(config), nil
 }

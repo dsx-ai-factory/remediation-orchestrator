@@ -40,11 +40,11 @@ type cdcStore interface {
 	// where describes the store location for logs and error messages.
 	where() string
 	// close releases the backend client. GCS holds gRPC connections and
-	// goroutines; S3/mem are no-ops. Under the dynamic module loader every
-	// activity dispatch constructs a fresh Service, so anything opened
-	// per-dispatch MUST be closed per-dispatch or it accumulates for the
-	// worker lifetime (review afa7e757 — the PG-pool sibling of the same
-	// lifetime bug was fixed in 18be47990c).
+	// goroutines; S3/mem are no-ops. Under the dynamic module loader a Service
+	// is dropped without being closed when its config version changes, so
+	// anything opened per-dispatch MUST be closed per-dispatch or it
+	// accumulates for the worker lifetime (review afa7e757 — the PG-pool
+	// sibling of the same lifetime bug was fixed in 18be47990c).
 	close() error
 }
 

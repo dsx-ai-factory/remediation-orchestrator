@@ -16,7 +16,6 @@ go_library(
         "//moduleloader",
         "//sdk/auth/authz",
         "//sdk/auth/rbac",
-        "//sdk/scriptrt",
         "//sdk/tenant",
         "//sdk/tenantcontext",
         "//sdk/tenantstore",

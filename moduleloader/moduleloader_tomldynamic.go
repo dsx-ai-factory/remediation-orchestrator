@@ -44,14 +44,6 @@ type DynamicConfigGetter interface {
 	GetDynamicConfigSnapshotByRef(ctx context.Context, tenantID string, ref tenant.ConfigRef) (*tenant.ConfigSnapshot, error)
 }
 
-// DynamicActivityTenantResolver is the tenantmanager subset used by dynamic activity dispatch.
-type DynamicActivityTenantResolver interface {
-	ResolveTenant(ctx context.Context, tenantID string) (*tenant.TenantInfo, error)
-	// ResolveTenantByRef resolves a pinned config version instead of the active
-	// config, used when an activity carries a ConfigRef (onboarding smoke tests).
-	ResolveTenantByRef(ctx context.Context, tenantID string, ref tenant.ConfigRef) (*tenant.TenantInfo, error)
-}
-
 // ModuleSpecConstructor returns a modules.ModuleSpec given a configuration and
 // infrastructure. The resulting modules.ModuleSpec can then be passed into a
 // modules.Loader to actually construct the desired module(s).
@@ -292,9 +284,9 @@ const unresolvedNameMessage = "configured module name loads no module; continuin
 type unresolvedName struct{ tenantID, setting, name string }
 
 // warnedUnresolvedNames keeps the warning to once per tenant: activity
-// dispatch rebuilds a tenant's modules for every activity, which would
-// otherwise repeat it on each one. It is keyed by tenant because tenants can
-// share a datacenter or leave it blank.
+// dispatch rebuilds a tenant's modules for each config version it sees, which
+// would otherwise repeat it on each rebuild. It is keyed by tenant because
+// tenants can share a datacenter or leave it blank.
 var warnedUnresolvedNames sync.Map
 
 func warnUnresolvedName(logger *slog.Logger, tenantID, datacenter, setting, name string) {
@@ -530,32 +522,6 @@ func BuildUIRegistryFromTOML(configTOML string, opts ...DynamicDefinitionOption)
 	return reg, nil
 }
 
-// BuildFileSourceRegistryFromTOML constructs tenant modules with real infra so
-// file-source specs see the same resolved config and placeholders as runtime modules.
-func BuildFileSourceRegistryFromTOML(configTOML string, infra ModuleInfra, opts ...DynamicDefinitionOption) (*scriptrt.FileSourceRegistry, error) {
-	parsed, err := NewConfigFromTOML(configTOML)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse config: %w", err)
-	}
-
-	parsedOpts := parseDynamicDefinitionOptions(opts...)
-	_, featuresByName, err := constructRuntimeFromParsedTOML(infra.Logger, parsed, infra, parsedOpts.additionalSpecs...)
-	if err != nil {
-		return nil, err
-	}
-
-	moduleMap := map[string]scriptrt.Module{}
-	for _, features := range featuresByName {
-		if features.Module != nil {
-			moduleMap[features.Name] = features.Module
-		}
-	}
-
-	registry := scriptrt.NewFileSourceRegistry()
-	registerFileSourceSpecs(moduleMap, registry.Register)
-	return registry, nil
-}
-
 type moduleFunctionName struct {
 	moduleName   string
 	functionName string
@@ -604,13 +570,14 @@ func activityDispatchInfra(infra ModuleInfra) ModuleInfra {
 }
 
 func DynamicActivityDefinition(
-	tenantResolver DynamicActivityTenantResolver,
+	getter DynamicConfigGetter,
 	infra ModuleInfra,
 	opts ...DynamicDefinitionOption,
 ) func(context.Context, converter.EncodedValues) (any, error) {
 	infra = activityDispatchInfra(infra)
 	parsedOpts := parseDynamicDefinitionOptions(opts...)
 	tenantWorkflowExecutor := workflowexec.MustTenantExecutor(infra.TenantWorkflowExecutor)
+	cache := newConfigRefCache[*dynamicActivityBuild]()
 
 	// Single mode preserves the legacy implicit-default behavior and counts it.
 	// Multi mode rejects missing identity before this counter is incremented.
@@ -670,11 +637,11 @@ func DynamicActivityDefinition(
 		// A pinned config ref (onboarding smoke tests) resolves the draft config
 		// the workflow is validating; otherwise modules build from the tenant's
 		// active config.
-		var tenantInfo *tenant.TenantInfo
+		var snapshot *tenant.ConfigSnapshot
 		if configRef := tenantcontext.ConfigRefFromActivityContext(ctx); !configRef.IsZero() {
-			tenantInfo, err = tenantResolver.ResolveTenantByRef(ctx, tenantConfigID, configRef)
+			snapshot, err = getter.GetDynamicConfigSnapshotByRef(ctx, tenantConfigID, configRef)
 		} else {
-			tenantInfo, err = tenantResolver.ResolveTenant(ctx, tenantConfigID)
+			snapshot, err = getter.GetDynamicConfigSnapshot(ctx, tenantConfigID)
 		}
 		if err != nil {
 			return nil, temporal.NewNonRetryableApplicationError(
@@ -682,28 +649,16 @@ func DynamicActivityDefinition(
 			)
 		}
 
-		parsed, err := NewConfigFromTOML(tenantInfo.ConfigTOML)
-		if err != nil {
-			return nil, temporal.NewNonRetryableApplicationError(
-				fmt.Sprintf("failed to parse dynamic config for tenant %q: %v", tenantConfigID, err), "DynamicActivityConfigParse", err,
-			)
-		}
-
 		tenantInfra := infra
 		tenantInfra.tenantID = tenantIdentity.TenantID
-		_, featuresByName, err := constructRuntimeFromParsedTOML(infra.Logger, parsed, tenantInfra, parsedOpts.additionalSpecs...)
+		build, _, err := cache.get(tenantConfigID, snapshot.ConfigRef, func() (*dynamicActivityBuild, error) {
+			return buildDynamicActivity(tenantConfigID, snapshot.ConfigTOML, tenantInfra, parsedOpts.additionalSpecs...)
+		})
 		if err != nil {
-			return nil, temporal.NewNonRetryableApplicationError(
-				fmt.Sprintf("failed to get activities for tenant %q: %v", tenantConfigID, err), "DynamicActivityLoading", err,
-			)
+			return nil, err
 		}
 
-		allActivities := map[string]modules.Activities{}
-		for _, features := range featuresByName {
-			allActivities[features.Name] = features.Activities
-		}
-
-		activities, ok := allActivities[name.moduleName]
+		activities, ok := build.activities[name.moduleName]
 		if !ok {
 			return nil, temporal.NewNonRetryableApplicationError(
 				fmt.Sprintf("no module %q found", name.moduleName), "DynamicActivityRouting", nil,
@@ -717,15 +672,56 @@ func DynamicActivityDefinition(
 			)
 		}
 
-		if tenantInfo.FileSources == nil {
-			err := fmt.Errorf("file sources unavailable for tenant %q", tenantConfigID)
-			return nil, temporal.NewNonRetryableApplicationError(err.Error(), "DynamicActivityLoading", err)
-		}
-		ctx = secrets.WithActivityValues(ctx, parsed.Secrets())
-		ctx = scriptrt.WithFileSourceRegistry(ctx, tenantInfo.FileSources)
+		ctx = secrets.WithActivityValues(ctx, build.secrets)
+		ctx = scriptrt.WithFileSourceRegistry(ctx, build.fileSources)
 
 		return invokeNamedRegisteredFunction("activity", fullName, activityFn, encodedValues, reflect.ValueOf(ctx), validateActivityFuncType)
 	}
+}
+
+// dynamicActivityBuild is cached per config ref, so every activity on that ref
+// reuses the same module instances, secrets and file sources instead of
+// constructing each module again.
+type dynamicActivityBuild struct {
+	activities  map[string]modules.Activities
+	secrets     map[string]string
+	fileSources *scriptrt.FileSourceRegistry
+}
+
+// buildDynamicActivity constructs a tenant config's modules once for activity
+// dispatch. File sources come from the same module instances that serve the
+// activities, so both see the same resolved config and placeholders.
+func buildDynamicActivity(tenantConfigID, configTOML string, infra ModuleInfra, additionalSpecs ...ModuleSpecConstructor) (*dynamicActivityBuild, error) {
+	parsed, err := NewConfigFromTOML(configTOML)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("failed to parse dynamic config for tenant %q: %v", tenantConfigID, err), "DynamicActivityConfigParse", err,
+		)
+	}
+
+	_, featuresByName, err := constructRuntimeFromParsedTOML(infra.Logger, parsed, infra, additionalSpecs...)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("failed to get activities for tenant %q: %v", tenantConfigID, err), "DynamicActivityLoading", err,
+		)
+	}
+
+	activities := map[string]modules.Activities{}
+	moduleMap := map[string]scriptrt.Module{}
+	for _, features := range featuresByName {
+		activities[features.Name] = features.Activities
+		if features.Module != nil {
+			moduleMap[features.Name] = features.Module
+		}
+	}
+	fileSources := scriptrt.NewFileSourceRegistry()
+	registerFileSourceSpecs(moduleMap, fileSources.Register)
+
+	return &dynamicActivityBuild{
+		activities:  activities,
+		secrets:     parsed.Secrets(),
+		fileSources: fileSources,
+	}, nil
 }
 
 func invokeNamedRegisteredFunction(

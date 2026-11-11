@@ -66,9 +66,9 @@ func TestRegisteredConstructorUsesTheConfigClusterID(t *testing.T) {
 	}
 }
 
-// Activity dispatch rebuilds the module for every activity, so two builds
-// must share the process's sync-run buffers for an atomic sync to commit
-// what an earlier activity buffered.
+// Activity dispatch rebuilds the module when the tenant's config version
+// changes, so two builds must share the process's sync-run buffers for an
+// atomic sync to commit what an earlier activity buffered.
 func TestRegisteredConstructorSharesTheProcessSyncRunBuffers(t *testing.T) {
 	t.Parallel()
 	first := constructRegistered(t, "cluster-a").store.syncRunBuffers

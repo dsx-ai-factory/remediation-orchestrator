@@ -25,7 +25,7 @@ The environment variables (e.g., `DATABASE_PASSWORD`, `API_KEY`) should be set i
 
 Statically loaded modules use the secrets resolved when Remediation Orchestrator starts. Changing those values requires a restart, preserving the existing static-module behavior.
 
-Dynamically loaded modules bind secrets from the same parsed tenant config used to construct the module on every activity attempt. Normal dispatch uses the tenant's active config, while a dispatch with a `ConfigRef` uses that pinned draft config. This keeps module configuration and secret values in one internally consistent snapshot and lets a retry observe a newly activated config.
+Dynamically loaded modules bind secrets from the same parsed tenant config used to construct the module. Normal dispatch uses the tenant's active config, while a dispatch with a `ConfigRef` uses that pinned draft config. This keeps module configuration and secret values in one internally consistent snapshot and lets a retry observe a newly activated config. Dispatch reuses a tenant's modules while its config version stays the same, so a changed `{file:}` or `{jsonfile:}` source value reaches dynamic modules when a new config version is activated or the worker restarts. A `{jsonfile_as_file:}` value is a file path that every placeholder-resolving parse of the config rewrites, so a module that rereads that file can see a changed value sooner.
 
 The dynamic tenant secret map is authoritative. An explicitly provided secret that is absent from that map fails without falling back to startup or default-tenant values. Values whose names were not explicitly provided by the workflow are not retained in the activity context.
 

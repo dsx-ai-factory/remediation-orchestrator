@@ -7,18 +7,11 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"sync"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
-
-type dynamicHTTPMuxCacheKey struct {
-	tenantID string
-	ref      tenant.ConfigRef
-}
 
 type dynamicMuxCacheEntry struct {
 	mux    *http.ServeMux
@@ -45,9 +38,7 @@ func NewTenantMuxResolver(builder DynamicHTTPMuxBuilder) router.TenantMuxResolve
 // NewCachedDynamicHTTPMuxBuilder caches route registration by stable config identity.
 // It also returns a DynamicMaintenanceModeSetterLookup for retrieving per-tenant setters.
 func NewCachedDynamicHTTPMuxBuilder(logger *slog.Logger, getter DynamicConfigGetter, infra ModuleInfra, opts ...DynamicDefinitionOption) (DynamicHTTPMuxBuilder, DynamicMaintenanceModeSetterLookup) {
-	var mu sync.Mutex
-	cache := map[dynamicHTTPMuxCacheKey]*dynamicMuxCacheEntry{}
-	currentByTenant := map[string]dynamicHTTPMuxCacheKey{}
+	cache := newConfigRefCache[*dynamicMuxCacheEntry]()
 	parsedOpts := parseDynamicDefinitionOptions(opts...)
 	skips := parsedOpts.skipReporterOrDefault(logger)
 
@@ -59,43 +50,24 @@ func NewCachedDynamicHTTPMuxBuilder(logger *slog.Logger, getter DynamicConfigGet
 		tenantInfra := infra
 		tenantInfra.tenantID = tenantID
 		metricTenant := tenantcontext.ResolveMetricTenant(identity.TenantIdentity{TenantID: tenantID})
-		if snapshot.IsZero() {
-			built, buildErr := BuildHTTPMuxFromTOML(logger, snapshot.ConfigTOML, tenantInfra, opts...)
+
+		var skipped []skippedModule
+		entry, built, err := cache.get(tenantID, snapshot.ConfigRef, func() (*dynamicMuxCacheEntry, error) {
+			result, buildErr := BuildHTTPMuxFromTOML(logger, snapshot.ConfigTOML, tenantInfra, opts...)
 			if buildErr != nil {
 				return nil, buildErr
 			}
-			skips.report(ctx, metricTenant, skipSourceHTTPMux, built.skipped)
-			return &dynamicMuxCacheEntry{mux: built.Mux, setter: built.MaintenanceModeSetter}, nil
-		}
-
-		key := dynamicHTTPMuxCacheKey{tenantID: tenantID, ref: snapshot.ConfigRef}
-		mu.Lock()
-		if entry := cache[key]; entry != nil {
-			mu.Unlock()
-			return entry, nil
-		}
-		mu.Unlock()
-
-		result, err := BuildHTTPMuxFromTOML(logger, snapshot.ConfigTOML, tenantInfra, opts...)
+			skipped = result.skipped
+			return &dynamicMuxCacheEntry{mux: result.Mux, setter: result.MaintenanceModeSetter}, nil
+		})
 		if err != nil {
 			return nil, err
 		}
-		entry := &dynamicMuxCacheEntry{mux: result.Mux, setter: result.MaintenanceModeSetter}
-
-		mu.Lock()
-		if existing := cache[key]; existing != nil {
-			mu.Unlock()
-			return existing, nil
-		}
-		if previous, ok := currentByTenant[tenantID]; ok && previous != key {
-			delete(cache, previous)
-		}
-		cache[key] = entry
-		currentByTenant[tenantID] = key
-		mu.Unlock()
 		// Only the build that lands in the cache reports, so a config version
 		// counts once however many first requests race to build it.
-		skips.report(ctx, metricTenant, skipSourceHTTPMux, result.skipped)
+		if built {
+			skips.report(ctx, metricTenant, skipSourceHTTPMux, skipped)
+		}
 		return entry, nil
 	}
 

@@ -12,7 +12,6 @@ import (
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 )
 
@@ -97,8 +96,6 @@ type TenantInfo struct {
 	// static compile-time module registry; non-default tenants get TOML-derived
 	// dynamic entries when dynamic UI loading is enabled.
 	UIRegistry *UIRegistry
-	// FileSources holds file sources resolved from this tenant's ConfigTOML.
-	FileSources *scriptrt.FileSourceRegistry
 }
 
 // TenantDisplayLabel formats tenant identity for callers that render the shared navbar/switcher label.

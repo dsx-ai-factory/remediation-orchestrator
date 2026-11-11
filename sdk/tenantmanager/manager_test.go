@@ -6,7 +6,6 @@ package tenantmanager
 import (
 	"context"
 	"errors"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -274,31 +273,6 @@ func fakeUIModuleSpec(name, navID string) moduleloader.ModuleSpecConstructor {
 			},
 		}
 	}
-}
-
-type tenantManagerTestFileSource struct {
-	content string
-}
-
-func (fs tenantManagerTestFileSource) OpenFile(context.Context, string, string) (io.ReadCloser, error) {
-	return io.NopCloser(strings.NewReader(fs.content)), nil
-}
-
-func readTenantManagerTestFile(t *testing.T, registry *scriptrt.FileSourceRegistry) string {
-	t.Helper()
-
-	ctx := scriptrt.WithFileSourceRegistry(context.Background(), registry)
-	rc, err := scriptrt.NewFile("tenant.txt", "tenant-file", "id").Open(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rc.Close()
-
-	data, err := io.ReadAll(rc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
 }
 
 func TestTenantManager_GetTenant(t *testing.T) {
@@ -739,124 +713,6 @@ func TestTenantManager_DynamicUIBuilder(t *testing.T) {
 		}
 		if names := moduleNamesWithoutCore(info.UIRegistry); len(names) != 0 {
 			t.Errorf("expected no tenant module UI, got module names %v", names)
-		}
-	})
-}
-
-func TestTenantManager_FileSourceRegistryBuilder(t *testing.T) {
-	ctx := context.Background()
-	store := newMockTenantStore()
-
-	buildRegistry := func(configTOML string) (*scriptrt.FileSourceRegistry, error) {
-		registry := scriptrt.NewFileSourceRegistry()
-		registry.Register("tenant-file", tenantManagerTestFileSource{content: configTOML})
-		return registry, nil
-	}
-
-	tenantID := "file-source-tenant"
-	tnt := &tenantstore.Tenant{
-		UUID:   uuid.New(),
-		ID:     &tenantID,
-		Status: tenantstore.TenantStatusActive,
-	}
-	store.tenants[tnt.UUID] = tnt
-	store.configs[tnt.UUID] = &tenantstore.TenantConfig{
-		TenantUUID: tnt.UUID,
-		ConfigTOML: `datacenter = "pdx"`,
-		Version:    1,
-	}
-
-	t.Run("builds registry during loadTenantConfig", func(t *testing.T) {
-		manager := NewTenantManager(store, WithFileSourceRegistryBuilder(buildRegistry))
-		info, err := manager.GetTenant(ctx, tnt.UUID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if info.FileSources == nil {
-			t.Fatal("expected FileSources to be set on TenantInfo")
-		}
-		if info.FileSources.Get("tenant-file") == nil {
-			t.Fatal("expected tenant-file source in registry")
-		}
-	})
-
-	t.Run("skips builder when no config and stores empty registry", func(t *testing.T) {
-		noConfigTenant := &tenantstore.Tenant{
-			UUID:   uuid.New(),
-			Status: tenantstore.TenantStatusPending,
-		}
-		store.tenants[noConfigTenant.UUID] = noConfigTenant
-
-		manager := NewTenantManager(store, WithFileSourceRegistryBuilder(func(string) (*scriptrt.FileSourceRegistry, error) {
-			t.Fatal("builder should not run for tenants without config")
-			return nil, nil
-		}))
-		info, err := manager.GetTenant(ctx, noConfigTenant.UUID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if info.FileSources == nil {
-			t.Fatal("expected empty FileSources registry")
-		}
-		if info.FileSources.Get("tenant-file") != nil {
-			t.Fatal("expected empty FileSources registry")
-		}
-	})
-
-	t.Run("build error keeps tenant available and leaves registry nil", func(t *testing.T) {
-		manager := NewTenantManager(store, WithFileSourceRegistryBuilder(func(string) (*scriptrt.FileSourceRegistry, error) {
-			return nil, errors.New("registry build failed")
-		}))
-		info, err := manager.GetTenant(ctx, tnt.UUID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if info.FileSources != nil {
-			t.Fatal("expected FileSources to remain nil after build error")
-		}
-	})
-
-	t.Run("ResolveTenant returns registry", func(t *testing.T) {
-		store.getByIDCalls = 0
-		manager := NewTenantManager(store, WithFileSourceRegistryBuilder(buildRegistry))
-		info, err := manager.ResolveTenant(ctx, tenantID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if info.FileSources == nil {
-			t.Fatal("expected FileSources to be set on TenantInfo")
-		}
-		if info.FileSources.Get("tenant-file") == nil {
-			t.Fatal("expected tenant-file source in registry")
-		}
-		if store.getByIDCalls != 1 {
-			t.Fatalf("expected one tenant lookup, got %d", store.getByIDCalls)
-		}
-	})
-
-	t.Run("reloads registry from changed config", func(t *testing.T) {
-		manager := NewTenantManager(store, WithFileSourceRegistryBuilder(buildRegistry))
-		info, err := manager.ResolveTenant(ctx, tenantID)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if info.FileSources == nil {
-			t.Fatal("expected FileSources to be set on TenantInfo")
-		}
-		if got := readTenantManagerTestFile(t, info.FileSources); got != `datacenter = "pdx"` {
-			t.Fatalf("got %q before config change", got)
-		}
-
-		store.configs[tnt.UUID].ConfigTOML = `datacenter = "dfw"`
-		info, err = manager.ResolveTenant(ctx, tenantID)
-		if err != nil {
-			t.Fatalf("unexpected error after config change: %v", err)
-		}
-		if info.FileSources == nil {
-			t.Fatal("expected FileSources to be set on TenantInfo after config change")
-		}
-		if got := readTenantManagerTestFile(t, info.FileSources); got != `datacenter = "dfw"` {
-			t.Fatalf("got %q after config change", got)
 		}
 	})
 }

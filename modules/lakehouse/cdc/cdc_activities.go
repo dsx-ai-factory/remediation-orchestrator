@@ -110,9 +110,9 @@ func (mod *Service) cdcApplierActivity(ctx context.Context, _ cdcNoArgs) (*cdcNo
 // execution; the caller must Close it (same pattern as
 // cdcWaitReplicaReplayActivity). Deliberately per-call, NOT cached on the
 // Service: under the dynamic module loader a fresh Service is constructed for
-// EVERY activity dispatch, so a Service-cached pool would be created on each
-// 30s probe/watchdog tick and never closed — a steady connection + goroutine
-// leak on multitenant deployments (the static loader's process-lifetime
+// each config version and the old one is dropped without being closed, so a
+// Service-cached pool would leak its connections and goroutines on every
+// config change on multitenant deployments (the static loader's process-lifetime
 // Service masked this in local dev). One dial per tick is cheap.
 func (mod *Service) cdcQueryPool(ctx context.Context) (*pgxpool.Pool, error) {
 	if err := validateReplicationDSN(mod.cfg.CDCReplicationConnString, mod.cfg.CDCAllowedSourceHosts); err != nil {

@@ -9,6 +9,7 @@ go_library(
     name = "moduleloader",
     srcs = [
         "capturing_worker.go",
+        "config_ref_cache.go",
         "config_toml.go",
         "disabled_pages.go",
         "dynamic_http_mux_cache.go",

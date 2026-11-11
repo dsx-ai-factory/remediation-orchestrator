@@ -661,9 +661,6 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		dynamicModuleInfra.TenantWorkflowExecutor = tenantWorkflowExecutor
 		dynamicModuleInfra.Config.MaestroHostname = maestroConfig.MaestroHostname
 		tmOpts = append(tmOpts, tenantmanager.WithDynamicUIBuilder())
-		tmOpts = append(tmOpts, tenantmanager.WithFileSourceRegistryBuilder(func(configTOML string) (*scriptrt.FileSourceRegistry, error) {
-			return moduleloader.BuildFileSourceRegistryFromTOML(configTOML, dynamicModuleInfra)
-		}))
 	}
 	tenantManager := tenantmanager.NewTenantManager(tenantStore, tmOpts...)
 

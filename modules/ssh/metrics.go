@@ -160,7 +160,7 @@ func (m *metrics) defineMetrics() error {
 
 // baseAttrs returns the module-scoped attributes plus the tenant the recording
 // belongs to. The tenant is read per recording rather than captured in
-// NewMetrics because a module instance is rebuilt per tenant dispatch, and only
+// NewMetrics because a module instance is built per tenant config, and only
 // the activity context carries the tenant identity.
 func (m *metrics) baseAttrs(ctx context.Context, extra int) []attribute.KeyValue {
 	attrs := make([]attribute.KeyValue, 0, len(m.attrs)+extra+1)

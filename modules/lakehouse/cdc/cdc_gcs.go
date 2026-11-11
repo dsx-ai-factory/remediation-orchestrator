@@ -41,7 +41,7 @@ type gcsStore struct {
 }
 
 // close releases the GCS client's gRPC connections and goroutines — REQUIRED
-// per activity dispatch (see cdcStore.close).
+// for each client an activity opens (see cdcStore.close).
 func (s *gcsStore) close() error { return s.client.Close() }
 
 func newGCSStore(ctx context.Context, mc *ModuleConfig) (*gcsStore, error) {

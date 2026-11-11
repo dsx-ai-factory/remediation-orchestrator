@@ -269,11 +269,6 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 		tenantmanager.WithStaticModules(staticModuleLoadResult.UIRegistry),
 		tenantmanager.WithDynamicUIBuilder(dynamicDefinitionOptions...),
 	}
-	if env.Config.UseDynamicModuleLoading {
-		tmOpts = append(tmOpts, tenantmanager.WithFileSourceRegistryBuilder(func(configTOML string) (*scriptrt.FileSourceRegistry, error) {
-			return moduleloader.BuildFileSourceRegistryFromTOML(configTOML, dynamicInfra, dynamicDefinitionOptions...)
-		}))
-	}
 	env.TenantManager = tenantmanager.NewTenantManager(env.TenantStore, tmOpts...)
 
 	tenantRuntimeBuilder := func(ctx context.Context, tenantID string) (*scriptrt.Runtime, error) {
