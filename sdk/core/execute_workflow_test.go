@@ -315,6 +315,28 @@ func TestValidateWorkflowExecutionScopesMaxConcurrencyByTenantMode(t *testing.T)
 	}
 }
 
+func TestValidateWorkflowExecutionEscapesMaxConcurrencyQuery(t *testing.T) {
+	temporalClient := &fakeTemporalClient{}
+	maestro := &Maestro{
+		Store:                  mockstore.NewMockStore(mockstore.MockStoreData{}),
+		Client:                 temporalClient,
+		TenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeSingle),
+		metrics:                NewMetrics(),
+	}
+
+	err := maestro.validateWorkflowExecution(context.Background(), `a' OR 'b.star`, `c\' OR 'd`, "workflow-id", ExecuteWorkflowOptions{}, &scriptrt.Workflow{MaxConcurrency: 1})
+	if err != nil {
+		t.Fatalf("validateWorkflowExecution() error = %v", err)
+	}
+	if len(temporalClient.countQueries) != 1 {
+		t.Fatalf("CountWorkflow calls = %d, want 1", len(temporalClient.countQueries))
+	}
+	want := `ScriptWorkflowName = 'a'' OR ''b.star/c\\'' OR ''d' AND ExecutionStatus = 'Running'`
+	if got := temporalClient.countQueries[0]; got != want {
+		t.Fatalf("CountWorkflow query = %q, want %q", got, want)
+	}
+}
+
 func TestValidateWorkflowExecutionRejectsMissingTenantBeforeCount(t *testing.T) {
 	temporalClient := &fakeTemporalClient{}
 	maestro := &Maestro{

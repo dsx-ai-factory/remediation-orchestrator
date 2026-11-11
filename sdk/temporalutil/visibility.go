@@ -18,8 +18,11 @@ type WorkflowLister interface {
 
 const workflowVisibilityPageSize = 100
 
+// EscapeVisibilityValue escapes backslashes as well as quotes because
+// Temporal's query parser reads a backslash as an escape character, so a
+// backslash before a doubled quote would still end the string early.
 func EscapeVisibilityValue(s string) string {
-	return strings.ReplaceAll(s, "'", "''")
+	return strings.NewReplacer(`\`, `\\`, `'`, `''`).Replace(s)
 }
 
 // ListAllWorkflowExecutions returns every page for a visibility query in order.

@@ -23,6 +23,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalcodec"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
@@ -581,7 +582,7 @@ func (m *Maestro) validateWorkflowExecution(
 
 	// Check max concurrency
 	if wf.MaxConcurrency > 0 {
-		query := fmt.Sprintf(`ScriptWorkflowName = '%s/%s' AND ExecutionStatus = 'Running'`, scriptName, workflowName)
+		query := fmt.Sprintf(`ScriptWorkflowName = '%s/%s' AND ExecutionStatus = 'Running'`, temporalutil.EscapeVisibilityValue(scriptName), temporalutil.EscapeVisibilityValue(workflowName))
 		query, err = m.TenantWorkflowExecutor.ScopeVisibilityQuery(ctx, query)
 		if err != nil {
 			return fmt.Errorf("failed to scope max concurrency query for workflow %s: %w", workflowName, err)

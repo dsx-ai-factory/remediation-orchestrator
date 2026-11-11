@@ -52,6 +52,16 @@ func TestEscapeVisibilityValue(t *testing.T) {
 			value: "a'b'c",
 			want:  "a''b''c",
 		},
+		{
+			name:  "backslash",
+			value: `a\b`,
+			want:  `a\\b`,
+		},
+		{
+			name:  "backslash before quote",
+			value: `a\'b`,
+			want:  `a\\''b`,
+		},
 	}
 
 	for _, tc := range testCases {
