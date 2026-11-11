@@ -4,6 +4,7 @@
 package ocicompute
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -987,7 +988,7 @@ func (m *Module) getComputeHostForInstance(ctx workflow.Context, l *slog.Logger,
 	return &r, nil
 }
 
-func (m *Module) waitForAvailableComputeHost(ctx workflow.Context, l *slog.Logger, compartmentOCID, computeGpuMemoryFabricOCID string) error {
+func (m *Module) waitForAvailableComputeHost(ctx workflow.Context, l *slog.Logger, compartmentOCID, computeGpuMemoryFabricOCID string) (err error) {
 	if compartmentOCID == "" {
 		return fmt.Errorf("compartment id is required")
 	}
@@ -1009,12 +1010,27 @@ func (m *Module) waitForAvailableComputeHost(ctx workflow.Context, l *slog.Logge
 		return fmt.Errorf("failed to create compute host signal: %w", err)
 	}
 
+	cleanupOnExit := workflow.GetVersion(ctx, "ocicompute-cleanup-host-waiter-on-exit", workflow.DefaultVersion, 1) != workflow.DefaultVersion
+	if cleanupOnExit {
+		defer func() {
+			cleanupCtx, _ := workflow.NewDisconnectedContext(ctx)
+			if _, cleanupErr := m.removeComputeHostSignalFn(cleanupCtx, signalstore.RemoveSignalArgs{SignalName: res.SignalName}, temporalutil.WithActivityScheduleToCloseTimeout(time.Minute)).Get(cleanupCtx); cleanupErr != nil {
+				err = errors.Join(err, fmt.Errorf("failed to remove compute host signal: %w", cleanupErr))
+			}
+		}()
+	}
 	l.Info("waiting for compute host signal")
 	ok, _ := workflow.GetSignalChannel(ctx, res.SignalName).ReceiveWithTimeout(ctx, waitForAvailableComputeHostActivityMaxDuration, nil)
+	if cleanupOnExit && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if !ok {
 		return fmt.Errorf("wait for compute host timed out")
 	}
 
+	if cleanupOnExit {
+		return nil
+	}
 	l.Info("unsubscribing from compute host signal")
 	if _, err := m.removeComputeHostSignalFn(ctx, signalstore.RemoveSignalArgs{
 		SignalName: res.SignalName,

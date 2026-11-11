@@ -609,23 +609,25 @@ func (a *ociActivities) listComputeHosts(ctx context.Context, reqID, compartment
 		}
 	}
 
-	l.Info(fmt.Sprintf("fetching compute hosts on ComputeGpuMemoryFabric via request: %q", req))
-	resp, err := a.computeClient.ListComputeHosts(ctx, req)
-	if err != nil {
-		l.Error(fmt.Sprintf("failed to get compute hosts on ComputeGpuMemoryFabric: %v", err))
-
-		if isErrNotFoundOrNotAuthorized(err) {
-			return nil, temporal.NewNonRetryableApplicationError(
-				"failed to get compute hosts on ComputeGpuMemoryFabric",
-				errorCodeNotFoundOrNotAuthorized,
-				err,
-			)
+	var combined core.ListComputeHostsResponse
+	for {
+		l.Info(fmt.Sprintf("fetching compute hosts on ComputeGpuMemoryFabric via request: %q", req))
+		resp, err := a.computeClient.ListComputeHosts(ctx, req)
+		if err != nil {
+			if isErrNotFoundOrNotAuthorized(err) {
+				return nil, temporal.NewNonRetryableApplicationError("failed to get compute hosts on ComputeGpuMemoryFabric", errorCodeNotFoundOrNotAuthorized, err)
+			}
+			return nil, err
 		}
-
-		return nil, err
+		items := append(combined.Items, resp.Items...)
+		combined = resp
+		combined.Items = items
+		if resp.OpcNextPage == nil || *resp.OpcNextPage == "" {
+			break
+		}
+		req.Page = resp.OpcNextPage
 	}
-
-	return &resp, nil
+	return &combined, nil
 }
 
 type (
