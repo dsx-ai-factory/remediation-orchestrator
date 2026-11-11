@@ -52,6 +52,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalcodec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
@@ -756,8 +757,9 @@ func (m *Module) handleCancelScreenTest(w http.ResponseWriter, r *http.Request) 
 		time.Sleep(1 * time.Second)
 	}
 
-	// Redirect to the screen test list page after cancelling the workflow
-	http.Redirect(w, r, "/screen-test", http.StatusSeeOther)
+	// Back to the list of the tenant the run belongs to. A bare /screen-test
+	// would render the default tenant's runs.
+	http.Redirect(w, r, tenantScopedPath("/screen-test", tenant.IdentifierFromContext(ctx)), http.StatusSeeOther)
 }
 
 // buildAvailableEntrypoints fetches and processes entrypoints for the form for latest script versions

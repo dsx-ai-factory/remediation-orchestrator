@@ -2153,43 +2153,20 @@ func TestReportTemplateRendersNonSNSTAnalysis(t *testing.T) {
 		ExpandedFailureID: 11,
 	}
 
-	tmpl, err := template.New("maestro_htmlutil").
-		Funcs(htmlutil.Funcs(t.Context())).
-		Funcs(reportTemplateFuncs()).
-		ParseFS(templateFS, "templates/screen_test_report.html")
-	if err != nil {
-		t.Fatalf("parse report template: %v", err)
-	}
-
 	render := func(captureEnabled bool) string {
 		t.Helper()
-		var buf bytes.Buffer
-		if err := tmpl.ExecuteTemplate(&buf, "content", map[string]any{
-			"WorkflowID":               "wf-1",
-			"RunID":                    "run-1",
-			"OrchStatus":               "COMPLETED",
-			"OrchStartTime":            time.Time{},
-			"ReportGenerated":          time.Time{},
-			"OrchCompletedAt":          (*time.Time)(nil),
-			"Links":                    map[string]any{"TemporalUIBasePath": "", "GrafanaBasePath": ""},
-			"HasResultsData":           true, // gates the whole per-section region
-			"AvailableTestTypes":       []string{"MNST"},
-			"ActiveTestTypeFilter":     "",
-			"ActiveTestNameFilter":     "",
-			"CorrectionCaptureEnabled": captureEnabled,
-			"ReportSections": []ReportTypeSection{{
-				TestType: "MNST",
-				Blocks: []ReportBlockEnriched{block, {
-					// Passing runs are not analyzed, so they get no debug link.
-					ReportBlock: ReportBlock{
-						Summary: &results.ScreentestRunSummary{ID: 8, ParsedSummary: parser.ParsedSummary{TestType: "MNST", OverallPassed: true}},
-					},
-				}},
+		data := reportTemplateData()
+		data["CorrectionCaptureEnabled"] = captureEnabled
+		data["ReportSections"] = []ReportTypeSection{{
+			TestType: "MNST",
+			Blocks: []ReportBlockEnriched{block, {
+				// Passing runs are not analyzed, so they get no debug link.
+				ReportBlock: ReportBlock{
+					Summary: &results.ScreentestRunSummary{ID: 8, ParsedSummary: parser.ParsedSummary{TestType: "MNST", OverallPassed: true}},
+				},
 			}},
-		}); err != nil {
-			t.Fatalf("execute report template (capture=%v): %v", captureEnabled, err)
-		}
-		return scriptBlocks.ReplaceAllString(buf.String(), "")
+		}}
+		return renderReportTemplate(t, t.Context(), data)
 	}
 
 	out := render(true)
@@ -2340,6 +2317,55 @@ func TestReportTemplateRendersNonSNSTAnalysis(t *testing.T) {
 	// same red as the two emitting "critical".
 	if strings.Contains(out, `<nve-badge status="danger">low</nve-badge>`) {
 		t.Error("severity badge still rendered; it was removed from the accordion")
+	}
+}
+
+// reportTemplateData is the smallest data the report's content template
+// executes with: one test type, so the filter bar renders, and no sections.
+func reportTemplateData() map[string]any {
+	return map[string]any{
+		"WorkflowID":           "wf-1",
+		"RunID":                "run-1",
+		"OrchStatus":           "COMPLETED",
+		"OrchStartTime":        time.Time{},
+		"ReportGenerated":      time.Time{},
+		"OrchCompletedAt":      (*time.Time)(nil),
+		"Links":                map[string]any{"TemporalUIBasePath": "", "GrafanaBasePath": ""},
+		"HasResultsData":       true, // gates the whole per-section region
+		"AvailableTestTypes":   []string{"MNST"},
+		"ActiveTestTypeFilter": "",
+		"ActiveTestNameFilter": "",
+	}
+}
+
+// renderReportTemplate executes the real report template under ctx, so the
+// layout funcs see that request's tenant, and drops the inline scripts.
+func renderReportTemplate(t *testing.T, ctx context.Context, data map[string]any) string {
+	t.Helper()
+	tmpl, err := template.New("maestro_htmlutil").
+		Funcs(htmlutil.Funcs(ctx)).
+		Funcs(reportTemplateFuncs()).
+		ParseFS(templateFS, "templates/screen_test_report.html")
+	if err != nil {
+		t.Fatalf("parse report template: %v", err)
+	}
+	var buf bytes.Buffer
+	if err := tmpl.ExecuteTemplate(&buf, "content", data); err != nil {
+		t.Fatalf("execute report template: %v", err)
+	}
+	return scriptBlocks.ReplaceAllString(buf.String(), "")
+}
+
+// TestReportFilterFormKeepsTheTenant pins the hidden tenant field. A GET form
+// replaces the page's query string, so the tenant has to be a form field.
+func TestReportFilterFormKeepsTheTenant(t *testing.T) {
+	field := `name="tenant"`
+	withTenant := renderReportTemplate(t, tenant.NewContext(t.Context(), &tenant.TenantContext{TenantID: "tenant&one"}), reportTemplateData())
+	if !strings.Contains(withTenant, field) || !strings.Contains(withTenant, `value="tenant&amp;one"`) {
+		t.Errorf("filter form has no tenant field for tenant&one:\n%s", withTenant)
+	}
+	if out := renderReportTemplate(t, t.Context(), reportTemplateData()); strings.Contains(out, field) {
+		t.Error("filter form has a tenant field with no tenant selected")
 	}
 }
 

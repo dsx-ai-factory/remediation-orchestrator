@@ -11,11 +11,13 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/htmlutil"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 func screenTestRunToMap(run *ScreenTestRun) (map[string]any, error) {
@@ -210,6 +212,7 @@ func (p *screenTestListProvider) GetData(ctx context.Context, req htmlutil.Table
 func (m *Module) handleScreenTestList(w http.ResponseWriter, r *http.Request) {
 	temporalBase := htmlutil.AuthorizedTemporalUIBaseURL(r.Context())
 	grafanaBase := m.workflowLogsBaseURL
+	tenantID := tenant.IdentifierFromContext(r.Context())
 
 	scriptEntrypointPairs, err := GetScreenTestScriptEntrypointPairs(r.Context(), m.pool)
 	if err != nil {
@@ -511,83 +514,7 @@ func (m *Module) handleScreenTestList(w http.ResponseWriter, r *http.Request) {
 				b.WriteString(`</div></maestro-clamp>`)
 				return template.HTML(b.String())
 			},
-			"actions": func(value any) template.HTML {
-				data, _ := value.(map[string]any)
-				workflowID, _ := data["workflow_id"].(string)
-				runID, _ := data["run_id"].(string)
-				status, _ := data["workflow_status"].(ScreenTestRunStatus)
-				startedAt, _ := data["started_at"].(*time.Time)
-				completedAt, _ := data["completed_at"].(*time.Time)
-
-				wfEsc := html.EscapeString(workflowID)
-				runEsc := html.EscapeString(runID)
-				isRunning := status == ScreenTestRunStatusRunning
-
-				cancelDisabled := ""
-				if !isRunning {
-					cancelDisabled = " disabled"
-				}
-
-				var b strings.Builder
-				b.WriteString(`<div nve-layout="row gap:xs align:start align:wrap" style="padding:5px 0">`)
-
-				fmt.Fprintf(&b, `
-<nve-button size="sm" popovertarget="clone-dropdown-%s">
-	<nve-icon name="copy"></nve-icon>Clone
-</nve-button>
-<nve-dropdown id="clone-dropdown-%s">
-	<nve-menu>
-		<nve-menu-item>
-			<a href="/screen-test/new/clone/%s?includeNodes=true">
-				<nve-icon name="clipboard"></nve-icon>Clone with node configuration
-			</a>
-		</nve-menu-item>
-		<nve-menu-item>
-			<a href="/screen-test/new/clone/%s?includeNodes=false">
-				<nve-icon name="copy"></nve-icon>Clone without node configuration
-			</a>
-		</nve-menu-item>
-	</nve-menu>
-</nve-dropdown>`,
-					wfEsc, wfEsc, wfEsc, wfEsc,
-				)
-
-				fmt.Fprintf(&b, `
-<form action="/screen-test/cancel/%s/%s" method="POST"
-	onsubmit="return confirm('Are you sure you want to cancel this workflow (%s)?')">
-	<nve-button size="sm" interaction="destructive" type="submit"%s>
-		<nve-icon name="cancel"></nve-icon>Cancel
-	</nve-button>
-</form>`,
-					wfEsc, runEsc, wfEsc, cancelDisabled,
-				)
-
-				if temporalBase != "" {
-					var timeAttrs string
-					if startedAt != nil {
-						timeAttrs += fmt.Sprintf(`start-time="%d" `, startedAt.UnixMilli())
-					}
-					if completedAt != nil {
-						timeAttrs += fmt.Sprintf(`end-time="%d"`, completedAt.UnixMilli())
-					}
-					fmt.Fprintf(&b, `
-<temporal-button
-	workflow-id="%s"
-	run-id="%s"
-	temporal-ui-base-path="%s"
-	grafana-base-path="%s"
-	%s
-	not-script-workflow
-	wrap
-	small>
-</temporal-button>`,
-						wfEsc, runEsc, html.EscapeString(temporalBase), html.EscapeString(grafanaBase), strings.TrimSpace(timeAttrs))
-
-				}
-
-				b.WriteString(`</div>`)
-				return template.HTML(b.String())
-			},
+			"actions": screenTestRunActions(tenantID, temporalBase, grafanaBase),
 		},
 	}, &screenTestListProvider{pool: m.pool})
 	if err != nil {
@@ -603,4 +530,98 @@ func (m *Module) handleScreenTestList(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	table.CreateHandler(pageRenderer)(w, r)
+}
+
+// screenTestRunActions renders a run's action buttons. Every URL carries the
+// tenant the page was rendered for, since a copied link, a new tab and a form
+// submit all skip the layout's click handler.
+func screenTestRunActions(tenantID, temporalBase, grafanaBase string) func(any) template.HTML {
+	return func(value any) template.HTML {
+		data, _ := value.(map[string]any)
+		workflowID, _ := data["workflow_id"].(string)
+		runID, _ := data["run_id"].(string)
+		status, _ := data["workflow_status"].(ScreenTestRunStatus)
+		startedAt, _ := data["started_at"].(*time.Time)
+		completedAt, _ := data["completed_at"].(*time.Time)
+
+		wfEsc := html.EscapeString(workflowID)
+		runEsc := html.EscapeString(runID)
+		isRunning := status == ScreenTestRunStatusRunning
+
+		cancelDisabled := ""
+		if !isRunning {
+			cancelDisabled = " disabled"
+		}
+
+		var b strings.Builder
+		b.WriteString(`<div nve-layout="row gap:xs align:start align:wrap" style="padding:5px 0">`)
+
+		fmt.Fprintf(&b, `
+<nve-button size="sm" popovertarget="clone-dropdown-%s">
+	<nve-icon name="copy"></nve-icon>Clone
+</nve-button>
+<nve-dropdown id="clone-dropdown-%s">
+	<nve-menu>
+		<nve-menu-item>
+			<a href="%s">
+				<nve-icon name="clipboard"></nve-icon>Clone with node configuration
+			</a>
+		</nve-menu-item>
+		<nve-menu-item>
+			<a href="%s">
+				<nve-icon name="copy"></nve-icon>Clone without node configuration
+			</a>
+		</nve-menu-item>
+	</nve-menu>
+</nve-dropdown>`,
+			wfEsc, wfEsc, html.EscapeString(cloneRunHref(workflowID, true, tenantID)), html.EscapeString(cloneRunHref(workflowID, false, tenantID)),
+		)
+
+		fmt.Fprintf(&b, `
+<form action="%s" method="POST"
+	onsubmit="return confirm('Are you sure you want to cancel this workflow (%s)?')">
+	<nve-button size="sm" interaction="destructive" type="submit"%s>
+		<nve-icon name="cancel"></nve-icon>Cancel
+	</nve-button>
+</form>`,
+			html.EscapeString(cancelRunAction(workflowID, runID, tenantID)), wfEsc, cancelDisabled,
+		)
+
+		if temporalBase != "" {
+			var timeAttrs string
+			if startedAt != nil {
+				timeAttrs += fmt.Sprintf(`start-time="%d" `, startedAt.UnixMilli())
+			}
+			if completedAt != nil {
+				timeAttrs += fmt.Sprintf(`end-time="%d"`, completedAt.UnixMilli())
+			}
+			fmt.Fprintf(&b, `
+<temporal-button
+	workflow-id="%s"
+	run-id="%s"
+	temporal-ui-base-path="%s"
+	grafana-base-path="%s"
+	%s
+	not-script-workflow
+	wrap
+	small>
+</temporal-button>`,
+				wfEsc, runEsc, html.EscapeString(temporalBase), html.EscapeString(grafanaBase), strings.TrimSpace(timeAttrs))
+
+		}
+
+		b.WriteString(`</div>`)
+		return template.HTML(b.String())
+	}
+}
+
+// cancelRunAction is the Cancel form's action. The layout's click handler
+// scopes links to the tenant but never sees a form submit, and a POST without
+// the tenant is served as the default tenant.
+func cancelRunAction(workflowID, runID, tenantID string) string {
+	return tenantScopedPath("/screen-test/cancel/"+url.PathEscape(workflowID)+"/"+url.PathEscape(runID), tenantID)
+}
+
+func cloneRunHref(workflowID string, includeNodes bool, tenantID string) string {
+	return tenantScopedPath(fmt.Sprintf("/screen-test/new/clone/%s?includeNodes=%t", url.PathEscape(workflowID), includeNodes), tenantID)
 }

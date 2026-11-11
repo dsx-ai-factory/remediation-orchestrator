@@ -38,6 +38,7 @@ go_test(
         "aggregation_test.go",
         "module_test.go",
         "testmain_test.go",
+        "ui_test.go",
     ],
     embed = [":providerrecidivism"],
     tags = [
@@ -48,6 +49,7 @@ go_test(
         "//modules/history",
         "//sdk/auth/authz",
         "//sdk/dbtest",
+        "//sdk/htmlutil",
         "//sdk/router/routertest",
         "//sdk/staticurl",
         "//sdk/tenant",

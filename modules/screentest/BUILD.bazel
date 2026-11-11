@@ -321,6 +321,7 @@ go_test(
         "screentest_ui_domains_summary_notes_test.go",
         "screentest_ui_domains_summary_test.go",
         "screentest_ui_extensions_test.go",
+        "screentest_ui_list_test.go",
         "screentest_ui_metric_compare_test.go",
         "screentest_ui_metrics_test.go",
         "screentest_ui_nodes_burnup_test.go",

@@ -280,7 +280,13 @@ Report: ${window.location.href}`
                 </a>
                 {{end}}
             </div>
-            {{if .ActiveTestTypeFilter}}
+            {{/* A GET form replaces the whole query string, so the tenant rides along as a field. */}} {{with tenantID}}
+            <input
+                type="hidden"
+                name="tenant"
+                value="{{.}}"
+            />
+            {{end}} {{if .ActiveTestTypeFilter}}
             <input
                 type="hidden"
                 name="testType"

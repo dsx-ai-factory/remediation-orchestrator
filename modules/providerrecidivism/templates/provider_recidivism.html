@@ -41,6 +41,13 @@
                     value="{{.BaseURL}}"
                     class="filter-input"
                 />
+                {{/* A GET form replaces the whole query string, so the tenant rides along as a field. */}} {{with tenantID}}
+                <input
+                    type="hidden"
+                    name="tenant"
+                    value="{{.}}"
+                />
+                {{end}}
                 <!-- Include current failure_group filter and page sizing when reloading the full page -->
                 <input
                     type="hidden"
