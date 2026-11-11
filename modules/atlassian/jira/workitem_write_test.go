@@ -293,3 +293,32 @@ func TestShouldSkipCommentRevision(t *testing.T) {
 		})
 	}
 }
+
+func TestProcessRevisionsRejectsInvalidAssignmentBeforeWriting(t *testing.T) {
+	for _, failFast := range []bool{false, true} {
+		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+		var result *WorkItem
+		var revisionErr error
+		env.ExecuteWorkflow(func(ctx workflow.Context) error {
+			cfg := &config{
+				WorkItem: &WorkItem{Key: "TEST-1", ID: "1", ConnectionName: "example"},
+				FailFast: failFast,
+				FieldsMetadata: map[string]*atlassian.WorkItemFieldMetadata{
+					"summary":  {Key: "summary", Operations: []string{"set"}, Schema: &models.IssueFieldSchemaScheme{Type: "string", System: "summary"}},
+					"assignee": {Key: "assignee", Operations: []string{"set"}, Schema: &models.IssueFieldSchemaScheme{Type: "user", System: "assignee"}},
+				},
+			}
+			result, revisionErr = processRevisions(ctx, cfg, []*messaging.Revision{
+				messaging.Message(messaging.SetContent(messaging.FormatText, "Updated summary")),
+				messaging.Assignment(messaging.SetContent("application/vnd.atlassian.jira.assignee+json", map[string]any{"accountId": 123})),
+			})
+			return nil
+		})
+		if err := env.GetWorkflowError(); err != nil {
+			t.Fatal(err)
+		}
+		if revisionErr == nil || result != nil {
+			t.Fatalf("processRevisions returned %#v, %v; want a conversion error", result, revisionErr)
+		}
+	}
+}
