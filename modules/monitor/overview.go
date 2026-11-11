@@ -135,8 +135,11 @@ func brokenNodeToRow(row *history.BrokenNodeRow) map[string]any {
 			"workflow_id": row.WorkflowID,
 			"run_id":      row.RunID,
 		},
-		"ticket_key":              row.Tags["ticket"],
-		"ticket_status":           row.Tags["status"],
+		"ticket_key": row.Tags["ticket"],
+		"ticket_status": map[string]string{
+			"status": row.Tags["status"],
+			"key":    row.Tags["ticket"],
+		},
 		"breakfix_id":             row.BreakfixID,
 		"entered_breakfix_reason": reasonValue,
 	}
