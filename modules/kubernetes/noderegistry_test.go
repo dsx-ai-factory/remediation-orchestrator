@@ -13,6 +13,7 @@ import (
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
@@ -26,6 +27,7 @@ func TestKubernetesNodeToDatacenterNode(t *testing.T) {
 		InternalIP:    netip.MustParseAddr("10.0.0.1"),
 		Unschedulable: true,
 		DomainLabel:   "domain-a",
+		ProviderID:    "cloud://region/instance-123",
 	}
 
 	dcNode := kubernetesNodeToDatacenterNode(node)
@@ -53,6 +55,10 @@ func TestKubernetesNodeToDatacenterNode(t *testing.T) {
 	if k8sID.SystemNodeID != "kwok-node-0" {
 		t.Fatalf("kubernetes SystemNodeID = %q, want kwok-node-0", k8sID.SystemNodeID)
 	}
+	providerID := dcNode.Identifiers["kubernetes_provider_id"]
+	if providerID == nil || providerID.DatacenterNodeID != node.UID || providerID.SystemName != "kubernetes_provider_id" || providerID.SystemNodeID != node.ProviderID {
+		t.Fatalf("provider identifier = %+v, want the unmodified provider ID for node UID %q", providerID, node.UID)
+	}
 }
 
 func TestKubernetesNodeToDatacenterNodeWithoutIP(t *testing.T) {
@@ -67,6 +73,23 @@ func TestKubernetesNodeToDatacenterNodeWithoutIP(t *testing.T) {
 	dcNode := kubernetesNodeToDatacenterNode(node)
 	if dcNode.IP.IsValid() {
 		t.Fatalf("expected empty IP, got %v", dcNode.IP)
+	}
+	if _, ok := dcNode.Identifiers["kubernetes_provider_id"]; ok {
+		t.Fatal("empty provider ID must not produce a registry identifier")
+	}
+}
+
+func TestKubernetesNodeProviderIDDoesNotReplaceNodeIdentity(t *testing.T) {
+	t.Parallel()
+	first := kubernetesNodeToDatacenterNode(&Node{UID: "uid-first", Name: "node-first", ProviderID: "cloud://instance-123"})
+	second := kubernetesNodeToDatacenterNode(&Node{UID: "uid-second", Name: "node-second", ProviderID: "cloud://instance-123"})
+	if first.DatacenterNodeID == second.DatacenterNodeID {
+		t.Fatal("nodes with different UIDs must remain distinct even when provider IDs match")
+	}
+	for _, node := range []*noderegistry.DatacenterNode{first, second} {
+		if got := node.Identifiers["kubernetes_provider_id"]; got == nil || got.DatacenterNodeID != node.DatacenterNodeID || got.SystemNodeID != "cloud://instance-123" {
+			t.Fatalf("provider identifier for node %q = %+v", node.DatacenterNodeID, got)
+		}
 	}
 }
 

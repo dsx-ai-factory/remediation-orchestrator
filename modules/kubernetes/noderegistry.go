@@ -11,7 +11,10 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
 )
 
-const kubernetesSystemName = "kubernetes"
+const (
+	kubernetesSystemName           = "kubernetes"
+	kubernetesProviderIDSystemName = "kubernetes_provider_id"
+)
 
 // CollectNodeInventory lists nodes from configured kubeconfig contexts and maps them to noderegistry nodes.
 func (m *Module) CollectNodeInventory(ctx workflow.Context) ([]*noderegistry.DatacenterNode, error) {
@@ -67,6 +70,13 @@ func kubernetesNodeToDatacenterNode(node *Node) *noderegistry.DatacenterNode {
 	}
 	if node.InternalIP.IsValid() {
 		dcNode.IP = node.InternalIP
+	}
+	if node.ProviderID != "" {
+		dcNode.Identifiers[kubernetesProviderIDSystemName] = &noderegistry.SystemNodeIdentifier{
+			DatacenterNodeID: node.UID,
+			SystemName:       kubernetesProviderIDSystemName,
+			SystemNodeID:     node.ProviderID,
+		}
 	}
 	return dcNode
 }

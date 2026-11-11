@@ -134,6 +134,7 @@ go_test(
     ],
     deps = [
         "//modules",
+        "//modules/noderegistry",
         "//modules/workflows",
         "//sdk/core",
         "//sdk/dbtest",
