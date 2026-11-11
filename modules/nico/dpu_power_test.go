@@ -38,6 +38,10 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 		siteID              string
 		expectedSiteID      string
 		acknowledged        bool
+		expectedInstanceID  string
+		expectedTenantID    string
+		restTenantOrg       string
+		noRest              bool
 		powerErr            error
 		wantError           string
 		wantDispatch        int
@@ -47,8 +51,13 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 		{name: "admin transport required", wantOutcome: "configuration_failure", wantStage: "configuration", siteID: dpuTestSiteID, noAdmin: true, wantError: "admin gRPC client not configured"},
 		{name: "unassigned DPU via gRPC only", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, wantDispatch: 1},
 		{name: "attached instance blocked", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, wantError: "attached or ambiguous instance"},
-		{name: "acknowledgement cannot permit attached restart", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, wantError: "does not support attached-instance"},
-		{name: "multiple attached instances", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, ambiguous: true, wantError: "attached or ambiguous instance"},
+		{name: "acknowledged attached instance", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, assigned: true, acknowledged: true, wantDispatch: 1},
+		{name: "mismatched expected instance", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, expectedInstanceID: "instance-2", wantError: "matching instance and tenant IDs"},
+		{name: "tenant organization is not the tenant UUID", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, expectedTenantID: "tenant-org-1", wantError: "matching instance and tenant IDs"},
+		{name: "REST tenant organization differs from Core", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, restTenantOrg: "tenant-org-2", wantError: "matching instance and tenant IDs"},
+		{name: "attached instance requires REST client", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, assigned: true, acknowledged: true, noRest: true, wantError: "REST client is required"},
+		{name: "unassigned host ignores acknowledgement", wantOutcome: "accepted", wantStage: "submission", siteID: dpuTestSiteID, acknowledged: true, wantDispatch: 1},
+		{name: "multiple attached instances", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, ambiguous: true, acknowledged: true, wantError: "attached or ambiguous instance"},
 		{name: "missing DPU", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, missingDpu: true, wantError: "identity is missing"},
 		{name: "conflicting host relations", wantOutcome: "rejected", wantStage: "preflight", siteID: dpuTestSiteID, conflictingRelation: true, wantError: "host relation"},
 		{name: "failed read prevents dispatch", wantOutcome: "preflight_failure", wantStage: "preflight", siteID: dpuTestSiteID, readErr: status.Error(codes.Unavailable, "read failed"), wantError: "read failed"},
@@ -84,7 +93,8 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 						}
 					case nicopb.Forge_FindInstanceByMachineID_FullMethodName:
 						if tt.assigned || tt.ambiguous {
-							response.(*nicopb.InstanceList).Instances = []*nicopb.Instance{{Id: &nicopb.InstanceId{Value: "instance-1"}, Config: &nicopb.InstanceConfig{Tenant: &nicopb.TenantConfig{TenantOrganizationId: "tenant-1"}}}}
+							instance := &nicopb.Instance{Id: &nicopb.InstanceId{Value: "instance-1"}, Config: &nicopb.InstanceConfig{Tenant: &nicopb.TenantConfig{TenantOrganizationId: "tenant-org-1"}}}
+							response.(*nicopb.InstanceList).Instances = []*nicopb.Instance{instance}
 						}
 						if tt.ambiguous {
 							response.(*nicopb.InstanceList).Instances = append(response.(*nicopb.InstanceList).Instances, &nicopb.Instance{})
@@ -115,12 +125,34 @@ func TestDpuPowerActivityUsesExistingAdminRPC(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			a := &activities{metrics: nicoActivityMetrics{dpuPowerRequests: counter}, dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", siteID: tt.siteID, admin: admin}}}
+			var rest *client
+			if !tt.noRest {
+				rest = restClient(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path != "/v2/org/test/nico/machine/host-1" {
+						t.Errorf("unexpected REST path %q", r.URL.Path)
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					host := dpuTestAssignedHost()
+					host.Tenant = &TenantSummary{Org: "tenant-org-1"}
+					if tt.restTenantOrg != "" {
+						host.Tenant.Org = tt.restTenantOrg
+					}
+					writeJSON(t, w, host)
+				})
+			}
+			a := &activities{metrics: nicoActivityMetrics{dpuPowerRequests: counter}, dpuRemediationEnabled: true, halls: []dataHallEntry{{cluster: "dh1", siteID: tt.siteID, admin: admin, client: rest}}}
 			req := DpuTargetRequest{HostMachineID: "host-1", DpuMachineID: "dpu-1", SiteID: tt.expectedSiteID}
 			if tt.acknowledged {
 				req.AcknowledgeAttachedInstance = true
 				req.ExpectedInstanceID = "instance-1"
 				req.ExpectedTenantID = "tenant-1"
+			}
+			if tt.expectedInstanceID != "" {
+				req.ExpectedInstanceID = tt.expectedInstanceID
+			}
+			if tt.expectedTenantID != "" {
+				req.ExpectedTenantID = tt.expectedTenantID
 			}
 			result, err := executeTestActivity(t, a.DpuPowerActivity, DpuPowerArgs{DataHall: "dh1", DpuTargetRequest: req})
 			if tt.wantError != "" {
@@ -194,7 +226,8 @@ func TestDpuPowerBindingDoesNotRetryAmbiguousDispatch(t *testing.T) {
 	calls := 0
 	env.RegisterActivityWithOptions(func(_ context.Context, args DpuPowerArgs) (*DpuPowerResult, error) {
 		calls++
-		if args.DataHall != "dh1" || args.HostMachineID != "host-1" || args.DpuMachineID != "dpu-1" || args.SiteID != dpuTestSiteID || args.IncidentKey != "incident-1" {
+		if args.DataHall != "dh1" || args.HostMachineID != "host-1" || args.DpuMachineID != "dpu-1" || args.SiteID != dpuTestSiteID || args.IncidentKey != "incident-1" ||
+			args.ExpectedInstanceID != "instance-1" || args.ExpectedTenantID != "tenant-1" || !args.AcknowledgeAttachedInstance {
 			t.Errorf("wrong routed args: %#v", args)
 		}
 		return nil, status.Error(codes.DeadlineExceeded, "response lost after dispatch")
@@ -202,7 +235,7 @@ func TestDpuPowerBindingDoesNotRetryAmbiguousDispatch(t *testing.T) {
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("nico", mod)))
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {
 		repl := scriptrt.NewREPLSession(rt, nil, scriptrt.WithTemporalThreadModifier(ctx))
-		_, _, err := repl.Execute(`nico.dpu_power("dh1", "host-1", "dpu-1", site_id="` + dpuTestSiteID + `", incident_key="incident-1")`)
+		_, _, err := repl.Execute(`nico.dpu_power("dh1", "host-1", "dpu-1", site_id="` + dpuTestSiteID + `", incident_key="incident-1", expected_instance_id="instance-1", expected_tenant_id="tenant-1", acknowledge_attached_instance=True)`)
 		return err
 	})
 	if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), "response lost after dispatch") {
