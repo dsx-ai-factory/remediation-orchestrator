@@ -121,6 +121,10 @@ func (r *supportRequest) Attrs() scriptrt.StarDict {
 								l.Warn("Failed to unsubscribe from incident events but ignoring it as we are exiting from handling future events", "Error", err)
 								break
 							}
+							// Older histories recorded another unsubscribe and subscribe after CLOSED.
+							if workflow.GetVersion(ctx, "ocisr-stop-closed-incident-events", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+								break
+							}
 						}
 
 						// reaching here means we still want to receive more incident events

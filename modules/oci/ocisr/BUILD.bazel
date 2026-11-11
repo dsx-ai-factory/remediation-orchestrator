@@ -40,7 +40,10 @@ go_library(
 
 go_test(
     name = "ocisr_test",
-    srcs = ["ocisr_test.go"],
+    srcs = [
+        "ocisr_test.go",
+        "supportrequest_test.go",
+    ],
     embed = [":ocisr"],
     tags = [
         "cpu:2",
@@ -50,12 +53,17 @@ go_test(
         "//modules/oci",
         "//modules/signalstore",
         "//sdk/dbtest",
+        "//sdk/scriptrt",
+        "//sdk/temporalutil",
         "//sdk/tenant",
         "//sdk/tenantcontext",
         "//sdk/worker",
         "@com_github_google_uuid//:uuid",
+        "@com_github_neilotoole_slogt//:slogt",
         "@com_github_oracle_oci_go_sdk_v65//cims",
+        "@io_temporal_go_sdk//activity",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//testsuite",
+        "@io_temporal_go_sdk//workflow",
     ],
 )

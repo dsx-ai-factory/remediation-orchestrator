@@ -33,6 +33,7 @@ type fakeIncidentClient struct {
 	createResult  cims.CreateIncidentResponse
 	createErr     error
 	createCalls   int
+	listFn        func(cims.ListIncidentsRequest) (cims.ListIncidentsResponse, error)
 }
 
 func (c *fakeIncidentClient) CreateIncident(ctx context.Context, request cims.CreateIncidentRequest) (cims.CreateIncidentResponse, error) {
@@ -46,6 +47,9 @@ func (c *fakeIncidentClient) UpdateIncident(ctx context.Context, request cims.Up
 }
 
 func (c *fakeIncidentClient) ListIncidents(ctx context.Context, request cims.ListIncidentsRequest) (cims.ListIncidentsResponse, error) {
+	if c.listFn != nil {
+		return c.listFn(request)
+	}
 	return cims.ListIncidentsResponse{}, nil
 }
 
@@ -363,4 +367,44 @@ func executeCreateIncidentActivity(t *testing.T, activity *ocisrActivities, args
 		t.Fatalf("failed to decode result: %v", err)
 	}
 	return &result, nil
+}
+
+func TestFetchIncidentsPagesEachLifecycleState(t *testing.T) {
+	key := "closed-ticket"
+	updated := 123
+	calls := []string{}
+	fake := &fakeIncidentClient{listFn: func(req cims.ListIncidentsRequest) (cims.ListIncidentsResponse, error) {
+		page := ""
+		if req.Page != nil {
+			page = *req.Page
+		}
+		calls = append(calls, string(req.LifecycleState)+":"+page)
+		switch string(req.LifecycleState) + ":" + page {
+		case "ACTIVE:":
+			next := "active-page-2"
+			return cims.ListIncidentsResponse{OpcNextPage: &next}, nil
+		case "ACTIVE:active-page-2":
+			return cims.ListIncidentsResponse{}, nil
+		case "CLOSED:":
+			return cims.ListIncidentsResponse{Items: []cims.IncidentSummary{{Key: &key, Ticket: &cims.Ticket{LifecycleState: cims.LifecycleStateClosed, TimeUpdated: &updated}}}}, nil
+		default:
+			t.Fatalf("unexpected page %s:%s", req.LifecycleState, page)
+			return cims.ListIncidentsResponse{}, nil
+		}
+	}}
+	a := &ocisrActivities{getIncidentClient: func() (ociIncidentClient, error) { return fake, nil }}
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivity(a.fetchIncidentsFromOci)
+	value, err := env.ExecuteActivity(a.fetchIncidentsFromOci, fetchIncidentsFromOciArgs{IncidentKeys: []string{key}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result fetchIncidentsFromOciResult
+	if err = value.Get(&result); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(calls, ",") != "ACTIVE:,ACTIVE:active-page-2,CLOSED:" || len(result.Incidents) != 1 || result.Incidents[0].LifecycleState != cims.LifecycleStateClosed {
+		t.Fatalf("calls=%v result=%+v", calls, result)
+	}
 }

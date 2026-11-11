@@ -201,57 +201,59 @@ func (a *ocisrActivities) fetchIncidentsFromOci(ctx context.Context, args fetchI
 	l.Info("Fetching incidents from OCI", "RequestedIncidentKeys", args.IncidentKeys)
 	incidents := make([]incidentState, 0)
 	fetchedKeys := make([]string, 0)
-	var page *string
 	for _, state := range []cims.ListIncidentsLifecycleStateEnum{cims.ListIncidentsLifecycleStateActive, cims.ListIncidentsLifecycleStateClosed} {
-		req := cims.ListIncidentsRequest{
-			CompartmentId:  &a.tenancyID,
-			LifecycleState: state,
-			SortBy:         cims.ListIncidentsSortByDateupdated,
-			SortOrder:      cims.ListIncidentsSortOrderDesc,
-			Page:           page,
-			Csi:            &a.customerSupportID,
-			Ocid:           &a.userID,
-			Homeregion:     &a.region,
-		}
-
-		l.Debug("Fetching incidents from OCI", "State", state, "Page", page)
-		resp, err := client.ListIncidents(ctx, req)
-		if err != nil {
-			l.Error("failed to fetch service requests", "error", err)
-			return nil, err
-		}
-
-		for _, incident := range resp.Items {
-			key := *incident.Key
-			if incident.Ticket == nil {
-				l.Warn("Fetched incident has no ticket which shouldn't happen", "Incident", incident)
-				continue
+		var page *string
+		for {
+			req := cims.ListIncidentsRequest{
+				CompartmentId:  &a.tenancyID,
+				LifecycleState: state,
+				SortBy:         cims.ListIncidentsSortByDateupdated,
+				SortOrder:      cims.ListIncidentsSortOrderDesc,
+				Page:           page,
+				Csi:            &a.customerSupportID,
+				Ocid:           &a.userID,
+				Homeregion:     &a.region,
 			}
 
-			if incident.Ticket.TimeUpdated == nil {
-				l.Warn("Fetched incident has no time updated which shouldn't happen", "Incident", incident)
-				continue
+			l.Debug("Fetching incidents from OCI", "State", state, "Page", page)
+			resp, err := client.ListIncidents(ctx, req)
+			if err != nil {
+				l.Error("failed to fetch service requests", "error", err)
+				return nil, err
 			}
 
-			if _, ok := requestedKeys[key]; !ok {
-				l.Info("No active subscription to fetched incident, so skipping record", "IncidentKey", key)
-				continue
+			for _, incident := range resp.Items {
+				key := *incident.Key
+				if incident.Ticket == nil {
+					l.Warn("Fetched incident has no ticket which shouldn't happen", "Incident", incident)
+					continue
+				}
+
+				if incident.Ticket.TimeUpdated == nil {
+					l.Warn("Fetched incident has no time updated which shouldn't happen", "Incident", incident)
+					continue
+				}
+
+				if _, ok := requestedKeys[key]; !ok {
+					l.Info("No active subscription to fetched incident, so skipping record", "IncidentKey", key)
+					continue
+				}
+
+				fetchedKeys = append(fetchedKeys, key)
+				incidents = append(incidents, incidentState{
+					Key:              key,
+					LifecycleState:   incident.Ticket.LifecycleState,
+					LifecycleDetails: incident.Ticket.LifecycleDetails,
+					TimeUpdated:      incident.Ticket.TimeUpdated,
+					IsAvailable:      true,
+				})
 			}
 
-			fetchedKeys = append(fetchedKeys, key)
-			incidents = append(incidents, incidentState{
-				Key:              key,
-				LifecycleState:   incident.Ticket.LifecycleState,
-				LifecycleDetails: incident.Ticket.LifecycleDetails,
-				TimeUpdated:      incident.Ticket.TimeUpdated,
-				IsAvailable:      true,
-			})
-		}
-
-		page = resp.OpcNextPage
-		if page == nil {
-			// no more incidents to fetch
-			break
+			page = resp.OpcNextPage
+			if page == nil {
+				// no more incidents to fetch
+				break
+			}
 		}
 	}
 	l.Info("Fetched incidents from OCI", "RequestedIncidentKeys", args.IncidentKeys, "FetchedIncidentKeys", fetchedKeys)
