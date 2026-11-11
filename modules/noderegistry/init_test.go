@@ -77,3 +77,30 @@ func TestRegisteredConstructorSharesTheProcessSyncRunBuffers(t *testing.T) {
 		t.Fatalf("builds got buffers %p and %p, want the process's %p", first, second, processSyncRunBuffers)
 	}
 }
+
+// TestParseConfig_RoundTrip proves the onboarding form payload (JSON keyed by
+// each field's JSONPath) unmarshals onto the intended ModuleConfig fields, and
+// that a blank topology field keeps the advertised default: no registry
+// topology, consumers select their own module-based source.
+func TestParseConfig_RoundTrip(t *testing.T) {
+	t.Parallel()
+	parsed, err := modules.ParseModuleInput("noderegistry", []byte(`{"topology_provider": "per_node"}`))
+	if err != nil {
+		t.Fatalf("ParseModuleInput: %v", err)
+	}
+	cfg, ok := parsed.(*ModuleConfig)
+	if !ok {
+		t.Fatalf("ParseModuleInput returned %T, want *ModuleConfig", parsed)
+	}
+	if cfg.TopologyProvider != TopologyProviderPerNode {
+		t.Errorf("TopologyProvider = %q, want %q", cfg.TopologyProvider, TopologyProviderPerNode)
+	}
+
+	parsed, err = modules.ParseModuleInput("noderegistry", []byte(`{}`))
+	if err != nil {
+		t.Fatalf("ParseModuleInput(empty): %v", err)
+	}
+	if cfg := parsed.(*ModuleConfig); cfg.TopologyProvider != "" {
+		t.Errorf("TopologyProvider = %q, want empty for module-based selection", cfg.TopologyProvider)
+	}
+}

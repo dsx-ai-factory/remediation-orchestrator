@@ -139,16 +139,21 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	if err != nil {
 		return nil, err
 	}
-	topologyProvider, slurmProvider := pickTopologyProvider(infra.Logger, infra.Config.Datacenter, slurmMod, nautobotMod)
+	nrMod, err := modules.LoadDependency[*noderegistry.Module](l, "noderegistry")
+	if err != nil {
+		return nil, err
+	}
+	topologyProvider, slurmProvider := pickTopologyProvider(infra.Logger, infra.Config.Datacenter, nrMod, slurmMod, nautobotMod)
 	if topologyProvider == nil {
 		// No topology provider is configured. Surface the not-configured
 		// sentinel so LoadAll skips screentest instead of failing the whole
 		// tenant runtime, the contract ModuleConfig.Dependencies documents.
-		return nil, fmt.Errorf("screentest needs a topology provider: %w: %q or %q", modules.ErrDependencyNotConfigured, "slurm", "nautobot.topology")
+		return nil, fmt.Errorf("screentest needs a topology provider: %w: %q, %q, or [modules.noderegistry] topology_provider = %q", modules.ErrDependencyNotConfigured, "slurm", "nautobot.topology", noderegistry.TopologyProviderPerNode)
 	}
-	nrMod, err := modules.LoadDependency[*noderegistry.Module](l, "noderegistry")
-	if err != nil {
-		return nil, err
+	if _, perNode := topologyProvider.(*noderegistry.PerNodeTopologyProvider); perNode {
+		if groupingErr := cfg.disableSlurmTopologyGrouping(); groupingErr != nil {
+			return nil, groupingErr
+		}
 	}
 	resultsMod, err := modules.LoadDependency[*results.Module](l, results.ModuleName)
 	if err != nil {
@@ -257,9 +262,29 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	)
 }
 
-// pickTopologyProvider selects screentest's topology provider from whichever
-// candidate modules loaded, slurm first by decision.
-func pickTopologyProvider(logger *slog.Logger, datacenter string, slurmModule *slurm.Module, nautobotModule *nautobot.Module) (TopologyProvider, SlurmProvider) {
+// registryTopologySource yields the topology provider the registry's config
+// declares, nil when it declares none. Satisfied by *noderegistry.Module.
+type registryTopologySource interface {
+	Topology() noderegistry.TopologyProvider
+}
+
+// pickTopologyProvider selects screentest's topology provider. The registry's
+// explicit topology_provider declaration wins; otherwise whichever candidate
+// module loaded, slurm first by decision.
+func pickTopologyProvider(logger *slog.Logger, datacenter string, nodeRegistry registryTopologySource, slurmModule *slurm.Module, nautobotModule *nautobot.Module) (TopologyProvider, SlurmProvider) {
+	if registryTopology := nodeRegistry.Topology(); registryTopology != nil {
+		// Topology and reservations are separate roles: slurm stays the
+		// reservation source when the registry answers topology (e.g.
+		// Slinky). Assign only when non-nil: a nil *slurm.Module in the
+		// interface would be non-nil at the interface level.
+		var slurmProvider SlurmProvider
+		if slurmModule != nil {
+			slurmProvider = slurmModule
+			logger.Info("screentest registry topology overrides slurm topology, slurm reservations kept", "datacenter", datacenter)
+		}
+		logger.Info("screentest topology provider selected", "provider", "noderegistry", "type", fmt.Sprintf("%T", registryTopology), "datacenter", datacenter)
+		return registryTopology, slurmProvider
+	}
 	if slurmModule != nil {
 		logger.Info("screentest topology provider selected", "provider", "slurm", "datacenter", datacenter)
 		return slurmModule, slurmModule
