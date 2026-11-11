@@ -305,6 +305,30 @@ func TestNodeEventTableProvider_GetData(t *testing.T) {
 	}
 }
 
+func TestOverviewTicketStatusRendering(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status string
+		want   string
+	}{
+		{
+			name:   "open ticket",
+			status: "OPEN",
+			want:   `<maestro-ticket-status-tag status="OPEN" ticket-id="OPS-101"></maestro-ticket-status-tag>`,
+		},
+		{name: "missing status"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			row := brokenNodeToRow(&history.BrokenNodeRow{
+				Tags: map[string]string{"ticket": "OPS-101", "status": tt.status},
+			})
+			if got := string(ticketStatusFormatter(row["ticket_status"])); got != tt.want {
+				t.Errorf("ticket status HTML = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestTicketColumnsFollowIntegrationConfiguration(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	historyModule, err := history.NewModule(&history.ModuleConfig{}, "", pool, worker.NewMockWorker(), slogt.New(t))
