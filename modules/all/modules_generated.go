@@ -34,6 +34,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/logging"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor"

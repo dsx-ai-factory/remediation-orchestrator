@@ -36,6 +36,7 @@ go_library(
         "//modules/kv",
         "//modules/lakehouse",
         "//modules/llm",
+        "//modules/logging",
         "//modules/messaging",
         "//modules/metrics",
         "//modules/monitor",
