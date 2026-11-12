@@ -157,6 +157,17 @@ func TestModuleConfigValidate(t *testing.T) {
 			wantErr: "credentials file is only supported for gcs backend",
 		},
 		{
+			name: "s3 role arn requires region",
+			config: ModuleConfig{
+				BucketName:      "bucket",
+				AccessKeyID:     "key",
+				SecretAccessKey: "secret",
+				BaseEndpoint:    "http://localhost:0",
+				RoleArn:         "arn:aws:iam::123456789012:role/example-writer",
+			},
+			wantErr: "region must be specified when role arn is set",
+		},
+		{
 			name:   "gcs",
 			config: ModuleConfig{Backend: "gcs", BucketName: "bucket"},
 		},
@@ -300,6 +311,53 @@ func TestValidatePresignedURLDuration(t *testing.T) {
 				if duration != tt.wantDuration {
 					t.Errorf("expected duration %q, got %q", tt.wantDuration, duration)
 				}
+			}
+		})
+	}
+}
+
+func TestValidateUploadText(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		text      string
+		wantError string
+	}{
+		{
+			name: "small text",
+			text: `{"node": "node-1"}`,
+		},
+		{
+			name:      "empty",
+			text:      "",
+			wantError: "text is empty",
+		},
+		{
+			name: "at the limit",
+			text: strings.Repeat("a", maxUploadTextBytes),
+		},
+		{
+			name:      "over the limit",
+			text:      strings.Repeat("a", maxUploadTextBytes+1),
+			wantError: "text is too large (1048577 bytes, max 1048576); use upload_file for larger content",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateUploadText(tt.text)
+			if tt.wantError == "" {
+				if err != nil {
+					t.Errorf("expected no error, got %q", err.Error())
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error %q, got nil", tt.wantError)
+			}
+			if err.Error() != tt.wantError {
+				t.Errorf("expected error %q, got %q", tt.wantError, err.Error())
 			}
 		})
 	}

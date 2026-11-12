@@ -6,6 +6,8 @@ package objectstore
 import (
 	"errors"
 	"fmt"
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
@@ -129,6 +131,87 @@ func TestObjectStoreActivity_GetFile(t *testing.T) {
 			// performing validations
 			testCase.validateFn(t, val, err)
 			mockObjectStoreProvider.AssertExpectations(t)
+		})
+	}
+}
+
+func TestObjectStoreActivity_UploadText(t *testing.T) {
+	bodyIs := func(want string) any {
+		return mock.MatchedBy(func(reader io.ReadCloser) bool {
+			got, err := io.ReadAll(reader)
+			return err == nil && string(got) == want
+		})
+	}
+
+	for testName, testCase := range map[string]struct {
+		path             string
+		setupMock        func(*MockObjectStoreProvider)
+		wantPath         string
+		wantErr          string
+		wantNonRetryable bool
+	}{
+		"default bucket": {
+			path: "inbound/node-1.json",
+			setupMock: func(m *MockObjectStoreProvider) {
+				m.On("Upload", mock.Anything, "bucket", "inbound/node-1.json", bodyIs(`{"node":"node-1"}`)).Return(nil)
+			},
+			wantPath: "inbound/node-1.json",
+		},
+		"s3 path selects the bucket": {
+			path: "s3://other/inbound/node-1.json",
+			setupMock: func(m *MockObjectStoreProvider) {
+				m.On("Upload", mock.Anything, "other", "inbound/node-1.json", bodyIs(`{"node":"node-1"}`)).Return(nil)
+			},
+			wantPath: "inbound/node-1.json",
+		},
+		"empty path": {
+			path:             "",
+			setupMock:        func(*MockObjectStoreProvider) {},
+			wantErr:          "file path is empty",
+			wantNonRetryable: true,
+		},
+		"upload error": {
+			path: "inbound/node-1.json",
+			setupMock: func(m *MockObjectStoreProvider) {
+				m.On("Upload", mock.Anything, "bucket", "inbound/node-1.json", mock.Anything).Return(errors.New("access denied"))
+			},
+			wantErr: "access denied",
+		},
+	} {
+		t.Run(testName, func(t *testing.T) {
+			mockObjectStoreProvider := new(MockObjectStoreProvider)
+			testCase.setupMock(mockObjectStoreProvider)
+
+			objectStoreActivity := newActivity(mockObjectStoreProvider, "bucket", "objectstore")
+			env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+			env.RegisterActivity(objectStoreActivity.uploadText)
+
+			val, err := env.ExecuteActivity(objectStoreActivity.uploadText, UploadTextArgs{Text: `{"node":"node-1"}`, Path: testCase.path})
+			mockObjectStoreProvider.AssertExpectations(t)
+
+			if testCase.wantErr != "" {
+				var appErr *temporal.ApplicationError
+				if !errors.As(err, &appErr) {
+					t.Fatalf("Expected an ApplicationError, got %v", err)
+				}
+				if !strings.Contains(appErr.Error(), testCase.wantErr) {
+					t.Errorf("Expected error containing %q, got %v", testCase.wantErr, appErr)
+				}
+				if appErr.NonRetryable() != testCase.wantNonRetryable {
+					t.Errorf("Expected NonRetryable=%v, got %v", testCase.wantNonRetryable, appErr.NonRetryable())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Expected no error, got %v", err)
+			}
+			var result *UploadTextResult
+			if err := val.Get(&result); err != nil {
+				t.Fatalf("Expected no error, got %v", err)
+			}
+			if result.FilePath != testCase.wantPath {
+				t.Errorf("Expected file path %q, got %q", testCase.wantPath, result.FilePath)
+			}
 		})
 	}
 }

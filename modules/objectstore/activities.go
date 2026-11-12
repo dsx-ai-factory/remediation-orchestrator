@@ -6,6 +6,7 @@ package objectstore
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -166,6 +167,48 @@ func (sa *objectStoreActivities) uploadFile(ctx context.Context, args UploadFile
 	}
 
 	return &UploadFileResult{FilePath: filePath}, nil
+}
+
+type (
+	// UploadTextArgs contains the text and destination path for an object upload.
+	UploadTextArgs struct {
+		Text string `json:"text"`
+		Path string `json:"path"`
+	}
+	// UploadTextResult contains the object key written by upload_text.
+	UploadTextResult struct {
+		FilePath string `json:"file_path"`
+	}
+)
+
+func (sa *objectStoreActivities) uploadText(ctx context.Context, args UploadTextArgs) (*UploadTextResult, error) {
+	l := activity.GetLogger(ctx)
+
+	bucketName, filePath, err := parsePath(args.Path, sa.bucketName)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"failed to parse path",
+			"InvalidPath",
+			err,
+		)
+	}
+	if filePath == "" {
+		return nil, temporal.NewNonRetryableApplicationError(
+			"file path is empty",
+			"InvalidFilePath",
+			nil,
+		)
+	}
+
+	l = log.With(l, "BucketName", bucketName, "FilePath", filePath)
+
+	l.Info("uploading text")
+	err = sa.objectStoreProvider.Upload(ctx, bucketName, filePath, io.NopCloser(strings.NewReader(args.Text)))
+	if err != nil {
+		return nil, fmt.Errorf("uploading text: %w", err)
+	}
+
+	return &UploadTextResult{FilePath: filePath}, nil
 }
 
 type (
