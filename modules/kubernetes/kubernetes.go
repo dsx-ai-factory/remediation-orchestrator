@@ -48,6 +48,7 @@ type Module struct {
 	acts         *Activities
 	syncInterval time.Duration
 
+	bulkAddTaintFn               temporalutil.ExecuteActivityFunc[bulkAddTaintArgs, bulkAddTaintResult]
 	removeTaintFn                temporalutil.ExecuteActivityFunc[removeTaintArgs, removeTaintResult]
 	uncordonFn                   temporalutil.ExecuteActivityFunc[uncordonArgs, uncordonResult]
 	markCRCompleteFn             temporalutil.ExecuteActivityFunc[markCRCompleteArgs, markCRCompleteResult]
@@ -114,6 +115,18 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 		tenantWorkflowExecutor: tenantWorkflowExecutor,
 	}
 
+	// Bulk node mutations are fail-forward with per-node results, so the
+	// batch runs in one Temporal attempt: the caller's next tick retries
+	// failed nodes instead of Temporal re-running the whole batch.
+	bulkNodeMutationTimeout := temporalutil.Timeout{
+		StartToClose:     15 * time.Minute,
+		ScheduleToClose:  15 * time.Minute,
+		HeartbeatTimeout: 2 * time.Minute,
+	}
+	bulkNodeMutationRetryPolicy := temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{
+		MaximumAttempts: 1,
+	})
+	km.bulkAddTaintFn = temporalutil.RegisterActivity(w, ModuleName, "bulk_add_taint", acts.bulkAddTaint, bulkNodeMutationTimeout, bulkNodeMutationRetryPolicy)
 	km.removeTaintFn = temporalutil.RegisterActivity(w, ModuleName, "remove_taint", acts.removeTaint, temporalutil.DefaultFastTimeout)
 	km.uncordonFn = temporalutil.RegisterActivity(w, ModuleName, "uncordon", acts.uncordon, temporalutil.DefaultFastTimeout)
 	km.markCRCompleteFn = temporalutil.RegisterActivity(w, ModuleName, "mark_cr_complete", acts.markCRComplete, temporalutil.DefaultFastTimeout)
@@ -276,6 +289,7 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Result of running a command in a Kubernetes pod", &RunPodResult{}),
 		scriptrt.MakeStarType("A node in a Kubernetes cluster", &NodeInfo{}),
 		scriptrt.MakeStarType("List of nodes returned by list_nodes", &NodeList{}),
+		scriptrt.MakeStarType("Per-node failures returned by bulk node mutation calls", &BulkNodeMutationResult{}),
 		scriptrt.MakeStarType("A Kubernetes status condition", &Condition{}),
 		scriptrt.MakeStarType("A custom resource with status details", &CRInfo{}),
 		scriptrt.MakeStarType("List of custom resources returned by list_crs", &CRList{}),
@@ -317,6 +331,19 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					"pod_count":      result.PodCount,
 				}, nil
 			},
+		),
+		"bulk_add_taint": scriptrt.MakeStarFn(
+			"Add one taint to many nodes: any existing taint with the same key is replaced regardless of effect, and other taints are never touched. Fail-forward: per-node failures come back in the result while successes stand, with no rollback. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_add_taint([\"node-1\", \"node-2\"], \"screentest.dgxc.nvidia.com/role\"); failed = result.failures. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "nodes", Doc: "Node names to taint (max 1000 per call)."},
+				{Name: "key", Doc: "The key of the taint to add."},
+				{Name: "value", Doc: "The value of the taint.", Optional: true, Default: ""},
+				{Name: "effect", Doc: "The taint effect: NoSchedule, PreferNoSchedule, or NoExecute.", Optional: true, Default: "NoSchedule"},
+			},
+			[]scriptrt.Return{
+				{Name: "result", Doc: "BulkNodeMutationResult with per-node failure reasons; nodes absent from it succeeded."},
+			},
+			m.BulkAddTaint,
 		),
 		"remove_taint": scriptrt.MakeStarFn(
 			"Removes a taint from a node. Can only be called from within a Temporal workflow.",
@@ -1639,6 +1666,40 @@ func (m *Module) tenantClusterName(ctx workflow.Context) (string, error) {
 		return "", fmt.Errorf("the tenant must have exactly one kubernetes cluster; got %d", len(clusterNames))
 	}
 	return clusterNames[0], nil
+}
+
+// BulkNodeMutationResult is the Starlark-exposed result for bulk node
+// mutation calls.
+type BulkNodeMutationResult struct {
+	Failures map[string]string
+}
+
+func (r *BulkNodeMutationResult) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"failures": scriptrt.MakeStarValue("Per-node failure reasons keyed by node name; nodes absent from the map succeeded.", r.Failures),
+	}
+}
+
+// BulkAddTaint applies one taint to many nodes, fail-forward with per-node
+// failures and no rollback. The cluster is the tenant's single configured
+// cluster. Backs the bulk_add_taint builtin and is exported for the
+// touchless kubernetes platform.
+func (m *Module) BulkAddTaint(ctx workflow.Context, nodes []string, key, value, effect string) (*BulkNodeMutationResult, error) {
+	cluster, err := m.tenantClusterName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.bulkAddTaintFn(ctx, bulkAddTaintArgs{
+		ClusterName: cluster,
+		Nodes:       nodes,
+		Key:         key,
+		Value:       value,
+		Effect:      effect,
+	}).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &BulkNodeMutationResult{Failures: result.Failures}, nil
 }
 
 // GetActivities returns the module's Activities for use as a TopologyProvider.
