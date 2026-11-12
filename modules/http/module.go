@@ -80,6 +80,7 @@ type httpFileRef struct {
 
 // Module exposes HTTP requests (get/post/put/patch/upload) and an authenticated
 // download FileSource from workflow activities (worker egress).
+// Activity results are recorded so replay does not repeat external requests.
 type Module struct {
 	sa         *activities
 	getFn      temporalutil.ExecuteActivityFunc[requestActivityArgs, Response]
