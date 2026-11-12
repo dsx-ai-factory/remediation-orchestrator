@@ -42,6 +42,7 @@ func IfMatch(r *http.Request, prefix, subject string) (int64, *APIError) {
 	if !strings.HasPrefix(opaque, prefix) {
 		return 0, invalidIfMatchError(subject)
 	}
+	// Require canonical spelling so one counter has only one accepted ETag.
 	n, err := strconv.ParseInt(strings.TrimPrefix(opaque, prefix), 10, 64)
 	if err != nil || n < 0 || StrongETag(prefix, n) != value {
 		return 0, invalidIfMatchError(subject)
