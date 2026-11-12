@@ -54,6 +54,7 @@ func TestPublisherReplaysRecordedConfigurationWithoutLiveHTTP(t *testing.T) {
 			var current *Config
 			if test.currentEnabled {
 				config := validConfig()
+				config.Format = "raw"
 				current = &config
 			}
 			publisher, err := New(current, liveClient, workertest.NewRecordingWorker())
@@ -72,9 +73,9 @@ func TestPublisherReplaysRecordedConfigurationWithoutLiveHTTP(t *testing.T) {
 					BaseURL: "https://recorded.example.com?tenant=recorded", AuthProfile: "recorded-uploader",
 				}}
 			}
-			publication := publishActivityArgs{Path: routes.DispatchesPath, Document: document}
+			publication := publishActivityArgs{Kind: "dispatch", Document: document}
 			if test.verifiedRecord {
-				publication.Path = routes.RecordsPath
+				publication.Kind = "result"
 				publication.Identity = &DocumentIdentity{ID: "arbitrary-record-id", ContentHash: receiptContentHash}
 			}
 			reachedCompletion := false
@@ -88,6 +89,9 @@ func TestPublisherReplaysRecordedConfigurationWithoutLiveHTTP(t *testing.T) {
 					if test.recordedEnabled {
 						if config == nil {
 							return fmt.Errorf("recorded enabled publication was disabled")
+						}
+						if config.Format != "" {
+							return fmt.Errorf("old history inherited the current publication format %q", config.Format)
 						}
 						if err := publisher.PublishVerifiedRecordTo(ctx, *config, document, *publication.Identity); err != nil {
 							return err
@@ -134,18 +138,30 @@ func publisherReplayHistory(t *testing.T, workflowName string, recorded workflow
 		}},
 	})
 	if recorded.Enabled {
-		endpoint, err := url.JoinPath(recorded.Config.BaseURL, publication.Path)
+		// Preserve the original activity payload, including its old path field.
+		path := routes.DispatchesPath
+		if publication.Kind == "result" {
+			path = routes.RecordsPath
+		}
+		endpoint, err := url.JoinPath(recorded.Config.BaseURL, path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		publication.URL, publication.AuthProfile = endpoint, recorded.Config.AuthProfile
+		oldPublication := map[string]any{
+			"url": endpoint, "path": path, "auth_profile": recorded.Config.AuthProfile,
+			"document": publication.Document,
+		}
+		if publication.Identity != nil {
+			oldPublication["identity"] = publication.Identity
+		}
+
 		scheduled := h.add(&historypb.HistoryEvent{
 			EventType: enumspb.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED,
 			Attributes: &historypb.HistoryEvent_ActivityTaskScheduledEventAttributes{ActivityTaskScheduledEventAttributes: &historypb.ActivityTaskScheduledEventAttributes{
 				ActivityId: strconv.Itoa(len(h.events) + 1), ActivityType: &commonpb.ActivityType{Name: "screentest/publish_shared_result_store"},
 				TaskQueue: &taskqueuepb.TaskQueue{Name: taskQueue}, WorkflowTaskCompletedEventId: completed,
 				StartToCloseTimeout: durationpb.New(30 * time.Second), ScheduleToCloseTimeout: durationpb.New(30 * time.Second),
-				Input: h.payloads(publication),
+				Input: h.payloads(oldPublication),
 			}},
 		})
 		started := h.add(&historypb.HistoryEvent{

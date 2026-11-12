@@ -4,102 +4,73 @@
 package sharedresultstore
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 
+	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-func TestVerifiedPublicationCorrelatesSuccessReceipts(t *testing.T) {
-	for _, publication := range []struct {
-		name     string
-		record   bool
-		id       string
-		response httpmodule.Response
-	}{
-		{"dispatch insert", false, "arbitrary-message-id", storedDispatchResponse()},
-		{"dispatch duplicate", false, "arbitrary-message-id", duplicateDispatchResponse()},
-		{"record insert", true, "arbitrary-record-id", storedRecordResponse()},
-	} {
-		t.Run(publication.name, func(t *testing.T) {
-			for _, check := range []struct {
-				name     string
-				identity DocumentIdentity
-				wantErr  bool
-			}{
-				{"exact document", DocumentIdentity{ID: publication.id, ContentHash: receiptContentHash}, false},
-				{"different ID", DocumentIdentity{ID: "other-document", ContentHash: receiptContentHash}, true},
-				{"different hash", DocumentIdentity{ID: publication.id, ContentHash: "sha256:" + strings.Repeat("f", 64)}, true},
-			} {
-				t.Run(check.name, func(t *testing.T) {
-					client := &fakeFilePoster{responses: []httpmodule.Response{publication.response}}
-					err := runVerifiedPublication(t, client, publication.record, check.identity)
-					if (err != nil) != check.wantErr || len(client.calls) != 1 {
-						t.Fatalf("publication error = %v, calls = %d; wantErr=%t, calls=1", err, len(client.calls), check.wantErr)
-					}
-					if check.wantErr {
-						assertNonRetryable(t, err)
-						if !strings.Contains(err.Error(), "response did not confirm storage") || strings.Contains(err.Error(), publication.id) || strings.Contains(err.Error(), receiptContentHash) {
-							t.Fatalf("receipt mismatch error = %v, want generic confirmation failure", err)
-						}
-					}
-				})
-			}
-		})
+func TestPublishVerifiedDispatchInActivity_Envelope(t *testing.T) {
+	const contract = `{
+  "schema_version": "3.0.0",
+  "message_id": "arbitrary-message-id",
+  "correlation_id": "dispatch-correlation",
+  "test_invocation": {"framework_config": {"run.max_parallel": 2}}
+}`
+	config := validConfig()
+	config.BaseURL = "https://ingest.example.com/posting"
+	config.AuthProfile = "exporter"
+	client := &fakeFilePoster{
+		readFileBodies: true,
+		responses:      []httpmodule.Response{{StatusCode: http.StatusCreated, Body: `{"status":"Created"}`}},
+		hasAuthProfile: func(name string) bool { return name == "uploader" || name == "exporter" },
+	}
+	publisher, _ := newTestPublisher(t, &config, client)
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(publisher.PublishVerifiedDispatchInActivity)
+	_, err := env.ExecuteActivity(publisher.PublishVerifiedDispatchInActivity, config, contract,
+		DocumentIdentity{ID: "arbitrary-message-id", ContentHash: receiptContentHash})
+	if err != nil {
+		t.Fatalf("export verified dispatch through nested file registries: %v", err)
+	}
+	if len(client.calls) != 1 || len(client.bodies) != 1 {
+		t.Fatalf("POSTs=%d bodies=%d, want one streamed dispatch", len(client.calls), len(client.bodies))
+	}
+	call := client.calls[0]
+	if call.endpoint != config.BaseURL || call.auth != config.AuthProfile || call.contentType != "application/json" {
+		t.Fatalf("PostFile arguments = %+v, want configured profile and JSON export", call)
+	}
+	if len(client.urlChecks) == 0 {
+		t.Fatal("publisher did not check the destination authentication policy")
+	}
+	for _, check := range client.urlChecks {
+		if check[0] != config.AuthProfile || check[1] != config.BaseURL {
+			t.Fatalf("export checked the wrong authentication destination: %v", check)
+		}
+	}
+	var envelope publicationEnvelope
+	if decodeErr := json.Unmarshal([]byte(client.bodies[0]), &envelope); decodeErr != nil {
+		t.Fatalf("decode posted body: %v", decodeErr)
+	}
+	if envelope.Kind != "dispatch" || envelope.DocumentID != "arbitrary-message-id" || envelope.CorrelationID != "dispatch-correlation" || envelope.SchemaVersion != "3.0.0" || envelope.ContentHash != "" || envelope.PublishedAt <= 0 || envelope.Payload != contract {
+		t.Fatalf("posted body = %s, want a dispatch envelope carrying the original bytes and identity", client.bodies[0])
 	}
 }
 
-func TestVerifiedRecordConfirmsOnlyMatchingStoredHash(t *testing.T) {
-	identity := DocumentIdentity{ID: "arbitrary-record-id", ContentHash: receiptContentHash}
-	for _, check := range []struct {
-		name    string
-		body    string
-		wantErr bool
-	}{
-		{"already stored", `{"error":"record_id already exists","stored_content_hash":"` + receiptContentHash + `"}`, false},
-		{"different content", `{"error":"private-conflict-detail","stored_content_hash":"sha256:` + strings.Repeat("f", 64) + `"}`, true},
-		{"missing hash", `{"error":"private-conflict-detail"}`, true},
-		{"wrong hash key case", `{"STORED_CONTENT_HASH":"` + receiptContentHash + `"}`, true},
-		{"null hash", `{"stored_content_hash":null}`, true},
-		{"numeric hash", `{"stored_content_hash":42}`, true},
-		{"uppercase hash", `{"stored_content_hash":"sha256:` + strings.Repeat("A", 64) + `"}`, true},
-		{"short hash", `{"stored_content_hash":"sha256:1234"}`, true},
-		{"malformed JSON", `{private-conflict-detail`, true},
-		{"trailing JSON", `{"stored_content_hash":"` + receiptContentHash + `"} {}`, true},
-		{"array", `[{"stored_content_hash":"` + receiptContentHash + `"}]`, true},
-		{"null body", `null`, true},
-	} {
-		t.Run(check.name, func(t *testing.T) {
-			client := &fakeFilePoster{responses: []httpmodule.Response{{StatusCode: http.StatusConflict, Body: check.body}}}
-			err := runVerifiedPublication(t, client, true, identity)
-			if (err != nil) != check.wantErr || len(client.calls) != 1 {
-				t.Fatalf("publication error = %v, calls = %d; wantErr=%t, calls=1", err, len(client.calls), check.wantErr)
-			}
-			if check.wantErr {
-				assertNonRetryable(t, err)
-				if strings.Contains(err.Error(), "private-conflict-detail") || strings.Contains(err.Error(), identity.ContentHash) {
-					t.Fatalf("conflict error exposed response details: %v", err)
-				}
-			}
-		})
+func TestVerifiedPublicationRejectsConflictingReceipt(t *testing.T) {
+	for _, record := range []bool{false, true} {
+		client := &fakeFilePoster{responses: []httpmodule.Response{{StatusCode: 409, Body: `{"stored_content_hash":"` + receiptContentHash + `"}`}}}
+		assertNonRetryable(t, runVerifiedPublication(t, client, record, DocumentIdentity{ID: "document-1", ContentHash: receiptContentHash}))
+		if len(client.calls) != 1 {
+			t.Fatalf("conflict retried or selected another destination: %+v", client.calls)
+		}
 	}
-}
-
-func TestMatchingConflictHashDoesNotChangeOtherPublicationPolicies(t *testing.T) {
-	response := httpmodule.Response{StatusCode: http.StatusConflict, Body: `{"error":"conflict","stored_content_hash":"` + receiptContentHash + `"}`}
-	t.Run("dispatch conflict", func(t *testing.T) {
-		client := &fakeFilePoster{responses: []httpmodule.Response{response}}
-		assertNonRetryable(t, runVerifiedPublication(t, client, false, DocumentIdentity{ID: "arbitrary-message-id", ContentHash: receiptContentHash}))
-	})
-	t.Run("unverified record conflict", func(t *testing.T) {
-		client := &fakeFilePoster{responses: []httpmodule.Response{response}}
-		env := publishTest(t, client, scriptrt.NewFile("record.json", "results", "record.json"))
-		assertNonRetryable(t, env.GetWorkflowError())
-	})
 }
 
 func TestVerifiedPublicationValidatesActivitySuppliedIdentity(t *testing.T) {
@@ -123,8 +94,7 @@ func TestVerifiedPublicationValidatesActivitySuppliedIdentity(t *testing.T) {
 		})
 	}
 	t.Run("receiver accepts opaque ID", func(t *testing.T) {
-		response := storedRecordResponse()
-		response.Body = strings.Replace(response.Body, "arbitrary-record-id", " ", 1)
+		response := acceptedResponse()
 		client := &fakeFilePoster{responses: []httpmodule.Response{response}}
 		if err := runVerifiedPublication(t, client, true, DocumentIdentity{ID: " ", ContentHash: receiptContentHash}); err != nil {
 			t.Fatal(err)

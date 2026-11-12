@@ -39,7 +39,7 @@ func TestOrchestrationPublishesDispatchResultAfterSettlingPhase(t *testing.T) {
 	poster := &publicationTestPoster{}
 	fixture, reader := newDispatchPublicationFixture(t, true, poster)
 	recorded := *publicationTestConfig()
-	recorded.BaseURL = "https://recorded.example.com?tenant=original"
+	recorded.BaseURL = "https://recorded.example.com/dataflow/original/posting"
 	fixture.phaseResult = func(input PhaseRunInput) PhaseRunResult {
 		return dispatchPublicationPhaseResult(input, true, &dispatchResultPublication{Dispatch: testValidatedDispatch(), Config: recorded})
 	}
@@ -47,7 +47,7 @@ func TestOrchestrationPublishesDispatchResultAfterSettlingPhase(t *testing.T) {
 	fixture.execute(dispatchPublicationOptions(t))
 	assertDispatchPublicationFinished(t, fixture, reader, true, false)
 	assertDispatchPublicationStartedAfterCheckpoint(t, observation, true)
-	if !reflect.DeepEqual(poster.calls, []string{routes.RecordsPath}) || !reflect.DeepEqual(poster.urls, []string{"https://recorded.example.com" + routes.RecordsPath + "?tenant=original"}) {
+	if !reflect.DeepEqual(poster.calls, []string{routes.RecordsPath}) || !reflect.DeepEqual(poster.urls, []string{recorded.BaseURL}) {
 		t.Fatalf("record publication used a different destination: paths=%v, URLs=%v", poster.calls, poster.urls)
 	}
 	if len(observation.prepareArgs) != 1 || observation.prepareArgs[0].Dispatch != testValidatedDispatch() || !reflect.DeepEqual(observation.prepareArgs[0].ResultRecord, publicationTestDocuments().Record) {

@@ -10,6 +10,8 @@ go_library(
         "dispatch_contract.go",
         "document_identity.go",
         "fitness.go",
+        "publication_envelope.go",
+        "publication_raw.go",
         "publisher.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore",
@@ -32,6 +34,8 @@ go_test(
     srcs = [
         "dispatch_contract_test.go",
         "fitness_test.go",
+        "publication_envelope_test.go",
+        "publication_raw_test.go",
         "publisher_replay_test.go",
         "publisher_test.go",
         "receipt_test.go",

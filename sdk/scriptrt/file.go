@@ -51,6 +51,16 @@ func WithFileSourceRegistry(ctx context.Context, registry *FileSourceRegistry) c
 	return context.WithValue(ctx, fileSourceRegistryContextKey{}, registry)
 }
 
+// FileSourceRegistryFromContext lets file-source wrappers retain tenant-scoped
+// dependencies while accepting a fresh context for each read. Legacy callers
+// without a scoped registry resolve sources from the global registry.
+func FileSourceRegistryFromContext(ctx context.Context) *FileSourceRegistry {
+	if registry, ok := ctx.Value(fileSourceRegistryContextKey{}).(*FileSourceRegistry); ok {
+		return registry
+	}
+	return fileSources
+}
+
 // We need to keep track of registered FileSources for the UnmarshalJSON function,
 // so we add this variable to the package-level scope.
 var fileSources = NewFileSourceRegistry()
@@ -105,12 +115,7 @@ type File struct {
 // Open creates a new reader for this file.
 // A scoped registry on ctx is tenant-local; without one, Open uses the legacy global registry.
 func (f *File) Open(ctx context.Context) (io.ReadCloser, error) {
-	var fileSource FileSource
-	if registry, ok := ctx.Value(fileSourceRegistryContextKey{}).(*FileSourceRegistry); ok {
-		fileSource = registry.Get(f.FileSource)
-	} else {
-		fileSource = getFileSource(f.FileSource)
-	}
+	fileSource := FileSourceRegistryFromContext(ctx).Get(f.FileSource)
 	if fileSource == nil {
 		return nil, fmt.Errorf("file source %q is not registered", f.FileSource)
 	}
