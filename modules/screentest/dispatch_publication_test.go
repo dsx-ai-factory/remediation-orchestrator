@@ -12,9 +12,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/neilotoole/slogt"
@@ -22,6 +22,7 @@ import (
 	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
+	temporalworker "go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
@@ -76,53 +77,47 @@ func (*publicationTestPoster) Post(workflow.Context, string, string, map[string]
 }
 
 func (p *publicationTestPoster) PostFile(ctx context.Context, endpoint string, document *scriptrt.File, _ map[string]string, _, _ string) (*httpmodule.Response, error) {
-	parsed, err := url.Parse(endpoint)
+	reader, err := document.Open(ctx)
 	if err != nil {
 		return nil, err
 	}
-	p.calls = append(p.calls, parsed.Path)
-	p.urls = append(p.urls, endpoint)
-	var body string
-	if parsed.Path == routes.DispatchesPath {
-		reader, openErr := document.Open(ctx)
-		if openErr != nil {
-			return nil, openErr
-		}
-		data, readErr := io.ReadAll(reader)
-		reader.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-		body = string(data)
-		p.bodies = append(p.bodies, body)
+	data, readErr := io.ReadAll(reader)
+	closeErr := reader.Close()
+	if readErr != nil {
+		return nil, readErr
 	}
-	if postErr := p.errors[parsed.Path]; postErr != nil {
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	var envelope struct {
+		Kind    string `json:"s_document_kind"`
+		Payload string `json:"ni_payload"`
+	}
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return nil, err
+	}
+	var kind string
+	switch envelope.Kind {
+	case "dispatch":
+		kind = routes.DispatchesPath
+	case "result":
+		kind = routes.RecordsPath
+	default:
+		return nil, fmt.Errorf("unexpected document kind %q", envelope.Kind)
+	}
+	p.calls = append(p.calls, kind)
+	p.urls = append(p.urls, endpoint)
+	p.bodies = append(p.bodies, envelope.Payload)
+	if postErr := p.errors[kind]; postErr != nil {
 		return nil, postErr
 	}
 	if p.err != nil {
 		return nil, p.err
 	}
-	if response, ok := p.responses[parsed.Path]; ok {
+	if response, ok := p.responses[kind]; ok {
 		return &response, nil
 	}
-	key, id, hash := "message_id", "message-1", publicationTestHash
-	if body != "" {
-		var fields map[string]json.RawMessage
-		if decodeErr := json.Unmarshal([]byte(body), &fields); decodeErr != nil {
-			return nil, decodeErr
-		}
-		if decodeErr := json.Unmarshal(fields["message_id"], &id); decodeErr != nil {
-			return nil, decodeErr
-		}
-		hash, err = sharedresultstore.DocumentHash([]byte(body))
-		if err != nil {
-			return nil, err
-		}
-	}
-	if parsed.Path == routes.RecordsPath {
-		key, id = "record_id", "record-1"
-	}
-	return &httpmodule.Response{StatusCode: http.StatusCreated, Body: fmt.Sprintf(`{"status":"stored",%q:%q,"content_hash":%q}`, key, id, hash)}, nil
+	return &httpmodule.Response{StatusCode: http.StatusCreated, Body: `{"status":"Created"}`}, nil
 }
 
 func publicationTestDocuments() preparedDispatchRecord {
@@ -139,6 +134,11 @@ func configurePublicationTestModule(t *testing.T, env *testsuite.TestWorkflowEnv
 
 func configurePublicationTestModuleWithConfig(t *testing.T, env *testsuite.TestWorkflowEnvironment, m *Module, client publicationTestClient, config *sharedresultstore.Config) {
 	t.Helper()
+	registry := scriptrt.NewFileSourceRegistry()
+	registry.Register("documents", scriptrt.FileSourceFromFS(fstest.MapFS{
+		"record.json": &fstest.MapFile{Data: []byte(`{"record_id":"record-1","correlation_id":"correlation-1","schema_version":"3.0.0"}`)},
+	}))
+	env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(t.Context(), registry)})
 	var err error
 	w := workertest.NewRecordingWorker()
 	m.sharedResultStore, err = sharedresultstore.New(config, client, w)
@@ -156,7 +156,7 @@ func configurePublicationTestModuleWithConfig(t *testing.T, env *testsuite.TestW
 }
 
 func publicationTestConfig() *sharedresultstore.Config {
-	return &sharedresultstore.Config{BaseURL: "https://store.example.com?tenant=shared", AuthProfile: "uploader"}
+	return &sharedresultstore.Config{BaseURL: "https://store.example.com/documents", AuthProfile: "uploader", Format: "envelope"}
 }
 
 func TestDispatchValidationAndPublicationDoNotRequireObjectStorage(t *testing.T) {

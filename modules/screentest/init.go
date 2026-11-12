@@ -77,10 +77,13 @@ func init() {
 					Label: "Shared Result Store Publisher",
 					Rows: []modules.FormRow{
 						{Fields: []modules.FormField{
-							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Destination Base URL", Type: "text", Placeholder: "e.g. https://results.example.com?tenant=test-results", HelpText: "HTTPS publishing destination including a tenant query parameter. Leave the shared-store publisher section unset to disable uploads. When configured, both publisher fields and the HTTP module are required."},
+							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Posting URL", Type: "text", Placeholder: "e.g. https://ingest.example.com/documents", HelpText: "Complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy."},
 						}},
 						{Fields: []modules.FormField{
-							{ID: "screentest-shared-store-auth-profile", JSONPath: "shared_result_store_publisher.auth_profile", Label: "HTTP Auth Profile", Type: "text", Placeholder: "e.g. shared_result_store", HelpText: "Existing modules.http.auth profile name. Credentials stay in the HTTP module; this field is not a secret or access token."},
+							{ID: "screentest-shared-store-auth-profile", JSONPath: "shared_result_store_publisher.auth_profile", Label: "Optional Auth Profile", Type: "text", Placeholder: "e.g. shared_result_store", HelpText: "Existing modules.http.auth profile for posting requests. Leave blank to send without a bearer token."},
+						}},
+						{Fields: []modules.FormField{
+							{ID: "screentest-publication-format", JSONPath: "shared_result_store_publisher.format", Label: "Publication Format", Type: "text", Placeholder: "raw", HelpText: "raw (default) sends the original JSON unchanged and accepts any HTTP 2xx response. envelope adds indexed metadata and requires HTTP 201 with status Created. HTTP acceptance does not confirm downstream storage."},
 						}},
 					},
 				},
