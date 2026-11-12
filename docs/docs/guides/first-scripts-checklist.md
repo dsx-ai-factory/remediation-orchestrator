@@ -57,7 +57,7 @@ arguments or returns a value.
 
 A script name must end in `.star` and contain exactly one period.
 
-**Pass condition:** `greet.star` appears in the scripts list.
+**Pass condition:** the scripts list includes `greet.star`.
 
 ## 3. Run it
 

@@ -20,6 +20,7 @@
 # Naming and metadata
 # ---------------------------------------------------------------------------
 
+# CI-test: throwaway comment to exercise the Helm CI job; safe to revert.
 # Overrides the chart name used in resource names and the app.kubernetes.io/name label.
 nameOverride: ""
 # Overrides the generated release-based resource name entirely (at most 50 characters).

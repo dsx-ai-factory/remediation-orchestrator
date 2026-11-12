@@ -9,6 +9,8 @@ _identity.tpl; validation lives in _validate.tpl, including the parsing and merg
 by the config helper.
 */}}
 
+{{/* CI-test: throwaway template comment to exercise the Helm CI job; renders nothing. */}}
+
 {{/* Full labels for one component. Takes dict "root" . "component" "x" and optional "labels".
 Precedence, lowest first: commonLabels, the resource's own labels, then the chart-owned keys. */}}
 {{- define "remediation-orchestrator.componentLabels" -}}

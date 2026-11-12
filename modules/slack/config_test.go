@@ -7,6 +7,29 @@ import (
 	"testing"
 )
 
+// CI-test: Keep transport selection from treating channel IDs as webhook URLs.
+func TestIsWebhookURL(t *testing.T) {
+	tests := []struct {
+		name  string
+		value string
+		want  bool
+	}{
+		{name: "http", value: "http://example.com/webhook", want: true},
+		{name: "https", value: "https://example.com/webhook", want: true},
+		{name: "channel ID", value: "C0123456789", want: false},
+		{name: "empty", value: "", want: false},
+		{name: "other scheme", value: "ftp://example.com/webhook", want: false},
+		{name: "embedded scheme", value: "channel-https://example.com", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isWebhookURL(tt.value); got != tt.want {
+				t.Errorf("isWebhookURL(%q) = %v, want %v", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestModuleConfig_Validate(t *testing.T) {
 	tests := []struct {
 		name    string

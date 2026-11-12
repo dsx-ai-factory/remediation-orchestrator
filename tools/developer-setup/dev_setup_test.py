@@ -379,5 +379,17 @@ class DevSetupTest(unittest.TestCase):
         self.assertFalse(self.destination.exists())
 
 
+def _ci_test_double(value):
+    """CI-test: trivial helper used only by CITestHelperTest."""
+    return value * 2
+
+
+class CITestHelperTest(unittest.TestCase):
+    """CI-test: exercises _ci_test_double."""
+
+    def test_double(self):
+        self.assertEqual(_ci_test_double(3), 6)
+
+
 if __name__ == "__main__":
     unittest.main()

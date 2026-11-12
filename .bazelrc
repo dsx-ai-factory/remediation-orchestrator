@@ -44,6 +44,7 @@ build:ci --rewind_lost_inputs
 test:ci --remote_download_regex=.*/testlogs/.*/test\.xml$
 test:ci --remote_download_regex=.*/testlogs/.*/test\.log$
 
+# CI-test: throwaway comment to exercise the root CI job; safe to revert.
 test --test_output=errors
 test --build_tests_only
 test:ci --test_summary=terse

@@ -30,6 +30,17 @@ filegroup(
     ],
 )
 
+# CI-test: throwaway filegroup that nothing depends on; safe to revert.
+filegroup(
+    name = "ci_test_chart_licenses",
+    srcs = [
+        "remediation-orchestrator-bootstrap/LICENSE",
+        "remediation-orchestrator/LICENSE",
+    ],
+    tags = ["manual"],
+    visibility = ["//visibility:private"],
+)
+
 filegroup(
     name = "remediation_orchestrator_templates",
     srcs = glob(["remediation-orchestrator/templates/**"]),

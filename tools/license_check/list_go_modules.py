@@ -22,6 +22,7 @@ import re
 import sys
 
 
+# CI-test: this comment exists only to exercise CI and can be removed.
 def _replace_target(clause: str) -> str | None:
     """Return `new@version` for a replace clause (`old [v] => new v`), or
     None when the target is a local directory (no version)."""

@@ -9,6 +9,7 @@
 # database.existingSecret, and, while temporal.job.enabled is true,
 # temporal.address and temporal.namespace.
 
+# CI-test: throwaway comment to exercise the Helm CI job; safe to revert.
 # The same user-built NVIDIA Remediation Orchestrator image that the remediation-orchestrator chart uses. No public
 # image is published. Set exactly one of tag or digest.
 image:

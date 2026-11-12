@@ -13,6 +13,7 @@ import (
 
 type globalsModule struct{}
 
+// CI-test: NewModule returns the globals module, which has no state of its own.
 func NewModule() *globalsModule {
 	m := &globalsModule{}
 	return m
@@ -80,10 +81,10 @@ func setGlobal(thread *starlark.Thread, key string, value starlark.Value) (starl
 }
 
 func unsetGlobal(thread *starlark.Thread, key string) error {
-	localStorage, ok := scriptrt.GetThreadLocalStorage(thread)
+	storage, ok := scriptrt.GetThreadLocalStorage(thread)
 	if !ok {
 		return fmt.Errorf("no thread local storage found in workflow context")
 	}
-	localStorage.UnsetGlobal(key)
+	storage.UnsetGlobal(key)
 	return nil
 }

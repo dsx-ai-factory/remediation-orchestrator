@@ -5,6 +5,8 @@ package kv
 
 // ModuleConfig configures the kv module. It has no fields today; presence of a
 // `[modules.kv]` section is what enables the durable key-value store.
+//
+// CI-test: this comment exists only to exercise CI and can be removed.
 type ModuleConfig struct{}
 
 // Validate implements modules.ModuleConfig.

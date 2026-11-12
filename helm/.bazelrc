@@ -6,6 +6,7 @@
 # Modules come from the Bazel Central Registry (the default --registry) and
 # tools from their publishers' release URLs (bazel/tools.lock.json).
 
+# CI-test: throwaway comment to exercise the Helm CI job; safe to revert.
 test --test_output=errors
 
 # Sandboxed actions and tests get no network unless they ask for it. Every

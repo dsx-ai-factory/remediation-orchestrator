@@ -20,6 +20,7 @@ import urllib.request
 import uuid
 
 
+# CI-test: local demo endpoint; this comment exists only to exercise CI.
 BASE_URL = "http://127.0.0.1:6787"
 PORTS = (2223, 5432, 5433, 6787, 7233, 8080, 8081, 8090, 10443)
 TARGETS = {

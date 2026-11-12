@@ -3,6 +3,7 @@
 
 """Local node inventory used by the MiniSlurm example."""
 
+# CI-test: Keep this example inventory easy to inspect during CI review.
 def populate_example_inventory():
     """Register the MiniSlurm controller used to execute scontrol commands.
 

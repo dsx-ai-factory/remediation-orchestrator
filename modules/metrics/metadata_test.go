@@ -110,3 +110,18 @@ func TestMetadataValidationStillRejectsMetricWrites(t *testing.T) {
 		})
 	}
 }
+
+// CI-test: ciTestJoinNames is a trivial helper used only by the test below.
+func ciTestJoinNames(names ...string) string {
+	return strings.Join(names, ",")
+}
+
+// CI-test: TestCITestJoinNames exercises ciTestJoinNames.
+func TestCITestJoinNames(t *testing.T) {
+	if got, want := ciTestJoinNames("a", "b"), "a,b"; got != want {
+		t.Fatalf("ciTestJoinNames() = %q, want %q", got, want)
+	}
+	if got := ciTestJoinNames(); got != "" {
+		t.Fatalf("ciTestJoinNames() = %q, want empty", got)
+	}
+}

@@ -24,6 +24,7 @@ clean() {
 }
 
 # release_revision: the commit of a clean HEAD.
+# CI-test: Dirty checkouts must not claim a reproducible release revision.
 release_revision() {
 	clean || return 1
 	git rev-parse HEAD
