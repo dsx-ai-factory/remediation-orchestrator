@@ -6,6 +6,9 @@ package all_test
 import (
 	"testing"
 
+	"github.com/neilotoole/slogt"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
 )
@@ -27,5 +30,15 @@ func TestPublicAggregateModules(t *testing.T) {
 		if count != 1 {
 			t.Errorf("constructors for %s = %d, want 1", name, count)
 		}
+	}
+}
+
+func TestLoggingAvailableWithoutConfiguration(t *testing.T) {
+	_, features, err := moduleloader.ConstructDocsRuntimeFromTOML(slogt.New(t), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := features["logging"]; !ok {
+		t.Fatal("logging missing without module configuration")
 	}
 }

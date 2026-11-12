@@ -43,6 +43,7 @@
         "jira": "atlassian",
         "kubernetes": "kubernetes",
         "llm": "llm",
+        "logging": "logging",
         "messaging": "messaging",
         "metrics": "metrics",
         "monitor": "monitor",
