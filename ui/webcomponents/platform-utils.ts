@@ -8,6 +8,7 @@ function detectPlatform() {
     return 'linux' as const
 }
 
+// Keep platform-dependent UI behavior consistent for this page load.
 const value = detectPlatform()
 
 export const platform = {
