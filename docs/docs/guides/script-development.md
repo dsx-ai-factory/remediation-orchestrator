@@ -13,6 +13,7 @@ first script — if not, start with [Your First Script](./first-scripts-checklis
 A Remediation Orchestrator script is a small Starlark file that wires external services into a
 deterministic workflow. Remediation Orchestrator exposes each registered function as an HTTP
 endpoint, handles retries and auth, and records every execution in Temporal.
+Use the workflow clock when a decision depends on time so replay makes the same decision.
 
 ## Calling modules
 
