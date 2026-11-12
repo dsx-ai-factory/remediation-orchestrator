@@ -7,10 +7,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -690,4 +695,111 @@ func (r *mockReader) Read(p []byte) (n int, err error) {
 func toUintPtr(n int) *uint {
 	u := uint(n)
 	return &u
+}
+
+func TestS3ProviderSignsWithConfiguredCredentials(t *testing.T) {
+	const (
+		staticKeyID = "AKIDSTATIC"
+		roleKeyID   = "ASIAROLE"
+		roleToken   = "role-session-token"
+		roleArn     = "arn:aws:iam::123456789012:role/example-writer"
+	)
+
+	tests := map[string]struct {
+		roleArn         string
+		wantS3KeyID     string
+		wantS3Token     string
+		wantSTSRequests int
+	}{
+		"static keys without role_arn": {
+			wantS3KeyID: staticKeyID,
+		},
+		"assumed role with role_arn": {
+			roleArn:         roleArn,
+			wantS3KeyID:     roleKeyID,
+			wantS3Token:     roleToken,
+			wantSTSRequests: 1,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var mu sync.Mutex
+			var stsForms []url.Values
+			var stsAuths []string
+			stsServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseForm(); err != nil {
+					t.Errorf("parse STS form: %v", err)
+				}
+				mu.Lock()
+				stsForms = append(stsForms, r.PostForm)
+				stsAuths = append(stsAuths, r.Header.Get("Authorization"))
+				mu.Unlock()
+				w.Header().Set("Content-Type", "text/xml")
+				fmt.Fprintf(w, `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/">
+  <AssumeRoleResult>
+    <Credentials>
+      <AccessKeyId>%s</AccessKeyId>
+      <SecretAccessKey>role-secret</SecretAccessKey>
+      <SessionToken>%s</SessionToken>
+      <Expiration>%s</Expiration>
+    </Credentials>
+  </AssumeRoleResult>
+</AssumeRoleResponse>`, roleKeyID, roleToken, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+			}))
+			defer stsServer.Close()
+			t.Setenv("AWS_ENDPOINT_URL_STS", stsServer.URL)
+
+			var s3Auth, s3Token string
+			s3Server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				s3Auth = r.Header.Get("Authorization")
+				s3Token = r.Header.Get("X-Amz-Security-Token")
+				mu.Unlock()
+				w.Header().Set("Content-Length", "0")
+			}))
+			defer s3Server.Close()
+
+			provider, err := newS3ObjectStoreProviderFromConfig(context.Background(), &ModuleConfig{
+				BucketName:      "bucket",
+				AccessKeyID:     staticKeyID,
+				SecretAccessKey: "static-secret",
+				BaseEndpoint:    s3Server.URL,
+				Region:          "us-east-2",
+				RoleArn:         tc.roleArn,
+			})
+			if err != nil {
+				t.Fatalf("newS3ObjectStoreProviderFromConfig: %v", err)
+			}
+			if _, _, err := provider.ObjectExists(context.Background(), "bucket", "key"); err != nil {
+				t.Fatalf("ObjectExists: %v", err)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if !strings.Contains(s3Auth, "Credential="+tc.wantS3KeyID+"/") {
+				t.Errorf("S3 Authorization = %q, want credential %s", s3Auth, tc.wantS3KeyID)
+			}
+			if s3Token != tc.wantS3Token {
+				t.Errorf("S3 X-Amz-Security-Token = %q, want %q", s3Token, tc.wantS3Token)
+			}
+			if len(stsForms) != tc.wantSTSRequests {
+				t.Fatalf("STS requests = %d, want %d", len(stsForms), tc.wantSTSRequests)
+			}
+			for i, form := range stsForms {
+				if got := form.Get("Action"); got != "AssumeRole" {
+					t.Errorf("STS Action = %q, want AssumeRole", got)
+				}
+				if got := form.Get("RoleArn"); got != roleArn {
+					t.Errorf("STS RoleArn = %q, want %q", got, roleArn)
+				}
+				if got := form.Get("RoleSessionName"); got != "maestro-session" {
+					t.Errorf("STS RoleSessionName = %q, want maestro-session", got)
+				}
+				if !strings.Contains(stsAuths[i], "Credential="+staticKeyID+"/") {
+					t.Errorf("STS Authorization = %q, want credential %s", stsAuths[i], staticKeyID)
+				}
+			}
+		})
+	}
 }

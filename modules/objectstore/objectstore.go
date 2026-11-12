@@ -24,6 +24,9 @@ import (
 const (
 	MaxPresignedDuration = 7 * 24 * time.Hour
 
+	// The text is an activity input, and Temporal terminates a workflow whose activity input is over its payload size limit.
+	maxUploadTextBytes = 1 << 20
+
 	backendS3  = "s3"
 	backendGCS = "gcs"
 )
@@ -35,6 +38,8 @@ type ModuleConfig struct {
 	// S3 Credentials
 	AccessKeyID     string `toml:"access_key_id"`
 	SecretAccessKey string `toml:"secret_access_key"`
+	// RoleArn, when set, makes S3 requests use this role, assumed with the static keys above.
+	RoleArn string `toml:"role_arn"`
 
 	// General
 	BucketName string `toml:"bucket_name"`
@@ -70,6 +75,9 @@ func (mc ModuleConfig) Validate() error {
 		if mc.SecretAccessKey == "" {
 			return errors.New("secret access key must be specified")
 		}
+		if mc.RoleArn != "" && mc.Region == "" {
+			return errors.New("region must be specified when role arn is set")
+		}
 		if mc.BaseEndpoint == "" {
 			return errors.New("endpoint must be specified")
 		}
@@ -99,6 +107,7 @@ type Module struct {
 	getFileFn                        temporalutil.ExecuteActivityFunc[getFileArgs, getFileResult]
 	listFn                           temporalutil.ExecuteActivityFunc[ListArgs, ListResult]
 	uploadFileFn                     temporalutil.ExecuteActivityFunc[UploadFileArgs, UploadFileResult]
+	uploadTextFn                     temporalutil.ExecuteActivityFunc[UploadTextArgs, UploadTextResult]
 	createReadOnlyPresignedRequestFn temporalutil.ExecuteActivityFunc[CreateReadOnlyPresignedRequestArgs, CreateReadOnlyPresignedRequestResult]
 	createWritePresignedPostFn       temporalutil.ExecuteActivityFunc[CreateWritePresignedPostArgs, CreateWritePresignedPostResult]
 	createImmutableWriteRequestFn    temporalutil.ExecuteActivityFunc[CreateImmutableWritePresignedRequestArgs, CreateImmutableWritePresignedRequestResult]
@@ -130,6 +139,7 @@ func NewModule(moduleName string, mc *ModuleConfig, w worker.Worker) (*Module, e
 	m.getFileFn = temporalutil.RegisterActivity(w, moduleName, "get_file", activity.getFile, temporalutil.DefaultSlowTimeout)
 	m.listFn = temporalutil.RegisterActivity(w, moduleName, "list", activity.list, temporalutil.DefaultFastTimeout)
 	m.uploadFileFn = temporalutil.RegisterActivity(w, moduleName, "upload_file", activity.uploadFile, temporalutil.DefaultSlowTimeout)
+	m.uploadTextFn = temporalutil.RegisterActivity(w, moduleName, "upload_text", activity.uploadText, temporalutil.DefaultSlowTimeout)
 	m.createReadOnlyPresignedRequestFn = temporalutil.RegisterActivity(w, moduleName, "create_read_only_presigned_url", activity.createReadOnlyPresignedRequest, temporalutil.DefaultSlowTimeout)
 	m.createWritePresignedPostFn = temporalutil.RegisterActivity(w, moduleName, "create_write_presigned_post", activity.createWritePresignedPost, temporalutil.DefaultSlowTimeout)
 	m.createImmutableWriteRequestFn = temporalutil.RegisterActivity(w, moduleName, "create_immutable_write_presigned_url", activity.createImmutableWritePresignedRequest, temporalutil.DefaultSlowTimeout)
@@ -194,6 +204,27 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				result, err := m.UploadFile(ctx, file, prefix)
 				if err != nil {
 					return "", fmt.Errorf("failed to upload file: %w", err)
+				}
+				return result.FilePath, nil
+			},
+		),
+		"upload_text": scriptrt.MakeStarFn(
+			"Write a string to object storage.",
+			[]scriptrt.Param{
+				{Name: "text", Doc: "The text to write. It cannot be empty or larger than 1 MiB."},
+				{Name: "path", Doc: "The path of the object in object storage."},
+			},
+			[]scriptrt.Return{
+				{Name: "file_path", Doc: "The path to the file in object storage."},
+			},
+			func(ctx workflow.Context, text, path string) (string, error) {
+				if err := validateUploadText(text); err != nil {
+					return "", err
+				}
+
+				result, err := m.uploadTextFn(ctx, UploadTextArgs{Text: text, Path: path}).Get(ctx)
+				if err != nil {
+					return "", fmt.Errorf("failed to upload text: %w", err)
 				}
 				return result.FilePath, nil
 			},
@@ -325,6 +356,17 @@ func (m *Module) DownloadFile(ctx context.Context, filePath string) (string, err
 		return "", fmt.Errorf("failed to write to temp file: %w", err)
 	}
 	return tmpFile.Name(), nil
+}
+
+func validateUploadText(text string) error {
+	if text == "" {
+		return errors.New("text is empty")
+	}
+	if len(text) > maxUploadTextBytes {
+		return fmt.Errorf("text is too large (%d bytes, max %d); use upload_file for larger content", len(text), maxUploadTextBytes)
+	}
+
+	return nil
 }
 
 func validatePresignedURLDuration(duration string) (time.Duration, error) {

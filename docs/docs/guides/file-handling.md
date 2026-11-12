@@ -68,6 +68,7 @@ only when that module is enabled for its deployment.
 | API | Role |
 | --- | --- |
 | `objectstore.upload_file(file, prefix)` | Stream a `File` into object storage; returns the object key. |
+| `objectstore.upload_text(text, path)` | Write a small string, such as JSON metadata, as the object at `path`; returns the object key. The string cannot be empty or larger than 1 MiB. |
 | `objectstore.get_file(path)` | Return a `File` for an existing object (no bytes in the workflow). |
 | `objectstore.list(prefix)` | List object keys under a prefix. |
 | `objectstore.create_read_only_presigned_request(path, duration="1h")` | Short-lived external download request. |
