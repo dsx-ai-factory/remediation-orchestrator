@@ -77,9 +77,23 @@ gh pr create --repo dsx-ai-factory/remediation-orchestrator \
 ```
 
 `git ci` adds the DCO sign-off. The checkout signs commits automatically.
+
+## Verify your first pull request
+
+Check that GitHub marks your commit as **Verified** and that its message
+includes a `Signed-off-by` trailer.
+
 Ready PRs with trusted authors and verified signatures run CI automatically.
-For a trusted draft PR, an organization member can comment `/ok to test`.
-See [CONTRIBUTING.md](../../CONTRIBUTING.md) for the full review and CI process.
+For a trusted draft PR, an organization member, including the author, can
+comment `/ok to test` to start CI. Marking the PR ready for review also starts
+CI automatically.
+
+Check the original PR for CI results. Push subsequent changes to your fork;
+the bot updates its upstream copy. Do not edit the bot-managed
+`pull-request/<number>` branch.
+
+See [CONTRIBUTING.md](../../CONTRIBUTING.md) for the full review and CI process,
+including approval requirements for untrusted contributions.
 
 ## Tests
 
