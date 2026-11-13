@@ -872,16 +872,26 @@ func ExecuteFn(wctx workflow.Context, rt *Runtime, fn *starlark.Function, argsMa
 // session that loaded it, so its script is not loaded again.
 func ExecuteFnInActivity(ctx context.Context, rt *Runtime, fn *starlark.Function, argsMap map[string]any) (*ExecuteHandle, error) {
 	logger := activity.GetLogger(ctx)
-	return executeFn(logger, activity.GetMetricsHandler(ctx), rt, fn, argsMap, func(t *starlark.Thread) {
+	return executeFn(logger, activity.GetMetricsHandler(ctx), rt, fn, argsMap, activityThreadModifier(logger, fn))
+}
+
+// ExecuteFnWithArgsInActivity calls fn from an activity with args that are
+// already built, so fn gets the argument types of the function that args was
+// built for.
+func ExecuteFnWithArgsInActivity(ctx context.Context, rt *Runtime, fn *starlark.Function, args *Args) (*ExecuteHandle, error) {
+	logger := activity.GetLogger(ctx)
+	return callFn(logger, activity.GetMetricsHandler(ctx), rt, fn, args, activityThreadModifier(logger, fn))
+}
+
+func activityThreadModifier(logger log.Logger, fn *starlark.Function) ThreadModifier {
+	return func(t *starlark.Thread) {
 		t.Print = func(_ *starlark.Thread, msg string) {
 			logger.Info(msg, "script_filename", fn.Position().Filename())
 		}
-	})
+	}
 }
 
 func executeFn(logger log.Logger, mh client.MetricsHandler, rt *Runtime, fn *starlark.Function, argsMap map[string]any, threadModifier ThreadModifier) (*ExecuteHandle, error) {
-	fnMetrics := mh.WithTags(map[string]string{"function": fn.Name()})
-
 	fnArgs, err := NewArgsFromMap(rt, fn, argsMap)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create fn args: %w", err)
@@ -895,6 +905,13 @@ func executeFn(logger log.Logger, mh client.MetricsHandler, rt *Runtime, fn *sta
 		return nil, fmt.Errorf("failed to unmarshal args: %w", err)
 	}
 
+	return callFn(logger, mh, rt, fn, args, threadModifier)
+}
+
+func callFn(logger log.Logger, mh client.MetricsHandler, rt *Runtime, fn *starlark.Function, args *Args, threadModifier ThreadModifier) (*ExecuteHandle, error) {
+	fnMetrics := mh.WithTags(map[string]string{"function": fn.Name()})
+
+	var err error
 	var res starlark.Value
 
 	recovered := panics.Try(func() {

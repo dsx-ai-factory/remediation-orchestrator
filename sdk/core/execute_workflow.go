@@ -15,6 +15,7 @@ import (
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
@@ -142,6 +143,10 @@ type WorkflowExecutionRequest struct {
 	WorkflowID   string // If empty, will be derived using ID function if present
 	Args         map[string]any
 	Options      []ExecuteWorkflowOption // For cluster/datacenter IDs
+	// Workflow is the loaded definition of WorkflowName. An activity that
+	// loaded the entrypoint sets it, and ExecuteWorkflow then does not read or
+	// load the script again.
+	Workflow *scriptrt.Workflow
 	// ConfigRef, when non-zero, pins the tenant config version used to build the
 	// runtime for both dispatch-time script compilation and worker-time
 	// execution. Set by the onboarding smoke-test runner to validate a draft
@@ -237,7 +242,13 @@ func (m *Maestro) ExecuteWorkflow(
 	ctx = withTenantIdentity(ctx, tenantIdentity)
 
 	// Prepare the workflow execution
-	prepared, err := m.prepareWorkflowExecution(ctx, req.ScriptName, req.WorkflowName, req.WorkflowID, req.Args, req.ConfigRef)
+	var prepared *preparedWorkflow
+	var err error
+	if req.Workflow != nil {
+		prepared, err = m.prepareLoadedWorkflowExecution(ctx, req)
+	} else {
+		prepared, err = m.prepareWorkflowExecution(ctx, req.ScriptName, req.WorkflowName, req.WorkflowID, req.Args, req.ConfigRef)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -386,6 +397,74 @@ func (m *Maestro) prepareWorkflowExecution(
 	return m.prepareWorkflowExecutionFromScript(ctx, script, workflowName, workflowID, argsMap, configRef)
 }
 
+// prepareLoadedWorkflowExecution handles preparation with a workflow definition
+// that an activity already loaded, without a script read or load.
+func (m *Maestro) prepareLoadedWorkflowExecution(ctx context.Context, req WorkflowExecutionRequest) (*preparedWorkflow, error) {
+	// The workflow ID function runs with the activity logger and metrics.
+	if !activity.IsActivity(ctx) {
+		return nil, errors.New("loaded workflow definition needs an activity context")
+	}
+	// The definition was loaded in the tenant's active config, so a pinned
+	// config would silently compile against a different config.
+	if !req.ConfigRef.IsZero() {
+		return nil, fmt.Errorf("loaded workflow definition does not support pinned config %d", req.ConfigRef.ConfigID)
+	}
+	// The arguments and the workflow ID come from the definition, but the
+	// worker runs the named workflow.
+	if name := req.Workflow.MainFn.Name(); name != req.WorkflowName {
+		return nil, fmt.Errorf("loaded workflow definition is %q, not the requested workflow %q", name, req.WorkflowName)
+	}
+
+	tenantID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID).String()
+	rt, err := m.runtimeForTenant(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve runtime for tenant %q: %w", tenantID, err)
+	}
+
+	args, err := newWorkflowArgs(rt, req.Workflow, req.WorkflowName, req.Args)
+	if err != nil {
+		return nil, err
+	}
+
+	wfID := req.WorkflowID
+	if req.Workflow.IDFn != nil {
+		retVal, err := scriptrt.ExecuteFnWithArgsInActivity(ctx, rt, req.Workflow.IDFn, args)
+		if err != nil {
+			return nil, fmt.Errorf("failed to execute ID function for workflow %s: %w", req.WorkflowName, err)
+		}
+		if err = retVal.Get(&wfID); err != nil {
+			return nil, fmt.Errorf("failed to get ID from ID function for workflow %s: %w", req.WorkflowName, err)
+		}
+	}
+
+	return &preparedWorkflow{
+		workflow:           req.Workflow,
+		args:               args,
+		workflowID:         wfID,
+		scriptWorkflowName: fmt.Sprintf("%s/%s", req.ScriptName, req.WorkflowName),
+	}, nil
+}
+
+// newWorkflowArgs builds the arguments of a workflow start from the argument
+// types of the workflow function.
+func newWorkflowArgs(rt *scriptrt.Runtime, wf *scriptrt.Workflow, workflowName string, argsMap map[string]any) (*scriptrt.Args, error) {
+	rawArgs, err := scriptrt.NewArgsFromMap(rt, wf.MainFn, argsMap)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create args for workflow %s: %w", workflowName, err)
+	}
+
+	// JSON-ify args to ensure consistency
+	jsonArgs, err := json.Marshal(rawArgs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal args for workflow %s: %w", workflowName, err)
+	}
+	var args *scriptrt.Args
+	if err = json.Unmarshal(jsonArgs, &args); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal args for workflow %s: %w", workflowName, err)
+	}
+	return args, nil
+}
+
 // prepareWorkflowExecutionFromScript handles preparation with an already loaded script
 func (m *Maestro) prepareWorkflowExecutionFromScript(
 	ctx interface{}, // Can be context.Context or workflow.Context
@@ -467,19 +546,9 @@ func (m *Maestro) prepareWorkflowExecutionFromScript(
 	}
 
 	// Prepare arguments
-	rawArgs, err := scriptrt.NewArgsFromMap(rt, wf.MainFn, argsMap)
+	args, err := newWorkflowArgs(rt, wf, workflowName, argsMap)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create args for workflow %s: %w", workflowName, err)
-	}
-
-	// JSON-ify args to ensure consistency
-	jsonArgs, err := json.Marshal(rawArgs)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal args for workflow %s: %w", workflowName, err)
-	}
-	var args *scriptrt.Args
-	if err = json.Unmarshal(jsonArgs, &args); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal args for workflow %s: %w", workflowName, err)
+		return nil, err
 	}
 
 	// Handle workflow ID generation
