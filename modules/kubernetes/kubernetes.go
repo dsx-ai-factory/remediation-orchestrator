@@ -68,6 +68,7 @@ type Module struct {
 	listPodsFn                   temporalutil.ExecuteActivityFunc[listPodsArgs, listPodsResult]
 	getSessionPodFn              temporalutil.ExecuteActivityFunc[getSessionPodArgs, getSessionPodResult]
 	listNodesFn                  temporalutil.ExecuteActivityFunc[listNodesArgs, listNodesResult]
+	listNodeDetailsFn            temporalutil.ExecuteActivityFunc[listNodeDetailsArgs, listNodeDetailsResult]
 	getNodeFn                    temporalutil.ExecuteActivityFunc[getNodeArgs, getNodeResult]
 	setNodeStatusConditionFn     temporalutil.ExecuteActivityFunc[setNodeStatusConditionArgs, setNodeStatusConditionResult]
 	removeNodeStatusConditionFn  temporalutil.ExecuteActivityFunc[removeNodeStatusConditionArgs, removeNodeStatusConditionResult]
@@ -182,6 +183,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 	km.getSessionPodFn = temporalutil.RegisterActivity(w, ModuleName, "get_session_pod", acts.getSessionPod, temporalutil.DefaultFastTimeout)
 
 	km.listNodesFn = temporalutil.RegisterActivity(w, ModuleName, "list_nodes", acts.listNodes, temporalutil.DefaultFastTimeout)
+	km.listNodeDetailsFn = temporalutil.RegisterActivity(w, ModuleName, "list_node_details", acts.listNodeDetails, temporalutil.DefaultFastTimeout)
 	km.getNodeFn = temporalutil.RegisterActivity(w, ModuleName, "get_node", acts.getNode, temporalutil.DefaultFastTimeout)
 	km.setNodeStatusConditionFn = temporalutil.RegisterActivity(w, ModuleName, "set_node_status_condition", acts.setNodeStatusCondition, temporalutil.DefaultFastTimeout)
 	km.removeNodeStatusConditionFn = temporalutil.RegisterActivity(w, ModuleName, "remove_node_status_condition", acts.removeNodeStatusCondition, temporalutil.DefaultFastTimeout)
@@ -292,6 +294,9 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("A node in a Kubernetes cluster", &NodeInfo{}),
 		scriptrt.MakeStarType("List of nodes returned by list_nodes", &NodeList{}),
 		scriptrt.MakeStarType("Per-node failures returned by bulk node mutation calls", &BulkNodeMutationResult{}),
+		scriptrt.MakeStarType("Details about a node, including its labels", &NodeDetail{}),
+		scriptrt.MakeStarType("List of nodes returned by list_node_details", &NodeDetailList{}),
+		scriptrt.MakeStarType("A taint on a Kubernetes node", &Taint{}),
 		scriptrt.MakeStarType("A Kubernetes status condition", &Condition{}),
 		scriptrt.MakeStarType("A custom resource with status details", &CRInfo{}),
 		scriptrt.MakeStarType("List of custom resources returned by list_crs", &CRList{}),
@@ -889,7 +894,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"list_nodes": scriptrt.MakeStarFn(
-			"List all nodes in a cluster, including provider IDs, boot IDs, and NodeConditions. Can only be called from within a Temporal workflow.",
+			"List all nodes in a cluster, including provider IDs, boot IDs, and NodeConditions. For a lean cluster-wide read with label values, taint details, readiness, and GPU counts, use list_node_details instead. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 			},
@@ -907,6 +912,21 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					return nil, err
 				}
 				return &NodeList{Nodes: result.Nodes}, nil
+			},
+		),
+		"list_node_details": scriptrt.MakeStarFn(
+			"List the tenant's nodes with the requested label values, plus taints, cordon state, readiness, and GPU counts. Unlike list_nodes, which returns identity fields and full NodeConditions for an explicit cluster, this returns a lean NodeDetail sized for cluster-wide reads, and the cluster is the tenant's single configured cluster, never a parameter. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "label_keys", Doc: "Projection only: label keys whose values to return (e.g. [\"screentest.dgxc.nvidia.com/role\"]). Never changes which nodes return. Keys absent on a node are omitted; labels nobody asked for are never returned, keeping the payload small.", Optional: true, Default: []string{}},
+				{Name: "label_selector", Doc: "A Kubernetes label selector, filtered on the API server. Empty returns all nodes. Composes with taint_key; its keys need not appear in label_keys.", Optional: true, Default: ""},
+				{Name: "taint_key", Doc: "Only return nodes carrying a taint with this key, filtered in the activity because the API server cannot select on taints. Composes with label_selector.", Optional: true, Default: ""},
+				{Name: "page_size", Doc: "Nodes per API page. Must be positive. Defaults to 500; values above 2000 are capped at 2000.", Optional: true, Default: defaultNodeListPageSize},
+			},
+			[]scriptrt.Return{
+				{Name: "nodes", Doc: "NodeDetailList with the resolved cluster and a list of NodeDetail objects."},
+			},
+			func(ctx workflow.Context, labelKeys []string, labelSelector, taintKey string, pageSize int64) (*NodeDetailList, error) {
+				return m.ListNodeDetails(ctx, labelKeys, labelSelector, taintKey, pageSize)
 			},
 		),
 		"get_node": scriptrt.MakeStarFn(
@@ -1410,6 +1430,130 @@ func (nl *NodeList) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"nodes": scriptrt.MakeStarValue("List of nodes in the cluster.", infos),
 	}
+}
+
+// NodeDetail is the Starlark-exposed type for nodes read live from the
+// cluster with the label values the caller asked for; the registry sync
+// mirrors only the configured domain_label_key. Taints and cordon state come
+// back unfiltered so callers can tell their own markers from someone else's,
+// and the Ready condition feeds launchability.
+type NodeDetail struct {
+	Name          string            `json:"name"`
+	Labels        map[string]string `json:"labels"`
+	Taints        []*Taint          `json:"taints"`
+	Unschedulable bool              `json:"unschedulable"`
+	Ready         string            `json:"ready"`
+	ReadyReason   string            `json:"ready_reason"`
+	// GPUCapacity guards role moves: a node without GPUs must never enter a
+	// testing role. GPUAllocatable feeds launchability: below capacity means
+	// the device plugin marked a GPU unhealthy.
+	GPUCapacity    int64 `json:"gpu_capacity"`
+	GPUAllocatable int64 `json:"gpu_allocatable"`
+}
+
+func (n *NodeDetail) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"name":            scriptrt.MakeStarValue("The name of the node.", n.Name),
+		"labels":          scriptrt.MakeStarValue("The requested label keys present on the node.", n.Labels),
+		"taints":          scriptrt.MakeStarValue("Taints on the node, each with key, value, and effect.", n.Taints),
+		"unschedulable":   scriptrt.MakeStarValue("Whether the node is cordoned.", n.Unschedulable),
+		"ready":           scriptrt.MakeStarValue("The node's Ready condition status: True, False, or Unknown; empty when the node reports none.", n.Ready),
+		"ready_reason":    scriptrt.MakeStarValue("Machine-readable reason on the Ready condition.", n.ReadyReason),
+		"gpu_capacity":    scriptrt.MakeStarValue("GPUs in status.capacity (nvidia.com/gpu), 0 when absent.", n.GPUCapacity),
+		"gpu_allocatable": scriptrt.MakeStarValue("GPUs in status.allocatable (nvidia.com/gpu), 0 when absent.", n.GPUAllocatable),
+	}
+}
+
+func (t *Taint) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"key":    scriptrt.MakeStarValue("The taint key.", t.Key),
+		"value":  scriptrt.MakeStarValue("The taint value.", t.Value),
+		"effect": scriptrt.MakeStarValue("The taint effect: NoSchedule, PreferNoSchedule, or NoExecute.", t.Effect),
+	}
+}
+
+// NodeDetailList carries the resolved cluster name alongside the nodes
+// because list_node_details resolves the cluster implicitly, so without
+// it a caller could not tell which cluster answered.
+type NodeDetailList struct {
+	Cluster string
+	Nodes   []*NodeDetail
+}
+
+func (l *NodeDetailList) Attrs() scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"cluster": scriptrt.MakeStarValue("The cluster the nodes were read from.", l.Cluster),
+		"nodes":   scriptrt.MakeStarValue("List of node details.", l.Nodes),
+	}
+}
+
+// gpuResourceName is fixed rather than a caller argument because the NVIDIA
+// device plugin always advertises GPUs under this one name.
+const gpuResourceName = coreV1.ResourceName("nvidia.com/gpu")
+
+func nodeDetailFromK8sNode(node *coreV1.Node, labelKeys []string) *NodeDetail {
+	nodeLabels := make(map[string]string, len(labelKeys))
+	for _, key := range labelKeys {
+		if value, ok := node.Labels[key]; ok {
+			nodeLabels[key] = value
+		}
+	}
+	taints := make([]*Taint, 0, len(node.Spec.Taints))
+	for _, taint := range node.Spec.Taints {
+		t := &Taint{
+			Key:    taint.Key,
+			Value:  taint.Value,
+			Effect: string(taint.Effect),
+		}
+		if taint.TimeAdded != nil {
+			t.TimeAdded = taint.TimeAdded.Time
+		}
+		taints = append(taints, t)
+	}
+	ready, readyReason := "", ""
+	for _, condition := range node.Status.Conditions {
+		if condition.Type == coreV1.NodeReady {
+			ready = string(condition.Status)
+			readyReason = condition.Reason
+			break
+		}
+	}
+	gpuCapacity := node.Status.Capacity[gpuResourceName]
+	gpuAllocatable := node.Status.Allocatable[gpuResourceName]
+	return &NodeDetail{
+		Name:           node.Name,
+		Labels:         nodeLabels,
+		Taints:         taints,
+		Unschedulable:  node.Spec.Unschedulable,
+		Ready:          ready,
+		ReadyReason:    readyReason,
+		GPUCapacity:    gpuCapacity.Value(),
+		GPUAllocatable: gpuAllocatable.Value(),
+	}
+}
+
+// ListNodeDetails reads the tenant's nodes live with the requested label
+// values for module-to-module callers; the touchless kubernetes platform
+// reads placement labels through this. Its per-tick read passes no filters:
+// it needs every node to spot unlabeled nodes, drift, and foreign cordons or
+// taints. The cluster is the tenant's single configured cluster, never a
+// parameter. pageSize must be positive and the activity caps it at the max.
+func (m *Module) ListNodeDetails(ctx workflow.Context, labelKeys []string, labelSelector, taintKey string, pageSize int64) (*NodeDetailList, error) {
+	cluster, err := m.tenantClusterName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.listNodeDetailsFn(ctx, listNodeDetailsArgs{
+		ClusterName:   cluster,
+		LabelKeys:     labelKeys,
+		LabelSelector: labelSelector,
+		TaintKey:      taintKey,
+		PageSize:      pageSize,
+	}).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &NodeDetailList{Cluster: cluster, Nodes: result.Nodes}, nil
 }
 
 func nodeInfoFromNode(n *Node) *NodeInfo {
