@@ -95,13 +95,8 @@ jobs:
           # tracing compilation. The module download cache is still reusable.
           GOCACHE: ${{ runner.temp }}/codeql-go-build
           GOWORK: ${{ github.workspace }}/go.work
-          # Bound transient Go extraction memory for the dependency graph.
-          # These do not change the CodeQL evaluator's separate RAM budget.
-          GOMEMLIMIT: 4GiB
-          GOGC: "50"
-          GOMAXPROCS: "2"
         run: |
-          go build -p=4 -mod=readonly ./...
+          go build -mod=readonly ./...
           # A failed tracing hook can leave the compiler running successfully.
           # Refuse partial results when the pinned CLI reports that failure.
           python3 - <<'PY'
