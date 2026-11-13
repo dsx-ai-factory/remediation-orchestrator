@@ -220,9 +220,6 @@ func TestIndexBatchActivityUsesScheduledTimeAcrossRetries(t *testing.T) {
 		}
 	}
 	wantStoreCutoffs := []time.Time{wantCutoff, wantCutoff}
-	if !slices.Equal(store.countPendingCutoffs, wantStoreCutoffs) {
-		t.Errorf("CountPendingIndexing cutoffs = %v, want %v", store.countPendingCutoffs, wantStoreCutoffs)
-	}
 	if !slices.Equal(store.getRunsCutoffs, wantStoreCutoffs) {
 		t.Errorf("GetRunsToIndex cutoffs = %v, want %v", store.getRunsCutoffs, wantStoreCutoffs)
 	}
@@ -238,11 +235,52 @@ func TestIndexBatchActivityPreservesProvidedRunningCooldownCutoff(t *testing.T) 
 	if result.RunningCooldownCutoff == nil || !result.RunningCooldownCutoff.Equal(cutoff) {
 		t.Fatalf("RunningCooldownCutoff = %v, want %v", result.RunningCooldownCutoff, cutoff)
 	}
-	if len(store.countPendingCutoffs) != 1 || !store.countPendingCutoffs[0].Equal(cutoff) {
-		t.Errorf("CountPendingIndexing cutoffs = %v, want [%v]", store.countPendingCutoffs, cutoff)
-	}
 	if len(store.getRunsCutoffs) != 1 || !store.getRunsCutoffs[0].Equal(cutoff) {
 		t.Errorf("GetRunsToIndex cutoffs = %v, want [%v]", store.getRunsCutoffs, cutoff)
+	}
+}
+
+func TestIndexBatchActivityCountsPendingOnlyForFullBatch(t *testing.T) {
+	cutoff := time.Date(2026, time.July, 14, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name             string
+		batchSize        int
+		skipPendingCount bool
+		wantCountCutoffs []time.Time
+	}{
+		{name: "full batch", batchSize: 1, wantCountCutoffs: []time.Time{cutoff}},
+		{name: "batch that is not full", batchSize: 2},
+		{name: "full batch that skips the count", batchSize: 1, skipPendingCount: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tenantUUID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+			store := &fakeIndexerStore{runs: []*IndexerRun{{
+				TenantUUID:   &tenantUUID,
+				WorkflowID:   "wf",
+				RunID:        "run",
+				WorkflowType: "script-workflow",
+				Status:       "RUNNING",
+				StartedAt:    time.Now().Add(-time.Hour),
+			}}}
+			idx := NewIndexer(store, &fakeTemporalClient{}, nil, "script-workflow", func(context.Context, *IndexerRun) error {
+				return nil
+			}, DefaultIndexerConfig())
+
+			executeIndexBatchActivity(t, idx, IndexBatchActivityArgs{
+				BatchSize:             tt.batchSize,
+				RunningCooldownCutoff: &cutoff,
+				SkipPendingCount:      tt.skipPendingCount,
+			})
+
+			if !slices.EqualFunc(store.countPendingCutoffs, tt.wantCountCutoffs, time.Time.Equal) {
+				t.Errorf("CountPendingIndexing cutoffs = %v, want %v", store.countPendingCutoffs, tt.wantCountCutoffs)
+			}
+			if len(store.getRunsCutoffs) != 1 {
+				t.Errorf("GetRunsToIndex calls = %d, want 1", len(store.getRunsCutoffs))
+			}
+		})
 	}
 }
 
@@ -289,7 +327,13 @@ func TestIndexerWorkflowReusesRunningCooldownCutoff(t *testing.T) {
 	if received[0].RunningCooldownCutoff != nil {
 		t.Fatalf("first cutoff = %v, want nil", received[0].RunningCooldownCutoff)
 	}
+	if received[0].SkipPendingCount {
+		t.Fatalf("first SkipPendingCount = true, want false")
+	}
 	for i := 1; i < len(received); i++ {
+		if !received[i].SkipPendingCount {
+			t.Fatalf("call %d SkipPendingCount = false, want true", i+1)
+		}
 		if received[i].RunningCooldownCutoff == nil || *received[i].RunningCooldownCutoff != cutoff {
 			t.Fatalf("call %d cutoff = %v, want %v", i+1, received[i].RunningCooldownCutoff, cutoff)
 		}

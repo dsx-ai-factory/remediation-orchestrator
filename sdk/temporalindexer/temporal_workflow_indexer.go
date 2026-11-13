@@ -87,6 +87,7 @@ func (twi *TemporalWorkflowIndexer) IndexerWorkflow(ctx workflow.Context, args i
 	activityArgs := indexer.IndexBatchActivityArgs{BatchSize: args.BatchSize}
 	for _, batchFn := range twi.batchFns {
 		for batchCount := 0; batchCount < maxBatches; batchCount++ {
+			activityArgs.SkipPendingCount = batchCount > 0
 			result, err := batchFn(ctx, activityArgs).Get(ctx)
 			if err != nil {
 				workflow.GetLogger(ctx).Error("batch activity failed", "error", err)

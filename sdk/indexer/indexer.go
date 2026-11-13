@@ -57,6 +57,11 @@ type IndexBatchActivityArgs struct {
 	// When nil, an activity derives it from its scheduling time so retries cannot
 	// reselect rows written by an earlier attempt.
 	RunningCooldownCutoff *time.Time `json:"running_cooldown_cutoff,omitempty"`
+
+	// SkipPendingCount is set on every batch after the first one of a queue in one
+	// indexer workflow run. The pending count only feeds the queue size gauge, so
+	// one count per run is enough.
+	SkipPendingCount bool `json:"skip_pending_count,omitempty"`
 }
 
 type IndexBatchActivityResult struct {
@@ -169,6 +174,7 @@ func (idx *Indexer) IndexerWorkflow(ctx workflow.Context, args IndexBatchArgs) (
 	for batchCount < maxBatches {
 		batchCount++
 
+		activityArgs.SkipPendingCount = batchCount > 1
 		result, err := idx.IndexBatchActivityFn(ctx, activityArgs).Get(ctx)
 		if err != nil {
 			workflow.GetLogger(ctx).Error("Batch indexing failed",
@@ -430,18 +436,23 @@ func (idx *Indexer) IndexBatchActivity(ctx context.Context, args IndexBatchActiv
 		runningCooldownCutoff = &cutoff
 	}
 
-	// Get total pending count first (before fetching the batch)
-	pendingCount, err := idx.indexStore.CountPendingIndexing(ctx, *runningCooldownCutoff)
-	if err != nil {
-		logger.Warn("Failed to count pending indexing", "error", err)
-		// Don't fail - this is just for metrics
-	} else {
-		metrics.RecordWorkflowQueueSize(ctx, "pending", pendingCount)
-	}
-
 	runs, err := idx.indexStore.GetRunsToIndex(ctx, batchSize, *runningCooldownCutoff)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get unindexed runs: %w", err)
+	}
+
+	// A batch that is not full holds every pending run, so only a full batch needs the count query.
+	pendingCount := int64(len(runs))
+	if !args.SkipPendingCount {
+		if len(runs) >= batchSize {
+			pendingCount, err = idx.indexStore.CountPendingIndexing(ctx, *runningCooldownCutoff)
+		}
+		if err != nil {
+			logger.Warn("Failed to count pending indexing", "error", err)
+			// Don't fail - this is just for metrics
+		} else {
+			metrics.RecordWorkflowQueueSize(ctx, "pending", pendingCount)
+		}
 	}
 
 	if len(runs) == 0 {
@@ -451,7 +462,11 @@ func (idx *Indexer) IndexBatchActivity(ctx context.Context, args IndexBatchActiv
 		}, nil
 	}
 
-	logger.Info("Processing batch", "total_found", len(runs), "total_pending", pendingCount, "batch_size", batchSize)
+	if args.SkipPendingCount {
+		logger.Info("Processing batch", "total_found", len(runs), "batch_size", batchSize)
+	} else {
+		logger.Info("Processing batch", "total_found", len(runs), "total_pending", pendingCount, "batch_size", batchSize)
+	}
 
 	// Record batch size metric
 	metrics.RecordWorkflowQueueSize(ctx, "batch", int64(len(runs)))

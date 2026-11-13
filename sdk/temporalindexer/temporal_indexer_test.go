@@ -140,12 +140,18 @@ func TestTemporalWorkflowIndexerReusesRunningCooldownCutoffAcrossWorkflowTypes(t
 	if firstReceived[0].RunningCooldownCutoff != nil {
 		t.Fatalf("first workflow type first cutoff = %v, want nil", firstReceived[0].RunningCooldownCutoff)
 	}
+	if firstReceived[0].SkipPendingCount {
+		t.Fatalf("first workflow type first SkipPendingCount = true, want false")
+	}
 	if len(secondReceived) != 2 {
 		t.Fatalf("second workflow type activity calls = %d, want 2", len(secondReceived))
 	}
 	for i, args := range secondReceived {
 		if args.RunningCooldownCutoff == nil || !args.RunningCooldownCutoff.Equal(cutoff) {
 			t.Fatalf("second workflow type call %d cutoff = %v, want %v", i+1, args.RunningCooldownCutoff, cutoff)
+		}
+		if args.SkipPendingCount != (i > 0) {
+			t.Fatalf("second workflow type call %d SkipPendingCount = %v, want %v", i+1, args.SkipPendingCount, i > 0)
 		}
 	}
 
