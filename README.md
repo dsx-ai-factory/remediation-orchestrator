@@ -389,8 +389,7 @@ needed. The cadence is a planning target, not a delivery or support commitment.
 
 ## Contributing
 
-We accept contributions beginning November 30, 2026. Fork the repository and
-open a PR for your change.
+We accept contributions. Fork the repository and open a PR for your change.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, testing, and review requirements.
 
 All participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
