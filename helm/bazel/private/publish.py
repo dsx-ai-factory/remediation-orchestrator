@@ -99,6 +99,11 @@ def file_identity(path):
     return stat.st_ino, stat.st_mtime_ns, stat.st_size
 
 
+# A rejected value is never echoed: a mistyped repository or tag can hold registry
+# credentials, and the launcher's output lands in terminals and CI logs.
+NOT_SHOWN = "the rejected value is not shown because it can hold credentials"
+
+
 def repository(value, flag, prefix=False):
     """A repository, or with prefix a registry host alone too, with no scheme, tag or digest."""
     value = value.rstrip("/")
@@ -110,13 +115,13 @@ def repository(value, flag, prefix=False):
         or (not path and not prefix)
         or any(not part or ":" in part or "@" in part for part in path)
     ):
-        raise Refused(f"{flag} {value!r} must be a repository without scheme, tag or digest")
+        raise Refused(f"{flag} must be a repository without scheme, credentials, tag or digest; {NOT_SHOWN}")
     return value
 
 
 def tag(value, what):
     if not TAG.fullmatch(value):
-        raise Refused(f"{what} {value!r} is not a valid OCI tag")
+        raise Refused(f"{what} is not a valid OCI tag; {NOT_SHOWN}")
     return value
 
 
