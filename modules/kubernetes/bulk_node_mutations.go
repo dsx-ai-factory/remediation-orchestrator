@@ -5,6 +5,7 @@ package kubernetes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	coreV1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -35,6 +37,9 @@ const (
 	// out adds load without speed. The knob stays so a future client rate
 	// config can raise both together.
 	bulkNodeConcurrency = 1
+	// maxBulkLabelKeys bounds a bulk call's label key list so validation,
+	// the per-node work, and failure messages stay small.
+	maxBulkLabelKeys = 256
 )
 
 type (
@@ -337,5 +342,89 @@ func removeNodeTaint(ctx context.Context, clientset kubernetes.Interface, nodeNa
 
 	node.Spec.Taints = kept
 	_, err = nodes.Update(ctx, node, metaV1.UpdateOptions{})
+	return err
+}
+
+type (
+	bulkRemoveNodeLabelsArgs struct {
+		ClusterName string   `json:"cluster_name"`
+		Nodes       []string `json:"nodes"`
+		Keys        []string `json:"keys"`
+	}
+	bulkRemoveNodeLabelsResult struct {
+		// Failures carries only failed nodes so the payload scales with
+		// failures, not batch size; absence from the map means success.
+		Failures map[string]string `json:"failures"`
+	}
+)
+
+// bulkRemoveNodeLabels removes the given label keys from many nodes, fail-forward:
+// each node succeeds or fails on its own and failures come back per node,
+// never as a group verdict. There is no rollback; a failed node keeps its
+// labels and the caller's next tick retries. The per-node patch names only the
+// given keys, so a node carrying none of them is an idempotent success and
+// other labels are never touched. The whole batch runs in one Temporal
+// attempt.
+func (a *Activities) bulkRemoveNodeLabels(ctx context.Context, args bulkRemoveNodeLabelsArgs) (*bulkRemoveNodeLabelsResult, error) {
+	if err := validateBulkNodes(args.Nodes); err != nil {
+		return nil, err
+	}
+	if len(args.Keys) == 0 {
+		return nil, invalidNodeMutationArgsError("label keys are required")
+	}
+	if len(args.Keys) > maxBulkLabelKeys {
+		return nil, invalidNodeMutationArgsError(
+			fmt.Sprintf("too many label keys: %d exceeds the max of %d per call", len(args.Keys), maxBulkLabelKeys))
+	}
+	// A malformed key can never match a label, so the call would report
+	// success while removing nothing; reject it instead, naming every
+	// violation at once so the caller fixes the batch in one pass.
+	violations := make([]string, 0)
+	for _, key := range args.Keys {
+		if errs := utilvalidation.IsQualifiedName(key); len(errs) > 0 {
+			violations = append(violations, fmt.Sprintf("%q: %s", key, strings.Join(errs, ", ")))
+		}
+	}
+	if len(violations) > 0 {
+		return nil, invalidNodeMutationArgsError("invalid label keys: " + strings.Join(violations, "; "))
+	}
+
+	clientset, err := a.ClientsetForContext(args.ClusterName)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get clientset: %w", err)
+	}
+
+	failures, err := forEachNodeConcurrently(ctx, dedupeNodes(args.Nodes), "cleared",
+		func(node string) error {
+			return removeNodeLabelKeys(ctx, clientset, node, args.Keys)
+		},
+		func(node string, err error) string {
+			return fmt.Sprintf("couldn't remove labels %v from node %q: %v", args.Keys, node, err)
+		})
+	if err != nil {
+		return nil, err
+	}
+
+	return &bulkRemoveNodeLabelsResult{Failures: failures}, nil
+}
+
+// removeNodeLabelKeys deletes the given keys from the node's labels with a
+// strategic merge patch naming only those keys, so a concurrent edit to any
+// other label can never be clobbered and no prior read is needed. Removing a
+// key the node does not carry is a server-side no-op, which keeps reruns
+// idempotent. One conflict-free request per node, matching the single-node
+// remove_node_label activity.
+func removeNodeLabelKeys(ctx context.Context, clientset kubernetes.Interface, nodeName string, keys []string) error {
+	nodeLabels := make(map[string]any, len(keys))
+	for _, key := range keys {
+		nodeLabels[key] = nil
+	}
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"labels": nodeLabels},
+	})
+	if err != nil {
+		return fmt.Errorf("couldn't marshal node label patch: %w", err)
+	}
+	_, err = clientset.CoreV1().Nodes().Patch(ctx, nodeName, types.StrategicMergePatchType, patch, metaV1.PatchOptions{})
 	return err
 }

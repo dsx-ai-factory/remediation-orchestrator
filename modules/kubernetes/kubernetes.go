@@ -74,6 +74,7 @@ type Module struct {
 	removeNodeStatusConditionFn  temporalutil.ExecuteActivityFunc[removeNodeStatusConditionArgs, removeNodeStatusConditionResult]
 	setNodeLabelFn               temporalutil.ExecuteActivityFunc[setNodeLabelArgs, setNodeLabelResult]
 	removeNodeLabelFn            temporalutil.ExecuteActivityFunc[removeNodeLabelArgs, removeNodeLabelResult]
+	bulkRemoveNodeLabelsFn       temporalutil.ExecuteActivityFunc[bulkRemoveNodeLabelsArgs, bulkRemoveNodeLabelsResult]
 	listCRsFn                    temporalutil.ExecuteActivityFunc[listCRsArgs, listCRsResult]
 	createIdleBlockerPodFn       temporalutil.ExecuteActivityFunc[createIdleBlockerPodArgs, createIdleBlockerPodResult]
 	deleteIdleBlockerPodFn       temporalutil.ExecuteActivityFunc[deleteIdleBlockerPodArgs, deleteIdleBlockerPodResult]
@@ -189,6 +190,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 	km.removeNodeStatusConditionFn = temporalutil.RegisterActivity(w, ModuleName, "remove_node_status_condition", acts.removeNodeStatusCondition, temporalutil.DefaultFastTimeout)
 	km.setNodeLabelFn = temporalutil.RegisterActivity(w, ModuleName, "set_node_label", acts.setNodeLabel, temporalutil.DefaultFastTimeout)
 	km.removeNodeLabelFn = temporalutil.RegisterActivity(w, ModuleName, "remove_node_label", acts.removeNodeLabel, temporalutil.DefaultFastTimeout)
+	km.bulkRemoveNodeLabelsFn = temporalutil.RegisterActivity(w, ModuleName, "bulk_remove_node_labels", acts.bulkRemoveNodeLabels, bulkNodeMutationTimeout, bulkNodeMutationRetryPolicy)
 	km.listCRsFn = temporalutil.RegisterActivity(w, ModuleName, "list_crs", acts.listCRs, temporalutil.DefaultFastTimeout)
 	km.createIdleBlockerPodFn = temporalutil.RegisterActivity(w, ModuleName, "create_idle_blocker_pod", acts.createIdleBlockerPod, createPodTimeout)
 	km.deleteIdleBlockerPodFn = temporalutil.RegisterActivity(w, ModuleName, "delete_idle_blocker_pod", acts.deleteIdleBlockerPod, temporalutil.DefaultFastTimeout)
@@ -307,6 +309,27 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 		scriptrt.MakeStarType("Details about any pod, including its labels", &PodDetail{}),
 		scriptrt.MakeStarType("List of pods returned by list_pods", &PodList{}),
 	}
+}
+
+// BulkRemoveNodeLabels removes the given label keys from every named node,
+// fail-forward with per-node failures and no rollback. The cluster is the
+// tenant's single configured cluster. Backs the bulk_remove_node_labels builtin
+// and is exported for the touchless kubernetes platform, whose release path
+// clears role labels in bulk.
+func (m *Module) BulkRemoveNodeLabels(ctx workflow.Context, nodes, keys []string) (*BulkNodeMutationResult, error) {
+	cluster, err := m.tenantClusterName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.bulkRemoveNodeLabelsFn(ctx, bulkRemoveNodeLabelsArgs{
+		ClusterName: cluster,
+		Nodes:       nodes,
+		Keys:        keys,
+	}).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &BulkNodeMutationResult{Failures: result.Failures}, nil
 }
 
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
@@ -1034,6 +1057,17 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}).Get(ctx)
 				return err
 			},
+		),
+		"bulk_remove_node_labels": scriptrt.MakeStarFn(
+			"Remove label keys from many nodes: a node carrying none of the keys counts as success, and other labels are never touched. Fail-forward: per-node failures come back in the result while successes stand, with no rollback. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_remove_node_labels([\"node-1\", \"node-2\"], [\"screentest.dgxc.nvidia.com/role\"]); failed = result.failures. Can only be called from within a Temporal workflow.",
+			[]scriptrt.Param{
+				{Name: "nodes", Doc: "Node names to remove the labels from (max 1000 per call)."},
+				{Name: "keys", Doc: "The label keys removed from every node (max 256 per call)."},
+			},
+			[]scriptrt.Return{
+				{Name: "result", Doc: "BulkNodeMutationResult with per-node failure reasons; nodes absent from it succeeded."},
+			},
+			m.BulkRemoveNodeLabels,
 		),
 		"list_crs": scriptrt.MakeStarFn(
 			"List all custom resources of a given type in a cluster. Can only be called from within a Temporal workflow.",
