@@ -51,7 +51,7 @@ The script indexer keeps Remediation Orchestrator's workflow registry in sync wi
 | Metric | Description |
 |--------|-------------|
 | `maestro_scriptindexer_indexing_delay_seconds` | Histogram of indexing delay (from start, from completion, between analysis) |
-| `maestro_scriptindexer_indexing_operations_total` | Counter of indexing operations by result (`success`, `error`, `expired`) |
+| `maestro_scriptindexer_indexing_operations_total` | Counter of indexing operations by result (`success`, `unchanged`, `error`, `expired`) |
 | `maestro_scriptindexer_workflow_queue_size` | Gauge of pending and batch queue depth |
 
 Alert on elevated `error` counts or sustained queue depth growth.

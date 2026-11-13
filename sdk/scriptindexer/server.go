@@ -350,7 +350,7 @@ func (s *Server) queryWorkflows(ctx context.Context, params WorkflowQueryParams)
 		SELECT id, tenant_uuid, workflow_id, run_id, previous_run_id, script_id, script_name, script_sha256, workflow_name,
 		       execution_metadata, started_at, completed_at, status, indexed_by_version,
 		       script_workflow_indexed_at, last_analyzed_at, indexing_error, indexing_retries,
-		       created_at, updated_at, skip_indexing, created_by
+		       created_at, updated_at, skip_indexing, history_length, created_by
 		FROM script_workflow_runs
 		WHERE ` + tenantFilter
 	countQuery := `SELECT COUNT(*) FROM script_workflow_runs WHERE ` + tenantFilter

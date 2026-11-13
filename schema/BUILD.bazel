@@ -290,6 +290,7 @@ go_library(
         "266_add_fitness_decision_target_identifiers.sql",
         "267_add_suite_name_to_screentest_pipeline_resets.sql",
         "268_add_circuit_breaker_events_workflow_index.sql",
+        "269_add_history_length_to_script_workflow_runs.sql",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/schema",
     visibility = ["//visibility:public"],

@@ -1825,37 +1825,6 @@ func (p *PGXStore) InsertTemporalWorkflowRun(ctx context.Context, workflowID, ru
 	return err
 }
 
-// UpdateWorkflowRunFromAnalysis updates script-specific fields after analysis.
-// Generic indexing state (status, timing, retries) is written separately by UpdateRun.
-func (p *PGXStore) UpdateWorkflowRunFromAnalysis(ctx context.Context, workflowID, runID string, updates *store.WorkflowRunAnalysisUpdate) error {
-	query := `
-		UPDATE script_workflow_runs
-		SET
-			script_id = @script_id,
-			script_sha256 = @script_sha256,
-			workflow_name = @workflow_name,
-			tenant_uuid = COALESCE(
-				(SELECT tenant_uuid FROM scripts WHERE id = @script_id),
-				tenant_uuid
-			),
-			updated_at = NOW()
-		WHERE workflow_id = @workflow_id AND run_id = @run_id
-		  AND tenant_uuid = @tenant_uuid`
-
-	args := pgx.NamedArgs{
-		"workflow_id":   workflowID,
-		"run_id":        runID,
-		"script_id":     updates.ScriptID,
-		"script_sha256": updates.ScriptSHA256,
-		"workflow_name": updates.WorkflowName,
-		"tenant_uuid":   tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID),
-	}
-
-	q := p.getQuerier(ctx)
-	_, err := q.Exec(ctx, query, args)
-	return err
-}
-
 // UpdateWorkflowRunScriptID updates only the script_id field for a workflow run
 // This is used by the workflow itself after version selection to record which script version was used
 func (p *PGXStore) UpdateWorkflowRunScriptID(ctx context.Context, workflowID, runID string, scriptID uuid.UUID) error {
@@ -1901,7 +1870,7 @@ func (p *PGXStore) GetWorkflowRun(ctx context.Context, workflowID, runID string)
 		SELECT id, tenant_uuid, workflow_id, run_id, script_id, script_name, script_sha256, workflow_name,
 		       execution_metadata, started_at, completed_at, status, indexed_by_version,
 		       script_workflow_indexed_at, last_analyzed_at, indexing_error, indexing_retries,
-		       previous_run_id, created_at, updated_at, skip_indexing, created_by
+		       previous_run_id, created_at, updated_at, skip_indexing, history_length, created_by
 		FROM script_workflow_runs
 		WHERE workflow_id = @workflow_id AND run_id = @run_id
 		  AND tenant_uuid = @tenant_uuid`
@@ -1937,7 +1906,7 @@ func (p *PGXStore) GetRunningWorkflowRuns(ctx context.Context) ([]store.Workflow
 		SELECT id, tenant_uuid, workflow_id, run_id, script_id, script_name, script_sha256, workflow_name,
 		       execution_metadata, started_at, completed_at, status, indexed_by_version,
 		       script_workflow_indexed_at, last_analyzed_at, indexing_error, indexing_retries,
-		       previous_run_id, created_at, updated_at, skip_indexing, created_by
+		       previous_run_id, created_at, updated_at, skip_indexing, history_length, created_by
 		FROM script_workflow_runs
 		WHERE status = 'RUNNING'
 		  AND tenant_uuid = @tenant_uuid`

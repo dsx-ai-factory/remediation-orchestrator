@@ -45,6 +45,7 @@ func workflowRunToIndexerRun(run *store.WorkflowRun) *indexer.IndexerRun {
 		IndexingError:    run.IndexingError,
 		IndexingRetries:  run.IndexingRetries,
 		SkipIndexing:     run.SkipIndexing,
+		HistoryLength:    run.HistoryLength,
 		MetricAttrs: []attribute.KeyValue{
 			attribute.String("workflow_type", "script-workflow"),
 			attribute.String("script_name", run.ScriptName),
@@ -53,7 +54,7 @@ func workflowRunToIndexerRun(run *store.WorkflowRun) *indexer.IndexerRun {
 }
 
 type ScriptStore struct {
-	mainStore store.Store   // For shared operations like UpdateWorkflowRunFromAnalysis/GetWorkflowRun
+	mainStore store.Store   // For shared operations like GetWorkflowRun
 	pool      *pgxpool.Pool // For specialized scriptindexer operations
 }
 
@@ -85,17 +86,27 @@ func NewScriptStore(mainStore store.Store, pool *pgxpool.Pool) *ScriptStore {
 	return &ScriptStore{mainStore: mainStore, pool: pool}
 }
 
-// UpdateWorkflowRunFromAnalysis updates a workflow run with analysis data
-func (s *ScriptStore) UpdateWorkflowRunFromAnalysis(ctx context.Context, workflowID, runID string, updates *store.WorkflowRunAnalysisUpdate) error {
-	return s.mainStore.UpdateWorkflowRunFromAnalysis(ctx, workflowID, runID, updates)
-}
+// updateRunAnalysisSet assigns the script fields that a replay found. The run moves to the
+// tenant of its script.
+const updateRunAnalysisSet = `
+			script_id          = @script_id,
+			script_sha256      = @script_sha256,
+			workflow_name      = @workflow_name,
+			tenant_uuid        = COALESCE(
+				(SELECT tenant_uuid FROM scripts WHERE id = @script_id),
+				tenant_uuid
+			),`
 
-// UpdateRun writes indexing state back to script_workflow_runs.
+// UpdateRun writes indexing state, and the script fields of a replay, back to script_workflow_runs.
 func (s *ScriptStore) UpdateRun(ctx context.Context, workflowID, runID string, update *indexer.IndexerRunUpdate) error {
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 
+	analysisSet := ""
+	if update.Analysis != nil {
+		analysisSet = updateRunAnalysisSet
+	}
 	query := `
-		UPDATE script_workflow_runs SET
+		UPDATE script_workflow_runs SET` + analysisSet + `
 			status             = @status,
 			completed_at       = @completed_at,
 			created_by         = @created_by,
@@ -103,6 +114,7 @@ func (s *ScriptStore) UpdateRun(ctx context.Context, workflowID, runID string, u
 			indexed_by_version = @indexed_by_version,
 			indexing_error     = @indexing_error,
 			indexing_retries   = @indexing_retries,
+			history_length     = @history_length,
 			updated_at         = NOW()
 		WHERE workflow_id = @workflow_id AND run_id = @run_id
 		  AND tenant_uuid = @tenant_uuid`
@@ -117,7 +129,13 @@ func (s *ScriptStore) UpdateRun(ctx context.Context, workflowID, runID string, u
 		"indexed_by_version": update.IndexedByVersion,
 		"indexing_error":     update.IndexingError,
 		"indexing_retries":   update.IndexingRetries,
+		"history_length":     update.HistoryLength,
 		"tenant_uuid":        tenantUUID,
+	}
+	if update.Analysis != nil {
+		args["script_id"] = update.Analysis.ScriptID
+		args["script_sha256"] = update.Analysis.ScriptSHA256
+		args["workflow_name"] = update.Analysis.WorkflowName
 	}
 
 	_, err := s.pool.Exec(ctx, query, args)
@@ -268,7 +286,7 @@ const runsToIndexWhereClause = `
 
 const runsToIndexQuery = `
 		SELECT id, tenant_uuid, workflow_id, run_id, script_name, status, started_at, completed_at, created_by,
-		       last_analyzed_at, indexed_by_version, indexing_error, indexing_retries, skip_indexing
+		       last_analyzed_at, indexed_by_version, indexing_error, indexing_retries, skip_indexing, history_length
 		FROM script_workflow_runs ` + runsToIndexWhereClause + `
 		ORDER BY last_analyzed_at ASC NULLS FIRST
 		LIMIT @limit`
@@ -504,7 +522,7 @@ func (s *ScriptStore) GetRecentRuns(ctx context.Context, limit int) ([]*store.Wo
 		SELECT id, tenant_uuid, workflow_id, run_id, previous_run_id, script_id, script_name, script_sha256, workflow_name, created_by,
 		       execution_metadata, started_at, completed_at, status, indexed_by_version,
 		       script_workflow_indexed_at, last_analyzed_at, indexing_error, indexing_retries,
-		       created_at, updated_at, skip_indexing
+		       created_at, updated_at, skip_indexing, history_length
 		FROM script_workflow_runs
 		WHERE tenant_uuid = @tenant_uuid
 		ORDER BY COALESCE(completed_at, started_at) DESC

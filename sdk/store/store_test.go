@@ -1595,56 +1595,6 @@ func workflowRunTests(t *testing.T, runTest storeTestRunner) {
 		}
 	})
 
-	runTest(t, "workflow run update", func(t *testing.T, s store.Store) {
-		ctx := context.Background()
-
-		// Insert initial workflow run using InsertWorkflowRun
-		workflowID := "update-workflow"
-		runID := "update-run"
-		id, err := s.InsertWorkflowRun(
-			ctx,
-			workflowID,
-			runID,
-			"pending-analysis",
-			json.RawMessage(`{"stage": "initial"}`),
-			time.Now(),
-			nil,
-			false, // skipIndexing
-		)
-		if err != nil {
-			t.Fatalf("Failed to insert initial run: %v", err)
-		}
-
-		originalID := id
-
-		// Update script-specific fields via UpdateWorkflowRunFromAnalysis
-		err = s.UpdateWorkflowRunFromAnalysis(ctx, workflowID, runID, &store.WorkflowRunAnalysisUpdate{
-			ScriptID:     nil,
-			ScriptSHA256: "abc123",
-			WorkflowName: strPtr("main_workflow"),
-		})
-		if err != nil {
-			t.Fatalf("Failed to update workflow run: %v", err)
-		}
-
-		// Verify the update
-		retrieved, err := s.GetWorkflowRun(ctx, workflowID, runID)
-		if err != nil {
-			t.Fatalf("Failed to retrieve updated run: %v", err)
-		}
-
-		if retrieved.ID != originalID {
-			t.Errorf("Expected ID to remain %d, got %d", originalID, retrieved.ID)
-		}
-		if retrieved.ScriptSHA256 != "abc123" {
-			t.Errorf("Expected updated script SHA256, got %s", retrieved.ScriptSHA256)
-		}
-		// Status and timing are written by UpdateRun, not UpdateWorkflowRunFromAnalysis
-		if retrieved.Status != "RUNNING" {
-			t.Errorf("Expected status unchanged, got %s", retrieved.Status)
-		}
-	})
-
 	runTest(t, "workflow run tenant isolation", func(t *testing.T, s store.Store) {
 		tenantA := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 		tenantB := uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
@@ -1764,33 +1714,6 @@ func workflowRunTests(t *testing.T, runTest storeTestRunner) {
 		if runB.ScriptID != nil {
 			t.Errorf("Tenant B script_id should be nil, got %v", runB.ScriptID)
 		}
-
-		// UpdateWorkflowRunFromAnalysis with tenant B context
-		err = s.UpdateWorkflowRunFromAnalysis(ctxB, "wf-scope-b", "run-1", &store.WorkflowRunAnalysisUpdate{
-			ScriptSHA256: "sha-b",
-			WorkflowName: strPtr("workflow-b"),
-		})
-		if err != nil {
-			t.Fatalf("Failed to update from analysis: %v", err)
-		}
-
-		// Verify tenant B's row was updated
-		runB, err = s.GetWorkflowRun(ctxB, "wf-scope-b", "run-1")
-		if err != nil {
-			t.Fatalf("Failed to get tenant B run after analysis: %v", err)
-		}
-		if runB.ScriptSHA256 != "sha-b" {
-			t.Errorf("Tenant B sha256 should be sha-b, got %s", runB.ScriptSHA256)
-		}
-
-		// Verify tenant A's row was NOT affected by tenant B's update
-		runA, err = s.GetWorkflowRun(ctxA, "wf-scope-a", "run-1")
-		if err != nil {
-			t.Fatalf("Failed to get tenant A run after B's update: %v", err)
-		}
-		if runA.ScriptSHA256 != "" {
-			t.Errorf("Tenant A sha256 should be empty, got %s", runA.ScriptSHA256)
-		}
 	})
 	runTest(t, "workflow run different tenant creates separate row", func(t *testing.T, s store.Store) {
 		tenantUUID := uuid.MustParse("dddddddd-dddd-dddd-dddd-dddddddddddd")
@@ -1885,10 +1808,6 @@ func workflowRunTests(t *testing.T, runTest storeTestRunner) {
 // Helper function for creating time pointers in tests
 func timePtr(t time.Time) *time.Time {
 	return &t
-}
-
-func strPtr(s string) *string {
-	return &s
 }
 
 func entrypointTests(t *testing.T, runTest storeTestRunner) {

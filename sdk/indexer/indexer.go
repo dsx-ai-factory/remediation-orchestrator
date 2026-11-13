@@ -315,8 +315,13 @@ type indexRunResult struct {
 func (idx *Indexer) indexRunAndRecordMetrics(ctx context.Context, run *IndexerRun, metrics *IndexerMetrics) indexRunResult {
 	originalLastAnalyzedAt := run.LastAnalyzedAt
 
-	if err := idx.indexWorkflowRun(ctx, run); err != nil {
+	replayed, err := idx.indexWorkflowRun(ctx, run)
+	if err != nil {
 		return indexRunResult{success: false, err: err}
+	}
+	if !replayed {
+		metrics.RecordIndexingUnchanged(ctx, run.Status, run.MetricAttrs...)
+		return indexRunResult{success: true}
 	}
 
 	metrics.RecordIndexingSuccess(ctx, run.Status, run.StartedAt, run.CompletedAt, originalLastAnalyzedAt, run.MetricAttrs...)
@@ -389,6 +394,8 @@ func (idx *Indexer) handleIndexingError(ctx context.Context, run *IndexerRun, er
 		CompletedAt:      completedAt,
 		LastAnalyzedAt:   &now,
 		IndexedByVersion: run.IndexedByVersion,
+		// This write stores the new indexer version, so only the length makes the next attempt replay.
+		HistoryLength: 0,
 	}); updateErr != nil {
 		logger.Error("Failed to update workflow run after indexing failure",
 			"workflow_id", run.WorkflowID,
@@ -527,11 +534,12 @@ func classifyIndexingError(err error) string {
 	}
 }
 
-// UpdateRunFromWorkflowExecution populates run.Status, run.CompletedAt, run.CreatedBy from Temporal.
-func UpdateRunFromWorkflowExecution(ctx context.Context, tc client.Client, run *IndexerRun) error {
+// UpdateRunFromWorkflowExecution populates run.Status, run.CompletedAt, run.CreatedBy from Temporal
+// and returns the history length of the run.
+func UpdateRunFromWorkflowExecution(ctx context.Context, tc client.Client, run *IndexerRun) (int64, error) {
 	desc, err := tc.DescribeWorkflowExecution(ctx, run.WorkflowID, run.RunID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	run.Status = htmlutil.TemporalStatusString(desc.WorkflowExecutionInfo.Status)
 	if desc.WorkflowExecutionInfo.CloseTime != nil {
@@ -548,22 +556,35 @@ func UpdateRunFromWorkflowExecution(ctx context.Context, tc client.Client, run *
 			}
 		}
 	}
-	return nil
+	return desc.WorkflowExecutionInfo.HistoryLength, nil
 }
 
-func (idx *Indexer) indexWorkflowRun(ctx context.Context, run *IndexerRun) error {
+// indexWorkflowRun reports whether it replayed the run. A history with the length of the last
+// successful replay gives the same analysis, so the replay runs only for a changed history,
+// a new indexer version, or a run with no analysis time.
+func (idx *Indexer) indexWorkflowRun(ctx context.Context, run *IndexerRun) (bool, error) {
 	now := time.Now()
+	storedStatus := run.Status
+	newVersion := run.IndexedByVersion != IndexerVersion
+	neverAnalyzed := run.LastAnalyzedAt == nil
 	run.LastAnalyzedAt = &now
 	run.IndexedByVersion = IndexerVersion
 	run.IndexingError = nil
 	run.IndexingRetries = 0
 	runCtx := contextForRun(ctx, run)
 
-	if err := UpdateRunFromWorkflowExecution(ctx, idx.temporalClient, run); err != nil {
-		return fmt.Errorf("failed to describe workflow execution: %w", err)
+	historyLength, err := UpdateRunFromWorkflowExecution(ctx, idx.temporalClient, run)
+	if err != nil {
+		return false, fmt.Errorf("failed to describe workflow execution: %w", err)
 	}
-	if err := idx.indexFn(runCtx, run); err != nil {
-		return err
+	replay := newVersion || neverAnalyzed || historyLength != run.HistoryLength
+	if replay {
+		if err := idx.indexFn(runCtx, run); err != nil {
+			return false, err
+		}
+	} else {
+		// Describe has statuses that a replay never gives, so the status of the last replay stays.
+		run.Status = storedStatus
 	}
 	if err := idx.indexStore.UpdateRun(runCtx, run.WorkflowID, run.RunID, &IndexerRunUpdate{
 		Status:           run.Status,
@@ -573,10 +594,12 @@ func (idx *Indexer) indexWorkflowRun(ctx context.Context, run *IndexerRun) error
 		IndexedByVersion: run.IndexedByVersion,
 		IndexingError:    nil,
 		IndexingRetries:  0,
+		HistoryLength:    historyLength,
+		Analysis:         run.Analysis,
 	}); err != nil {
-		return fmt.Errorf("failed to update workflow run: %w", err)
+		return false, fmt.Errorf("failed to update workflow run: %w", err)
 	}
-	return nil
+	return replay, nil
 }
 
 // IsWorkflowNotFoundError returns true when the workflow no longer exists in
@@ -639,6 +662,8 @@ func (idx *Indexer) BulkReindexActivity(ctx context.Context, args BulkReindexArg
 			continue
 		}
 
+		// A manual reindex always replays.
+		run.HistoryLength = 0
 		indexResult := idx.indexRunAndRecordMetrics(ctx, run, metrics)
 		if indexResult.err != nil {
 			idx.handleIndexingError(ctx, run, indexResult.err, metrics)
