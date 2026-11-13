@@ -9,6 +9,7 @@ package all
 
 import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/akamai"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"

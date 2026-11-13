@@ -11,6 +11,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//modules/agent",
+        "//modules/akamai",
         "//modules/analysis",
         "//modules/archive",
         "//modules/atlassian/jira",
