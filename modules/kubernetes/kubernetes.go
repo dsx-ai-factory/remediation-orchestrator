@@ -59,6 +59,7 @@ type Module struct {
 	setCRStatusConditionFn       temporalutil.ExecuteActivityFunc[setCRStatusConditionArgs, setCRStatusConditionResult]
 	updateCRMetadataFn           temporalutil.ExecuteActivityFunc[updateCRMetadataArgs, updateCRMetadataResult]
 	createMaintenanceRequestFn   temporalutil.ExecuteActivityFunc[createMaintenanceRequestArgs, createMaintenanceRequestResult]
+	createMaintenanceRequestsFn  temporalutil.ExecuteActivityFunc[createMaintenanceRequestsArgs, createMaintenanceRequestsResult]
 	deleteMaintenanceRequestFn   temporalutil.ExecuteActivityFunc[deleteMaintenanceRequestArgs, deleteMaintenanceRequestResult]
 	executeOnNodeFn              temporalutil.ExecuteActivityFunc[executeOnNodeArgs, executeOnNodeResult]
 	createPodFn                  temporalutil.ExecuteActivityFunc[createPodArgs, createPodResult]
@@ -140,6 +141,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 	km.setCRStatusConditionFn = temporalutil.RegisterActivity(w, ModuleName, "set_cr_status_condition", acts.setCRStatusCondition, temporalutil.DefaultFastTimeout)
 	km.updateCRMetadataFn = temporalutil.RegisterActivity(w, ModuleName, "update_cr_metadata", acts.updateCRMetadata, temporalutil.DefaultFastTimeout)
 	km.createMaintenanceRequestFn = temporalutil.RegisterActivity(w, ModuleName, "create_maintenance_request", acts.createMaintenanceRequest, temporalutil.DefaultFastTimeout)
+	km.createMaintenanceRequestsFn = temporalutil.RegisterActivity(w, ModuleName, "create_maintenance_requests", acts.createMaintenanceRequests, bulkNodeMutationTimeout, bulkNodeMutationRetryPolicy)
 	km.deleteMaintenanceRequestFn = temporalutil.RegisterActivity(w, ModuleName, "delete_maintenance_request", acts.deleteMaintenanceRequest, temporalutil.DefaultFastTimeout)
 
 	// Long-running pod execution activity with heartbeat support.
