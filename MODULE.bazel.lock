@@ -458,7 +458,7 @@
         "usagesDigest": "M/HXtGgidKpvuZZYZzYQSawLFHFkQeaSuPTl4GS6Sdc=",
         "recordedInputs": [
           "REPO_MAPPING:aspect_rules_ts+,bazel_tools bazel_tools",
-          "FILE:@@//package.json a31fa79186291072189e863dc90988a9ead3257b0ba18aaba4ad4d239f7133e3"
+          "FILE:@@//package.json 323f0dbe389cc49a65cd128a8f7af9c277ff8c4abe512c1dc4c1008ee8ae1958"
         ],
         "generatedRepoSpecs": {
           "npm_typescript": {
