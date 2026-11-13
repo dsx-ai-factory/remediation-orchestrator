@@ -666,7 +666,7 @@ func seedSNSTPhase(ctx context.Context, tx pgx.Tx, store *Store, p seedPhasePara
 			PassedTests:   passedCount,
 			FailedTests:   failedCount,
 			SkippedTests:  0,
-		})
+		}, true)
 		if err != nil {
 			return 0, fmt.Errorf("failed to insert SNST summary for %s: %w", hostname, err)
 		}
@@ -818,7 +818,7 @@ func seedMultiNodePhase(ctx context.Context, tx pgx.Tx, store *Store, p multiNod
 		PassedTests:   passedCount,
 		FailedTests:   failedCount,
 		SkippedTests:  0,
-	})
+	}, true)
 	if err != nil {
 		return 0, fmt.Errorf("failed to insert %s summary: %w", phaseName, err)
 	}

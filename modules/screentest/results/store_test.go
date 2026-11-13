@@ -746,6 +746,66 @@ func TestStore_StoreResult_TooManyArtifacts_Errors(t *testing.T) {
 	}
 }
 
+func TestStore_StoreResult_BeginTransaction_Errors(t *testing.T) {
+	closedConnectionPool := dbtest.NewMaestroTestDB(t)
+	closedConnectionPool.Close()
+	resultStore := NewStore(closedConnectionPool, nil)
+
+	returnedSummaryID, beginTransactionError := resultStore.StoreResult(t.Context(), newTestParsedResult("begin-fails"))
+	if returnedSummaryID != 0 {
+		t.Errorf("summary ID = %d, want 0", returnedSummaryID)
+	}
+	const expectedClosedPoolBeginError = "failed to begin transaction: closed pool"
+	if beginTransactionError == nil {
+		t.Fatalf("StoreResult() error = nil, want %q", expectedClosedPoolBeginError)
+	}
+	if beginTransactionError.Error() != expectedClosedPoolBeginError {
+		t.Fatalf("StoreResult() error = %q, want %q", beginTransactionError.Error(), expectedClosedPoolBeginError)
+	}
+}
+
+func TestStore_StoreResult_CommitTransaction_Errors(t *testing.T) {
+	testContext := t.Context()
+	connectionPool := dbtest.NewMaestroTestDB(t)
+	resultStore := NewStore(connectionPool, nil)
+	_, deferredForeignKeyError := connectionPool.Exec(testContext, `
+		CREATE TABLE screentest_commit_rejection (
+			run_id text PRIMARY KEY
+		);
+		ALTER TABLE screentest_run_summaries
+		ADD CONSTRAINT reject_commit_fails_run
+		FOREIGN KEY (run_id) REFERENCES screentest_commit_rejection (run_id)
+		DEFERRABLE INITIALLY DEFERRED NOT VALID`)
+	if deferredForeignKeyError != nil {
+		t.Fatalf("defer a foreign key that rejects the stored run: %v", deferredForeignKeyError)
+	}
+
+	const rejectedRunID = "commit-fails"
+	returnedSummaryID, commitTransactionError := resultStore.StoreResult(testContext, newTestParsedResult(rejectedRunID))
+	if returnedSummaryID != 0 {
+		t.Errorf("summary ID = %d, want 0", returnedSummaryID)
+	}
+	const expectedForeignKeyCommitError = `failed to commit transaction: ERROR: insert or update on table "screentest_run_summaries" violates foreign key constraint "reject_commit_fails_run" (SQLSTATE 23503)`
+	if commitTransactionError == nil {
+		t.Fatalf("StoreResult() error = nil, want %q", expectedForeignKeyCommitError)
+	}
+	if commitTransactionError.Error() != expectedForeignKeyCommitError {
+		t.Fatalf("StoreResult() error = %q, want %q", commitTransactionError.Error(), expectedForeignKeyCommitError)
+	}
+
+	var storedSummaryCount int
+	countSummariesError := connectionPool.QueryRow(testContext, `
+		SELECT count(*) FROM screentest_run_summaries WHERE run_id = @run_id`,
+		pgx.NamedArgs{"run_id": rejectedRunID},
+	).Scan(&storedSummaryCount)
+	if countSummariesError != nil {
+		t.Fatalf("count kept summaries: %v", countSummariesError)
+	}
+	if storedSummaryCount != 0 {
+		t.Errorf("kept summaries = %d, want 0", storedSummaryCount)
+	}
+}
+
 func TestStore_StoreResult_ArtifactLinks_ReStoreReplacesLinks(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.NewMaestroTestDB(t)
