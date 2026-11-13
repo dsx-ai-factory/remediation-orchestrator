@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -1097,6 +1098,130 @@ func (a *Activities) listNodes(ctx context.Context, args listNodesArgs) (*listNo
 	}
 
 	return &listNodesResult{Nodes: nodes}, nil
+}
+
+type (
+	listNodeDetailsArgs struct {
+		ClusterName   string   `json:"cluster_name"`
+		LabelKeys     []string `json:"label_keys"`
+		LabelSelector string   `json:"label_selector"`
+		TaintKey      string   `json:"taint_key"`
+		PageSize      int64    `json:"page_size"`
+	}
+	listNodeDetailsResult struct {
+		Nodes []*NodeDetail `json:"nodes"`
+	}
+)
+
+const (
+	defaultNodeListPageSize int64 = 500
+	maxNodeListPageSize     int64 = 2000
+	// maxNodeListResults bounds the single activity result, which must stay
+	// under Temporal's 2 MB payload limit.
+	maxNodeListResults = 5000
+)
+
+// normalizeNodeListPageSize exists so a caller can tune the apiserver chunk
+// size but can never make one read pull arbitrarily large pages into worker
+// memory, which is why values above the max are capped rather than honored.
+func normalizeNodeListPageSize(pageSize int64) (int64, error) {
+	switch {
+	case pageSize <= 0:
+		return 0, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("page size must be positive, got %d", pageSize),
+			nonRetryableErrorTypeInvalidArgs,
+			nil)
+	case pageSize > maxNodeListPageSize:
+		return maxNodeListPageSize, nil
+	}
+	return pageSize, nil
+}
+
+// listNodeDetails lists the tenant's nodes with the requested label
+// values, which the registry sync does not mirror (only domain_label_key is
+// read there). LabelKeys is projection only: it trims each node's returned
+// labels and never changes which nodes return. Full label maps would pass
+// Temporal's payload limit at cluster scale, so only requested keys return.
+// LabelSelector filters on the API server; TaintKey filters here, because
+// the server cannot select on taints. Both are optional, compose, and need
+// not appear in LabelKeys. Taints and cordon state come back unfiltered so
+// callers can tell their own markers from someone else's. The read is
+// paginated to cap worker memory, but the result is one payload, so a
+// cluster past maxNodeListResults is an error.
+func (a *Activities) listNodeDetails(ctx context.Context, args listNodeDetailsArgs) (*listNodeDetailsResult, error) {
+	selector, err := labels.Parse(args.LabelSelector)
+	if err != nil {
+		return nil, temporal.NewNonRetryableApplicationError(
+			fmt.Sprintf("invalid label selector %q: %v", args.LabelSelector, err),
+			nonRetryableErrorTypeInvalidArgs,
+			nil)
+	}
+	// A malformed key can never match or project anything, so reject it
+	// instead of silently returning an empty read.
+	for _, key := range args.LabelKeys {
+		if errs := utilvalidation.IsQualifiedName(key); len(errs) > 0 {
+			return nil, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("invalid label key %q: %s", key, strings.Join(errs, ", ")),
+				nonRetryableErrorTypeInvalidArgs,
+				nil)
+		}
+	}
+	if args.TaintKey != "" {
+		if errs := utilvalidation.IsQualifiedName(args.TaintKey); len(errs) > 0 {
+			return nil, temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("invalid taint key %q: %s", args.TaintKey, strings.Join(errs, ", ")),
+				nonRetryableErrorTypeInvalidArgs,
+				nil)
+		}
+	}
+	pageSize, err := normalizeNodeListPageSize(args.PageSize)
+	if err != nil {
+		return nil, err
+	}
+
+	clientset, err := a.ClientsetForContext(args.ClusterName)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get clientset: %w", err)
+	}
+
+	nodes := make([]*NodeDetail, 0)
+	listPager := &pager.ListPager{
+		PageFn: func(ctx context.Context, opts metaV1.ListOptions) (runtime.Object, error) {
+			return clientset.CoreV1().Nodes().List(ctx, opts)
+		},
+		PageSize:       pageSize,
+		PageBufferSize: 0,
+	}
+	listErr := listPager.EachListItem(ctx, metaV1.ListOptions{LabelSelector: selector.String()}, func(obj runtime.Object) error {
+		node := obj.(*coreV1.Node)
+		if args.TaintKey != "" && !nodeHasTaintKey(node, args.TaintKey) {
+			return nil
+		}
+		// fail before materializing past the limit so an oversized cluster
+		// cannot fill worker memory first
+		if len(nodes) >= maxNodeListResults {
+			return temporal.NewNonRetryableApplicationError(
+				fmt.Sprintf("cluster %s has more than %d nodes, over the result limit", args.ClusterName, maxNodeListResults),
+				nonRetryableErrorTypeInvalidArgs,
+				nil)
+		}
+		nodes = append(nodes, nodeDetailFromK8sNode(node, args.LabelKeys))
+		return nil
+	})
+	if listErr != nil {
+		return nil, fmt.Errorf("couldn't list nodes: %w", listErr)
+	}
+
+	return &listNodeDetailsResult{Nodes: nodes}, nil
+}
+
+func nodeHasTaintKey(node *coreV1.Node, key string) bool {
+	for _, taint := range node.Spec.Taints {
+		if taint.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 type (

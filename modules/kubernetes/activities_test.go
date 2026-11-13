@@ -29,6 +29,7 @@ import (
 	"go.temporal.io/sdk/workflow"
 	coreV1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -1709,6 +1710,229 @@ users:
 			}
 			if !slices.Equal(names, tt.wantNames) {
 				t.Errorf("listCRs() names = %v, want %v", names, tt.wantNames)
+			}
+		})
+	}
+}
+
+func TestListNodeDetails(t *testing.T) {
+	t.Parallel()
+
+	roleKey := "screentest.dgxc.nvidia.com/role"
+	roleTaint := coreV1.Taint{Key: roleKey, Value: "maestro", Effect: coreV1.TaintEffectNoSchedule}
+	clientset := fake.NewSimpleClientset(
+		&coreV1.Node{
+			ObjectMeta: metaV1.ObjectMeta{
+				Name:   "gpu-1",
+				Labels: map[string]string{roleKey: "screening", "pool": "gpu", "kubernetes.io/arch": "arm64"},
+			},
+			Spec: coreV1.NodeSpec{Taints: []coreV1.Taint{roleTaint}, Unschedulable: true},
+			Status: coreV1.NodeStatus{
+				Conditions: []coreV1.NodeCondition{
+					{Type: coreV1.NodeReady, Status: coreV1.ConditionFalse, Reason: "KubeletNotReady"},
+				},
+				// one of two GPUs marked unhealthy by the device plugin
+				Capacity:    coreV1.ResourceList{"nvidia.com/gpu": resource.MustParse("2")},
+				Allocatable: coreV1.ResourceList{"nvidia.com/gpu": resource.MustParse("1")},
+			},
+		},
+		&coreV1.Node{
+			ObjectMeta: metaV1.ObjectMeta{Name: "gpu-2", Labels: map[string]string{"pool": "gpu"}},
+			Status: coreV1.NodeStatus{Conditions: []coreV1.NodeCondition{
+				{Type: coreV1.NodeReady, Status: coreV1.ConditionTrue, Reason: "KubeletReady"},
+			}},
+		},
+		&coreV1.Node{
+			ObjectMeta: metaV1.ObjectMeta{Name: "system-1", Labels: map[string]string{"pool": "system"}},
+		},
+	)
+	activities := &Activities{
+		allowedClusterNames: newAllowedClusterNames([]string{"alpha"}),
+		clientsetFactory: func(string) (kubernetes.Interface, error) {
+			return clientset, nil
+		},
+	}
+
+	nodeByName := func(t *testing.T, result *listNodeDetailsResult, name string) *NodeDetail {
+		t.Helper()
+		for _, node := range result.Nodes {
+			if node.Name == name {
+				return node
+			}
+		}
+		t.Fatalf("node %q not in result %+v", name, result.Nodes)
+		return nil
+	}
+
+	t.Run("requested label keys are projected, absent keys omitted", func(t *testing.T) {
+		result, err := activities.listNodeDetails(t.Context(), listNodeDetailsArgs{
+			ClusterName: "alpha",
+			LabelKeys:   []string{roleKey, "no-such-key"},
+			PageSize:    defaultNodeListPageSize,
+		})
+		if err != nil {
+			t.Fatalf("listNodeDetails() error = %v", err)
+		}
+		if len(result.Nodes) != 3 {
+			t.Fatalf("nodes = %+v, want all three nodes", result.Nodes)
+		}
+		labeled := nodeByName(t, result, "gpu-1")
+		if len(labeled.Labels) != 1 || labeled.Labels[roleKey] != "screening" {
+			t.Errorf("gpu-1 labels = %v, want only %s=screening", labeled.Labels, roleKey)
+		}
+		if unlabeled := nodeByName(t, result, "gpu-2"); len(unlabeled.Labels) != 0 {
+			t.Errorf("gpu-2 labels = %v, want none", unlabeled.Labels)
+		}
+	})
+
+	t.Run("no label keys returns no labels", func(t *testing.T) {
+		result, err := activities.listNodeDetails(t.Context(), listNodeDetailsArgs{ClusterName: "alpha", PageSize: defaultNodeListPageSize})
+		if err != nil {
+			t.Fatalf("listNodeDetails() error = %v", err)
+		}
+		for _, node := range result.Nodes {
+			if len(node.Labels) != 0 {
+				t.Errorf("node %s labels = %v, want none", node.Name, node.Labels)
+			}
+		}
+	})
+
+	t.Run("taints, cordon state, and readiness come back unfiltered", func(t *testing.T) {
+		result, err := activities.listNodeDetails(t.Context(), listNodeDetailsArgs{ClusterName: "alpha", PageSize: defaultNodeListPageSize})
+		if err != nil {
+			t.Fatalf("listNodeDetails() error = %v", err)
+		}
+		tainted := nodeByName(t, result, "gpu-1")
+		if len(tainted.Taints) != 1 || tainted.Taints[0].Key != roleTaint.Key ||
+			tainted.Taints[0].Value != roleTaint.Value || tainted.Taints[0].Effect != string(roleTaint.Effect) {
+			t.Errorf("gpu-1 taints = %+v, want the %s taint", tainted.Taints, roleTaint.Key)
+		}
+		if !tainted.Unschedulable {
+			t.Error("gpu-1 Unschedulable = false, want true")
+		}
+		if tainted.Ready != string(coreV1.ConditionFalse) || tainted.ReadyReason != "KubeletNotReady" {
+			t.Errorf("gpu-1 readiness = %q/%q, want False/KubeletNotReady", tainted.Ready, tainted.ReadyReason)
+		}
+		ready := nodeByName(t, result, "gpu-2")
+		if ready.Ready != string(coreV1.ConditionTrue) || ready.ReadyReason != "KubeletReady" {
+			t.Errorf("gpu-2 readiness = %q/%q, want True/KubeletReady", ready.Ready, ready.ReadyReason)
+		}
+		if len(ready.Taints) != 0 || ready.Unschedulable {
+			t.Errorf("gpu-2 = %+v, want no taints and schedulable", ready)
+		}
+	})
+
+	listNames := func(t *testing.T, args listNodeDetailsArgs) []string {
+		t.Helper()
+		result, err := activities.listNodeDetails(t.Context(), args)
+		if err != nil {
+			t.Fatalf("listNodeDetails() error = %v", err)
+		}
+		names := make([]string, 0, len(result.Nodes))
+		for _, node := range result.Nodes {
+			names = append(names, node.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+
+	t.Run("label selector filters on the server", func(t *testing.T) {
+		if got := listNames(t, listNodeDetailsArgs{ClusterName: "alpha", PageSize: defaultNodeListPageSize, LabelSelector: "pool=gpu"}); !slices.Equal(got, []string{"gpu-1", "gpu-2"}) {
+			t.Fatalf("nodes = %v, want gpu-1 and gpu-2", got)
+		}
+	})
+
+	t.Run("taint key filters in the activity", func(t *testing.T) {
+		if got := listNames(t, listNodeDetailsArgs{ClusterName: "alpha", PageSize: defaultNodeListPageSize, TaintKey: roleKey}); !slices.Equal(got, []string{"gpu-1"}) {
+			t.Fatalf("nodes = %v, want only gpu-1", got)
+		}
+	})
+
+	t.Run("selector and taint key compose", func(t *testing.T) {
+		if got := listNames(t, listNodeDetailsArgs{ClusterName: "alpha", PageSize: defaultNodeListPageSize, LabelSelector: "pool=gpu", TaintKey: roleKey}); !slices.Equal(got, []string{"gpu-1"}) {
+			t.Fatalf("nodes = %v, want only gpu-1", got)
+		}
+		if got := listNames(t, listNodeDetailsArgs{ClusterName: "alpha", PageSize: defaultNodeListPageSize, LabelSelector: "pool=system", TaintKey: roleKey}); len(got) != 0 {
+			t.Fatalf("nodes = %v, want none", got)
+		}
+	})
+
+	t.Run("gpu counts are projected, zero when absent", func(t *testing.T) {
+		result, err := activities.listNodeDetails(t.Context(), listNodeDetailsArgs{ClusterName: "alpha", PageSize: defaultNodeListPageSize})
+		if err != nil {
+			t.Fatalf("listNodeDetails() error = %v", err)
+		}
+		gpu := nodeByName(t, result, "gpu-1")
+		if gpu.GPUCapacity != 2 || gpu.GPUAllocatable != 1 {
+			t.Errorf("gpu-1 GPUs = %d/%d, want capacity 2 and allocatable 1", gpu.GPUCapacity, gpu.GPUAllocatable)
+		}
+		system := nodeByName(t, result, "system-1")
+		if system.GPUCapacity != 0 || system.GPUAllocatable != 0 {
+			t.Errorf("system-1 GPUs = %d/%d, want 0/0", system.GPUCapacity, system.GPUAllocatable)
+		}
+	})
+
+	t.Run("invalid selector rejected", func(t *testing.T) {
+		_, err := activities.listNodeDetails(t.Context(), listNodeDetailsArgs{ClusterName: "alpha", PageSize: defaultNodeListPageSize, LabelSelector: "=bad="})
+		if err == nil || !strings.Contains(err.Error(), "invalid label selector") {
+			t.Fatalf("listNodeDetails() error = %v, want invalid selector error", err)
+		}
+	})
+
+	t.Run("negative page size rejected", func(t *testing.T) {
+		_, err := activities.listNodeDetails(t.Context(), listNodeDetailsArgs{ClusterName: "alpha", PageSize: -1})
+		if err == nil || !strings.Contains(err.Error(), "page size must be positive") {
+			t.Fatalf("listNodeDetails() error = %v, want negative page size error", err)
+		}
+	})
+
+	t.Run("malformed label key rejected", func(t *testing.T) {
+		_, err := activities.listNodeDetails(t.Context(), listNodeDetailsArgs{
+			ClusterName: "alpha", LabelKeys: []string{"bad key!"}, PageSize: defaultNodeListPageSize,
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid label key") {
+			t.Fatalf("listNodeDetails() error = %v, want invalid label key error", err)
+		}
+	})
+
+	t.Run("malformed taint key rejected", func(t *testing.T) {
+		_, err := activities.listNodeDetails(t.Context(), listNodeDetailsArgs{
+			ClusterName: "alpha", TaintKey: "bad key!", PageSize: defaultNodeListPageSize,
+		})
+		if err == nil || !strings.Contains(err.Error(), "invalid taint key") {
+			t.Fatalf("listNodeDetails() error = %v, want invalid taint key error", err)
+		}
+	})
+}
+
+func TestNormalizeNodeListPageSize(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		pageSize int64
+		want     int64
+		wantErr  bool
+	}{
+		{name: "caller value within the max passes through", pageSize: 100, want: 100},
+		{name: "values above the max are capped", pageSize: maxNodeListPageSize + 1, want: maxNodeListPageSize},
+		{name: "zero is rejected", pageSize: 0, wantErr: true},
+		{name: "negative is rejected", pageSize: -5, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := normalizeNodeListPageSize(tt.pageSize)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("normalizeNodeListPageSize() error = nil, want invalid args error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("normalizeNodeListPageSize() error = %v", err)
+			}
+			if got != tt.want {
+				t.Fatalf("normalizeNodeListPageSize() = %d, want %d", got, tt.want)
 			}
 		})
 	}
