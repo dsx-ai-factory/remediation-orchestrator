@@ -260,3 +260,82 @@ func setNodeTaint(ctx context.Context, clientset kubernetes.Interface, nodeName 
 	_, err = nodes.Update(ctx, node, metaV1.UpdateOptions{})
 	return err
 }
+
+type (
+	bulkRemoveTaintArgs struct {
+		ClusterName string   `json:"cluster_name"`
+		Nodes       []string `json:"nodes"`
+		Key         string   `json:"key"`
+	}
+	bulkRemoveTaintResult struct {
+		// Failures is per node, never a group verdict: the caller retries
+		// only the named nodes on its next tick, so a batch-level failure
+		// would throw away the successes. Absent nodes succeeded.
+		Failures map[string]string `json:"failures"`
+	}
+)
+
+// bulkRemoveTaint removes the taint with the given key from many nodes,
+// fail-forward like bulkAddTaint: per-node failures, no rollback, one
+// Temporal attempt. Only the caller's key is removed because taints under
+// other keys belong to other owners (NVSentinel, the provider).
+func (a *Activities) bulkRemoveTaint(ctx context.Context, args bulkRemoveTaintArgs) (*bulkRemoveTaintResult, error) {
+	if err := validateBulkNodes(args.Nodes); err != nil {
+		return nil, err
+	}
+	if args.Key == "" {
+		return nil, invalidNodeMutationArgsError("taint key is required")
+	}
+	// Syntax is checked up front because the API server would otherwise
+	// reject a malformed key once per node, burning the whole batch on one
+	// typo.
+	if errs := utilvalidation.IsQualifiedName(args.Key); len(errs) > 0 {
+		return nil, invalidNodeMutationArgsError(
+			fmt.Sprintf("invalid taint key %q: %s", args.Key, strings.Join(errs, ", ")))
+	}
+
+	clientset, err := a.ClientsetForContext(args.ClusterName)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get clientset: %w", err)
+	}
+
+	failures, err := forEachNodeConcurrently(ctx, dedupeNodes(args.Nodes), "untainted",
+		func(node string) error {
+			return removeNodeTaint(ctx, clientset, node, args.Key)
+		},
+		func(node string, err error) string {
+			return fmt.Sprintf("couldn't remove taint %q from node %q: %v", args.Key, node, err)
+		})
+	if err != nil {
+		return nil, err
+	}
+
+	return &bulkRemoveTaintResult{Failures: failures}, nil
+}
+
+// removeNodeTaint drops every taint with the given key. Taints under other
+// keys stay because they belong to other owners (NVSentinel, the provider)
+// and removing them would lift fences this caller never set. A merge patch
+// would replace the whole taint list, hence read-change-write with the GET's
+// resourceVersion, like setNodeTaint.
+func removeNodeTaint(ctx context.Context, clientset kubernetes.Interface, nodeName, key string) error {
+	nodes := clientset.CoreV1().Nodes()
+	node, err := nodes.Get(ctx, nodeName, metaV1.GetOptions{})
+	if err != nil {
+		return err
+	}
+
+	kept := make([]coreV1.Taint, 0, len(node.Spec.Taints))
+	for _, taint := range node.Spec.Taints {
+		if taint.Key != key {
+			kept = append(kept, taint)
+		}
+	}
+	if len(kept) == len(node.Spec.Taints) {
+		return nil
+	}
+
+	node.Spec.Taints = kept
+	_, err = nodes.Update(ctx, node, metaV1.UpdateOptions{})
+	return err
+}

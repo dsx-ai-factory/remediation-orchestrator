@@ -49,6 +49,7 @@ type Module struct {
 	syncInterval time.Duration
 
 	bulkAddTaintFn               temporalutil.ExecuteActivityFunc[bulkAddTaintArgs, bulkAddTaintResult]
+	bulkRemoveTaintFn            temporalutil.ExecuteActivityFunc[bulkRemoveTaintArgs, bulkRemoveTaintResult]
 	removeTaintFn                temporalutil.ExecuteActivityFunc[removeTaintArgs, removeTaintResult]
 	uncordonFn                   temporalutil.ExecuteActivityFunc[uncordonArgs, uncordonResult]
 	markCRCompleteFn             temporalutil.ExecuteActivityFunc[markCRCompleteArgs, markCRCompleteResult]
@@ -127,6 +128,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 		MaximumAttempts: 1,
 	})
 	km.bulkAddTaintFn = temporalutil.RegisterActivity(w, ModuleName, "bulk_add_taint", acts.bulkAddTaint, bulkNodeMutationTimeout, bulkNodeMutationRetryPolicy)
+	km.bulkRemoveTaintFn = temporalutil.RegisterActivity(w, ModuleName, "bulk_remove_taint", acts.bulkRemoveTaint, bulkNodeMutationTimeout, bulkNodeMutationRetryPolicy)
 	km.removeTaintFn = temporalutil.RegisterActivity(w, ModuleName, "remove_taint", acts.removeTaint, temporalutil.DefaultFastTimeout)
 	km.uncordonFn = temporalutil.RegisterActivity(w, ModuleName, "uncordon", acts.uncordon, temporalutil.DefaultFastTimeout)
 	km.markCRCompleteFn = temporalutil.RegisterActivity(w, ModuleName, "mark_cr_complete", acts.markCRComplete, temporalutil.DefaultFastTimeout)
@@ -344,6 +346,17 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "result", Doc: "BulkNodeMutationResult with per-node failure reasons; nodes absent from it succeeded."},
 			},
 			m.BulkAddTaint,
+		),
+		"bulk_remove_taint": scriptrt.MakeStarFn(
+			"Remove the taint with the given key from many nodes, leaving taints under other keys untouched; a node without the taint is a success. Fail-forward: per-node failures come back in the result while successes stand, with no rollback. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_remove_taint([\"node-1\", \"node-2\"], \"screentest.dgxc.nvidia.com/role\"); failed = result.failures.",
+			[]scriptrt.Param{
+				{Name: "nodes", Doc: "Node names to remove the taint from (max 1000 per call)."},
+				{Name: "key", Doc: "The key of the taint to remove."},
+			},
+			[]scriptrt.Return{
+				{Name: "result", Doc: "BulkNodeMutationResult with per-node failure reasons; nodes absent from it succeeded."},
+			},
+			m.BulkRemoveTaint,
 		),
 		"remove_taint": scriptrt.MakeStarFn(
 			"Removes a taint from a node. Can only be called from within a Temporal workflow.",
@@ -1695,6 +1708,26 @@ func (m *Module) BulkAddTaint(ctx workflow.Context, nodes []string, key, value, 
 		Key:         key,
 		Value:       value,
 		Effect:      effect,
+	}).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &BulkNodeMutationResult{Failures: result.Failures}, nil
+}
+
+// BulkRemoveTaint removes the taint with the given key from many nodes,
+// fail-forward with per-node failures and no rollback. The cluster is the
+// tenant's single configured cluster. Backs the bulk_remove_taint builtin
+// and is exported for the touchless kubernetes platform.
+func (m *Module) BulkRemoveTaint(ctx workflow.Context, nodes []string, key string) (*BulkNodeMutationResult, error) {
+	cluster, err := m.tenantClusterName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.bulkRemoveTaintFn(ctx, bulkRemoveTaintArgs{
+		ClusterName: cluster,
+		Nodes:       nodes,
+		Key:         key,
 	}).Get(ctx)
 	if err != nil {
 		return nil, err
