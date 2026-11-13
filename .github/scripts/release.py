@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -228,11 +229,56 @@ def candidate(api, branch, sha):
     return {"tag": tag}
 
 
+def source_sbom(sha, tag, trivy, output):
+    """Inventory only the approved Git tree, independent of the working tree."""
+    version, _ = parse_tag(tag)
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("SBOM generation requires the approved commit SHA")
+    output = Path(output).resolve()
+    trivy = str(Path(trivy).resolve())
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        source = root / "remediation-orchestrator"
+        source.mkdir()
+        with (root / "source.tar").open("w+b") as archive:
+            subprocess.run(["git", "archive", "--format=tar", sha], stdout=archive, check=True)
+            archive.seek(0)
+            subprocess.run(["tar", "-xf", "-", "-C", str(source)], stdin=archive, check=True)
+        raw = root / "sbom.cdx.json"
+        subprocess.run(
+            [
+                trivy,
+                "fs",
+                "--config",
+                str(source / "tools/license_check/trivy.yaml"),
+                "--skip-db-update",
+                "--skip-java-db-update",
+                "--offline-scan",
+                "--include-dev-deps",
+                "--format",
+                "cyclonedx",
+                "--output",
+                str(raw),
+                source.name,
+            ],
+            cwd=root,
+            check=True,
+        )
+        sbom = json.loads(raw.read_text())
+        if sbom.get("bomFormat") != "CycloneDX" or not sbom.get("components"):
+            raise ValueError("Trivy must produce a non-empty CycloneDX dependency inventory")
+        component = sbom["metadata"]["component"]
+        component.update({"type": "application", "name": "remediation-orchestrator", "version": version})
+        component.setdefault("properties", []).append({"name": "nro:source:revision", "value": sha})
+        output.write_text(json.dumps(sbom, indent=2) + "\n")
+    return {"sbom": str(output)}
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["check", "select", "promote", "candidate"])
+    parser.add_argument("command", choices=["check", "select", "promote", "candidate", "sbom"])
     args = parser.parse_args()
-    api = GitHub()
+    api = None if args.command == "sbom" else GitHub()
     tag = os.environ.get("RELEASE_TAG", "")
     if args.command == "check":
         result = check_candidate(api, tag)
@@ -240,6 +286,8 @@ def main():
         result = select_candidate(api, tag)
     elif args.command == "promote":
         result = promote(api, tag, os.environ.get("APPROVED_SHA", ""))
+    elif args.command == "sbom":
+        result = source_sbom(os.environ["APPROVED_SHA"], tag, os.environ["TRIVY_PATH"], os.environ["SBOM_OUTPUT"])
     else:
         result = candidate(api, os.environ["RELEASE_BRANCH"], os.environ["SOURCE_SHA"])
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:

@@ -19,6 +19,30 @@ To report a potential security vulnerability in any NVIDIA product:
 
 While NVIDIA currently does not have a bug bounty program, we do offer acknowledgement when an externally reported security issue is addressed under our coordinated vulnerability disclosure policy. Please visit our [Product Security Incident Response Team (PSIRT)](https://www.nvidia.com/en-us/security/psirt-policies/) policies page for more information.
 
+## Release dependency SBOM
+
+Each stable [GitHub release](https://github.com/dsx-ai-factory/remediation-orchestrator/releases)
+includes `nro-source-sbom.cdx.json`, a CycloneDX JSON software bill of materials
+generated with Trivy from the exact source revision approved for that release.
+The root component records the release version and the commit SHA in the
+`nro:source:revision` property.
+
+The inventory covers Go modules and npm dependencies recognized in the source
+manifests and lockfiles, including development and documentation dependencies.
+The Go manifest is shared with a larger source repository, so it can include
+dependencies that this application does not use. License information is limited
+to what the scanner can obtain from the archived source files; dependencies are
+not installed or built during generation.
+
+This is a source dependency inventory. It does not describe a built binary or
+container, container OS packages, or a complete set of Bazel toolchains and
+external repositories. The scanner excludes `third_party` and generated-output
+directories using the dependency license-check configuration. Third-party
+notices remain available separately in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
+
+Generation and upload failures fail the release workflow. Publication occurs
+only after the SBOM has been attached to the draft release.
+
 ## NVIDIA Product Security
 
 For all security-related concerns, please visit NVIDIA's Product Security portal at https://www.nvidia.com/en-us/security
