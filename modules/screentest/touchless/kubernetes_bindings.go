@@ -1,0 +1,110 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+// The Kubernetes half of the bindings: core carries bindings.kubernetes
+// opaque, so only this file knows its shape
+package touchless
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+var kubernetesBindingsKeys = []string{"fence_taint_key", "tolerated_taint_keys"}
+
+type kubernetesBindings struct {
+	// roleByValue inverts role_bindings; distinct values make it total
+	roleByValue map[string]string
+	// fenceTaintKey keys the fence. The tenant script defines it once for the
+	// validator's tolerations and this binding, so the two cannot drift and
+	// choosing or changing it is a script merge
+	fenceTaintKey string
+	// toleratedTaintKeys are the keys the validator's pods tolerate. The tenant
+	// script passes one list to both, so they cannot drift and a change is a
+	// script merge rather than a deploy
+	toleratedTaintKeys map[string]bool
+}
+
+// parseKubernetesBindings refuses a release role's value: a release clears
+// the label, so the value could never be read back on a node
+//
+//workflowcheck:ignore iterates sorted role names; no order is observable in the result
+func parseKubernetesBindings(raw map[string]any, specName string, bound pipelineBindings) (kubernetesBindings, error) {
+	context := fmt.Sprintf("pipeline spec %s: bindings.kubernetes", specName)
+	if err := rejectUnknownKeys(raw, kubernetesBindingsKeys, context); err != nil {
+		return kubernetesBindings{}, err
+	}
+	roleByValue := make(map[string]string, len(bound.roleBindings))
+	for _, role := range slices.Sorted(maps.Keys(bound.roleBindings)) {
+		value := bound.roleBindings[role]
+		if bound.releaseRoles[role] {
+			return kubernetesBindings{}, fmt.Errorf("pipeline spec %s: release role %q binds %q; a kubernetes release clears the role label, so a release role binds no value", specName, role, value)
+		}
+		if problems := validation.IsValidLabelValue(value); len(problems) > 0 {
+			return kubernetesBindings{}, fmt.Errorf("pipeline spec %s: bindings.role_bindings[%q] = %q is not a Kubernetes label value (%s), e.g. \"screening\"", specName, role, value, strings.Join(problems, "; "))
+		}
+		if other, taken := roleByValue[value]; taken {
+			return kubernetesBindings{}, fmt.Errorf("pipeline spec %s: roles %q and %q are both bound to %q; a node carries one role label value, so each role needs its own", specName, other, role, value)
+		}
+		roleByValue[value] = role
+	}
+	for _, role := range slices.Sorted(maps.Keys(bound.roleIntakePolicy)) {
+		// every moved node is fenced, so none can land quiesced
+		if bound.roleIntakePolicy[role].quiesces() {
+			return kubernetesBindings{}, fmt.Errorf("pipeline spec %s: role %q has a %s role_intake_policy, which the kubernetes platform cannot deliver; declare %s", specName, role, IntakeQuiesced, IntakeNone)
+		}
+	}
+	fenceKey, err := parseKubeFenceTaintKey(raw, context)
+	if err != nil {
+		return kubernetesBindings{}, err
+	}
+	tolerated, err := parseKubeToleratedTaintKeys(raw, fenceKey, context)
+	if err != nil {
+		return kubernetesBindings{}, err
+	}
+	return kubernetesBindings{roleByValue: roleByValue, fenceTaintKey: fenceKey, toleratedTaintKeys: tolerated}, nil
+}
+
+func parseKubeFenceTaintKey(raw map[string]any, context string) (string, error) {
+	const key = "fence_taint_key"
+	value, present := raw[key]
+	if !present {
+		return "", fmt.Errorf("%s: %s is required; the validator's pods must tolerate the same key", context, key)
+	}
+	fenceKey, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("%s: %s must be a string, got %T", context, key, value)
+	}
+	if problems := validation.IsQualifiedName(fenceKey); len(problems) > 0 {
+		return "", fmt.Errorf("%s: %s = %q is not a Kubernetes taint key (%s), e.g. \"example.com/screentest\"", context, key, fenceKey, strings.Join(problems, "; "))
+	}
+	return fenceKey, nil
+}
+
+// parseKubeToleratedTaintKeys refuses a declared empty list as a typo and our
+// fence, which classification judges by role instead
+func parseKubeToleratedTaintKeys(raw map[string]any, fenceKey string, context string) (map[string]bool, error) {
+	const key = "tolerated_taint_keys"
+	keys, err := stringSlice(raw, key, context)
+	if err != nil {
+		return nil, err
+	}
+	if _, declared := raw[key]; declared && len(keys) == 0 {
+		return nil, fmt.Errorf("%s: %s is empty; omit the key to tolerate no taint", context, key)
+	}
+	tolerated := make(map[string]bool, len(keys))
+	for _, taintKey := range keys {
+		if taintKey == fenceKey {
+			return nil, fmt.Errorf("%s: %s lists the fence_taint_key %q, which is judged by the node's role", context, key, taintKey)
+		}
+		if problems := validation.IsQualifiedName(taintKey); len(problems) > 0 {
+			return nil, fmt.Errorf("%s: %s lists %q, which is not a Kubernetes taint key (%s), e.g. \"nvidia.com/gpu\"", context, key, taintKey, strings.Join(problems, "; "))
+		}
+		tolerated[taintKey] = true
+	}
+	return tolerated, nil
+}
