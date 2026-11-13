@@ -307,6 +307,25 @@ def main():
         expect_failure(result, "an image tag for a chart-only bundle", "need a bundle with an image")
         check(registry.since(mark) == [], f"the image-flag run contacted the registry: {registry.since(mark)}")
 
+        # Rejected repositories and tags: refused before any registry contact and never
+        # echoed, because a mistyped value can hold registry credentials.
+        secret = "s3cr3t-token"
+        credentialed = f"robot:{secret}@{host}"
+        mark = registry.mark()
+        for flag, value, diagnostic in (
+            ("--registry", f"{credentialed}/team", "must be a repository"),
+            ("--chart-prefix", f"{credentialed}/team/charts", "must be a repository"),
+            ("--image-repository", f"{credentialed}/team/image", "must be a repository"),
+            ("--bundle-repository", f"{credentialed}/team/bundle", "must be a repository"),
+            ("--image-tag", credentialed, "is not a valid OCI tag"),
+            ("--bundle-tag", credentialed, "is not a valid OCI tag"),
+        ):
+            flags = {"--registry": f"{host}/team", "--bundle-repository": f"{host}/team/bundle"} | {flag: value}
+            result = publish("with_manifest", *itertools.chain.from_iterable(flags.items()), "--plain-http")
+            output = expect_failure(result, f"a rejected {flag}", f"{flag} {diagnostic}")
+            check(secret not in output, f"the rejected {flag} was echoed:\n{output}")
+        check(registry.since(mark) == [], f"a rejected flag contacted the registry: {registry.since(mark)}")
+
         check_signing(registry)
     print("publish_test passed")
 
