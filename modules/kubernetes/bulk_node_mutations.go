@@ -428,3 +428,136 @@ func removeNodeLabelKeys(ctx context.Context, clientset kubernetes.Interface, no
 	_, err = clientset.CoreV1().Nodes().Patch(ctx, nodeName, types.StrategicMergePatchType, patch, metaV1.PatchOptions{})
 	return err
 }
+
+// BulkSetNodeLabelsEntry is one label write delivered to every node in Nodes. A
+// call carries several entries so one placement pass can give different
+// groups different label values; the Starlark builtin sends one entry, the
+// multi-entry form serves module callers. The module names no label keys;
+// keys and values are the caller's.
+type BulkSetNodeLabelsEntry struct {
+	Nodes  []string          `json:"nodes"`
+	Labels map[string]string `json:"labels"`
+}
+
+type (
+	bulkSetNodeLabelsArgs struct {
+		ClusterName string                   `json:"cluster_name"`
+		Entries     []BulkSetNodeLabelsEntry `json:"entries"`
+	}
+	bulkSetNodeLabelsResult struct {
+		// Failures carries only failed nodes so the payload scales with
+		// failures, not batch size; absence from the map means success.
+		Failures map[string]string `json:"failures"`
+	}
+)
+
+// validateBulkSetNodeLabelsArgs rejects a node named in two entries instead of
+// deduping: two label maps for one node has no single right answer, so it
+// must fail loudly. Every problem is collected so one round trip reports the
+// whole shape of a bad call, not just its first flaw.
+func validateBulkSetNodeLabelsArgs(args bulkSetNodeLabelsArgs) error {
+	if len(args.Entries) == 0 {
+		return invalidNodeMutationArgsError("entries are required")
+	}
+	var problems []string
+	seen := make(map[string]bool)
+	total := 0
+	for i, entry := range args.Entries {
+		if err := validateBulkNodes(entry.Nodes); err != nil {
+			problems = append(problems, fmt.Sprintf("entry %d: %v", i, err))
+		}
+		if len(entry.Labels) == 0 {
+			problems = append(problems, fmt.Sprintf("entry %d has no labels", i))
+		}
+		if len(entry.Labels) > maxBulkLabelKeys {
+			problems = append(problems,
+				fmt.Sprintf("entry %d has %d label keys, max %d per entry", i, len(entry.Labels), maxBulkLabelKeys))
+		}
+		for key, value := range entry.Labels {
+			if errs := utilvalidation.IsQualifiedName(key); len(errs) > 0 {
+				problems = append(problems,
+					fmt.Sprintf("entry %d has an invalid label key %q: %s", i, key, strings.Join(errs, "; ")))
+			}
+			if errs := utilvalidation.IsValidLabelValue(value); len(errs) > 0 {
+				problems = append(problems,
+					fmt.Sprintf("entry %d has an invalid value for label %q: %s", i, key, strings.Join(errs, "; ")))
+			}
+		}
+		for _, node := range entry.Nodes {
+			if seen[node] {
+				problems = append(problems, fmt.Sprintf("node %q appears more than once", node))
+			}
+			seen[node] = true
+		}
+		total += len(entry.Nodes)
+	}
+	if total > maxBulkNodes {
+		problems = append(problems,
+			fmt.Sprintf("too many nodes: %d exceeds the max of %d per call", total, maxBulkNodes))
+	}
+	if len(problems) > 0 {
+		return invalidNodeMutationArgsError(strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// bulkSetNodeLabels writes each entry's labels on each of its nodes. The batch is
+// not atomic and can partially succeed: each node succeeds or fails on its
+// own and failures come back per node, never as a group verdict. A node
+// already carrying the requested values is a success. There is no rollback; a
+// failed node keeps its old labels and the caller's next tick retries. The
+// whole batch runs in one Temporal attempt.
+func (a *Activities) bulkSetNodeLabels(ctx context.Context, args bulkSetNodeLabelsArgs) (*bulkSetNodeLabelsResult, error) {
+	if err := validateBulkSetNodeLabelsArgs(args); err != nil {
+		return nil, err
+	}
+	clientset, err := a.ClientsetForContext(args.ClusterName)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get clientset: %w", err)
+	}
+
+	// Labels are a map, so a strategic merge patch writes only the named keys
+	// and cannot conflict; taints are a list, which is why setNodeTaint must
+	// read-change-write instead. A patch that changes nothing is a server-side
+	// no-op, so a retried tick rewrites nothing. One patch per entry, shared
+	// by its nodes; validation rejected duplicates, so each node has one patch.
+	patchByNode := make(map[string][]byte)
+	nodeNames := make([]string, 0, len(args.Entries))
+	failures := make(map[string]string)
+	for _, entry := range args.Entries {
+		patch, marshalErr := json.Marshal(map[string]any{
+			"metadata": map[string]any{"labels": entry.Labels},
+		})
+		if marshalErr != nil {
+			// Fail the entry's nodes forward like any other per-node failure
+			// instead of aborting the peers that have a valid patch.
+			for _, node := range entry.Nodes {
+				failures[node] = truncateFailureReason(
+					fmt.Sprintf("couldn't marshal label patch for node %q: %v", node, marshalErr))
+			}
+			continue
+		}
+		for _, node := range entry.Nodes {
+			patchByNode[node] = patch
+			nodeNames = append(nodeNames, node)
+		}
+	}
+
+	nodes := clientset.CoreV1().Nodes()
+	opFailures, err := forEachNodeConcurrently(ctx, nodeNames, "labeled",
+		func(node string) error {
+			_, patchErr := nodes.Patch(ctx, node, types.StrategicMergePatchType, patchByNode[node], metaV1.PatchOptions{})
+			return patchErr
+		},
+		func(node string, err error) string {
+			return fmt.Sprintf("couldn't set labels on node %q: %v", node, err)
+		})
+	if err != nil {
+		return nil, err
+	}
+	for node, reason := range opFailures {
+		failures[node] = reason
+	}
+
+	return &bulkSetNodeLabelsResult{Failures: failures}, nil
+}
