@@ -15,8 +15,11 @@ func NewEntrypointWorkflowExecutionRequestFromWorkflow(_ workflow.Context, taskQ
 }
 
 // NewEntrypointWorkflowExecutionRequestFromActivity builds an entrypoint callback request from activity context.
+// The activity loaded the entrypoint, so the request carries its workflow definition.
 func NewEntrypointWorkflowExecutionRequestFromActivity(_ context.Context, taskQueue string, filtered *FilteredEntrypoint, globalDedupe bool) WorkflowExecutionRequest {
-	return newEntrypointWorkflowExecutionRequest(taskQueue, filtered, globalDedupe, filtered.WorkflowID)
+	req := newEntrypointWorkflowExecutionRequest(taskQueue, filtered, globalDedupe, filtered.WorkflowID)
+	req.Workflow = filtered.Entrypoint.Workflow()
+	return req
 }
 
 func newEntrypointWorkflowExecutionRequest(taskQueue string, filtered *FilteredEntrypoint, globalDedupe bool, workflowID string) WorkflowExecutionRequest {
