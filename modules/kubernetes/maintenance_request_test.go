@@ -4,13 +4,26 @@
 package kubernetes
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"reflect"
 	"strings"
 	"testing"
 
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 func TestDefaultMaintenanceRequestGVR(t *testing.T) {
@@ -192,5 +205,382 @@ func validMaintenanceRequestArgs() createMaintenanceRequestArgs {
 			"nodeName":                "worker-01",
 		},
 		StartTime: "2026-10-02T03:00:00Z",
+	}
+}
+
+func TestCreateMaintenanceRequestsReportsEachRequest(t *testing.T) {
+	t.Parallel()
+
+	gvr := DefaultMaintenanceRequestGVR().GroupVersionResource
+	existing, err := maintenanceRequestObject("planned-worker-02", maintenanceRequestHealthEvent("worker-02"), "2026-10-02T03:00:00Z")
+	if err != nil {
+		t.Fatalf("maintenanceRequestObject() error = %v", err)
+	}
+	conflicting, err := maintenanceRequestObject("planned-worker-03", maintenanceRequestHealthEvent("worker-03"), "2026-10-03T03:00:00Z")
+	if err != nil {
+		t.Fatalf("maintenanceRequestObject() error = %v", err)
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{gvr: "MaintenanceRequestList"},
+		existing,
+		conflicting,
+	)
+
+	requests := []MaintenanceRequest{
+		{Name: "planned-worker-01", HealthEvent: maintenanceRequestHealthEvent("worker-01"), StartTime: "2026-10-02T03:00:00Z"},
+		{Name: "planned-worker-02", HealthEvent: maintenanceRequestHealthEvent("worker-02"), StartTime: "2026-10-02T03:00:00Z"},
+		{Name: "planned-worker-03", HealthEvent: maintenanceRequestHealthEvent("worker-03"), StartTime: "2026-10-02T03:00:00Z"},
+		{Name: "planned-worker-04", HealthEvent: maintenanceRequestHealthEvent("worker-04"), StartTime: "tomorrow"},
+		{Name: "planned-worker-05", HealthEvent: maintenanceRequestHealthEvent("worker-05"), StartTime: "2026-10-02T03:00:00Z"},
+	}
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivityWithOptions(
+		func(ctx context.Context, args createMaintenanceRequestsArgs) (*createMaintenanceRequestsResult, error) {
+			return createMaintenanceRequestsWithClient(ctx, client, args)
+		},
+		activity.RegisterOptions{Name: "kubernetes/create_maintenance_requests"},
+	)
+	val, err := env.ExecuteActivity("kubernetes/create_maintenance_requests", createMaintenanceRequestsArgs{
+		ClusterName: "cluster-a",
+		Requests:    requests,
+	})
+	if err != nil {
+		t.Fatalf("create_maintenance_requests error = %v", err)
+	}
+	var result createMaintenanceRequestsResult
+	if err := val.Get(&result); err != nil {
+		t.Fatalf("decode create_maintenance_requests result: %v", err)
+	}
+
+	wantFailures := map[string]string{
+		"planned-worker-03": "already exists with a different spec",
+		"planned-worker-04": "invalid maintenance request start time",
+	}
+	if len(result.Failures) != len(wantFailures) {
+		t.Fatalf("Failures = %v, want only %v", result.Failures, wantFailures)
+	}
+	for name, want := range wantFailures {
+		if !strings.Contains(result.Failures[name], want) {
+			t.Fatalf("Failures[%s] = %q, want containing %q", name, result.Failures[name], want)
+		}
+	}
+
+	for _, name := range []string{"planned-worker-01", "planned-worker-05"} {
+		if _, err := client.Resource(gvr).Get(t.Context(), name, metav1.GetOptions{}); err != nil {
+			t.Fatalf("get %s: %v", name, err)
+		}
+	}
+	if _, err := client.Resource(gvr).Get(t.Context(), "planned-worker-04", metav1.GetOptions{}); !k8serrors.IsNotFound(err) {
+		t.Fatalf("get planned-worker-04 error = %v, want not found", err)
+	}
+}
+
+func TestCreateMaintenanceRequestsFailsWhenCancelled(t *testing.T) {
+	t.Parallel()
+
+	gvr := DefaultMaintenanceRequestGVR().GroupVersionResource
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{gvr: "MaintenanceRequestList"},
+	)
+	var cancel context.CancelFunc
+	creates := 0
+	client.PrependReactor("create", "maintenancerequests", func(k8stesting.Action) (bool, runtime.Object, error) {
+		creates++
+		if creates == 1 {
+			cancel()
+		}
+		return false, nil, nil
+	})
+
+	var gotErr error
+	runCreateMaintenanceRequestsActivity(t, func(ctx context.Context) {
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		_, gotErr = createMaintenanceRequestsWithClient(ctx, client, createMaintenanceRequestsArgs{
+			ClusterName: "cluster-a",
+			Requests: []MaintenanceRequest{
+				{Name: "planned-worker-01", HealthEvent: maintenanceRequestHealthEvent("worker-01"), StartTime: "2026-10-02T03:00:00Z"},
+				{Name: "planned-worker-02", HealthEvent: maintenanceRequestHealthEvent("worker-02"), StartTime: "2026-10-02T03:00:00Z"},
+			},
+		})
+	})
+
+	if !errors.Is(gotErr, context.Canceled) {
+		t.Fatalf("createMaintenanceRequestsWithClient() error = %v, want context canceled", gotErr)
+	}
+	if creates != 1 {
+		t.Fatalf("creates = %d, want 1", creates)
+	}
+	if _, err := client.Resource(gvr).Get(t.Context(), "planned-worker-02", metav1.GetOptions{}); !k8serrors.IsNotFound(err) {
+		t.Fatalf("get planned-worker-02 error = %v, want not found", err)
+	}
+}
+
+func TestCreateMaintenanceRequestsRetriesTransientErrors(t *testing.T) {
+	t.Parallel()
+
+	gvr := DefaultMaintenanceRequestGVR().GroupVersionResource
+	tests := []struct {
+		name        string
+		failWith    error
+		wantCreates int
+		wantFailure string
+	}{
+		{
+			name:        "succeeds after a transient error",
+			failWith:    k8serrors.NewServiceUnavailable("apiserver restarting"),
+			wantCreates: 2,
+		},
+		{
+			name:        "does not retry a non-transient error",
+			failWith:    k8serrors.NewForbidden(gvr.GroupResource(), "planned-worker-01", errors.New("denied")),
+			wantCreates: 1,
+			wantFailure: "forbidden",
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+				runtime.NewScheme(),
+				map[schema.GroupVersionResource]string{gvr: "MaintenanceRequestList"},
+			)
+			creates := 0
+			client.PrependReactor("create", "maintenancerequests", func(k8stesting.Action) (bool, runtime.Object, error) {
+				creates++
+				if creates == 1 {
+					return true, nil, tt.failWith
+				}
+				return false, nil, nil
+			})
+
+			var result *createMaintenanceRequestsResult
+			var err error
+			runCreateMaintenanceRequestsActivity(t, func(ctx context.Context) {
+				result, err = createMaintenanceRequestsWithClient(ctx, client, createMaintenanceRequestsArgs{
+					ClusterName: "cluster-a",
+					Requests: []MaintenanceRequest{
+						{Name: "planned-worker-01", HealthEvent: maintenanceRequestHealthEvent("worker-01"), StartTime: "2026-10-02T03:00:00Z"},
+					},
+				})
+			})
+			if err != nil {
+				t.Fatalf("createMaintenanceRequestsWithClient() error = %v", err)
+			}
+
+			if creates != tt.wantCreates {
+				t.Fatalf("creates = %d, want %d", creates, tt.wantCreates)
+			}
+			got, failed := result.Failures["planned-worker-01"]
+			if tt.wantFailure == "" {
+				if failed {
+					t.Fatalf("Failures = %v, want none", result.Failures)
+				}
+				return
+			}
+			if !strings.Contains(got, tt.wantFailure) {
+				t.Fatalf("Failures[planned-worker-01] = %q, want containing %q", got, tt.wantFailure)
+			}
+		})
+	}
+}
+
+// runCreateMaintenanceRequestsActivity runs fn with an activity context, which heartbeats need
+func runCreateMaintenanceRequestsActivity(t *testing.T, fn func(ctx context.Context)) {
+	t.Helper()
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivityWithOptions(
+		func(ctx context.Context) error {
+			fn(ctx)
+			return nil
+		},
+		activity.RegisterOptions{Name: "run"},
+	)
+	if _, err := env.ExecuteActivity("run"); err != nil {
+		t.Fatalf("run activity: %v", err)
+	}
+}
+
+func TestCreateMaintenanceRequestsFailsForUnconfiguredCluster(t *testing.T) {
+	t.Parallel()
+
+	a := &Activities{allowedClusterNames: newAllowedClusterNames([]string{"alpha"})}
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivity(a.createMaintenanceRequests)
+
+	_, err := env.ExecuteActivity(a.createMaintenanceRequests, createMaintenanceRequestsArgs{
+		ClusterName: "beta",
+		Requests: []MaintenanceRequest{
+			{Name: "planned-worker-01", HealthEvent: maintenanceRequestHealthEvent("worker-01"), StartTime: "2026-10-02T03:00:00Z"},
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), `cluster "beta" is not configured`) {
+		t.Fatalf("create_maintenance_requests error = %v, want unconfigured cluster error", err)
+	}
+}
+
+func TestModuleCreateMaintenanceRequests(t *testing.T) {
+	t.Parallel()
+
+	requests := []MaintenanceRequest{
+		{Name: "planned-worker-01", HealthEvent: maintenanceRequestHealthEvent("worker-01"), StartTime: "2026-10-02T03:00:00Z"},
+		{Name: "planned-worker-02", HealthEvent: maintenanceRequestHealthEvent("worker-02"), StartTime: "2026-10-02T03:00:00Z"},
+	}
+	failures := map[string]string{"planned-worker-02": "invalid maintenance request health event"}
+	tests := []struct {
+		name         string
+		clusters     []string
+		requests     []MaintenanceRequest
+		wantFailures map[string]string
+		wantError    string
+		wantCalls    int
+	}{
+		{
+			name:         "returns the activity's failures",
+			clusters:     []string{"alpha"},
+			requests:     requests,
+			wantFailures: failures,
+			wantCalls:    1,
+		},
+		{
+			name:      "refuses a tenant with more than one cluster before calling the activity",
+			clusters:  []string{"alpha", "beta"},
+			requests:  requests,
+			wantError: "exactly one kubernetes cluster; got 2",
+		},
+		{
+			// two clusters would fail resolution, so success shows no cluster was resolved
+			name:     "returns no failures for no requests without resolving the cluster",
+			clusters: []string{"alpha", "beta"},
+			requests: []MaintenanceRequest{},
+		},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			suite := &testsuite.WorkflowTestSuite{}
+			env := suite.NewTestWorkflowEnvironment()
+			mod := &Module{
+				config: &ModuleConfig{ClusterNames: tt.clusters},
+				createMaintenanceRequestsFn: temporalutil.NewExecuteActivityFunc[createMaintenanceRequestsArgs, createMaintenanceRequestsResult](
+					"kubernetes",
+					"create_maintenance_requests",
+					nil,
+					temporalutil.DefaultFastTimeout,
+				),
+			}
+			calls := 0
+			env.RegisterActivityWithOptions(
+				func(_ context.Context, args createMaintenanceRequestsArgs) (*createMaintenanceRequestsResult, error) {
+					calls++
+					if args.ClusterName != "alpha" || !reflect.DeepEqual(args.Requests, tt.requests) {
+						return nil, fmt.Errorf("unexpected activity args %+v", args)
+					}
+					return &createMaintenanceRequestsResult{Failures: tt.wantFailures}, nil
+				},
+				activity.RegisterOptions{Name: "kubernetes/create_maintenance_requests"},
+			)
+
+			type workflowResult struct {
+				Failures map[string]string
+				Error    string
+			}
+			wf := func(ctx workflow.Context) (*workflowResult, error) {
+				result, err := mod.CreateMaintenanceRequests(ctx, tt.requests)
+				if err != nil {
+					return &workflowResult{Error: err.Error()}, nil
+				}
+				return &workflowResult{Failures: result.Failures}, nil
+			}
+			env.RegisterWorkflow(wf)
+			env.ExecuteWorkflow(wf)
+			if !env.IsWorkflowCompleted() {
+				t.Fatal("workflow did not complete")
+			}
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow failed: %v", err)
+			}
+			var got workflowResult
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatalf("GetWorkflowResult() error = %v", err)
+			}
+
+			if calls != tt.wantCalls {
+				t.Fatalf("activity calls = %d, want %d", calls, tt.wantCalls)
+			}
+			if tt.wantError != "" {
+				if !strings.Contains(got.Error, tt.wantError) {
+					t.Fatalf("CreateMaintenanceRequests() error = %q, want containing %q", got.Error, tt.wantError)
+				}
+				return
+			}
+			if got.Error != "" {
+				t.Fatalf("CreateMaintenanceRequests() error = %q", got.Error)
+			}
+			if !maps.Equal(got.Failures, tt.wantFailures) {
+				t.Fatalf("CreateMaintenanceRequests() failures = %v, want %v", got.Failures, tt.wantFailures)
+			}
+		})
+	}
+}
+
+func maintenanceRequestHealthEvent(nodeName string) map[string]any {
+	return map[string]any{
+		"agent":                   "maestro",
+		"checkName":               "planned-maintenance",
+		"recommendedAction":       "CUSTOM",
+		"customRecommendedAction": "external-remediation",
+		"nodeName":                nodeName,
+	}
+}
+
+// the activity holds these checks, so a workflow scheduling it by name cannot skip them
+func TestCreateMaintenanceRequestsActivityRefusesInvalidBatches(t *testing.T) {
+	t.Parallel()
+
+	request := func(name string) MaintenanceRequest {
+		return MaintenanceRequest{Name: name, HealthEvent: maintenanceRequestHealthEvent("worker-01"), StartTime: "2026-10-02T03:00:00Z"}
+	}
+	tests := []struct {
+		name      string
+		requests  []MaintenanceRequest
+		wantError string
+	}{
+		{name: "empty", requests: nil, wantError: "maintenance requests are required"},
+		{name: "over the cap", requests: make([]MaintenanceRequest, maxBulkNodes+1), wantError: "1001 exceeds the max of 1000"},
+		{name: "empty name", requests: []MaintenanceRequest{request("")}, wantError: "names must not be empty"},
+		{
+			name:      "duplicate name",
+			requests:  []MaintenanceRequest{request("planned-worker-01"), request("planned-worker-01")},
+			wantError: `duplicate maintenance request name "planned-worker-01"`,
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			// no clusters are configured, so reaching the client would fail differently
+			_, err := (&Activities{}).createMaintenanceRequests(t.Context(), createMaintenanceRequestsArgs{
+				ClusterName: "alpha",
+				Requests:    tt.requests,
+			})
+			var appErr *temporal.ApplicationError
+			if !errors.As(err, &appErr) || !appErr.NonRetryable() || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("createMaintenanceRequests() error = %v, want a non-retryable error containing %q", err, tt.wantError)
+			}
+		})
 	}
 }
