@@ -2,8 +2,8 @@
 
 # Contributing to Remediation Orchestrator
 
-We accept contributions beginning November 30, 2026. Everyone follows the same
-fork and pull request process, including NVIDIA engineers.
+We accept contributions. Everyone follows the same fork and pull request process,
+including NVIDIA engineers.
 
 All participants must follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
