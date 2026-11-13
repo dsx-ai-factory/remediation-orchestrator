@@ -5,6 +5,7 @@ package kubernetes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -683,6 +684,290 @@ func TestBulkRemoveTaintStarlarkBinding(t *testing.T) {
 	for i := range want {
 		if gotArgs[i].ClusterName != want[i].ClusterName || !slices.Equal(gotArgs[i].Nodes, want[i].Nodes) || gotArgs[i].Key != want[i].Key {
 			t.Fatalf("bulk remove taint args[%d] = %#v, want %#v", i, gotArgs[i], want[i])
+		}
+	}
+}
+
+func executeBulkRemoveNodeLabels(t *testing.T, a *Activities, args bulkRemoveNodeLabelsArgs) (*bulkRemoveNodeLabelsResult, error) {
+	t.Helper()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(a.bulkRemoveNodeLabels)
+	val, err := env.ExecuteActivity(a.bulkRemoveNodeLabels, args)
+	if err != nil {
+		return nil, err
+	}
+	result := &bulkRemoveNodeLabelsResult{}
+	if err := val.Get(result); err != nil {
+		t.Fatalf("decode bulkRemoveNodeLabels result: %v", err)
+	}
+	return result, nil
+}
+
+func TestRemoveNodeLabelKeys(t *testing.T) {
+	t.Parallel()
+
+	roleKey := "screentest.dgxc.nvidia.com/role"
+	optOutKey := "nvsentinel.dgxc.nvidia.com/managed"
+
+	tests := []struct {
+		name       string
+		labels     map[string]string
+		keys       []string
+		wantLabels map[string]string
+	}{
+		{
+			name:       "removes only the requested keys",
+			labels:     map[string]string{roleKey: "screening", optOutKey: "false", "pool": "gpu"},
+			keys:       []string{roleKey, optOutKey},
+			wantLabels: map[string]string{"pool": "gpu"},
+		},
+		{
+			name:       "node without the keys is untouched",
+			labels:     map[string]string{"pool": "gpu"},
+			keys:       []string{roleKey},
+			wantLabels: map[string]string{"pool": "gpu"},
+		},
+		{
+			name:       "partial match removes what is present",
+			labels:     map[string]string{roleKey: "screening"},
+			keys:       []string{roleKey, optOutKey},
+			wantLabels: map[string]string{},
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			clientset := fake.NewSimpleClientset(&coreV1.Node{
+				ObjectMeta: metaV1.ObjectMeta{Name: "worker-1", Labels: tt.labels},
+			})
+			var patches [][]byte
+			clientset.PrependReactor("patch", "nodes", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				patches = append(patches, action.(clienttesting.PatchAction).GetPatch())
+				return false, nil, nil
+			})
+
+			if err := removeNodeLabelKeys(context.Background(), clientset, "worker-1", tt.keys); err != nil {
+				t.Fatalf("removeNodeLabelKeys() error = %v", err)
+			}
+
+			// The patch must name only the requested keys so a concurrent
+			// edit to any other label can never be clobbered.
+			if len(patches) != 1 {
+				t.Fatalf("patches = %d, want exactly 1", len(patches))
+			}
+			var patch struct {
+				Metadata struct {
+					Labels map[string]*string `json:"labels"`
+				} `json:"metadata"`
+			}
+			if err := json.Unmarshal(patches[0], &patch); err != nil {
+				t.Fatalf("unmarshal label patch: %v", err)
+			}
+			if len(patch.Metadata.Labels) != len(tt.keys) {
+				t.Fatalf("patch labels = %v, want only the requested keys %v", patch.Metadata.Labels, tt.keys)
+			}
+			for _, key := range tt.keys {
+				if value, ok := patch.Metadata.Labels[key]; !ok || value != nil {
+					t.Fatalf("patch labels = %v, want %q mapped to null", patch.Metadata.Labels, key)
+				}
+			}
+
+			node, err := clientset.CoreV1().Nodes().Get(context.Background(), "worker-1", metaV1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get updated node: %v", err)
+			}
+			if len(node.Labels) != len(tt.wantLabels) {
+				t.Fatalf("node labels = %v, want %v", node.Labels, tt.wantLabels)
+			}
+			for key, value := range tt.wantLabels {
+				if node.Labels[key] != value {
+					t.Fatalf("node labels = %v, want %v", node.Labels, tt.wantLabels)
+				}
+			}
+		})
+	}
+}
+
+func TestBulkRemoveNodeLabelsFailForward(t *testing.T) {
+	t.Parallel()
+
+	roleKey := "screentest.dgxc.nvidia.com/role"
+	clientset := fake.NewSimpleClientset(
+		&coreV1.Node{ObjectMeta: metaV1.ObjectMeta{Name: "worker-1", Labels: map[string]string{roleKey: "screening", "pool": "gpu"}}},
+		&coreV1.Node{ObjectMeta: metaV1.ObjectMeta{Name: "worker-2", Labels: map[string]string{roleKey: "multirack"}}},
+	)
+	activities := bulkTaintActivities(clientset)
+
+	// Duplicates collapse, the missing node fails alone, the others are cleared.
+	args := bulkRemoveNodeLabelsArgs{
+		ClusterName: "alpha",
+		Nodes:       []string{"worker-1", "worker-1", "worker-2", "missing"},
+		Keys:        []string{roleKey},
+	}
+	assertCleared := func(t *testing.T) {
+		t.Helper()
+		for name, want := range map[string]map[string]string{
+			"worker-1": {"pool": "gpu"},
+			"worker-2": {},
+		} {
+			node, err := clientset.CoreV1().Nodes().Get(context.Background(), name, metaV1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get node %s: %v", name, err)
+			}
+			if len(node.Labels) != len(want) {
+				t.Fatalf("node %s labels = %v, want %v", name, node.Labels, want)
+			}
+		}
+	}
+
+	result, err := executeBulkRemoveNodeLabels(t, activities, args)
+	if err != nil {
+		t.Fatalf("bulkRemoveNodeLabels() error = %v", err)
+	}
+	if len(result.Failures) != 1 || !strings.Contains(result.Failures["missing"], "not found") {
+		t.Fatalf("failures = %v, want only a not-found entry for %q", result.Failures, "missing")
+	}
+	assertCleared(t)
+
+	// Idempotent: the rerun changes nothing and fails the same node.
+	result, err = executeBulkRemoveNodeLabels(t, activities, args)
+	if err != nil {
+		t.Fatalf("bulkRemoveNodeLabels() rerun error = %v", err)
+	}
+	if len(result.Failures) != 1 {
+		t.Fatalf("rerun failures = %v, want only the missing node", result.Failures)
+	}
+	assertCleared(t)
+}
+
+func TestBulkRemoveNodeLabelsRejectsInvalidInput(t *testing.T) {
+	t.Parallel()
+
+	tooManyNodes := make([]string, maxBulkNodes+1)
+	for i := range tooManyNodes {
+		tooManyNodes[i] = "worker"
+	}
+	tooManyKeys := make([]string, maxBulkLabelKeys+1)
+	for i := range tooManyKeys {
+		tooManyKeys[i] = fmt.Sprintf("key-%d", i)
+	}
+
+	tests := []struct {
+		name    string
+		args    bulkRemoveNodeLabelsArgs
+		wantErr string
+	}{
+		{
+			name:    "empty nodes rejected",
+			args:    bulkRemoveNodeLabelsArgs{Keys: []string{"k"}},
+			wantErr: "nodes are required",
+		},
+		{
+			name:    "too many nodes rejected",
+			args:    bulkRemoveNodeLabelsArgs{Nodes: tooManyNodes, Keys: []string{"k"}},
+			wantErr: "too many nodes",
+		},
+		{
+			name:    "empty node name rejected",
+			args:    bulkRemoveNodeLabelsArgs{Nodes: []string{"worker-1", ""}, Keys: []string{"k"}},
+			wantErr: "node names must not be empty",
+		},
+		{
+			name:    "empty keys rejected",
+			args:    bulkRemoveNodeLabelsArgs{Nodes: []string{"worker-1"}},
+			wantErr: "label keys are required",
+		},
+		{
+			name:    "too many keys rejected",
+			args:    bulkRemoveNodeLabelsArgs{Nodes: []string{"worker-1"}, Keys: tooManyKeys},
+			wantErr: "too many label keys",
+		},
+		{
+			name:    "empty label key rejected",
+			args:    bulkRemoveNodeLabelsArgs{Nodes: []string{"worker-1"}, Keys: []string{"k", ""}},
+			wantErr: "invalid label key",
+		},
+		{
+			name:    "malformed label key rejected",
+			args:    bulkRemoveNodeLabelsArgs{Nodes: []string{"worker-1"}, Keys: []string{"bad key with spaces"}},
+			wantErr: "invalid label key",
+		},
+		{
+			// The second bad key proves every violation is reported at once,
+			// not just the first.
+			name:    "all key violations reported together",
+			args:    bulkRemoveNodeLabelsArgs{Nodes: []string{"worker-1"}, Keys: []string{"bad key", "also/bad/key"}},
+			wantErr: `"also/bad/key"`,
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			activities := bulkTaintActivities(fake.NewSimpleClientset())
+			_, err := executeBulkRemoveNodeLabels(t, activities, tt.args)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("bulkRemoveNodeLabels() error = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestBulkRemoveNodeLabelsStarlarkBinding(t *testing.T) {
+	t.Parallel()
+
+	gotArgs := make([]bulkRemoveNodeLabelsArgs, 0)
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(
+		func(_ context.Context, args bulkRemoveNodeLabelsArgs) (*bulkRemoveNodeLabelsResult, error) {
+			gotArgs = append(gotArgs, args)
+			failures := map[string]string{}
+			if slices.Contains(args.Nodes, "missing") {
+				failures["missing"] = "nodes \"missing\" not found"
+			}
+			return &bulkRemoveNodeLabelsResult{Failures: failures}, nil
+		},
+		activity.RegisterOptions{Name: ModuleName + "/bulk_remove_node_labels"},
+	)
+
+	module := &Module{
+		config: &ModuleConfig{ClusterNames: []string{"cluster-a"}},
+		bulkRemoveNodeLabelsFn: temporalutil.NewExecuteActivityFunc[bulkRemoveNodeLabelsArgs, bulkRemoveNodeLabelsResult](
+			ModuleName, "bulk_remove_node_labels", nil, temporalutil.DefaultFastTimeout,
+		),
+	}
+	runtime, session := nodeMutationScript(t, module, `
+    result = kubernetes.bulk_remove_node_labels(["worker-1", "worker-2"], ["screentest.dgxc.nvidia.com/role"])
+    if len(result.failures) != 0:
+        fail("expected no failures, got " + str(result.failures))
+    result = kubernetes.bulk_remove_node_labels(["missing"], ["screentest.dgxc.nvidia.com/role"])
+    if result.failures["missing"] != 'nodes "missing" not found':
+        fail("expected the missing node's failure, got " + str(result.failures))
+`)
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		return executeNodeMutationScript(ctx, runtime, session)
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("remove node labels workflow error = %v", err)
+	}
+
+	want := []bulkRemoveNodeLabelsArgs{
+		{ClusterName: "cluster-a", Nodes: []string{"worker-1", "worker-2"}, Keys: []string{"screentest.dgxc.nvidia.com/role"}},
+		{ClusterName: "cluster-a", Nodes: []string{"missing"}, Keys: []string{"screentest.dgxc.nvidia.com/role"}},
+	}
+	if len(gotArgs) != len(want) {
+		t.Fatalf("remove node labels args = %#v, want %#v", gotArgs, want)
+	}
+	for i := range want {
+		if gotArgs[i].ClusterName != want[i].ClusterName || !slices.Equal(gotArgs[i].Nodes, want[i].Nodes) ||
+			!slices.Equal(gotArgs[i].Keys, want[i].Keys) {
+			t.Fatalf("remove node labels args[%d] = %#v, want %#v", i, gotArgs[i], want[i])
 		}
 	}
 }
