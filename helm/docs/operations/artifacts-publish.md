@@ -1,10 +1,11 @@
 # Publish artifacts to a registry
 
 Publish a bundle with its Bazel publish target, or copy its children one at a time with
-ORAS. Run these commands only against repositories that you are allowed to change. First
-define the tool functions in [Before you start](artifacts.md#before-you-start), then sign
-in to the registry with ORAS. The publish targets and the ORAS commands below read the
-same credentials:
+ORAS. Run these commands only against repositories that you are allowed to change.
+
+First define the tool functions and `out_dir` in
+[Before you start](artifacts.md#before-you-start). Then sign in to the registry with ORAS.
+The publish targets and the ORAS commands below read the same credentials:
 
 ```sh
 # Sign in to your registry.
@@ -24,7 +25,16 @@ children of the bundle:
   finds it.
 
 A version tag is the chart version with `+` changed to `_`, as OCI registries require.
-From the application source root, print the plan before you publish:
+
+Publish a release version once, and never overwrite it. A new release stamp changes the
+image digest, so the next publish is refused unless you pass `--force`. That flag would
+replace the charts under the same version. Prefer a registry repository with immutable
+tags. Keep the charts of `//:charts_bundle` out of that repository, because they carry
+the source `x.y.z` without a digest.
+
+The commands below run from the application source root, where the tool functions need
+`tools=@nro_helm//tools` ([Before you start](artifacts.md#before-you-start)). Print the
+plan before you publish:
 
 ```sh
 # Print each digest and destination; contacts no registry.
@@ -32,11 +42,11 @@ bazel run //:charts_with_image_bundle_publish -- \
   --registry registry.example.com/team --dry-run
 # Push the image, then both charts, and record what was pushed.
 bazel run //:charts_with_image_bundle_publish -- \
-  --registry registry.example.com/team --summary-json "$PWD/publish-summary.json"
+  --registry registry.example.com/team --summary-json "$out_dir/publish-summary.json"
 # Read the published chart version from the summary, then show the chart metadata
 # from the registry.
 chart_version="$(run_jq -r '.charts[] | select(.name == "remediation-orchestrator")
-  | .version' "$PWD/publish-summary.json")"
+  | .version' "$out_dir/publish-summary.json")"
 run_helm show chart \
   oci://registry.example.com/team/charts/remediation-orchestrator --version "$chart_version"
 ```
@@ -45,11 +55,6 @@ Each destination prints a line with its kind, reference, digest, and status. The
 is `pushed`, `unchanged` when the tag already holds the same digest, or `overwritten`.
 A rerun of the same build leaves matching tags unchanged. When a tag holds another digest,
 the run lists every such tag and pushes nothing. Add `--force` to overwrite them.
-
-With `--sign`, such a refused run has already signed. With a default signing
-configuration, it has also recorded the signature in the transparency log. To avoid a
-signature for a run that publishes nothing, print the destinations with `--dry-run` and
-check their tags first.
 
 The conflict check is not a lock. Run one publisher per version at a time, or use your
 registry's immutable-tag policy
@@ -67,18 +72,23 @@ publishes the bundle it signed. Each `bazel run --config=stamp` writes a new bui
 into the NRO binary, so it can build a different bundle. Separate signing and publish runs
 could sign one bundle and publish another.
 
-The second `--` ends the launcher's own flags. The arguments after it go to
-`cosign attest-blob`, as for the [signing target](artifacts-sign.md#check-the-signing-run).
-They must include `--bundle`. Set `key` as in
-[Sign with a key file](artifacts-sign.md#sign-with-a-key-file) first, then run from the
+A run that is refused for tag conflicts has already signed. With the default signing
+configuration, it has also written a transparency-log entry. So before you add `--sign`,
+print the destinations with `--dry-run` and check their tags.
+
+In the command below, the second `--` ends the launcher's own flags. The arguments after
+it go to `cosign attest-blob`, as for the
+[signing target](artifacts-sign.md#what-the-signing-target-does). They must include
+`--bundle`. First set `key` as in
+[Sign with a key file](artifacts-sign.md#sign-with-a-key-file), then run from the
 application source root:
 
 ```sh
 # Sign with a key file, then publish the same stamped bundle. Cosign writes the
-# Sigstore bundle next to where you run the commands.
+# Sigstore bundle to $out_dir, outside the checkout.
 bazel run //:charts_with_image_bundle_publish --config=stamp -- \
-  --registry registry.example.com/team --summary-json "$PWD/publish-summary.json" \
-  --sign -- --bundle "$PWD/charts_with_image_bundle.sigstore.json" --key "$key"
+  --registry registry.example.com/team --summary-json "$out_dir/publish-summary.json" \
+  --sign -- --bundle "$out_dir/charts_with_image_bundle.sigstore.json" --key "$key"
 ```
 
 A refused Cosign argument or a failed signing stops the run before it contacts a
@@ -97,27 +107,31 @@ subject:
 
 ```sh
 # Prints the digest when the summary's root equals the bundle digest.
-[ "$(run_jq -r .root "$PWD/publish-summary.json")" = "$root" ] && echo "signed $root"
+[ "$(run_jq -r .root "$out_dir/publish-summary.json")" = "$root" ] && echo "signed $root"
 ```
 
 Finally, [verify the provenance signature](artifacts-sign.md#verify-the-provenance-signature).
 
 ## Publish from CI
 
-A CI job signs in with the job's registry token on standard input. Then it runs the publish
-target, whose ORAS reads that login from the job's Docker configuration file. The launcher
-accepts no passwords.
+A CI job first signs in with the job's registry token on standard input. It then runs the
+publish target. The launcher accepts no passwords, so its ORAS reads that login from the
+job's Docker configuration file.
 
-Run one publishing job per version at a time. The GitLab job's `resource_group` serializes
-such jobs. The GitHub job's concurrency group covers one ref only, so do not publish the
-same version from two refs at once. Both jobs keep the Sigstore bundle and the signed root
-index even when publishing fails partway. A stamped rerun builds another bundle, so it
-cannot recreate them. A failed job also keeps the bundle layout as `nro-bundle.tar`, from
-which you can copy the remaining children
-([Move a bundle to another machine](artifacts-move.md)). The archive holds the whole
-image index, about 1.5 GB for both architectures, so the job's artifact size limit must
-allow it. Where it cannot, publish a new release version instead of reusing the failed
-one, because a stamped rebuild changes the image digest.
+Before you add a CI job, plan for these limits of the GitHub Actions and GitLab CI jobs
+that follow:
+
+- Run one publishing job per version at a time. The GitLab job's `resource_group`
+  serializes such jobs. The GitHub job's concurrency group covers one ref only, so do not
+  publish the same version from two refs at once.
+- Both jobs keep the Sigstore bundle and the signed root index even when publishing fails
+  partway. A stamped rerun builds another bundle, so it cannot recreate them.
+- A failed job also keeps the bundle layout as `nro-bundle.tar`, from which you can copy
+  the remaining children ([Move a bundle to another machine](artifacts-move.md)).
+- The `nro-bundle.tar` archive holds the whole image index for both architectures.
+  Check its actual size against the job's artifact size limit. If the archive exceeds
+  that limit, publish a new release version instead of reusing the failed one,
+  because a stamped rebuild changes the image digest.
 
 The following GitHub Actions job signs keyless with the job's OIDC identity, which needs
 `id-token: write`. It publishes to GitHub Container Registry with `GITHUB_TOKEN`:
@@ -179,7 +193,7 @@ jobs:
 
 </details>
 
-`fetch-depth: 0` fetches the release tags that `--config=stamp` reads; without them the
+`fetch-depth: 0` fetches the release tags that `--config=stamp` reads. Without them, the
 charts and image get digest versions. Cosign reads the job's OIDC token from the Actions
 environment, and `--yes` answers its prompts. The `,,` lowercases the owner, because
 GitHub Container Registry repository names are lowercase. After you download the
@@ -233,10 +247,14 @@ On a self-hosted GitLab instance, add `--signing-config` and `--trusted-root` fo
 own Sigstore deployment after `--sign --`. To publish without signing, drop
 `--sign -- ...` from either job.
 
+Both jobs write their files into the checkout, which
+[Before you start](artifacts.md#before-you-start) otherwise advises against. Each job
+writes them only after its one stamped build, so they cannot change that build's version.
+
 ## Copy the whole bundle
 
-Set `bundle` and the [bundle variables](artifacts-build.md#set-the-bundle-variables) first;
-the ORAS copies on this page use them. Copy the root index and every blob it reaches,
+Set `bundle` and the [bundle variables](artifacts-build.md#set-the-bundle-variables) first.
+The ORAS copies on this page use them. Copy the root index and every blob it reaches,
 including the whole image index when the bundle has one:
 
 ```sh
@@ -251,16 +269,16 @@ or from the local layout as the next sections show.
 
 ## Copy a chart for Helm
 
-Helm expects the repository's last path component to be the chart name. `helm push`
-enforces this rule. The registry tag uses the chart version with `+` changed to `_`.
-Helm's `--version` takes the original value. For example, `1.2.3+build.1` uses tag
+Helm expects the repository's last path component to be the chart name, and `helm push`
+enforces this rule. The registry tag uses the chart version with `+` changed to `_`,
+while Helm's `--version` takes the original value. For example, `1.2.3+build.1` uses tag
 `1.2.3_build.1` and `--version '1.2.3+build.1'`.
 
 Pass Helm the exact `$chart_version` from
 [Set the bundle variables](artifacts-build.md#set-the-bundle-variables), including any
 pre-release suffix such as `-<hex>`. With `--version`, Helm ignores `--devel`.
-Without `--version`, Helm skips pre-releases unless you pass `--devel`. Then it picks the
-highest SemVer, which is not always the latest build.
+Without `--version`, Helm picks the highest SemVer, which is not always the latest build,
+and it skips pre-releases unless you pass `--devel`.
 
 Copy the application chart under its version tag, then read it back with Helm:
 
@@ -273,10 +291,10 @@ run_helm show chart \
   oci://registry.example.com/team/charts/remediation-orchestrator --version "$chart_version"
 ```
 
-The copied manifest digest equals `chart_digest`. Helm reads the credentials that
-`oras login` stored in the Docker configuration file. Otherwise, sign in with
-`helm registry login`. To copy the bootstrap chart the same way, select
-`remediation-orchestrator-bootstrap` instead.
+When the copy succeeds, the copied manifest digest equals `chart_digest`. Helm reads the
+credentials that `oras login` stored in the Docker configuration file. If you did not
+sign in with `oras login`, sign in with `helm registry login`. To copy the bootstrap
+chart the same way, select `remediation-orchestrator-bootstrap` instead.
 
 ## Copy the image for the cluster
 
@@ -320,3 +338,10 @@ private registry, configure pull credentials
 These instructions do not import the bundle's image into a local container engine or
 onto cluster nodes. For a local cluster, build and load the image as
 [Build the NRO image](../quick-start/local-k8s.md#build-the-nro-image) describes.
+
+## Next steps
+
+- Check the provenance signature:
+  [Verify the provenance signature](artifacts-sign.md#verify-the-provenance-signature).
+- Install a published chart:
+  [Install with plain Helm](../../charts/remediation-orchestrator/README.md#install-with-plain-helm).

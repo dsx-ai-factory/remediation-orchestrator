@@ -1,15 +1,15 @@
 # Sign and verify provenance
 
 Sign a bundle's provenance statement and verify the signature. Signing is optional. First
-define the tool functions in [Before you start](artifacts.md#before-you-start) and run
-[Set the bundle variables](artifacts-build.md#set-the-bundle-variables).
+define the tool functions and `out_dir` in [Before you start](artifacts.md#before-you-start)
+and run [Set the bundle variables](artifacts-build.md#set-the-bundle-variables).
 
 ## Sign the bundle provenance
 
 The provenance statement, `<target>.provenance.json`, lists the bundle's inputs and their
-digests. It is unsigned until you sign it. Signing records who vouches for it. Its one
-subject is the bundle digest. Signing adds no claim: the statement names no Git commit or
-release and claims no SLSA level
+digests. Its one subject is the bundle digest. The statement is unsigned until you sign it.
+Signing records who vouches for it, but it adds no claim. The statement names no Git commit
+or release and claims no Supply-chain Levels for Software Artifacts (SLSA) level
 ([Provenance statement](../reference/bundle-format.md#provenance-statement)).
 
 Run the bundle's signing target ([What you can build](artifacts.md#what-you-can-build))
@@ -17,27 +17,27 @@ with `bazel run`, the flags you built with, and one of the signing methods below
 examples sign the chart-only bundle from the Helm module root. Cosign writes the signed
 statement to a JSON file, the Sigstore bundle, at `$sigstore`.
 
-### Check the signing run
+### What the signing target does
 
 The target runs the pinned `cosign attest-blob` on the bundle's statement with your
 arguments and returns Cosign's exit status. It rejects the flags and `COSIGN_*` variables
-that change what or how it signs
-([managed options](../reference/bazel-rules.md#nro_oci_attest)). It adds no flags,
-including `--yes`.
+that [managed options](../reference/bazel-rules.md#nro_oci_attest) lists, which change
+what or how it signs. It adds only
+`--statement` with the bundle's statement. It adds no other flag, not even `--yes`.
 
 Pass `--bundle "$sigstore"` to save the signed statement as a Sigstore bundle. Its
 `.sigstore.json` name keeps anyone from mistaking it for the OCI bundle. Keep this file
-outside Bazel's output directories. Relative paths start from the directory where you run
-`bazel run`.
+outside Bazel's output directories and outside the checkout. Relative paths start from
+the directory where you run `bazel run`.
 
 Before Cosign starts, the target checks the statement's subject. It then prints
 `the statement's subject is the bundle root sha256:<digest>; running cosign attest-blob`
-to standard error. That digest equals `$root` only if the run built the same bundle: the
-same flags and unchanged sources since you last ran
+to standard error. That digest equals `$root` only if the run built the same bundle, with
+the same flags and unchanged sources since you last ran
 [Set the bundle variables](artifacts-build.md#set-the-bundle-variables). After an intended
-rebuild, run that section again. For a `--config=stamp` image bundle, use
-[Sign and publish in one run](artifacts-publish.md#sign-and-publish-in-one-run); the Helm
-module root defines no `stamp` config.
+rebuild, run that section again. The Helm module root defines no `stamp` config, so for a
+`--config=stamp` image bundle, use
+[Sign and publish in one run](artifacts-publish.md#sign-and-publish-in-one-run).
 
 Cosign exits 0 for `--help` too, and the target prints nothing after Cosign, so a zero
 status alone does not show a signature.
@@ -115,25 +115,25 @@ with the claims each issuer needs. For example, a GitHub Actions job needs
 `https://token.actions.githubusercontent.com` and the identity
 `https://github.com/<owner>/<repo>/.github/workflows/<file>@refs/heads/<branch>`.
 
-A self-hosted issuer, such as your own GitLab instance, needs its own Sigstore deployment:
-sign with its `--signing-config` and `--trusted-root`. Give verifiers the exact identity
-and issuer you sign with. Keyless signing needs network access to the Sigstore
-services, and to the issuer unless the job already holds its ID token.
+A self-hosted issuer, such as your own GitLab instance, needs its own Sigstore deployment.
+Sign with that deployment's `--signing-config` and `--trusted-root`. Give verifiers the
+exact identity and issuer you sign with. Keyless signing needs network access to the
+Sigstore services, and to the issuer unless the job already holds its ID token.
 
 ### Sign without network services
 
 A service-free signing configuration names no Sigstore services, so Cosign signs with
-your key file and contacts nothing. Set `key` and `pubkey` with the first block of
-[Sign with a key file](#sign-with-a-key-file), without its signing command. Then create
+your key file and contacts nothing. First set `key` and `pubkey` with the first block of
+[Sign with a key file](#sign-with-a-key-file), but skip its signing command. Then create
 the configuration and sign:
 
 ```sh
 # A signing configuration with no transparency log, certificate authority, or
 # timestamp service.
-run_cosign signing-config create --out "$PWD/offline-signing-config.json"
+run_cosign signing-config create --out "$out_dir/offline-signing-config.json"
 bazel run //:charts_bundle_attest -- \
   --bundle "$sigstore" --key "$key" \
-  --signing-config "$PWD/offline-signing-config.json"
+  --signing-config "$out_dir/offline-signing-config.json"
 ```
 
 `--tlog-upload=false` alone does not make the pinned Cosign sign offline, so use the
@@ -195,3 +195,8 @@ is the root index blob you passed. That blob lists the digest of every chart and
 child, so the signature covers those digests. Verification does not read or rehash the
 children. Copying a child with ORAS checks its blobs against their digests. Verification
 also does not make the statement's declarations true.
+
+## Next steps
+
+- Push the signed bundle: [Publish artifacts to a registry](artifacts-publish.md).
+- Verify on a machine without Bazel: [Move a bundle to another machine](artifacts-move.md).

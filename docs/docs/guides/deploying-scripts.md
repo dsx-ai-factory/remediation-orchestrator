@@ -23,7 +23,10 @@ own.
   `script-uploader` role, in each tenant. Plan only reads, so a merge request
   never holds a credential that can deploy. See
   [Authorization](./authorization.md). Teleport deployments use Teleport bot
-  identities instead.
+  identities instead. A Teleport identity carries its Teleport role names in the
+  JWT `roles` claim. In each tenant, map the plan bot's role to `viewer` and the
+  deploy bot's role to `script-uploader` with `[[rbac.role_mappings]]`
+  `claim_role`.
 - Add two masked CI/CD variables, both named
   `MAESTRO_SCRIPT_MANAGER_CLIENT_SECRET`: one holding the plan client's secret
   with environment scope `maestro-script-plan`, and one holding the deploy

@@ -29,19 +29,48 @@ provider chain, so valid Dex bearer tokens continue to use the Dex provider.
 
 ## Teleport authentication
 
-Teleport authentication is opt-in. Remediation Orchestrator verifies each `Teleport-Jwt-Assertion` signature with the Teleport JWKS. It allows RS256 and ES256 signatures and verifies the issuer, audience, expiration, not-before time, and subject. The verifier caches JWKS reads and refreshes when Teleport rotates its signing key.
+Teleport authentication is opt-in. Use it when users reach Remediation Orchestrator
+through Teleport application access. Remediation Orchestrator verifies each
+`Teleport-Jwt-Assertion` signature with the Teleport JWKS. It allows RS256 and
+ES256 signatures and verifies the issuer, audience, expiration and not-before
+time. It rejects an empty subject. The verifier caches JWKS reads and refreshes
+when Teleport rotates its signing key.
 
 Configure the application with these environment variables:
 
 ```text
 MAESTRO_ENABLE_TELEPORT_AUTH=true
-MAESTRO_TELEPORT_ISSUER=teleport.example.com
-MAESTRO_TELEPORT_AUDIENCE=http://nginx-service.maestro.example.svc.cluster.local:80
+MAESTRO_TELEPORT_ISSUER=teleport.example.org
+MAESTRO_TELEPORT_AUDIENCE=http://remediation-orchestrator.nro.svc.cluster.local:6787
 ```
 
-`MAESTRO_TELEPORT_JWKS_URL` is optional. Its default is `https://<issuer>/.well-known/jwks.json`.
+`MAESTRO_TELEPORT_ISSUER` is the Teleport cluster name, which must equal the JWT
+`iss` claim exactly, without scheme or port. `MAESTRO_TELEPORT_AUDIENCE` is the URI
+of the Teleport application that fronts the service. The JWT `aud` claim must
+contain it. Remediation Orchestrator refuses to start when either value is blank.
+The Helm chart sets these variables from `auth.teleport.*`. Refer to
+the chart's [`auth.teleport` values](../../helm/charts/remediation-orchestrator/README.md#teleport).
 
-After successful validation, Remediation Orchestrator uses `sub` as the user email and extracts groups from `traits.groups` as before.
+`MAESTRO_TELEPORT_JWKS_URL` is optional. Its default is
+`https://<issuer>/.well-known/jwks.json`. Set it when the Teleport proxy does not
+serve its keys at that address. It must use HTTPS, or plain HTTP to `localhost`,
+`127.0.0.1`, `[::1]` or an in-cluster service (`*.svc` or `*.svc.cluster.local`).
+
+Run Remediation Orchestrator behind the Teleport agent as its only ingress. The
+Helm chart requires a NetworkPolicy for this.
+
+The Teleport provider runs after the Kubernetes ServiceAccount, session, Dex and OIDC
+bearer providers and before NVProxy. It rejects an invalid `Teleport-Jwt-Assertion` and
+stops the provider chain, so the request carries no identity and later providers are
+not tried. Authorization then decides whether a request without an identity is denied.
+With `rbac`, authorization denies it. With `none`, no scope check stops it, so only a
+route's own identity check can refuse it.
+
+After validation, Remediation Orchestrator maps the JWT claims. `sub` becomes the user's
+identity and email, the first `traits.name` value becomes the display name,
+`traits.groups` becomes the groups, and the `roles` claim becomes the role claims.
+`MAESTRO_SITE_ADMIN_GROUPS` and `[[rbac.group_mappings]]` match the groups. The `roles`
+claim carries Teleport role names, which `[[rbac.role_mappings]]` `claim_role` matches.
 
 ## Browser login flow
 
@@ -114,12 +143,13 @@ claims := auth.ClaimsFromContext(r.Context())
 | `sdk/auth/provider` | Auth provider chain: session, Dex OIDC, Teleport, and NVProxy providers |
 | `sdk/auth/oidclogin` | Browser login/callback handlers and Dex reverse proxy |
 | `sdk/auth/dex` | gRPC client for listing Dex connectors |
+| `sdk/auth/authz` | Authorized mux, scope enforcement and the Temporal UI authorization endpoint |
 | `rbac` | Scope constants and role-based helpers |
 
-## Temporal Web authorization endpoint
+## Temporal UI authorization endpoint
 
 Remediation Orchestrator exposes `GET /internal/authz/temporal` for an NGINX `auth_request`
-subrequest. Temporal Web is shared across the deployment, so the endpoint
+subrequest. The Temporal UI is shared across the deployment, so the endpoint
 requires membership in a configured deployment-wide Site Admin OIDC group.
 Tenant-local roles do not grant access.
 
@@ -128,10 +158,11 @@ The response has an empty body:
 | Status | Meaning |
 |--------|---------|
 | `204` | The request is authenticated and has `site:admin`. |
-| `401` | Authentication claims are missing. |
+| `401` | Authentication claims are missing, or the authorizer finds no authenticated principal. |
 | `403` | The caller lacks `site:admin`, or Remediation Orchestrator authorization is disabled or invalid. |
 
-The deployment merge request must configure an internal NGINX location for
-this path, forward the original authentication cookie or authorization header,
-and use it as the `auth_request` target for `/temporal/`.
-This change does not add the NGINX configuration.
+The Remediation Orchestrator Helm chart's Temporal UI proxy (`temporal.uiProxy.enabled`)
+sends this `auth_request` subrequest for every `/temporal/` request and forwards the
+caller's cookie and authorization headers. Refer to
+[Temporal UI proxy](../../helm/charts/remediation-orchestrator/README.md#temporal-ui-proxy).
+Another proxy in front of the Temporal UI must do the same.

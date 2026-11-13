@@ -75,9 +75,8 @@ func (a *activities) insertKnowledgeGraphFacts(ctx context.Context, kg knowledge
 }
 
 // syncKnowledgeGraphWorkflow periodically syncs Teleport node state to the
-// knowledge graph. If the default property mapping is not flexible enough for
-// your use case, reach out to the Remediation Orchestrator team and we'll implement a more
-// configurable solution.
+// knowledge graph. The knowledge_graph_property_labels setting selects which
+// node labels become properties.
 func (m *Module) syncKnowledgeGraphWorkflow(wctx workflow.Context) error {
 	nodes, err := m.GetNodes(wctx, "", m.config.KnowledgeGraphLabels)
 	if err != nil {

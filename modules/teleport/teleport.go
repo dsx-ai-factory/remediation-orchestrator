@@ -72,11 +72,12 @@ func NewModule(config *ModuleConfig, w worker.Worker, metricsModule *metrics.Mod
 
 // Doc returns the documentation for the module.
 func (m *Module) Doc() string {
-	return "This module provides utilities for interacting with Teleport.\n\n" +
+	return "This module lists the nodes registered in a Teleport cluster.\n\n" +
 		"When knowledge graph sync is enabled, each sync treats the discovered nodes as the " +
 		"complete set of Teleport facts for the tenant. Nodes that are no longer discovered, " +
 		"including every node when discovery returns none, are closed and remain queryable " +
-		"as history. Facts from other systems and other tenants are not changed."
+		"as history. Facts from other systems and other tenants are not changed. " +
+		"The sync runs every 5 minutes."
 }
 
 // StarTypes returns the Starlark types exposed by this module.
@@ -90,10 +91,10 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
 		"get_nodes": scriptrt.MakeStarFn(
-			"Get all Teleport nodes filtered by optional labels. Returns a list of teleport.Node objects.",
+			"Get the Teleport nodes that match an optional search keyword and labels. Returns a list of teleport.Node objects.",
 			[]scriptrt.Param{
-				{Name: "hostname", Doc: "Filter by hostname.", Optional: true, Default: ""},
-				{Name: "labels", Doc: "Label filters as a dict (e.g., {'cluster': 'nb-hel-001'}). Merged with module-configured labels, which win on conflicting keys.", Optional: true, Default: map[string]string{}},
+				{Name: "hostname", Doc: "Case-insensitive search keyword, not an exact hostname filter. Teleport returns every node whose name, hostname, address, public address, label key or value, or command label contains it; compare node.hostname for an exact match.", Optional: true, Default: ""},
+				{Name: "labels", Doc: "Label filters as a dict (e.g., {'cluster': 'cluster01'}). Merged with module-configured labels, which win on conflicting keys.", Optional: true, Default: map[string]string{}},
 			},
 			[]scriptrt.Return{
 				{Name: "nodes", Doc: "A list of teleport.Node objects."},
