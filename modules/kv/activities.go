@@ -215,6 +215,11 @@ func normalizeListLimit(limit int) (int, error) {
 const (
 	maxCollectionLen = 256
 	maxKeyLen        = 512
+
+	// reservedCollectionPrefix marks collections that other modules write with direct SQL
+	// (for example OCI termination journals). Scripts must not read or write them through kv,
+	// or they could overwrite records that carry audited recovery state.
+	reservedCollectionPrefix = "_"
 )
 
 func validateCollection(collection string) error {
@@ -223,6 +228,9 @@ func validateCollection(collection string) error {
 	}
 	if len(collection) > maxCollectionLen {
 		return invalidArgumentError(fmt.Errorf("kv: collection is too long (%d bytes, max %d)", len(collection), maxCollectionLen))
+	}
+	if strings.HasPrefix(collection, reservedCollectionPrefix) {
+		return invalidArgumentError(fmt.Errorf("kv: collection names starting with %q are reserved", reservedCollectionPrefix))
 	}
 	return nil
 }
