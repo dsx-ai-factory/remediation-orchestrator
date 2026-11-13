@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 	coreV1 "k8s.io/api/core/v1"
@@ -442,6 +443,246 @@ func TestBulkAddTaintStarlarkBinding(t *testing.T) {
 		if !slices.Equal(gotArgs[i].Nodes, want[i].Nodes) || gotArgs[i].Key != want[i].Key ||
 			gotArgs[i].Value != want[i].Value || gotArgs[i].Effect != want[i].Effect {
 			t.Fatalf("bulk add taint args[%d] = %#v, want %#v", i, gotArgs[i], want[i])
+		}
+	}
+}
+
+func executeBulkRemoveTaint(t *testing.T, a *Activities, args bulkRemoveTaintArgs) (*bulkRemoveTaintResult, error) {
+	t.Helper()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(a.bulkRemoveTaint)
+	val, err := env.ExecuteActivity(a.bulkRemoveTaint, args)
+	if err != nil {
+		return nil, err
+	}
+	result := &bulkRemoveTaintResult{}
+	if err := val.Get(result); err != nil {
+		t.Fatalf("decode bulkRemoveTaint result: %v", err)
+	}
+	return result, nil
+}
+
+func TestRemoveNodeTaint(t *testing.T) {
+	t.Parallel()
+
+	fence := coreV1.Taint{Key: "screentest.dgxc.nvidia.com/role", Effect: coreV1.TaintEffectNoSchedule}
+	other := coreV1.Taint{Key: "nvidia.com/gpu", Value: "present", Effect: coreV1.TaintEffectNoSchedule}
+
+	tests := []struct {
+		name        string
+		taints      []coreV1.Taint
+		wantTaints  []coreV1.Taint
+		wantUpdates int
+	}{
+		{
+			name:        "removes the key and keeps other taints",
+			taints:      []coreV1.Taint{other, fence},
+			wantTaints:  []coreV1.Taint{other},
+			wantUpdates: 1,
+		},
+		{
+			name: "removes every taint under the key regardless of effect",
+			taints: []coreV1.Taint{
+				fence,
+				{Key: fence.Key, Effect: coreV1.TaintEffectNoExecute},
+				other,
+			},
+			wantTaints:  []coreV1.Taint{other},
+			wantUpdates: 1,
+		},
+		{
+			name:        "absent key writes nothing",
+			taints:      []coreV1.Taint{other},
+			wantTaints:  []coreV1.Taint{other},
+			wantUpdates: 0,
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			clientset := fake.NewSimpleClientset(&coreV1.Node{
+				ObjectMeta: metaV1.ObjectMeta{Name: "worker-1"},
+				Spec:       coreV1.NodeSpec{Taints: tt.taints},
+			})
+			updates := 0
+			clientset.PrependReactor("update", "nodes", func(_ clienttesting.Action) (bool, runtime.Object, error) {
+				updates++
+				return false, nil, nil
+			})
+
+			if err := removeNodeTaint(context.Background(), clientset, "worker-1", fence.Key); err != nil {
+				t.Fatalf("removeNodeTaint() error = %v", err)
+			}
+
+			node, err := clientset.CoreV1().Nodes().Get(context.Background(), "worker-1", metaV1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get updated node: %v", err)
+			}
+			if !slices.Equal(node.Spec.Taints, tt.wantTaints) {
+				t.Errorf("node taints = %+v, want %+v", node.Spec.Taints, tt.wantTaints)
+			}
+			if updates != tt.wantUpdates {
+				t.Errorf("update calls = %d, want %d", updates, tt.wantUpdates)
+			}
+		})
+	}
+}
+
+func TestBulkRemoveTaint(t *testing.T) {
+	t.Parallel()
+
+	fence := coreV1.Taint{Key: "screentest.dgxc.nvidia.com/role", Effect: coreV1.TaintEffectNoSchedule}
+	other := coreV1.Taint{Key: "nvidia.com/gpu", Value: "present", Effect: coreV1.TaintEffectNoExecute}
+
+	clientset := fake.NewSimpleClientset(
+		&coreV1.Node{
+			ObjectMeta: metaV1.ObjectMeta{Name: "worker-1"},
+			Spec:       coreV1.NodeSpec{Taints: []coreV1.Taint{fence, other}},
+		},
+		&coreV1.Node{
+			ObjectMeta: metaV1.ObjectMeta{Name: "worker-2"},
+			Spec:       coreV1.NodeSpec{Taints: []coreV1.Taint{fence}},
+		},
+	)
+
+	// Duplicates collapse to one write per node, a missing node fails
+	// forward, and the other nodes still succeed.
+	result, err := executeBulkRemoveTaint(t, bulkTaintActivities(clientset), bulkRemoveTaintArgs{
+		ClusterName: "alpha",
+		Nodes:       []string{"worker-1", "worker-1", "missing", "worker-2"},
+		Key:         fence.Key,
+	})
+	if err != nil {
+		t.Fatalf("bulkRemoveTaint() error = %v", err)
+	}
+	if len(result.Failures) != 1 || !strings.Contains(result.Failures["missing"], "not found") {
+		t.Fatalf("failures = %v, want only the missing node", result.Failures)
+	}
+
+	node, err := clientset.CoreV1().Nodes().Get(context.Background(), "worker-1", metaV1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get updated node: %v", err)
+	}
+	if !slices.Equal(node.Spec.Taints, []coreV1.Taint{other}) {
+		t.Errorf("worker-1 taints = %+v, want only the unrelated taint", node.Spec.Taints)
+	}
+	node, err = clientset.CoreV1().Nodes().Get(context.Background(), "worker-2", metaV1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get updated node: %v", err)
+	}
+	if len(node.Spec.Taints) != 0 {
+		t.Errorf("worker-2 taints = %+v, want none", node.Spec.Taints)
+	}
+}
+
+func TestBulkRemoveTaintRejectsInvalidInput(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		args    bulkRemoveTaintArgs
+		wantErr string
+	}{
+		{
+			name:    "empty node list",
+			args:    bulkRemoveTaintArgs{ClusterName: "alpha", Key: "k"},
+			wantErr: "nodes are required",
+		},
+		{
+			name:    "empty node name",
+			args:    bulkRemoveTaintArgs{ClusterName: "alpha", Nodes: []string{"worker-1", ""}, Key: "k"},
+			wantErr: "node names must not be empty",
+		},
+		{
+			name:    "empty taint key",
+			args:    bulkRemoveTaintArgs{ClusterName: "alpha", Nodes: []string{"worker-1"}},
+			wantErr: "taint key is required",
+		},
+		{
+			name:    "malformed taint key",
+			args:    bulkRemoveTaintArgs{ClusterName: "alpha", Nodes: []string{"worker-1"}, Key: "bad key!"},
+			wantErr: "invalid taint key",
+		},
+		{
+			name: "too many nodes",
+			args: bulkRemoveTaintArgs{
+				ClusterName: "alpha",
+				Nodes:       make([]string, maxBulkNodes+1),
+				Key:         "k",
+			},
+			wantErr: "too many nodes",
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := executeBulkRemoveTaint(t, bulkTaintActivities(fake.NewSimpleClientset()), tt.args)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("bulkRemoveTaint() error = %v, want error containing %q", err, tt.wantErr)
+			}
+			var applicationErr *temporal.ApplicationError
+			if !errors.As(err, &applicationErr) || !applicationErr.NonRetryable() {
+				t.Fatalf("bulkRemoveTaint() error = %v, want non-retryable application error", err)
+			}
+		})
+	}
+}
+
+func TestBulkRemoveTaintStarlarkBinding(t *testing.T) {
+	t.Parallel()
+
+	gotArgs := make([]bulkRemoveTaintArgs, 0)
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(
+		func(_ context.Context, args bulkRemoveTaintArgs) (*bulkRemoveTaintResult, error) {
+			gotArgs = append(gotArgs, args)
+			failures := map[string]string{}
+			if slices.Contains(args.Nodes, "missing") {
+				failures["missing"] = "nodes \"missing\" not found"
+			}
+			return &bulkRemoveTaintResult{Failures: failures}, nil
+		},
+		activity.RegisterOptions{Name: ModuleName + "/bulk_remove_taint"},
+	)
+
+	module := &Module{
+		config: &ModuleConfig{ClusterNames: []string{"cluster-a"}},
+		bulkRemoveTaintFn: temporalutil.NewExecuteActivityFunc[bulkRemoveTaintArgs, bulkRemoveTaintResult](
+			ModuleName, "bulk_remove_taint", nil, temporalutil.DefaultFastTimeout,
+		),
+	}
+	runtime, session := nodeMutationScript(t, module, `
+    result = kubernetes.bulk_remove_taint(["worker-1", "worker-2"], "screentest.dgxc.nvidia.com/role")
+    if len(result.failures) != 0:
+        fail("expected no failures, got " + str(result.failures))
+    result = kubernetes.bulk_remove_taint(["missing"], "screentest.dgxc.nvidia.com/role")
+    if result.failures["missing"] != 'nodes "missing" not found':
+        fail("expected the missing node's failure, got " + str(result.failures))
+`)
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		return executeNodeMutationScript(ctx, runtime, session)
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("bulk remove taint workflow error = %v", err)
+	}
+
+	want := []bulkRemoveTaintArgs{
+		{ClusterName: "cluster-a", Nodes: []string{"worker-1", "worker-2"}, Key: "screentest.dgxc.nvidia.com/role"},
+		{ClusterName: "cluster-a", Nodes: []string{"missing"}, Key: "screentest.dgxc.nvidia.com/role"},
+	}
+	if len(gotArgs) != len(want) {
+		t.Fatalf("bulk remove taint args = %#v, want %#v", gotArgs, want)
+	}
+	for i := range want {
+		if gotArgs[i].ClusterName != want[i].ClusterName || !slices.Equal(gotArgs[i].Nodes, want[i].Nodes) || gotArgs[i].Key != want[i].Key {
+			t.Fatalf("bulk remove taint args[%d] = %#v, want %#v", i, gotArgs[i], want[i])
 		}
 	}
 }
