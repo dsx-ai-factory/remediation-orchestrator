@@ -31,7 +31,7 @@ func init() {
 		},
 		ConfigDescriptor: &modules.ModuleConfigDescriptor{
 			DisplayName: "Teleport Module",
-			Description: "Teleport identity-based connectivity and optional knowledge graph sync",
+			Description: "Lists Teleport nodes for scripts and optionally syncs them into the knowledge graph",
 			FieldGroups: []modules.FormFieldGroup{
 				{
 					Rows: []modules.FormRow{
@@ -42,7 +42,7 @@ func init() {
 								Label:       "Identity Path",
 								Type:        "text",
 								Placeholder: "e.g. /etc/tbot/identity/identity",
-								HelpText:    "Path to the Teleport identity file used to authenticate to the proxy",
+								HelpText:    "Path to a Teleport identity file, such as one written by tbot. The module rereads it on every call, so renewals need no restart",
 								Required:    true,
 							},
 							{

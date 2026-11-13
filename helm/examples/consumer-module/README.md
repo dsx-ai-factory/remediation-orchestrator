@@ -23,13 +23,13 @@ example uses.
 | `//:charts_bundle_publish` | `nro_oci_publish` | The publish target for `//:charts_bundle` |
 
 The package's `chart_root = "charts/remediation-orchestrator"` is relative to `@nro_helm`,
-the repository that owns the sources, not to this module. The bundle's bootstrap child is
-`nro_helm`'s own `@nro_helm//charts:remediation_orchestrator_bootstrap_oci`.
+the repository that owns the sources, not to this module. The bundle's bootstrap child
+comes from `nro_helm` itself: `@nro_helm//charts:remediation_orchestrator_bootstrap_oci`.
 
 ## Build it
 
-You need the Bazel version in [`.bazelversion`](.bazelversion), for example through
-Bazelisk. Run these commands from this directory:
+You need the Bazel version in [`.bazelversion`](.bazelversion). You can run it through
+Bazelisk, for example. Run these commands from this directory:
 
 ```sh
 # Build every target, with the packaged Chart.yaml as JSON. The bundle's
@@ -42,7 +42,8 @@ bazel cquery --output=files //:charts_bundle
 
 The first build downloads `nro_helm`'s dependencies and pinned tools
 ([Network use](../../docs/reference/bazel-network.md#network-use)). The build actions
-request no network, which sandboxed execution enforces. They write local files only.
+request no network, and sandboxed execution enforces that request. They write local files
+only.
 
 ### Use the outputs
 

@@ -234,7 +234,9 @@ def populate_noderegistry():
       hostname            str   The node's hostname
       ip                  str   Management IP address; set to "" if not applicable
       identifiers         dict  Map of system name to system-specific identifier dict
-                                e.g. {"teleport": {"system_node_id": "node-001"}}
+                                e.g. {"teleport": {"system_node_id": node.name}}, where
+                                node comes from teleport.get_nodes(); Monitor console
+                                links need the Teleport node name
 
     Returning an empty list clears inventory for this cluster.
     """

@@ -5,17 +5,20 @@ description: Modify, review, or debug the NVIDIA Remediation Orchestrator Helm s
 
 # NRO Helm
 
-Work with the Helm module directory containing this skill; the links below are relative to
-this file, so they resolve inside that checkout. Run native commands from the Helm module
-root, the directory holding `helmfile/helmfile.yaml.gotmpl`, as
-`helmfile -f ./helmfile <args>`. Pass `--state-values-file` a quoted absolute path and
-never save operator YAML directly in `helmfile/`
-([where state files live](../../docs/configuration/environments.md#where-to-keep-your-state-file)). Use
-Python 3.12 or later as `python3` on the host, Helm 3.19.4 or later (including Helm 4) and
-Helmfile 1.8.1; the [support matrix](../../docs/reference/tools.md#support-matrix) gives CI coverage and the
-[prerequisites](../../docs/reference/tools.md#prerequisites) installation. The Temporal bootstrap Job
-runs an inline `sh` script, not Python; admin-tools image overrides must keep the
-[bootstrap image contract](../../charts/remediation-orchestrator-bootstrap/README.md#images).
+- Work with the Helm module directory containing this skill; the links below are relative
+  to this file, so they resolve inside that checkout.
+- Run native commands from the Helm module root, the directory holding
+  `helmfile/helmfile.yaml.gotmpl`, as `helmfile -f ./helmfile <args>`.
+- Pass `--state-values-file` a quoted absolute path and never save operator YAML directly
+  in `helmfile/`
+  ([where state files live](../../docs/configuration/environments.md#where-to-keep-your-state-file)).
+- Use Python 3.12 or later as `python3` on the host, Helm 3.19.4 or later (including
+  Helm 4) and Helmfile 1.8.1; the
+  [support matrix](../../docs/reference/tools.md#support-matrix) gives CI coverage and the
+  [prerequisites](../../docs/reference/tools.md#prerequisites) installation.
+- The bootstrap Temporal Job runs an inline `sh` script, not Python; admin-tools image
+  overrides must keep the
+  [bootstrap image contract](../../charts/remediation-orchestrator-bootstrap/README.md#images).
 
 ## Authority
 
@@ -95,7 +98,8 @@ entries. `diff` and `apply` require a separately verified helm-diff plugin compa
 with the selected Helm version; recover a failed release with `sync`, not `apply`
 ([diff and apply](../../docs/operations/maintenance.md#optional-diff-and-apply)). Use `build` to
 inspect release `needs`; a selected `sync` skips unselected needs, such as `nro-temporal-db`
-before a selected `nro-temporal`, unless given `--include-transitive-needs`. Pass exact
+before a selected `nro-temporal`, unless given `--include-needs` (direct needs) or
+`--include-transitive-needs` (all prerequisites). Pass exact
 `group/version/Kind` capabilities for optional CRDs. Cluster-free rendering does not
 prove image pulls, TLS handshakes, route acceptance or module connectivity; report the
 checks actually run and the runtime evidence still missing.

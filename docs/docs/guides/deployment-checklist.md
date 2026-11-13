@@ -281,6 +281,9 @@ Authentication-related variables (including the built-in Dex profile):
 | `MAESTRO_ENABLE_OIDC_AUTH` | `true` only when the sole ingress validates OIDC bearer tokens |
 | `MAESTRO_TRUSTED_JWT_ISSUERS` | JSON array of `{issuer, audience, jwksUrl}`; required when legacy proxy or OIDC authentication is enabled |
 | `MAESTRO_ENABLE_TELEPORT_AUTH` | `true` only when Teleport's app proxy is the sole ingress |
+| `MAESTRO_TELEPORT_ISSUER` | Teleport cluster name, which must equal the JWT `iss` claim exactly, without scheme or port; required with Teleport authentication |
+| `MAESTRO_TELEPORT_AUDIENCE` | URI of the Teleport application that fronts the service, which the JWT `aud` claim must contain; required with Teleport authentication |
+| `MAESTRO_TELEPORT_JWKS_URL` | Optional; default `https://<issuer>/.well-known/jwks.json`. Set it when the Teleport proxy does not serve its keys at that address |
 
 Authorization-related variables:
 

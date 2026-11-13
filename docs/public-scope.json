@@ -8,6 +8,9 @@
         "www.postgresql.org",
         "tesseract-ocr.github.io",
         "docs.temporal.io",
+        "go.temporal.io",
+        "cloudnative-pg.github.io",
+        "open-telemetry.github.io",
         "www.rfc-editor.org",
         "cdn.teleport.dev",
         "schema.org",
@@ -58,6 +61,7 @@
         "slurm": "slurm",
         "ssh": "ssh",
         "stringutils": "stringutils",
+        "teleport": "teleport",
         "temporal": "temporal"
     }
 }

@@ -1,7 +1,8 @@
 # Build artifacts
 
 Build the chart packages and bundles, find the outputs, and use a package with Helm.
-First define the tool functions in [Before you start](artifacts.md#before-you-start).
+First define the tool functions and `out_dir` in
+[Before you start](artifacts.md#before-you-start).
 
 ## Build the chart artifacts
 
@@ -14,10 +15,11 @@ bazel build //charts:remediation_orchestrator_package \
 ```
 
 Bazel packages each chart with the pinned Helm. The packages keep the `version` from each
-source `Chart.yaml` and have no `appVersion`. A package holds only the chart's
-`Chart.yaml`, `values.yaml`, `values.schema.json`, `LICENSE`, `README.md`, `.helmignore`,
-`templates/`, and `examples/` (application chart) or `files/` (bootstrap chart), never a
-`*.local.yaml` file. Each chart's `.helmignore` then applies.
+source `Chart.yaml` and have no `appVersion`. A package holds only these entries from the
+chart: `Chart.yaml`, `values.yaml`, `values.schema.json`, `LICENSE`, `README.md`,
+`.helmignore`, and `templates/`. The application chart's package also holds `examples/`,
+and the bootstrap chart's package holds `files/`. A package never holds a `*.local.yaml`
+file. After that filter, each chart's `.helmignore` applies.
 
 ## Optional: build the bundle with the NRO image
 
@@ -39,13 +41,13 @@ The bundle's charts preset `image.digest` to the bundled image's index digest an
 The bundle does not attest that a chart and the image are compatible.
 
 The charts get a [digest version](../reference/bazel-rules.md#nro_helm_package),
-`<x.y.z>-<64 hex>`, unique to the image digest. Their `appVersion` uses that version with
-`+` changed to `_`. This is also the default image tag used by the publish target. The
+`<x.y.z>-<64 hex>`, unique to the image digest. Their `appVersion` is that version with
+`+` changed to `_`. The publish target uses the same value as its default image tag. The
 default bundle tag is `<x.y.z>-bundled-<64 hex>`.
 
-An official release takes the NRO release version instead. Build from a clean checkout,
-with no untracked files, whose HEAD carries the release tag `vX.Y.Z` or `vX.Y.Z-rc.N`, with
-stamping:
+An official release takes the NRO release version instead. To get it, build with stamping
+from a clean checkout. The checkout must have no untracked files, and its HEAD must carry
+the release tag `vX.Y.Z` or `vX.Y.Z-rc.N`:
 
 ```sh
 # On a clean checkout of tag v0.1.0: charts 0.1.0, image tag 0.1.0, bundle tag 0.1.0-bundled.
@@ -53,20 +55,15 @@ bazel build //:charts_with_image_bundle --config=stamp
 ```
 
 Without such a tag, `--config=stamp` keeps the digest version. Stamping writes the build
-time into the NRO binary, which changes the image digest. Sign a stamped build in the run
-that publishes it
+time into the NRO binary, which changes the image digest. So sign a stamped build in the
+run that publishes it
 ([Sign and publish in one run](artifacts-publish.md#sign-and-publish-in-one-run)).
-
-Publish a release version once, and never overwrite it. A new release stamp changes the
-image digest. The next publish is refused unless you pass `--force`. That flag would
-replace the charts under the same version. Prefer a registry repository with immutable
-tags. Keep the charts of `//:charts_bundle` out of it, because they carry the source
-`x.y.z` without a digest.
 
 ## Locate the outputs
 
 `bazel info bazel-bin` prints the output directory of the module you build in. Pass it
-the same flags you build with. From the Helm module root, find the outputs:
+the same flags you build with. With different flags, it can print a directory that does
+not hold your outputs. From the Helm module root, find the outputs:
 
 ```sh
 # Find the output directory.
@@ -91,11 +88,13 @@ From another root, find the bundle this way:
   relative to the directory that `bazel info execution_root` prints. Set `bundle` to the
   layout directory, the path without a `.digest` or `.provenance.json` suffix.
 
-### Set the bundle variables
+## Set the bundle variables
 
 After you set `bundle`, this block sets the variables that later sections use. It selects
 each child by role and chart name, not by position. Run it again after every build of the
-bundle, including the build inside a `bazel run` of its signing or publish target:
+bundle, including the build inside a `bazel run` of its signing or publish target. From
+the application source root or another module, set `tools=@nro_helm//tools` first
+([Before you start](artifacts.md#before-you-start)):
 
 ```sh
 # The bundle digest and the root index blob in the layout.
@@ -114,8 +113,8 @@ chart_version="$(run_jq -r '.manifests[]
 # The NRO image index digest; empty for a bundle without an image.
 image_digest="$(run_jq -r '.manifests[]
   | select(.annotations["com.nvidia.nro.bundle.role"] == "image") | .digest' "$index")"
-# The Sigstore bundle that holds this bundle's signed provenance, in this directory.
-sigstore="$PWD/$(basename "$bundle").sigstore.json"
+# The Sigstore bundle that holds this bundle's signed provenance, outside the checkout.
+sigstore="$out_dir/$(basename "$bundle").sigstore.json"
 ```
 
 To list every child, print its role, chart name, chart version, and digest. Each line
@@ -153,6 +152,12 @@ If you have a bundle directory instead of the packages, pull a chart's package o
 with ORAS. The chart layer carries its file name, `<chart>-<version>.tgz`:
 
 ```sh
-# Write the application chart's package to ./charts-out.
-run_oras pull --oci-layout "$bundle@$chart_digest" -o "$PWD/charts-out"
+# Write the application chart's package to $out_dir/charts-out.
+run_oras pull --oci-layout "$bundle@$chart_digest" -o "$out_dir/charts-out"
 ```
+
+## Next steps
+
+- Sign the bundle's provenance: [Sign and verify provenance](artifacts-sign.md).
+- Push the image and charts: [Publish artifacts to a registry](artifacts-publish.md).
+- Use the bundle without Bazel: [Move a bundle to another machine](artifacts-move.md).

@@ -131,15 +131,15 @@ invokes this mode directly, without a shell.
 
 - `teleport-issuer` (env: `MAESTRO_TELEPORT_ISSUER`)
   - Default: ""
-  - Description: Expected Teleport JWT issuer. Required when Teleport authentication is enabled.
+  - Description: The Teleport cluster name, which must equal the JWT `iss` claim exactly, without scheme or port. Required when Teleport authentication is enabled.
 
 - `teleport-audience` (env: `MAESTRO_TELEPORT_AUDIENCE`)
   - Default: ""
-  - Description: Expected Teleport application upstream audience. Required when Teleport authentication is enabled.
+  - Description: The URI of the Teleport application that fronts the service. The JWT `aud` claim must contain it. Required when Teleport authentication is enabled.
 
 - `teleport-jwks-url` (env: `MAESTRO_TELEPORT_JWKS_URL`)
   - Default: `https://<issuer>/.well-known/jwks.json`
-  - Description: Teleport public signing-key endpoint. Set this only when the derived endpoint is not correct.
+  - Description: Teleport public signing-key endpoint. Set it when the Teleport proxy does not serve its keys at the default address. Must use HTTPS, or plain HTTP to `localhost`, `127.0.0.1`, `[::1]` or an in-cluster service (`*.svc` or `*.svc.cluster.local`).
 
 See [`sdk/auth/README.md`](../sdk/auth/README.md#teleport-authentication) for validation details.
 

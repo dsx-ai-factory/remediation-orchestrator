@@ -507,9 +507,9 @@ networkPolicy:
 
 # What extensions add to the NVIDIA Remediation Orchestrator pod and managed config, keyed by extension name
 # (a lowercase DNS label, at most 45 characters; the templates reject other names with
-# a message that names the key). Helmfile fills this from built-in
-# or private extensions; with plain Helm, start from the extension's chart examples.
-# Helmfile consumes extensionPath and enabled in state; chart entries contain rendered contributions.
+# a message that names the key). With plain Helm, set entries from the extension's chart
+# examples. The Helmfile in this module does not set this map and rejects it in its
+# remediation-orchestrator passthrough.
 # Each entry may set:
 #   env:           EnvVar objects. MAESTRO_ names are allowed, except names the
 #                  chart sets.
