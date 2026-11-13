@@ -898,7 +898,7 @@ type ModuleFunctionStats struct {
 	TotalSuccess     int64           `json:"total_success" db:"total_success"`
 	TotalError       int64           `json:"total_error" db:"total_error"`
 	SuccessRate      float64         `json:"success_rate" db:"success_rate"`
-	TimeSeries       json.RawMessage `json:"time_series" db:"time_series"`
+	TimeSeries       json.RawMessage `json:"time_series" db:"time_series" swaggertype:"object"`
 }
 
 // TimeSeriesBucket represents a single time bucket in the time series
@@ -1019,7 +1019,7 @@ type FunctionError struct {
 	LastSeen         time.Time       `json:"last_seen" db:"last_seen"`
 	OccurrenceCount  int64           `json:"occurrence_count" db:"occurrence_count"`
 	SampleWorkflowID string          `json:"sample_workflow_id" db:"sample_workflow_id"`
-	TimeSeries       json.RawMessage `json:"time_series" db:"time_series"`
+	TimeSeries       json.RawMessage `json:"time_series" db:"time_series" swaggertype:"object"`
 }
 
 // GetFunctionErrors returns detailed error statistics for a specific function

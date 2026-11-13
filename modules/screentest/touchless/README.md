@@ -35,6 +35,8 @@ engine (Starlark)              sequences the primitives
             slurm_placement.go
             nico_adapter.go nico_bindings.go nico_classification.go
             nico_placement.go
+            kubernetes_adapter.go kubernetes_bindings.go
+            kubernetes_classification.go kubernetes_placement.go
             bcm_health.go
             launcher.go dispatch.go recorder.go registry.go notifier.go metrics.go
             printer.go eligible_nodes.go screentest_reads.go operator_inputs.go
@@ -50,8 +52,9 @@ touch the platform, the DB, or Temporal. Wrappers never make pipeline
 decisions. `platform_imports_test.go` enforces the file half of this:
 
 - Only `slurm_`-prefixed files may import the slurm module, only
-  `nico_`-prefixed files the nico module, and only
-  `bcm_`-prefixed files the bcm module (`platformImportPrefixes`).
+  `nico_`-prefixed files the nico module, only `kubernetes_`-prefixed files
+  the kubernetes module, and only `bcm_`-prefixed files the bcm module
+  (`platformImportPrefixes`).
 - Each planner file imports only the standard library and the packages
   listed for it in `plannerImports`, and no planner mentions `TickContext`.
 - Every production file sits in exactly one of `plannerImports` and
@@ -241,6 +244,73 @@ parses its own block (`bindings.slurm` in slurm_bindings.go); a block for an
 unwired platform is refused as an unknown key. The shared keys are
 `role_bindings`, `release_roles`, `role_intake_policy`,
 `notification_channel`, `max_parallel_tests`, and `check_bcm`.
+
+`bindings.kubernetes` (kubernetes_bindings.go) takes `fence_taint_key`
+(required), the fence's taint key, and `tolerated_taint_keys`: the other taint
+keys the validator's pods tolerate, which never make a node foreign. The list
+defaults to none, so every other owner's NoSchedule or NoExecute taint blocks
+launch. Each bound role's value must be a distinct Kubernetes label value, a
+release role binds none, and a `quiesced` intake is refused.
+
+### Kubernetes nodes
+
+- Role: label `nro.dgxc.nvidia.com/role=<value>` from `role_bindings`.
+- Fence: a valueless NoSchedule taint under the spec's `fence_taint_key`,
+  which the validator's pods tolerate. No cordon. The validator opts the node
+  out of NVSentinel for each run; between runs NVSentinel may act on a held
+  node, whose cordon reads as `ForeignTaint` until it lifts.
+- Moves: fence, then label; release: unlabel, then lift the fence. Writes are
+  per node with no rollback; a failed node is rejected with its step and cause
+  and left for the next tick.
+- Hand-in is the operator's job, from the REPL or kubectl; discovery only
+  reads. A testing-role node missing the taint is `Unfenced`
+  until the operator completes it:
+
+  ```python
+  nodes = ["node-a", "node-b"]
+  kubernetes.bulk_add_taint(nodes, FENCE_TAINT_KEY)   # the spec's fence_taint_key; fence first
+  kubernetes.bulk_set_node_labels(nodes, {"nro.dgxc.nvidia.com/role": "screening"})
+  ```
+
+  A node a failed release left tainted without a label reads as `ForeignTaint`
+  until the operator lifts the fence by hand with `kubernetes.bulk_remove_taint`.
+- Classification: NotReady, NoGPU, GPUUnhealthy, ForeignTaint, Unfenced. Rack and
+  domain come from the topology provider, as on nico.
+
+A minimal Kubernetes spec: one phase judged and launched per node. A failing
+node moves to `failed`, keeping its fence so no workload lands on it, and is
+written off (`hold_policy: never`). A passing node is released to `healthy`,
+which binds no value, so the release takes the label and the fence off.
+
+```python
+{
+    "name": "example-kubernetes",
+    "suites": {
+        "snst": {"script_name": "screen.star", "workflow_name": "screen_snst_phase"},
+    },
+    "bindings": {
+        "role_bindings": {"screening": "screening", "failed": "failed"},
+        "release_roles": ["healthy"],
+        "role_intake_policy": {"failed": "none", "healthy": "none"},
+        "notification_channel": "screentest-notifications",
+        "kubernetes": {"fence_taint_key": "example.com/screentest"},
+    },
+    "hold_policy": {"failed": "never"},
+    "phases": [
+        {
+            "name": "SNST",
+            "role": "screening",
+            "suites": ["snst"],
+            "grouping": {"unit": "node"},
+            "launch": {"unit": "node", "mode": "available"},
+            "min_nodes": 1,
+            "max_test_runs": 1,
+            "on_pass": {"to_role": "healthy"},
+            "on_fail": {"node": {"to_role": "failed"}},
+        },
+    ],
+}
+```
 
 ### Scope
 

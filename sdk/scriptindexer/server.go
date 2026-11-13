@@ -446,7 +446,7 @@ type WorkflowEventSummary struct {
 	RunID            string          `json:"run_id"`
 	SequenceID       int             `json:"sequence_id"`
 	EventType        string          `json:"event_type"`
-	EventData        json.RawMessage `json:"event_data"`
+	EventData        json.RawMessage `json:"event_data" swaggertype:"object"`
 	FunctionName     *string         `json:"function_name,omitempty"`
 	ActivityType     *string         `json:"activity_type,omitempty"`
 	Position         *string         `json:"position,omitempty"`
