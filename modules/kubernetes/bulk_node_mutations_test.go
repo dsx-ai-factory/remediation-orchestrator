@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -969,5 +970,206 @@ func TestBulkRemoveNodeLabelsStarlarkBinding(t *testing.T) {
 			!slices.Equal(gotArgs[i].Keys, want[i].Keys) {
 			t.Fatalf("remove node labels args[%d] = %#v, want %#v", i, gotArgs[i], want[i])
 		}
+	}
+}
+
+func executeBulkSetNodeLabels(t *testing.T, a *Activities, args bulkSetNodeLabelsArgs) (*bulkSetNodeLabelsResult, error) {
+	t.Helper()
+	env := (&testsuite.WorkflowTestSuite{}).NewTestActivityEnvironment()
+	env.RegisterActivity(a.bulkSetNodeLabels)
+	val, err := env.ExecuteActivity(a.bulkSetNodeLabels, args)
+	if err != nil {
+		return nil, err
+	}
+	result := &bulkSetNodeLabelsResult{}
+	if err := val.Get(result); err != nil {
+		t.Fatalf("decode bulkSetNodeLabels result: %v", err)
+	}
+	return result, nil
+}
+
+func TestBulkSetNodeLabels(t *testing.T) {
+	t.Parallel()
+
+	roleKey := "screentest.dgxc.nvidia.com/role"
+	clientset := fake.NewSimpleClientset(
+		&coreV1.Node{ObjectMeta: metaV1.ObjectMeta{Name: "worker-1", Labels: map[string]string{"pool": "gpu"}}},
+		&coreV1.Node{ObjectMeta: metaV1.ObjectMeta{Name: "worker-2"}},
+		&coreV1.Node{ObjectMeta: metaV1.ObjectMeta{Name: "worker-3", Labels: map[string]string{roleKey: "screening"}}},
+	)
+	activities := bulkTaintActivities(clientset)
+	// worker-3 covers a role move plus an empty label value, which must be
+	// written, not dropped.
+	args := bulkSetNodeLabelsArgs{ClusterName: "alpha", Entries: []BulkSetNodeLabelsEntry{
+		{Nodes: []string{"worker-1", "worker-2", "missing"}, Labels: map[string]string{roleKey: "screening"}},
+		{Nodes: []string{"worker-3"}, Labels: map[string]string{roleKey: "multirack", "empty-ok": ""}},
+	}}
+
+	assertLabeled := func(t *testing.T) {
+		t.Helper()
+		want := map[string]map[string]string{
+			"worker-1": {"pool": "gpu", roleKey: "screening"},
+			"worker-2": {roleKey: "screening"},
+			"worker-3": {roleKey: "multirack", "empty-ok": ""},
+		}
+		for name, wantLabels := range want {
+			node, err := clientset.CoreV1().Nodes().Get(context.Background(), name, metaV1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get node %s: %v", name, err)
+			}
+			if !maps.Equal(node.Labels, wantLabels) {
+				t.Fatalf("node %s labels = %v, want %v", name, node.Labels, wantLabels)
+			}
+		}
+	}
+
+	// Fail-forward: the missing node fails alone, each entry's labels land
+	// on its own nodes.
+	result, err := executeBulkSetNodeLabels(t, activities, args)
+	if err != nil {
+		t.Fatalf("bulkSetNodeLabels() error = %v", err)
+	}
+	if len(result.Failures) != 1 || !strings.Contains(result.Failures["missing"], "not found") {
+		t.Fatalf("failures = %v, want only a not-found entry for %q", result.Failures, "missing")
+	}
+	assertLabeled(t)
+
+	// Idempotent: the rerun changes nothing and fails the same node.
+	result, err = executeBulkSetNodeLabels(t, activities, args)
+	if err != nil {
+		t.Fatalf("bulkSetNodeLabels() rerun error = %v", err)
+	}
+	if len(result.Failures) != 1 {
+		t.Fatalf("rerun failures = %v, want only the missing node", result.Failures)
+	}
+	assertLabeled(t)
+}
+
+func TestBulkSetNodeLabelsRejectsInvalidInput(t *testing.T) {
+	t.Parallel()
+
+	roleKey := "screentest.dgxc.nvidia.com/role"
+	entriesOverMax := make([]BulkSetNodeLabelsEntry, 2)
+	for i := range entriesOverMax {
+		nodes := make([]string, maxBulkNodes/2+1)
+		for j := range nodes {
+			nodes[j] = fmt.Sprintf("worker-%d-%d", i, j)
+		}
+		entriesOverMax[i] = BulkSetNodeLabelsEntry{Nodes: nodes, Labels: map[string]string{roleKey: "screening"}}
+	}
+
+	tests := []struct {
+		name    string
+		entries []BulkSetNodeLabelsEntry
+		wantErr string
+	}{
+		{
+			name:    "empty entries rejected",
+			entries: nil,
+			wantErr: "entries are required",
+		},
+		{
+			name:    "entry without nodes rejected",
+			entries: []BulkSetNodeLabelsEntry{{Labels: map[string]string{roleKey: "screening"}}},
+			wantErr: "nodes are required",
+		},
+		{
+			name:    "entry without labels rejected",
+			entries: []BulkSetNodeLabelsEntry{{Nodes: []string{"worker-1"}}},
+			wantErr: "entry 0 has no labels",
+		},
+		{
+			name:    "invalid label key rejected",
+			entries: []BulkSetNodeLabelsEntry{{Nodes: []string{"worker-1"}, Labels: map[string]string{"not a key": "x"}}},
+			wantErr: `entry 0 has an invalid label key "not a key"`,
+		},
+		{
+			name:    "invalid label value rejected",
+			entries: []BulkSetNodeLabelsEntry{{Nodes: []string{"worker-1"}, Labels: map[string]string{roleKey: strings.Repeat("x", 64)}}},
+			wantErr: "entry 0 has an invalid value for label",
+		},
+		{
+			name: "too many label keys rejected",
+			entries: func() []BulkSetNodeLabelsEntry {
+				labels := make(map[string]string, maxBulkLabelKeys+1)
+				for i := range maxBulkLabelKeys + 1 {
+					labels[fmt.Sprintf("key-%d", i)] = "v"
+				}
+				return []BulkSetNodeLabelsEntry{{Nodes: []string{"worker-1"}, Labels: labels}}
+			}(),
+			wantErr: "label keys, max",
+		},
+		{
+			name: "node in two entries rejected, never deduped",
+			entries: []BulkSetNodeLabelsEntry{
+				{Nodes: []string{"worker-1"}, Labels: map[string]string{roleKey: "screening"}},
+				{Nodes: []string{"worker-1"}, Labels: map[string]string{roleKey: "multirack"}},
+			},
+			wantErr: `node "worker-1" appears more than once`,
+		},
+		{
+			name:    "too many nodes across entries rejected",
+			entries: entriesOverMax,
+			wantErr: "too many nodes",
+		},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			activities := bulkTaintActivities(fake.NewSimpleClientset())
+			_, err := executeBulkSetNodeLabels(t, activities, bulkSetNodeLabelsArgs{ClusterName: "alpha", Entries: tt.entries})
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("bulkSetNodeLabels() error = %v, want error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestBulkSetNodeLabelsStarlarkBinding(t *testing.T) {
+	t.Parallel()
+
+	var gotArgs bulkSetNodeLabelsArgs
+
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(
+		func(_ context.Context, args bulkSetNodeLabelsArgs) (*bulkSetNodeLabelsResult, error) {
+			gotArgs = args
+			return &bulkSetNodeLabelsResult{Failures: map[string]string{"missing": "not found"}}, nil
+		},
+		activity.RegisterOptions{Name: ModuleName + "/bulk_set_node_labels"},
+	)
+
+	module := &Module{
+		config: &ModuleConfig{ClusterNames: []string{"cluster-a"}},
+		bulkSetNodeLabelsFn: temporalutil.NewExecuteActivityFunc[bulkSetNodeLabelsArgs, bulkSetNodeLabelsResult](
+			ModuleName, "bulk_set_node_labels", nil, temporalutil.DefaultFastTimeout,
+		),
+	}
+	scriptRuntime, session := nodeMutationScript(t, module, `
+    result = kubernetes.bulk_set_node_labels(["worker-1", "worker-2"], {"screentest.dgxc.nvidia.com/role": "screening"})
+    if len(result.failures) != 1 or result.failures["missing"] != "not found":
+        fail("expected the stubbed failure, got " + str(result.failures))
+`)
+
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		return executeNodeMutationScript(ctx, scriptRuntime, session)
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatalf("set node labels workflow error = %v", err)
+	}
+
+	if gotArgs.ClusterName != "cluster-a" {
+		t.Fatalf("ClusterName = %q, want the tenant's configured cluster", gotArgs.ClusterName)
+	}
+	if len(gotArgs.Entries) != 1 {
+		t.Fatalf("entries = %#v, want one entry", gotArgs.Entries)
+	}
+	entry := gotArgs.Entries[0]
+	if !slices.Equal(entry.Nodes, []string{"worker-1", "worker-2"}) ||
+		!maps.Equal(entry.Labels, map[string]string{"screentest.dgxc.nvidia.com/role": "screening"}) {
+		t.Fatalf("entry = %#v, want both workers with the role label", entry)
 	}
 }

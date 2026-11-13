@@ -74,6 +74,7 @@ type Module struct {
 	setNodeStatusConditionFn     temporalutil.ExecuteActivityFunc[setNodeStatusConditionArgs, setNodeStatusConditionResult]
 	removeNodeStatusConditionFn  temporalutil.ExecuteActivityFunc[removeNodeStatusConditionArgs, removeNodeStatusConditionResult]
 	setNodeLabelFn               temporalutil.ExecuteActivityFunc[setNodeLabelArgs, setNodeLabelResult]
+	bulkSetNodeLabelsFn          temporalutil.ExecuteActivityFunc[bulkSetNodeLabelsArgs, bulkSetNodeLabelsResult]
 	removeNodeLabelFn            temporalutil.ExecuteActivityFunc[removeNodeLabelArgs, removeNodeLabelResult]
 	bulkRemoveNodeLabelsFn       temporalutil.ExecuteActivityFunc[bulkRemoveNodeLabelsArgs, bulkRemoveNodeLabelsResult]
 	listCRsFn                    temporalutil.ExecuteActivityFunc[listCRsArgs, listCRsResult]
@@ -132,6 +133,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 	})
 	km.bulkAddTaintFn = temporalutil.RegisterActivity(w, ModuleName, "bulk_add_taint", acts.bulkAddTaint, bulkNodeMutationTimeout, bulkNodeMutationRetryPolicy)
 	km.bulkRemoveTaintFn = temporalutil.RegisterActivity(w, ModuleName, "bulk_remove_taint", acts.bulkRemoveTaint, bulkNodeMutationTimeout, bulkNodeMutationRetryPolicy)
+	km.bulkSetNodeLabelsFn = temporalutil.RegisterActivity(w, ModuleName, "bulk_set_node_labels", acts.bulkSetNodeLabels, bulkNodeMutationTimeout, bulkNodeMutationRetryPolicy)
 	km.removeTaintFn = temporalutil.RegisterActivity(w, ModuleName, "remove_taint", acts.removeTaint, temporalutil.DefaultFastTimeout)
 	km.uncordonFn = temporalutil.RegisterActivity(w, ModuleName, "uncordon", acts.uncordon, temporalutil.DefaultFastTimeout)
 	km.markCRCompleteFn = temporalutil.RegisterActivity(w, ModuleName, "mark_cr_complete", acts.markCRComplete, temporalutil.DefaultFastTimeout)
@@ -1043,6 +1045,19 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				return err
 			},
 		),
+		"bulk_set_node_labels": scriptrt.MakeStarFn(
+			"Set labels on the given nodes in one call: each requested key is written, other labels are never touched. The batch is not atomic and fails forward: per-node failures come back in the result while successes stand, with no rollback, and a node already carrying the requested values counts as success. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_set_node_labels([\"node-1\"], {\"screentest.dgxc.nvidia.com/role\": \"screening\"}); failed = result.failures.",
+			[]scriptrt.Param{
+				{Name: "nodes", Doc: "Names of the nodes to label. At most 1000 per call."},
+				{Name: "labels", Doc: "Labels set on every node (e.g. {\"screentest.dgxc.nvidia.com/role\": \"screening\"})."},
+			},
+			[]scriptrt.Return{
+				{Name: "result", Doc: "BulkNodeMutationResult with per-node failure reasons; nodes absent from it succeeded."},
+			},
+			func(ctx workflow.Context, nodes []string, nodeLabels map[string]string) (*BulkNodeMutationResult, error) {
+				return m.BulkSetNodeLabels(ctx, []BulkSetNodeLabelsEntry{{Nodes: nodes, Labels: nodeLabels}})
+			},
+		),
 		"remove_node_label": scriptrt.MakeStarFn(
 			"Remove a label from a Kubernetes Node. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
@@ -1908,6 +1923,27 @@ func (m *Module) BulkRemoveTaint(ctx workflow.Context, nodes []string, key strin
 		ClusterName: cluster,
 		Nodes:       nodes,
 		Key:         key,
+	}).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &BulkNodeMutationResult{Failures: result.Failures}, nil
+}
+
+// BulkSetNodeLabels writes each entry's labels on each of its nodes. The batch is
+// not atomic and can partially succeed: failures come back per node with no
+// rollback, and a node already carrying the requested values is a success.
+// The cluster is the tenant's single configured cluster. Backs the
+// bulk_set_node_labels builtin and is exported for the touchless kubernetes
+// platform.
+func (m *Module) BulkSetNodeLabels(ctx workflow.Context, entries []BulkSetNodeLabelsEntry) (*BulkNodeMutationResult, error) {
+	cluster, err := m.tenantClusterName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.bulkSetNodeLabelsFn(ctx, bulkSetNodeLabelsArgs{
+		ClusterName: cluster,
+		Entries:     entries,
 	}).Get(ctx)
 	if err != nil {
 		return nil, err
