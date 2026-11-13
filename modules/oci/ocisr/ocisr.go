@@ -15,6 +15,7 @@ import (
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/log"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 
@@ -52,6 +53,7 @@ func (mc ModuleConfig) Validate() error {
 type Module struct {
 	store Store
 
+	observeTerminationFn         temporalutil.ExecuteActivityFunc[observeTerminationArgs, observeTerminationResult]
 	createIncidentFn             temporalutil.ExecuteActivityFunc[createIncidentArgs, createIncidentResult]
 	closeIncidentFn              temporalutil.ExecuteActivityFunc[closeIncidentArgs, closeIncidentResult]
 	fetchIncidentsFromOciFn      temporalutil.ExecuteActivityFunc[fetchIncidentsFromOciArgs, fetchIncidentsFromOciResult]
@@ -86,6 +88,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, sig *signalstore.Module, pool 
 		store: s,
 	}
 
+	m.observeTerminationFn = temporalutil.RegisterActivity(w, ModuleName, "observe_termination", (&terminationObservationStore{pool: pool}).Observe, temporalutil.DefaultFastTimeout)
 	m.createIncidentFn = temporalutil.RegisterActivity(w, ModuleName, "create_incident", activities.createIncident, temporalutil.DefaultFastTimeout)
 	m.closeIncidentFn = temporalutil.RegisterActivity(w, ModuleName, "close_incident", activities.closeIncident, temporalutil.DefaultFastTimeout)
 	m.fetchIncidentsFromOciFn = temporalutil.RegisterActivity(w, ModuleName, "fetch_incidents_from_oci", activities.fetchIncidentsFromOci, temporalutil.Timeout{
@@ -118,6 +121,18 @@ func (m *Module) StarTypes() []scriptrt.StarType {
 
 func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDict {
 	return scriptrt.StarDict{
+		"observe_termination": scriptrt.MakeStarFn(
+			"Persist a verified lifecycle observation and measure the uninterrupted observed termination period.",
+			[]scriptrt.Param{{Name: "instance_id", Doc: "The verified immutable instance identity."}, {Name: "state", Doc: "The verified lifecycle, or UNKNOWN for an unavailable read."}, {Name: "observed_at", Doc: "The observation timestamp in RFC3339 format."}},
+			[]scriptrt.Return{{Name: "observation", Doc: "The first observation time and observed elapsed seconds."}},
+			func(ctx workflow.Context, instanceID, state, observedAt string) (map[string]any, error) {
+				r, err := m.observeTerminationFn(ctx, observeTerminationArgs{InstanceID: instanceID, State: state, ObservedAt: observedAt}).Get(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"elapsed_seconds": r.ElapsedSeconds, "first_seen": r.FirstSeen}, nil
+			},
+		),
 		"create_request": scriptrt.MakeStarFn(
 			"Create a new OCI support request.",
 			[]scriptrt.Param{

@@ -512,3 +512,16 @@ func jsonValue(t *testing.T, value any) json.RawMessage {
 	}
 	return raw
 }
+
+func TestValidateCollectionRejectsReservedPrefixAsNonRetryable(t *testing.T) {
+	for _, name := range []string{"_oci-termination-observations", "_"} {
+		err := validateCollection(name)
+		var app *temporal.ApplicationError
+		if !errors.As(err, &app) || !app.NonRetryable() || app.Type() != "InvalidArgument" {
+			t.Fatalf("collection %q: error=%v", name, err)
+		}
+	}
+	if err := validateCollection("team-notes"); err != nil {
+		t.Fatalf("ordinary collection rejected: %v", err)
+	}
+}
