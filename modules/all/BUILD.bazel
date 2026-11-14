@@ -46,6 +46,7 @@ go_library(
         "//modules/nebius",
         "//modules/nexus",
         "//modules/nico",
+        "//modules/nicoadmin",
         "//modules/noderegistry",
         "//modules/noderegistry/scriptnoderegistrypopulator",
         "//modules/noderegistry/syncnoderegistry",

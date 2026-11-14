@@ -46,6 +46,9 @@ type Module struct {
 	resolveClient           func(string) (RPCClient, error)
 	routeDataHall           common.DataHallRouter
 	requestTimeout          time.Duration
+	activityModule          string
+	activityPrefix          string
+	functionNamespace       string
 }
 
 // NewModule registers every one-request, one-response RPC from the schema used
@@ -69,6 +72,9 @@ func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), r
 		resolveClient:           resolveClient,
 		routeDataHall:           routeDataHall,
 		requestTimeout:          defaultRequestTimeout,
+		activityModule:          activityModuleName,
+		activityPrefix:          activityNamePrefix,
+		functionNamespace:       "nico.grpc",
 	}
 
 	for _, option := range opts {
@@ -94,8 +100,8 @@ func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), r
 			spec: spec,
 			execute: temporalutil.RegisterActivity(
 				w,
-				activityModuleName,
-				activityNamePrefix+spec.Name,
+				m.activityModule,
+				m.activityPrefix+spec.Name,
 				handler,
 				temporalutil.DefaultFastTimeout,
 				temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: 1}),
@@ -157,7 +163,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 
 func (m *Module) methodFunction(binding methodBinding) any {
 	return common.NewActivityFunctionForStarlark(
-		"nico.grpc."+binding.spec.Name,
+		m.functionNamespace+"."+binding.spec.Name,
 		m.catalog.Wrap(binding.spec.NewRequest()),
 		m.catalog.Wrap(binding.spec.NewResponse()),
 		func(ctx workflow.Context, request gen.Message, dataHall string, retry starlark.Value) (gen.Message, error) {
@@ -165,7 +171,7 @@ func (m *Module) methodFunction(binding methodBinding) any {
 			// the protobuf descriptor must still match this RPC's request.
 			actual := request.ProtobufMessage().ProtoReflect().Descriptor().FullName()
 			if string(actual) != binding.spec.InputType {
-				return nil, fmt.Errorf("nico.grpc.%s: request must be %s, got %s", binding.spec.Name, binding.spec.InputType, actual)
+				return nil, fmt.Errorf("%s.%s: request must be %s, got %s", m.functionNamespace, binding.spec.Name, binding.spec.InputType, actual)
 			}
 
 			return m.execute(ctx, binding, request, dataHall, retry)
@@ -196,8 +202,9 @@ func (m *Module) execute(ctx workflow.Context, binding methodBinding, request ge
 		return nil, err
 	}
 
-	// Existing histories scheduled directly, without a route SideEffect.
-	if workflow.GetVersion(ctx, "nico-grpc-record-data-hall", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+	// Only nico.grpc has histories from before route recording. New module
+	// namespaces always record their route, independent of that legacy version.
+	if m.functionNamespace != "nico.grpc" || workflow.GetVersion(ctx, "nico-grpc-record-data-hall", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
 		dataHall, err = m.routeDataHall(ctx, dataHall)
 		if err != nil {
 			return nil, err
