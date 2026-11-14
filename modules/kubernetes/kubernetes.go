@@ -1175,6 +1175,17 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}, nil
 			},
 		),
+		"tenant_pod_handle": scriptrt.MakeStarFn(
+			"Create a PodHandle for an existing pod. The cluster is the tenant's single configured cluster, never a parameter. Use pod_handle to name a cluster explicitly. Example: pod = kubernetes.tenant_pod_handle(\"veracity\", \"veracity-home-0\"); result = kubernetes.exec_in_pod(pod, \"nvidia-smi\").",
+			[]scriptrt.Param{
+				{Name: "namespace", Doc: "The namespace of the pod."},
+				{Name: "pod_name", Doc: "The name of the pod."},
+			},
+			[]scriptrt.Return{
+				{Name: "pod", Doc: "PodHandle for use with exec, delete_pod, and describe_pod."},
+			},
+			m.TenantPodHandle,
+		),
 		"exec_in_pod": scriptrt.MakeStarFn(
 			"Execute a command in a running pod. Returns stdout, stderr, and exit code.",
 			[]scriptrt.Param{
@@ -1852,6 +1863,22 @@ func sessionPodDetailFromPod(p *coreV1.Pod) *SessionPodDetail {
 		Image:      image,
 		CreatedAt:  p.CreationTimestamp.Time,
 	}
+}
+
+// TenantPodHandle builds a handle for an existing pod on the tenant's single
+// configured cluster. No allowlist check: the name comes from the same config
+// the allowlist reads. Exported for the future touchless KubernetesAPI slice;
+// the tenant_pod_handle builtin binds it.
+func (m *Module) TenantPodHandle(ctx workflow.Context, namespace, podName string) (*PodHandle, error) {
+	cluster, err := m.tenantClusterName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &PodHandle{
+		PodName:   podName,
+		Cluster:   cluster,
+		Namespace: namespace,
+	}, nil
 }
 
 // tenantClusterName resolves the tenant's single cluster without a caller
