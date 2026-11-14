@@ -55,6 +55,7 @@ type Module struct {
 	markCRCompleteFn             temporalutil.ExecuteActivityFunc[markCRCompleteArgs, markCRCompleteResult]
 	updateCRStatusFn             temporalutil.ExecuteActivityFunc[updateCRStatusArgs, updateCRStatusResult]
 	getCRStatusFn                temporalutil.ExecuteActivityFunc[getCRStatusArgs, getCRStatusResult]
+	completeValidationJobFn      temporalutil.ExecuteActivityFunc[completeValidationJobArgs, completeValidationJobResult]
 	getCRFn                      temporalutil.ExecuteActivityFunc[getCRArgs, getCRResult]
 	setCRStatusConditionFn       temporalutil.ExecuteActivityFunc[setCRStatusConditionArgs, setCRStatusConditionResult]
 	updateCRMetadataFn           temporalutil.ExecuteActivityFunc[updateCRMetadataArgs, updateCRMetadataResult]
@@ -139,6 +140,7 @@ func NewModule(mc *ModuleConfig, w worker.Worker, s store.Store, executeWorkflow
 	km.markCRCompleteFn = temporalutil.RegisterActivity(w, ModuleName, "mark_cr_complete", acts.markCRComplete, temporalutil.DefaultFastTimeout)
 	km.updateCRStatusFn = temporalutil.RegisterActivity(w, ModuleName, "update_cr_status", acts.updateCRStatus, temporalutil.DefaultFastTimeout)
 	km.getCRStatusFn = temporalutil.RegisterActivity(w, ModuleName, "get_cr_status", acts.getCRStatus, temporalutil.DefaultFastTimeout)
+	km.completeValidationJobFn = temporalutil.RegisterActivity(w, ModuleName, "complete_validation_job", acts.completeValidationJob, temporalutil.DefaultFastTimeout, temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: 1}))
 	km.getCRFn = temporalutil.RegisterActivity(w, ModuleName, "get_cr", acts.getCR, temporalutil.DefaultFastTimeout)
 	km.setCRStatusConditionFn = temporalutil.RegisterActivity(w, ModuleName, "set_cr_status_condition", acts.setCRStatusCondition, temporalutil.DefaultFastTimeout)
 	km.updateCRMetadataFn = temporalutil.RegisterActivity(w, ModuleName, "update_cr_metadata", acts.updateCRMetadata, temporalutil.DefaultFastTimeout)
@@ -502,6 +504,29 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}
 
 				return nil
+			},
+		),
+		"complete_validation_job": scriptrt.MakeStarFn(
+			"Complete the current suspended NVSentinel NRO Job after target-node DCGM success. Requires the saved request UID and provider Job name. Does not start pods or change ValidationRequest status.",
+			[]scriptrt.Param{
+				{Name: "cluster", Doc: "Configured cluster name."},
+				{Name: "request_name", Doc: "ValidationRequest name."},
+				{Name: "request_uid", Doc: "Expected ValidationRequest UID."},
+				{Name: "node_name", Doc: "Node validated by the external test."},
+				{Name: "namespace", Doc: "Configured validation provider Job namespace."},
+				{Name: "expected_job_name", Doc: "Current attempt objectName saved from ValidationRequest before external validation."},
+				{Name: "succeeded", Doc: "True for success; False for failure."},
+			},
+			[]scriptrt.Return{{Name: "job_name", Doc: "Completed provider Job name."}},
+			func(ctx workflow.Context, cluster, requestName, requestUID, nodeName, namespace, expectedJobName string, succeeded bool) (string, error) {
+				if err := m.config.validateClusterAllowedInWorkflow(ctx, cluster); err != nil {
+					return "", err
+				}
+				result, err := m.completeValidationJobFn(ctx, completeValidationJobArgs{ClusterName: cluster, RequestName: requestName, RequestUID: requestUID, NodeName: nodeName, Namespace: namespace, ExpectedJobName: expectedJobName, Succeeded: succeeded}).Get(ctx)
+				if err != nil {
+					return "", err
+				}
+				return result.JobName, nil
 			},
 		),
 		"get_cr": scriptrt.MakeStarFn(
