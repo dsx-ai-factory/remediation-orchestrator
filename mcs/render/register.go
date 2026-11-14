@@ -19,6 +19,5 @@ func RegisterDefaults(cluster *mcs.ClusterState) {
 	cluster.RegisterRenderer(mcs.ActionSlurmReasonUpdate, slurmUpdate)
 	cluster.RegisterRenderer(mcs.ActionDCGMIDiag, dcgmiDiag)
 	cluster.RegisterRenderer(mcs.ActionGPUReset, gpuReset)
-	cluster.RegisterFallbackRenderer(veracity)
 	cluster.RegisterFallbackRenderer(passthrough)
 }

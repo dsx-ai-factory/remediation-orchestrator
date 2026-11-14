@@ -20,7 +20,7 @@ const (
 	// OutcomeOverride: served by an explicit per-command renderer callback.
 	// Custom responses are not assumed to model the command faithfully.
 	OutcomeOverride CommandOutcome = "override"
-	// OutcomeFallback: served by a fallback renderer (passthrough/veracity) --
+	// OutcomeFallback: served by a fallback renderer (passthrough) --
 	// a generic synthetic answer, not state-driven. These are the prime
 	// candidates for harvesting real samples.
 	OutcomeFallback CommandOutcome = "fallback"

@@ -34,9 +34,6 @@ type RenderContext struct {
 	nodesSnapshot        func() []NodeState
 	nodesPage            func(string, int) ([]NodeState, int)
 	reservationsSnapshot func() []Reservation
-	recordVeracityUpload func(string, VeracityUploadRecord)
-	lookupVeracityUpload func(string) (VeracityUploadRecord, bool)
-	uploadToObjectStore  func(string, []byte) error
 	ClusterID            string
 	Scenario             *Scenario
 	Event                Event
@@ -44,40 +41,6 @@ type RenderContext struct {
 	Action               ActionResult
 	Now                  time.Time
 	ControllersDown      bool
-}
-
-// RecordVeracityUpload stores a veracity submit's outcome via a closure
-// injected at RenderContext construction, since renderers only ever see
-// RenderContext, never *ClusterState directly. Nil-checked because a
-// zero-value RenderContext (e.g. in a test) is otherwise a valid, harmless
-// no-op rather than a panic.
-func (c RenderContext) RecordVeracityUpload(runID string, record VeracityUploadRecord) {
-	if c.recordVeracityUpload == nil {
-		return
-	}
-	c.recordVeracityUpload(runID, record)
-}
-
-// LookupVeracityUpload returns the previously recorded outcome for runID
-// via a closure injected at RenderContext construction, so a status poll
-// can report a submit's outcome without recomputing it from current fault
-// state. The bool reports whether an outcome has been recorded yet.
-func (c RenderContext) LookupVeracityUpload(runID string) (VeracityUploadRecord, bool) {
-	if c.lookupVeracityUpload == nil {
-		return VeracityUploadRecord{}, false
-	}
-	return c.lookupVeracityUpload(runID)
-}
-
-// UploadToObjectStore returns the exact ErrObjectStoreUploaderNotConfigured
-// value ClusterState.UploadToObjectStore returns, rather than a distinct
-// sentinel, so a single errors.Is check covers both a nil closure (test
-// RenderContext) and a ClusterState with no uploader configured.
-func (c RenderContext) UploadToObjectStore(key string, data []byte) error {
-	if c.uploadToObjectStore == nil {
-		return ErrObjectStoreUploaderNotConfigured
-	}
-	return c.uploadToObjectStore(key, data)
 }
 
 func (c RenderContext) Nodes() []NodeState {
@@ -208,9 +171,6 @@ func (c *ClusterState) renderContextLocked(event Event, result ActionResult, now
 		nodesSnapshot:        sync.OnceValue(c.ListNodes),
 		nodesPage:            c.ListNodesPage,
 		reservationsSnapshot: sync.OnceValue(c.reservationsSnapshot),
-		recordVeracityUpload: c.RecordVeracityUpload,
-		lookupVeracityUpload: c.LookupVeracityUpload,
-		uploadToObjectStore:  c.UploadToObjectStore,
 		ClusterID:            c.clusterID,
 		Scenario:             scenario,
 		Event:                event,
