@@ -25,8 +25,9 @@ import (
 )
 
 const (
-	activityModuleName    = "nico"
-	activityNamePrefix    = "grpc/"
+	// nicoNamespace is the original nico.grpc catalog. Its activities keep the
+	// nico/grpc/<method> names that existing workflow histories reference.
+	nicoNamespace         = "nico.grpc"
 	defaultRequestTimeout = 30 * time.Second
 )
 
@@ -46,9 +47,7 @@ type Module struct {
 	resolveClient           func(string) (RPCClient, error)
 	routeDataHall           common.DataHallRouter
 	requestTimeout          time.Duration
-	activityModule          string
-	activityPrefix          string
-	functionNamespace       string
+	namespace               string
 }
 
 // NewModule registers every one-request, one-response RPC from the schema used
@@ -72,9 +71,7 @@ func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), r
 		resolveClient:           resolveClient,
 		routeDataHall:           routeDataHall,
 		requestTimeout:          defaultRequestTimeout,
-		activityModule:          activityModuleName,
-		activityPrefix:          activityNamePrefix,
-		functionNamespace:       "nico.grpc",
+		namespace:               nicoNamespace,
 	}
 
 	for _, option := range opts {
@@ -87,6 +84,12 @@ func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), r
 
 	m.catalog = bindings.NewCatalog(m.methodSpecs)
 	m.bindings = make([]methodBinding, 0, len(m.methodSpecs))
+	// nico.grpc keeps its nico/grpc/<method> activity names; other namespaces
+	// register <namespace>/<method>.
+	activityModule, activityPrefix := m.namespace, ""
+	if m.namespace == nicoNamespace {
+		activityModule, activityPrefix = "nico", "grpc/"
+	}
 	for _, spec := range m.methodSpecs {
 		handler := func(ctx context.Context, args activityRequest) (*activityResponse, error) {
 			client, err := m.resolveClient(args.DataHall)
@@ -100,8 +103,8 @@ func NewModule(w worker.Worker, resolveClient func(string) (RPCClient, error), r
 			spec: spec,
 			execute: temporalutil.RegisterActivity(
 				w,
-				m.activityModule,
-				m.activityPrefix+spec.Name,
+				activityModule,
+				activityPrefix+spec.Name,
 				handler,
 				temporalutil.DefaultFastTimeout,
 				temporalutil.WithActivityRetryPolicy(&temporal.RetryPolicy{MaximumAttempts: 1}),
@@ -163,7 +166,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 
 func (m *Module) methodFunction(binding methodBinding) any {
 	return common.NewActivityFunctionForStarlark(
-		m.functionNamespace+"."+binding.spec.Name,
+		m.namespace+"."+binding.spec.Name,
 		m.catalog.Wrap(binding.spec.NewRequest()),
 		m.catalog.Wrap(binding.spec.NewResponse()),
 		func(ctx workflow.Context, request gen.Message, dataHall string, retry starlark.Value) (gen.Message, error) {
@@ -171,7 +174,7 @@ func (m *Module) methodFunction(binding methodBinding) any {
 			// the protobuf descriptor must still match this RPC's request.
 			actual := request.ProtobufMessage().ProtoReflect().Descriptor().FullName()
 			if string(actual) != binding.spec.InputType {
-				return nil, fmt.Errorf("%s.%s: request must be %s, got %s", m.functionNamespace, binding.spec.Name, binding.spec.InputType, actual)
+				return nil, fmt.Errorf("%s.%s: request must be %s, got %s", m.namespace, binding.spec.Name, binding.spec.InputType, actual)
 			}
 
 			return m.execute(ctx, binding, request, dataHall, retry)
@@ -204,7 +207,7 @@ func (m *Module) execute(ctx workflow.Context, binding methodBinding, request ge
 
 	// Only nico.grpc has histories from before route recording. New module
 	// namespaces always record their route, independent of that legacy version.
-	if m.functionNamespace != "nico.grpc" || workflow.GetVersion(ctx, "nico-grpc-record-data-hall", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
+	if m.namespace != nicoNamespace || workflow.GetVersion(ctx, "nico-grpc-record-data-hall", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
 		dataHall, err = m.routeDataHall(ctx, dataHall)
 		if err != nil {
 			return nil, err

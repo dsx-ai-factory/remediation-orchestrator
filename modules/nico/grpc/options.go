@@ -33,9 +33,7 @@ func WithServiceMetadata(serviceName, sourceRevision string, skippedStreamingMet
 // Generated message types keep their canonical nico.grpc names and Go identities.
 func WithTopLevelNamespace(name string) ModuleOption {
 	return func(module *Module) {
-		module.activityModule = name
-		module.activityPrefix = ""
-		module.functionNamespace = name
+		module.namespace = name
 	}
 }
 
