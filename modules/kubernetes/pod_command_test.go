@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -323,5 +324,133 @@ func TestModuleTenantPodHandleResolvesTheCluster(t *testing.T) {
 				t.Fatalf("TenantPodHandle() cluster = %q, want %q", got.Cluster, tt.wantCluster)
 			}
 		})
+	}
+}
+
+func TestKillablePodScriptRecordsTheCommandPid(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
+	// The payload prints its own pid; after the exec chain it must equal the recorded one.
+	script := killablePodScript(pidFile, podShellCommand("echo $$", nil), map[string]string{"MARKER": "yes"})
+	cmd := exec.Command("/bin/sh", "-s")
+	cmd.Stdin = strings.NewReader(script)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("killable script failed: %v: %s", err, output)
+	}
+	recorded, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("pid file was not written: %v", err)
+	}
+	if got, want := strings.TrimSpace(string(output)), strings.TrimSpace(string(recorded)); got != want {
+		t.Fatalf("command pid = %s, recorded pid = %s", got, want)
+	}
+	if !strings.Contains(script, "export MARKER") {
+		t.Fatalf("environment exports missing from script:\n%s", script)
+	}
+}
+
+func TestKillPodCommandKillsTheRecordedProcess(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
+	victim := exec.Command("/bin/sh", "-s")
+	victim.Stdin = strings.NewReader(killablePodScript(pidFile, podShellCommand("sleep 30", nil), nil))
+	if err := victim.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- victim.Wait() }()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(pidFile); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("pid file never appeared")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	kill := killPodCommand(pidFile, false)
+	if output, err := exec.Command(kill[0], kill[1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("kill command failed: %v: %s", err, output)
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the command exited cleanly; the kill never landed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command survived the kill")
+	}
+	if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
+		t.Fatalf("pid file was not removed: %v", err)
+	}
+
+	group := strings.Join(killPodCommand(pidFile, false), " ")
+	spare := strings.Join(killPodCommand(pidFile, true), " ")
+	if !strings.Contains(group, `"-$pid"`) {
+		t.Fatalf("group kill missing from %q", group)
+	}
+	if strings.Contains(spare, `"-$pid"`) {
+		t.Fatalf("keep_descendants_alive still kills the group: %q", spare)
+	}
+}
+
+func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
+	commands := make(chan []string, 4)
+	var execs atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The TTL-validation GET also lands here; only exec requests carry a command.
+		if cmd := r.URL.Query()["command"]; len(cmd) > 0 {
+			commands <- cmd
+			if execs.Add(1) == 1 {
+				// Outlast the client's user timeout so the deadline fires mid-exec.
+				time.Sleep(time.Second)
+			}
+		}
+		http.Error(w, "test stops before SPDY upgrade", http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+
+	activities := NewActivities(writeTestKubeconfig(t, server.URL))
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivity(activities.execInPod)
+	_, err := env.ExecuteActivity(activities.execInPod, execInPodArgs{
+		ClusterName: "test", Namespace: "default", PodName: "example",
+		Command: "sleep 600", Timeout: 500 * time.Millisecond, KillOnTimeout: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "user timeout expired") {
+		t.Fatalf("error = %v, want the user timeout", err)
+	}
+
+	var first, kill []string
+	select {
+	case first = <-commands:
+	default:
+		t.Fatal("the exec never reached the API server")
+	}
+	select {
+	case kill = <-commands:
+	default:
+		t.Fatal("the timeout produced no kill exec")
+	}
+	if !reflect.DeepEqual(first, []string{"/bin/sh", "-s"}) {
+		t.Fatalf("killable exec command = %q, want a stdin script", first)
+	}
+	killScript := strings.Join(kill, " ")
+	if !strings.Contains(killScript, "kill") || !strings.Contains(killScript, "/tmp/.maestro-exec-") {
+		t.Fatalf("kill exec = %q, want a kill of the recorded pid", killScript)
+	}
+}
+
+func TestCapOutputFlagsTheCut(t *testing.T) {
+	if got, truncated := capOutput("small"); got != "small" || truncated {
+		t.Fatalf("capOutput(small) = %q, %v", got, truncated)
+	}
+	big := strings.Repeat("x", defaultMaxLogBytes+1)
+	got, truncated := capOutput(big)
+	if len(got) != defaultMaxLogBytes || !truncated {
+		t.Fatalf("capOutput(big) length = %d, truncated = %v", len(got), truncated)
 	}
 }

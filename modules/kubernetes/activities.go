@@ -1962,13 +1962,95 @@ type (
 		Env       map[string]string
 		Container string
 		Timeout   time.Duration
+		// The exec API severs the stream on timeout but leaves the remote command running;
+		// this records the command's pid and kills it with a second exec when the timeout fires.
+		KillOnTimeout bool
+		// Spare processes the command spawned when the timeout kill fires: signal only the
+		// recorded pid, never its process group.
+		KeepDescendantsAlive bool
 	}
 	execInPodResult struct {
 		ExitCode int
 		Stdout   string
 		Stderr   string
+		// The stream was cut at the output cap; the tail is lost, not pending.
+		StdoutTruncated bool
+		StderrTruncated bool
 	}
 )
+
+// execPidFileSanitizer keeps pid-file names to one shell-safe token so the path never needs
+// quoting inside the kill script.
+var execPidFileSanitizer = regexp.MustCompile(`[^A-Za-z0-9-]`)
+
+// execPidFile gives each attempt its own record so a kill never signals a pid recorded by an
+// earlier attempt whose process has already exited and been recycled.
+func execPidFile(info activity.Info) string {
+	return fmt.Sprintf("/tmp/.maestro-exec-%s-%s-%d.pid",
+		execPidFileSanitizer.ReplaceAllString(info.WorkflowExecution.RunID, ""),
+		execPidFileSanitizer.ReplaceAllString(info.ActivityID, ""),
+		info.Attempt)
+}
+
+// killablePodScript records the shell's pid before podEnvScript's exec replaces the shell with
+// the command, so the recorded pid IS the command's. Riding stdin keeps the path off the exec URL.
+func killablePodScript(pidFile string, cmd []string, env map[string]string) string {
+	return fmt.Sprintf("echo \"$$\" > %s\n", shellquote.Quote(pidFile)) + podEnvScript(cmd, env)
+}
+
+// killPodCommand signals what the pid file records, then removes the record. The group form
+// takes the command's same-group children with it; the fallback covers a command that never
+// became a group leader. A run the command detached into a new session left the group and is
+// deliberately out of reach.
+func killPodCommand(pidFile string, keepDescendantsAlive bool) []string {
+	signal := `kill -- "-$pid" 2>/dev/null || kill -- "$pid" 2>/dev/null`
+	if keepDescendantsAlive {
+		signal = `kill -- "$pid" 2>/dev/null`
+	}
+	file := shellquote.Quote(pidFile)
+	return []string{
+		"/bin/sh", "-c",
+		fmt.Sprintf(`pid=$(cat %s 2>/dev/null); rm -f %s; [ -n "$pid" ] && { %s; }; true`, file, file, signal),
+	}
+}
+
+// capOutput cuts a stream at the cap that guards worker memory and the Temporal payload limit.
+// The flag is the caller's only sign the tail is gone.
+func capOutput(s string) (string, bool) {
+	if len(s) > defaultMaxLogBytes {
+		return s[:defaultMaxLogBytes], true
+	}
+	return s, false
+}
+
+// killExpiredExec is the timeout kill: a short second exec in the same container. Best effort —
+// the pod may be gone, which is its own kind of success.
+func (a *Activities) killExpiredExec(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, container, pidFile string) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	req := clientset.CoreV1().RESTClient().Post().
+		Resource("pods").
+		Name(args.PodName).
+		Namespace(args.Namespace).
+		SubResource("exec").
+		VersionedParams(&coreV1.PodExecOptions{
+			Container: container,
+			Command:   killPodCommand(pidFile, args.KeepDescendantsAlive),
+			Stdout:    true,
+			Stderr:    true,
+		}, scheme.ParameterCodec)
+
+	executor, err := remotecommand.NewSPDYExecutor(restCfg, "POST", req.URL())
+	if err == nil {
+		var stdout, stderr bytes.Buffer
+		err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr})
+	}
+	if err != nil {
+		activity.GetLogger(ctx).Warn("timeout kill in pod failed; the command may still be running",
+			"pod", args.PodName, "error", err)
+	}
+}
 
 // execInPod runs a command inside an existing running pod using the Kubernetes exec API.
 // Supports a user-specified timeout and sends heartbeats to Temporal for long-running commands.
@@ -1996,6 +2078,9 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 			nonRetryableErrorTypeUserTimeout,
 			fmt.Errorf("exec timed out after %v", args.Timeout))
 	}
+
+	// The kill must outlive the deadline that triggers it, so it runs on the pre-timeout context.
+	killCtx := context.WithoutCancel(ctx)
 
 	// Apply remaining user timeout as context deadline
 	if args.Timeout > 0 {
@@ -2037,7 +2122,12 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 
 	cmd := podShellCommand(args.Command, args.Args)
 	var stdin *strings.Reader
-	if len(env) > 0 {
+	pidFile := ""
+	if args.KillOnTimeout {
+		pidFile = execPidFile(activityInfo)
+		stdin = strings.NewReader(killablePodScript(pidFile, cmd, env))
+		cmd = []string{"/bin/sh", "-s"}
+	} else if len(env) > 0 {
 		stdin = strings.NewReader(podEnvScript(cmd, env))
 		cmd = []string{"/bin/sh", "-s"}
 	}
@@ -2088,22 +2178,17 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	}
 	err = executor.StreamWithContext(ctx, streamOpts)
 
-	stdoutStr := stdout.String()
-	if len(stdoutStr) > defaultMaxLogBytes {
-		stdoutStr = stdoutStr[:defaultMaxLogBytes]
-	}
-	stderrStr := stderr.String()
-	if len(stderrStr) > defaultMaxLogBytes {
-		stderrStr = stderrStr[:defaultMaxLogBytes]
-	}
-
-	result := &execInPodResult{
-		Stdout: stdoutStr,
-		Stderr: stderrStr,
-	}
+	result := &execInPodResult{}
+	result.Stdout, result.StdoutTruncated = capOutput(stdout.String())
+	result.Stderr, result.StderrTruncated = capOutput(stderr.String())
 
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) && args.Timeout > 0 {
+		// The transport reports an expired deadline as an i/o timeout as often as it wraps
+		// context.DeadlineExceeded, so the context is the authority on whose timeout fired.
+		if args.Timeout > 0 && (errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)) {
+			if args.KillOnTimeout && pidFile != "" {
+				a.killExpiredExec(killCtx, restCfg, clientset, args, container, pidFile)
+			}
 			return nil, temporal.NewNonRetryableApplicationError(
 				"user timeout expired during exec",
 				nonRetryableErrorTypeUserTimeout,

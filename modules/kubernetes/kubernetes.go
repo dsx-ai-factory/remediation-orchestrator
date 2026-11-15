@@ -5,8 +5,10 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1195,11 +1197,14 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "timeout", Doc: "Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m.", Optional: true, Default: "5m"},
 				{Name: "env", Doc: "Environment variables as a dict. Values may use {secret:NAME} placeholders. Names must be shell identifiers.", Optional: true, Default: map[string]string{}},
 				{Name: "container", Doc: "Container to exec into. Defaults to 'executor', the create_pod container name.", Optional: true, Default: defaultExecutorContainerName},
+				{Name: "maximum_attempts", Doc: "Maximum Temporal activity attempts. Zero keeps the module default of retrying until the timeout; one disables retries. Each retry re-runs the whole command.", Optional: true, Default: 0},
+				{Name: "kill_on_timeout", Doc: "Kill the command in the pod when the timeout expires. Off by default: the stream is severed and the command keeps running with no handle.", Optional: true, Default: false},
+				{Name: "keep_descendants_alive", Doc: "With kill_on_timeout, signal only the command's process on timeout, leaving processes it spawned in its group running.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
-				{Name: "result", Doc: "ExecResult with exit_code, stdout, and stderr."},
+				{Name: "result", Doc: "ExecResult with exit_code, stdout, stderr, stdout_truncated, and stderr_truncated."},
 			},
-			func(ctx workflow.Context, pod *PodHandle, command string, args []string, timeoutStr string, env map[string]string, container string) (*ExecResult, error) {
+			func(ctx workflow.Context, pod *PodHandle, command string, args []string, timeoutStr string, env map[string]string, container string, maximumAttempts int, killOnTimeout, keepDescendantsAlive bool) (*ExecResult, error) {
 				timeout, err := time.ParseDuration(timeoutStr)
 				if err != nil {
 					return nil, fmt.Errorf("invalid timeout duration %q: %w", timeoutStr, err)
@@ -1210,6 +1215,16 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				if container == "" {
 					return nil, fmt.Errorf("container must be a non-empty container name")
 				}
+				if maximumAttempts < 0 {
+					return nil, errors.New("maximum_attempts must not be negative")
+				}
+				if maximumAttempts > math.MaxInt32 {
+					return nil, fmt.Errorf("maximum_attempts must not exceed %d", math.MaxInt32)
+				}
+				if keepDescendantsAlive && !killOnTimeout {
+					// A silent no-op would read as "my descendants are safe" while nothing kills at all.
+					return nil, errors.New("keep_descendants_alive requires kill_on_timeout")
+				}
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, pod.Cluster); validationErr != nil {
 					return nil, validationErr
 				}
@@ -1218,24 +1233,41 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					ctx = secrets.Provide(ctx, secretNames)
 				}
 
+				var opts []temporalutil.ActivityOption
+				if maximumAttempts > 0 {
+					opts = append(opts, func(activityOptions *workflow.ActivityOptions) {
+						// Copy the registered policy so the non-retryable error types survive.
+						policy := temporal.RetryPolicy{}
+						if activityOptions.RetryPolicy != nil {
+							policy = *activityOptions.RetryPolicy
+						}
+						policy.MaximumAttempts = int32(maximumAttempts)
+						activityOptions.RetryPolicy = &policy
+					})
+				}
+
 				result, err := m.execInPodFn(ctx, execInPodArgs{
-					ClusterName: pod.Cluster,
-					Namespace:   pod.Namespace,
-					PodName:     pod.PodName,
-					Command:     command,
-					Args:        args,
-					Env:         env,
-					Container:   container,
-					Timeout:     timeout,
-				}).Get(ctx)
+					ClusterName:          pod.Cluster,
+					Namespace:            pod.Namespace,
+					PodName:              pod.PodName,
+					Command:              command,
+					Args:                 args,
+					Env:                  env,
+					Container:            container,
+					Timeout:              timeout,
+					KillOnTimeout:        killOnTimeout,
+					KeepDescendantsAlive: keepDescendantsAlive,
+				}, opts...).Get(ctx)
 				if err != nil {
 					return nil, fmt.Errorf("failed to exec in pod %s: %w", pod.PodName, err)
 				}
 
 				return &ExecResult{
-					ExitCode: result.ExitCode,
-					Stdout:   result.Stdout,
-					Stderr:   result.Stderr,
+					ExitCode:        result.ExitCode,
+					Stdout:          result.Stdout,
+					Stderr:          result.Stderr,
+					StdoutTruncated: result.StdoutTruncated,
+					StderrTruncated: result.StderrTruncated,
 				}, nil
 			},
 		),
@@ -1741,16 +1773,20 @@ func (p *PodHandle) Attrs() scriptrt.StarDict {
 
 // ExecResult is the Starlark-exposed result type for kubernetes.exec_in_pod().
 type ExecResult struct {
-	ExitCode int
-	Stdout   string
-	Stderr   string
+	ExitCode        int
+	Stdout          string
+	Stderr          string
+	StdoutTruncated bool
+	StderrTruncated bool
 }
 
 func (r *ExecResult) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
-		"exit_code": scriptrt.MakeStarValue("Exit code of the command.", r.ExitCode),
-		"stdout":    scriptrt.MakeStarValue("Standard output of the command.", r.Stdout),
-		"stderr":    scriptrt.MakeStarValue("Standard error of the command.", r.Stderr),
+		"exit_code":        scriptrt.MakeStarValue("Exit code of the command.", r.ExitCode),
+		"stdout":           scriptrt.MakeStarValue("Standard output of the command.", r.Stdout),
+		"stderr":           scriptrt.MakeStarValue("Standard error of the command.", r.Stderr),
+		"stdout_truncated": scriptrt.MakeStarValue("Stdout was cut at the output cap; the tail is lost.", r.StdoutTruncated),
+		"stderr_truncated": scriptrt.MakeStarValue("Stderr was cut at the output cap; the tail is lost.", r.StderrTruncated),
 	}
 }
 
