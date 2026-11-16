@@ -95,6 +95,63 @@ func TestDCGMValidationReplaysVersionTwoWithoutFeatureFlags(t *testing.T) {
 	}
 }
 
+func TestDCGMValidationReplaysVersionThreeWfrunOptIn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		useWfrun bool
+		failed   bool
+	}{
+		{name: "false selects SSH"},
+		{name: "true selects wfrun", useWfrun: true},
+		{name: "lookup failure selects SSH", failed: true},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const workflowName = "dcgm-wfrun-opt-in-replay"
+			logger := slogt.New(t)
+			meter := metrics.NewModule(workerimpl.NewMockWorker(), noop.NewMeterProvider(), "test", logger)
+			// No backing store: replay must consume the recorded flag activity.
+			flags, err := featureflags.NewModule(&featureflags.ModuleConfig{}, workerimpl.NewMockWorker(), nil, meter, logger)
+			if err != nil {
+				t.Fatal(err)
+			}
+			module := directDCGMTestModule(&dcgmReplayActivityExecutor{})
+			module.featureFlags = flags
+			module.wfrunExecImpl = dcgmReplayLegacyExec
+			replayer := worker.NewWorkflowReplayer()
+			replayer.RegisterWorkflowWithOptions(func(ctx workflow.Context) error {
+				result, err := dcgmValidationImpl(ctx, module, dcgmReplayArgs())
+				if err != nil {
+					return err
+				}
+				if result.Results.Result != "PASS" || result.StartedAt.IsZero() != tc.useWfrun {
+					return fmt.Errorf("replayed wrong execution route: %#v", result)
+				}
+				return nil
+			}, workflow.RegisterOptions{Name: workflowName})
+			history := dcgmVersionThreeFlagHistory(t, workflowName, tc.useWfrun, tc.failed)
+			if err := replayer.ReplayWorkflowHistory(temporallog.NewStructuredLogger(logger), history); err != nil {
+				t.Fatalf("replay recorded wfrun opt-in: %v", err)
+			}
+		})
+	}
+}
+
+func dcgmVersionThreeFlagHistory(t *testing.T, workflowName string, useWfrun, failed bool) *historypb.History {
+	t.Helper()
+	// Build a new fixture; leave the version-one and version-two histories intact.
+	history := dcgmVersionOneFlagHistory(t, workflowName, !useWfrun || failed, failed)
+	history.Events[4].GetMarkerRecordedEventAttributes().Details["version"] = dcgmReplayPayloads(t, workflow.Version(3))
+	history.Events[5].GetUpsertWorkflowSearchAttributesEventAttributes().SearchAttributes.IndexedFields["TemporalChangeVersion"] = dcgmReplayPayloads(t, []string{"runbooks-dcgm-direct-ssh-3"}).Payloads[0]
+	history.Events[6].GetActivityTaskScheduledEventAttributes().Input = dcgmReplayPayloads(t, map[string]any{"FlagName": "dcgm_validation_via_wfrun"})
+	if !failed {
+		history.Events[8].GetActivityTaskCompletedEventAttributes().Result = dcgmReplayPayloads(t, map[string]any{"Enabled": useWfrun})
+	}
+	return history
+}
+
 // dcgmVersionOneFlagHistory includes the real featureflags/is_enabled command
 // omitted by older synthetic DCGM replay fixtures. All payloads are synthetic.
 func dcgmVersionOneFlagHistory(t *testing.T, workflowName string, enabled, failed bool) *historypb.History {

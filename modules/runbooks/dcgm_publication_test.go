@@ -388,7 +388,7 @@ func registerDCGMTestPublisher(env *testsuite.TestWorkflowEnvironment, module *M
 		dcgmPublicationTimeout, temporalutil.WithActivityRetryPolicy(dcgmPublicationRetryPolicy()))
 }
 
-func TestDCGMPublicationDoesNotReadRolloutFlag(t *testing.T) {
+func TestDCGMPublicationReadsOnlyWfrunOptIn(t *testing.T) {
 	t.Parallel()
 	executor := &recordingDCGMExecutor{responses: []dcgmCommandResponse{{result: &command.ExecuteCommandResult{Stdout: dcgmPublicationPassOutput}}}}
 	module := directDCGMTestModule(executor)
@@ -410,8 +410,8 @@ func TestDCGMPublicationDoesNotReadRolloutFlag(t *testing.T) {
 	if err := env.GetWorkflowError(); err != nil {
 		t.Fatal(err)
 	}
-	if len(flags.names) != 0 {
-		t.Fatalf("publication consulted deprecated rollout flag: %v", flags.names)
+	if len(flags.names) != 1 || flags.names[0] != dcgmWfrunFeatureFlag {
+		t.Fatalf("publication flag lookups = %v, want only wfrun opt-in", flags.names)
 	}
 }
 
@@ -469,8 +469,8 @@ func TestDCGMResultPublication(t *testing.T) {
 			if got == nil || got.Results.Result != tc.wantVerdict {
 				t.Fatalf("diagnostic result = %#v, want %s", got, tc.wantVerdict)
 			}
-			if len(flags.names) != 0 {
-				t.Fatalf("publication consulted deprecated rollout flag: %v", flags.names)
+			if len(flags.names) != 1 || flags.names[0] != dcgmWfrunFeatureFlag {
+				t.Fatalf("publication flag lookups = %v, want only wfrun opt-in", flags.names)
 			}
 			wantUploads := min(tc.uploadFailures+1, 3)
 			if len(uploads) != wantUploads || len(executor.calls) != len(tc.outputs) {

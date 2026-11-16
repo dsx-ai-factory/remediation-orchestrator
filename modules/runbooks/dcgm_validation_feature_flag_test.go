@@ -4,15 +4,22 @@
 package runbooks
 
 import (
+	"bytes"
 	"errors"
+	"io"
+	"log/slog"
+	"strings"
 	"testing"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
+	"github.com/neilotoole/slogt"
 
+	temporallog "go.temporal.io/sdk/log"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	report "github.com/dsx-ai-factory/remediation-orchestrator/sdk/testreport"
 )
 
@@ -21,14 +28,188 @@ type dcgmFeatureFlagGetter struct {
 	enabled bool
 	err     error
 	names   []string
+	values  map[string]bool
 }
 
 func (getter *dcgmFeatureFlagGetter) IsEnabled(_ workflow.Context, name string) (bool, error) {
 	getter.names = append(getter.names, name)
+	if getter.values != nil {
+		return getter.values[name], getter.err
+	}
 	return getter.enabled, getter.err
 }
 
-func TestDCGMValidationDefaultsToSSHWithoutFeatureFlagLookup(t *testing.T) {
+func TestDCGMValidationWfrunOptIn(t *testing.T) {
+	t.Parallel()
+	const flag = "dcgm_validation_via_wfrun"
+	for _, tc := range []struct {
+		name       string
+		values     map[string]bool
+		lookupErr  error
+		wantLegacy bool
+		wantCancel bool
+	}{
+		{name: "uncreated flag", values: map[string]bool{}},
+		{name: "explicit false", values: map[string]bool{flag: false}},
+		{name: "explicit true", values: map[string]bool{flag: true}, wantLegacy: true},
+		{name: "old true flag cannot opt into wfrun", values: map[string]bool{dcgmDirectSSHFeatureFlag: true}},
+		{name: "old false flag cannot override opt in", values: map[string]bool{dcgmDirectSSHFeatureFlag: false, flag: true}, wantLegacy: true},
+		{name: "lookup error defaults to SSH", values: map[string]bool{flag: true}, lookupErr: errors.New("flag store unavailable")},
+		{name: "canceled lookup starts neither runner", lookupErr: temporal.NewCanceledError("flag lookup canceled"), wantCancel: true},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			flags := &dcgmFeatureFlagGetter{values: tc.values, err: tc.lookupErr}
+			executor := &recordingDCGMExecutor{responses: []dcgmCommandResponse{{result: &command.ExecuteCommandResult{Stdout: dcgmPublicationPassOutput}}}}
+			module := directDCGMTestModule(executor)
+			module.featureFlags = flags
+			legacyCalls := 0
+			module.wfrunExecImpl = func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error) {
+				legacyCalls++
+				return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "PASS"})}, nil
+			}
+			var logs bytes.Buffer
+			suite := &testsuite.WorkflowTestSuite{}
+			suite.SetLogger(temporallog.NewStructuredLogger(slogt.New(t, slogt.Factory(func(w io.Writer) slog.Handler {
+				return slog.NewJSONHandler(io.MultiWriter(w, &logs), nil)
+			}))))
+			env := suite.NewTestWorkflowEnvironment()
+			// Exercise the newest execution version without mocking GetVersion.
+			env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
+				return dcgmValidationImpl(ctx, module, dcgmReplayArgs())
+			})
+			if len(flags.names) != 1 || flags.names[0] != flag {
+				t.Fatalf("flag lookups = %v, want [%s]", flags.names, flag)
+			}
+			if tc.wantCancel {
+				if !temporal.IsCanceledError(env.GetWorkflowError()) || legacyCalls != 0 || len(executor.calls) != 0 {
+					t.Fatalf("cancellation error/legacy/SSH = %v/%d/%d", env.GetWorkflowError(), legacyCalls, len(executor.calls))
+				}
+				return
+			}
+			var result *DcgmValidationResult
+			if err := env.GetWorkflowResult(&result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Results.Result != "PASS" || (legacyCalls == 1) != tc.wantLegacy || (len(executor.calls) == 0) != tc.wantLegacy {
+				t.Fatalf("result/legacy/SSH = %v/%d/%d, want legacy %t", result.Results, legacyCalls, len(executor.calls), tc.wantLegacy)
+			}
+			if tc.lookupErr != nil && (!strings.Contains(logs.String(), `"level":"WARN"`) || !strings.Contains(logs.String(), flag) || !strings.Contains(logs.String(), tc.lookupErr.Error())) {
+				t.Fatalf("missing lookup failure warning: %s", logs.String())
+			}
+		})
+	}
+}
+
+func TestDCGMValidationWfrunOptInDoesNotSwitchDuringRetries(t *testing.T) {
+	t.Parallel()
+	flags := &dcgmFeatureFlagGetter{}
+	executor := &recordingDCGMExecutor{responses: []dcgmCommandResponse{
+		{result: &command.ExecuteCommandResult{}},
+		{result: &command.ExecuteCommandResult{Stdout: dcgmPublicationPassOutput}},
+	}, onCall: func(int) { flags.enabled = true }}
+	module := directDCGMTestModule(executor)
+	module.featureFlags = flags
+	env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
+		return dcgmValidationImpl(ctx, module, dcgmReplayArgs())
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	if len(flags.names) != 1 || len(executor.calls) != 2 {
+		t.Fatalf("flag/SSH calls = %d/%d, want 1/2", len(flags.names), len(executor.calls))
+	}
+}
+
+func TestDCGMValidationWfrunOptInTenantIsolation(t *testing.T) {
+	t.Parallel()
+	// The same flag name resolves through each tenant's existing flag provider.
+	for _, enabled := range []bool{true, false, true} {
+		flags := featureflags.NewMockFeatureFlags(map[string]bool{"dcgm_validation_via_wfrun": enabled})
+		executor := &recordingDCGMExecutor{responses: []dcgmCommandResponse{{result: &command.ExecuteCommandResult{Stdout: dcgmPublicationPassOutput}}}}
+		module := directDCGMTestModule(executor)
+		module.featureFlags = flags
+		legacyCalls := 0
+		module.wfrunExecImpl = func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error) {
+			legacyCalls++
+			return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "PASS"})}, nil
+		}
+		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+		env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
+			return dcgmValidationImpl(ctx, module, dcgmReplayArgs())
+		})
+		if err := env.GetWorkflowError(); err != nil {
+			t.Fatal(err)
+		}
+		if (legacyCalls == 1) != enabled || (len(executor.calls) == 0) != enabled {
+			t.Fatalf("tenant flag %t: legacy/SSH calls = %d/%d", enabled, legacyCalls, len(executor.calls))
+		}
+	}
+}
+
+func TestDCGMValidationWfrunOptInPreservesLegacyFailures(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		missingImage bool
+		runnerErr    error
+	}{
+		{name: "diagnostic failure is returned"},
+		{name: "runner error is returned", runnerErr: errors.New("legacy runner unavailable")},
+		{name: "image remains required", missingImage: true},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			flags := &dcgmFeatureFlagGetter{enabled: true}
+			executor := &recordingDCGMExecutor{}
+			module := directDCGMTestModule(executor)
+			module.featureFlags = flags
+			legacyCalls := 0
+			module.wfrunExecImpl = func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error) {
+				legacyCalls++
+				return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "FAIL", Category: "EUD", Message: "synthetic diagnostic failure"})}, tc.runnerErr
+			}
+			args := dcgmReplayArgs()
+			args.publishResults = true
+			if tc.missingImage {
+				args.config.DcgmImage = nil
+			}
+			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
+			env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
+				return dcgmValidationImpl(ctx, module, args)
+			})
+			if tc.missingImage || tc.runnerErr != nil {
+				want := "DCGM image configuration is required"
+				if tc.runnerErr != nil {
+					want = tc.runnerErr.Error()
+				}
+				if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("error = %v, want %q", err, want)
+				}
+			} else {
+				var result *DcgmValidationResult
+				if err := env.GetWorkflowResult(&result); err != nil {
+					t.Fatal(err)
+				}
+				if result.Results.Result != "FAIL" || result.Results.Category != "EUD" {
+					t.Fatalf("legacy diagnostic result = %+v", result.Results)
+				}
+			}
+			wantCalls := 1
+			if tc.missingImage {
+				wantCalls = 0
+			}
+			if legacyCalls != wantCalls || len(executor.calls) != 0 || len(flags.names) != 1 {
+				t.Fatalf("legacy/SSH/flag calls = %d/%d/%d, want %d/0/1", legacyCalls, len(executor.calls), len(flags.names), wantCalls)
+			}
+		})
+	}
+}
+
+func TestDCGMValidationVersionTwoUsesSSHWithoutFeatureFlagLookup(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
@@ -54,8 +235,8 @@ func TestDCGMValidationDefaultsToSSHWithoutFeatureFlagLookup(t *testing.T) {
 				return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "PASS"})}, nil
 			}
 			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			// Do not mock GetVersion: this must exercise the route selected by
-			// newly recorded histories, not just a manually selected version.
+			// Existing version-two executions must not gain a flag lookup.
+			env.OnGetVersion("runbooks-dcgm-direct-ssh", workflow.DefaultVersion, 3).Return(workflow.Version(2))
 			env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
 				return dcgmValidationImpl(ctx, module, dcgmReplayArgs())
 			})
@@ -122,7 +303,7 @@ func TestDCGMValidationVersionOneUsesUIFeatureFlag(t *testing.T) {
 			testSuite := &testsuite.WorkflowTestSuite{}
 			testSuite.SetMetricsHandler(dcgmRecordingMetricsHandler{state: metrics})
 			env := testSuite.NewTestWorkflowEnvironment()
-			env.OnGetVersion("runbooks-dcgm-direct-ssh", workflow.DefaultVersion, 2).Return(workflow.Version(1))
+			env.OnGetVersion("runbooks-dcgm-direct-ssh", workflow.DefaultVersion, 3).Return(workflow.Version(1))
 			env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
 				return dcgmValidationImpl(ctx, module, &DcgmValidationArgs{
 					config: &ClusterConfig{DcgmImage: &ImageConfig{
