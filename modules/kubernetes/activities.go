@@ -2013,15 +2013,29 @@ func killablePodWrapper() []string {
 func killablePodScript(pidFile string, cmd []string, env map[string]string) string {
 	file := shellquote.Quote(pidFile)
 	dir := shellquote.Quote(filepath.Dir(pidFile))
-	script := fmt.Sprintf(`scope=pid
+	script := fmt.Sprintf(`# The wrapper set the marker only when it started this shell under setsid.
+scope=pid
 [ "${MAESTRO_EXEC_LEADER:-}" = 1 ] && scope=group
+
+# The identity a later kill must match: the /proc start tick, or ps lstart without /proc.
 if [ -r "/proc/$$/stat" ]; then
-stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; set -- $stat; start="proc:${20}"
+	stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; set -- $stat; start="proc:${20}"
 else
-start="ps:$(ps -o lstart= -p $$ 2>/dev/null)"
+	start="ps:$(ps -o lstart= -p $$ 2>/dev/null)"
 fi
+
+# Reap records older than the 24h exec cap.
 find %s -maxdepth 1 -name '.maestro-exec-*.pid*' -mmin +1500 -delete 2>/dev/null
-{ (umask 077; set -C; echo "$scope $$ $start" > %[2]s.tmp."$$") && mv -f %[2]s.tmp."$$" %[2]s; } || { rm -f %[2]s.tmp."$$"; echo "%[3]s %[2]s" >&2; exit 126; }
+
+# Publish "scope pid identity". Noclobber plus rename, so a planted file or
+# symlink is never followed and a visible record is always complete.
+{ (umask 077; set -C; echo "$scope $$ $start" > %[2]s.tmp."$$") && mv -f %[2]s.tmp."$$" %[2]s; } || {
+	rm -f %[2]s.tmp."$$"
+	echo "%[3]s %[2]s" >&2
+	exit 126
+}
+
+# A kill that ran before the record existed left this tombstone: refuse to start.
 [ -e %[2]s.cancel ] && exit 143
 `, dir, file, execRecordFailedMarker)
 	return script + podEnvScript(cmd, env)
@@ -2052,50 +2066,77 @@ func killPodCommand(pidFiles []string, keepDescendantsAlive bool, graceSeconds i
 	}
 	files := strings.Join(quoted, " ")
 	script := fmt.Sprintf(`set -f
+
+# Tombstone every record first, so a command that has not recorded yet refuses to start.
 for f in %[1]s; do (umask 077; set -C; : > "$f".cancel) 2>/dev/null; done
+
+# Wait up to 3s for records still being written.
 w=0
 while [ "$w" -lt 30 ]; do
-miss=0
-for f in %[1]s; do [ -s "$f" ] || miss=1; done
-[ "$miss" -eq 0 ] && break
-sleep 0.1; w=$((w+1))
+	miss=0
+	for f in %[1]s; do [ -s "$f" ] || miss=1; done
+	[ "$miss" -eq 0 ] && break
+	sleep 0.1; w=$((w+1))
 done
+
+# gone: dead, including an unreaped zombie, which still answers signal probes.
 gone() {
-if [ -r "/proc/$1/stat" ]; then
-s=$(cat "/proc/$1/stat" 2>/dev/null) || return 0
-s=${s##*) }; set -- $s
-case "$1" in Z|X) return 0;; esac
-return 1
-fi
-! kill -s 0 -- "$1" 2>/dev/null && ! kill -s 0 "$1" 2>/dev/null
+	if [ -r "/proc/$1/stat" ]; then
+		s=$(cat "/proc/$1/stat" 2>/dev/null) || return 0
+		s=${s##*) }; set -- $s
+		case "$1" in Z|X) return 0;; esac
+		return 1
+	fi
+	! kill -s 0 -- "$1" 2>/dev/null && ! kill -s 0 "$1" 2>/dev/null
 }
+
+# same_start: the live process still matches the recorded identity, so a reused
+# or planted pid is never signalled. No identity means no kill.
 same_start() {
-p=$1; want=$2
-case "$want" in
-proc:*) [ -r "/proc/$p/stat" ] || return 1
-s=$(cat "/proc/$p/stat" 2>/dev/null) || return 1
-s=${s##*) }; set -- $s
-[ "proc:${20}" = "$want" ];;
-ps:?*) [ "ps:$(ps -o lstart= -p "$p" 2>/dev/null)" = "$want" ];;
-*) return 1;;
-esac
+	p=$1; want=$2
+	case "$want" in
+	proc:*)
+		[ -r "/proc/$p/stat" ] || return 1
+		s=$(cat "/proc/$p/stat" 2>/dev/null) || return 1
+		s=${s##*) }; set -- $s
+		[ "proc:${20}" = "$want" ];;
+	ps:?*)
+		[ "ps:$(ps -o lstart= -p "$p" 2>/dev/null)" = "$want" ];;
+	*)
+		return 1;;
+	esac
 }
+
 rc=0
 for f in %[1]s; do
-[ -s "$f" ] || continue
-record=$(cat "$f" 2>/dev/null)
-scope=${record%%%% *}; rest=${record#* }
-pid=${rest%%%% *}; start=${rest#* }
-[ "$start" = "$pid" ] && start=
-case "$pid" in ''|*[!0-9]*|0|1) rm -f "$f"; continue;; esac
-same_start "$pid" "$start" || { rm -f "$f"; continue; }
-target="$pid"
-%[2]s
-kill -- "$target" 2>/dev/null
-grace=0
-while [ "$grace" -lt %[3]d ] && ! gone "$pid"; do sleep 1; grace=$((grace+1)); done
-same_start "$pid" "$start" && kill -9 "$target" 2>/dev/null
-if same_start "$pid" "$start" && ! gone "$pid"; then echo "kill did not land for $f" >&2; rc=1; else rm -f "$f"; fi
+	[ -s "$f" ] || continue
+
+	# A record is "scope pid identity"; the identity may contain spaces.
+	record=$(cat "$f" 2>/dev/null)
+	scope=${record%%%% *}; rest=${record#* }
+	pid=${rest%%%% *}; start=${rest#* }
+	[ "$start" = "$pid" ] && start=
+
+	# Never signal pid 0 or 1 or a non-number: a planted record must not reach kill.
+	case "$pid" in ''|*[!0-9]*|0|1) rm -f "$f"; continue;; esac
+	same_start "$pid" "$start" || { rm -f "$f"; continue; }
+
+	target="$pid"
+	%[2]s
+
+	# TERM, grace, then KILL, re-proving identity so a pid reused mid-grace is spared.
+	kill -- "$target" 2>/dev/null
+	grace=0
+	while [ "$grace" -lt %[3]d ] && ! gone "$pid"; do sleep 1; grace=$((grace+1)); done
+	same_start "$pid" "$start" && kill -9 "$target" 2>/dev/null
+
+	# A survivor keeps its record for the next sweep and fails the script.
+	if same_start "$pid" "$start" && ! gone "$pid"; then
+		echo "kill did not land for $f" >&2
+		rc=1
+	else
+		rm -f "$f"
+	fi
 done
 exit $rc`, files, groupTarget, graceSeconds)
 	return []string{"/bin/sh", "-c", script}
