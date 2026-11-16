@@ -2154,7 +2154,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	// Check if user timeout has expired across retries
 	if args.Timeout > 0 && time.Since(activityInfo.ScheduledTime) > args.Timeout {
 		// Best effort: an earlier attempt's command may still run, and no later attempt comes.
-		if args.KillOnTimeout && activityInfo.Attempt > 1 {
+		if activityInfo.Attempt > 1 {
 			if restCfg, cfgErr := a.restConfigForContext(args.ClusterName); cfgErr == nil {
 				if clientset, clientErr := kubernetes.NewForConfig(restCfg); clientErr == nil {
 					a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
@@ -2190,8 +2190,9 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		return nil, fmt.Errorf("couldn't get clientset: %w", err)
 	}
 
-	// A retry means the previous attempt lost its stream, not that its command stopped.
-	if args.KillOnTimeout && activityInfo.Attempt > 1 {
+	// A retry means the previous attempt lost its stream, not that its command stopped. An old
+	// copy never survives into a retry, whatever kill_on_timeout says.
+	if activityInfo.Attempt > 1 {
 		a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
 	}
 
@@ -2213,17 +2214,11 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		}
 	}
 
-	cmd := podShellCommand(args.Command, args.Args)
-	var stdin *strings.Reader
-	pidFile := ""
-	if args.KillOnTimeout {
-		pidFile = execPidFile(activityInfo)
-		stdin = strings.NewReader(killablePodScript(pidFile, cmd, env))
-		cmd = killablePodWrapper()
-	} else if len(env) > 0 {
-		stdin = strings.NewReader(podEnvScript(cmd, env))
-		cmd = []string{"/bin/sh", "-s"}
-	}
+	// Every exec records its pid, so a retry can always kill the copy a severed stream left
+	// behind; kill_on_timeout only decides whether the deadline also kills.
+	pidFile := execPidFile(activityInfo)
+	stdin := strings.NewReader(killablePodScript(pidFile, podShellCommand(args.Command, args.Args), env))
+	cmd := killablePodWrapper()
 
 	req := clientset.CoreV1().RESTClient().Post().
 		Resource("pods").
@@ -2233,7 +2228,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		VersionedParams(&coreV1.PodExecOptions{
 			Container: args.Container,
 			Command:   cmd,
-			Stdin:     stdin != nil,
+			Stdin:     true,
 			Stdout:    true,
 			Stderr:    true,
 		}, scheme.ParameterCodec)
@@ -2260,11 +2255,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	}()
 
 	var stdout, stderr bytes.Buffer
-	streamOpts := remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr}
-	if stdin != nil {
-		streamOpts.Stdin = stdin
-	}
-	err = executor.StreamWithContext(ctx, streamOpts)
+	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: &stdout, Stderr: &stderr})
 
 	result := &execInPodResult{}
 	result.Stdout, result.StdoutTruncated = capOutput(stdout.String())

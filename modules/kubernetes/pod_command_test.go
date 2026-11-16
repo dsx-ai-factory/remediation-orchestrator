@@ -104,16 +104,25 @@ users:
 	}
 	select {
 	case cmd := <-requests:
-		output, runErr := exec.Command(cmd[0], cmd[1:]...).CombinedOutput()
-		if runErr != nil {
-			t.Fatalf("exec command failed: %v: %s", runErr, output)
-		}
-		got := strings.Split(strings.TrimSuffix(string(output), "\x00"), "\x00")
-		if !reflect.DeepEqual(got, args) {
-			t.Fatalf("received arguments = %q, want %q", got, args)
+		// Arguments ride stdin now, so the exec argv is only the fixed wrapper; the
+		// literal-arguments proof runs the same wrapper and script shape locally.
+		if !reflect.DeepEqual(cmd, killablePodWrapper()) {
+			t.Fatalf("exec command = %q, want the killable wrapper", cmd)
 		}
 	default:
 		t.Fatal("exec activity never reached the API server")
+	}
+	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
+	wrapper := killablePodWrapper()
+	run := exec.Command(wrapper[0], wrapper[1:]...)
+	run.Stdin = strings.NewReader(killablePodScript(pidFile, podShellCommand(`printf '%s\000'`, args), nil))
+	output, runErr := run.CombinedOutput()
+	if runErr != nil {
+		t.Fatalf("exec command failed: %v: %s", runErr, output)
+	}
+	got := strings.Split(strings.TrimSuffix(string(output), "\x00"), "\x00")
+	if !reflect.DeepEqual(got, args) {
+		t.Fatalf("received arguments = %q, want %q", got, args)
 	}
 }
 
@@ -186,8 +195,8 @@ func TestExecInPodKeepsSecretsOutOfTheRequest(t *testing.T) {
 		}
 		if strings.Contains(url, "/exec") {
 			execRequests++
-			if !strings.Contains(url, "stdin=true") || !strings.Contains(url, "command=-s") {
-				t.Fatalf("exec URL = %s, want stdin and a /bin/sh -s command", url)
+			if !strings.Contains(url, "stdin=true") || !strings.Contains(url, "command=-c") {
+				t.Fatalf("exec URL = %s, want stdin and the killable wrapper", url)
 			}
 		}
 	}

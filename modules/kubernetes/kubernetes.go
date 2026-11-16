@@ -1197,8 +1197,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "timeout", Doc: "Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m.", Optional: true, Default: "5m"},
 				{Name: "env", Doc: "Environment variables as a dict. Values may use {secret:NAME} placeholders. Names must be shell identifiers.", Optional: true, Default: map[string]string{}},
 				{Name: "container", Doc: "Container to exec into. Defaults to 'executor', the create_pod container name.", Optional: true, Default: defaultExecutorContainerName},
-				{Name: "maximum_attempts", Doc: "Maximum Temporal activity attempts. Zero keeps the module default of retrying until the timeout; one disables retries. Each retry re-runs the whole command.", Optional: true, Default: 0},
-				{Name: "kill_on_timeout", Doc: "Kill the command in the pod when the timeout expires. Off by default: the stream is severed and the command keeps running with no handle. The command's whole process group dies when the image has setsid; otherwise only the command's process.", Optional: true, Default: false},
+				{Name: "maximum_attempts", Doc: "Maximum Temporal activity attempts. Zero keeps the module default of retrying until the timeout; one disables retries. Each retry kills what the previous attempt left running, then re-runs the whole command.", Optional: true, Default: 0},
+				{Name: "kill_on_timeout", Doc: "Kill the command in the pod when the timeout expires. Off by default: the stream is severed and the command keeps running until a retry sweeps it. The command's whole process group dies when the image has setsid; otherwise only the command's process.", Optional: true, Default: false},
 				{Name: "keep_descendants_alive", Doc: "With kill_on_timeout, signal only the command's process on timeout, leaving processes it spawned in its group running.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
