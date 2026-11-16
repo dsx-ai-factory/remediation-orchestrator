@@ -1189,7 +1189,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			m.TenantPodHandle,
 		),
 		"exec_in_pod": scriptrt.MakeStarFn(
-			"Execute a command in a running pod. Returns stdout, stderr, and exit code.",
+			"Execute a command in a running pod. Returns stdout, stderr, and exit code. Needs a writable /tmp in the target container for the pid record that makes the command killable.",
 			[]scriptrt.Param{
 				{Name: "pod", Doc: "The PodHandle from create_pod or pod_handle."},
 				{Name: "command", Doc: "The command to execute."},

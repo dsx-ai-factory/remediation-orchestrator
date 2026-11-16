@@ -155,6 +155,7 @@ const (
 	nonRetryableErrorTypePodNotRunning          = "KubernetesPodNotRunningError"
 	nonRetryableErrorTypeInvalidArgs            = "KubernetesInvalidArgsError"
 	nonRetryableErrorTypeExecSecretNotFound     = "KubernetesExecSecretNotFoundError"
+	nonRetryableErrorTypeExecRecordFailed       = "KubernetesExecRecordFailedError"
 )
 
 var errPodStillRunning = errors.New("pod is still running")
@@ -2001,71 +2002,126 @@ func killablePodWrapper() []string {
 	}
 }
 
-// killablePodScript records the kill scope, the pid, and the start time from /proc before
-// podEnvScript's exec, so the recorded pid IS the command's. The record publishes by rename,
-// so a visible file is always complete. Riding stdin keeps the record off the exec URL. The
-// scope marker comes from killablePodWrapper.
+// killablePodScript records the kill scope, the pid, and a start-time identity (the /proc
+// tick, or ps lstart where /proc is absent, as sdk/sshexec records it) before podEnvScript's
+// exec, so the recorded pid IS the command's. The record is written with
+// noclobber under a private umask and published by rename, so a planted file or symlink can
+// never be followed and a visible record is always complete. A tombstone left by a kill that
+// ran before the record existed refuses the launch, closing the race where a kill finds
+// nothing and the command starts a moment later. Riding stdin keeps the record off the exec
+// URL. The scope marker comes from killablePodWrapper.
 func killablePodScript(pidFile string, cmd []string, env map[string]string) string {
 	file := shellquote.Quote(pidFile)
 	dir := shellquote.Quote(filepath.Dir(pidFile))
 	script := fmt.Sprintf(`scope=pid
 [ "${MAESTRO_EXEC_LEADER:-}" = 1 ] && scope=group
-start=
 if [ -r "/proc/$$/stat" ]; then
-stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; set -- $stat; start=${20}
+stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; set -- $stat; start="proc:${20}"
+else
+start="ps:$(ps -o lstart= -p $$ 2>/dev/null)"
 fi
-find %s -maxdepth 1 -name '.maestro-exec-*.pid*' -mmin +2880 -delete 2>/dev/null
-{ echo "$scope $$ $start" > %[2]s.tmp && mv %[2]s.tmp %[2]s; } || { echo "cannot record the command pid in %[2]s" >&2; exit 126; }
-`, dir, file)
+find %s -maxdepth 1 -name '.maestro-exec-*.pid*' -mmin +1500 -delete 2>/dev/null
+{ (umask 077; set -C; echo "$scope $$ $start" > %[2]s.tmp."$$") && mv -f %[2]s.tmp."$$" %[2]s; } || { rm -f %[2]s.tmp."$$"; echo "%[3]s %[2]s" >&2; exit 126; }
+[ -e %[2]s.cancel ] && exit 143
+`, dir, file, execRecordFailedMarker)
 	return script + podEnvScript(cmd, env)
 }
 
-// killPodCommand signals what the record names, then removes it. Group scope means the pid
-// leads its own session, so the group kill takes its tree; pid scope and
-// keep_descendants_alive signal only the command. The guards keep a planted or stale record
-// from signalling anything else: the pid must be a plain number above 1, and a recorded start
-// time must still match /proc, so a recycled pid is never signalled, and the check runs again
-// before the KILL so a pid recycled during the grace window is spared too. TERM goes first so
-// the command can shut down cleanly; a target still alive after the grace window gets KILL,
-// which nothing can trap. The probe checks the whole target, so a surviving child still
-// escalates after its leader is reaped. killExpiredExec's 30s budget covers the window. Shells disagree
-// on kill option parsing (dash needs the option end marker, busybox refuses it after -s), so
-// the probe tries both forms and the signals use the forms every shell parses.
-func killPodCommand(pidFile string, keepDescendantsAlive bool) []string {
-	file := shellquote.Quote(pidFile)
+// killPodCommand reaps the commands the given records name. It first writes a tombstone per
+// record so a launch that has not recorded yet refuses to start, then waits briefly for
+// records still in flight, so the kill can never lose the race against its own launcher.
+//
+// The guards keep a planted or stale record from signalling anything else: the pid must be a
+// plain number above 1, and the recorded identity (proc: tick or ps: lstart) must match the
+// live process or nothing is signalled, including when no identity was recorded (fail closed). Group scope means the pid leads
+// its own session, so the group kill takes its tree; keepDescendantsAlive signals only the
+// command. TERM goes first so the command can shut down cleanly; the grace probe reads the
+// leader's /proc state so a zombie is not mistaken for alive, and the KILL re-checks the
+// start time so a pid recycled during the grace window is spared. A reaped record is removed;
+// a survivor keeps its record for the next sweep and fails the script, which the caller logs.
+// `kill --` guards against pids that could parse as options; graceSeconds is a parameter so
+// tests do not wait out a production window.
+func killPodCommand(pidFiles []string, keepDescendantsAlive bool, graceSeconds int) []string {
 	groupTarget := `[ "$scope" = group ] && target="-$pid"`
 	if keepDescendantsAlive {
 		groupTarget = `:`
 	}
-	script := fmt.Sprintf(`record=$(cat %s 2>/dev/null); rm -f %s
-set -- $record
-scope=$1; pid=$2; start=$3
-case "$pid" in ''|*[!0-9]*|0|1) exit 0;; esac
-same_start() {
-[ -n "$start" ] || return 0
-[ -r "/proc/$pid/stat" ] || return 0
-s=$(cat "/proc/$pid/stat"); s=${s##*) }; set -- $s
-[ "${20}" = "$start" ]
+	quoted := make([]string, len(pidFiles))
+	for i, file := range pidFiles {
+		quoted[i] = shellquote.Quote(file)
+	}
+	files := strings.Join(quoted, " ")
+	script := fmt.Sprintf(`set -f
+for f in %[1]s; do (umask 077; set -C; : > "$f".cancel) 2>/dev/null; done
+w=0
+while [ "$w" -lt 30 ]; do
+miss=0
+for f in %[1]s; do [ -s "$f" ] || miss=1; done
+[ "$miss" -eq 0 ] && break
+sleep 0.1; w=$((w+1))
+done
+gone() {
+if [ -r "/proc/$1/stat" ]; then
+s=$(cat "/proc/$1/stat"); s=${s##*) }; set -- $s
+case "$1" in Z|X) return 0;; esac
+return 1
+fi
+! kill -s 0 -- "$1" 2>/dev/null && ! kill -s 0 "$1" 2>/dev/null
 }
-same_start || exit 0
-alive() { kill -s 0 -- "$1" 2>/dev/null || kill -s 0 "$1" 2>/dev/null; }
+same_start() {
+case "$2" in
+proc:*) [ -r "/proc/$1/stat" ] || return 1
+s=$(cat "/proc/$1/stat"); s=${s##*) }; set -- $s
+[ "proc:${20}" = "$2" ];;
+ps:?*) [ "ps:$(ps -o lstart= -p "$1" 2>/dev/null)" = "$2" ];;
+*) return 1;;
+esac
+}
+rc=0
+for f in %[1]s; do
+[ -s "$f" ] || continue
+record=$(cat "$f" 2>/dev/null)
+scope=${record%%%% *}; rest=${record#* }
+pid=${rest%%%% *}; start=${rest#* }
+[ "$start" = "$pid" ] && start=
+case "$pid" in ''|*[!0-9]*|0|1) rm -f "$f"; continue;; esac
+same_start "$pid" "$start" || { rm -f "$f"; continue; }
 target="$pid"
-%s
+%[2]s
 kill -- "$target" 2>/dev/null
 grace=0
-while [ "$grace" -lt 10 ] && alive "$target"; do sleep 1; grace=$((grace+1)); done
-alive "$target" && same_start && kill -9 "$target" 2>/dev/null
-true`, file, file, groupTarget)
+while [ "$grace" -lt %[3]d ] && ! gone "$pid"; do sleep 1; grace=$((grace+1)); done
+same_start "$pid" "$start" && kill -9 "$target" 2>/dev/null
+if same_start "$pid" "$start" && ! gone "$pid"; then echo "kill did not land for $f" >&2; rc=1; else rm -f "$f"; fi
+done
+exit $rc`, files, groupTarget, graceSeconds)
 	return []string{"/bin/sh", "-c", script}
 }
 
-// capOutput cuts a stream at the result payload cap. The flag is the caller's only sign the
-// tail is gone.
-func capOutput(s string) (string, bool) {
-	if len(s) > defaultMaxLogBytes {
-		return s[:defaultMaxLogBytes], true
+// execRecordFailedMarker is how the launch script reports that it could not write the pid
+// record, so Go can tell that refusal apart from a real command exiting 126.
+const execRecordFailedMarker = "cannot record the command pid in"
+
+// execKillGraceSeconds is how long a TERM gets before the KILL escalation.
+const execKillGraceSeconds = 10
+
+// cappedBuffer stops keeping bytes past the result payload cap at write time, so a command
+// that streams gigabytes cannot grow the worker's memory before the cap applies. The flag is
+// the caller's only sign the tail is gone.
+type cappedBuffer struct {
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if room := defaultMaxLogBytes - b.buf.Len(); room < len(p) {
+		b.truncated = true
+		if room > 0 {
+			b.buf.Write(p[:room])
+		}
+		return len(p), nil
 	}
-	return s, false
+	return b.buf.Write(p)
 }
 
 // expiredUserDeadline says the user timeout fired. The transport reports an expired deadline
@@ -2079,10 +2135,11 @@ func expiredUserDeadline(ctx context.Context, err error, userDeadline time.Time)
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 }
 
-// killExpiredExec is the timeout kill: a short second exec in the same container. Best effort —
-// the pod may be gone, which is its own kind of success.
-func (a *Activities) killExpiredExec(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, pidFile string) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+// killPodExec reaps the given records with one short exec in the container. Best effort — the
+// pod may be gone, which is its own kind of success — but a kill that ran and left a survivor
+// exits non-zero, so the failure is logged instead of invisible.
+func (a *Activities) killPodExec(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, pidFiles []string) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 
 	req := clientset.CoreV1().RESTClient().Post().
@@ -2092,39 +2149,40 @@ func (a *Activities) killExpiredExec(ctx context.Context, restCfg *rest.Config, 
 		SubResource("exec").
 		VersionedParams(&coreV1.PodExecOptions{
 			Container: args.Container,
-			Command:   killPodCommand(pidFile, args.KeepDescendantsAlive),
+			Command:   killPodCommand(pidFiles, args.KeepDescendantsAlive, execKillGraceSeconds),
 			Stdout:    true,
 			Stderr:    true,
 		}, scheme.ParameterCodec)
 
 	executor, err := remotecommand.NewSPDYExecutor(restCfg, "POST", req.URL())
+	var stderr bytes.Buffer
 	if err == nil {
-		var stdout, stderr bytes.Buffer
+		var stdout bytes.Buffer
 		err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr})
 	}
 	if err != nil {
-		activity.GetLogger(ctx).Warn("timeout kill in pod failed; the command may still be running",
-			"pod", args.PodName, "error", err)
+		activity.GetLogger(ctx).Warn("kill in pod failed; the command may still be running",
+			"pod", args.PodName, "stderr", truncateFailureReason(stderr.String()), "error", err)
 	}
 }
 
 // killPriorAttempts sweeps the records this activity's earlier attempts left behind, since a
 // command keeps running after its stream is severed and only its own attempt's deadline would
-// have killed it. An attempt that recorded nothing is a clean no-op. The whole sweep shares
-// one bounded budget under the registered heartbeat timeout, with a heartbeat per record, so
-// unresponsive cleanup execs can neither starve the heartbeat nor outlive the attempt.
+// have killed it. All prior records ride one exec: the script tombstones every path first, so
+// even an attempt that has not recorded yet can never start late, and an attempt that recorded
+// nothing is a clean no-op.
 func (a *Activities) killPriorAttempts(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, info activity.Info) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	for attempt := info.Attempt - 1; attempt >= 1; attempt-- {
-		if ctx.Err() != nil {
-			return
-		}
-		activity.RecordHeartbeat(ctx, fmt.Sprintf("sweeping the exec record of attempt %d in %s", attempt, args.PodName))
+	files := make([]string, 0, info.Attempt-1)
+	for attempt := int32(1); attempt < info.Attempt; attempt++ {
 		prior := info
 		prior.Attempt = attempt
-		a.killExpiredExec(ctx, restCfg, clientset, args, execPidFile(prior))
+		files = append(files, execPidFile(prior))
 	}
+	if len(files) == 0 {
+		return
+	}
+	activity.RecordHeartbeat(ctx, fmt.Sprintf("sweeping %d exec records in %s", len(files), args.PodName))
+	a.killPodExec(ctx, restCfg, clientset, args, files)
 }
 
 // execInPod runs a command inside an existing running pod using the Kubernetes exec API.
@@ -2153,16 +2211,20 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	// The kill must outlive the deadline that triggers it, so it runs on the pre-timeout context.
 	killCtx := context.WithoutCancel(ctx)
 
+	restCfg, err := a.restConfigForContext(args.ClusterName)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get rest config: %w", err)
+	}
+
+	clientset, err := kubernetes.NewForConfig(restCfg)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get clientset: %w", err)
+	}
+
 	// Check if user timeout has expired across retries
 	if args.Timeout > 0 && time.Since(activityInfo.ScheduledTime) > args.Timeout {
 		// Best effort: an earlier attempt's command may still run, and no later attempt comes.
-		if activityInfo.Attempt > 1 {
-			if restCfg, cfgErr := a.restConfigForContext(args.ClusterName); cfgErr == nil {
-				if clientset, clientErr := kubernetes.NewForConfig(restCfg); clientErr == nil {
-					a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
-				}
-			}
-		}
+		a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
 		return nil, temporal.NewNonRetryableApplicationError(
 			"user timeout expired",
 			nonRetryableErrorTypeUserTimeout,
@@ -2182,21 +2244,9 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		}
 	}
 
-	restCfg, err := a.restConfigForContext(args.ClusterName)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get rest config: %w", err)
-	}
-
-	clientset, err := kubernetes.NewForConfig(restCfg)
-	if err != nil {
-		return nil, fmt.Errorf("couldn't get clientset: %w", err)
-	}
-
 	// A retry means the previous attempt lost its stream, not that its command stopped. An old
 	// copy never survives into a retry.
-	if activityInfo.Attempt > 1 {
-		a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
-	}
+	a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
 
 	// Validate timeout against the pod's remaining lifetime (first attempt only)
 	if args.Timeout > 0 && activityInfo.Attempt == 1 {
@@ -2256,27 +2306,42 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		}
 	}()
 
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr cappedBuffer
 	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: &stdout, Stderr: &stderr})
 
-	result := &execInPodResult{}
-	result.Stdout, result.StdoutTruncated = capOutput(stdout.String())
-	result.Stderr, result.StderrTruncated = capOutput(stderr.String())
+	result := &execInPodResult{
+		Stdout: stdout.buf.String(), StdoutTruncated: stdout.truncated,
+		Stderr: stderr.buf.String(), StderrTruncated: stderr.truncated,
+	}
 
 	if err != nil {
 		var codeErr executil.CodeExitError
 		switch {
 		case errors.As(err, &codeErr):
+			if codeErr.Code == 126 && strings.Contains(result.Stderr, execRecordFailedMarker) {
+				// The command never ran; a fake exit code would read as a command failure.
+				return nil, temporal.NewNonRetryableApplicationError(
+					"cannot record the command pid; the exec transport needs a writable /tmp in the target container",
+					nonRetryableErrorTypeExecRecordFailed,
+					errors.New(truncateFailureReason(result.Stderr)))
+			}
 			// A real exit code always wins over a deadline that raced the command's end.
 			result.ExitCode = codeErr.Code
 			return result, nil
 		case expiredUserDeadline(ctx, err, userDeadline):
-			a.killExpiredExec(killCtx, restCfg, clientset, args, pidFile)
+			a.killPodExec(killCtx, restCfg, clientset, args, []string{pidFile})
+			cause := fmt.Errorf("exec timed out after %v", args.Timeout)
+			if result.Stderr != "" {
+				cause = fmt.Errorf("exec timed out after %v; stderr: %s", args.Timeout, truncateFailureReason(result.Stderr))
+			}
 			return nil, temporal.NewNonRetryableApplicationError(
 				"user timeout expired during exec",
 				nonRetryableErrorTypeUserTimeout,
-				fmt.Errorf("exec timed out after %v", args.Timeout))
+				cause)
 		}
+		// Any other failed stream may be terminal (bounded attempts, cancellation), so nothing
+		// may outlive this attempt on trust that a retry will sweep it.
+		a.killPodExec(killCtx, restCfg, clientset, args, []string{pidFile})
 		return nil, fmt.Errorf("exec failed: %w", err)
 	}
 

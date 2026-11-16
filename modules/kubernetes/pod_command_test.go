@@ -4,7 +4,9 @@
 package kubernetes
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -62,7 +64,9 @@ func TestPodShellCommandPreservesPrograms(t *testing.T) {
 }
 
 func TestExecInPodKeepsArgumentsLiteral(t *testing.T) {
-	requests := make(chan []string, 1)
+	// Room for the follow-up kill exec a failed stream sends; a full channel would block the
+	// handler and deadlock the activity.
+	requests := make(chan []string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/namespaces/default/pods/example/exec" {
 			t.Errorf("unexpected request: %s", r.URL.Path)
@@ -193,10 +197,12 @@ func TestExecInPodKeepsSecretsOutOfTheRequest(t *testing.T) {
 		if strings.Contains(url, "s3cret-value") || strings.Contains(url, "TOKEN") {
 			t.Fatalf("request URL carries env data: %s", url)
 		}
-		if strings.Contains(url, "/exec") {
+		// The follow-up kill exec shares the path but takes no stdin; only the command
+		// exec must carry the killable wrapper on stdin.
+		if strings.Contains(url, "/exec") && strings.Contains(url, "stdin=true") {
 			execRequests++
-			if !strings.Contains(url, "stdin=true") || !strings.Contains(url, "command=-c") {
-				t.Fatalf("exec URL = %s, want stdin and the killable wrapper", url)
+			if !strings.Contains(url, "command=-c") {
+				t.Fatalf("exec URL = %s, want the killable wrapper", url)
 			}
 		}
 	}
@@ -392,7 +398,7 @@ func TestKillPodCommandKillsTheRecordedProcess(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	kill := killPodCommand(pidFile, false)
+	kill := killPodCommand([]string{pidFile}, false, 10)
 	if output, err := exec.Command(kill[0], kill[1:]...).CombinedOutput(); err != nil {
 		t.Fatalf("kill command failed: %v: %s", err, output)
 	}
@@ -408,8 +414,8 @@ func TestKillPodCommandKillsTheRecordedProcess(t *testing.T) {
 		t.Fatalf("pid file was not removed: %v", err)
 	}
 
-	group := strings.Join(killPodCommand(pidFile, false), " ")
-	spare := strings.Join(killPodCommand(pidFile, true), " ")
+	group := strings.Join(killPodCommand([]string{pidFile}, false, 10), " ")
+	spare := strings.Join(killPodCommand([]string{pidFile}, true, 10), " ")
 	if !strings.Contains(group, `"-$pid"`) {
 		t.Fatalf("group kill missing from %q", group)
 	}
@@ -444,6 +450,29 @@ func processGone(pid int) bool {
 		return len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X")
 	}
 	return syscall.Kill(pid, 0) != nil
+}
+
+// recordIdentity builds the start-time identity the launch script would record for pid, so
+// tests can hand-write records that pass the kill's fail-closed identity guard.
+func recordIdentity(t *testing.T, pid int) string {
+	t.Helper()
+	if procAvailable {
+		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rest := string(data)
+		if i := strings.LastIndex(rest, ") "); i >= 0 {
+			rest = rest[i+2:]
+		}
+		return "proc:" + strings.Fields(rest)[19]
+	}
+	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only trailing newlines are stripped, matching the shell's command substitution.
+	return "ps:" + strings.TrimRight(string(out), "\n")
 }
 
 // startVictim runs script as its own process group leader and returns once pidFile exists.
@@ -494,10 +523,11 @@ func TestKillPodCommandGroupScopeAndDescendants(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = syscall.Kill(childPid, syscall.SIGKILL) })
 			// Setpgid above makes the victim a leader, so a group record is truthful.
-			if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("group %d\n", victim.Process.Pid)), 0o600); err != nil {
+			record := fmt.Sprintf("group %d %s\n", victim.Process.Pid, recordIdentity(t, victim.Process.Pid))
+			if err := os.WriteFile(pidFile, []byte(record), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			kill := killPodCommand(pidFile, tt.keep)
+			kill := killPodCommand([]string{pidFile}, tt.keep, 10)
 			if output, killErr := exec.Command(kill[0], kill[1:]...).CombinedOutput(); killErr != nil {
 				t.Fatalf("kill command failed: %v: %s", killErr, output)
 			}
@@ -526,10 +556,12 @@ func TestKillPodCommandEscalatesToSigkill(t *testing.T) {
 	readyFile := filepath.Join(dir, "ready")
 	victim, done := startVictim(t, fmt.Sprintf(`trap '' TERM; echo $$ > %[1]s.tmp && mv %[1]s.tmp %[1]s; sleep 30`, readyFile), readyFile)
 	pidFile := filepath.Join(dir, "cmd.pid")
-	if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("pid %d\n", victim.Process.Pid)), 0o600); err != nil {
+	record := fmt.Sprintf("pid %d %s\n", victim.Process.Pid, recordIdentity(t, victim.Process.Pid))
+	if err := os.WriteFile(pidFile, []byte(record), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	kill := killPodCommand(pidFile, false)
+	// A one second grace keeps the escalation observable without a production-length wait.
+	kill := killPodCommand([]string{pidFile}, false, 1)
 	if output, err := exec.Command(kill[0], kill[1:]...).CombinedOutput(); err != nil {
 		t.Fatalf("kill command failed: %v: %s", err, output)
 	}
@@ -577,13 +609,12 @@ func TestKillPriorAttemptsSweepsEveryEarlierRecord(t *testing.T) {
 	for cmd := range commands {
 		scripts = append(scripts, strings.Join(cmd, " "))
 	}
-	if len(scripts) != 2 {
-		t.Fatalf("sweep sent %d kill execs, want one per earlier attempt: %q", len(scripts), scripts)
+	if len(scripts) != 1 {
+		t.Fatalf("sweep sent %d kill execs, want every earlier attempt in one: %q", len(scripts), scripts)
 	}
-	joined := strings.Join(scripts, "\n")
 	for _, record := range []string{"-1.pid", "-2.pid"} {
-		if !strings.Contains(joined, record) {
-			t.Fatalf("no kill exec names %s:\n%s", record, joined)
+		if !strings.Contains(scripts[0], record) {
+			t.Fatalf("the sweep does not name %s:\n%s", record, scripts[0])
 		}
 	}
 }
@@ -592,17 +623,21 @@ func TestKillPodCommandIgnoresTamperedRecords(t *testing.T) {
 	dir := t.TempDir()
 	readyFile := filepath.Join(dir, "ready")
 	victim, _ := startVictim(t, fmt.Sprintf(`echo $$ > %[1]s.tmp && mv %[1]s.tmp %[1]s; sleep 30`, readyFile), readyFile)
-	records := []string{"", "pid notanumber", "group -7"}
-	if _, err := os.Stat("/proc/self/stat"); err == nil {
+	records := []string{
+		"pid notanumber",
+		"group -7",
+		// No identity means no kill: the guard fails closed.
+		fmt.Sprintf("pid %d", victim.Process.Pid),
 		// A recycled pid has a different start time, so the record must not match.
-		records = append(records, fmt.Sprintf("pid %d 1", victim.Process.Pid))
+		fmt.Sprintf("pid %d proc:1", victim.Process.Pid),
+		fmt.Sprintf("pid %d ps:never", victim.Process.Pid),
 	}
 	for _, record := range records {
 		pidFile := filepath.Join(dir, "cmd.pid")
 		if err := os.WriteFile(pidFile, []byte(record), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		kill := killPodCommand(pidFile, false)
+		kill := killPodCommand([]string{pidFile}, false, 1)
 		if output, err := exec.Command(kill[0], kill[1:]...).CombinedOutput(); err != nil {
 			t.Fatalf("kill with record %q failed: %v: %s", record, err, output)
 		}
@@ -620,8 +655,13 @@ func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
 		if cmd := r.URL.Query()["command"]; len(cmd) > 0 {
 			commands <- cmd
 			if execs.Add(1) == 1 {
-				// Outlast the client's user timeout so the deadline fires mid-exec.
-				time.Sleep(time.Second)
+				// Hold the first exec past the client's 500ms user timeout. The SPDY
+				// round trip ignores context cancellation, so the server must respond on
+				// its own; waiting on r.Context() would deadlock the test.
+				select {
+				case <-r.Context().Done():
+				case <-time.After(2 * time.Second):
+				}
 			}
 		}
 		http.Error(w, "test stops before SPDY upgrade", http.StatusBadRequest)
@@ -660,13 +700,42 @@ func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
 	}
 }
 
-func TestCapOutputFlagsTheCut(t *testing.T) {
-	if got, truncated := capOutput("small"); got != "small" || truncated {
-		t.Fatalf("capOutput(small) = %q, %v", got, truncated)
+func TestCappedBufferStopsAtTheCapAndFlagsTheCut(t *testing.T) {
+	var small cappedBuffer
+	if _, err := small.Write([]byte("small")); err != nil {
+		t.Fatal(err)
 	}
-	big := strings.Repeat("x", defaultMaxLogBytes+1)
-	got, truncated := capOutput(big)
-	if len(got) != defaultMaxLogBytes || !truncated {
-		t.Fatalf("capOutput(big) length = %d, truncated = %v", len(got), truncated)
+	if small.buf.String() != "small" || small.truncated {
+		t.Fatalf("small write = %q, truncated = %v", small.buf.String(), small.truncated)
+	}
+
+	var big cappedBuffer
+	for written := 0; written <= defaultMaxLogBytes; written += 64 * 1024 {
+		if _, err := big.Write(bytes.Repeat([]byte("x"), 64*1024)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if big.buf.Len() != defaultMaxLogBytes || !big.truncated {
+		t.Fatalf("capped length = %d, truncated = %v", big.buf.Len(), big.truncated)
+	}
+}
+
+func TestKillablePodScriptRefusesAfterAKill(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
+	// The kill writes this tombstone before the record exists, so a late-starting launch
+	// must refuse rather than run unsupervised.
+	if err := os.WriteFile(pidFile+".cancel", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := killablePodWrapper()
+	cmd := exec.Command(wrapper[0], wrapper[1:]...)
+	cmd.Stdin = strings.NewReader(killablePodScript(pidFile, podShellCommand("echo ran", nil), nil))
+	output, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 143 {
+		t.Fatalf("err = %v, want exit 143", err)
+	}
+	if strings.Contains(string(output), "ran") {
+		t.Fatalf("the command ran past the tombstone: %s", output)
 	}
 }
