@@ -2020,12 +2020,14 @@ echo "$scope $$ $start" > %s || { echo "cannot record the command pid in %s" >&2
 // leads its own session, so the group kill takes its tree; pid scope and
 // keep_descendants_alive signal only the command. The guards keep a planted or stale record
 // from signalling anything else: the pid must be a plain number above 1, and a recorded start
-// time must still match /proc, so a recycled pid is never signalled.
+// time must still match /proc, so a recycled pid is never signalled. TERM goes first so the
+// command can shut down cleanly; a target still alive after the grace window gets KILL, which
+// nothing can trap. killExpiredExec's 30s budget covers the window.
 func killPodCommand(pidFile string, keepDescendantsAlive bool) []string {
 	file := shellquote.Quote(pidFile)
-	signal := `if [ "$scope" = group ]; then kill -- "-$pid" 2>/dev/null; else kill -- "$pid" 2>/dev/null; fi`
+	groupTarget := `[ "$scope" = group ] && target="-$pid"`
 	if keepDescendantsAlive {
-		signal = `kill -- "$pid" 2>/dev/null`
+		groupTarget = `:`
 	}
 	script := fmt.Sprintf(`record=$(cat %s 2>/dev/null); rm -f %s
 set -- $record
@@ -2035,8 +2037,13 @@ if [ -n "$start" ] && [ -r "/proc/$pid/stat" ]; then
 stat=$(cat "/proc/$pid/stat"); stat=${stat##*) }; set -- $stat
 [ "${20}" = "$start" ] || exit 0
 fi
+target="$pid"
 %s
-true`, file, file, signal)
+kill -s TERM -- "$target" 2>/dev/null
+grace=0
+while [ "$grace" -lt 10 ] && kill -0 -- "$target" 2>/dev/null; do sleep 1; grace=$((grace+1)); done
+kill -0 -- "$target" 2>/dev/null && kill -s KILL -- "$target" 2>/dev/null
+true`, file, file, groupTarget)
 	return []string{"/bin/sh", "-c", script}
 }
 
@@ -2089,6 +2096,17 @@ func (a *Activities) killExpiredExec(ctx context.Context, restCfg *rest.Config, 
 	}
 }
 
+// killPriorAttempts sweeps the records this activity's earlier attempts left behind, since a
+// command keeps running after its stream is severed and only its own attempt's deadline would
+// have killed it. An attempt that recorded nothing is a clean no-op.
+func (a *Activities) killPriorAttempts(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, info activity.Info) {
+	for attempt := info.Attempt - 1; attempt >= 1; attempt-- {
+		prior := info
+		prior.Attempt = attempt
+		a.killExpiredExec(ctx, restCfg, clientset, args, execPidFile(prior))
+	}
+}
+
 // execInPod runs a command inside an existing running pod using the Kubernetes exec API.
 // Supports a user-specified timeout and sends heartbeats to Temporal for long-running commands.
 func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execInPodResult, error) {
@@ -2108,16 +2126,28 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 			nil)
 	}
 
+	if args.Container == "" {
+		args.Container = defaultExecutorContainerName
+	}
+
+	// The kill must outlive the deadline that triggers it, so it runs on the pre-timeout context.
+	killCtx := context.WithoutCancel(ctx)
+
 	// Check if user timeout has expired across retries
 	if args.Timeout > 0 && time.Since(activityInfo.ScheduledTime) > args.Timeout {
+		// Best effort: an earlier attempt's command may still run, and no later attempt comes.
+		if args.KillOnTimeout && activityInfo.Attempt > 1 {
+			if restCfg, cfgErr := a.restConfigForContext(args.ClusterName); cfgErr == nil {
+				if clientset, clientErr := kubernetes.NewForConfig(restCfg); clientErr == nil {
+					a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
+				}
+			}
+		}
 		return nil, temporal.NewNonRetryableApplicationError(
 			"user timeout expired",
 			nonRetryableErrorTypeUserTimeout,
 			fmt.Errorf("exec timed out after %v", args.Timeout))
 	}
-
-	// The kill must outlive the deadline that triggers it, so it runs on the pre-timeout context.
-	killCtx := context.WithoutCancel(ctx)
 
 	// Apply remaining user timeout as context deadline. The deadline is kept so the error path
 	// can tell the user timeout from the activity's own StartToClose deadline.
@@ -2140,6 +2170,11 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	clientset, err := kubernetes.NewForConfig(restCfg)
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get clientset: %w", err)
+	}
+
+	// A retry means the previous attempt lost its stream, not that its command stopped.
+	if args.KillOnTimeout && activityInfo.Attempt > 1 {
+		a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
 	}
 
 	// Validate timeout against the pod's remaining lifetime (first attempt only)
@@ -2170,10 +2205,6 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	} else if len(env) > 0 {
 		stdin = strings.NewReader(podEnvScript(cmd, env))
 		cmd = []string{"/bin/sh", "-s"}
-	}
-
-	if args.Container == "" {
-		args.Container = defaultExecutorContainerName
 	}
 
 	req := clientset.CoreV1().RESTClient().Post().

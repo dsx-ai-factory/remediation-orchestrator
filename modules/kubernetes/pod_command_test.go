@@ -20,9 +20,11 @@ import (
 	"time"
 
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/workflow"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
@@ -480,6 +482,73 @@ func TestKillPodCommandGroupScopeAndDescendants(t *testing.T) {
 				t.Fatalf("the spared child is gone: %v", killErr)
 			}
 		})
+	}
+}
+
+func TestKillPodCommandEscalatesToSigkill(t *testing.T) {
+	dir := t.TempDir()
+	readyFile := filepath.Join(dir, "ready")
+	victim, done := startVictim(t, fmt.Sprintf(`trap '' TERM; echo $$ > %s; sleep 30`, readyFile), readyFile)
+	pidFile := filepath.Join(dir, "cmd.pid")
+	if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("pid %d\n", victim.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	kill := killPodCommand(pidFile, false)
+	if output, err := exec.Command(kill[0], kill[1:]...).CombinedOutput(); err != nil {
+		t.Fatalf("kill command failed: %v: %s", err, output)
+	}
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the TERM-trapping victim survived the escalation")
+	}
+}
+
+func TestKillPriorAttemptsSweepsEveryEarlierRecord(t *testing.T) {
+	commands := make(chan []string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cmd := r.URL.Query()["command"]; len(cmd) > 0 {
+			commands <- cmd
+		}
+		http.Error(w, "test stops before SPDY upgrade", http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	activities := NewActivities(writeTestKubeconfig(t, server.URL))
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	sweep := func(ctx context.Context) error {
+		restCfg, err := activities.restConfigForContext("test")
+		if err != nil {
+			return err
+		}
+		clientset, err := kubernetes.NewForConfig(restCfg)
+		if err != nil {
+			return err
+		}
+		info := activity.GetInfo(ctx)
+		info.Attempt = 3
+		activities.killPriorAttempts(ctx, restCfg, clientset, execInPodArgs{
+			ClusterName: "test", Namespace: "default", PodName: "example", Container: "executor",
+		}, info)
+		return nil
+	}
+	env.RegisterActivity(sweep)
+	if _, err := env.ExecuteActivity(sweep); err != nil {
+		t.Fatal(err)
+	}
+	close(commands)
+	var scripts []string
+	for cmd := range commands {
+		scripts = append(scripts, strings.Join(cmd, " "))
+	}
+	if len(scripts) != 2 {
+		t.Fatalf("sweep sent %d kill execs, want one per earlier attempt: %q", len(scripts), scripts)
+	}
+	joined := strings.Join(scripts, "\n")
+	for _, record := range []string{"-1.pid", "-2.pid"} {
+		if !strings.Contains(joined, record) {
+			t.Fatalf("no kill exec names %s:\n%s", record, joined)
+		}
 	}
 }
 
