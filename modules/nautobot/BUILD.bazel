@@ -61,7 +61,7 @@ go_test(
     embed = [":nautobot"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//modules/workflows",
