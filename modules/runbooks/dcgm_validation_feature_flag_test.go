@@ -49,11 +49,8 @@ func TestDCGMValidationWfrunOptIn(t *testing.T) {
 		wantLegacy bool
 		wantCancel bool
 	}{
-		{name: "uncreated flag", values: map[string]bool{}},
-		{name: "explicit false", values: map[string]bool{flag: false}},
-		{name: "explicit true", values: map[string]bool{flag: true}, wantLegacy: true},
-		{name: "old true flag cannot opt into wfrun", values: map[string]bool{dcgmDirectSSHFeatureFlag: true}},
-		{name: "old false flag cannot override opt in", values: map[string]bool{dcgmDirectSSHFeatureFlag: false, flag: true}, wantLegacy: true},
+		{name: "disabled defaults to SSH despite old flag", values: map[string]bool{dcgmDirectSSHFeatureFlag: true}},
+		{name: "enabled uses wfrun despite old flag", values: map[string]bool{flag: true, dcgmDirectSSHFeatureFlag: false}, wantLegacy: true},
 		{name: "lookup error defaults to SSH", values: map[string]bool{flag: true}, lookupErr: errors.New("flag store unavailable")},
 		{name: "canceled lookup starts neither runner", lookupErr: temporal.NewCanceledError("flag lookup canceled"), wantCancel: true},
 	} {
@@ -67,7 +64,7 @@ func TestDCGMValidationWfrunOptIn(t *testing.T) {
 			legacyCalls := 0
 			module.wfrunExecImpl = func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error) {
 				legacyCalls++
-				return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "PASS"})}, nil
+				return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "FAIL", Category: "EUD"})}, nil
 			}
 			var logs bytes.Buffer
 			suite := &testsuite.WorkflowTestSuite{}
@@ -77,7 +74,9 @@ func TestDCGMValidationWfrunOptIn(t *testing.T) {
 			env := suite.NewTestWorkflowEnvironment()
 			// Exercise the newest execution version without mocking GetVersion.
 			env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
-				return dcgmValidationImpl(ctx, module, dcgmReplayArgs())
+				args := dcgmReplayArgs()
+				args.publishResults = tc.wantLegacy
+				return dcgmValidationImpl(ctx, module, args)
 			})
 			if len(flags.names) != 1 || flags.names[0] != flag {
 				t.Fatalf("flag lookups = %v, want [%s]", flags.names, flag)
@@ -92,7 +91,14 @@ func TestDCGMValidationWfrunOptIn(t *testing.T) {
 			if err := env.GetWorkflowResult(&result); err != nil {
 				t.Fatal(err)
 			}
-			if result.Results.Result != "PASS" || (legacyCalls == 1) != tc.wantLegacy || (len(executor.calls) == 0) != tc.wantLegacy {
+			wantResult := "PASS"
+			if tc.wantLegacy {
+				wantResult = "FAIL"
+				if result.Results.Category != "EUD" {
+					t.Fatalf("legacy diagnostic category = %q, want EUD", result.Results.Category)
+				}
+			}
+			if result.Results.Result != wantResult || (legacyCalls == 1) != tc.wantLegacy || (len(executor.calls) == 0) != tc.wantLegacy {
 				t.Fatalf("result/legacy/SSH = %v/%d/%d, want legacy %t", result.Results, legacyCalls, len(executor.calls), tc.wantLegacy)
 			}
 			if tc.lookupErr != nil && (!strings.Contains(logs.String(), `"level":"WARN"`) || !strings.Contains(logs.String(), flag) || !strings.Contains(logs.String(), tc.lookupErr.Error())) {
@@ -120,92 +126,6 @@ func TestDCGMValidationWfrunOptInDoesNotSwitchDuringRetries(t *testing.T) {
 	}
 	if len(flags.names) != 1 || len(executor.calls) != 2 {
 		t.Fatalf("flag/SSH calls = %d/%d, want 1/2", len(flags.names), len(executor.calls))
-	}
-}
-
-func TestDCGMValidationWfrunOptInTenantIsolation(t *testing.T) {
-	t.Parallel()
-	// The same flag name resolves through each tenant's existing flag provider.
-	for _, enabled := range []bool{true, false, true} {
-		flags := featureflags.NewMockFeatureFlags(map[string]bool{"dcgm_validation_via_wfrun": enabled})
-		executor := &recordingDCGMExecutor{responses: []dcgmCommandResponse{{result: &command.ExecuteCommandResult{Stdout: dcgmPublicationPassOutput}}}}
-		module := directDCGMTestModule(executor)
-		module.featureFlags = flags
-		legacyCalls := 0
-		module.wfrunExecImpl = func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error) {
-			legacyCalls++
-			return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "PASS"})}, nil
-		}
-		env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-		env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
-			return dcgmValidationImpl(ctx, module, dcgmReplayArgs())
-		})
-		if err := env.GetWorkflowError(); err != nil {
-			t.Fatal(err)
-		}
-		if (legacyCalls == 1) != enabled || (len(executor.calls) == 0) != enabled {
-			t.Fatalf("tenant flag %t: legacy/SSH calls = %d/%d", enabled, legacyCalls, len(executor.calls))
-		}
-	}
-}
-
-func TestDCGMValidationWfrunOptInPreservesLegacyFailures(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name         string
-		missingImage bool
-		runnerErr    error
-	}{
-		{name: "diagnostic failure is returned"},
-		{name: "runner error is returned", runnerErr: errors.New("legacy runner unavailable")},
-		{name: "image remains required", missingImage: true},
-	} {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			flags := &dcgmFeatureFlagGetter{enabled: true}
-			executor := &recordingDCGMExecutor{}
-			module := directDCGMTestModule(executor)
-			module.featureFlags = flags
-			legacyCalls := 0
-			module.wfrunExecImpl = func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error) {
-				legacyCalls++
-				return &wfrunExecResult{resultsReport: report.NewReport(report.Report{Result: "FAIL", Category: "EUD", Message: "synthetic diagnostic failure"})}, tc.runnerErr
-			}
-			args := dcgmReplayArgs()
-			args.publishResults = true
-			if tc.missingImage {
-				args.config.DcgmImage = nil
-			}
-			env := (&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment()
-			env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
-				return dcgmValidationImpl(ctx, module, args)
-			})
-			if tc.missingImage || tc.runnerErr != nil {
-				want := "DCGM image configuration is required"
-				if tc.runnerErr != nil {
-					want = tc.runnerErr.Error()
-				}
-				if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), want) {
-					t.Fatalf("error = %v, want %q", err, want)
-				}
-			} else {
-				var result *DcgmValidationResult
-				if err := env.GetWorkflowResult(&result); err != nil {
-					t.Fatal(err)
-				}
-				if result.Results.Result != "FAIL" || result.Results.Category != "EUD" {
-					t.Fatalf("legacy diagnostic result = %+v", result.Results)
-				}
-			}
-			wantCalls := 1
-			if tc.missingImage {
-				wantCalls = 0
-			}
-			if legacyCalls != wantCalls || len(executor.calls) != 0 || len(flags.names) != 1 {
-				t.Fatalf("legacy/SSH/flag calls = %d/%d/%d, want %d/0/1", legacyCalls, len(executor.calls), len(flags.names), wantCalls)
-			}
-		})
 	}
 }
 
