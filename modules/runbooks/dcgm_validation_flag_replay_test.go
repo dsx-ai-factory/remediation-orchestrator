@@ -148,8 +148,12 @@ func TestDCGMValidationReplaysVersionThreeWfrunOptIn(t *testing.T) {
 			if tc.publish {
 				// Add the required storage command after the recorded diagnostic;
 				// all older runner-selection fixtures remain unchanged.
+				const rawReport = `{"result":"PASS","producer_extension":{"retained":true}}`
+				history.Events[14].GetActivityTaskCompletedEventAttributes().Result = dcgmReplayPayloads(t, dcgmReplayLegacyActivityResult{
+					Results: report.NewReport(report.Report{Result: "PASS"}), RawReport: []byte(rawReport),
+				})
 				publication := dcgmReplayActivityScheduledEvent(t, 19, 18, "dcgm-validation-replay", "runbooks/publish_dcgm_result", dcgmPublicationArgs{
-					TestID: "example-run/123-single_node_validation", WfrunReport: report.NewReport(report.Report{Result: "PASS"}),
+					TestID: "example-run/123-single_node_validation", WfrunReport: []byte(rawReport),
 				})
 				attrs := publication.GetActivityTaskScheduledEventAttributes()
 				attrs.StartToCloseTimeout = durationpb.New(30 * time.Second)

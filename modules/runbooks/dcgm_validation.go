@@ -4,6 +4,7 @@
 package runbooks
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -34,6 +35,8 @@ type DcgmValidationResult struct {
 	Results   *report.Report
 	StartedAt time.Time
 	Evidence  *DCGMExecutionEvidence
+	// Publication needs producer bytes; keep them out of historical result payloads.
+	wfrunReport json.RawMessage
 }
 
 // DCGMExecutionEvidence retains bounded process metadata from the terminal
@@ -182,7 +185,7 @@ func dcgmValidationLegacyImpl(ctx workflow.Context, m *Module, args *DcgmValidat
 	}
 
 	return &DcgmValidationResult{
-		Results: wfrunResult.resultsReport,
+		Results: wfrunResult.resultsReport, wfrunReport: wfrunResult.rawResultsReport,
 	}, nil
 }
 

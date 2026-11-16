@@ -17,7 +17,6 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
-	report "github.com/dsx-ai-factory/remediation-orchestrator/sdk/testreport"
 )
 
 type dcgmResultWriter interface {
@@ -35,7 +34,7 @@ type dcgmPublicationArgs struct {
 	Command string                `json:"command"`
 	EndedAt time.Time             `json:"ended_at"`
 	// Omit on direct publications to preserve their recorded activity payloads.
-	WfrunReport *report.Report `json:"wfrun_report,omitempty"`
+	WfrunReport json.RawMessage `json:"wfrun_report,omitempty"`
 }
 
 type dcgmPublicationResult struct {
@@ -97,7 +96,10 @@ func dcgmValidationWithPublication(ctx workflow.Context, m *Module, args *DcgmVa
 	if useWfrun {
 		// The producer already supplied execution metadata. Preserve it rather
 		// than substituting workflow timestamps or direct-SSH command arguments.
-		publication.WfrunReport = result.Results
+		if len(result.wfrunReport) == 0 {
+			return result, &dcgmResultUnavailableError{cause: fmt.Errorf("raw wfrun result report is unavailable")}
+		}
+		publication.WfrunReport = result.wfrunReport
 	} else {
 		// Record the actual diagnostic arguments, without claiming a container or
 		// wfrun process executed. The watchdog's shrinking budget is not test identity.
@@ -136,7 +138,7 @@ func marshalDCGMStoredResult(args dcgmPublicationArgs) ([]byte, error) {
 		if args.TestID == "" {
 			return nil, fmt.Errorf("test ID is required")
 		}
-		return args.WfrunReport.JSON()
+		return args.WfrunReport, nil
 	}
 	if args.Result == nil || args.Result.Results == nil || args.Result.StartedAt.IsZero() || args.EndedAt.Before(args.Result.StartedAt) {
 		return nil, fmt.Errorf("direct result and valid execution timestamps are required")

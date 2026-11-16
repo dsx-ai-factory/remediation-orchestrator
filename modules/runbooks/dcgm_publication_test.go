@@ -583,12 +583,30 @@ func TestDCGMWfrunRequiredPublication(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			original := fmt.Sprintf(`{"result":%q,"category":"EUD","schema":"v1.5.0","retryable":false,"wfrun":{"command":"container diagnostic","start":"2026-01-02T03:04:05Z","end":"2026-01-02T03:05:05Z","image":"registry.example.test/dcgm:v1"},"producer_extension":{"revision":7},"attempts":[{"attempt":0,"result":"FAIL","producer_extension":"retained"}]}`, tc.verdict)
-			producerReport, parseErr := report.Parse([]byte(original))
-			if parseErr != nil {
-				t.Fatal(parseErr)
+			var legacy report.LegacyReport
+			if err := json.Unmarshal([]byte(original), &legacy); err != nil {
+				t.Fatal(err)
+			}
+			legacyJSON, marshalErr := json.Marshal(legacy)
+			if marshalErr != nil {
+				t.Fatal(marshalErr)
 			}
 			executor := &recordingDCGMExecutor{}
 			module := directDCGMTestModule(executor)
+			exitCode := 0
+			if tc.verdict == "FAIL" {
+				exitCode = 1
+			}
+			stdout := "WFRUN_RESULTS_REPORT:" + original
+			if tc.missingReport {
+				stdout = "diagnostic completed without a report"
+			}
+			wfrunExecutor := &recordingDCGMExecutor{responses: []dcgmCommandResponse{{result: &command.ExecuteCommandResult{Stdout: stdout, ExitCode: exitCode}}}}
+			module.command = wfrunExecutor
+			module.wfrunExecImpl = WfrunExec
+			module.prepareTestRunnerImpl = func(workflow.Context, *Module, *prepareTestRunnerArgs) (*prepareTestRunnerResult, error) {
+				return &prepareTestRunnerResult{WfrunLocation: "/opt/bin/wfrun"}, nil
+			}
 			module.featureFlags = &dcgmFeatureFlagGetter{enabled: true}
 			module.objectstore = &objectstore.Module{}
 			module.dcgmValidationImpl = dcgmValidationImpl
@@ -596,14 +614,7 @@ func TestDCGMWfrunRequiredPublication(t *testing.T) {
 			module.validateHostPresentImpl = func(workflow.Context, *Module, *validateHostPresentArgs) (*validateHostPresentResult, error) {
 				return &validateHostPresentResult{}, nil
 			}
-			wfrunCalls, healthChecks := 0, 0
-			module.wfrunExecImpl = func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error) {
-				wfrunCalls++
-				if tc.missingReport {
-					return &wfrunExecResult{}, nil
-				}
-				return &wfrunExecResult{resultsReport: producerReport}, nil
-			}
+			healthChecks := 0
 			module.testSuiteHealthValidationImpl = func(workflow.Context, *Module, *TestSuiteHealthValidationArgs) (*TestSuiteHealthValidationResult, error) {
 				healthChecks++
 				return &TestSuiteHealthValidationResult{Healthy: true}, nil
@@ -634,6 +645,7 @@ func TestDCGMWfrunRequiredPublication(t *testing.T) {
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				ctx, testID = withTestID(ctx, "single_node_validation")
 				config := dcgmReplayArgs().config
+				config.WfrunArtifactVersion = "v4.5.21"
 				config.FeatureFlags = []string{FeatureFlagEud, FeatureFlagHealthcheck}
 				config.EudCleanupWait = "0s"
 				var err error
@@ -662,16 +674,16 @@ func TestDCGMWfrunRequiredPublication(t *testing.T) {
 				}
 			}
 			if !tc.cancel && !tc.missingReport {
-				if result == nil || len(result.TestOutputs) != 1 || string(result.TestOutputs[0].Result) != original {
-					t.Fatalf("result did not retain original wfrun report: %+v", result)
+				if result == nil || len(result.TestOutputs) != 1 || string(result.TestOutputs[0].Result) != string(legacyJSON) {
+					t.Fatalf("caller result changed legacy serialization: %+v", result)
 				}
 			}
 			wantHealthChecks := 1
 			if tc.cancel {
 				wantHealthChecks = 0
 			}
-			if wfrunCalls != 1 || len(executor.calls) != 0 || uploads != tc.wantUploads || healthChecks != wantHealthChecks {
-				t.Fatalf("wfrun/SSH/uploads/later tests = %d/%d/%d/%d, want 1/0/%d/%d", wfrunCalls, len(executor.calls), uploads, healthChecks, tc.wantUploads, wantHealthChecks)
+			if len(wfrunExecutor.calls) != 1 || len(executor.calls) != 0 || uploads != tc.wantUploads || healthChecks != wantHealthChecks {
+				t.Fatalf("wfrun/SSH/uploads/later tests = %d/%d/%d/%d, want 1/0/%d/%d", len(wfrunExecutor.calls), len(executor.calls), uploads, healthChecks, tc.wantUploads, wantHealthChecks)
 			}
 		})
 	}
