@@ -601,7 +601,7 @@ func TestSelectReadyAbsentCanceledPeerRaisesOnlyReview(t *testing.T) {
 		cluster.groups[hostname] = "dom1"
 		cluster.seedParticipant(hostname, "dom1", time.Time{})
 	}
-	result, err := New(cluster.deps()).runPipeline(nil, root, liveScope(t), false)
+	result, err := runPipelineDict(New(cluster.deps()), nil, root, liveScope(t), false)
 	if err != nil {
 		t.Fatalf("runPipeline: %v", err)
 	}
@@ -669,7 +669,7 @@ func TestSelectReadyGraduatedRunOnlyPeersFileUnderTheirDomain(t *testing.T) {
 	for _, hostname := range []string{"a", "b", "c"} {
 		cluster.withTestStatus("st/mnst", "d-"+hostname, nodeTestStatus{LatestEvent: EventPassed, NumberOfRuns: 1})
 	}
-	result, err := New(cluster.deps()).runPipeline(nil, root, liveScope(t), false)
+	result, err := runPipelineDict(New(cluster.deps()), nil, root, liveScope(t), false)
 	if err != nil {
 		t.Fatalf("runPipeline: %v", err)
 	}
@@ -764,7 +764,7 @@ func TestSelectReadyParkHoldsWhateverLiveStateSays(t *testing.T) {
 				if down {
 					cluster.bcmDown = map[string]string{"n4": "DOWN"}
 				}
-				result, err := New(cluster.deps()).runPipeline(nil, singleResDict(), liveScope(t), false)
+				result, err := runPipelineDict(New(cluster.deps()), nil, singleResDict(), liveScope(t), false)
 				if err != nil {
 					t.Fatalf("runPipeline: %v", err)
 				}
@@ -818,7 +818,7 @@ func TestSelectReadyParkUpstreamSilencesEveryBlockedPhase(t *testing.T) {
 		cluster.groups[hostname] = "dom1"
 		cluster.seedParticipant(hostname, "dom1", time.Time{})
 	}
-	result, err := New(cluster.deps()).runPipeline(nil, root, liveScope(t), false)
+	result, err := runPipelineDict(New(cluster.deps()), nil, root, liveScope(t), false)
 	if err != nil {
 		t.Fatalf("runPipeline: %v", err)
 	}
@@ -2573,7 +2573,7 @@ func TestSelectReadyDrainedParkStillRaisesOneReview(t *testing.T) {
 		cluster.groups[hostname] = "dom1"
 		cluster.seedParticipant(hostname, "dom1", time.Time{})
 	}
-	result, err := New(cluster.deps()).runPipeline(nil, root, liveScope(t), false)
+	result, err := runPipelineDict(New(cluster.deps()), nil, root, liveScope(t), false)
 	if err != nil {
 		t.Fatalf("runPipeline: %v", err)
 	}
@@ -2892,7 +2892,7 @@ func TestRunPipelineLateReturnStaysOverdue(t *testing.T) {
 		entered := now.Add(-3*time.Hour + time.Minute)
 		cluster.remediationByHostname = map[string]remediationEvents{"n1": {EnteredAt: entered}}
 		tick := func(name string) error {
-			result, err := module.runPipeline(ctx, engineTwoPhaseDict(), liveScope(t), false)
+			result, err := runPipelineDict(module, ctx, engineTwoPhaseDict(), liveScope(t), false)
 			if err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
@@ -3024,7 +3024,7 @@ func runRemovals(t *testing.T, remove func(cluster *fakeCluster)) {
 					if stage == "removed" {
 						remove(cluster)
 					}
-					result, err := module.runPipeline(ctx, dict, liveScope(t), false)
+					result, err := runPipelineDict(module, ctx, dict, liveScope(t), false)
 					if err != nil {
 						return fmt.Errorf("%s: %w", stage, err)
 					}

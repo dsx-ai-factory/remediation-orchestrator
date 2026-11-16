@@ -137,40 +137,6 @@ func TestBeginTickResolvesItsScopeFromTheRunningWorkflow(t *testing.T) {
 	}
 }
 
-// a dry-run entrypoint runs under the spec pipeline's own scope, so it may
-// tick only dry: either primitive opening a live tick from it is refused
-// before any capability is reached
-func TestDryRunEntrypointTicksOnlyDryUnderItsPipelinesScope(t *testing.T) {
-	asDryRun := func(ctx workflow.Context) workflow.Context {
-		return runningWorkflowCtx(ctx, pipeline.TouchlessPipelineScriptName, pipeline.TouchlessPipelineSpecDryRunEntrypointName)
-	}
-	for _, entry := range []string{"open_tick", "run_dry"} {
-		t.Run(entry, func(t *testing.T) {
-			cluster := newFakeCluster().withRole("screening", "n1", "n2")
-			rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("touchless", New(cluster.deps()))))
-			if err := runScriptEntrypoint(rt, scopeScript, entry, asDryRun); err != nil {
-				t.Fatalf("%s: %v", entry, err)
-			}
-			if want := []pipeline.PipelineScope{pipeline.TouchlessPipelineSpecScope()}; !slices.Equal(cluster.overrideReadScopes, want) || len(cluster.runScopes) != 0 {
-				t.Errorf("overrides read under %v, runs minted %v; want the spec pipeline's scope and no run", cluster.overrideReadScopes, cluster.runScopes)
-			}
-		})
-	}
-	for _, entry := range []string{"tick_one", "run_live"} {
-		t.Run(entry, func(t *testing.T) {
-			cluster := newFakeCluster().withRole("screening", "n1", "n2")
-			rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("touchless", New(cluster.deps()))))
-			err := runScriptEntrypoint(rt, scopeScript, entry, asDryRun)
-			if err == nil || !strings.Contains(err.Error(), pipeline.ErrDryRunOnlyScope.Error()) {
-				t.Fatalf("error = %v, want the live tick refused by name", err)
-			}
-			if len(cluster.calls) != 0 || len(cluster.runScopes) != 0 {
-				t.Errorf("calls = %v, runs minted %v; want no capability reached", cluster.calls, cluster.runScopes)
-			}
-		})
-	}
-}
-
 // a run outside the catalog, and a context running no script workflow at all
 // (the REPL's), are refused before any capability is reached
 func TestTickPrimitivesRefuseAnUnresolvableRunningWorkflow(t *testing.T) {

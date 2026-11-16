@@ -169,6 +169,8 @@ loads.
   decisions).
 - `on_fail`: `node` is the one admitted level; `to_role` names the failure
   destination (see Roles).
+- `run_selection_tag` (optional, not in the example): the one tag the
+  pipeline's runs carry and its reads select by (see Scope).
 
 ### Fitness decisions
 
@@ -314,11 +316,25 @@ which binds no value, so the release takes the label and the fence off.
 
 ### Scope
 
-A tick's pipeline scope is the registered pipeline whose workflow the call
-runs under (`pipeline.ResolveRunningScope`), never a name the script passes.
-`begin_tick` then mints the tick's run id (none on a dry run) and snapshots
-the tick: standing notices, threshold overrides, launch tags, run
-participation, and the nodes the routing record last sent to breakfix.
+A tick's pipeline scope is the script and workflow the call runs under
+(`pipeline.ResolveRunningScope`), never a name the script passes. Its one
+run-selection tag is the spec's `run_selection_tag`: every run the pipeline
+launches carries it, and its evidence reads select by it alone. A spec without
+it takes its pipeline's catalog entry's tag, and a spec whose tag differs from
+its catalog entry's is refused, since pages still select a cataloged
+pipeline's runs by the catalog's tag. Runs keep their tag forever, so changing
+a pipeline's tag resets its evidence, and a pipeline that takes a tag another
+once held inherits that history. Whether a tick is dry is its `dry_run`
+argument alone.
+
+A live tick first records its pipeline in `screentest_pipelines` (keyed by
+script and workflow, named by the spec's `name` and tagged by its run-selection
+tag, neither of which another pipeline may hold) and its spec, as the raw dict, in `screentest_pipeline_specs` under the
+running script version (registration.go). A failed registration fails the
+tick; a dry tick records nothing. `begin_tick` then mints the tick's run id
+(none on a dry run) and snapshots the tick: standing notices, threshold
+overrides, launch tags, run participation, and the nodes the routing record
+last sent to breakfix.
 
 ## How a member is judged
 

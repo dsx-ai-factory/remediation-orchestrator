@@ -86,7 +86,7 @@ func runAssembledPipeline(t *testing.T, module *Module, raw map[string]any) (*Pi
 		t.Fatalf("builtins.NewModule: %v", err)
 	}
 	testWf := func(ctx workflow.Context) error {
-		result, runErr = module.runPipeline(ctx, raw, liveScope(t), false)
+		result, runErr = runPipelineDict(module, ctx, raw, liveScope(t), false)
 		return nil
 	}
 	env.RegisterWorkflow(testWf)
@@ -151,10 +151,8 @@ func TestAssembleSlurmWrappedPipelineWiresSpecBindings(t *testing.T) {
 		t.Fatalf("started = %d launches, want 1", len(screentestFake.started))
 	}
 	started := screentestFake.started[0]
-	for _, tag := range liveScope(t).RunSelectionTags() {
-		if !slices.Contains(started.Tags, tag) {
-			t.Errorf("launch tags = %v, want the live pipeline's catalog tag %q", started.Tags, tag)
-		}
+	if tag := liveScope(t).RunSelectionTag(); !slices.Contains(started.Tags, tag) {
+		t.Errorf("launch tags = %v, want the live pipeline's catalog tag %q", started.Tags, tag)
 	}
 	gotHosts := append([]string(nil), started.Hostnames...)
 	slices.Sort(gotHosts)

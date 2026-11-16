@@ -22,7 +22,7 @@ import (
 )
 
 var (
-	rootSpecKeys       = []string{"name", "suites", "phases", "hold_policy", "bindings"}
+	rootSpecKeys       = []string{"name", "run_selection_tag", "suites", "phases", "hold_policy", "bindings"}
 	suiteKeys          = []string{"script_name", "workflow_name", "advisory_on_failure", "tags", "invocations"}
 	invocationKeys     = []string{"test_entry_point", "criteria"}
 	testEntryPointKeys = []string{"reference", "test_type"}
@@ -57,6 +57,13 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 		return nil, fmt.Errorf("pipeline spec name %q is not a legal identity; must match %s", name, phaseNamePattern)
 	}
 	spec := &pipelineSpec{Name: name}
+	var err error
+	if spec.encoded, err = pipeline.EncodeSpec(raw); err != nil {
+		return nil, err
+	}
+	if spec.runSelectionTag, err = parseRunSelectionTag(name, raw); err != nil {
+		return nil, err
+	}
 	suitesByName, err := parseSuites(name, raw)
 	if err != nil {
 		return nil, err
@@ -103,6 +110,23 @@ func parsePipelineSpec(raw map[string]any, platform string) (*pipelineSpec, erro
 		return nil, err
 	}
 	return spec, nil
+}
+
+// parseRunSelectionTag reads the optional tag the pipeline's runs carry;
+// declared empty is a typo, not an omission
+func parseRunSelectionTag(name string, raw map[string]any) (string, error) {
+	value, declared := raw["run_selection_tag"]
+	if !declared {
+		return "", nil
+	}
+	tag, ok := value.(string)
+	if !ok {
+		return "", fmt.Errorf("pipeline spec %s: run_selection_tag must be a string, got %T", name, value)
+	}
+	if tag = strings.TrimSpace(tag); tag == "" {
+		return "", fmt.Errorf("pipeline spec %s: run_selection_tag is empty; name the tag its runs carry, or leave the key out", name)
+	}
+	return tag, nil
 }
 
 // parseSuites reads the declared suites, each resolved to its one test
