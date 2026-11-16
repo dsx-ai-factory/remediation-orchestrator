@@ -75,7 +75,6 @@ func TestDCGMValidationWfrunOptIn(t *testing.T) {
 			// Exercise the newest execution version without mocking GetVersion.
 			env.ExecuteWorkflow(func(ctx workflow.Context) (*DcgmValidationResult, error) {
 				args := dcgmReplayArgs()
-				args.publishResults = tc.wantLegacy
 				return dcgmValidationImpl(ctx, module, args)
 			})
 			if len(flags.names) != 1 || flags.names[0] != flag {

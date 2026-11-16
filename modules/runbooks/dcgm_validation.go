@@ -111,13 +111,16 @@ func dcgmValidationImpl(ctx workflow.Context, m *Module, args *DcgmValidationArg
 				"error", err,
 			)
 		} else if useWfrun {
+			if args.publishResults {
+				return dcgmValidationWithPublication(ctx, m, args, true)
+			}
 			return dcgmValidationLegacyImpl(ctx, m, args)
 		}
 	default:
 		return nil, fmt.Errorf("unsupported DCGM execution version %d", version)
 	}
 	if args.publishResults && workflow.GetVersion(ctx, "runbooks-dcgm-result-publication", workflow.DefaultVersion, 1) != workflow.DefaultVersion {
-		return dcgmValidationWithPublicationImpl(ctx, m, args)
+		return dcgmValidationWithPublication(ctx, m, args, false)
 	}
 	return dcgmValidationDirectSSHImpl(ctx, m, args)
 }
