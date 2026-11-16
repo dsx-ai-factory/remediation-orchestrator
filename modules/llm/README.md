@@ -2,13 +2,18 @@
 
 The LLM module sends requests to a configured `/chat/completions` API and exposes them to workflows through `llm.chat`. The provider can be any service that implements the request and response contract expected by the module.
 
-## Network and data disclosure
+## Prerequisites and first call
 
-Enabling this module makes outbound HTTPS requests to `base_url`. Each request carries the prompt content and the configured API key to that endpoint. Configure only an endpoint you trust and ensure the prompts comply with your data-handling requirements.
+The [module catalog](../../MODULES.md#llm) supplies the lifecycle, prerequisites,
+minimal endpoint/key/model configuration, and a complete `llm.chat` workflow.
+No NVIDIA-hosted service is required. Set `LLM_API_KEY` in the NRO process
+before loading that configuration. The configured endpoint receives the API key
+and prompt content.
 
-Remediation Orchestrator does not choose an endpoint or model implicitly. Both `base_url` and `api_key` are required, and either `default_model` or at least one capability ladder must be configured.
+## Optional capability ladders
 
-## Configuration
+A single `default_model` is sufficient. Use capability ladders when you need
+ordered model fallbacks:
 
 ```toml
 [modules.llm]
