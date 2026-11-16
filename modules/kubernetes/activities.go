@@ -2002,8 +2002,9 @@ func killablePodWrapper() []string {
 }
 
 // killablePodScript records the kill scope, the pid, and the start time from /proc before
-// podEnvScript's exec, so the recorded pid IS the command's. Riding stdin keeps the record off
-// the exec URL. The scope marker comes from killablePodWrapper.
+// podEnvScript's exec, so the recorded pid IS the command's. The record publishes by rename,
+// so a visible file is always complete. Riding stdin keeps the record off the exec URL. The
+// scope marker comes from killablePodWrapper.
 func killablePodScript(pidFile string, cmd []string, env map[string]string) string {
 	file := shellquote.Quote(pidFile)
 	dir := shellquote.Quote(filepath.Dir(pidFile))
@@ -2013,9 +2014,9 @@ start=
 if [ -r "/proc/$$/stat" ]; then
 stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; set -- $stat; start=${20}
 fi
-find %s -maxdepth 1 -name '.maestro-exec-*.pid' -mmin +2880 -delete 2>/dev/null
-echo "$scope $$ $start" > %s || { echo "cannot record the command pid in %s" >&2; exit 126; }
-`, dir, file, file)
+find %s -maxdepth 1 -name '.maestro-exec-*.pid*' -mmin +2880 -delete 2>/dev/null
+{ echo "$scope $$ $start" > %[2]s.tmp && mv %[2]s.tmp %[2]s; } || { echo "cannot record the command pid in %[2]s" >&2; exit 126; }
+`, dir, file)
 	return script + podEnvScript(cmd, env)
 }
 
@@ -2023,10 +2024,11 @@ echo "$scope $$ $start" > %s || { echo "cannot record the command pid in %s" >&2
 // leads its own session, so the group kill takes its tree; pid scope and
 // keep_descendants_alive signal only the command. The guards keep a planted or stale record
 // from signalling anything else: the pid must be a plain number above 1, and a recorded start
-// time must still match /proc, so a recycled pid is never signalled. TERM goes first so the
-// command can shut down cleanly; a target still alive after the grace window gets KILL, which
-// nothing can trap. The probe checks the whole target, so a surviving child still escalates
-// after its leader is reaped. killExpiredExec's 30s budget covers the window. Shells disagree
+// time must still match /proc, so a recycled pid is never signalled, and the check runs again
+// before the KILL so a pid recycled during the grace window is spared too. TERM goes first so
+// the command can shut down cleanly; a target still alive after the grace window gets KILL,
+// which nothing can trap. The probe checks the whole target, so a surviving child still
+// escalates after its leader is reaped. killExpiredExec's 30s budget covers the window. Shells disagree
 // on kill option parsing (dash needs the option end marker, busybox refuses it after -s), so
 // the probe tries both forms and the signals use the forms every shell parses.
 func killPodCommand(pidFile string, keepDescendantsAlive bool) []string {
@@ -2039,17 +2041,20 @@ func killPodCommand(pidFile string, keepDescendantsAlive bool) []string {
 set -- $record
 scope=$1; pid=$2; start=$3
 case "$pid" in ''|*[!0-9]*|0|1) exit 0;; esac
-if [ -n "$start" ] && [ -r "/proc/$pid/stat" ]; then
-stat=$(cat "/proc/$pid/stat"); stat=${stat##*) }; set -- $stat
-[ "${20}" = "$start" ] || exit 0
-fi
+same_start() {
+[ -n "$start" ] || return 0
+[ -r "/proc/$pid/stat" ] || return 0
+s=$(cat "/proc/$pid/stat"); s=${s##*) }; set -- $s
+[ "${20}" = "$start" ]
+}
+same_start || exit 0
 alive() { kill -s 0 -- "$1" 2>/dev/null || kill -s 0 "$1" 2>/dev/null; }
 target="$pid"
 %s
 kill -- "$target" 2>/dev/null
 grace=0
 while [ "$grace" -lt 10 ] && alive "$target"; do sleep 1; grace=$((grace+1)); done
-alive "$target" && kill -9 "$target" 2>/dev/null
+alive "$target" && same_start && kill -9 "$target" 2>/dev/null
 true`, file, file, groupTarget)
 	return []string{"/bin/sh", "-c", script}
 }
