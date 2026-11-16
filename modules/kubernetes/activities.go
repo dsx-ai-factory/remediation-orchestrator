@@ -1992,19 +1992,25 @@ func execPidFile(info activity.Info) string {
 		info.Attempt)
 }
 
-// killablePodScript restarts the shell under setsid when the image has it, so the command
-// leads its own process group and a group kill takes only its tree. setsid runs as a waited
-// child so it never forks away from the stream, and the shell parses the whole if block before
-// running it, so the restarted shell resumes at the next line of stdin. The script then
-// records the kill scope, the pid, and the start time from /proc before podEnvScript's exec,
-// so the recorded pid IS the command's. Riding stdin keeps the record off the exec URL.
+// killablePodWrapper is the exec argv for a killable command: it starts the stdin shell under
+// setsid when the image has it, so the command leads its own process group and a group kill
+// takes only its tree. The wrapper itself never reads stdin, because a shell reading a script
+// from a pipe may buffer ahead (dash does) and starve a shell that is handed the rest. setsid
+// runs as a waited child so it never forks away from the stream.
+func killablePodWrapper() []string {
+	return []string{
+		"/bin/sh", "-c",
+		`if command -v setsid >/dev/null 2>&1; then MAESTRO_EXEC_LEADER=1 setsid /bin/sh -s; exit $?; fi; exec /bin/sh -s`,
+	}
+}
+
+// killablePodScript records the kill scope, the pid, and the start time from /proc before
+// podEnvScript's exec, so the recorded pid IS the command's. Riding stdin keeps the record off
+// the exec URL. The scope marker comes from killablePodWrapper.
 func killablePodScript(pidFile string, cmd []string, env map[string]string) string {
 	file := shellquote.Quote(pidFile)
 	dir := shellquote.Quote(filepath.Dir(pidFile))
-	script := fmt.Sprintf(`if [ "${MAESTRO_EXEC_LEADER:-}" != 1 ] && command -v setsid >/dev/null 2>&1; then
-exec /bin/sh -c 'MAESTRO_EXEC_LEADER=1 setsid /bin/sh -s; exit $?'
-fi
-scope=pid
+	script := fmt.Sprintf(`scope=pid
 [ "${MAESTRO_EXEC_LEADER:-}" = 1 ] && scope=group
 start=
 if [ -r "/proc/$$/stat" ]; then
@@ -2021,8 +2027,9 @@ echo "$scope $$ $start" > %s || { echo "cannot record the command pid in %s" >&2
 // keep_descendants_alive signal only the command. The guards keep a planted or stale record
 // from signalling anything else: the pid must be a plain number above 1, and a recorded start
 // time must still match /proc, so a recycled pid is never signalled. TERM goes first so the
-// command can shut down cleanly; a target still alive after the grace window gets KILL, which
-// nothing can trap. killExpiredExec's 30s budget covers the window.
+// command can shut down cleanly; when the recorded pid still lives after the grace window it
+// gets KILL, which nothing can trap. killExpiredExec's 30s budget covers the window. The kill
+// forms are the ones dash and busybox both parse: bare -- for TERM, -9 for KILL, -0 to probe.
 func killPodCommand(pidFile string, keepDescendantsAlive bool) []string {
 	file := shellquote.Quote(pidFile)
 	groupTarget := `[ "$scope" = group ] && target="-$pid"`
@@ -2039,10 +2046,10 @@ stat=$(cat "/proc/$pid/stat"); stat=${stat##*) }; set -- $stat
 fi
 target="$pid"
 %s
-kill -s TERM -- "$target" 2>/dev/null
+kill -- "$target" 2>/dev/null
 grace=0
-while [ "$grace" -lt 10 ] && kill -0 -- "$target" 2>/dev/null; do sleep 1; grace=$((grace+1)); done
-kill -0 -- "$target" 2>/dev/null && kill -s KILL -- "$target" 2>/dev/null
+while [ "$grace" -lt 10 ] && kill -0 "$pid" 2>/dev/null; do sleep 1; grace=$((grace+1)); done
+kill -0 "$pid" 2>/dev/null && kill -9 "$target" 2>/dev/null
 true`, file, file, groupTarget)
 	return []string{"/bin/sh", "-c", script}
 }
@@ -2201,7 +2208,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	if args.KillOnTimeout {
 		pidFile = execPidFile(activityInfo)
 		stdin = strings.NewReader(killablePodScript(pidFile, cmd, env))
-		cmd = []string{"/bin/sh", "-s"}
+		cmd = killablePodWrapper()
 	} else if len(env) > 0 {
 		stdin = strings.NewReader(podEnvScript(cmd, env))
 		cmd = []string{"/bin/sh", "-s"}

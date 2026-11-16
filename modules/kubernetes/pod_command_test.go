@@ -335,7 +335,8 @@ func TestKillablePodScriptRecordsTheCommandPid(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
 	// The payload prints its own pid; after the exec chain it must equal the recorded one.
 	script := killablePodScript(pidFile, podShellCommand("echo $$", nil), map[string]string{"MARKER": "yes"})
-	cmd := exec.Command("/bin/sh", "-s")
+	wrapper := killablePodWrapper()
+	cmd := exec.Command(wrapper[0], wrapper[1:]...)
 	cmd.Stdin = strings.NewReader(script)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -362,7 +363,8 @@ func TestKillablePodScriptRecordsTheCommandPid(t *testing.T) {
 
 func TestKillPodCommandKillsTheRecordedProcess(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
-	victim := exec.Command("/bin/sh", "-s")
+	wrapper := killablePodWrapper()
+	victim := exec.Command(wrapper[0], wrapper[1:]...)
 	victim.Stdin = strings.NewReader(killablePodScript(pidFile, podShellCommand("sleep 30", nil), nil))
 	if err := victim.Start(); err != nil {
 		t.Fatal(err)
@@ -615,8 +617,8 @@ func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
 	default:
 		t.Fatal("the timeout produced no kill exec")
 	}
-	if !reflect.DeepEqual(first, []string{"/bin/sh", "-s"}) {
-		t.Fatalf("killable exec command = %q, want a stdin script", first)
+	if !reflect.DeepEqual(first, killablePodWrapper()) {
+		t.Fatalf("killable exec command = %q, want the killable wrapper", first)
 	}
 	killScript := strings.Join(kill, " ")
 	if !strings.Contains(killScript, "kill") || !strings.Contains(killScript, "/tmp/.maestro-exec-") {
