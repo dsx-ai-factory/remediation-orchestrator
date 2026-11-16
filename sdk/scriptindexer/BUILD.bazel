@@ -59,7 +59,7 @@ go_test(
     embed = [":scriptindexer"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//modules/workflows",

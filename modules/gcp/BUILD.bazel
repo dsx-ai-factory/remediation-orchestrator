@@ -54,7 +54,7 @@ go_test(
     embed = [":gcp"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//integration/sim/gcpsim",

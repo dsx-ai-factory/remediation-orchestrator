@@ -53,7 +53,7 @@ go_test(
     embed = [":pipeline"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//sdk/dbtest",
