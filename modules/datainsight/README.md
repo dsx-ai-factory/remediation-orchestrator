@@ -1,5 +1,16 @@
 # datainsight module
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`datainsight`: Documented setup.** Bounded PostgreSQL-to-Delta snapshots need an operator-managed Databricks destination.
+> Prerequisites: Supply Databricks SQL and Zerobus access and review the documented non-atomic snapshot limitations.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 This module periodically copies a configured list of PostgreSQL tables to
 Databricks Delta tables via the Zerobus REST API. Its snapshot workflow and
 schedule are registered only when `zerobus_endpoint`, `databricks_http_path`,

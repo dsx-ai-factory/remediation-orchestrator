@@ -1,5 +1,16 @@
 # messaging
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`messaging`: Documented setup.** Message formatting helpers do not provision a transport or notification service.
+> Prerequisites: Pass formatted messages to a separately configured integration such as HTTP or Slack.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The messaging module provides a common language for describing changes to a message or work item. The central type is `Revision` — a single, typed change to some part of a message, modelled after a multi-part MIME request.
 
 ## Revision structure

@@ -11,6 +11,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/catalog"
 )
 
 // Production public binaries import this aggregate rather than individual modules.
@@ -40,5 +41,27 @@ func TestLoggingAvailableWithoutConfiguration(t *testing.T) {
 	}
 	if _, ok := features["logging"]; !ok {
 		t.Fatal("logging missing without module configuration")
+	}
+}
+
+// Metadata must track configuration registrations, not just package directories.
+// Enumerating registrations does not construct modules or contact services.
+func TestPublicCatalogCoversRegistrations(t *testing.T) {
+	expected := map[string]bool{}
+	for _, module := range modules.RegisteredConstructs() {
+		expected["module:"+module.Name] = true
+	}
+	for _, family := range modules.RegisteredFamilies() {
+		expected["family:"+family.Prefix] = true
+	}
+	for _, entry := range catalog.Entries() {
+		key := entry.Kind + ":" + entry.Name
+		if !expected[key] {
+			t.Errorf("catalog has unregistered entry %s", key)
+		}
+		delete(expected, key)
+	}
+	for key := range expected {
+		t.Errorf("catalog is missing %s", key)
 	}
 }

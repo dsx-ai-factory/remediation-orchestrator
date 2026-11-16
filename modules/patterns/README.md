@@ -1,5 +1,16 @@
 # Patterns Module
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`patterns`: Documented setup.** Workflow composition helpers run within the standard runtime.
+> Prerequisites: Deploy the scripts and integrations invoked by the chosen pattern.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 Event-driven concurrency primitives for Starlark workflows. Each pattern has both a Go API and a Starlark binding.
 
 ## select

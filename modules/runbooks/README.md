@@ -1,5 +1,16 @@
 # Runbooks replay tests
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`runbooks`: Adaptation required.** Recovery routines assume compatible targets, executors and diagnostic tools.
+> Prerequisites: Provide SSH or other executors, diagnostic payloads and any required licenses; operator runbooks and external histories are not bundled.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The `*_replay_test.go` files in this directory include eleven optional history-based
 suites for host recovery, validation, diagnostics and runner behavior. They are part
 of `//modules/runbooks:runbooks_test` in the public checkout, or

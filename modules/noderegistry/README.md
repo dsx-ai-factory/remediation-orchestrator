@@ -1,5 +1,16 @@
 # Node Registry Documentation
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`noderegistry`: Documented setup.** Node identity storage is local to NRO; inventory comes from configured populators.
+> Prerequisites: Choose a populator and define consistent hostname, serial and provider identity mappings.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 ## Overview
 
 The **Node Registry** is a system for storing all identifiers used for a node across different systems (e.g., Slurm, Datacenter Serial, IP Address, Hostname, GCP Physical Host ID). It enables unified tracking and management of these identifiers for each datacenter node. It is a critical dependency in all of our datacenters for use cases such as:

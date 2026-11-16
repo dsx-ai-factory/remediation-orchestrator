@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/catalog"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
@@ -372,13 +373,11 @@ import { StarlarkReference } from '@site/src/components/StarlarkReference'
 
 `, position, module.Name, module.Name)
 	if isMaestro {
-		b.WriteString(`:::warning
-
-Remediation Orchestrator is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
-
-:::
-
-`)
+		if entry, ok := catalog.Lookup(module.Name); ok {
+			fmt.Fprintf(&b, ":::note External setup: %s\n\n%s\n\nPrerequisites: %s\n\nSetup guidance does not establish QA validation or production support. See the [module catalog](/docs/reference/module-catalog).\n\n:::\n\n", entry.Label(), mdxText(entry.Reason), mdxText(entry.Prerequisites))
+		} else {
+			b.WriteString(":::note External setup\n\nNo external setup classification is recorded for this extension. Consult its own documentation for requirements.\n\n:::\n\n")
+		}
 	}
 	if isMaestro && !module.AutoLoaded {
 		b.WriteString(`:::note

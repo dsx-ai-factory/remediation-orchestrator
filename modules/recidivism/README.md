@@ -1,5 +1,16 @@
 # Recidivism Module
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`recidivism`: Documented setup.** Repeat-failure detection queries recorded node history.
+> Prerequisites: Emit the documented history events and configure recurrence windows for your workflows.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The Recidivism module detects the nodes that repeatedly enter breakfix.
 
 ## Features

@@ -326,3 +326,20 @@ func assertType(t *testing.T, docs []scriptrt.StarTypeDoc, name string) {
 	}
 	t.Fatalf("missing type %q", name)
 }
+
+func TestModuleSetupNoticeUsesFamilyMetadata(t *testing.T) {
+	page := modulePage(scriptrt.StarModuleDoc{Name: "llm_local", Doc: "Test model"}, 1, true)
+	for _, want := range []string{"External setup: Documented setup", "Supply an endpoint, model and credentials", "does not establish QA validation"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("module page missing %q", want)
+		}
+	}
+	unknown := modulePage(scriptrt.StarModuleDoc{Name: "unknown_extension"}, 1, true)
+	if !strings.Contains(unknown, "No external setup classification") {
+		t.Fatal("unclassified extension has no notice")
+	}
+	core := modulePage(scriptrt.StarModuleDoc{Name: "json"}, 1, false)
+	if strings.Contains(core, "External setup") {
+		t.Fatal("core language module received integration notice")
+	}
+}

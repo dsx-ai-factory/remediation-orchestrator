@@ -18,6 +18,7 @@ go_library(
         "//moduleloader",
         "//modules",
         "//modules/builtins",
+        "//modules/catalog",
         "//modules/workflows",
         "//sdk/scriptrt",
         "//sdk/worker",

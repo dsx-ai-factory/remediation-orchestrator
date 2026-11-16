@@ -1,0 +1,569 @@
+[
+  {
+    "name": "agent",
+    "kind": "module",
+    "source": "modules/agent",
+    "external_setup": "documented_setup",
+    "reason": "Composes operator-supplied tools with an LLM; tool effects depend on those tools.",
+    "prerequisites": "Configure an LLM endpoint and the integrations used by the supplied tools.",
+    "guide": "modules/agent/README.md"
+  },
+  {
+    "name": "akamai",
+    "kind": "module",
+    "source": "modules/akamai",
+    "external_setup": "adaptation_required",
+    "reason": "Provider operations require account-specific identity and node mappings.",
+    "prerequisites": "Supply an authorized provider API account and verify the node identifiers used by your workflows.",
+    "guide": "modules/akamai/README.md"
+  },
+  {
+    "name": "analysis",
+    "kind": "module",
+    "source": "modules/analysis",
+    "external_setup": "documented_setup",
+    "reason": "Log analysis and workflow summaries use the configured LLM and recorded history.",
+    "prerequisites": "Configure the LLM selection policy and populate the history or causal data needed by each function.",
+    "guide": "modules/analysis/README.md"
+  },
+  {
+    "name": "archive",
+    "kind": "module",
+    "source": "modules/archive",
+    "external_setup": "documented_setup",
+    "reason": "Archive helpers operate on files supplied by the workflow.",
+    "prerequisites": "Provide accessible input files and storage capacity for the selected archive operation.",
+    "guide": "modules/archive/README.md"
+  },
+  {
+    "name": "bcm",
+    "kind": "module",
+    "source": "modules/bcm",
+    "external_setup": "adaptation_required",
+    "reason": "The client requires an existing Base Command Manager installation; no installation is bundled.",
+    "prerequisites": "Obtain BCM under its own terms and configure its endpoint, credentials and inventory mappings.",
+    "guide": "modules/bcm"
+  },
+  {
+    "name": "bcm_",
+    "kind": "family",
+    "source": "modules/bcm",
+    "external_setup": "adaptation_required",
+    "reason": "The client requires an existing Base Command Manager installation; no installation is bundled.",
+    "prerequisites": "Obtain BCM under its own terms and configure its endpoint, credentials and inventory mappings.",
+    "guide": "modules/bcm"
+  },
+  {
+    "name": "builtins",
+    "kind": "module",
+    "source": "modules/builtins",
+    "external_setup": "documented_setup",
+    "reason": "Workflow primitives are provided by the standard runtime.",
+    "prerequisites": "Run NRO with PostgreSQL and Temporal; integration calls in scripts have their own prerequisites.",
+    "guide": "modules/builtins"
+  },
+  {
+    "name": "causalgraph",
+    "kind": "module",
+    "source": "modules/causalgraph",
+    "external_setup": "adaptation_required",
+    "reason": "Graph queries depend on workflow instrumentation and retained execution data.",
+    "prerequisites": "Populate causal workflow records and adapt queries to the workflows in your deployment.",
+    "guide": "modules/causalgraph"
+  },
+  {
+    "name": "childworkflow",
+    "kind": "module",
+    "source": "modules/childworkflows",
+    "external_setup": "documented_setup",
+    "reason": "Child-workflow primitives use the standard workflow runtime.",
+    "prerequisites": "Deploy the referenced child scripts and configure their own dependencies.",
+    "guide": "modules/childworkflows"
+  },
+  {
+    "name": "claim",
+    "kind": "module",
+    "source": "modules/claim",
+    "external_setup": "adaptation_required",
+    "reason": "Claims coordinate ownership using identifiers and policies supplied by the deployment.",
+    "prerequisites": "Define resource identifiers and ensure every cooperating workflow follows the same claim protocol.",
+    "guide": "modules/claim"
+  },
+  {
+    "name": "command",
+    "kind": "module",
+    "source": "modules/command",
+    "external_setup": "adaptation_required",
+    "reason": "Commands need a configured execution backend and target identity mapping.",
+    "prerequisites": "Configure SSH or the applicable executor and grant access to the target machines.",
+    "guide": "modules/command"
+  },
+  {
+    "name": "cycletracker",
+    "kind": "module",
+    "source": "modules/cycletracker",
+    "external_setup": "documented_setup",
+    "reason": "Cycle tracking uses NRO's application database.",
+    "prerequisites": "Run the standard runtime and use consistent cycle identifiers in your workflows.",
+    "guide": "modules/cycletracker"
+  },
+  {
+    "name": "datainsight",
+    "kind": "module",
+    "source": "modules/datainsight",
+    "external_setup": "documented_setup",
+    "reason": "Bounded PostgreSQL-to-Delta snapshots need an operator-managed Databricks destination.",
+    "prerequisites": "Supply Databricks SQL and Zerobus access and review the documented non-atomic snapshot limitations.",
+    "guide": "modules/datainsight/README.md"
+  },
+  {
+    "name": "domains",
+    "kind": "module",
+    "source": "modules/domains",
+    "external_setup": "adaptation_required",
+    "reason": "Domain membership and availability depend on the deployment's inventory model.",
+    "prerequisites": "Populate node and topology data and define the domains your workflows use.",
+    "guide": "modules/domains"
+  },
+  {
+    "name": "enroot",
+    "kind": "module",
+    "source": "modules/enroot",
+    "external_setup": "adaptation_required",
+    "reason": "Container execution requires compatible target machines and operator-supplied images.",
+    "prerequisites": "Install Enroot on reachable targets and obtain the images and tools used by each workload.",
+    "guide": "modules/enroot"
+  },
+  {
+    "name": "featureflags",
+    "kind": "module",
+    "source": "modules/featureflags",
+    "external_setup": "documented_setup",
+    "reason": "Feature flags use the standard runtime and application database.",
+    "prerequisites": "Set flags for your deployment and verify their effect in the workflows that read them.",
+    "guide": "modules/featureflags"
+  },
+  {
+    "name": "filetransfer",
+    "kind": "module",
+    "source": "modules/filetransfer",
+    "external_setup": "adaptation_required",
+    "reason": "Transfers depend on configured source and destination backends.",
+    "prerequisites": "Configure reachable SSH or object storage endpoints and credentials for both ends of each transfer.",
+    "guide": "modules/filetransfer"
+  },
+  {
+    "name": "firebird",
+    "kind": "module",
+    "source": "modules/firebird",
+    "external_setup": "no_external_setup",
+    "reason": "No reproducible external service setup is documented for this integration.",
+    "prerequisites": "Provide a compatible power-management service and authentication; the source alone does not supply that service.",
+    "guide": "modules/firebird"
+  },
+  {
+    "name": "gcp",
+    "kind": "module",
+    "source": "modules/gcp",
+    "external_setup": "adaptation_required",
+    "reason": "Cloud operations require an operator-managed Google Cloud project and identity mappings.",
+    "prerequisites": "Supply service credentials, API permissions and project, zone and instance identifiers.",
+    "guide": "modules/gcp"
+  },
+  {
+    "name": "globals",
+    "kind": "module",
+    "source": "modules/globals",
+    "external_setup": "documented_setup",
+    "reason": "Script globals are supplied by the standard runtime.",
+    "prerequisites": "Run the standard runtime; configure the dependencies of any integrations called by your scripts.",
+    "guide": "modules/globals"
+  },
+  {
+    "name": "history",
+    "kind": "module",
+    "source": "modules/history",
+    "external_setup": "documented_setup",
+    "reason": "History records and queries use the application database.",
+    "prerequisites": "Emit history events from your workflows and use consistent node identifiers.",
+    "guide": "modules/history/README.md"
+  },
+  {
+    "name": "http",
+    "kind": "module",
+    "source": "modules/http",
+    "external_setup": "documented_setup",
+    "reason": "HTTP requests use operator-selected endpoints and credentials.",
+    "prerequisites": "Provide reachable services and configure authentication and TLS for those services.",
+    "guide": "modules/http"
+  },
+  {
+    "name": "insights",
+    "kind": "module",
+    "source": "modules/insights",
+    "external_setup": "documented_setup",
+    "reason": "Host views combine recorded history with optional inventory and scheduler integrations.",
+    "prerequisites": "Configure history and metrics, then adapt attendability rules and optional inventory to your deployment.",
+    "guide": "modules/insights/README.md"
+  },
+  {
+    "name": "jira",
+    "kind": "module",
+    "source": "modules/atlassian/jira",
+    "external_setup": "adaptation_required",
+    "reason": "Ticket operations use operator-owned Jira connections and project-specific fields and workflows.",
+    "prerequisites": "Supply Jira endpoints, credentials and permissions; map request types, fields and transitions for your projects.",
+    "guide": "modules/atlassian/jira/README.md"
+  },
+  {
+    "name": "kubernetes",
+    "kind": "module",
+    "source": "modules/kubernetes",
+    "external_setup": "adaptation_required",
+    "reason": "Kubernetes operations require cluster access; remediation handoffs also need a compatible controller.",
+    "prerequisites": "Supply Kubernetes credentials and RBAC; provision any controller CRDs used by your workflows.",
+    "guide": "modules/kubernetes"
+  },
+  {
+    "name": "kv",
+    "kind": "module",
+    "source": "modules/kv",
+    "external_setup": "documented_setup",
+    "reason": "Tenant key/value storage uses the application database.",
+    "prerequisites": "Run the standard runtime and define the keys and values used by your workflows.",
+    "guide": "modules/kv"
+  },
+  {
+    "name": "lakehouse",
+    "kind": "module",
+    "source": "modules/lakehouse",
+    "external_setup": "no_external_setup",
+    "reason": "No complete external deployment guide is provided for the CDC backend.",
+    "prerequisites": "Provision a compatible lakehouse backend and adapt the CDC configuration before enabling the module.",
+    "guide": "modules/lakehouse"
+  },
+  {
+    "name": "llm",
+    "kind": "family",
+    "source": "modules/llm",
+    "external_setup": "documented_setup",
+    "reason": "LLM calls use an operator-selected compatible endpoint.",
+    "prerequisites": "Supply an endpoint, model and credentials as documented; local compatible endpoints can be used.",
+    "guide": "modules/llm/README.md"
+  },
+  {
+    "name": "llm",
+    "kind": "module",
+    "source": "modules/llm",
+    "external_setup": "documented_setup",
+    "reason": "LLM calls use an operator-selected compatible endpoint.",
+    "prerequisites": "Supply an endpoint, model and credentials as documented; local compatible endpoints can be used.",
+    "guide": "modules/llm/README.md"
+  },
+  {
+    "name": "logging",
+    "kind": "module",
+    "source": "modules/logging",
+    "external_setup": "documented_setup",
+    "reason": "Structured script logs use the runtime's logging pipeline.",
+    "prerequisites": "Configure the service's log collection for your environment.",
+    "guide": "modules/logging"
+  },
+  {
+    "name": "messaging",
+    "kind": "module",
+    "source": "modules/messaging",
+    "external_setup": "documented_setup",
+    "reason": "Message formatting helpers do not provision a transport or notification service.",
+    "prerequisites": "Pass formatted messages to a separately configured integration such as HTTP or Slack.",
+    "guide": "modules/messaging/README.md"
+  },
+  {
+    "name": "metrics",
+    "kind": "module",
+    "source": "modules/metrics",
+    "external_setup": "adaptation_required",
+    "reason": "Metrics require an operator-selected telemetry collection path.",
+    "prerequisites": "Configure the runtime's metrics exporter and a compatible collector or scraper.",
+    "guide": "modules/metrics"
+  },
+  {
+    "name": "monitor",
+    "kind": "module",
+    "source": "modules/monitor",
+    "external_setup": "documented_setup",
+    "reason": "Node overview pages combine node registry and history data.",
+    "prerequisites": "Populate node registry and history and configure any linked ticketing integration.",
+    "guide": "modules/monitor/README.md"
+  },
+  {
+    "name": "mqtt",
+    "kind": "module",
+    "source": "modules/mqtt",
+    "external_setup": "documented_setup",
+    "reason": "Subscriptions and event delivery require an operator-managed MQTT broker.",
+    "prerequisites": "Supply broker connectivity, credentials and a topic and payload contract for your workflows.",
+    "guide": "modules/mqtt/README.md"
+  },
+  {
+    "name": "nautobot",
+    "kind": "module",
+    "source": "modules/nautobot",
+    "external_setup": "adaptation_required",
+    "reason": "Inventory depends on a Nautobot instance and its data model.",
+    "prerequisites": "Supply an endpoint and API token and adapt location, device and topology mappings.",
+    "guide": "modules/nautobot"
+  },
+  {
+    "name": "nebius",
+    "kind": "module",
+    "source": "modules/nebius",
+    "external_setup": "documented_setup",
+    "reason": "Provider operations use an operator-owned Nebius account.",
+    "prerequisites": "Supply API credentials and project and instance identifiers with the documented permissions.",
+    "guide": "modules/nebius/README.md"
+  },
+  {
+    "name": "nico",
+    "kind": "module",
+    "source": "modules/nico",
+    "external_setup": "adaptation_required",
+    "reason": "Infrastructure-controller calls depend on a compatible service and deployment-specific inventory.",
+    "prerequisites": "Provide a compatible controller, credentials and network access; configure the relay where required.",
+    "guide": "modules/nico"
+  },
+  {
+    "name": "noderegistry",
+    "kind": "module",
+    "source": "modules/noderegistry",
+    "external_setup": "documented_setup",
+    "reason": "Node identity storage is local to NRO; inventory comes from configured populators.",
+    "prerequisites": "Choose a populator and define consistent hostname, serial and provider identity mappings.",
+    "guide": "modules/noderegistry/README.md"
+  },
+  {
+    "name": "objectstore",
+    "kind": "module",
+    "source": "modules/objectstore",
+    "external_setup": "adaptation_required",
+    "reason": "Object storage requires an operator-owned backend and access policy.",
+    "prerequisites": "Configure the selected storage endpoint, bucket and credentials under the provider's terms.",
+    "guide": "modules/objectstore"
+  },
+  {
+    "name": "objectstore_",
+    "kind": "family",
+    "source": "modules/objectstore",
+    "external_setup": "adaptation_required",
+    "reason": "Object storage requires an operator-owned backend and access policy.",
+    "prerequisites": "Configure the selected storage endpoint, bucket and credentials under the provider's terms.",
+    "guide": "modules/objectstore"
+  },
+  {
+    "name": "ocicompute",
+    "kind": "module",
+    "source": "modules/oci/ocicompute",
+    "external_setup": "adaptation_required",
+    "reason": "Compute operations need OCI account access and consistent host and instance mappings.",
+    "prerequisites": "Supply OCI credentials, region and compartment settings and the permissions used by your workflows.",
+    "guide": "modules/oci/ocicompute"
+  },
+  {
+    "name": "ociobjectstorage",
+    "kind": "module",
+    "source": "modules/oci/ociobjectstorage",
+    "external_setup": "adaptation_required",
+    "reason": "Object storage operations need an operator-owned OCI namespace and bucket.",
+    "prerequisites": "Supply OCI credentials, namespace, bucket and the required storage permissions.",
+    "guide": "modules/oci/ociobjectstorage"
+  },
+  {
+    "name": "ocisr",
+    "kind": "module",
+    "source": "modules/oci/ocisr",
+    "external_setup": "adaptation_required",
+    "reason": "Support requests depend on OCI support access and account-specific request fields.",
+    "prerequisites": "Obtain the required support entitlement and configure credentials and request metadata.",
+    "guide": "modules/oci/ocisr"
+  },
+  {
+    "name": "patterns",
+    "kind": "module",
+    "source": "modules/patterns",
+    "external_setup": "documented_setup",
+    "reason": "Workflow composition helpers run within the standard runtime.",
+    "prerequisites": "Deploy the scripts and integrations invoked by the chosen pattern.",
+    "guide": "modules/patterns/README.md"
+  },
+  {
+    "name": "providerrecidivism",
+    "kind": "module",
+    "source": "modules/providerrecidivism",
+    "external_setup": "adaptation_required",
+    "reason": "Provider recurrence calculations depend on the deployment's event and ownership conventions.",
+    "prerequisites": "Populate compatible history and provider identity data and review the recurrence policy.",
+    "guide": "modules/providerrecidivism"
+  },
+  {
+    "name": "recidivism",
+    "kind": "module",
+    "source": "modules/recidivism",
+    "external_setup": "documented_setup",
+    "reason": "Repeat-failure detection queries recorded node history.",
+    "prerequisites": "Emit the documented history events and configure recurrence windows for your workflows.",
+    "guide": "modules/recidivism/README.md"
+  },
+  {
+    "name": "redfish",
+    "kind": "module",
+    "source": "modules/redfish",
+    "external_setup": "adaptation_required",
+    "reason": "Management operations need reachable hardware with compatible Redfish resources.",
+    "prerequisites": "Supply BMC endpoints and credentials and verify vendor-specific resources before running mutations. Install Tesseract on workers for console OCR.",
+    "guide": "modules/redfish"
+  },
+  {
+    "name": "runbooks",
+    "kind": "module",
+    "source": "modules/runbooks",
+    "external_setup": "adaptation_required",
+    "reason": "Recovery routines assume compatible targets, executors and diagnostic tools.",
+    "prerequisites": "Provide SSH or other executors, diagnostic payloads and any required licenses; operator runbooks and external histories are not bundled.",
+    "guide": "modules/runbooks/README.md"
+  },
+  {
+    "name": "screentest",
+    "kind": "module",
+    "source": "modules/screentest",
+    "external_setup": "adaptation_required",
+    "reason": "Screen testing requires a topology source, execution scripts and diagnostic payloads.",
+    "prerequisites": "Supply inventory, executors and permitted diagnostic tools; validate the selected pipeline on your hardware.",
+    "guide": "modules/screentest/README.md"
+  },
+  {
+    "name": "screentest_results",
+    "kind": "module",
+    "source": "modules/screentest/results",
+    "external_setup": "adaptation_required",
+    "reason": "Result ingestion requires producers using the supported result schemas.",
+    "prerequisites": "Configure result producers, node identifiers and any external publication destination.",
+    "guide": "modules/screentest/results"
+  },
+  {
+    "name": "scriptnoderegistrypopulator",
+    "kind": "module",
+    "source": "modules/noderegistry/scriptnoderegistrypopulator",
+    "external_setup": "documented_setup",
+    "reason": "Operator scripts populate the node registry through the documented contract.",
+    "prerequisites": "Deploy a population script that returns the required identifiers for your inventory.",
+    "guide": "modules/noderegistry/scriptnoderegistrypopulator/README.md"
+  },
+  {
+    "name": "signalstore",
+    "kind": "module",
+    "source": "modules/signalstore",
+    "external_setup": "adaptation_required",
+    "reason": "Signals require producers and an agreed node identity and event schema.",
+    "prerequisites": "Configure event ingestion and map incoming signals to your node registry.",
+    "guide": "modules/signalstore"
+  },
+  {
+    "name": "slack",
+    "kind": "module",
+    "source": "modules/slack",
+    "external_setup": "adaptation_required",
+    "reason": "Notifications require an operator-managed Slack application and workspace.",
+    "prerequisites": "Create an application under Slack's terms and supply its token, scopes and destination channels.",
+    "guide": "modules/slack"
+  },
+  {
+    "name": "slurm",
+    "kind": "module",
+    "source": "modules/slurm",
+    "external_setup": "adaptation_required",
+    "reason": "Scheduler operations require an accessible Slurm installation and matching node names.",
+    "prerequisites": "Provision Slurm and command access and adapt partitions, reservations and drain policy.",
+    "guide": "modules/slurm"
+  },
+  {
+    "name": "ssh",
+    "kind": "module",
+    "source": "modules/ssh",
+    "external_setup": "adaptation_required",
+    "reason": "Remote execution requires accessible hosts and explicit authentication.",
+    "prerequisites": "Supply host mappings, credentials and host-key trust; provision any optional proxy separately.",
+    "guide": "modules/ssh"
+  },
+  {
+    "name": "stringutils",
+    "kind": "module",
+    "source": "modules/stringutils",
+    "external_setup": "documented_setup",
+    "reason": "String helpers run inside the standard script runtime.",
+    "prerequisites": "Run the standard runtime; these helpers need no external integration service.",
+    "guide": "modules/stringutils"
+  },
+  {
+    "name": "syncnoderegistry",
+    "kind": "module",
+    "source": "modules/noderegistry/syncnoderegistry",
+    "external_setup": "adaptation_required",
+    "reason": "Scheduled inventory synchronization needs a configured inventory source.",
+    "prerequisites": "Configure a script, Kubernetes or Nautobot source and verify its identity and topology mappings.",
+    "guide": "modules/noderegistry/syncnoderegistry"
+  },
+  {
+    "name": "teleport",
+    "kind": "module",
+    "source": "modules/teleport",
+    "external_setup": "documented_setup",
+    "reason": "The outbound API integration connects to an operator-managed Teleport cluster.",
+    "prerequisites": "Obtain Teleport separately and configure compatible API access and identity; this is separate from NRO's inbound authentication.",
+    "guide": "modules/teleport/README.md"
+  },
+  {
+    "name": "temporal",
+    "kind": "module",
+    "source": "modules/temporal",
+    "external_setup": "documented_setup",
+    "reason": "Workflow helpers use the Temporal service configured for NRO.",
+    "prerequisites": "Run the standard runtime with its Temporal namespace and worker configuration.",
+    "guide": "modules/temporal"
+  },
+  {
+    "name": "testing",
+    "kind": "module",
+    "source": "modules/scripttesting",
+    "external_setup": "adaptation_required",
+    "reason": "Test assertions are intended for operator-authored test workflows.",
+    "prerequisites": "Provide isolated fixtures and test scripts; enabling this module does not supply a qualification suite.",
+    "guide": "modules/scripttesting"
+  },
+  {
+    "name": "touchless",
+    "kind": "module",
+    "source": "modules/screentest/touchless",
+    "external_setup": "adaptation_required",
+    "reason": "The pipeline composes deployment-owned validation, recovery and return-to-service behavior.",
+    "prerequisites": "Supply the pipeline specification, compatible scripts and required inventory, execution and result services.",
+    "guide": "modules/screentest/touchless/README.md"
+  },
+  {
+    "name": "validation",
+    "kind": "module",
+    "source": "modules/validation",
+    "external_setup": "adaptation_required",
+    "reason": "Validation workflow and result helpers consume operator-produced node validation records.",
+    "prerequisites": "Supply compatible validation workflows and result files; configure object storage for file aggregation.",
+    "guide": "modules/validation"
+  },
+  {
+    "name": "workflows",
+    "kind": "module",
+    "source": "modules/workflows",
+    "external_setup": "documented_setup",
+    "reason": "Workflow registration helpers are provided by the standard runtime.",
+    "prerequisites": "Deploy scripts through NRO and configure any integrations called by those scripts.",
+    "guide": "modules/workflows"
+  }
+]

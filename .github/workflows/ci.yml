@@ -1,8 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Projected from NVIDIA's primary repository. Changes made here are temporary
-# and will be replaced by the next projection.
 name: CI
 
 on:
@@ -39,6 +37,9 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+
+      - name: Check generated module documentation
+        run: python3 tools/modulecatalog/module_catalog.py --check
 
       - name: Check frozen dependencies
         run: python3 tools/dependency_freeze/dependency_freeze.py

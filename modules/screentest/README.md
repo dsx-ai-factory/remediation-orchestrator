@@ -1,5 +1,16 @@
 # Screen Test Automation
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`screentest`: Adaptation required.** Screen testing requires a topology source, execution scripts and diagnostic payloads.
+> Prerequisites: Supply inventory, executors and permitted diagnostic tools; validate the selected pipeline on your hardware.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 ## Screen Test Onboarding
 
 ### Orchestration

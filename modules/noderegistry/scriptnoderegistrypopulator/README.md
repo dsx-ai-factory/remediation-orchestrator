@@ -1,5 +1,16 @@
 # Script Node Registry Populator
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../../docs/docs/reference/module-catalog.md)
+>
+> **`scriptnoderegistrypopulator`: Documented setup.** Operator scripts populate the node registry through the documented contract.
+> Prerequisites: Deploy a population script that returns the required identifiers for your inventory.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 ## Introduction
 This module provides a script-based Node Registry populator.  Rather than using fixed logic to populate the registry, it allows you to register a Starlark function that will produce the node inventory.
 

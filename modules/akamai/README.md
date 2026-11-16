@@ -1,5 +1,16 @@
 # Akamai provider module
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`akamai`: Adaptation required.** Provider operations require account-specific identity and node mappings.
+> Prerequisites: Supply an authorized provider API account and verify the node identifiers used by your workflows.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The `akamai` module exposes Linode and LKE operations to breakfix scripts. Scripts own workload isolation, identity joins, repair policy, provider escalation, and validation before return to service.
 
 ```toml

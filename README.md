@@ -6,10 +6,13 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![CI on main](https://github.com/dsx-ai-factory/remediation-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dsx-ai-factory/remediation-orchestrator/actions/workflows/ci.yml?query=branch%3Amain)
 
-**Status:** This repository is being prepared for the Apache-2.0 distribution of
-Remediation Orchestrator. It currently contains a generated snapshot of the primary
-source tree. Changes made directly here can be replaced by the next projection.
-This snapshot does not announce public availability or production support.
+**Status:** 0.12.0 is the first open-source public preview of Remediation
+Orchestrator. Version numbering continues from earlier private releases. This
+release has not undergone QA validation for deployment with DSX; validation of
+earlier private releases does not carry forward to 0.12.0. Evaluate the preview
+in a test environment before production use. See the [module catalog](#module-catalog)
+for setup status and requirements, and [Release Policy](RELEASE.md#first-open-source-public-preview)
+for the scope of this preview.
 
 NVIDIA Remediation Orchestrator (NRO) is a repair, remediation, and maintenance engine for GPU
 infrastructure. It runs the automation that starts when a node is marked faulty
@@ -327,38 +330,23 @@ The current implementation and local setup have the following constraints:
 
 ## Module catalog
 
-Modules provide building blocks for repair, remediation, and maintenance.
-The following groups are a navigation aid, with examples from this snapshot:
+The [module catalog](docs/docs/reference/module-catalog.md) lists every registered
+public module and named module family, with its external setup status,
+prerequisites and setup or source links. It is generated from
+[shared metadata](modules/catalog/metadata.json), also used by module README
+notices and the generated Starlark reference.
 
-| Area | Example modules |
-| --- | --- |
-| Scripting and workflow primitives | `builtins`, `patterns`, `workflows`, `childworkflows` |
-| Node and fleet inventory | `noderegistry`, `nautobot`, `teleport` |
-| Remote execution and infrastructure | `command`, `ssh`, `redfish`, `enroot`, `kubernetes`, `gcp`, `oci` |
-| Scheduler and cluster management | `slurm`, `bcm` |
-| Observability and data | `metrics`, `history`, `monitor`, `analysis`, `signalstore` |
-| Storage and data transfer | `archive`, `objectstore`, `filetransfer`, `kv` |
-| Ticketing and messaging | `atlassian`, `slack`, `messaging`, `mqtt`, `http` |
-| Fleet reliability | `recidivism`, `providerrecidivism`, `claim` |
-| Diagnosis support | `agent`, `llm`, `nico` |
+A module can have a documented setup, require deployment-specific adaptation,
+or lack a documented external setup. These labels do not establish QA
+validation, maturity or support. Operators supply services, credentials,
+workflow scripts and any separately licensed diagnostic tools. Check the
+requirements of every dependency and selected backend before enabling it.
 
-The [modules](modules/) directory holds every module in this snapshot.
-
-A module is included only after its source, dependencies, and external
-interfaces are suitable for the public projection. Inclusion does not enable
-a module automatically. Integrations may require additional configuration,
-credentials, or services. Documentation coverage varies by module.
-
-Two starting points for exploring the module interfaces:
-
-- [Agent](modules/agent/README.md) runs an investigation using a prompt,
-  predefined outcomes, and tools supplied by the script. It returns a choice
-  and description that a repair workflow can act on. It requires a configured
-  [LLM module](modules/llm/README.md).
-- [Node registry](modules/noderegistry/README.md) maps node identifiers across
-  systems, such as scheduler names, serial numbers, IP addresses, and cloud
-  provider IDs. Inventory can be collected through a deployed script,
-  Kubernetes, or Nautobot.
+For third-party software versions, use the release's
+[source dependency SBOM](SECURITY.md#release-dependency-sbom). The SBOM and module
+catalog describe different inventories; neither records the modules enabled in
+a running deployment. Third-party notices remain in
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 ## CLI
 

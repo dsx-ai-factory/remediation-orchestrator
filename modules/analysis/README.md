@@ -1,5 +1,16 @@
 # Analysis Module
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`analysis`: Documented setup.** Log analysis and workflow summaries use the configured LLM and recorded history.
+> Prerequisites: Configure the LLM selection policy and populate the history or causal data needed by each function.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The Analysis module exposes LLM-backed log analysis, causal workflow summaries,
 deterministic causal graph query views, and node breakfix chronology for workflow
 scripts.

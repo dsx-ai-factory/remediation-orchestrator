@@ -2,6 +2,17 @@
 
 # Archive Module for Remediation Orchestrator
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`archive`: Documented setup.** Archive helpers operate on files supplied by the workflow.
+> Prerequisites: Provide accessible input files and storage capacity for the selected archive operation.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The Archive module provides functionality for creating and extracting tar.gz archives in Remediation Orchestrator workflows. It works with `scriptrt.File` instances, allowing for fully deferred file processing with lazy evaluation.
 
 ## Features

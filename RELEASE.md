@@ -10,10 +10,31 @@ reviews the candidate's check results, and publishes the approved revision.
 - Use `main` for ongoing development and `vX.Y.Z-rc.N` tags for candidate testing.
 - The first RC tag creates branch `release/X.Y.Z`. Subsequent pushes to that branch
   create new RC tags and start candidate checks.
-- QA approval happens outside GitHub. Only manual promotion publishes a release.
+- Release approval happens outside GitHub. Only manual promotion publishes a release.
+  The first public preview has the [validation scope below](#first-open-source-public-preview).
 - Each patch version has its own branch. Published tags and branches stay fixed.
 - Only the current minor series receives patches. Publishing a new minor release
   ends support for the previous series.
+
+## First open-source public preview
+
+Version 0.12.0 is the first open-source public preview. Earlier versions were
+private releases; their version numbers and validation do not establish QA
+validation of 0.12.0 for deployment with DSX. DSX QA approval is not a publication
+gate for this initial public preview. Candidate checks, security and legal review,
+and the release manager's approval still apply. This exception does not change
+the validation process for later releases.
+
+Publish the preview with that validation statement in its release notes. Review
+module prerequisites in the [module catalog](docs/docs/reference/module-catalog.md)
+at the selected tag. A documented setup is separate from qualification on a
+particular environment, production suitability and support. Record any completed
+validation against the exact revision, configuration and test scope exercised.
+
+The attached source SBOM identifies third-party dependencies recognized in that
+same approved revision. It does not qualify module behavior or supply external
+services, diagnostic tools or their licenses. Its existing generation, attachment
+and retry requirements below remain part of publication.
 
 ## Branches
 
@@ -61,7 +82,7 @@ release per quarter. Patch releases ship as fixes warrant them; security release
 ship after coordinated disclosure and validation. These are planning guidelines,
 not a fixed QA duration or delivery SLA.
 
-Minor releases undergo QA of the application as a whole. Patch-release QA focuses
+Except for the initial public preview described above, minor releases undergo QA of the application as a whole. Patch-release QA focuses
 on the fix and affected behavior, with scope based on severity and risk. Every
 published release goes through external approval.
 
@@ -71,7 +92,8 @@ published release goes through external approval.
    confirm its CI results.
 2. Push tag `vX.Y.0-rc.1` at that commit. **Release** creates branch `release/X.Y.0`
    and starts candidate checks.
-3. QA tests that tagged revision. Apply selected fixes to the release branch and
+3. Follow the validation scope for the release, including the initial preview
+   exception above. Normally QA tests that tagged revision. Apply selected fixes to the release branch and
    test subsequent RCs until a candidate is approved.
 4. Manually promote the approved RC to stable tag `vX.Y.0` and its GitHub release.
 
@@ -119,7 +141,8 @@ checks, secret scan, and CodeQL analysis on the candidate revision.
 Follow the individual runs in Actions. Success of the dispatching job means the
 checks were started, not that they passed. Review outstanding security findings;
 a successful or skipped scan does not establish that there are no findings.
-Checks do not replace QA, and no candidate run publishes a GitHub release.
+Checks establish only the behavior they exercise. Apply the release's documented
+validation scope; no candidate run publishes a GitHub release.
 
 ### Final Publication
 
@@ -184,10 +207,8 @@ waits for the next major version.
 
 ### Repository Setup
 
-Activate this process after the upstream source-authority handoff. The generated
-distribution remains governed by its existing contribution policy. Apache source
-preparation does not announce public availability. Earlier evaluation-only
-releases must continue from pre-conversion revisions with their original terms.
+Configure the GitHub repository for the contribution and release process
+described here. Earlier evaluation-only releases retain their original terms.
 
 - Enable GitHub Actions and allow the actions referenced by the release and CI
   workflows. Automation uses the built-in `GITHUB_TOKEN`; no additional release

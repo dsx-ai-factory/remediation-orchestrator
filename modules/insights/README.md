@@ -2,6 +2,17 @@
 
 # Insights Module for Remediation Orchestrator
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`insights`: Documented setup.** Host views combine recorded history with optional inventory and scheduler integrations.
+> Prerequisites: Configure history and metrics, then adapt attendability rules and optional inventory to your deployment.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The Insights module tells you what state every host in a deployment is in and how well breakfix automation is handling broken hosts. It runs scheduled workflows that combine Slurm node data, the breakfix history recorded by the history module, and optional machine inventory data, and it publishes the results as metrics, dashboards and APIs.
 
 ## Requirements

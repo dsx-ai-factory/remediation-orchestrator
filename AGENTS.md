@@ -74,7 +74,21 @@ cutoff := time.Now().Add(-time.Minute)
 
 ## Open Source Readiness
 
-This repository contains a generated snapshot of the primary source tree. Changes made directly here can be replaced by the next projection. See [CONTRIBUTING.md](CONTRIBUTING.md) for the current contribution status.
+Develop public runtime and module changes in this GitHub repository. Follow
+[CONTRIBUTING.md](CONTRIBUTING.md) for the fork and pull-request workflow.
+
+### Module setup documentation
+
+- Add or update an entry in `modules/catalog/metadata.json` for every registered
+  module or named family. Use configuration names, not package directory names.
+- Describe publicly obtainable prerequisites and setup limits. Setup labels do
+  not imply QA validation, maturity, production suitability or support.
+- Run `bazel run //tools/modulecatalog` after changing metadata or module READMEs,
+  then `bazel run //tools/modulecatalog -- --check`. Edit the metadata instead
+  of generated notice blocks. The Starlark reference reads the same metadata.
+- Keep first-party module setup guidance separate from the release source SBOM
+  and third-party notices. The SBOM inventories recognized source dependencies;
+  it does not identify enabled modules or supply external services.
 
 ### Assume Every Change Is Public
 

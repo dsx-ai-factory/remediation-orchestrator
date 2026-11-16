@@ -1,5 +1,16 @@
 # MQTT Module
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`mqtt`: Documented setup.** Subscriptions and event delivery require an operator-managed MQTT broker.
+> Prerequisites: Supply broker connectivity, credentials and a topic and payload contract for your workflows.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 Provides MQTT event sources for `patterns.select()` via `mqtt.on_topic(topic)`.
 Each module instance owns a `Runtime` that holds one MQTT broker connection and
 keeps topic subscriptions in memory. Signal metadata is persisted in signalstore

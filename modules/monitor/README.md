@@ -1,5 +1,16 @@
 # Monitor
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`monitor`: Documented setup.** Node overview pages combine node registry and history data.
+> Prerequisites: Populate node registry and history and configure any linked ticketing integration.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The Monitor module provides a unified interface for cluster and node information so operators and engineers can investigate node issues. It requires the History module. Slurm and Node Registry are optional; configure them separately when their node details or Teleport identifiers are needed.
 
 ## Configuration

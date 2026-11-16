@@ -1,5 +1,16 @@
 # Agent Module
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`agent`: Documented setup.** Composes operator-supplied tools with an LLM; tool effects depend on those tools.
+> Prerequisites: Configure an LLM endpoint and the integrations used by the supplied tools.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The agent module provides AI-powered workflow automation with tool execution capabilities.
 
 **Note:** The agent module requires an LLM module to be configured. See the [LLM module documentation](../llm/README.md) for setup instructions.

@@ -81,6 +81,7 @@ go_test(
         ":all",
         "//moduleloader",
         "//modules",
+        "//modules/catalog",
         "@com_github_neilotoole_slogt//:slogt",
     ],
 )

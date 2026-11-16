@@ -1,5 +1,16 @@
 # Node History
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`history`: Documented setup.** History records and queries use the application database.
+> Prerequisites: Emit history events from your workflows and use consistent node identifiers.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 The Node History module allows Starlark scripts to record events happening on each node.
 We'll be using this module to record when a node transitions between owners (DCA, SRE, CSP, user) and/or ticket states.
 

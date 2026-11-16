@@ -1,5 +1,16 @@
 # jira module
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../../docs/docs/reference/module-catalog.md)
+>
+> **`jira`: Adaptation required.** Ticket operations use operator-owned Jira connections and project-specific fields and workflows.
+> Prerequisites: Supply Jira endpoints, credentials and permissions; map request types, fields and transitions for your projects.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 Unified Starlark API for Jira Cloud, Jira Service Management, and Atlassian Assets. One connection per Atlassian site replaces the old per-project `jirasm_*` module pattern.
 
 ## Configuration

@@ -1,5 +1,16 @@
 # touchless
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../../docs/docs/reference/module-catalog.md)
+>
+> **`touchless`: Adaptation required.** The pipeline composes deployment-owned validation, recovery and return-to-service behavior.
+> Prerequisites: Supply the pipeline specification, compatible scripts and required inventory, execution and result services.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 Orchestration primitives for spec-defined screen test pipelines. A pure-data
 spec describes the pipeline's shape; pure planners decide; a thin executor
 performs planned actions through capability interfaces; per-platform wrappers

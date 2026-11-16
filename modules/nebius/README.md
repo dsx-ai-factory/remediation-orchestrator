@@ -1,5 +1,16 @@
 # Nebius module
 
+<!-- module-catalog:start -->
+
+> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+>
+> **`nebius`: Documented setup.** Provider operations use an operator-owned Nebius account.
+> Prerequisites: Supply API credentials and project and instance identifiers with the documented permissions.
+>
+> Setup guidance does not establish QA validation or production support.
+
+<!-- module-catalog:end -->
+
 This package provides Nebius compute instance lifecycle, maintenance-event,
 and optional knowledge graph integrations.
 

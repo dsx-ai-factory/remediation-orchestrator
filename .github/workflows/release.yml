@@ -1,8 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Projected from NVIDIA's primary repository. Changes made here are temporary
-# and will be replaced by the next projection.
 name: Release
 
 on:
@@ -114,6 +112,10 @@ jobs:
           files: ${{ steps.sbom.outputs.sbom }}
           fail_on_unmatched_files: true
           body: |
+            ${{ steps.release.outputs.tag == 'v0.12.0' && '### First open-source public preview' || '' }}
+
+            ${{ steps.release.outputs.tag == 'v0.12.0' && '0.12.0 is the first open-source public preview. Version numbering continues from earlier private releases. This release has not undergone QA validation for deployment with DSX. Earlier private release validation does not carry forward to 0.12.0. Evaluate the preview in a test environment before production use. Read the module catalog at this release tag for setup status and prerequisites; the attached source SBOM describes third-party source dependencies and does not establish module usability or production qualification.' || '' }}
+
             ### Promotion
 
             - Approved release candidate: `${{ inputs.tag }}`
