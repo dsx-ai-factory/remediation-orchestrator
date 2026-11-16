@@ -237,6 +237,8 @@ func TestSingleNodeValidationDistinguishesUnavailableDCGMResult(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name         string
+		useWfrun     bool
+		flagErr      error
 		preflightErr error
 		executionErr error
 		wantCalls    int
@@ -246,6 +248,8 @@ func TestSingleNodeValidationDistinguishesUnavailableDCGMResult(t *testing.T) {
 		{name: "exhausted SSH", executionErr: errors.New("synthetic SSH failure"), wantCalls: 3},
 		{name: "timeout", executionErr: temporal.NewTimeoutError(enumspb.TIMEOUT_TYPE_START_TO_CLOSE, nil), wantCalls: 3},
 		{name: "cancellation", executionErr: temporal.NewCanceledError(), wantCalls: 1, wantCanceled: true},
+		{name: "wfrun preparation", useWfrun: true},
+		{name: "flag lookup cancellation", flagErr: temporal.NewCanceledError(), wantCanceled: true},
 	} {
 		tc := tc
 		for _, failFast := range []bool{false, true} {
@@ -257,6 +261,12 @@ func TestSingleNodeValidationDistinguishesUnavailableDCGMResult(t *testing.T) {
 					executor.responses = append(executor.responses, dcgmCommandResponse{err: tc.executionErr})
 				}
 				module := directDCGMTestModule(executor)
+				module.featureFlags = &dcgmFeatureFlagGetter{enabled: tc.useWfrun, err: tc.flagErr}
+				wfrunCalls := 0
+				module.wfrunExecImpl = func(workflow.Context, *Module, *wfrunExecArgs) (*wfrunExecResult, error) {
+					wfrunCalls++
+					return nil, errors.New("unexpected wfrun execution")
+				}
 				module.objectstore = &objectstore.Module{}
 				module.dcgmValidationImpl = dcgmValidationImpl
 				module.testSuiteGb200Impl = testSuiteGb200Impl
@@ -292,13 +302,16 @@ func TestSingleNodeValidationDistinguishesUnavailableDCGMResult(t *testing.T) {
 					if !errors.As(err, &applicationErr) || applicationErr.Type() != "DCGMResultUnavailable" || !applicationErr.NonRetryable() {
 						t.Fatalf("error = %v, want nonretryable DCGMResultUnavailable", err)
 					}
+					if tc.useWfrun && !strings.Contains(err.Error(), "DCGM image configuration is required") {
+						t.Fatalf("error = %v, want original wfrun preparation failure", err)
+					}
 				}
 				wantHealthChecks := 0
 				if !failFast && !tc.wantCanceled {
 					wantHealthChecks = 1
 				}
-				if uploads != 0 || len(executor.calls) != tc.wantCalls || healthChecks != wantHealthChecks {
-					t.Fatalf("uploads/diagnostics/later tests = %d/%d/%d, want 0/%d/%d", uploads, len(executor.calls), healthChecks, tc.wantCalls, wantHealthChecks)
+				if uploads != 0 || wfrunCalls != 0 || len(executor.calls) != tc.wantCalls || healthChecks != wantHealthChecks {
+					t.Fatalf("uploads/wfrun/SSH/later tests = %d/%d/%d/%d, want 0/0/%d/%d", uploads, wfrunCalls, len(executor.calls), healthChecks, tc.wantCalls, wantHealthChecks)
 				}
 			})
 		}

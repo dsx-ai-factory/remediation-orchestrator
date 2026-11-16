@@ -61,8 +61,20 @@ type dcgmOuterRetryPolicy struct {
 	BackoffFactor   float64
 }
 
-func dcgmValidationImpl(ctx workflow.Context, m *Module, args *DcgmValidationArgs) (*DcgmValidationResult, error) {
+func dcgmValidationImpl(ctx workflow.Context, m *Module, args *DcgmValidationArgs) (result *DcgmValidationResult, err error) {
 	version := workflow.GetVersion(ctx, "runbooks-dcgm-direct-ssh", workflow.DefaultVersion, 3)
+	if version == 3 && args.publishResults {
+		// Missing evidence must escape non-fail-fast validation, including when
+		// runner selection or wfrun preparation fails before publication begins.
+		// Preserve historical error handling and existing publication failures.
+		defer func() {
+			var publicationErr *dcgmPublicationError
+			var unavailableErr *dcgmResultUnavailableError
+			if err != nil && !errors.As(err, &publicationErr) && !errors.As(err, &unavailableErr) {
+				err = &dcgmResultUnavailableError{cause: err}
+			}
+		}()
+	}
 	switch version {
 	case workflow.DefaultVersion:
 		return dcgmValidationLegacyImpl(ctx, m, args)
