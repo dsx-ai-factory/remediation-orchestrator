@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 
+	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -66,6 +67,10 @@ func (a *Activities) getPendingExtRRs(ctx context.Context, clusterName string) (
 		}
 
 		for _, item := range crList.Items {
+			if item.GetDeletionTimestamp() != nil {
+				continue
+			}
+
 			extrr, err := parseExtRR(item.Object)
 			if err != nil || !isPendingExtRR(extrr) {
 				continue
@@ -174,6 +179,10 @@ func (a *Activities) triggerOnExternalRemediationWorkflow(ctx context.Context, a
 				Args:       wfArgs,
 			},
 			true,
+		)
+		req.Options = append(req.Options,
+			core.WithWorkflowIDReusePolicy(enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE),
+			core.WithWorkflowIDConflictPolicy(enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL),
 		)
 
 		_, err := a.executeWorkflow(ctx, req)

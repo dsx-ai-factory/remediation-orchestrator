@@ -615,8 +615,12 @@ func (m *Maestro) validateWorkflowExecution(
 		shouldCheckCircuitBreaker = false
 	}
 
-	// do not start a new workflow if global dedupe is enabled and a workflow with this ID has ever existed before
+	// Global dedupe rejects IDs with retained executions and requires a successful lookup.
 	if opts.GlobalDedupe {
+		var notFound *serviceerror.NotFound
+		if err != nil && !errors.As(err, &notFound) {
+			return fmt.Errorf("failed to check workflow %s for global dedupe: %w", workflowID, err)
+		}
 		if wfe != nil {
 			return fmt.Errorf("workflow with id %s already exists: %w", workflowID, ErrWorkflowAlreadyExists)
 		}
