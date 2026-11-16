@@ -413,7 +413,32 @@ func TestKillPodCommandKillsTheRecordedProcess(t *testing.T) {
 	}
 }
 
+// procAvailable gates the /proc based exit observation to systems that have it.
+var procAvailable = func() bool {
+	_, err := os.Stat("/proc/self/stat")
+	return err == nil
+}()
+
+// processGone treats an unreaped zombie as exited: an orphan stays a zombie when nothing reaps
+// it, and a zombie still answers signal probes.
+func processGone(pid int) bool {
+	if procAvailable {
+		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			return true
+		}
+		rest := string(data)
+		if i := strings.LastIndex(rest, ") "); i >= 0 {
+			rest = rest[i+2:]
+		}
+		fields := strings.Fields(rest)
+		return len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X")
+	}
+	return syscall.Kill(pid, 0) != nil
+}
+
 // startVictim runs script as its own process group leader and returns once pidFile exists.
+// Scripts publish readiness files with a rename, so an existing file is always complete.
 func startVictim(t *testing.T, script, pidFile string) (*exec.Cmd, chan error) {
 	t.Helper()
 	victim := exec.Command("/bin/sh", "-c", script)
@@ -449,7 +474,7 @@ func TestKillPodCommandGroupScopeAndDescendants(t *testing.T) {
 			dir := t.TempDir()
 			pidFile := filepath.Join(dir, "cmd.pid")
 			childFile := filepath.Join(dir, "child.pid")
-			victim, done := startVictim(t, fmt.Sprintf(`sleep 30 & echo $! > %s; wait`, childFile), childFile)
+			victim, done := startVictim(t, fmt.Sprintf(`sleep 30 & echo $! > %[1]s.tmp && mv %[1]s.tmp %[1]s; wait`, childFile), childFile)
 			data, err := os.ReadFile(childFile)
 			if err != nil {
 				t.Fatal(err)
@@ -474,14 +499,14 @@ func TestKillPodCommandGroupScopeAndDescendants(t *testing.T) {
 			}
 			if tt.wantChildDead {
 				deadline := time.Now().Add(5 * time.Second)
-				for syscall.Kill(childPid, 0) == nil {
+				for !processGone(childPid) {
 					if time.Now().After(deadline) {
 						t.Fatal("the child survived the group kill")
 					}
 					time.Sleep(10 * time.Millisecond)
 				}
-			} else if killErr := syscall.Kill(childPid, 0); killErr != nil {
-				t.Fatalf("the spared child is gone: %v", killErr)
+			} else if processGone(childPid) {
+				t.Fatal("the spared child is gone")
 			}
 		})
 	}
@@ -490,7 +515,7 @@ func TestKillPodCommandGroupScopeAndDescendants(t *testing.T) {
 func TestKillPodCommandEscalatesToSigkill(t *testing.T) {
 	dir := t.TempDir()
 	readyFile := filepath.Join(dir, "ready")
-	victim, done := startVictim(t, fmt.Sprintf(`trap '' TERM; echo $$ > %s; sleep 30`, readyFile), readyFile)
+	victim, done := startVictim(t, fmt.Sprintf(`trap '' TERM; echo $$ > %[1]s.tmp && mv %[1]s.tmp %[1]s; sleep 30`, readyFile), readyFile)
 	pidFile := filepath.Join(dir, "cmd.pid")
 	if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("pid %d\n", victim.Process.Pid)), 0o600); err != nil {
 		t.Fatal(err)
@@ -557,7 +582,7 @@ func TestKillPriorAttemptsSweepsEveryEarlierRecord(t *testing.T) {
 func TestKillPodCommandIgnoresTamperedRecords(t *testing.T) {
 	dir := t.TempDir()
 	readyFile := filepath.Join(dir, "ready")
-	victim, _ := startVictim(t, fmt.Sprintf(`echo $$ > %s; sleep 30`, readyFile), readyFile)
+	victim, _ := startVictim(t, fmt.Sprintf(`echo $$ > %[1]s.tmp && mv %[1]s.tmp %[1]s; sleep 30`, readyFile), readyFile)
 	records := []string{"", "pid notanumber", "group -7"}
 	if _, err := os.Stat("/proc/self/stat"); err == nil {
 		// A recycled pid has a different start time, so the record must not match.

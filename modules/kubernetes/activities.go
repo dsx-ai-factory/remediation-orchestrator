@@ -2027,9 +2027,11 @@ echo "$scope $$ $start" > %s || { echo "cannot record the command pid in %s" >&2
 // keep_descendants_alive signal only the command. The guards keep a planted or stale record
 // from signalling anything else: the pid must be a plain number above 1, and a recorded start
 // time must still match /proc, so a recycled pid is never signalled. TERM goes first so the
-// command can shut down cleanly; when the recorded pid still lives after the grace window it
-// gets KILL, which nothing can trap. killExpiredExec's 30s budget covers the window. The kill
-// forms are the ones dash and busybox both parse: bare -- for TERM, -9 for KILL, -0 to probe.
+// command can shut down cleanly; a target still alive after the grace window gets KILL, which
+// nothing can trap. The probe checks the whole target, so a surviving child still escalates
+// after its leader is reaped. killExpiredExec's 30s budget covers the window. Shells disagree
+// on kill option parsing (dash needs the option end marker, busybox refuses it after -s), so
+// the probe tries both forms and the signals use the forms every shell parses.
 func killPodCommand(pidFile string, keepDescendantsAlive bool) []string {
 	file := shellquote.Quote(pidFile)
 	groupTarget := `[ "$scope" = group ] && target="-$pid"`
@@ -2044,12 +2046,13 @@ if [ -n "$start" ] && [ -r "/proc/$pid/stat" ]; then
 stat=$(cat "/proc/$pid/stat"); stat=${stat##*) }; set -- $stat
 [ "${20}" = "$start" ] || exit 0
 fi
+alive() { kill -s 0 -- "$1" 2>/dev/null || kill -s 0 "$1" 2>/dev/null; }
 target="$pid"
 %s
 kill -- "$target" 2>/dev/null
 grace=0
-while [ "$grace" -lt 10 ] && kill -0 "$pid" 2>/dev/null; do sleep 1; grace=$((grace+1)); done
-kill -0 "$pid" 2>/dev/null && kill -9 "$target" 2>/dev/null
+while [ "$grace" -lt 10 ] && alive "$target"; do sleep 1; grace=$((grace+1)); done
+alive "$target" && kill -9 "$target" 2>/dev/null
 true`, file, file, groupTarget)
 	return []string{"/bin/sh", "-c", script}
 }
@@ -2105,9 +2108,17 @@ func (a *Activities) killExpiredExec(ctx context.Context, restCfg *rest.Config, 
 
 // killPriorAttempts sweeps the records this activity's earlier attempts left behind, since a
 // command keeps running after its stream is severed and only its own attempt's deadline would
-// have killed it. An attempt that recorded nothing is a clean no-op.
+// have killed it. An attempt that recorded nothing is a clean no-op. The whole sweep shares
+// one bounded budget under the registered heartbeat timeout, with a heartbeat per record, so
+// unresponsive cleanup execs can neither starve the heartbeat nor outlive the attempt.
 func (a *Activities) killPriorAttempts(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, info activity.Info) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	for attempt := info.Attempt - 1; attempt >= 1; attempt-- {
+		if ctx.Err() != nil {
+			return
+		}
+		activity.RecordHeartbeat(ctx, fmt.Sprintf("sweeping the exec record of attempt %d in %s", attempt, args.PodName))
 		prior := info
 		prior.Attempt = attempt
 		a.killExpiredExec(ctx, restCfg, clientset, args, execPidFile(prior))
