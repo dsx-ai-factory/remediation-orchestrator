@@ -1194,17 +1194,16 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "pod", Doc: "The PodHandle from create_pod or pod_handle."},
 				{Name: "command", Doc: "The command to execute."},
 				{Name: "args", Doc: "Literal arguments to append to the command; shell syntax belongs in command.", Optional: true, Default: []string{}},
-				{Name: "timeout", Doc: "Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m.", Optional: true, Default: "5m"},
+				{Name: "timeout", Doc: "Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m. Counts from the first attempt's schedule across retries; expiry kills the command in the pod.", Optional: true, Default: "5m"},
 				{Name: "env", Doc: "Environment variables as a dict. Values may use {secret:NAME} placeholders. Names must be shell identifiers.", Optional: true, Default: map[string]string{}},
 				{Name: "container", Doc: "Container to exec into. Defaults to 'executor', the create_pod container name.", Optional: true, Default: defaultExecutorContainerName},
 				{Name: "maximum_attempts", Doc: "Maximum Temporal activity attempts. Zero keeps the module default of retrying until the timeout; one disables retries. Each retry kills what the previous attempt left running, then re-runs the whole command.", Optional: true, Default: 0},
-				{Name: "kill_on_timeout", Doc: "Kill the command in the pod when the timeout expires. Off by default: the stream is severed and the command keeps running until a retry sweeps it. The command's whole process group dies when the image has setsid; otherwise only the command's process.", Optional: true, Default: false},
-				{Name: "keep_descendants_alive", Doc: "With kill_on_timeout, signal only the command's process on timeout, leaving processes it spawned in its group running.", Optional: true, Default: false},
+				{Name: "keep_descendants_alive", Doc: "Signal only the command's process when the timeout kill fires, leaving processes it spawned running. By default the kill takes the command's whole process group when the image has setsid, otherwise only the command's process.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
 				{Name: "result", Doc: "ExecResult with exit_code, stdout, stderr, stdout_truncated, and stderr_truncated."},
 			},
-			func(ctx workflow.Context, pod *PodHandle, command string, args []string, timeoutStr string, env map[string]string, container string, maximumAttempts int, killOnTimeout, keepDescendantsAlive bool) (*ExecResult, error) {
+			func(ctx workflow.Context, pod *PodHandle, command string, args []string, timeoutStr string, env map[string]string, container string, maximumAttempts int, keepDescendantsAlive bool) (*ExecResult, error) {
 				timeout, err := time.ParseDuration(timeoutStr)
 				if err != nil {
 					return nil, fmt.Errorf("invalid timeout duration %q: %w", timeoutStr, err)
@@ -1220,10 +1219,6 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				}
 				if maximumAttempts > math.MaxInt32 {
 					return nil, fmt.Errorf("maximum_attempts must not exceed %d", math.MaxInt32)
-				}
-				if keepDescendantsAlive && !killOnTimeout {
-					// A silent no-op would read as "my descendants are safe" while nothing kills at all.
-					return nil, errors.New("keep_descendants_alive requires kill_on_timeout")
 				}
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, pod.Cluster); validationErr != nil {
 					return nil, validationErr
@@ -1247,7 +1242,6 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					Env:                  env,
 					Container:            container,
 					Timeout:              timeout,
-					KillOnTimeout:        killOnTimeout,
 					KeepDescendantsAlive: keepDescendantsAlive,
 				}, opts...).Get(ctx)
 				if err != nil {

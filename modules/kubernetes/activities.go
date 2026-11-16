@@ -1963,9 +1963,6 @@ type (
 		Env       map[string]string
 		Container string
 		Timeout   time.Duration
-		// The exec API severs the stream on timeout but leaves the remote command running;
-		// this records the command's pid and kills it with a second exec when the timeout fires.
-		KillOnTimeout bool
 		// Spare processes the command spawned when the timeout kill fires: signal only the
 		// recorded pid, never its process group.
 		KeepDescendantsAlive bool
@@ -2191,7 +2188,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	}
 
 	// A retry means the previous attempt lost its stream, not that its command stopped. An old
-	// copy never survives into a retry, whatever kill_on_timeout says.
+	// copy never survives into a retry.
 	if activityInfo.Attempt > 1 {
 		a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
 	}
@@ -2214,8 +2211,8 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		}
 	}
 
-	// Every exec records its pid, so a retry can always kill the copy a severed stream left
-	// behind; kill_on_timeout only decides whether the deadline also kills.
+	// Every exec records its pid, so the deadline and every retry can kill the copy a severed
+	// stream would otherwise leave behind.
 	pidFile := execPidFile(activityInfo)
 	stdin := strings.NewReader(killablePodScript(pidFile, podShellCommand(args.Command, args.Args), env))
 	cmd := killablePodWrapper()
@@ -2269,9 +2266,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 			result.ExitCode = codeErr.Code
 			return result, nil
 		case expiredUserDeadline(ctx, err, userDeadline):
-			if args.KillOnTimeout {
-				a.killExpiredExec(killCtx, restCfg, clientset, args, pidFile)
-			}
+			a.killExpiredExec(killCtx, restCfg, clientset, args, pidFile)
 			return nil, temporal.NewNonRetryableApplicationError(
 				"user timeout expired during exec",
 				nonRetryableErrorTypeUserTimeout,

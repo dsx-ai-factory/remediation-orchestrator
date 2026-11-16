@@ -634,7 +634,7 @@ func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
 	env.RegisterActivity(activities.execInPod)
 	_, err := env.ExecuteActivity(activities.execInPod, execInPodArgs{
 		ClusterName: "test", Namespace: "default", PodName: "example",
-		Command: "sleep 600", Timeout: 500 * time.Millisecond, KillOnTimeout: true,
+		Command: "sleep 600", Timeout: 500 * time.Millisecond,
 	})
 	if err == nil || !strings.Contains(err.Error(), "user timeout expired") {
 		t.Fatalf("error = %v, want the user timeout", err)
