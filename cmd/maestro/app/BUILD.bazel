@@ -100,7 +100,7 @@ go_test(
     embed = [":app"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//config",

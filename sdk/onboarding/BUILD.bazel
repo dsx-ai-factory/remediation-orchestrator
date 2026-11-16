@@ -58,7 +58,7 @@ go_test(
     embed = [":onboarding"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//moduleloader",

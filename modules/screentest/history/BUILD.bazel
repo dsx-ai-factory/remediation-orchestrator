@@ -40,7 +40,7 @@ go_test(
     embed = [":history"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//modules/screentest/pipeline",

@@ -345,7 +345,7 @@ go_test(
     embed = [":schema"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//schema/schematest",

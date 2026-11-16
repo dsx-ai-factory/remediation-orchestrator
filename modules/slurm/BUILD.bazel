@@ -97,7 +97,7 @@ go_test(
     embed = [":slurm"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//mcs",

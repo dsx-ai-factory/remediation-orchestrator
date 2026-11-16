@@ -46,7 +46,7 @@ go_test(
     embed = [":claim"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//modules",
