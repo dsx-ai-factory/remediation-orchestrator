@@ -1189,7 +1189,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			m.TenantPodHandle,
 		),
 		"exec_in_pod": scriptrt.MakeStarFn(
-			"Execute a command in a running pod. Returns stdout, stderr, and exit code. Needs a writable /tmp in the target container for the pid record that makes the command killable.",
+			"Execute a command in a running pod. Returns stdout, stderr, and exit code. Nothing is written in the pod: the command is tracked by a tag in its environment, and the kill path needs grep in the container image.",
 			[]scriptrt.Param{
 				{Name: "pod", Doc: "The PodHandle from create_pod or pod_handle."},
 				{Name: "command", Doc: "The command to execute."},
@@ -1198,7 +1198,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "env", Doc: "Environment variables as a dict. Values may use {secret:NAME} placeholders. Names must be shell identifiers.", Optional: true, Default: map[string]string{}},
 				{Name: "container", Doc: "Container to exec into. Defaults to 'executor', the create_pod container name.", Optional: true, Default: defaultExecutorContainerName},
 				{Name: "maximum_attempts", Doc: "Maximum Temporal activity attempts. Zero keeps the module default of retrying until the timeout; one disables retries. Each retry kills what the previous attempt left running, then re-runs the whole command.", Optional: true, Default: 0},
-				{Name: "keep_descendants_alive", Doc: "Signal only the command's process when the timeout kill fires, leaving processes it spawned running. By default the kill takes the command's whole process group when the image has setsid, otherwise only the command's process.", Optional: true, Default: false},
+				{Name: "keep_descendants_alive", Doc: "When the timeout kill fires, signal only the command itself and leave processes it spawned running. By default the kill takes the command's whole process group when the image has setsid, otherwise only the tagged processes.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
 				{Name: "result", Doc: "ExecResult with exit_code, stdout, stderr, stdout_truncated, and stderr_truncated."},

@@ -6,13 +6,14 @@ package kubernetes
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -155,7 +156,6 @@ const (
 	nonRetryableErrorTypePodNotRunning          = "KubernetesPodNotRunningError"
 	nonRetryableErrorTypeInvalidArgs            = "KubernetesInvalidArgsError"
 	nonRetryableErrorTypeExecSecretNotFound     = "KubernetesExecSecretNotFoundError"
-	nonRetryableErrorTypeExecRecordFailed       = "KubernetesExecRecordFailedError"
 )
 
 var errPodStillRunning = errors.New("pod is still running")
@@ -1978,176 +1978,164 @@ type (
 	}
 )
 
-// execPidFileSanitizer keeps pid-file names to one shell-safe token.
-var execPidFileSanitizer = regexp.MustCompile(`[^A-Za-z0-9-]`)
-
-// execPidFile gives each attempt its own record so a kill never signals a pid recorded by an
-// earlier attempt whose process has already exited and been recycled.
-func execPidFile(info activity.Info) string {
-	return fmt.Sprintf("/tmp/.maestro-exec-%s-%s-%d.pid",
-		execPidFileSanitizer.ReplaceAllString(info.WorkflowExecution.RunID, ""),
-		execPidFileSanitizer.ReplaceAllString(info.ActivityID, ""),
-		info.Attempt)
+// execAttemptTag names one attempt's command. The value is deterministic from Temporal state
+// alone, so the timeout path and every later attempt can rebuild any earlier attempt's tag
+// without storing anything, in the pod or anywhere else. It is a hash so the raw Temporal ids
+// do not ride into every process listing in the container.
+func execAttemptTag(info activity.Info) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%d",
+		info.WorkflowExecution.RunID, info.ActivityID, info.Attempt))
+	return "maestro-exec-" + hex.EncodeToString(sum[:8])
 }
 
-// killablePodWrapper is the exec argv for a killable command: it starts the stdin shell under
-// setsid when the image has it, so the command leads its own process group and a group kill
-// takes only its tree. The wrapper itself never reads stdin, because a shell reading a script
-// from a pipe may buffer ahead (dash does) and starve a shell that is handed the rest. setsid
-// runs as a waited child so it never forks away from the stream.
-func killablePodWrapper() []string {
+// execTagEnvName carries the attempt tag into the command's environment. The kill matches on
+// the tag value, never on this name, so a caller setting the same variable cannot confuse it.
+const execTagEnvName = "EXEC_IN_POD_TAG"
+
+// killablePodWrapper is the exec argv for a killable command. Exporting the attempt tag first
+// puts it in the environment the command and all its descendants inherit through exec, where
+// /proc/<pid>/environ shows it to a later kill; the export statement also puts the tag in this
+// wrapper's own command line from its first instruction, which covers the moments before the
+// inner shell execs. Then the wrapper starts the stdin shell under setsid when the image has
+// it, so the command leads its own process group and a group kill takes only its tree. The
+// wrapper itself never reads stdin, because a shell reading a script from a pipe may buffer
+// ahead (dash does) and starve a shell that is handed the rest. setsid runs as a waited child
+// so it never forks away from the stream.
+func killablePodWrapper(tag string) []string {
 	return []string{
 		"/bin/sh", "-c",
-		`if command -v setsid >/dev/null 2>&1; then EXEC_PROCESS_GROUP_LEADER=1 setsid /bin/sh -s; exit $?; fi; exec /bin/sh -s`,
+		fmt.Sprintf(`export %s=%s; if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -s; exit $?; fi; exec /bin/sh -s`,
+			execTagEnvName, shellquote.Quote(tag)),
 	}
 }
 
-// killablePodScript records the kill scope, the pid, and a start-time identity (the /proc
-// tick, or ps lstart where /proc is absent, as sdk/sshexec records it) before podEnvScript's
-// exec, so the recorded pid IS the command's. The record is written with
-// noclobber under a private umask and published by rename, so a planted file or symlink can
-// never be followed and a visible record is always complete. A tombstone left by a kill that
-// ran before the record existed refuses the launch, closing the race where a kill finds
-// nothing and the command starts a moment later. Riding stdin keeps the record off the exec
-// URL. The scope marker comes from killablePodWrapper.
-func killablePodScript(pidFile string, cmd []string, env map[string]string) string {
-	file := shellquote.Quote(pidFile)
-	dir := shellquote.Quote(filepath.Dir(pidFile))
-	script := fmt.Sprintf(`# The wrapper set the marker only when it started this shell under setsid.
-scope=pid
-[ "${EXEC_PROCESS_GROUP_LEADER:-}" = 1 ] && scope=group
+// execKillerMarker in a process's command line marks a kill script, so killers never match
+// each other: a killer's own command line necessarily contains the tags it hunts.
+const execKillerMarker = "maestro-exec-killer"
 
-# The identity a later kill must match: the /proc start tick, or ps lstart without /proc.
-if [ -r "/proc/$$/stat" ]; then
-	stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; set -- $stat; start="proc:${20}"
-else
-	start="ps:$(ps -o lstart= -p $$ 2>/dev/null)"
-fi
-
-# Reap records older than the 24h exec cap.
-find %s -maxdepth 1 -name '.maestro-exec-*.pid*' -mmin +1500 -delete 2>/dev/null
-
-# Publish "scope pid identity". Noclobber plus rename, so a planted file or
-# symlink is never followed and a visible record is always complete.
-{ (umask 077; set -C; echo "$scope $$ $start" > %[2]s.tmp."$$") && mv -f %[2]s.tmp."$$" %[2]s; } || {
-	rm -f %[2]s.tmp."$$"
-	echo "%[3]s %[2]s" >&2
-	exit %[4]d
-}
-
-# A kill that ran before the record existed left this tombstone: refuse to start.
-[ -e %[2]s.cancel ] && exit 143
-`, dir, file, execRecordFailedMarker, execRecordFailedExitCode)
-	return script + podEnvScript(cmd, env)
-}
-
-// killPodCommand reaps the commands the given records name. It first writes a tombstone per
-// record so a launch that has not recorded yet refuses to start, then waits briefly for
-// records still in flight, so the kill can never lose the race against its own launcher.
+// killPodCommand kills the commands carrying the given attempt tags. It scans /proc for the
+// tags in each process's exec-time environment (the command and its descendants inherit the
+// exported tag) and command line (the launch wrapper carries it from its first instruction),
+// so nothing is read from or written to any filesystem. The scan runs twice because a launch
+// already handed to the container runtime can surface moments after the first pass.
 //
-// The guards keep a planted or stale record from signalling anything else: the pid must be a
-// plain number above 1, and the recorded identity (proc: tick or ps: lstart) must match the
-// live process or nothing is signalled, including when no identity was recorded (fail closed). Group scope means the pid leads
-// its own session, so the group kill takes its tree; keepDescendantsAlive signals only the
-// command. TERM goes first so the command can shut down cleanly; the grace probe reads the
-// leader's /proc state so a zombie is not mistaken for alive, and the KILL re-checks the
-// start time so a pid recycled during the grace window is spared. A reaped record is removed;
-// a survivor keeps its record for the next sweep and fails the script, which the caller logs.
-// `kill --` guards against pids that could parse as options; graceSeconds is a parameter so
-// tests do not wait out a production window.
-func killPodCommand(pidFiles []string, keepDescendantsAlive bool, graceSeconds int) []string {
-	groupTarget := `[ "$scope" = group ] && target="-$pid"`
+// A recycled or planted pid can never be signalled, since only this attempt's own tree carries
+// the tag. For the kill scope, each match's process group is killed as a group only when the
+// group is provably ours: its leader is itself a match, or the leader is gone, in which case
+// only descendants of our setsid leader can remain in it. A match sitting in a live foreign
+// group (the image had no setsid) is signalled alone. With keepDescendantsAlive no group is
+// ever signalled: the targets are the command (the match leading its own group, or the match
+// with no matched parent) and its wrapper, so processes the command spawned keep running.
+// TERM goes first so the command can shut down cleanly; the grace probe
+// reads /proc state so a zombie is not mistaken for alive. A survivor fails the script, which
+// the caller logs. Every kill names its signal first because dash and busybox reject `--`
+// before a negative group operand, and targets are numeric by construction from /proc;
+// graceSeconds is a parameter so tests do not wait out a production window. grep is the one tool the scan
+// needs beyond the shell; without it the script fails loudly naming grep.
+func killPodCommand(tags []string, keepDescendantsAlive bool, graceSeconds int) []string {
+	patterns := make([]string, len(tags))
+	for i, tag := range tags {
+		patterns[i] = "-e " + shellquote.Quote(tag)
+	}
+	targetBlock := `	g=$st_pgrp
+	case "$g" in ''|*[!0-9]*|0|1) add_target "$p"; continue;; esac
+	if matched "$g" || gone "$g"; then
+		add_target "-$g"
+	else
+		add_target "$p"
+	fi`
 	if keepDescendantsAlive {
-		groupTarget = `:`
+		// The command is the match leading its own group (setsid worked), or a match whose
+		// parent is no match (the wrapper, and the command itself without setsid). The
+		// command's children share its group without leading it and have a matched parent,
+		// so they are never targeted.
+		targetBlock = `	if [ "$st_pgrp" = "$p" ] || ! matched "$st_ppid"; then
+		add_target "$p"
+	fi`
 	}
-	quoted := make([]string, len(pidFiles))
-	for i, file := range pidFiles {
-		quoted[i] = shellquote.Quote(file)
-	}
-	files := strings.Join(quoted, " ")
-	script := fmt.Sprintf(`set -f
+	script := fmt.Sprintf(`command -v grep >/dev/null 2>&1 || { echo "cannot kill the exec command: the container image has no grep" >&2; exit 3; }
 
-# Tombstone every record first, so a command that has not recorded yet refuses to start.
-for f in %[1]s; do (umask 077; set -C; : > "$f".cancel) 2>/dev/null; done
+# tagged: the pid carries an attempt tag in its exec-time environment or its command line.
+tagged() {
+	grep -q -s -F %[1]s "/proc/$1/environ" "/proc/$1/cmdline" 2>/dev/null
+}
 
-# Wait up to 3s for records still being written.
-w=0
-while [ "$w" -lt 30 ]; do
-	miss=0
-	for f in %[1]s; do [ -s "$f" ] || miss=1; done
-	[ "$miss" -eq 0 ] && break
-	sleep 0.1; w=$((w+1))
+# collect: every tagged pid, skipping this shell and any process marked %[4]s.
+collect() {
+	for d in /proc/[0-9]*; do
+		p=${d#/proc/}
+		[ "$p" = "$$" ] && continue
+		grep -q -s -F %[4]s "$d/cmdline" 2>/dev/null && continue
+		tagged "$p" && printf '%%s ' "$p"
+	done
+}
+
+pids=$(collect)
+sleep 1
+for p in $(collect); do
+	case " $pids " in *" $p "*) ;; *) pids="$pids $p";; esac
 done
+set -- $pids
+[ "$#" -eq 0 ] && exit 0
+
+# read_stat: state, ppid, and pgrp for a pid; the split happens after the last ')' because the
+# comm field may contain spaces and parentheses.
+read_stat() {
+	st_state=; st_ppid=; st_pgrp=
+	[ -r "/proc/$1/stat" ] || return 1
+	s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+	s=${s##*) }
+	set -- $s
+	st_state=$1; st_ppid=$2; st_pgrp=$3
+}
 
 # gone: dead, including an unreaped zombie, which still answers signal probes.
 gone() {
-	if [ -r "/proc/$1/stat" ]; then
-		s=$(cat "/proc/$1/stat" 2>/dev/null) || return 0
-		s=${s##*) }; set -- $s
-		case "$1" in Z|X) return 0;; esac
-		return 1
-	fi
-	! kill -s 0 -- "$1" 2>/dev/null && ! kill -s 0 "$1" 2>/dev/null
+	read_stat "$1" || return 0
+	case "$st_state" in Z|X) return 0;; esac
+	return 1
 }
 
-# same_start: the live process still matches the recorded identity, so a reused
-# or planted pid is never signalled. No identity means no kill.
-same_start() {
-	p=$1; want=$2
-	case "$want" in
-	proc:*)
-		[ -r "/proc/$p/stat" ] || return 1
-		s=$(cat "/proc/$p/stat" 2>/dev/null) || return 1
-		s=${s##*) }; set -- $s
-		[ "proc:${20}" = "$want" ];;
-	ps:?*)
-		[ "ps:$(ps -o lstart= -p "$p" 2>/dev/null)" = "$want" ];;
-	*)
-		return 1;;
-	esac
-}
+matched() { case " $pids " in *" $1 "*) return 0;; esac; return 1; }
 
-rc=0
-for f in %[1]s; do
-	[ -s "$f" ] || continue
-
-	# A record is "scope pid identity"; the identity may contain spaces.
-	record=$(cat "$f" 2>/dev/null)
-	scope=${record%%%% *}; rest=${record#* }
-	pid=${rest%%%% *}; start=${rest#* }
-	[ "$start" = "$pid" ] && start=
-
-	# Never signal pid 0 or 1 or a non-number: a planted record must not reach kill.
-	case "$pid" in ''|*[!0-9]*|0|1) rm -f "$f"; continue;; esac
-	same_start "$pid" "$start" || { rm -f "$f"; continue; }
-
-	target="$pid"
-	%[2]s
-
-	# TERM, grace, then KILL, re-proving identity so a pid reused mid-grace is spared.
-	kill -- "$target" 2>/dev/null
-	grace=0
-	while [ "$grace" -lt %[3]d ] && ! gone "$pid"; do sleep 1; grace=$((grace+1)); done
-	same_start "$pid" "$start" && kill -9 "$target" 2>/dev/null
-
-	# A survivor keeps its record for the next sweep and fails the script.
-	if same_start "$pid" "$start" && ! gone "$pid"; then
-		echo "kill did not land for $f" >&2
-		rc=1
-	else
-		rm -f "$f"
-	fi
+targets=
+add_target() { case " $targets " in *" $1 "*) ;; *) targets="$targets $1";; esac; }
+for p in $pids; do
+	read_stat "$p" || continue
+%[2]s
 done
-exit $rc`, files, groupTarget, graceSeconds)
+
+# targeted: the pid is named directly or its group is. alive probes only targeted matches,
+# since with spared descendants the spared ones stay alive by design.
+targeted() {
+	case " $targets " in *" $1 "*) return 0;; esac
+	read_stat "$1" || return 1
+	case " $targets " in *" -$st_pgrp "*) return 0;; esac
+	return 1
+}
+
+alive() {
+	for p in $pids; do
+		gone "$p" && continue
+		targeted "$p" && return 0
+	done
+	return 1
+}
+
+for t in $targets; do kill -TERM "$t" 2>/dev/null; done
+grace=0
+while [ "$grace" -lt %[3]d ] && alive; do sleep 1; grace=$((grace+1)); done
+if alive; then
+	for t in $targets; do kill -9 "$t" 2>/dev/null; done
+	sleep 1
+fi
+if alive; then
+	echo "kill did not land for: $pids" >&2
+	exit 1
+fi
+exit 0`, strings.Join(patterns, " "), targetBlock, graceSeconds, execKillerMarker)
 	return []string{"/bin/sh", "-c", script}
 }
-
-// execRecordFailedMarker and execRecordFailedExitCode are how the launch script reports that
-// it could not write the pid record; both must match or the exit reads as the command's own.
-const (
-	execRecordFailedMarker   = "cannot record the command pid in"
-	execRecordFailedExitCode = 126
-)
 
 // execKillGraceSeconds is how long a TERM gets before the KILL escalation.
 const execKillGraceSeconds = 10
@@ -2182,10 +2170,10 @@ func expiredUserDeadline(ctx context.Context, err error, userDeadline time.Time)
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
 }
 
-// killPodExec reaps the given records with one short exec in the container. Best effort — the
-// pod may be gone, which is its own kind of success — but a kill that ran and left a survivor
-// exits non-zero, so the failure is logged instead of invisible.
-func (a *Activities) killPodExec(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, pidFiles []string) {
+// killPodExec kills the commands carrying the given tags with one short exec in the container.
+// Best effort — the pod may be gone, which is its own kind of success — but a kill that ran
+// and left a survivor exits non-zero, so the failure is logged instead of invisible.
+func (a *Activities) killPodExec(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, tags []string) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 
@@ -2196,7 +2184,7 @@ func (a *Activities) killPodExec(ctx context.Context, restCfg *rest.Config, clie
 		SubResource("exec").
 		VersionedParams(&coreV1.PodExecOptions{
 			Container: args.Container,
-			Command:   killPodCommand(pidFiles, args.KeepDescendantsAlive, execKillGraceSeconds),
+			Command:   killPodCommand(tags, args.KeepDescendantsAlive, execKillGraceSeconds),
 			Stdout:    true,
 			Stderr:    true,
 		}, scheme.ParameterCodec)
@@ -2213,23 +2201,23 @@ func (a *Activities) killPodExec(ctx context.Context, restCfg *rest.Config, clie
 	}
 }
 
-// killPriorAttempts sweeps the records this activity's earlier attempts left behind, since a
-// command keeps running after its stream is severed and only its own attempt's deadline would
-// have killed it. All prior records ride one exec: the script tombstones every path first, so
-// even an attempt that has not recorded yet can never start late, and an attempt that recorded
-// nothing is a clean no-op.
+// killPriorAttempts sweeps the commands this activity's earlier attempts may have left
+// running, since a command keeps running after its stream is severed and only its own
+// attempt's deadline would have killed it. Every earlier attempt's tag is rebuilt from
+// Temporal state and all of them ride one exec; an attempt that never started a command is a
+// clean no-op.
 func (a *Activities) killPriorAttempts(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, info activity.Info) {
-	files := make([]string, 0, info.Attempt-1)
+	tags := make([]string, 0, info.Attempt-1)
 	for attempt := int32(1); attempt < info.Attempt; attempt++ {
 		prior := info
 		prior.Attempt = attempt
-		files = append(files, execPidFile(prior))
+		tags = append(tags, execAttemptTag(prior))
 	}
-	if len(files) == 0 {
+	if len(tags) == 0 {
 		return
 	}
-	activity.RecordHeartbeat(ctx, fmt.Sprintf("sweeping %d exec records in %s", len(files), args.PodName))
-	a.killPodExec(ctx, restCfg, clientset, args, files)
+	activity.RecordHeartbeat(ctx, fmt.Sprintf("sweeping %d exec tags in %s", len(tags), args.PodName))
+	a.killPodExec(ctx, restCfg, clientset, args, tags)
 }
 
 // execInPod runs a command inside an existing running pod using the Kubernetes exec API.
@@ -2313,11 +2301,12 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		}
 	}
 
-	// Every exec records its pid, so the deadline and every retry can kill the copy a severed
-	// stream would otherwise leave behind.
-	pidFile := execPidFile(activityInfo)
-	stdin := strings.NewReader(killablePodScript(pidFile, podShellCommand(args.Command, args.Args), env))
-	cmd := killablePodWrapper()
+	// Every exec runs under its attempt tag, so the deadline and every retry can kill the copy
+	// a severed stream would otherwise leave behind. The env exports and the command ride
+	// stdin, keeping secret values out of the exec URL.
+	tag := execAttemptTag(activityInfo)
+	stdin := strings.NewReader(podEnvScript(podShellCommand(args.Command, args.Args), env))
+	cmd := killablePodWrapper(tag)
 
 	req := clientset.CoreV1().RESTClient().Post().
 		Resource("pods").
@@ -2365,18 +2354,11 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		var codeErr executil.CodeExitError
 		switch {
 		case errors.As(err, &codeErr):
-			if codeErr.Code == execRecordFailedExitCode && strings.Contains(result.Stderr, execRecordFailedMarker) {
-				// The command never ran; a fake exit code would read as a command failure.
-				return nil, temporal.NewNonRetryableApplicationError(
-					"cannot record the command pid; the exec transport needs a writable /tmp in the target container",
-					nonRetryableErrorTypeExecRecordFailed,
-					errors.New(truncateFailureReason(result.Stderr)))
-			}
 			// A real exit code always wins over a deadline that raced the command's end.
 			result.ExitCode = codeErr.Code
 			return result, nil
 		case expiredUserDeadline(ctx, err, userDeadline):
-			a.killPodExec(killCtx, restCfg, clientset, args, []string{pidFile})
+			a.killPodExec(killCtx, restCfg, clientset, args, []string{tag})
 			cause := fmt.Errorf("exec timed out after %v", args.Timeout)
 			if result.Stderr != "" {
 				cause = fmt.Errorf("exec timed out after %v; stderr: %s", args.Timeout, truncateFailureReason(result.Stderr))
@@ -2388,7 +2370,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		}
 		// Any other failed stream may be terminal (bounded attempts, cancellation), so nothing
 		// may outlive this attempt on trust that a retry will sweep it.
-		a.killPodExec(killCtx, restCfg, clientset, args, []string{pidFile})
+		a.killPodExec(killCtx, restCfg, clientset, args, []string{tag})
 		return nil, fmt.Errorf("exec failed: %w", err)
 	}
 

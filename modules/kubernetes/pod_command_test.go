@@ -6,7 +6,6 @@ package kubernetes
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -108,18 +108,18 @@ users:
 	}
 	select {
 	case cmd := <-requests:
-		// Arguments ride stdin now, so the exec argv is only the fixed wrapper; the
+		// Arguments ride stdin now, so the exec argv is only the tagged wrapper; the
 		// literal-arguments proof runs the same wrapper and script shape locally.
-		if !reflect.DeepEqual(cmd, killablePodWrapper()) {
-			t.Fatalf("exec command = %q, want the killable wrapper", cmd)
+		if len(cmd) != 3 || cmd[0] != "/bin/sh" || cmd[1] != "-c" ||
+			!strings.Contains(cmd[2], execTagEnvName+"='maestro-exec-") {
+			t.Fatalf("exec command = %q, want the tagged killable wrapper", cmd)
 		}
 	default:
 		t.Fatal("exec activity never reached the API server")
 	}
-	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
-	wrapper := killablePodWrapper()
+	wrapper := killablePodWrapper("maestro-exec-testtag")
 	run := exec.Command(wrapper[0], wrapper[1:]...)
-	run.Stdin = strings.NewReader(killablePodScript(pidFile, podShellCommand(`printf '%s\000'`, args), nil))
+	run.Stdin = strings.NewReader(podEnvScript(podShellCommand(`printf '%s\000'`, args), nil))
 	output, runErr := run.CombinedOutput()
 	if runErr != nil {
 		t.Fatalf("exec command failed: %v: %s", runErr, output)
@@ -346,62 +346,151 @@ func TestModuleTenantPodHandleResolvesTheCluster(t *testing.T) {
 	}
 }
 
-func TestKillablePodScriptRecordsTheCommandPid(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
-	// The payload prints its own pid; after the exec chain it must equal the recorded one.
-	script := killablePodScript(pidFile, podShellCommand("echo $$", nil), map[string]string{"MARKER": "yes"})
-	wrapper := killablePodWrapper()
-	cmd := exec.Command(wrapper[0], wrapper[1:]...)
-	cmd.Stdin = strings.NewReader(script)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("killable script failed: %v: %s", err, output)
-	}
-	recorded, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("pid file was not written: %v", err)
-	}
-	fields := strings.Fields(string(recorded))
-	if len(fields) < 2 || (fields[0] != "pid" && fields[0] != "group") {
-		t.Fatalf("record = %q, want a pid or group scope and a pid", recorded)
-	}
-	if got := strings.TrimSpace(string(output)); got != fields[1] {
-		t.Fatalf("command pid = %s, recorded pid = %s", got, fields[1])
-	}
-	if _, err := exec.LookPath("setsid"); err == nil && fields[0] != "group" {
-		t.Fatalf("record scope = %s, want group where setsid exists", fields[0])
-	}
-	if !strings.Contains(script, "export MARKER") {
-		t.Fatalf("environment exports missing from script:\n%s", script)
+// requireLinux skips the behavioral kill tests elsewhere: the kill path reads /proc, which
+// only Linux has, and pods are always Linux.
+func requireLinux(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("the kill path reads /proc, which only Linux has")
 	}
 }
 
-func TestKillPodCommandKillsTheRecordedProcess(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
-	wrapper := killablePodWrapper()
+// tagMatches reports the pids whose exec-time environment or command line carries the tag,
+// the same evidence the kill script scans. A reaped or zombie process drops out on its own,
+// because both files read empty.
+func tagMatches(t *testing.T, tag string) []int {
+	t.Helper()
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pids []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		for _, name := range []string{"environ", "cmdline"} {
+			data, readErr := os.ReadFile(filepath.Join("/proc", entry.Name(), name))
+			if readErr == nil && bytes.Contains(data, []byte(tag)) {
+				pids = append(pids, pid)
+				break
+			}
+		}
+	}
+	return pids
+}
+
+// startTagged launches script through the tagged wrapper in its own process group and waits
+// until the tag is visible in /proc, which is how a real exec looks to a later kill.
+func startTagged(t *testing.T, tag, script string) (*exec.Cmd, chan error) {
+	t.Helper()
+	wrapper := killablePodWrapper(tag)
 	victim := exec.Command(wrapper[0], wrapper[1:]...)
-	victim.Stdin = strings.NewReader(killablePodScript(pidFile, podShellCommand("sleep 30", nil), nil))
+	victim.Stdin = strings.NewReader(podEnvScript(podShellCommand(script, nil), nil))
+	victim.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := victim.Start(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		for _, pid := range tagMatches(t, tag) {
+			_ = syscall.Kill(-pid, syscall.SIGKILL)
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+		_ = syscall.Kill(-victim.Process.Pid, syscall.SIGKILL)
+	})
 	done := make(chan error, 1)
 	go func() { done <- victim.Wait() }()
-
 	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(pidFile); err == nil {
-			break
-		}
+	for len(tagMatches(t, tag)) == 0 {
 		if time.Now().After(deadline) {
-			t.Fatal("pid file never appeared")
+			t.Fatal("the tag never appeared in /proc")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	return victim, done
+}
 
-	kill := killPodCommand([]string{pidFile}, false, 10)
+func runKill(t *testing.T, tags []string, keepDescendantsAlive bool, graceSeconds int) {
+	t.Helper()
+	kill := killPodCommand(tags, keepDescendantsAlive, graceSeconds)
 	if output, err := exec.Command(kill[0], kill[1:]...).CombinedOutput(); err != nil {
 		t.Fatalf("kill command failed: %v: %s", err, output)
 	}
+}
+
+// waitTagGone polls until no live process carries the tag.
+func waitTagGone(t *testing.T, tag string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(tagMatches(t, tag)) > 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("processes still carry %s: %v", tag, tagMatches(t, tag))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestExecAttemptTagIsPerAttempt(t *testing.T) {
+	first := activity.Info{ActivityID: "7", Attempt: 1}
+	first.WorkflowExecution.RunID = "run-a"
+	again := first
+	retry := first
+	retry.Attempt = 2
+	if execAttemptTag(first) != execAttemptTag(again) {
+		t.Fatal("the tag is not deterministic")
+	}
+	if execAttemptTag(first) == execAttemptTag(retry) {
+		t.Fatal("two attempts share one tag")
+	}
+	if !strings.HasPrefix(execAttemptTag(first), "maestro-exec-") {
+		t.Fatalf("tag = %q, want the maestro-exec prefix", execAttemptTag(first))
+	}
+	if strings.Contains(execAttemptTag(first), "run-a") {
+		t.Fatal("the raw run id leaked into the tag")
+	}
+}
+
+func TestKillablePodWrapperExportsTheTag(t *testing.T) {
+	tag := "maestro-exec-wrapped"
+	wrapper := killablePodWrapper(tag)
+	cmd := exec.Command(wrapper[0], wrapper[1:]...)
+	cmd.Stdin = strings.NewReader(podEnvScript(
+		podShellCommand(fmt.Sprintf(`printf '%%s %%s' "$%s" "$MARKER"`, execTagEnvName), nil),
+		map[string]string{"MARKER": "yes"}))
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("wrapper failed: %v: %s", err, output)
+	}
+	if got, want := string(output), tag+" yes"; got != want {
+		t.Fatalf("command saw %q, want %q", got, want)
+	}
+	if !strings.Contains(wrapper[2], tag) {
+		t.Fatal("the wrapper's own command line does not carry the tag")
+	}
+}
+
+func TestKillPodCommandScriptShape(t *testing.T) {
+	script := strings.Join(killPodCommand([]string{"maestro-exec-a", "maestro-exec-b"}, false, 10), " ")
+	for _, want := range []string{"-e 'maestro-exec-a'", "-e 'maestro-exec-b'", execKillerMarker, "command -v grep"} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("kill script misses %q:\n%s", want, script)
+		}
+	}
+	if !strings.Contains(script, `add_target "-$g"`) {
+		t.Fatalf("the default kill never targets a group:\n%s", script)
+	}
+	spare := strings.Join(killPodCommand([]string{"maestro-exec-a"}, true, 10), " ")
+	if strings.Contains(spare, `add_target "-$g"`) {
+		t.Fatalf("keep_descendants_alive still targets a group:\n%s", spare)
+	}
+}
+
+func TestKillPodCommandKillsTheTaggedProcess(t *testing.T) {
+	requireLinux(t)
+	tag := "maestro-exec-killme"
+	_, done := startTagged(t, tag, "sleep 30")
+	runKill(t, []string{tag}, false, 10)
 	select {
 	case err := <-done:
 		if err == nil {
@@ -410,169 +499,108 @@ func TestKillPodCommandKillsTheRecordedProcess(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the command survived the kill")
 	}
-	if _, err := os.Stat(pidFile); !os.IsNotExist(err) {
-		t.Fatalf("pid file was not removed: %v", err)
-	}
-
-	group := strings.Join(killPodCommand([]string{pidFile}, false, 10), " ")
-	spare := strings.Join(killPodCommand([]string{pidFile}, true, 10), " ")
-	if !strings.Contains(group, `"-$pid"`) {
-		t.Fatalf("group kill missing from %q", group)
-	}
-	if strings.Contains(spare, `"-$pid"`) {
-		t.Fatalf("keep_descendants_alive still kills the group: %q", spare)
-	}
-	// Broadcast pids must never be signalled; a planted 1 would kill the whole container.
-	if !strings.Contains(group, `''|*[!0-9]*|0|1`) {
-		t.Fatalf("pid guard missing from %q", group)
-	}
-}
-
-// procAvailable gates the /proc based exit observation to systems that have it.
-var procAvailable = func() bool {
-	_, err := os.Stat("/proc/self/stat")
-	return err == nil
-}()
-
-// processGone treats an unreaped zombie as exited: an orphan stays a zombie when nothing reaps
-// it, and a zombie still answers signal probes.
-func processGone(pid int) bool {
-	if procAvailable {
-		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err != nil {
-			return true
-		}
-		rest := string(data)
-		if i := strings.LastIndex(rest, ") "); i >= 0 {
-			rest = rest[i+2:]
-		}
-		fields := strings.Fields(rest)
-		return len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X")
-	}
-	return syscall.Kill(pid, 0) != nil
-}
-
-// recordIdentity builds the start-time identity the launch script would record for pid, so
-// tests can hand-write records that pass the kill's fail-closed identity guard.
-func recordIdentity(t *testing.T, pid int) string {
-	t.Helper()
-	if procAvailable {
-		data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if err != nil {
-			t.Fatal(err)
-		}
-		rest := string(data)
-		if i := strings.LastIndex(rest, ") "); i >= 0 {
-			rest = rest[i+2:]
-		}
-		return "proc:" + strings.Fields(rest)[19]
-	}
-	out, err := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Only trailing newlines are stripped, matching the shell's command substitution.
-	return "ps:" + strings.TrimRight(string(out), "\n")
-}
-
-// startVictim runs script as its own process group leader and returns once pidFile exists.
-// Scripts publish readiness files with a rename, so an existing file is always complete.
-func startVictim(t *testing.T, script, pidFile string) (*exec.Cmd, chan error) {
-	t.Helper()
-	victim := exec.Command("/bin/sh", "-c", script)
-	victim.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := victim.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = syscall.Kill(-victim.Process.Pid, syscall.SIGKILL) })
-	done := make(chan error, 1)
-	go func() { done <- victim.Wait() }()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(pidFile); err == nil {
-			return victim, done
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the victim never signalled readiness")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitTagGone(t, tag)
 }
 
 func TestKillPodCommandGroupScopeAndDescendants(t *testing.T) {
+	requireLinux(t)
 	for _, tt := range []struct {
 		name          string
 		keep          bool
 		wantChildDead bool
 	}{
-		{"group kill takes the child", false, true},
+		{"the default kill takes the child", false, true},
 		{"keep_descendants_alive spares the child", true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			pidFile := filepath.Join(dir, "cmd.pid")
-			childFile := filepath.Join(dir, "child.pid")
-			victim, done := startVictim(t, fmt.Sprintf(`sleep 30 & echo $! > %[1]s.tmp && mv %[1]s.tmp %[1]s; wait`, childFile), childFile)
-			data, err := os.ReadFile(childFile)
-			if err != nil {
-				t.Fatal(err)
-			}
-			childPid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = syscall.Kill(childPid, syscall.SIGKILL) })
-			// Setpgid above makes the victim a leader, so a group record is truthful.
-			record := fmt.Sprintf("group %d %s\n", victim.Process.Pid, recordIdentity(t, victim.Process.Pid))
-			if err := os.WriteFile(pidFile, []byte(record), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			kill := killPodCommand([]string{pidFile}, tt.keep, 10)
-			if output, killErr := exec.Command(kill[0], kill[1:]...).CombinedOutput(); killErr != nil {
-				t.Fatalf("kill command failed: %v: %s", killErr, output)
-			}
+			tag := "maestro-exec-scope-" + map[bool]string{true: "keep", false: "group"}[tt.keep]
+			_, done := startTagged(t, tag, "sleep 30 & wait")
+			runKill(t, []string{tag}, tt.keep, 10)
 			select {
 			case <-done:
 			case <-time.After(5 * time.Second):
-				t.Fatal("the victim survived the kill")
+				t.Fatal("the command survived the kill")
 			}
 			if tt.wantChildDead {
-				deadline := time.Now().Add(5 * time.Second)
-				for !processGone(childPid) {
-					if time.Now().After(deadline) {
-						t.Fatal("the child survived the group kill")
-					}
-					time.Sleep(10 * time.Millisecond)
-				}
-			} else if processGone(childPid) {
+				waitTagGone(t, tag)
+				return
+			}
+			if len(tagMatches(t, tag)) == 0 {
 				t.Fatal("the spared child is gone")
 			}
 		})
 	}
 }
 
+func TestKillPodCommandKillsChildrenOfADeadLeader(t *testing.T) {
+	requireLinux(t)
+	tag := "maestro-exec-orphan"
+	_, done := startTagged(t, tag, "sleep 30 & exit 0")
+	// The command exits at once, so only the orphaned child holds the tag and its group's
+	// leader is already gone.
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the leader never exited")
+	}
+	if len(tagMatches(t, tag)) == 0 {
+		t.Fatal("the orphaned child is not visible")
+	}
+	runKill(t, []string{tag}, false, 10)
+	waitTagGone(t, tag)
+}
+
 func TestKillPodCommandEscalatesToSigkill(t *testing.T) {
-	dir := t.TempDir()
-	readyFile := filepath.Join(dir, "ready")
-	victim, done := startVictim(t, fmt.Sprintf(`trap '' TERM; echo $$ > %[1]s.tmp && mv %[1]s.tmp %[1]s; sleep 30`, readyFile), readyFile)
-	pidFile := filepath.Join(dir, "cmd.pid")
-	record := fmt.Sprintf("pid %d %s\n", victim.Process.Pid, recordIdentity(t, victim.Process.Pid))
-	if err := os.WriteFile(pidFile, []byte(record), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	requireLinux(t)
+	tag := "maestro-exec-stubborn"
+	_, done := startTagged(t, tag, `trap '' TERM; sleep 30`)
 	// A one second grace keeps the escalation observable without a production-length wait.
-	kill := killPodCommand([]string{pidFile}, false, 1)
-	if output, err := exec.Command(kill[0], kill[1:]...).CombinedOutput(); err != nil {
-		t.Fatalf("kill command failed: %v: %s", err, output)
-	}
+	runKill(t, []string{tag}, false, 1)
 	select {
 	case <-done:
 	case <-time.After(15 * time.Second):
-		t.Fatal("the TERM-trapping victim survived the escalation")
+		t.Fatal("the TERM-trapping command survived the escalation")
+	}
+	waitTagGone(t, tag)
+}
+
+func TestKillPodCommandSparesALiveForeignGroup(t *testing.T) {
+	requireLinux(t)
+	tag := "maestro-exec-foreign"
+	// The tagged command sits inside a group led by an untagged, live parent, which is how a
+	// no-setsid image looks: the kill must take the tagged pid alone, never the group.
+	// The parent assembles the tag from halves so neither its command line nor its own
+	// environment matches: only the child is tagged, as with a real untagged ancestor.
+	parent := exec.Command("/bin/sh", "-c",
+		fmt.Sprintf(`T=%s; T="${T}%s"; %s="$T" /bin/sh -c 'exec sleep 30' & sleep 30`,
+			tag[:8], tag[8:], execTagEnvName))
+	parent.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-parent.Process.Pid, syscall.SIGKILL) })
+	done := make(chan error, 1)
+	go func() { done <- parent.Wait() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(tagMatches(t, tag)) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the tagged child never appeared")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	runKill(t, []string{tag}, false, 10)
+	waitTagGone(t, tag)
+	select {
+	case <-done:
+		t.Fatal("the kill took the untagged group leader with it")
+	default:
+	}
+	if err := syscall.Kill(parent.Process.Pid, 0); err != nil {
+		t.Fatalf("the untagged group leader is gone: %v", err)
 	}
 }
 
-func TestKillPriorAttemptsSweepsEveryEarlierRecord(t *testing.T) {
+func TestKillPriorAttemptsSweepsEveryEarlierTag(t *testing.T) {
 	commands := make(chan []string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if cmd := r.URL.Query()["command"]; len(cmd) > 0 {
@@ -584,6 +612,7 @@ func TestKillPriorAttemptsSweepsEveryEarlierRecord(t *testing.T) {
 	activities := NewActivities(writeTestKubeconfig(t, server.URL))
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestActivityEnvironment()
+	var expected []string
 	sweep := func(ctx context.Context) error {
 		restCfg, err := activities.restConfigForContext("test")
 		if err != nil {
@@ -595,6 +624,11 @@ func TestKillPriorAttemptsSweepsEveryEarlierRecord(t *testing.T) {
 		}
 		info := activity.GetInfo(ctx)
 		info.Attempt = 3
+		for attempt := int32(1); attempt < info.Attempt; attempt++ {
+			prior := info
+			prior.Attempt = attempt
+			expected = append(expected, execAttemptTag(prior))
+		}
 		activities.killPriorAttempts(ctx, restCfg, clientset, execInPodArgs{
 			ClusterName: "test", Namespace: "default", PodName: "example", Container: "executor",
 		}, info)
@@ -612,37 +646,12 @@ func TestKillPriorAttemptsSweepsEveryEarlierRecord(t *testing.T) {
 	if len(scripts) != 1 {
 		t.Fatalf("sweep sent %d kill execs, want every earlier attempt in one: %q", len(scripts), scripts)
 	}
-	for _, record := range []string{"-1.pid", "-2.pid"} {
-		if !strings.Contains(scripts[0], record) {
-			t.Fatalf("the sweep does not name %s:\n%s", record, scripts[0])
-		}
+	if len(expected) != 2 {
+		t.Fatalf("expected two prior tags, got %q", expected)
 	}
-}
-
-func TestKillPodCommandIgnoresTamperedRecords(t *testing.T) {
-	dir := t.TempDir()
-	readyFile := filepath.Join(dir, "ready")
-	victim, _ := startVictim(t, fmt.Sprintf(`echo $$ > %[1]s.tmp && mv %[1]s.tmp %[1]s; sleep 30`, readyFile), readyFile)
-	records := []string{
-		"pid notanumber",
-		"group -7",
-		// No identity means no kill: the guard fails closed.
-		fmt.Sprintf("pid %d", victim.Process.Pid),
-		// A recycled pid has a different start time, so the record must not match.
-		fmt.Sprintf("pid %d proc:1", victim.Process.Pid),
-		fmt.Sprintf("pid %d ps:never", victim.Process.Pid),
-	}
-	for _, record := range records {
-		pidFile := filepath.Join(dir, "cmd.pid")
-		if err := os.WriteFile(pidFile, []byte(record), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		kill := killPodCommand([]string{pidFile}, false, 1)
-		if output, err := exec.Command(kill[0], kill[1:]...).CombinedOutput(); err != nil {
-			t.Fatalf("kill with record %q failed: %v: %s", record, err, output)
-		}
-		if err := syscall.Kill(victim.Process.Pid, 0); err != nil {
-			t.Fatalf("record %q killed the victim: %v", record, err)
+	for _, tag := range expected {
+		if !strings.Contains(scripts[0], tag) {
+			t.Fatalf("the sweep does not name %s:\n%s", tag, scripts[0])
 		}
 	}
 }
@@ -691,12 +700,12 @@ func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
 	default:
 		t.Fatal("the timeout produced no kill exec")
 	}
-	if !reflect.DeepEqual(first, killablePodWrapper()) {
-		t.Fatalf("killable exec command = %q, want the killable wrapper", first)
+	if len(first) != 3 || !strings.Contains(first[2], execTagEnvName+"='maestro-exec-") {
+		t.Fatalf("exec command = %q, want the tagged wrapper", first)
 	}
 	killScript := strings.Join(kill, " ")
-	if !strings.Contains(killScript, "kill") || !strings.Contains(killScript, "/tmp/.maestro-exec-") {
-		t.Fatalf("kill exec = %q, want a kill of the recorded pid", killScript)
+	if !strings.Contains(killScript, "kill") || !strings.Contains(killScript, execKillerMarker) {
+		t.Fatalf("kill exec = %q, want a tag-scanning kill", killScript)
 	}
 }
 
@@ -717,25 +726,5 @@ func TestCappedBufferStopsAtTheCapAndFlagsTheCut(t *testing.T) {
 	}
 	if big.buf.Len() != defaultMaxLogBytes || !big.truncated {
 		t.Fatalf("capped length = %d, truncated = %v", big.buf.Len(), big.truncated)
-	}
-}
-
-func TestKillablePodScriptRefusesAfterAKill(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "cmd.pid")
-	// The kill writes this tombstone before the record exists, so a late-starting launch
-	// must refuse rather than run unsupervised.
-	if err := os.WriteFile(pidFile+".cancel", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	wrapper := killablePodWrapper()
-	cmd := exec.Command(wrapper[0], wrapper[1:]...)
-	cmd.Stdin = strings.NewReader(killablePodScript(pidFile, podShellCommand("echo ran", nil), nil))
-	output, err := cmd.CombinedOutput()
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 143 {
-		t.Fatalf("err = %v, want exit 143", err)
-	}
-	if strings.Contains(string(output), "ran") {
-		t.Fatalf("the command ran past the tombstone: %s", output)
 	}
 }
