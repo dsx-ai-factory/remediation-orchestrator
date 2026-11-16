@@ -2062,18 +2062,21 @@ sleep 0.1; w=$((w+1))
 done
 gone() {
 if [ -r "/proc/$1/stat" ]; then
-s=$(cat "/proc/$1/stat"); s=${s##*) }; set -- $s
+s=$(cat "/proc/$1/stat" 2>/dev/null) || return 0
+s=${s##*) }; set -- $s
 case "$1" in Z|X) return 0;; esac
 return 1
 fi
 ! kill -s 0 -- "$1" 2>/dev/null && ! kill -s 0 "$1" 2>/dev/null
 }
 same_start() {
-case "$2" in
-proc:*) [ -r "/proc/$1/stat" ] || return 1
-s=$(cat "/proc/$1/stat"); s=${s##*) }; set -- $s
-[ "proc:${20}" = "$2" ];;
-ps:?*) [ "ps:$(ps -o lstart= -p "$1" 2>/dev/null)" = "$2" ];;
+p=$1; want=$2
+case "$want" in
+proc:*) [ -r "/proc/$p/stat" ] || return 1
+s=$(cat "/proc/$p/stat" 2>/dev/null) || return 1
+s=${s##*) }; set -- $s
+[ "proc:${20}" = "$want" ];;
+ps:?*) [ "ps:$(ps -o lstart= -p "$p" 2>/dev/null)" = "$want" ];;
 *) return 1;;
 esac
 }
