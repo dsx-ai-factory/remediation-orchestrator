@@ -1998,7 +1998,7 @@ func execPidFile(info activity.Info) string {
 func killablePodWrapper() []string {
 	return []string{
 		"/bin/sh", "-c",
-		`if command -v setsid >/dev/null 2>&1; then MAESTRO_EXEC_LEADER=1 setsid /bin/sh -s; exit $?; fi; exec /bin/sh -s`,
+		`if command -v setsid >/dev/null 2>&1; then EXEC_PROCESS_GROUP_LEADER=1 setsid /bin/sh -s; exit $?; fi; exec /bin/sh -s`,
 	}
 }
 
@@ -2015,7 +2015,7 @@ func killablePodScript(pidFile string, cmd []string, env map[string]string) stri
 	dir := shellquote.Quote(filepath.Dir(pidFile))
 	script := fmt.Sprintf(`# The wrapper set the marker only when it started this shell under setsid.
 scope=pid
-[ "${MAESTRO_EXEC_LEADER:-}" = 1 ] && scope=group
+[ "${EXEC_PROCESS_GROUP_LEADER:-}" = 1 ] && scope=group
 
 # The identity a later kill must match: the /proc start tick, or ps lstart without /proc.
 if [ -r "/proc/$$/stat" ]; then
