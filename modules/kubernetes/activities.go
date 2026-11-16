@@ -2032,12 +2032,12 @@ find %s -maxdepth 1 -name '.maestro-exec-*.pid*' -mmin +1500 -delete 2>/dev/null
 { (umask 077; set -C; echo "$scope $$ $start" > %[2]s.tmp."$$") && mv -f %[2]s.tmp."$$" %[2]s; } || {
 	rm -f %[2]s.tmp."$$"
 	echo "%[3]s %[2]s" >&2
-	exit 126
+	exit %[4]d
 }
 
 # A kill that ran before the record existed left this tombstone: refuse to start.
 [ -e %[2]s.cancel ] && exit 143
-`, dir, file, execRecordFailedMarker)
+`, dir, file, execRecordFailedMarker, execRecordFailedExitCode)
 	return script + podEnvScript(cmd, env)
 }
 
@@ -2142,9 +2142,12 @@ exit $rc`, files, groupTarget, graceSeconds)
 	return []string{"/bin/sh", "-c", script}
 }
 
-// execRecordFailedMarker is how the launch script reports that it could not write the pid
-// record, so Go can tell that refusal apart from a real command exiting 126.
-const execRecordFailedMarker = "cannot record the command pid in"
+// execRecordFailedMarker and execRecordFailedExitCode are how the launch script reports that
+// it could not write the pid record; both must match or the exit reads as the command's own.
+const (
+	execRecordFailedMarker   = "cannot record the command pid in"
+	execRecordFailedExitCode = 126
+)
 
 // execKillGraceSeconds is how long a TERM gets before the KILL escalation.
 const execKillGraceSeconds = 10
@@ -2362,7 +2365,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		var codeErr executil.CodeExitError
 		switch {
 		case errors.As(err, &codeErr):
-			if codeErr.Code == 126 && strings.Contains(result.Stderr, execRecordFailedMarker) {
+			if codeErr.Code == execRecordFailedExitCode && strings.Contains(result.Stderr, execRecordFailedMarker) {
 				// The command never ran; a fake exit code would read as a command failure.
 				return nil, temporal.NewNonRetryableApplicationError(
 					"cannot record the command pid; the exec transport needs a writable /tmp in the target container",
