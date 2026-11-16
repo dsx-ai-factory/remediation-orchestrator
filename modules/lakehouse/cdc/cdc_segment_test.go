@@ -133,7 +133,7 @@ func newTestApplier(t *testing.T, cl changeLog) (*applier, *fakeStream) {
 			return fs, nil
 		},
 		streams: map[string]ingestStream{},
-		ensured: map[string]bool{"t": true}, // sm is nil: schema ensure must not be reached
+		sm:      noSchemaEnsure{}, // the schema path is not under test
 	}
 	return a, fs
 }

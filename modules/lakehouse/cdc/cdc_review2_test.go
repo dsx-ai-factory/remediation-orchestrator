@@ -111,7 +111,7 @@ func TestPrefetchBudgetIncludesSegmentBeingApplied(t *testing.T) {
 		logger:     slog.Default(),
 		openStream: func(string) (ingestStream, error) { return gs, nil },
 		streams:    map[string]ingestStream{},
-		ensured:    map[string]bool{"t": true},
+		sm:         noSchemaEnsure{},
 	}
 	const n = 40
 	var todo []gatedTxn
