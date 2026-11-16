@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`noderegistry`: Documented setup.** Node identity storage is local to NRO; inventory comes from configured populators.
 > Prerequisites: Choose a populator and define consistent hostname, serial and provider identity mappings.

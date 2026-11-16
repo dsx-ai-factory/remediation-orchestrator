@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+load("//rules/go:defs.bzl", "go_binary")
+
+go_library(
+    name = "inventory_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/tools/modulecatalog/inventory",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//modules/all",
+        "//modules/catalog",
+    ],
+)
+
+go_binary(
+    name = "inventory",
+    embed = [":inventory_lib"],
+    visibility = ["//visibility:public"],
+)

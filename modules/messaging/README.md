@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`messaging`: Documented setup.** Message formatting helpers do not provision a transport or notification service.
 > Prerequisites: Pass formatted messages to a separately configured integration such as HTTP or Slack.

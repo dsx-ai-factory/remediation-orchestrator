@@ -10,10 +10,17 @@ go_library(
     embedsrcs = ["metadata.json"],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/catalog",
     visibility = ["//visibility:public"],
+    deps = ["//modules"],
 )
 
 go_test(
     name = "catalog_test",
     srcs = ["catalog_test.go"],
     embed = [":catalog"],
+    deps = [
+        "//modules",
+        "//modules/all",
+        "//sdk/scriptrt",
+        "//sdk/worker",
+    ],
 )

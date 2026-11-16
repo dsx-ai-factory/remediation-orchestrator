@@ -112,9 +112,11 @@ jobs:
           files: ${{ steps.sbom.outputs.sbom }}
           fail_on_unmatched_files: true
           body: |
-            ${{ steps.release.outputs.tag == 'v0.12.0' && '### First open-source public preview' || '' }}
+            ### Status: Experimental
 
-            ${{ steps.release.outputs.tag == 'v0.12.0' && '0.12.0 is the first open-source public preview. Version numbering continues from earlier private releases. This release has not undergone QA validation for deployment with DSX. Earlier private release validation does not carry forward to 0.12.0. Evaluate the preview in a test environment before production use. Read the module catalog at this release tag for setup status and prerequisites; the attached source SBOM describes third-party source dependencies and does not establish module usability or production qualification.' || '' }}
+            Available for evaluation and feedback. APIs, configuration and module interfaces may change incompatibly unless a module documents stronger guarantees. Evaluate in a test environment before production use. Review the [module catalog](https://github.com/${{ github.repository }}/blob/${{ steps.release.outputs.tag }}/docs/docs/reference/module-catalog.md) for prerequisites and exceptions and the [release policy](https://github.com/${{ github.repository }}/blob/${{ steps.release.outputs.tag }}/RELEASE.md) for compatibility and maintenance expectations. The attached source SBOM inventories recognized third-party source dependencies; module prerequisites describe what operators supply at runtime.
+
+            ${{ steps.release.outputs.tag == 'v0.12.0' && 'v0.12.0 is the first public release. Version numbering continues from earlier private releases. Earlier private validation does not qualify this release for deployment with DSX.' || '' }}
 
             ### Promotion
 

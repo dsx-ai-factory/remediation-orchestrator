@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`recidivism`: Documented setup.** Repeat-failure detection queries recorded node history.
 > Prerequisites: Emit the documented history events and configure recurrence windows for your workflows.

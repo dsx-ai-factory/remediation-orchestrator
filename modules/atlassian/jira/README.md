@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../../docs/docs/reference/module-catalog.md)
 >
 > **`jira`: Adaptation required.** Ticket operations use operator-owned Jira connections and project-specific fields and workflows.
 > Prerequisites: Supply Jira endpoints, credentials and permissions; map request types, fields and transitions for your projects.

@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`screentest`: Adaptation required.** Screen testing requires a topology source, execution scripts and diagnostic payloads.
 > Prerequisites: Supply inventory, executors and permitted diagnostic tools; validate the selected pipeline on your hardware.

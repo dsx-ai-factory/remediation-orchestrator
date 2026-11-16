@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`llm*`: Documented setup.** LLM calls use an operator-selected compatible endpoint.
 > Prerequisites: Supply an endpoint, model and credentials as documented; local compatible endpoints can be used.

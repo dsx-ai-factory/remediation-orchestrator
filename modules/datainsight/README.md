@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`datainsight`: Documented setup.** Bounded PostgreSQL-to-Delta snapshots need an operator-managed Databricks destination.
 > Prerequisites: Supply Databricks SQL and Zerobus access and review the documented non-atomic snapshot limitations.

@@ -2,10 +2,10 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`teleport`: Documented setup.** The outbound API integration connects to an operator-managed Teleport cluster.
-> Prerequisites: Obtain Teleport separately and configure compatible API access and identity; this is separate from NRO's inbound authentication.
+> Prerequisites: Obtain [Teleport](https://goteleport.com/docs/installation/) under its applicable license and configure API access and identity; this is separate from NRO inbound authentication. Compatible server versions have not been qualified for this public release; review the Teleport API client version pinned in go.mod and verify compatibility with your server.
 >
 > Setup guidance does not establish QA validation or production support.
 

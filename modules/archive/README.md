@@ -4,7 +4,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`archive`: Documented setup.** Archive helpers operate on files supplied by the workflow.
 > Prerequisites: Provide accessible input files and storage capacity for the selected archive operation.

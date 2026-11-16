@@ -78,18 +78,24 @@ cutoff := time.Now().Add(-time.Minute)
 Develop public runtime and module changes in this GitHub repository. Follow
 [CONTRIBUTING.md](CONTRIBUTING.md) for the fork and pull-request workflow.
 
-### Module setup documentation
+### Module lifecycle and prerequisites
 
-- Add or update an entry in `modules/catalog/metadata.json` for every registered
-  module or named family. Use configuration names, not package directory names.
-- Describe publicly obtainable prerequisites and setup limits. Setup labels do
-  not imply QA validation, maturity, production suitability or support.
-- Run `bazel run //tools/modulecatalog` after changing metadata or module READMEs,
-  then `bazel run //tools/modulecatalog -- --check`. Edit the metadata instead
-  of generated notice blocks. The Starlark reference reads the same metadata.
-- Keep first-party module setup guidance separate from the release source SBOM
-  and third-party notices. The SBOM inventories recognized source dependencies;
-  it does not identify enabled modules or supply external services.
+- The project default is Experimental. New module registrations inherit it;
+  generate the inventory from registrations instead of maintaining a second list.
+- Maintain prerequisites, access restrictions, limitations and setup links in
+  `modules/catalog/metadata.json`. Record lifecycle only for exceptions using
+  `experimental`, `production` or `deprecated`. Unknown values must fail validation.
+  A Production or Deprecated override needs a reason and a guide that states
+  its compatibility and maintenance expectations or replacement and removal plan.
+- Put prerequisites before setup instructions in module READMEs. Use the project
+  notice by default and add lifecycle notices for exceptions. Keep policy out of
+  `Doc()` methods; the reference generator joins shared catalog metadata.
+- Run `bazel run //tools/modulecatalog`, then
+  `bazel run //tools/modulecatalog -- --check` after documentation metadata changes.
+- Keep lifecycle and runtime prerequisites separate from loading permission,
+  validation evidence and the release source SBOM. Document actual validation
+  against its revision, configuration and scope. Source dependencies do not
+  identify enabled modules or supply runtime services or their licenses.
 
 ### Assume Every Change Is Public
 

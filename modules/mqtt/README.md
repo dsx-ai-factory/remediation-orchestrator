@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`mqtt`: Documented setup.** Subscriptions and event delivery require an operator-managed MQTT broker.
 > Prerequisites: Supply broker connectivity, credentials and a topic and payload contract for your workflows.

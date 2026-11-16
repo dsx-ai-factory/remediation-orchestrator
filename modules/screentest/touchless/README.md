@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../../docs/docs/reference/module-catalog.md)
 >
 > **`touchless`: Adaptation required.** The pipeline composes deployment-owned validation, recovery and return-to-service behavior.
 > Prerequisites: Supply the pipeline specification, compatible scripts and required inventory, execution and result services.

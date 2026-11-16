@@ -54,14 +54,31 @@ func TestPublicCatalogCoversRegistrations(t *testing.T) {
 	for _, family := range modules.RegisteredFamilies() {
 		expected["family:"+family.Prefix] = true
 	}
-	for _, entry := range catalog.Entries() {
+	for _, entry := range catalog.Overrides() {
 		key := entry.Kind + ":" + entry.Name
 		if !expected[key] {
 			t.Errorf("catalog has unregistered entry %s", key)
 		}
+	}
+}
+
+// New registrations inherit a designation without adding documentation overrides.
+func TestPublicCatalogDiscoversRegistrations(t *testing.T) {
+	expected := map[string]bool{}
+	for _, r := range modules.RegisteredConstructs() {
+		expected["module:"+r.Name] = true
+	}
+	for _, f := range modules.RegisteredFamilies() {
+		expected["family:"+f.Prefix] = true
+	}
+	for _, entry := range catalog.Entries() {
+		key := entry.Kind + ":" + entry.Name
+		if !expected[key] || entry.Lifecycle == "" {
+			t.Errorf("unexpected or undesignated entry: %+v", entry)
+		}
 		delete(expected, key)
 	}
 	for key := range expected {
-		t.Errorf("catalog is missing %s", key)
+		t.Errorf("catalog missing %s", key)
 	}
 }

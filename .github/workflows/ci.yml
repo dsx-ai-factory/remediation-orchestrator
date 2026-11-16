@@ -38,9 +38,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check generated module documentation
-        run: python3 tools/modulecatalog/module_catalog.py --check
-
       - name: Check frozen dependencies
         run: python3 tools/dependency_freeze/dependency_freeze.py
 
@@ -58,6 +55,9 @@ jobs:
       - name: Show Bazel version
         run: |
           "${RUNNER_TEMP}/bazelisk" version
+
+      - name: Check generated module documentation
+        run: '"${RUNNER_TEMP}/bazelisk" run --config=ci //tools/modulecatalog -- --check'
 
       - name: Test
         id: test

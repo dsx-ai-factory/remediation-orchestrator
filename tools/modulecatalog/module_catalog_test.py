@@ -13,6 +13,7 @@ class ModuleCatalogTest(unittest.TestCase):
         entry = dict(
             name="llm",
             kind="family",
+            lifecycle="experimental",
             source="modules/llm",
             external_setup="adaptation_required",
             reason="Needs a service.",
@@ -37,6 +38,11 @@ class ModuleCatalogTest(unittest.TestCase):
             self.assertEqual(changed.count(module_catalog.START), 1)
             self.assertNotIn("Needs a service.", changed)
             self.assertIn("Updated service requirement.", changed)
+            self.assertNotIn("> **Experimental**", changed)
+            entry["lifecycle"] = "deprecated"
+            deprecated = module_catalog.outputs(root, [entry])
+            self.assertIn("> **Deprecated**", deprecated["modules/llm/README.md"])
+            self.assertIn("| Deprecated |", deprecated[module_catalog.CATALOG])
 
     def test_catalog_explains_inventory_scope(self):
         page = module_catalog.render_catalog([])
@@ -44,6 +50,8 @@ class ModuleCatalogTest(unittest.TestCase):
         self.assertIn("including development and documentation dependencies", page.replace("\n", " "))
         self.assertIn("do not enforce loading", page)
         self.assertIn("at the release tag", page)
+        self.assertIn("**Experimental**", page)
+        self.assertIn("Lifecycle does not control loading", page)
 
 
 if __name__ == "__main__":

@@ -11,30 +11,75 @@ reviews the candidate's check results, and publishes the approved revision.
 - The first RC tag creates branch `release/X.Y.Z`. Subsequent pushes to that branch
   create new RC tags and start candidate checks.
 - Release approval happens outside GitHub. Only manual promotion publishes a release.
-  The first public preview has the [validation scope below](#first-open-source-public-preview).
+  The first public preview has the [status and validation scope below](#project-status-and-first-public-release).
 - Each patch version has its own branch. Published tags and branches stay fixed.
 - Only the current minor series receives patches. Publishing a new minor release
   ends support for the previous series.
 
-## First open-source public preview
+## Project status and first public release
 
-Version 0.12.0 is the first open-source public preview. Earlier versions were
-private releases; their version numbers and validation do not establish QA
-validation of 0.12.0 for deployment with DSX. DSX QA approval is not a publication
-gate for this initial public preview. Candidate checks, security and legal review,
-and the release manager's approval still apply. This exception does not change
-the validation process for later releases.
+Remediation Orchestrator is **Experimental**, available for evaluation and
+feedback. APIs, configuration and module interfaces may change incompatibly
+unless a module documents stronger guarantees. Evaluate the project in a test
+environment before production use. A stable `vX.Y.Z` tag identifies a published
+release; it does not change the project's lifecycle designation.
 
-Publish the preview with that validation statement in its release notes. Review
-module prerequisites in the [module catalog](docs/docs/reference/module-catalog.md)
-at the selected tag. A documented setup is separate from qualification on a
-particular environment, production suitability and support. Record any completed
-validation against the exact revision, configuration and test scope exercised.
+v0.12.0 is the first public release. Version numbering continues from earlier
+private releases; a 0.x release can be Experimental without an alpha suffix.
+Earlier private validation does not qualify this release for deployment with
+DSX. DSX QA approval is not a publication gate for this initial release.
+Candidate checks, security and legal review, and the release manager's approval
+still apply. This exception does not change the validation process for later
+releases.
 
-The attached source SBOM identifies third-party dependencies recognized in that
+Publish the Experimental project notice in release notes. Include the first
+public release context specifically in v0.12.0 notes. Keep testing schedules out
+of the status notice. Record completed validation separately against the exact
+revision, configuration and test scope exercised; CI results and earlier private
+validation do not establish qualification for other configurations.
+
+Review prerequisites and exceptions in the
+[module catalog](docs/docs/reference/module-catalog.md) at the selected tag.
+The attached source SBOM identifies recognized third-party dependencies in that
 same approved revision. It does not qualify module behavior or supply external
-services, diagnostic tools or their licenses. Its existing generation, attachment
-and retry requirements below remain part of publication.
+services, diagnostic tools or their licenses. Module prerequisites document
+what operators supply at runtime. SBOM generation, attachment and retry
+requirements below remain part of publication.
+
+## Module lifecycle
+
+Every module has an effective lifecycle independent of its runtime prerequisites
+or loading configuration. Registrations inherit the Experimental project default;
+`modules/catalog/metadata.json` records only lifecycle exceptions alongside
+prerequisites, limitations and setup links. The generated catalog and Starlark
+reference use that shared metadata. The metadata can be read without
+constructing modules or connecting to their services. Invalid lifecycle values
+fail documentation validation.
+
+| Lifecycle | Meaning and operator guidance |
+| --- | --- |
+| Experimental | Available for evaluation and feedback. Configuration and interfaces may change incompatibly. Evaluate in a test environment before production use. |
+| Production | Maintainers recommend production use under the module's documented conditions and commit to its stated compatibility and maintenance expectations. Use it within those conditions and limits. |
+| Deprecated | Maintainers recommend moving away from the module. Follow its replacement or retirement guidance; existing use may continue within its stated maintenance period. |
+
+A Production override must state its supported configuration and limits,
+compatibility guarantees and maintenance expectations in its linked guide. It
+does not qualify untested configurations. A Deprecated override must name its
+replacement or say none exists, describe the maintenance scope, and state any
+removal plan. Replacements can span several modules. Deprecation does not
+automatically end maintenance. Private prerequisites and incomplete setup
+instructions do not establish deprecation.
+
+Keep prerequisites and access restrictions before setup instructions. Name
+runtime dependencies outside the source release, how operators obtain access
+and licenses, and required versions. If compatible versions have not been
+established, say so rather than implying compatibility. State explicitly when a
+required service is unavailable to external users. Do not promise a future
+public release of a dependency without an existing public commitment.
+
+Module loading is unchanged. Lifecycle designations do not grant or restrict
+permission to load a module or its dependencies. Internal deployments can
+continue using integrations whose prerequisites they satisfy.
 
 ## Branches
 
@@ -82,7 +127,7 @@ release per quarter. Patch releases ship as fixes warrant them; security release
 ship after coordinated disclosure and validation. These are planning guidelines,
 not a fixed QA duration or delivery SLA.
 
-Except for the initial public preview described above, minor releases undergo QA of the application as a whole. Patch-release QA focuses
+Except for the initial public release described above, minor releases undergo QA of the application as a whole. Patch-release QA focuses
 on the fix and affected behavior, with scope based on severity and risk. Every
 published release goes through external approval.
 
@@ -92,7 +137,7 @@ published release goes through external approval.
    confirm its CI results.
 2. Push tag `vX.Y.0-rc.1` at that commit. **Release** creates branch `release/X.Y.0`
    and starts candidate checks.
-3. Follow the validation scope for the release, including the initial preview
+3. Follow the validation scope for the release, including the initial public-release
    exception above. Normally QA tests that tagged revision. Apply selected fixes to the release branch and
    test subsequent RCs until a candidate is approved.
 4. Manually promote the approved RC to stable tag `vX.Y.0` and its GitHub release.
@@ -193,7 +238,9 @@ patch version's branch and candidate cycle.
 
 ## Backward Compatibility
 
-Follow [Governance](GOVERNANCE.md#releases) for versioning and migration guidance.
+While the project is Experimental, APIs, configuration and module interfaces
+may change incompatibly unless a module documents stronger guarantees. Follow
+[Governance](GOVERNANCE.md#releases) for versioning and migration guidance.
 Release notes identify breaking changes and explain migration when behavior or
 public interfaces change incompatibly. Maintainers review feature
 and breaking changes during release-branch stabilization; candidate automation

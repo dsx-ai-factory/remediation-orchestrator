@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`monitor`: Documented setup.** Node overview pages combine node registry and history data.
 > Prerequisites: Populate node registry and history and configure any linked ticketing integration.

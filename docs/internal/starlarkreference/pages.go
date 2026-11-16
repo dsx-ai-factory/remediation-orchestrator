@@ -374,9 +374,9 @@ import { StarlarkReference } from '@site/src/components/StarlarkReference'
 `, position, module.Name, module.Name)
 	if isMaestro {
 		if entry, ok := catalog.Lookup(module.Name); ok {
-			fmt.Fprintf(&b, ":::note External setup: %s\n\n%s\n\nPrerequisites: %s\n\nSetup guidance does not establish QA validation or production support. See the [module catalog](/docs/reference/module-catalog).\n\n:::\n\n", entry.Label(), mdxText(entry.Reason), mdxText(entry.Prerequisites))
+			fmt.Fprintf(&b, ":::note %s\n\nExternal setup: %s\n\n%s\n\nPrerequisites: %s\n\nSee the [setup guide](%s%s) and [module catalog](/docs/reference/module-catalog) for lifecycle guidance. Lifecycle and setup documentation do not establish QA validation of this configuration.\n\n:::\n\n", entry.LifecycleLabel(), entry.Label(), mdxText(entry.Reason), mdxText(entry.Prerequisites), "https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/", entry.Guide)
 		} else {
-			b.WriteString(":::note External setup\n\nNo external setup classification is recorded for this extension. Consult its own documentation for requirements.\n\n:::\n\n")
+			b.WriteString(":::note Experimental\n\nThis extension inherits the Experimental project default. APIs, configuration and module interfaces may change incompatibly. No setup requirements are recorded; consult the extension documentation and evaluate it in a test environment before production use. See the [module catalog](/docs/reference/module-catalog).\n\n:::\n\n")
 		}
 	}
 	if isMaestro && !module.AutoLoaded {

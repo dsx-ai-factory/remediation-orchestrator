@@ -6,13 +6,16 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![CI on main](https://github.com/dsx-ai-factory/remediation-orchestrator/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dsx-ai-factory/remediation-orchestrator/actions/workflows/ci.yml?query=branch%3Amain)
 
-**Status:** 0.12.0 is the first open-source public preview of Remediation
-Orchestrator. Version numbering continues from earlier private releases. This
-release has not undergone QA validation for deployment with DSX; validation of
-earlier private releases does not carry forward to 0.12.0. Evaluate the preview
-in a test environment before production use. See the [module catalog](#module-catalog)
-for setup status and requirements, and [Release Policy](RELEASE.md#first-open-source-public-preview)
-for the scope of this preview.
+## Status: Experimental
+
+v0.12.0 is the first public release of Remediation Orchestrator. Version
+numbering continues from earlier private releases. The project is available
+for evaluation and feedback. APIs, configuration and module interfaces may
+change incompatibly unless a module documents stronger guarantees. Evaluate
+it in a test environment before production use. Review the
+[module catalog](#module-catalog) for prerequisites and exceptions, and the
+[release policy](RELEASE.md#project-status-and-first-public-release) for
+compatibility, maintenance and validation expectations.
 
 NVIDIA Remediation Orchestrator (NRO) is a repair, remediation, and maintenance engine for GPU
 infrastructure. It runs the automation that starts when a node is marked faulty
@@ -331,8 +334,8 @@ The current implementation and local setup have the following constraints:
 ## Module catalog
 
 The [module catalog](docs/docs/reference/module-catalog.md) lists every registered
-public module and named module family, with its external setup status,
-prerequisites and setup or source links. It is generated from
+public module and named module family, with its effective lifecycle, external setup guidance,
+prerequisites and setup or source links. It is generated from module registrations and
 [shared metadata](modules/catalog/metadata.json), also used by module README
 notices and the generated Starlark reference.
 

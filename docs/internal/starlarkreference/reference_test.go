@@ -329,13 +329,13 @@ func assertType(t *testing.T, docs []scriptrt.StarTypeDoc, name string) {
 
 func TestModuleSetupNoticeUsesFamilyMetadata(t *testing.T) {
 	page := modulePage(scriptrt.StarModuleDoc{Name: "llm_local", Doc: "Test model"}, 1, true)
-	for _, want := range []string{"External setup: Documented setup", "Supply an endpoint, model and credentials", "does not establish QA validation"} {
+	for _, want := range []string{"External setup: Documented setup", "Supply an endpoint, model and credentials", "do not establish QA validation", ":::note Experimental"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("module page missing %q", want)
 		}
 	}
 	unknown := modulePage(scriptrt.StarModuleDoc{Name: "unknown_extension"}, 1, true)
-	if !strings.Contains(unknown, "No external setup classification") {
+	if !strings.Contains(unknown, "inherits the Experimental project default") {
 		t.Fatal("unclassified extension has no notice")
 	}
 	core := modulePage(scriptrt.StarModuleDoc{Name: "json"}, 1, false)

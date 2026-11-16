@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`agent`: Documented setup.** Composes operator-supplied tools with an LLM; tool effects depend on those tools.
 > Prerequisites: Configure an LLM endpoint and the integrations used by the supplied tools.

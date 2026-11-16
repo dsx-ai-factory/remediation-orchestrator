@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`analysis`: Documented setup.** Log analysis and workflow summaries use the configured LLM and recorded history.
 > Prerequisites: Configure the LLM selection policy and populate the history or causal data needed by each function.

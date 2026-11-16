@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`akamai`: Adaptation required.** Provider operations require account-specific identity and node mappings.
 > Prerequisites: Supply an authorized provider API account and verify the node identifiers used by your workflows.

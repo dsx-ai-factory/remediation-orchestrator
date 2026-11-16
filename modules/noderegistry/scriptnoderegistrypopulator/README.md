@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../../docs/docs/reference/module-catalog.md)
 >
 > **`scriptnoderegistrypopulator`: Documented setup.** Operator scripts populate the node registry through the documented contract.
 > Prerequisites: Deploy a population script that returns the required identifiers for your inventory.

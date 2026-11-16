@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`history`: Documented setup.** History records and queries use the application database.
 > Prerequisites: Emit history events from your workflows and use consistent node identifiers.

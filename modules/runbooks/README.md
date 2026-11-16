@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`runbooks`: Adaptation required.** Recovery routines assume compatible targets, executors and diagnostic tools.
 > Prerequisites: Provide SSH or other executors, diagnostic payloads and any required licenses; operator runbooks and external histories are not bundled.

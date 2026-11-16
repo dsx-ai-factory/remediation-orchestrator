@@ -2,7 +2,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`patterns`: Documented setup.** Workflow composition helpers run within the standard runtime.
 > Prerequisites: Deploy the scripts and integrations invoked by the chosen pattern.

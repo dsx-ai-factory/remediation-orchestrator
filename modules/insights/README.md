@@ -4,7 +4,7 @@
 
 <!-- module-catalog:start -->
 
-> **External setup** — [Module catalog](../../docs/docs/reference/module-catalog.md)
+> **Prerequisites and limitations** — [Module catalog](../../docs/docs/reference/module-catalog.md)
 >
 > **`insights`: Documented setup.** Host views combine recorded history with optional inventory and scheduler integrations.
 > Prerequisites: Configure history and metrics, then adapt attendability rules and optional inventory to your deployment.
