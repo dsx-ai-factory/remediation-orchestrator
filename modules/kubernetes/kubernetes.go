@@ -1198,7 +1198,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "env", Doc: "Environment variables as a dict. Values may use {secret:NAME} placeholders. Names must be shell identifiers.", Optional: true, Default: map[string]string{}},
 				{Name: "container", Doc: "Container to exec into. Defaults to 'executor', the create_pod container name.", Optional: true, Default: defaultExecutorContainerName},
 				{Name: "maximum_attempts", Doc: "Maximum Temporal activity attempts. Zero keeps the module default of retrying until the timeout; one disables retries. Each retry re-runs the whole command.", Optional: true, Default: 0},
-				{Name: "kill_on_timeout", Doc: "Kill the command in the pod when the timeout expires. Off by default: the stream is severed and the command keeps running with no handle.", Optional: true, Default: false},
+				{Name: "kill_on_timeout", Doc: "Kill the command in the pod when the timeout expires. Off by default: the stream is severed and the command keeps running with no handle. The command's whole process group dies when the image has setsid; otherwise only the command's process.", Optional: true, Default: false},
 				{Name: "keep_descendants_alive", Doc: "With kill_on_timeout, signal only the command's process on timeout, leaving processes it spawned in its group running.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
@@ -1235,15 +1235,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 
 				var opts []temporalutil.ActivityOption
 				if maximumAttempts > 0 {
-					opts = append(opts, func(activityOptions *workflow.ActivityOptions) {
-						// Copy the registered policy so the non-retryable error types survive.
-						policy := temporal.RetryPolicy{}
-						if activityOptions.RetryPolicy != nil {
-							policy = *activityOptions.RetryPolicy
-						}
-						policy.MaximumAttempts = int32(maximumAttempts)
-						activityOptions.RetryPolicy = &policy
-					})
+					opts = append(opts, temporalutil.WithActivityMaximumAttempts(int32(maximumAttempts)))
 				}
 
 				result, err := m.execInPodFn(ctx, execInPodArgs{

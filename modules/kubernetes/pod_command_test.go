@@ -12,8 +12,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -341,8 +343,15 @@ func TestKillablePodScriptRecordsTheCommandPid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pid file was not written: %v", err)
 	}
-	if got, want := strings.TrimSpace(string(output)), strings.TrimSpace(string(recorded)); got != want {
-		t.Fatalf("command pid = %s, recorded pid = %s", got, want)
+	fields := strings.Fields(string(recorded))
+	if len(fields) < 2 || (fields[0] != "pid" && fields[0] != "group") {
+		t.Fatalf("record = %q, want a pid or group scope and a pid", recorded)
+	}
+	if got := strings.TrimSpace(string(output)); got != fields[1] {
+		t.Fatalf("command pid = %s, recorded pid = %s", got, fields[1])
+	}
+	if _, err := exec.LookPath("setsid"); err == nil && fields[0] != "group" {
+		t.Fatalf("record scope = %s, want group where setsid exists", fields[0])
 	}
 	if !strings.Contains(script, "export MARKER") {
 		t.Fatalf("environment exports missing from script:\n%s", script)
@@ -393,6 +402,108 @@ func TestKillPodCommandKillsTheRecordedProcess(t *testing.T) {
 	}
 	if strings.Contains(spare, `"-$pid"`) {
 		t.Fatalf("keep_descendants_alive still kills the group: %q", spare)
+	}
+	// Broadcast pids must never be signalled; a planted 1 would kill the whole container.
+	if !strings.Contains(group, `''|*[!0-9]*|0|1`) {
+		t.Fatalf("pid guard missing from %q", group)
+	}
+}
+
+// startVictim runs script as its own process group leader and returns once pidFile exists.
+func startVictim(t *testing.T, script, pidFile string) (*exec.Cmd, chan error) {
+	t.Helper()
+	victim := exec.Command("/bin/sh", "-c", script)
+	victim.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := victim.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-victim.Process.Pid, syscall.SIGKILL) })
+	done := make(chan error, 1)
+	go func() { done <- victim.Wait() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(pidFile); err == nil {
+			return victim, done
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the victim never signalled readiness")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestKillPodCommandGroupScopeAndDescendants(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		keep          bool
+		wantChildDead bool
+	}{
+		{"group kill takes the child", false, true},
+		{"keep_descendants_alive spares the child", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			pidFile := filepath.Join(dir, "cmd.pid")
+			childFile := filepath.Join(dir, "child.pid")
+			victim, done := startVictim(t, fmt.Sprintf(`sleep 30 & echo $! > %s; wait`, childFile), childFile)
+			data, err := os.ReadFile(childFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			childPid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = syscall.Kill(childPid, syscall.SIGKILL) })
+			// Setpgid above makes the victim a leader, so a group record is truthful.
+			if err := os.WriteFile(pidFile, []byte(fmt.Sprintf("group %d\n", victim.Process.Pid)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			kill := killPodCommand(pidFile, tt.keep)
+			if output, killErr := exec.Command(kill[0], kill[1:]...).CombinedOutput(); killErr != nil {
+				t.Fatalf("kill command failed: %v: %s", killErr, output)
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the victim survived the kill")
+			}
+			if tt.wantChildDead {
+				deadline := time.Now().Add(5 * time.Second)
+				for syscall.Kill(childPid, 0) == nil {
+					if time.Now().After(deadline) {
+						t.Fatal("the child survived the group kill")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			} else if killErr := syscall.Kill(childPid, 0); killErr != nil {
+				t.Fatalf("the spared child is gone: %v", killErr)
+			}
+		})
+	}
+}
+
+func TestKillPodCommandIgnoresTamperedRecords(t *testing.T) {
+	dir := t.TempDir()
+	readyFile := filepath.Join(dir, "ready")
+	victim, _ := startVictim(t, fmt.Sprintf(`echo $$ > %s; sleep 30`, readyFile), readyFile)
+	records := []string{"", "pid notanumber", "group -7"}
+	if _, err := os.Stat("/proc/self/stat"); err == nil {
+		// A recycled pid has a different start time, so the record must not match.
+		records = append(records, fmt.Sprintf("pid %d 1", victim.Process.Pid))
+	}
+	for _, record := range records {
+		pidFile := filepath.Join(dir, "cmd.pid")
+		if err := os.WriteFile(pidFile, []byte(record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		kill := killPodCommand(pidFile, false)
+		if output, err := exec.Command(kill[0], kill[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("kill with record %q failed: %v: %s", record, err, output)
+		}
+		if err := syscall.Kill(victim.Process.Pid, 0); err != nil {
+			t.Fatalf("record %q killed the victim: %v", record, err)
+		}
 	}
 }
 

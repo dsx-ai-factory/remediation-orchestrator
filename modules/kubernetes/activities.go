@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -1979,8 +1980,7 @@ type (
 	}
 )
 
-// execPidFileSanitizer keeps pid-file names to one shell-safe token so the path never needs
-// quoting inside the kill script.
+// execPidFileSanitizer keeps pid-file names to one shell-safe token.
 var execPidFileSanitizer = regexp.MustCompile(`[^A-Za-z0-9-]`)
 
 // execPidFile gives each attempt its own record so a kill never signals a pid recorded by an
@@ -1992,30 +1992,56 @@ func execPidFile(info activity.Info) string {
 		info.Attempt)
 }
 
-// killablePodScript records the shell's pid before podEnvScript's exec replaces the shell with
-// the command, so the recorded pid IS the command's. Riding stdin keeps the path off the exec URL.
+// killablePodScript restarts the shell under setsid when the image has it, so the command
+// leads its own process group and a group kill takes only its tree. setsid runs as a waited
+// child so it never forks away from the stream, and the shell parses the whole if block before
+// running it, so the restarted shell resumes at the next line of stdin. The script then
+// records the kill scope, the pid, and the start time from /proc before podEnvScript's exec,
+// so the recorded pid IS the command's. Riding stdin keeps the record off the exec URL.
 func killablePodScript(pidFile string, cmd []string, env map[string]string) string {
-	return fmt.Sprintf("echo \"$$\" > %s\n", shellquote.Quote(pidFile)) + podEnvScript(cmd, env)
+	file := shellquote.Quote(pidFile)
+	dir := shellquote.Quote(filepath.Dir(pidFile))
+	script := fmt.Sprintf(`if [ "${MAESTRO_EXEC_LEADER:-}" != 1 ] && command -v setsid >/dev/null 2>&1; then
+exec /bin/sh -c 'MAESTRO_EXEC_LEADER=1 setsid /bin/sh -s; exit $?'
+fi
+scope=pid
+[ "${MAESTRO_EXEC_LEADER:-}" = 1 ] && scope=group
+start=
+if [ -r "/proc/$$/stat" ]; then
+stat=$(cat "/proc/$$/stat"); stat=${stat##*) }; set -- $stat; start=${20}
+fi
+find %s -maxdepth 1 -name '.maestro-exec-*.pid' -mmin +2880 -delete 2>/dev/null
+echo "$scope $$ $start" > %s || { echo "cannot record the command pid in %s" >&2; exit 126; }
+`, dir, file, file)
+	return script + podEnvScript(cmd, env)
 }
 
-// killPodCommand signals what the pid file records, then removes the record. The group form
-// takes the command's same-group children with it; the fallback covers a command that never
-// became a group leader. A run the command detached into a new session left the group and is
-// deliberately out of reach.
+// killPodCommand signals what the record names, then removes it. Group scope means the pid
+// leads its own session, so the group kill takes its tree; pid scope and
+// keep_descendants_alive signal only the command. The guards keep a planted or stale record
+// from signalling anything else: the pid must be a plain number above 1, and a recorded start
+// time must still match /proc, so a recycled pid is never signalled.
 func killPodCommand(pidFile string, keepDescendantsAlive bool) []string {
-	signal := `kill -- "-$pid" 2>/dev/null || kill -- "$pid" 2>/dev/null`
+	file := shellquote.Quote(pidFile)
+	signal := `if [ "$scope" = group ]; then kill -- "-$pid" 2>/dev/null; else kill -- "$pid" 2>/dev/null; fi`
 	if keepDescendantsAlive {
 		signal = `kill -- "$pid" 2>/dev/null`
 	}
-	file := shellquote.Quote(pidFile)
-	return []string{
-		"/bin/sh", "-c",
-		fmt.Sprintf(`pid=$(cat %s 2>/dev/null); rm -f %s; [ -n "$pid" ] && { %s; }; true`, file, file, signal),
-	}
+	script := fmt.Sprintf(`record=$(cat %s 2>/dev/null); rm -f %s
+set -- $record
+scope=$1; pid=$2; start=$3
+case "$pid" in ''|*[!0-9]*|0|1) exit 0;; esac
+if [ -n "$start" ] && [ -r "/proc/$pid/stat" ]; then
+stat=$(cat "/proc/$pid/stat"); stat=${stat##*) }; set -- $stat
+[ "${20}" = "$start" ] || exit 0
+fi
+%s
+true`, file, file, signal)
+	return []string{"/bin/sh", "-c", script}
 }
 
-// capOutput cuts a stream at the cap that guards worker memory and the Temporal payload limit.
-// The flag is the caller's only sign the tail is gone.
+// capOutput cuts a stream at the result payload cap. The flag is the caller's only sign the
+// tail is gone.
 func capOutput(s string) (string, bool) {
 	if len(s) > defaultMaxLogBytes {
 		return s[:defaultMaxLogBytes], true
@@ -2023,9 +2049,20 @@ func capOutput(s string) (string, bool) {
 	return s, false
 }
 
+// expiredUserDeadline says the user timeout fired. The transport reports an expired deadline
+// as an i/o timeout as often as it wraps context.DeadlineExceeded, so the check also reads the
+// context. The clock check keeps the activity's own StartToClose deadline from being
+// mislabelled a user timeout.
+func expiredUserDeadline(ctx context.Context, err error, userDeadline time.Time) bool {
+	if userDeadline.IsZero() || time.Now().Before(userDeadline) {
+		return false
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+}
+
 // killExpiredExec is the timeout kill: a short second exec in the same container. Best effort —
 // the pod may be gone, which is its own kind of success.
-func (a *Activities) killExpiredExec(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, container, pidFile string) {
+func (a *Activities) killExpiredExec(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, pidFile string) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
@@ -2035,7 +2072,7 @@ func (a *Activities) killExpiredExec(ctx context.Context, restCfg *rest.Config, 
 		Namespace(args.Namespace).
 		SubResource("exec").
 		VersionedParams(&coreV1.PodExecOptions{
-			Container: container,
+			Container: args.Container,
 			Command:   killPodCommand(pidFile, args.KeepDescendantsAlive),
 			Stdout:    true,
 			Stderr:    true,
@@ -2082,12 +2119,15 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	// The kill must outlive the deadline that triggers it, so it runs on the pre-timeout context.
 	killCtx := context.WithoutCancel(ctx)
 
-	// Apply remaining user timeout as context deadline
+	// Apply remaining user timeout as context deadline. The deadline is kept so the error path
+	// can tell the user timeout from the activity's own StartToClose deadline.
+	var userDeadline time.Time
 	if args.Timeout > 0 {
 		remaining := args.Timeout - time.Since(activityInfo.ScheduledTime)
 		if remaining > 0 {
+			userDeadline = time.Now().Add(remaining)
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, remaining)
+			ctx, cancel = context.WithDeadline(ctx, userDeadline)
 			defer cancel()
 		}
 	}
@@ -2132,9 +2172,8 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		cmd = []string{"/bin/sh", "-s"}
 	}
 
-	container := args.Container
-	if container == "" {
-		container = defaultExecutorContainerName
+	if args.Container == "" {
+		args.Container = defaultExecutorContainerName
 	}
 
 	req := clientset.CoreV1().RESTClient().Post().
@@ -2143,7 +2182,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		Namespace(args.Namespace).
 		SubResource("exec").
 		VersionedParams(&coreV1.PodExecOptions{
-			Container: container,
+			Container: args.Container,
 			Command:   cmd,
 			Stdin:     stdin != nil,
 			Stdout:    true,
@@ -2183,21 +2222,20 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	result.Stderr, result.StderrTruncated = capOutput(stderr.String())
 
 	if err != nil {
-		// The transport reports an expired deadline as an i/o timeout as often as it wraps
-		// context.DeadlineExceeded, so the context is the authority on whose timeout fired.
-		if args.Timeout > 0 && (errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)) {
-			if args.KillOnTimeout && pidFile != "" {
-				a.killExpiredExec(killCtx, restCfg, clientset, args, container, pidFile)
+		var codeErr executil.CodeExitError
+		switch {
+		case errors.As(err, &codeErr):
+			// A real exit code always wins over a deadline that raced the command's end.
+			result.ExitCode = codeErr.Code
+			return result, nil
+		case expiredUserDeadline(ctx, err, userDeadline):
+			if args.KillOnTimeout {
+				a.killExpiredExec(killCtx, restCfg, clientset, args, pidFile)
 			}
 			return nil, temporal.NewNonRetryableApplicationError(
 				"user timeout expired during exec",
 				nonRetryableErrorTypeUserTimeout,
 				fmt.Errorf("exec timed out after %v", args.Timeout))
-		}
-		var codeErr executil.CodeExitError
-		if errors.As(err, &codeErr) {
-			result.ExitCode = codeErr.Code
-			return result, nil
 		}
 		return nil, fmt.Errorf("exec failed: %w", err)
 	}
