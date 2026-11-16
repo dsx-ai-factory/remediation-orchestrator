@@ -173,14 +173,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      # Manual image targets are not included in bazel test //... . Build both
-      # architectures without pushing or requiring a local Docker daemon.
-      - name: Build Remediation Orchestrator image
-        shell: bash
-        run: |
-          "${RUNNER_TEMP}/bazelisk" build --config=ci \
-            //cmd/maestro:maestro.image.index
-
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -286,3 +278,32 @@ jobs:
             -//docs:docusaurus_test \
             -//docs:docusynx_build \
             -//docs:publish
+
+  # Manual image targets are not included in bazel test //... or bazel build //... .
+  # Build both architectures without pushing or requiring a local Docker daemon.
+  image:
+    name: Image build
+    runs-on: linux-amd64-cpu32
+    timeout-minutes: 120
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install Bazelisk
+        env:
+          BAZELISK_VERSION: 1.29.0
+          BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
+        run: |
+          curl --fail --location --retry 3 \
+            --output "${RUNNER_TEMP}/bazelisk" \
+            "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
+          echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
+          chmod +x "${RUNNER_TEMP}/bazelisk"
+
+      - name: Build Remediation Orchestrator image
+        shell: bash
+        run: |
+          "${RUNNER_TEMP}/bazelisk" build --config=ci \
+            //cmd/maestro:maestro.image.index
