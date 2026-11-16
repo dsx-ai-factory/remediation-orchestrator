@@ -30,7 +30,7 @@ go_test(
     embed = [":tenantstore"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//sdk/dbtest",

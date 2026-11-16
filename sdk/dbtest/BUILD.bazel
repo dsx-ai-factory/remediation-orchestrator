@@ -8,7 +8,7 @@ load(":defs.bzl", "premigrated_postgres")
 premigrated_postgres(
     name = "cached_db",
     postgres_binaries = "//third_party/embedded_postgres",
-    tags = ["no-remote"],
+    tags = ["no-remote-exec"],
 )
 
 go_library(
@@ -52,7 +52,7 @@ go_test(
     tags = [
         "cpu:2",
         "manual",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = ["@com_github_jackc_pgx_v5//:pgx"],
 )
@@ -63,7 +63,7 @@ go_test(
     embed = [":dbtest"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//schema",
