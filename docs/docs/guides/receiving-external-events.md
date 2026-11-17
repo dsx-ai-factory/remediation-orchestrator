@@ -279,6 +279,21 @@ why:
 
 ```starlark
 def failure_handler(node_id, signal_name, event_id, error = None, errors = None, severity = "", observed_at = "", summary = "", event_url = ""):
+    """Report a failed monitor drain workflow to the integration's owners.
+
+    Args:
+        node_id: string, Slurm node hostname reported by the monitor.
+        signal_name: string, Monitor node signal or alert name.
+        event_id: string, Unique monitor alert occurrence ID.
+
+    Kwargs:
+        error: string, The most recent error from the failed workflow.
+        errors: list[string], Every error recorded for the failed workflow.
+        severity: string, Monitor signal severity.
+        observed_at: string, Monitor event timestamp in RFC3339 format.
+        summary: string, Short human-readable event summary.
+        event_url: string, Link to the monitor event.
+    """
     message = "Monitor drain workflow failed for node %s: %s. signal_name=%s event_id=%s" % (
         node_id,
         error or "unknown error",
@@ -295,6 +310,10 @@ wf = register_workflow(
     on_failure = failure_handler,
 )
 ```
+
+The handler needs its own docstring. Remediation Orchestrator passes it only the
+arguments the docstring declares, and passes `error` and `errors` only when they
+are declared as `string` and `list[string]`.
 
 The handler succeeds even though the workflow failed: that is what converts a silent
 Temporal failure into a message the right people see.
