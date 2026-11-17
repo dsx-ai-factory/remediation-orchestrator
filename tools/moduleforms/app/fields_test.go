@@ -6,12 +6,13 @@ package app
 import (
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 )
 
-var testTree = Tree{Dir: "modules", Header: "// test header\n", Regenerate: "Regenerate the forms."}
+var testTree = Tree{Dir: "modules", ImportPath: "example.com/modules", Header: "// test header\n", Regenerate: "Regenerate the forms."}
 
 const alphaPath = "modules/alpha/config.go"
 
@@ -41,15 +42,25 @@ func memFS(files map[string]string) fstest.MapFS {
 // src, after it built the package's forms.
 func alphaGenerator(t *testing.T, src string) (*generator, []form) {
 	t.Helper()
-	pkgs, err := loadPackages(memFS(map[string]string{alphaPath: src}), testTree.Dir)
+	return treeGenerator(t, map[string]string{alphaPath: src}, "modules/alpha")
+}
+
+// treeGenerator builds the forms of every package in files and returns the
+// generator and forms of the package in dir.
+func treeGenerator(t *testing.T, files map[string]string, dir string) (*generator, []form) {
+	t.Helper()
+	pkgs, err := loadPackages(memFS(files), testTree.Dir)
 	if err != nil {
 		t.Fatalf("loadPackages: %v", err)
 	}
-	if len(pkgs) != 1 {
-		t.Fatalf("loaded %d packages, want 1", len(pkgs))
+	gens, forms := buildForms(pkgs, testTree)
+	for i, g := range gens {
+		if g.pkg.dir == dir {
+			return g, forms[i]
+		}
 	}
-	g := &generator{pkg: pkgs[0]}
-	return g, g.forms()
+	t.Fatalf("no package in %s", dir)
+	return nil, nil
 }
 
 // alphaForm returns the one form of package alpha and fails on any finding.
@@ -149,15 +160,18 @@ func TestGenerateRefusesAFieldNoFormTypeHolds(t *testing.T) {
 		decl, decls string
 		want        string
 	}{
-		"a list of tables":              {decl: "[]Node", decls: node, want: "has type []Node, which no form type holds."},
-		"a map of tables":               {decl: "map[string]Node", decls: node, want: "has type map[string]Node, which no form type holds."},
-		"a map of lists":                {decl: "map[string][]string", want: "has type map[string][]string, which no form type holds."},
-		"a map with number keys":        {decl: "map[int]string", want: "has type map[int]string, which no form type holds."},
-		"a list of numbers":             {decl: "[]int", want: "has type []int, which no form type holds."},
-		"an array":                      {decl: "[2]string", want: "has type [2]string, which no form type holds."},
-		"an interface":                  {decl: "interface{}", want: "has type interface{}, which no form type holds."},
-		"any":                           {decl: "any", want: "has type any, which no form type holds."},
-		"a nested table":                {decl: "Node", decls: node, want: "has type Node, which no form type holds."},
+		"a list of tables":       {decl: "[]Node", decls: node, want: "has type []Node, which no form type holds."},
+		"a map of tables":        {decl: "map[string]Node", decls: node, want: "has type map[string]Node, which no form type holds."},
+		"a map of lists":         {decl: "map[string][]string", want: "has type map[string][]string, which no form type holds."},
+		"a map with number keys": {decl: "map[int]string", want: "has type map[int]string, which no form type holds."},
+		"a list of numbers":      {decl: "[]int", want: "has type []int, which no form type holds."},
+		"an array":               {decl: "[2]string", want: "has type [2]string, which no form type holds."},
+		"an interface":           {decl: "interface{}", want: "has type interface{}, which no form type holds."},
+		"any":                    {decl: "any", want: "has type any, which no form type holds."},
+		"a struct that decodes TOML": {
+			decl: "Level", decls: "type Level struct{ Name string }\n\nfunc (l *Level) UnmarshalTOML(any) error { return nil }\n",
+			want: "has type Level, which decodes itself, so no form type knows what it accepts.",
+		},
 		"a type of another package":     {decl: "uuid.UUID", want: "has type uuid.UUID, which no form type holds."},
 		"a time that is not a duration": {decl: "time.Time", want: "has type time.Time, which no form type holds."},
 		"a pointer to a string":         {decl: "*string", want: "has type *string, which no form type holds."},
@@ -251,10 +265,51 @@ func TestGenerateRejectsBrokenRules(t *testing.T) {
 			line: 10,
 			want: `field Value is a duration field, and form:"secret" marks a text field that holds a credential. Remove secret from the tag.`,
 		},
-		"an embedded struct": {
-			src:  configSrc("\tBase\n", "type Base struct{ Name string }\n"),
+		"an embedded type that is not a struct": {
+			src:  configSrc("\tBase\n", "type Base string\n"),
 			line: 9,
 			want: "embedded field Base has no form type." + errSkip,
+		},
+		"an embedded struct from outside the tree": {
+			src:  "package alpha\n\nimport \"example.com/other\"\n\n//moduleforms:title Alpha\ntype ModuleConfig struct {\n\tother.Base\n}\n",
+			line: 7,
+			want: "embedded field other.Base has no form type." + errSkip,
+		},
+		"an embedded struct with a toml key": {
+			src:  configSrc("\tBase `toml:\"base\"`\n", "type Base struct {\n\t// Name is the name.\n\tName string\n}\n"),
+			line: 9,
+			want: `embedded field Base has the toml key "base", so it decodes as a nested table. Give the field a name.` + errSkip,
+		},
+		"an embedded struct with form options": {
+			src:  configSrc("\tBase `form:\"required\"`\n", "type Base struct {\n\t// Name is the name.\n\tName string\n}\n"),
+			line: 9,
+			want: "embedded field Base has form options, but its fields join the form one by one. Tag those fields instead.",
+		},
+		"an embedded struct with a label": {
+			src:  configSrc("\tBase `form:\"label=Base\"`\n", "type Base struct {\n\t// Name is the name.\n\tName string\n}\n"),
+			line: 9,
+			want: "embedded field Base has form options, but its fields join the form one by one. Tag those fields instead.",
+		},
+		"a group marked required": {
+			src:  configSrc("\t// Tunnel holds a table.\n\tTunnel Tunnel `toml:\"tunnel\" form:\"required\"`\n", "type Tunnel struct {\n\t// Name is the name.\n\tName string\n}\n"),
+			line: 10,
+			want: "field Tunnel is a group, which takes only a label. Put required, secret and duration on the group's fields.",
+		},
+		"a group marked secret": {
+			src:  configSrc("\t// Tunnel holds a table.\n\tTunnel Tunnel `toml:\"tunnel\" form:\"secret\"`\n", "type Tunnel struct {\n\t// Name is the name.\n\tName string\n}\n"),
+			line: 10,
+			want: "field Tunnel is a group, which takes only a label. Put required, secret and duration on the group's fields.",
+		},
+		"a group marked duration": {
+			src:  configSrc("\t// Tunnel holds a table.\n\tTunnel Tunnel `toml:\"tunnel\" form:\"duration\"`\n", "type Tunnel struct {\n\t// Name is the name.\n\tName string\n}\n"),
+			line: 10,
+			want: "field Tunnel is a group, which takes only a label. Put required, secret and duration on the group's fields.",
+		},
+		"a nested struct inside a nested struct": {
+			src: configSrc("\t// Outer holds a table.\n\tOuter Outer `toml:\"outer\"`\n",
+				"type Outer struct {\n\t// Inner is a table.\n\tInner Inner `toml:\"inner\"`\n}\n\ntype Inner struct {\n\t// Name is the name.\n\tName string\n}\n"),
+			line: 15,
+			want: "field Inner is a table inside the table outer, and a form group cannot hold another group." + errSkip,
 		},
 		"an unknown directive": {
 			src:  "package alpha\n\n//moduleforms:title Alpha\n//moduleforms:group Network\ntype ModuleConfig struct{}\n",
@@ -458,5 +513,114 @@ func TestLabelSpellsInitialisms(t *testing.T) {
 		if got := label(name); got != want {
 			t.Errorf("label(%q) = %q, want %q", name, got, want)
 		}
+	}
+}
+
+// ociBase is a shared struct in another package of the tree, as the OCI
+// configs embed theirs. Its tags serve every config that embeds it.
+const ociBase = `package oci
+
+type Base struct {
+	// User is the user ID.
+	User string ` + "`toml:\"user\" form:\"required\"`" + `
+	// Key is the signing key.
+	Key string ` + "`toml:\"key\" form:\"secret\"`" + `
+}
+`
+
+func TestGenerateFlattensEmbeddedStructsFromAnotherPackage(t *testing.T) {
+	for name, embed := range map[string]struct{ imp, field string }{
+		"by its package name":              {imp: `"example.com/modules/oci"`, field: "oci.Base"},
+		"by a renamed import":              {imp: `shared "example.com/modules/oci"`, field: "shared.Base"},
+		"after another import of the tree": {imp: "(\n\t\"example.com/modules/beta\"\n\t\"example.com/modules/oci\"\n)", field: "oci.Base"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := "package alpha\n\nimport " + embed.imp + "\n\n//moduleforms:title Alpha\ntype ModuleConfig struct {\n" +
+				"\t// Region is the region.\n\tRegion string `toml:\"region\"`\n\t" + embed.field + "\n" +
+				"\t// Zone is the zone.\n\tZone string `toml:\"zone\"`\n}\n"
+			g, forms := treeGenerator(t, map[string]string{alphaPath: src, "modules/oci/base.go": ociBase, "modules/beta/beta.go": "package beta\n"}, "modules/alpha")
+			if len(g.findings) > 0 {
+				t.Fatalf("findings: %v", g.findings)
+			}
+			want := []formField{
+				{path: "region", label: "Region", typ: typeText, help: "The region."},
+				{path: "user", label: "User", typ: typeText, help: "The user ID.", required: true},
+				{path: "key", label: "Key", typ: typeText, help: "The signing key.", placeholder: "e.g. {env:ALPHA_KEY}"},
+				{path: "zone", label: "Zone", typ: typeText, help: "The zone."},
+			}
+			if len(forms) != 1 || !slices.Equal(forms[0].fields, want) || len(forms[0].groups) != 0 {
+				t.Fatalf("forms = %+v, want the embedded fields in place, named for alpha's module", forms)
+			}
+		})
+	}
+}
+
+// The tagged struct's package sorts before the config that reaches it, as
+// oci does before oci/ocisr, so its tags count as reached only when the
+// check waits for every package.
+func TestGenerateCountsTagsReachedFromALaterPackage(t *testing.T) {
+	config := "package ocisr\n\nimport \"example.com/modules/oci\"\n\n//moduleforms:title OCI SR\ntype ModuleConfig struct {\n\toci.Base\n}\n"
+	pkgs, err := loadPackages(memFS(map[string]string{"modules/oci/base.go": ociBase, "modules/oci/ocisr/config.go": config}), testTree.Dir)
+	if err != nil {
+		t.Fatalf("loadPackages: %v", err)
+	}
+	gens, _ := buildForms(pkgs, testTree)
+	for _, g := range gens {
+		if len(g.findings) > 0 {
+			t.Fatalf("%s findings: %v", g.pkg.dir, g.findings)
+		}
+	}
+}
+
+func TestGenerateFlattensALocalEmbeddedStruct(t *testing.T) {
+	f := alphaForm(t, configSrc("\tBase\n", "type Base struct {\n\t// Name is the name.\n\tName string `toml:\"name\" form:\"required\"`\n}\n"))
+	if len(f.fields) != 1 || f.fields[0].path != "name" || !f.fields[0].required {
+		t.Fatalf("fields = %+v, want Base's name in place", f.fields)
+	}
+}
+
+func TestGenerateReportsABrokenSharedStructOnce(t *testing.T) {
+	config := func(pkgName string) string {
+		return "package " + pkgName + "\n\nimport \"example.com/modules/oci\"\n\n//moduleforms:title " + pkgName + "\ntype ModuleConfig struct {\n\toci.Base\n}\n"
+	}
+	_, findings, err := generate(memFS(map[string]string{
+		"modules/alpha/config.go": config("alpha"),
+		"modules/beta/config.go":  config("beta"),
+		"modules/oci/base.go":     "package oci\n\ntype Base struct {\n\t// General\n\tUser string\n}\n",
+	}), testTree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `modules/oci/base.go:5: field User has a doc comment whose first word is "General", not User. The form shows the rest of that comment as help text, so start it with User and a space.`
+	if len(findings) != 1 || findings[0].String() != want {
+		t.Fatalf("findings = %v, want once: %s", findings, want)
+	}
+}
+
+func TestGenerateGroupsNestedStructs(t *testing.T) {
+	src := configSrc(
+		"\t// Host is the host.\n\tHost string `toml:\"host\"`\n"+
+			"\t// Tunnel is not shown, since a group has no help text.\n\tTunnel Tunnel `toml:\"tunnel\"`\n"+
+			"\tProxy Proxy `toml:\"proxy\" form:\"label=HTTP Proxy\"`\n"+
+			"\tHidden Hidden `toml:\"hidden\"`\n",
+		"type Tunnel struct {\n\t// Address is the tunnel address.\n\tAddress string `toml:\"address\" form:\"required\"`\n"+
+			"\t// Token is the tunnel token.\n\tToken string `toml:\"token\" form:\"secret\"`\n}\n\n"+
+			"type Proxy struct {\n\tBase\n}\n\n"+
+			"type Base struct {\n\t// URL is the proxy URL.\n\tURL string `toml:\"url\"`\n}\n\n"+
+			"type Hidden struct {\n\tSecret []Tunnel `form:\"-\"`\n}\n")
+	f := alphaForm(t, src)
+	wantFields := []formField{{path: "host", label: "Host", typ: typeText, help: "The host."}}
+	wantGroups := []formGroup{
+		{label: "Tunnel", fields: []formField{
+			{path: "tunnel.address", label: "Address", typ: typeText, help: "The tunnel address.", required: true},
+			{path: "tunnel.token", label: "Token", typ: typeText, help: "The tunnel token.", placeholder: "e.g. {env:ALPHA_TUNNEL_TOKEN}"},
+		}},
+		{label: "HTTP Proxy", fields: []formField{{path: "proxy.url", label: "URL", typ: typeText, help: "The proxy URL."}}},
+	}
+	if !slices.Equal(f.fields, wantFields) {
+		t.Fatalf("fields = %+v, want %+v", f.fields, wantFields)
+	}
+	if !slices.EqualFunc(f.groups, wantGroups, func(a, b formGroup) bool { return a.label == b.label && slices.Equal(a.fields, b.fields) }) {
+		t.Fatalf("groups = %+v, want %+v and no group for a struct with nothing to show", f.groups, wantGroups)
 	}
 }

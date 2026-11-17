@@ -10,6 +10,9 @@ import (
 )
 
 func init() {
+	// An empty registration offers http in onboarding. The form comes
+	// from ModuleConfig and the parser from the constructor below.
+	modules.RegisterModuleDescriptor("http", modules.ModuleRegistration{})
 	modules.RegisterConstruct("http", func(cfg *ModuleConfig, _ *modules.Loader, _ modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		return NewModule(cfg, w)
 	})

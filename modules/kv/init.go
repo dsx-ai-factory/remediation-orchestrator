@@ -10,6 +10,9 @@ import (
 )
 
 func init() {
+	// An empty registration offers kv in onboarding. The form comes
+	// from ModuleConfig and the parser from the constructor below.
+	modules.RegisterModuleDescriptor("kv", modules.ModuleRegistration{})
 	modules.RegisterConstruct("kv", func(_ *ModuleConfig, _ *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		return NewModule(w, infra.Pool), nil
 	})
