@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/httpstream"
 	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
@@ -311,11 +314,15 @@ var podEnvVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Names go into shell export lines unquoted, so a bad name could run code or change a command's
 // options. A NUL byte ends a C string, so the shell would silently cut the value short.
-// Same contract as prepareBashEnvironment in sdk/sshexec.
+// Same contract as prepareBashEnvironment in sdk/sshexec. The two exec bookkeeping names are
+// reserved: a caller overwriting the tag or the frozen pid would redirect or disarm the kill.
 func validatePodEnv(env map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		if !podEnvVarName.MatchString(name) {
 			return fmt.Errorf("invalid environment variable name %q", name)
+		}
+		if name == execTagEnvName || name == execPidEnvName {
+			return fmt.Errorf("environment variable name %q is reserved for the exec transport", name)
 		}
 		if strings.IndexByte(env[name], 0) >= 0 {
 			return fmt.Errorf("environment variable %q contains NUL", name)
@@ -1964,8 +1971,9 @@ type (
 		Env       map[string]string
 		Container string
 		Timeout   time.Duration
-		// Spare processes the command spawned when the timeout kill fires: signal only the
-		// recorded pid, never its process group.
+		// Spare processes the command spawned, on every kill this call issues: the timeout
+		// kill, the retry sweep, and the failure cleanup. A detached submit relies on the
+		// sweep sparing its run too, not just the timeout kill.
 		KeepDescendantsAlive bool
 	}
 	execInPodResult struct {
@@ -1988,9 +1996,25 @@ func execAttemptTag(info activity.Info) string {
 	return "maestro-exec-" + hex.EncodeToString(sum[:8])
 }
 
-// execTagEnvName carries the attempt tag into the command's environment. The kill matches on
-// the tag value, never on this name, so a caller setting the same variable cannot confuse it.
-const execTagEnvName = "EXEC_IN_POD_TAG"
+// execTagEnvName carries the attempt tag into the command's environment, and execPidEnvName
+// carries the command's own pid. validatePodEnv reserves both names, so caller env can never
+// confuse the kill. The tag answers "is this process ours"; the pid answers "is this process
+// the command itself", which a keep_descendants_alive kill needs because a run the command
+// detached into its own session is also a tagged group leader and would otherwise look
+// exactly like the command.
+const (
+	execTagEnvName = "EXEC_IN_POD_TAG"
+	execPidEnvName = "EXEC_IN_POD_PID"
+)
+
+// killablePodStdin is the stdin script for a killable command: it freezes the shell's own pid
+// into the environment, then podEnvScript's exec turns that shell into the command, keeping
+// the pid. So the command's exec-time environment names its own pid, while every descendant
+// inherits the command's pid, which differs from their own. That asymmetry is the only exact
+// way to pick the command out of its tagged relatives with nothing written in the pod.
+func killablePodStdin(cmd []string, env map[string]string) string {
+	return "export " + execPidEnvName + "=$$\n" + podEnvScript(cmd, env)
+}
 
 // killablePodWrapper is the exec argv for a killable command. Exporting the attempt tag first
 // puts it in the environment the command and all its descendants inherit through exec, where
@@ -1999,8 +2023,12 @@ const execTagEnvName = "EXEC_IN_POD_TAG"
 // inner shell execs. Then the wrapper starts the stdin shell under setsid when the image has
 // it, so the command leads its own process group and a group kill takes only its tree. The
 // wrapper itself never reads stdin, because a shell reading a script from a pipe may buffer
-// ahead (dash does) and starve a shell that is handed the rest. setsid runs as a waited child
-// so it never forks away from the stream.
+// ahead (dash does) and starve a shell that is handed the rest.
+//
+// setsid MUST stay a waited child; never "exec setsid". The wrapper is a process group
+// leader (a container exec always is), and util-linux and busybox setsid fork and exit 0 at
+// once when their caller leads a group, which would end the stream with exit 0 and no output
+// while the command runs on.
 func killablePodWrapper(tag string) []string {
 	return []string{
 		"/bin/sh", "-c",
@@ -2010,131 +2038,26 @@ func killablePodWrapper(tag string) []string {
 }
 
 // execKillerMarker in a process's command line marks a kill script, so killers never match
-// each other: a killer's own command line necessarily contains the tags it hunts.
+// each other. The embedded script and the operands of every grep it forks carry the literal.
 const execKillerMarker = "maestro-exec-killer"
 
-// killPodCommand kills the commands carrying the given attempt tags. It scans /proc for the
-// tags in each process's exec-time environment (the command and its descendants inherit the
-// exported tag) and command line (the launch wrapper carries it from its first instruction),
-// so nothing is read from or written to any filesystem. The scan runs twice because a launch
-// already handed to the container runtime can surface moments after the first pass.
+// killTaggedProcessesScript scans /proc for the tags in each process's exec-time environment
+// (the command and its descendants inherit the exported tag) and command line (the launch
+// wrapper carries it from its first instruction), so nothing is read from or written to any
+// filesystem. The why of each step lives as comments in the script.
 //
-// A recycled or planted pid can never be signalled, since only this attempt's own tree carries
-// the tag. For the kill scope, each match's process group is killed as a group only when the
-// group is provably ours: its leader is itself a match, or the leader is gone, in which case
-// only descendants of our setsid leader can remain in it. A match sitting in a live foreign
-// group (the image had no setsid) is signalled alone. With keepDescendantsAlive no group is
-// ever signalled: the targets are the command (the match leading its own group, or the match
-// with no matched parent) and its wrapper, so processes the command spawned keep running.
-// TERM goes first so the command can shut down cleanly; the grace probe
-// reads /proc state so a zombie is not mistaken for alive. A survivor fails the script, which
-// the caller logs. Every kill names its signal first because dash and busybox reject `--`
-// before a negative group operand, and targets are numeric by construction from /proc;
-// graceSeconds is a parameter so tests do not wait out a production window. grep is the one tool the scan
-// needs beyond the shell; without it the script fails loudly naming grep.
+//go:embed kill_tagged_processes.sh
+var killTaggedProcessesScript string
+
+// killPodCommand is the exec argv that kills the commands carrying the given attempt tags.
+// Everything variable rides as arguments, never spliced into the script, so the script stays
+// one lintable shell program. graceSeconds is the TERM-to-KILL window, a parameter so tests
+// do not wait out the production window.
 func killPodCommand(tags []string, keepDescendantsAlive bool, graceSeconds int) []string {
-	patterns := make([]string, len(tags))
-	for i, tag := range tags {
-		patterns[i] = "-e " + shellquote.Quote(tag)
-	}
-	targetBlock := `	g=$st_pgrp
-	case "$g" in ''|*[!0-9]*|0|1) add_target "$p"; continue;; esac
-	if matched "$g" || gone "$g"; then
-		add_target "-$g"
-	else
-		add_target "$p"
-	fi`
-	if keepDescendantsAlive {
-		// The command is the match leading its own group (setsid worked), or a match whose
-		// parent is no match (the wrapper, and the command itself without setsid). The
-		// command's children share its group without leading it and have a matched parent,
-		// so they are never targeted.
-		targetBlock = `	if [ "$st_pgrp" = "$p" ] || ! matched "$st_ppid"; then
-		add_target "$p"
-	fi`
-	}
-	script := fmt.Sprintf(`command -v grep >/dev/null 2>&1 || { echo "cannot kill the exec command: the container image has no grep" >&2; exit 3; }
-
-# tagged: the pid carries an attempt tag in its exec-time environment or its command line.
-tagged() {
-	grep -q -s -F %[1]s "/proc/$1/environ" "/proc/$1/cmdline" 2>/dev/null
-}
-
-# collect: every tagged pid, skipping this shell and any process marked %[4]s.
-collect() {
-	for d in /proc/[0-9]*; do
-		p=${d#/proc/}
-		[ "$p" = "$$" ] && continue
-		grep -q -s -F %[4]s "$d/cmdline" 2>/dev/null && continue
-		tagged "$p" && printf '%%s ' "$p"
-	done
-}
-
-pids=$(collect)
-sleep 1
-for p in $(collect); do
-	case " $pids " in *" $p "*) ;; *) pids="$pids $p";; esac
-done
-set -- $pids
-[ "$#" -eq 0 ] && exit 0
-
-# read_stat: state, ppid, and pgrp for a pid; the split happens after the last ')' because the
-# comm field may contain spaces and parentheses.
-read_stat() {
-	st_state=; st_ppid=; st_pgrp=
-	[ -r "/proc/$1/stat" ] || return 1
-	s=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
-	s=${s##*) }
-	set -- $s
-	st_state=$1; st_ppid=$2; st_pgrp=$3
-}
-
-# gone: dead, including an unreaped zombie, which still answers signal probes.
-gone() {
-	read_stat "$1" || return 0
-	case "$st_state" in Z|X) return 0;; esac
-	return 1
-}
-
-matched() { case " $pids " in *" $1 "*) return 0;; esac; return 1; }
-
-targets=
-add_target() { case " $targets " in *" $1 "*) ;; *) targets="$targets $1";; esac; }
-for p in $pids; do
-	read_stat "$p" || continue
-%[2]s
-done
-
-# targeted: the pid is named directly or its group is. alive probes only targeted matches,
-# since with spared descendants the spared ones stay alive by design.
-targeted() {
-	case " $targets " in *" $1 "*) return 0;; esac
-	read_stat "$1" || return 1
-	case " $targets " in *" -$st_pgrp "*) return 0;; esac
-	return 1
-}
-
-alive() {
-	for p in $pids; do
-		gone "$p" && continue
-		targeted "$p" && return 0
-	done
-	return 1
-}
-
-for t in $targets; do kill -TERM "$t" 2>/dev/null; done
-grace=0
-while [ "$grace" -lt %[3]d ] && alive; do sleep 1; grace=$((grace+1)); done
-if alive; then
-	for t in $targets; do kill -9 "$t" 2>/dev/null; done
-	sleep 1
-fi
-if alive; then
-	echo "kill did not land for: $pids" >&2
-	exit 1
-fi
-exit 0`, strings.Join(patterns, " "), targetBlock, graceSeconds, execKillerMarker)
-	return []string{"/bin/sh", "-c", script}
+	return append([]string{
+		"/bin/sh", "-c", killTaggedProcessesScript, "sh",
+		strconv.FormatBool(keepDescendantsAlive), strconv.Itoa(graceSeconds),
+	}, tags...)
 }
 
 // execKillGraceSeconds is how long a TERM gets before the KILL escalation.
@@ -2172,8 +2095,11 @@ func expiredUserDeadline(ctx context.Context, err error, userDeadline time.Time)
 
 // killPodExec kills the commands carrying the given tags with one short exec in the container.
 // Best effort — the pod may be gone, which is its own kind of success — but a kill that ran
-// and left a survivor exits non-zero, so the failure is logged instead of invisible.
+// and left a survivor exits non-zero, so the failure is logged instead of invisible. The
+// heartbeat covers the kill's minute, which can otherwise straddle the heartbeat timeout when
+// it runs right after a severed stream.
 func (a *Activities) killPodExec(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, tags []string) {
+	activity.RecordHeartbeat(ctx, fmt.Sprintf("killing %d exec tag(s) in %s", len(tags), args.PodName))
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 
@@ -2196,19 +2122,28 @@ func (a *Activities) killPodExec(ctx context.Context, restCfg *rest.Config, clie
 		err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr})
 	}
 	if err != nil {
-		activity.GetLogger(ctx).Warn("kill in pod failed; the command may still be running",
+		activity.GetLogger(ctx).Warn("kill in pod failed; could not confirm the command stopped",
 			"pod", args.PodName, "stderr", truncateFailureReason(stderr.String()), "error", err)
 	}
 }
 
+// maxSweptPriorAttempts bounds the sweep's tag list. The tags ride the exec URL, and the
+// default retry policy allows hundreds of attempts over a long user timeout. A straggler
+// older than this many attempts survived that many consecutive sweeps, so the kill path is
+// failing systematically and one more tag would not save it.
+const maxSweptPriorAttempts = 16
+
 // killPriorAttempts sweeps the commands this activity's earlier attempts may have left
 // running, since a command keeps running after its stream is severed and only its own
-// attempt's deadline would have killed it. Every earlier attempt's tag is rebuilt from
-// Temporal state and all of them ride one exec; an attempt that never started a command is a
-// clean no-op.
+// attempt's deadline would have killed it. The recent attempts' tags are rebuilt from
+// Temporal state and ride one exec; an attempt that never started a command is a clean no-op.
 func (a *Activities) killPriorAttempts(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, info activity.Info) {
-	tags := make([]string, 0, info.Attempt-1)
-	for attempt := int32(1); attempt < info.Attempt; attempt++ {
+	first := int32(1)
+	if info.Attempt-first > maxSweptPriorAttempts {
+		first = info.Attempt - maxSweptPriorAttempts
+	}
+	tags := make([]string, 0, info.Attempt-first)
+	for attempt := first; attempt < info.Attempt; attempt++ {
 		prior := info
 		prior.Attempt = attempt
 		tags = append(tags, execAttemptTag(prior))
@@ -2216,8 +2151,18 @@ func (a *Activities) killPriorAttempts(ctx context.Context, restCfg *rest.Config
 	if len(tags) == 0 {
 		return
 	}
-	activity.RecordHeartbeat(ctx, fmt.Sprintf("sweeping %d exec tags in %s", len(tags), args.PodName))
 	a.killPodExec(ctx, restCfg, clientset, args, tags)
+}
+
+// commandNeverStarted says the exec died before the stream upgraded, so no command ran in the
+// pod and there is nothing to kill: a kill there is a wasted exec and a misleading warning.
+// The SPDY round tripper reports a refused upgrade as a bare "unable to upgrade connection"
+// error with no type to test (k8s.io/streaming, spdy/roundtripper.go), so the string check is
+// the only handle on it; upstream's own IsHTTPSProxyError does the same.
+func commandNeverStarted(err error) bool {
+	var status *k8serrors.StatusError
+	return httpstream.IsUpgradeFailure(err) || errors.As(err, &status) ||
+		strings.Contains(err.Error(), "unable to upgrade connection")
 }
 
 // execInPod runs a command inside an existing running pod using the Kubernetes exec API.
@@ -2305,7 +2250,7 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	// a severed stream would otherwise leave behind. The env exports and the command ride
 	// stdin, keeping secret values out of the exec URL.
 	tag := execAttemptTag(activityInfo)
-	stdin := strings.NewReader(podEnvScript(podShellCommand(args.Command, args.Args), env))
+	stdin := strings.NewReader(killablePodStdin(podShellCommand(args.Command, args.Args), env))
 	cmd := killablePodWrapper(tag)
 
 	req := clientset.CoreV1().RESTClient().Post().
@@ -2359,18 +2304,25 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 			return result, nil
 		case expiredUserDeadline(ctx, err, userDeadline):
 			a.killPodExec(killCtx, restCfg, clientset, args, []string{tag})
-			cause := fmt.Errorf("exec timed out after %v", args.Timeout)
-			if result.Stderr != "" {
-				cause = fmt.Errorf("exec timed out after %v; stderr: %s", args.Timeout, truncateFailureReason(result.Stderr))
+			if result.Stdout != "" || result.Stderr != "" {
+				// The output rides the log, not the error: ssh.bash's timeout error carries
+				// none, and an error lands in workflow history where it is kept and surfaced.
+				activity.GetLogger(ctx).Warn("exec output at user timeout",
+					"pod", args.PodName,
+					"stdout", truncateFailureReason(result.Stdout),
+					"stderr", truncateFailureReason(result.Stderr))
 			}
 			return nil, temporal.NewNonRetryableApplicationError(
 				"user timeout expired during exec",
 				nonRetryableErrorTypeUserTimeout,
-				cause)
+				fmt.Errorf("exec timed out after %v", args.Timeout))
 		}
 		// Any other failed stream may be terminal (bounded attempts, cancellation), so nothing
-		// may outlive this attempt on trust that a retry will sweep it.
-		a.killPodExec(killCtx, restCfg, clientset, args, []string{tag})
+		// may outlive this attempt on trust that a retry will sweep it — unless the stream
+		// never upgraded, in which case no command ran and there is nothing to kill.
+		if !commandNeverStarted(err) {
+			a.killPodExec(killCtx, restCfg, clientset, args, []string{tag})
+		}
 		return nil, fmt.Errorf("exec failed: %w", err)
 	}
 

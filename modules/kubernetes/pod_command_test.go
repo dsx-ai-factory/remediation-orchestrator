@@ -64,8 +64,8 @@ func TestPodShellCommandPreservesPrograms(t *testing.T) {
 }
 
 func TestExecInPodKeepsArgumentsLiteral(t *testing.T) {
-	// Room for the follow-up kill exec a failed stream sends; a full channel would block the
-	// handler and deadlock the activity.
+	// Room for any follow-up kill exec; a full channel would block the handler and deadlock
+	// the activity.
 	requests := make(chan []string, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/namespaces/default/pods/example/exec" {
@@ -119,7 +119,7 @@ users:
 	}
 	wrapper := killablePodWrapper("maestro-exec-testtag")
 	run := exec.Command(wrapper[0], wrapper[1:]...)
-	run.Stdin = strings.NewReader(podEnvScript(podShellCommand(`printf '%s\000'`, args), nil))
+	run.Stdin = strings.NewReader(killablePodStdin(podShellCommand(`printf '%s\000'`, args), nil))
 	output, runErr := run.CombinedOutput()
 	if runErr != nil {
 		t.Fatalf("exec command failed: %v: %s", runErr, output)
@@ -245,6 +245,8 @@ func TestExecInPodRefusesBadEnvBeforeAnyExec(t *testing.T) {
 		{"missing secret", map[string]string{"TOKEN": "{secret:MISSING}"}, "secret not authorized or loaded"},
 		{"option like name", map[string]string{"-S": "x"}, "invalid environment variable name"},
 		{"name with equals", map[string]string{"A=B": "x"}, "invalid environment variable name"},
+		{"reserved tag name", map[string]string{execTagEnvName: "x"}, "reserved for the exec transport"},
+		{"reserved pid name", map[string]string{execPidEnvName: "x"}, "reserved for the exec transport"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -355,6 +357,13 @@ func requireLinux(t *testing.T) {
 	}
 }
 
+// testTag makes a per-process tag so concurrent test runs on one host never kill each
+// other's victims, and the kill script never matches an unrelated host process.
+func testTag(t *testing.T, name string) string {
+	t.Helper()
+	return fmt.Sprintf("maestro-exec-%s-%d", name, os.Getpid())
+}
+
 // tagMatches reports the pids whose exec-time environment or command line carries the tag,
 // the same evidence the kill script scans. A reaped or zombie process drops out on its own,
 // because both files read empty.
@@ -387,7 +396,7 @@ func startTagged(t *testing.T, tag, script string) (*exec.Cmd, chan error) {
 	t.Helper()
 	wrapper := killablePodWrapper(tag)
 	victim := exec.Command(wrapper[0], wrapper[1:]...)
-	victim.Stdin = strings.NewReader(podEnvScript(podShellCommand(script, nil), nil))
+	victim.Stdin = strings.NewReader(killablePodStdin(podShellCommand(script, nil), nil))
 	victim.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := victim.Start(); err != nil {
 		t.Fatal(err)
@@ -451,12 +460,15 @@ func TestExecAttemptTagIsPerAttempt(t *testing.T) {
 	}
 }
 
-func TestKillablePodWrapperExportsTheTag(t *testing.T) {
+func TestKillablePodWrapperExportsTheTagAndTheFrozenPid(t *testing.T) {
 	tag := "maestro-exec-wrapped"
 	wrapper := killablePodWrapper(tag)
 	cmd := exec.Command(wrapper[0], wrapper[1:]...)
-	cmd.Stdin = strings.NewReader(podEnvScript(
-		podShellCommand(fmt.Sprintf(`printf '%%s %%s' "$%s" "$MARKER"`, execTagEnvName), nil),
+	// The command refuses unless the frozen pid names its own pid, proving the export
+	// happens in the shell that exec turns into the command, not in a relative.
+	cmd.Stdin = strings.NewReader(killablePodStdin(
+		podShellCommand(fmt.Sprintf(`[ "$%s" = "$$" ] || exit 9; printf '%%s %%s' "$%s" "$MARKER"`,
+			execPidEnvName, execTagEnvName), nil),
 		map[string]string{"MARKER": "yes"}))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -470,25 +482,39 @@ func TestKillablePodWrapperExportsTheTag(t *testing.T) {
 	}
 }
 
-func TestKillPodCommandScriptShape(t *testing.T) {
-	script := strings.Join(killPodCommand([]string{"maestro-exec-a", "maestro-exec-b"}, false, 10), " ")
-	for _, want := range []string{"-e 'maestro-exec-a'", "-e 'maestro-exec-b'", execKillerMarker, "command -v grep"} {
-		if !strings.Contains(script, want) {
-			t.Fatalf("kill script misses %q:\n%s", want, script)
+func TestKillPodCommandArgvShape(t *testing.T) {
+	got := killPodCommand([]string{"maestro-exec-a", "maestro-exec-b"}, false, 10)
+	want := []string{"/bin/sh", "-c", killTaggedProcessesScript, "sh", "false", "10", "maestro-exec-a", "maestro-exec-b"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("kill argv = %q, want %q", got, want)
+	}
+	spare := killPodCommand([]string{"maestro-exec-a"}, true, 5)
+	if spare[4] != "true" || spare[5] != "5" {
+		t.Fatalf("kill argv flags = %q, want keep=true grace=5", spare[3:6])
+	}
+	for _, need := range []string{
+		execKillerMarker, `command -v "$tool"`, `add_target "-$g"`, `if matched "$g"; then`,
+		execPidEnvName + `=$p`, "grep -q -x -F",
+	} {
+		if !strings.Contains(killTaggedProcessesScript, need) {
+			t.Fatalf("kill script misses %q", need)
 		}
 	}
-	if !strings.Contains(script, `add_target "-$g"`) {
-		t.Fatalf("the default kill never targets a group:\n%s", script)
+	// A dead leader proves nothing about its group's members, so it must never widen the
+	// kill to the group.
+	if strings.Contains(killTaggedProcessesScript, `gone "$g"`) {
+		t.Fatal("the group kill fires on a dead, unproven leader")
 	}
-	spare := strings.Join(killPodCommand([]string{"maestro-exec-a"}, true, 10), " ")
-	if strings.Contains(spare, `add_target "-$g"`) {
-		t.Fatalf("keep_descendants_alive still targets a group:\n%s", spare)
+	// The keep branch must never trust group leadership or parentage: a detached run leads
+	// its own group and reparents to pid 1, exactly like the command (!581 review).
+	if strings.Contains(killTaggedProcessesScript, `"$st_pgrp" = "$p"`) {
+		t.Fatal("the keep branch still guesses the command by group leadership")
 	}
 }
 
 func TestKillPodCommandKillsTheTaggedProcess(t *testing.T) {
 	requireLinux(t)
-	tag := "maestro-exec-killme"
+	tag := testTag(t, "killme")
 	_, done := startTagged(t, tag, "sleep 30")
 	runKill(t, []string{tag}, false, 10)
 	select {
@@ -513,7 +539,7 @@ func TestKillPodCommandGroupScopeAndDescendants(t *testing.T) {
 		{"keep_descendants_alive spares the child", true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			tag := "maestro-exec-scope-" + map[bool]string{true: "keep", false: "group"}[tt.keep]
+			tag := testTag(t, "scope-"+map[bool]string{true: "keep", false: "group"}[tt.keep])
 			_, done := startTagged(t, tag, "sleep 30 & wait")
 			runKill(t, []string{tag}, tt.keep, 10)
 			select {
@@ -534,7 +560,7 @@ func TestKillPodCommandGroupScopeAndDescendants(t *testing.T) {
 
 func TestKillPodCommandKillsChildrenOfADeadLeader(t *testing.T) {
 	requireLinux(t)
-	tag := "maestro-exec-orphan"
+	tag := testTag(t, "orphan")
 	_, done := startTagged(t, tag, "sleep 30 & exit 0")
 	// The command exits at once, so only the orphaned child holds the tag and its group's
 	// leader is already gone.
@@ -550,9 +576,48 @@ func TestKillPodCommandKillsChildrenOfADeadLeader(t *testing.T) {
 	waitTagGone(t, tag)
 }
 
+func TestKillPodCommandSparesABystanderOfADeadLeader(t *testing.T) {
+	requireLinux(t)
+	tag := testTag(t, "bystander")
+	// An untagged bystander shares a group whose leader exits. A dead leader proves nothing
+	// about the group, so the kill must take the tagged pid alone. The tag is assembled from
+	// halves so only the tagged child carries it.
+	// The pid rides a file, not stdout: busybox ash keeps a background job's copy of the
+	// stdout pipe open, which would make reading stdout wait out the sleep.
+	pidFile := filepath.Join(t.TempDir(), "bystander.pid")
+	parent := exec.Command("/bin/sh", "-c",
+		fmt.Sprintf(`sleep 30 & echo $! > %s; T=%s; T="${T}%s"; %s="$T" /bin/sh -c 'exec sleep 30' & exit 0`,
+			pidFile, tag[:8], tag[8:], execTagEnvName))
+	parent.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := parent.Run(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-parent.Process.Pid, syscall.SIGKILL) })
+	out, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bystander, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatalf("no bystander pid: %q", out)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(tagMatches(t, tag)) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the tagged child never appeared")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	runKill(t, []string{tag}, false, 10)
+	waitTagGone(t, tag)
+	if err := syscall.Kill(bystander, 0); err != nil {
+		t.Fatalf("the untagged bystander is gone: %v", err)
+	}
+}
+
 func TestKillPodCommandEscalatesToSigkill(t *testing.T) {
 	requireLinux(t)
-	tag := "maestro-exec-stubborn"
+	tag := testTag(t, "stubborn")
 	_, done := startTagged(t, tag, `trap '' TERM; sleep 30`)
 	// A one second grace keeps the escalation observable without a production-length wait.
 	runKill(t, []string{tag}, false, 1)
@@ -566,13 +631,13 @@ func TestKillPodCommandEscalatesToSigkill(t *testing.T) {
 
 func TestKillPodCommandSparesALiveForeignGroup(t *testing.T) {
 	requireLinux(t)
-	tag := "maestro-exec-foreign"
+	tag := testTag(t, "foreign")
 	// The tagged command sits inside a group led by an untagged, live parent, which is how a
 	// no-setsid image looks: the kill must take the tagged pid alone, never the group.
 	// The parent assembles the tag from halves so neither its command line nor its own
 	// environment matches: only the child is tagged, as with a real untagged ancestor.
 	parent := exec.Command("/bin/sh", "-c",
-		fmt.Sprintf(`T=%s; T="${T}%s"; %s="$T" /bin/sh -c 'exec sleep 30' & sleep 30`,
+		fmt.Sprintf(`T=%s; T="${T}%s"; %s="$T" /bin/sh -c 'exec sleep 30' & while :; do sleep 30; done`,
 			tag[:8], tag[8:], execTagEnvName))
 	parent.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := parent.Start(); err != nil {
@@ -656,6 +721,121 @@ func TestKillPriorAttemptsSweepsEveryEarlierTag(t *testing.T) {
 	}
 }
 
+func TestKillPriorAttemptsBoundsTheSweep(t *testing.T) {
+	commands := make(chan []string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cmd := r.URL.Query()["command"]; len(cmd) > 0 {
+			commands <- cmd
+		}
+		http.Error(w, "test stops before SPDY upgrade", http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	activities := NewActivities(writeTestKubeconfig(t, server.URL))
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	var newest, oldest string
+	sweep := func(ctx context.Context) error {
+		restCfg, err := activities.restConfigForContext("test")
+		if err != nil {
+			return err
+		}
+		clientset, err := kubernetes.NewForConfig(restCfg)
+		if err != nil {
+			return err
+		}
+		info := activity.GetInfo(ctx)
+		info.Attempt = maxSweptPriorAttempts + 10
+		prior := info
+		prior.Attempt = info.Attempt - 1
+		newest = execAttemptTag(prior)
+		prior.Attempt = 1
+		oldest = execAttemptTag(prior)
+		activities.killPriorAttempts(ctx, restCfg, clientset, execInPodArgs{
+			ClusterName: "test", Namespace: "default", PodName: "example", Container: "executor",
+		}, info)
+		return nil
+	}
+	env.RegisterActivity(sweep)
+	if _, err := env.ExecuteActivity(sweep); err != nil {
+		t.Fatal(err)
+	}
+	close(commands)
+	var argvs [][]string
+	for cmd := range commands {
+		argvs = append(argvs, cmd)
+	}
+	if len(argvs) != 1 {
+		t.Fatalf("sweep sent %d kill execs, want one", len(argvs))
+	}
+	// argv = sh, -c, script, sh, keep, grace, then the tags
+	if got, want := len(argvs[0])-6, maxSweptPriorAttempts; got != want {
+		t.Fatalf("sweep carries %d tags, want the %d most recent", got, want)
+	}
+	joined := strings.Join(argvs[0], " ")
+	if !strings.Contains(joined, newest) {
+		t.Fatal("the sweep dropped the newest prior attempt")
+	}
+	if strings.Contains(joined, oldest) {
+		t.Fatal("the sweep still carries the oldest attempt past the bound")
+	}
+}
+
+func TestExecFailureBeforeUpgradeSendsNoKill(t *testing.T) {
+	commands := make(chan []string, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cmd := r.URL.Query()["command"]; len(cmd) > 0 {
+			commands <- cmd
+		}
+		http.Error(w, "test stops before SPDY upgrade", http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	activities := NewActivities(writeTestKubeconfig(t, server.URL))
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestActivityEnvironment()
+	env.RegisterActivity(activities.execInPod)
+	_, err := env.ExecuteActivity(activities.execInPod, execInPodArgs{
+		ClusterName: "test", Namespace: "default", PodName: "example", Command: "true",
+	})
+	if err == nil {
+		t.Fatal("expected the upgrade refusal to fail the exec")
+	}
+	close(commands)
+	var argvs [][]string
+	for cmd := range commands {
+		argvs = append(argvs, cmd)
+	}
+	// No command ran, so no kill exec may follow the refused one.
+	if len(argvs) != 1 {
+		t.Fatalf("exec sent %d command requests, want only the refused exec: %q", len(argvs), argvs)
+	}
+}
+
+func TestExpiredUserDeadline(t *testing.T) {
+	past := time.Now().Add(-time.Second)
+	future := time.Now().Add(time.Hour)
+	expired, cancel := context.WithDeadline(context.Background(), past)
+	defer cancel()
+	for _, tt := range []struct {
+		name     string
+		ctx      context.Context
+		err      error
+		deadline time.Time
+		want     bool
+	}{
+		{"no user timeout set", expired, context.DeadlineExceeded, time.Time{}, false},
+		{"deadline still ahead", context.Background(), context.DeadlineExceeded, future, false},
+		{"expired with a deadline error", context.Background(), fmt.Errorf("wrap: %w", context.DeadlineExceeded), past, true},
+		{"expired and the context says deadline", expired, fmt.Errorf("i/o timeout"), past, true},
+		{"expired but neither signal fired", context.Background(), fmt.Errorf("i/o timeout"), past, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := expiredUserDeadline(tt.ctx, tt.err, tt.deadline); got != tt.want {
+				t.Fatalf("expiredUserDeadline = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
 	commands := make(chan []string, 4)
 	var execs atomic.Int32
@@ -726,5 +906,77 @@ func TestCappedBufferStopsAtTheCapAndFlagsTheCut(t *testing.T) {
 	}
 	if big.buf.Len() != defaultMaxLogBytes || !big.truncated {
 		t.Fatalf("capped length = %d, truncated = %v", big.buf.Len(), big.truncated)
+	}
+}
+
+// TestKillPodCommandKeepSparesADetachedRun is the !581 review case: the command detaches a
+// run into its own session, so the run is a tagged group leader, exactly what the old
+// group-leader guess killed.
+func TestKillPodCommandKeepSparesADetachedRun(t *testing.T) {
+	requireLinux(t)
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("the detach scenario needs setsid")
+	}
+	t.Run("while the command still runs", func(t *testing.T) {
+		tag := testTag(t, "detach-live")
+		_, done := startTagged(t, tag, "setsid sleep 30 & wait")
+		runKill(t, []string{tag}, true, 10)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the command survived the keep kill")
+		}
+		if len(tagMatches(t, tag)) == 0 {
+			t.Fatal("the detached run is gone; keep_descendants_alive killed it")
+		}
+		// The default kill owns the detached run: it is a tagged group leader.
+		runKill(t, []string{tag}, false, 10)
+		waitTagGone(t, tag)
+	})
+	t.Run("after the command returned", func(t *testing.T) {
+		tag := testTag(t, "detach-done")
+		_, done := startTagged(t, tag, "setsid sleep 30 & exit 0")
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the command never returned")
+		}
+		runKill(t, []string{tag}, true, 10)
+		if len(tagMatches(t, tag)) == 0 {
+			t.Fatal("the detached run is gone; keep_descendants_alive killed it")
+		}
+		runKill(t, []string{tag}, false, 10)
+		waitTagGone(t, tag)
+	})
+}
+
+// TestKillPodCommandKeepMatchesTheWholePid pins the exact-line pid comparison: a stored pid
+// that merely starts with the process's own pid digits must never count as the command.
+func TestKillPodCommandKeepMatchesTheWholePid(t *testing.T) {
+	requireLinux(t)
+	tag := testTag(t, "pid-prefix")
+	// The victim stores its own pid with a trailing digit, so a substring comparison would
+	// call it the command and kill it, while the exact match must spare it.
+	victim := exec.Command("/bin/sh", "-c",
+		fmt.Sprintf(`export %s=%s; export %s="$$9"; exec sleep 30`, execTagEnvName, tag, execPidEnvName))
+	victim.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := victim.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(-victim.Process.Pid, syscall.SIGKILL) })
+	done := make(chan error, 1)
+	go func() { done <- victim.Wait() }()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(tagMatches(t, tag)) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the victim never appeared")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	runKill(t, []string{tag}, true, 10)
+	select {
+	case <-done:
+		t.Fatal("a pid-prefix match was killed as the command")
+	default:
 	}
 }
