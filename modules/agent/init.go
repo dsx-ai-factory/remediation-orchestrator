@@ -13,6 +13,9 @@ import (
 )
 
 func init() {
+	// An empty registration offers agent in onboarding. The form comes
+	// from ModuleConfig and the parser from the constructor below.
+	modules.RegisterModuleDescriptor(ModuleName, modules.ModuleRegistration{})
 	modules.RegisterConstruct(ModuleName, func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		return construct(cfg, l, infra, w)
 	})

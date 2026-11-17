@@ -52,6 +52,32 @@
     "Dependencies": null
   },
   {
+    "ModuleName": "claim",
+    "DisplayName": "Claim",
+    "Description": "Limits how many workflows hold a resource at once",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "claim-enable-durable-claims",
+                "JSONPath": "enable_durable_claims",
+                "Label": "Enable Durable Claims",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Lets workflows take durable claims and complete DPU recovery under them. It is off by default until verified completion and operator recovery are available.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": null
+  },
+  {
     "ModuleName": "history",
     "DisplayName": "History Module",
     "Description": "Issue tracking links for provider and Jira tickets",
@@ -173,6 +199,257 @@
     "Dependencies": null
   },
   {
+    "ModuleName": "llm",
+    "DisplayName": "LLM",
+    "Description": "Chat completions client that scripts and the analysis modules call",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "llm-api-key",
+                "JSONPath": "api_key",
+                "Label": "API Key",
+                "Type": "text",
+                "Placeholder": "e.g. {env:LLM_API_KEY}",
+                "HelpText": "The key the /chat/completions API accepts.",
+                "Required": true
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "llm-base-url",
+                "JSONPath": "base_url",
+                "Label": "Base URL",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The base URL of the /chat/completions API.",
+                "Required": true
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "llm-default-capability",
+                "JSONPath": "default_capability",
+                "Label": "Default Capability",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The capability a request without one uses. It must name one of capabilities when those are set. The default is standard.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "llm-default-model",
+                "JSONPath": "default_model",
+                "Label": "Default Model",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The model a request uses when no capability ladder applies. Required when capabilities is not set.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "llm-temperature",
+                "JSONPath": "temperature",
+                "Label": "Temperature",
+                "Type": "number",
+                "Placeholder": "",
+                "HelpText": "The sampling temperature a request without one uses. Leave it at 0 to use the model's default.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "llm-top-p",
+                "JSONPath": "top_p",
+                "Label": "Top P",
+                "Type": "number",
+                "Placeholder": "",
+                "HelpText": "The nucleus sampling value a request without one uses. Leave it at 0 to use the model's default.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "llm-max-tokens",
+                "JSONPath": "max_tokens",
+                "Label": "Max Tokens",
+                "Type": "number",
+                "Placeholder": "",
+                "HelpText": "Caps the tokens of a response for a request that sets no cap. Leave it blank for no cap.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "llm-reasoning-effort",
+                "JSONPath": "reasoning_effort",
+                "Label": "Reasoning Effort",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "Low, medium, high or minimal, for a request that sets none. The high_reasoning capability always uses high. Leave it blank to use the model's default.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": null
+  },
+  {
+    "ModuleName": "causalgraph",
+    "DisplayName": "Causal Graph",
+    "Description": "Builds causal graphs of workflow runs, with LLM-classified function roles",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "causalgraph-llm-capability",
+                "JSONPath": "llm_capability",
+                "Label": "LLM Capability",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The llm capability that classifies function roles. The default is standard.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "causalgraph-call-path-depth",
+                "JSONPath": "call_path_depth",
+                "Label": "Call Path Depth",
+                "Type": "number",
+                "Placeholder": "",
+                "HelpText": "How many callers of a function its role identity includes. The default is 3.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "causalgraph-role-cache-min-hits",
+                "JSONPath": "role_cache_min_hits",
+                "Label": "Role Cache Min Hits",
+                "Type": "number",
+                "Placeholder": "",
+                "HelpText": "How many times a classified role must repeat before the graph reuses it without asking the llm. The default is 3.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "causalgraph-low-signal-functions",
+                "JSONPath": "low_signal_functions",
+                "Label": "Low Signal Functions",
+                "Type": "text_list",
+                "Placeholder": "",
+                "HelpText": "Function names the graph prunes as noise, added to the built-in list.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "causalgraph-low-signal-subcommands",
+                "JSONPath": "low_signal_subcommands",
+                "Label": "Low Signal Subcommands",
+                "Type": "text_list",
+                "Placeholder": "",
+                "HelpText": "Command subcommands the graph prunes as noise, added to the built-in list.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "causalgraph-low-signal-function-prefixes",
+                "JSONPath": "low_signal_function_prefixes",
+                "Label": "Low Signal Function Prefixes",
+                "Type": "text_list",
+                "Placeholder": "",
+                "HelpText": "Function name prefixes the graph prunes as noise, added to the built-in list.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": [
+      "llm"
+    ]
+  },
+  {
+    "ModuleName": "analysis",
+    "DisplayName": "Analysis",
+    "Description": "LLM summaries of node failure logs and breakfix history",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "analysis-default-capability",
+                "JSONPath": "default_capability",
+                "Label": "Default Capability",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The llm capability analysis requests use. The default is standard.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "analysis-default-model",
+                "JSONPath": "default_model",
+                "Label": "Default Model",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The model analysis requests try first. Leave it blank to use the capability's model ladder.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": [
+      "llm"
+    ]
+  },
+  {
     "ModuleName": "metrics",
     "DisplayName": "Metrics Module",
     "Description": "OpenTelemetry workflow metrics emission. Loaded automatically for every tenant; the table exists so dependents can declare a dependency on it.",
@@ -223,6 +500,149 @@
                 "Type": "checkbox",
                 "Placeholder": "",
                 "HelpText": "Buffer batches in a Temporal session and commit them in a single transaction",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": null
+  },
+  {
+    "ModuleName": "objectstore",
+    "DisplayName": "Object Store",
+    "Description": "Reads, lists and uploads objects in an S3 or GCS bucket",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-backend",
+                "JSONPath": "backend",
+                "Label": "Backend",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "Selects the storage backend: \"s3\" (default) or \"gcs\".",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-access-key-id",
+                "JSONPath": "access_key_id",
+                "Label": "Access Key ID",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The S3 access key. Required for the s3 backend.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-secret-access-key",
+                "JSONPath": "secret_access_key",
+                "Label": "Secret Access Key",
+                "Type": "text",
+                "Placeholder": "e.g. {env:OBJECTSTORE_SECRET_ACCESS_KEY}",
+                "HelpText": "The secret for access_key_id. Required for the s3 backend.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-role-arn",
+                "JSONPath": "role_arn",
+                "Label": "Role ARN",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "An IAM role S3 requests run as, assumed with the access key above. Leave it blank to use the access key directly.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-bucket-name",
+                "JSONPath": "bucket_name",
+                "Label": "Bucket Name",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The bucket the module reads and writes.",
+                "Required": true
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-base-endpoint",
+                "JSONPath": "base_endpoint",
+                "Label": "Base Endpoint",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The URL of the S3 service. Required for the s3 backend.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-region",
+                "JSONPath": "region",
+                "Label": "Region",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The S3 region of the bucket. Leave it blank to use auto, unless role_arn is set, which needs it.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-disable-integrity-protections",
+                "JSONPath": "disable_integrity_protections",
+                "Label": "Disable Integrity Protections",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Limits the S3 client's request and response checksums to the operations that require them, for S3-compatible stores that reject them.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-signer-service-account-email",
+                "JSONPath": "signer_service_account_email",
+                "Label": "Signer Service Account Email",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The service account that signs GCS URLs. For the gcs backend only.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "objectstore-credentials-file",
+                "JSONPath": "credentials_file",
+                "Label": "Credentials File",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "Optionally scopes GCS authentication to this module instead of changing process-wide Google application credentials. For the gcs backend only, as an absolute path.",
                 "Required": false
               }
             ]
@@ -528,6 +948,15 @@
       }
     ],
     "Dependencies": null
+  },
+  {
+    "ModuleName": "validation",
+    "DisplayName": "Validation",
+    "Description": "Aggregates node validation results into a report file",
+    "FieldGroups": null,
+    "Dependencies": [
+      "objectstore"
+    ]
   },
   {
     "ModuleName": "kubernetes",
@@ -1150,6 +1579,86 @@
     ]
   },
   {
+    "ModuleName": "agent",
+    "DisplayName": "Agent",
+    "Description": "LLM agent workflows that pick and run tools to resolve a node",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "agent-default-capability",
+                "JSONPath": "default_capability",
+                "Label": "Default Capability",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The llm capability agent requests use. The default is standard.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "agent-default-model",
+                "JSONPath": "default_model",
+                "Label": "Default Model",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The model agent requests try first. Leave it blank to use the capability's model ladder.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "agent-max-iterations",
+                "JSONPath": "max_iterations",
+                "Label": "Max Iterations",
+                "Type": "number",
+                "Placeholder": "",
+                "HelpText": "Caps the reasoning iterations of one agent run. The default is 20 and the most is 50.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "agent-require-approval",
+                "JSONPath": "require_approval",
+                "Label": "Require Approval",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Makes an agent wait for an operator to approve a tool call. A registered tool still runs without approval unless it is marked approval_required, which is off by default.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "agent-workflow-timeout",
+                "JSONPath": "workflow_timeout",
+                "Label": "Workflow Timeout",
+                "Type": "duration",
+                "Placeholder": "",
+                "HelpText": "How long one agent run may take, as a duration such as 4h. The default is 4h.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": [
+      "llm"
+    ]
+  },
+  {
     "ModuleName": "featureflags",
     "DisplayName": "Feature Flags Module",
     "Description": "Feature flag toggles for runtime behavior",
@@ -1209,6 +1718,36 @@
       }
     ],
     "Dependencies": null
+  },
+  {
+    "ModuleName": "filetransfer",
+    "DisplayName": "File Transfer",
+    "Description": "Uploads files from nodes to an object store",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "filetransfer-objectstore-module",
+                "JSONPath": "objectstore_module",
+                "Label": "Object Store Module",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "Selects a configured objectstore module, objectstore or one named objectstore_\u003cname\u003e. The default is objectstore.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": [
+      "command",
+      "ssh",
+      "objectstore"
+    ]
   },
   {
     "ModuleName": "enroot",
@@ -1487,6 +2026,188 @@
       "command",
       "noderegistry"
     ]
+  },
+  {
+    "ModuleName": "bcm",
+    "DisplayName": "BCM",
+    "Description": "Reads and controls nodes through Base Command Manager",
+    "FieldGroups": [
+      {
+        "Label": "",
+        "Rows": [
+          {
+            "Fields": [
+              {
+                "ID": "bcm-url",
+                "JSONPath": "url",
+                "Label": "URL",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The URL to the BCM service running on the BCM head node, as accessible to the Remediation Orchestrator service installed in the same data center.",
+                "Required": true
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-cert-file",
+                "JSONPath": "cert_file",
+                "Label": "Cert File",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The path to the certificate file for the BCM service.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-cert-key-file",
+                "JSONPath": "cert_key_file",
+                "Label": "Cert Key File",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The path to the key file for the BCM service.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-disable-ssl-verification",
+                "JSONPath": "disable_ssl_verification",
+                "Label": "Disable SSL Verification",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "A flag to disable SSL verification for the BCM service.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-use-ssh-tunnel",
+                "JSONPath": "use_ssh_tunnel",
+                "Label": "Use SSH Tunnel",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Routes BCM RPC traffic through an SSH tunnel. The ssh module must be configured too.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-ssh-tunnel-host",
+                "JSONPath": "ssh_tunnel_host",
+                "Label": "SSH Tunnel Host",
+                "Type": "text",
+                "Placeholder": "",
+                "HelpText": "The host to tunnel through when use_ssh_tunnel is enabled. If empty, the SSH module's configured jumpbox is used for backward compatibility.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-poll-oci-nodes-interval",
+                "JSONPath": "poll_oci_nodes_interval",
+                "Label": "Poll OCI Nodes Interval",
+                "Type": "duration",
+                "Placeholder": "",
+                "HelpText": "How often to poll for OCI nodes, as a duration such as 10m. Leave it blank to turn the poller off.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-enable-oci-compute-integration",
+                "JSONPath": "enable_oci_compute_integration",
+                "Label": "Enable OCI Compute Integration",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Enables integration with the OCI compute module for health checks. When enabled, the BCM module will use OCI compute module to filter nodes based on compute host health.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-max-available-oci-nodes-to-defer-to-rack-scaleup",
+                "JSONPath": "max_available_oci_nodes_to_defer_to_rack_scaleup",
+                "Label": "Max Available OCI Nodes To Defer To Rack Scaleup",
+                "Type": "number",
+                "Placeholder": "",
+                "HelpText": "The maximum number of available OCI nodes that can be processed before deferring to rack scaleup. Racks with more than this number of healthy and available compute hosts will be ignored as they'll be scaled up by SRE through rack scaleup. The default is 14.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-requests-per-second",
+                "JSONPath": "requests_per_second",
+                "Label": "Requests Per Second",
+                "Type": "number",
+                "Placeholder": "",
+                "HelpText": "The rate limit for BCM requests when the bcm_rate_limiter feature flag is enabled. Applies to rate-limited BCM operations (e.g. get_server_status). Default is 2.0. Set to 0 to use the default.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-enable-oci-fabric-discovery-schedule",
+                "JSONPath": "enable_oci_fabric_discovery_schedule",
+                "Label": "Enable OCI Fabric Discovery Schedule",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Enables the scheduled workflow that discovers unregistered OCI GPU memory fabrics and persists them to the CSP discovered domains store. Requires enable_oci_compute_integration to be set.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-oci-fabric-discovery-interval",
+                "JSONPath": "oci_fabric_discovery_interval",
+                "Label": "OCI Fabric Discovery Interval",
+                "Type": "duration",
+                "Placeholder": "",
+                "HelpText": "The interval between discovery runs (e.g. \"15m\", \"1h\"). Required when enable_oci_fabric_discovery_schedule is set.",
+                "Required": false
+              }
+            ]
+          },
+          {
+            "Fields": [
+              {
+                "ID": "bcm-slurm-config-frozen",
+                "JSONPath": "slurm_config_frozen",
+                "Label": "Slurm Config Frozen",
+                "Type": "checkbox",
+                "Placeholder": "",
+                "HelpText": "Reports slurm.conf as frozen without asking BCM, for clusters that freeze it in a way BCM's file write status does not show.",
+                "Required": false
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "Dependencies": null
   },
   {
     "ModuleName": "gcp",

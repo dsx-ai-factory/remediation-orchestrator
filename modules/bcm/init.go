@@ -16,6 +16,9 @@ import (
 )
 
 func init() {
+	// An empty registration offers bcm in onboarding. The form comes
+	// from ModuleConfig and the parser from the constructor below.
+	modules.RegisterModuleDescriptor("bcm", modules.ModuleRegistration{})
 	modules.RegisterConstruct("bcm", func(cfg *ModuleConfig, l *modules.Loader, infra modules.Infra, w worker.Worker) (scriptrt.Module, error) {
 		return newModuleFromConfig(cfg, "bcm", l, infra, w)
 	})
