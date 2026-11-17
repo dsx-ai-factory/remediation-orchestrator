@@ -3,7 +3,7 @@
 Unavailable for public use. These contributor instructions assume existing
 operator-provided validators, tools, and services; they do not supply a complete
 public screening setup. See the [module catalog](../../MODULES.md#screentest)
-for the explicit lifecycle and prerequisites.
+for the effective lifecycle and prerequisites.
 
 Use a local Remediation Orchestrator instance to develop validators and inspect
 Screen Test workflows and reports. Inventory seeding and report-result ingestion

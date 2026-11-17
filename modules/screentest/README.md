@@ -1,6 +1,6 @@
 # Screen Test Automation
 
-Unavailable for public use. This source does not provide a complete external screening setup. Read the [module catalog](../../MODULES.md#screentest) for the explicit lifecycle and prerequisites. The following reference describes existing operator integrations; it is not a public onboarding path.
+Unavailable for public use. This source does not provide a complete external screening setup. Read the [module catalog](../../MODULES.md#screentest) for the effective lifecycle and prerequisites. The following reference describes existing operator integrations; it is not a public onboarding path.
 
 ## Existing operator integration
 
