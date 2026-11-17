@@ -1642,13 +1642,8 @@ func TestListPods(t *testing.T) {
 		}
 		now := metaV1.Now()
 		terminating := &coreV1.Pod{
-			ObjectMeta: metaV1.ObjectMeta{
-				Name: "terminating-pod", Namespace: "probe",
-				DeletionTimestamp: &now,
-				// the fake clientset deletes a pod with no finalizer outright
-				Finalizers: []string{"test.nvidia.com/hold"},
-			},
-			Status: running,
+			ObjectMeta: metaV1.ObjectMeta{Name: "terminating-pod", Namespace: "probe", DeletionTimestamp: &now},
+			Status:     running,
 		}
 		readyPod := &coreV1.Pod{ObjectMeta: metaV1.ObjectMeta{Name: "ready-pod", Namespace: "probe"}, Status: running}
 		unreadyPod := &coreV1.Pod{ObjectMeta: metaV1.ObjectMeta{Name: "unready-pod", Namespace: "probe"}, Status: notReady}

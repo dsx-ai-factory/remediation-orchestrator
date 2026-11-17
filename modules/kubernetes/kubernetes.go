@@ -1787,6 +1787,8 @@ type SessionPodDetail struct {
 	RunID      string
 	Image      string
 	CreatedAt  time.Time
+	Ready      bool
+	Deleting   bool
 }
 
 func (s *SessionPodDetail) Attrs() scriptrt.StarDict {
@@ -1800,6 +1802,8 @@ func (s *SessionPodDetail) Attrs() scriptrt.StarDict {
 		"run_id":      scriptrt.MakeStarValue("Temporal workflow run ID.", s.RunID),
 		"image":       scriptrt.MakeStarValue("Container image.", s.Image),
 		"created_at":  scriptrt.MakeStarValue("Pod creation timestamp.", s.CreatedAt),
+		"ready":       scriptrt.MakeStarValue("True when the pod's Ready condition is True. A Running pod with a failing readiness probe is not ready.", s.Ready),
+		"deleting":    scriptrt.MakeStarValue("True when the pod is terminating (deletion timestamp set). A terminating pod keeps phase Running until its containers stop.", s.Deleting),
 	}
 }
 
@@ -1857,17 +1861,21 @@ func (l *PodList) Attrs() scriptrt.StarDict {
 	}
 }
 
+// podReady reports whether the pod's Ready condition is True. An absent
+// condition or Unknown status reads as not ready.
+func podReady(p *coreV1.Pod) bool {
+	for _, condition := range p.Status.Conditions {
+		if condition.Type == coreV1.PodReady {
+			return condition.Status == coreV1.ConditionTrue
+		}
+	}
+	return false
+}
+
 func podDetailFromPod(p *coreV1.Pod) *PodDetail {
 	image := ""
 	if len(p.Spec.Containers) > 0 {
 		image = p.Spec.Containers[0].Image
-	}
-	ready := false
-	for _, condition := range p.Status.Conditions {
-		if condition.Type == coreV1.PodReady {
-			ready = condition.Status == coreV1.ConditionTrue
-			break
-		}
 	}
 	return &PodDetail{
 		Name:      p.Name,
@@ -1877,7 +1885,7 @@ func podDetailFromPod(p *coreV1.Pod) *PodDetail {
 		Image:     image,
 		Labels:    p.Labels,
 		CreatedAt: p.CreationTimestamp.Time,
-		Ready:     ready,
+		Ready:     podReady(p),
 		Deleting:  p.DeletionTimestamp != nil,
 	}
 }
@@ -1897,6 +1905,8 @@ func sessionPodDetailFromPod(p *coreV1.Pod) *SessionPodDetail {
 		RunID:      p.Annotations["maestro.nvidia.com/run-id"],
 		Image:      image,
 		CreatedAt:  p.CreationTimestamp.Time,
+		Ready:      podReady(p),
+		Deleting:   p.DeletionTimestamp != nil,
 	}
 }
 
