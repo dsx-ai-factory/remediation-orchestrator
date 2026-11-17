@@ -135,13 +135,13 @@ WHERE extname IN ('pgcrypto', 'citext', 'btree_gist', 'btree_gin');
 1. Create a dedicated namespace and choose its workflow-retention period.
 2. Create these namespace-scoped custom search attributes as `Keyword` values:
 
-| Attribute | Type |
-| --- | --- |
-| `CreatedBy` | `Keyword` |
-| `ScriptWorkflowName` | `Keyword` |
-| `Hostname` | `Keyword` |
-| `ClusterID` | `Keyword` |
-| `TenantUUID` | `Keyword` |
+   | Attribute | Type |
+   | --- | --- |
+   | `CreatedBy` | `Keyword` |
+   | `ScriptWorkflowName` | `Keyword` |
+   | `Hostname` | `Keyword` |
+   | `ClusterID` | `Keyword` |
+   | `TenantUUID` | `Keyword` |
 
 Both are one-time operations performed with the
 [Temporal CLI](https://docs.temporal.io/cli) by an operator with namespace
