@@ -1680,9 +1680,13 @@ func TestListPods(t *testing.T) {
 			if !known {
 				t.Fatalf("listPods() returned unexpected pod %q", p.Name)
 			}
-			if !maps.Equal(p.Conditions, expected.conditions) || p.Deleting != expected.deleting {
-				t.Fatalf("pod %q conditions=%v deleting=%v, want conditions=%v deleting=%v",
-					p.Name, p.Conditions, p.Deleting, expected.conditions, expected.deleting)
+			deleting := p.DeletionTimestamp != nil
+			if !maps.Equal(p.Conditions, expected.conditions) || deleting != expected.deleting {
+				t.Fatalf("pod %q conditions=%v deletion_timestamp=%v, want conditions=%v deleting=%v",
+					p.Name, p.Conditions, p.DeletionTimestamp, expected.conditions, expected.deleting)
+			}
+			if deleting && !p.DeletionTimestamp.Equal(now.Time) {
+				t.Fatalf("pod %q deletion_timestamp=%v, want %v", p.Name, p.DeletionTimestamp, now.Time)
 			}
 		}
 	})
