@@ -43,6 +43,12 @@ func (mc BaseModuleConfig) Validate() error {
 	if mc.Region == "" {
 		return errors.New("region is required")
 	}
+	if mc.Fingerprint == "" {
+		return errors.New("fingerprint is required")
+	}
+	if mc.PrivateKeyFilePath == "" {
+		return errors.New("private_key_file_path is required")
+	}
 
 	return nil
 }
