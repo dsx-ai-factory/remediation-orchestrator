@@ -188,6 +188,7 @@ jobs:
       contents: read
     environment:
       name: ${{ github.event_name == 'workflow_dispatch' && inputs.target == 'production' && 'docs-production' || 'docs-preview' }}
+      url: ${{ steps.publish.outputs.url }}
     env:
       FERN_NO_VERSION_REDIRECTION: "true"
     steps:
@@ -244,9 +245,11 @@ jobs:
 
       # No generator, OIDC identity, or private disclosure catalog exists in this job.
       - name: Publish
+        id: publish
         working-directory: site
         env:
           DOCS_TARGET: ${{ inputs.target || 'preview' }}
+          DOCS_URL: ${{ inputs.target == 'production' && 'https://docs.nvidia.com/remediation-orchestrator' || 'https://nvidia-authed-preview-remediation-orchestrator-staging.docs.buildwithfern.com/remediation-orchestrator' }}
           FERN_TOKEN: ${{ secrets[inputs.target == 'production' && 'FERN_TOKEN' || 'FERN_TOKEN_AUTHED'] }}
         run: |
           set -euo pipefail
@@ -256,3 +259,5 @@ jobs:
           else
             fern generate --docs --preview --id remediation-orchestrator-staging --no-prompt
           fi
+          printf 'url=%s\n' "$DOCS_URL" >> "$GITHUB_OUTPUT"
+          printf '[Open documentation](%s)\n' "$DOCS_URL" >> "$GITHUB_STEP_SUMMARY"
