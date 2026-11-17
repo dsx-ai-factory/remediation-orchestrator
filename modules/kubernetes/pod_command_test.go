@@ -6,6 +6,7 @@ package kubernetes
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -30,6 +31,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/secrets"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 func TestExecutorPodKeepsArgumentsLiteral(t *testing.T) {
@@ -752,6 +754,7 @@ func TestKillPriorAttemptsBoundsTheSweep(t *testing.T) {
 		oldest = execAttemptTag(prior)
 		activities.killPriorAttempts(ctx, restCfg, clientset, execInPodArgs{
 			ClusterName: "test", Namespace: "default", PodName: "example", Container: "executor",
+			KeepDescendantsAlive: true,
 		}, info)
 		return nil
 	}
@@ -766,6 +769,9 @@ func TestKillPriorAttemptsBoundsTheSweep(t *testing.T) {
 	}
 	if len(argvs) != 1 {
 		t.Fatalf("sweep sent %d kill execs, want one", len(argvs))
+	}
+	if argvs[0][4] != "true" {
+		t.Fatalf("kill argv keep flag = %q, want the args' keep_descendants_alive", argvs[0][4])
 	}
 	// argv = sh, -c, script, sh, keep, grace, pid env name, then the tags
 	if got, want := len(argvs[0])-7, maxSweptPriorAttempts; got != want {
@@ -975,5 +981,50 @@ func TestKillPodCommandKeepMatchesTheWholePid(t *testing.T) {
 	case <-done:
 		t.Fatal("a pid-prefix match was killed as the command")
 	default:
+	}
+}
+
+// TestExecInPodBindingPropagatesTheKillOptions drives the real Starlark builtin and proves
+// the two kill options survive the trip: keep_descendants_alive lands in the activity args,
+// and maximum_attempts caps Temporal's retries for the call.
+func TestExecInPodBindingPropagatesTheKillOptions(t *testing.T) {
+	t.Parallel()
+
+	var captured execInPodArgs
+	attempts := 0
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(
+		func(_ context.Context, args execInPodArgs) (*execInPodResult, error) {
+			captured = args
+			attempts++
+			return nil, errors.New("transient")
+		},
+		activity.RegisterOptions{Name: ModuleName + "/exec_in_pod"},
+	)
+	module := &Module{
+		config: &ModuleConfig{ClusterNames: []string{"cluster-a"}},
+		execInPodFn: temporalutil.NewExecuteActivityFunc[execInPodArgs, execInPodResult](
+			ModuleName, "exec_in_pod", nil, temporalutil.DefaultFastTimeout,
+		),
+	}
+	runtime, session := nodeMutationScript(t, module, `
+    handle = kubernetes.tenant_pod_handle("veracity", "veracity-home-0")
+    kubernetes.exec_in_pod(handle, "true", maximum_attempts = 1, keep_descendants_alive = True)
+`)
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		return executeNodeMutationScript(ctx, runtime, session)
+	})
+	if err := env.GetWorkflowError(); err == nil {
+		t.Fatal("workflow error = nil, want the activity's error after one attempt")
+	}
+	if attempts != 1 {
+		t.Fatalf("activity attempts = %d, want maximum_attempts = 1 to cap retries", attempts)
+	}
+	if !captured.KeepDescendantsAlive {
+		t.Fatal("keep_descendants_alive = True never reached the activity args")
+	}
+	if captured.PodName != "veracity-home-0" || captured.ClusterName != "cluster-a" {
+		t.Fatalf("activity args target = %#v", captured)
 	}
 }
