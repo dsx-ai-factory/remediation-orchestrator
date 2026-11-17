@@ -142,28 +142,14 @@ def prepare(api, tag):
     if not candidates:
         raise ValueError("stable tag must identify an existing release candidate")
     validate_candidate(api, candidates[0])
-    previous = []
-    for release in api.pages("/releases"):
-        name = release["tag_name"]
-        if release["draft"] or release["prerelease"] or not TAG.fullmatch(name):
-            continue
-        base, number = parse_tag(name)
-        if number is None and tuple(map(int, base.split("."))) < tuple(map(int, version.split("."))):
-            previous_sha = api.ref("tags/" + name)
-            if previous_sha and ancestor(previous_sha, sha):
-                previous.append((tuple(map(int, base.split("."))), name))
-    return {
-        "tag": tag,
-        "version": version,
-        "sha": sha,
-        "previous_tag": max(previous)[1] if previous else "",
-    }
+    return {"tag": tag, "version": version, "sha": sha}
 
 
 def select_candidate(api, tag):
     version, sha = validate_candidate(api, tag)
     if any(r["tag_name"] == "v" + version and not r["draft"] for r in api.pages("/releases")):
         raise ValueError("this version has already been published")
+    custom_notes(version, sha)
     return {"version": version, "sha": sha}
 
 
@@ -178,6 +164,7 @@ def check_candidate(api, tag):
         previous = api.ref(f"tags/v{version}-rc.{rc - 1}")
         if not previous or not ancestor(previous, result["sha"]):
             raise ValueError("RC tags must be sequential and follow the previous candidate")
+    custom_notes(version, result["sha"], required=False)
     for workflow in (
         "ci.yml",
         "helm.yml",
@@ -189,6 +176,55 @@ def check_candidate(api, tag):
     ):
         api.request("POST", f"/actions/workflows/{workflow}/dispatches", {"ref": tag})
     return result
+
+
+def custom_notes(version, sha, *, required=True):
+    """Read this version's notes; early candidates may omit the file."""
+    parse_tag("v" + version)
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("release notes require the approved commit SHA")
+    path = f"release-notes/v{version}.md"
+    entry = git("ls-tree", sha, "--", path)
+    if not entry:
+        if required:
+            raise ValueError(f"{path} is required in the approved candidate")
+        return None
+    if entry.split()[0] not in ("100644", "100755") or entry.split()[1] != "blob":
+        raise ValueError(f"{path} must be a regular Markdown file")
+    notes = git("show", f"{sha}:{path}")
+    if not notes:
+        raise ValueError(f"{path} must not be empty")
+    if re.search(r"^#{1,6}\s+(?:Project lifecycle|Promotion)\s*#*\s*$", notes, re.MULTILINE | re.IGNORECASE):
+        raise ValueError(f"{path} must omit the automatic Project lifecycle and Promotion sections")
+    return notes
+
+
+def release_notes(api, tag, expected_sha, output):
+    """Compose one complete body before stable-tag creation or publication."""
+    selected = select_candidate(api, tag)
+    version, sha = selected["version"], selected["sha"]
+    if not expected_sha or sha != expected_sha:
+        raise ValueError("candidate changed after it was selected for promotion")
+    notes = custom_notes(version, sha)
+    lifecycle = (
+        "### Project lifecycle\n\n"
+        "Remediation Orchestrator is Experimental and intended for evaluation.\n"
+        "Interfaces, configuration, and behavior may change incompatibly."
+    )
+    run_url = f"{os.environ['GITHUB_SERVER_URL']}/{api.repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    body = (
+        f"{lifecycle}\n\n{notes}\n\n### Promotion\n\n"
+        f"- Approved release candidate: `{tag}`\n"
+        f"- Approved source revision: `{sha}`\n"
+        f"- Promotion run: {run_url}\n"
+    )
+    # The pinned publication action truncates JavaScript strings at this size.
+    # Count UTF-16 code units so astral characters cannot truncate provenance.
+    if len(body.encode("utf-16-le")) // 2 > 124999:
+        raise ValueError("release notes exceed the publication action's 124999-character limit")
+    output = Path(output).resolve()
+    output.write_text(body)
+    return {"body_path": str(output)}
 
 
 def promote(api, tag, expected_sha):
@@ -276,7 +312,7 @@ def source_sbom(sha, tag, trivy, output):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["check", "select", "promote", "candidate", "sbom"])
+    parser.add_argument("command", choices=["check", "select", "promote", "candidate", "sbom", "notes"])
     args = parser.parse_args()
     api = None if args.command == "sbom" else GitHub()
     tag = os.environ.get("RELEASE_TAG", "")
@@ -286,6 +322,8 @@ def main():
         result = select_candidate(api, tag)
     elif args.command == "promote":
         result = promote(api, tag, os.environ.get("APPROVED_SHA", ""))
+    elif args.command == "notes":
+        result = release_notes(api, tag, os.environ.get("APPROVED_SHA", ""), os.environ["NOTES_OUTPUT"])
     elif args.command == "sbom":
         result = source_sbom(os.environ["APPROVED_SHA"], tag, os.environ["TRIVY_PATH"], os.environ["SBOM_OUTPUT"])
     else:

@@ -121,6 +121,38 @@ checks were started, not that they passed. Review outstanding security findings;
 a successful or skipped scan does not establish that there are no findings.
 Checks do not replace QA, and no candidate run publishes a GitHub release.
 
+### Preparing release notes
+
+Every stable release requires `release-notes/vX.Y.Z.md` in the selected
+candidate. For example, `v0.12.0-rc.2` publishes `release-notes/v0.12.0.md`.
+Notes may be drafted and reviewed in any tool; publication reads only the
+committed Markdown file.
+
+1. Copy the finished draft into the version's file. Summarize user-visible
+   changes and any upgrade actions, prerequisites, or known limitations that
+   apply. Use absolute links so references work on the GitHub release page.
+2. Submit the file through the normal reviewed PR process, before the first RC
+   or during release-branch stabilization. Keep earlier versions' files unchanged.
+3. Select an RC that contains the final notes and obtain approval for that
+   revision and its notes. A notes-only commit on the release branch creates
+   another RC, just like a code change.
+4. Run **Release** with that RC tag and `promote=true`, as described below.
+
+Use whatever Markdown headings suit the release. Omit `Project lifecycle` and
+`Promotion`: the workflow adds those sections. Put one-time context in the notes
+itself; for `v0.12.0`, explain that this is the first public release and continues
+the earlier private version sequence.
+
+Candidate checks validate the file when present, before starting the other CI
+workflows. A missing file is allowed during stabilization, but promotion requires
+a nonempty regular file. There is no fallback to generated notes. The complete
+release body must fit the publication action's 124999 UTF-16 code-unit limit;
+oversized bodies fail before stable-tag creation.
+
+Later edits on `main` or a newer release-branch tip do not change the selected
+RC's notes. To revise them before publication, commit the edit and approve a new
+RC; never move an existing tag.
+
 ### Final Publication
 
 Run **Release** from the default branch with `tag=vX.Y.Z-rc.N` and `promote=true`.
@@ -133,14 +165,19 @@ rejects a moved tag or an already published version. It creates stable tag
 `vX.Y.Z` at that exact SHA, never at an implicitly selected branch tip.
 
 The GitHub release contains source archives, a CycloneDX source dependency SBOM,
-and generated notes since the previous stable ancestor release. Its Promotion
-section records the approved RC tag, source SHA, and promotion-run URL. See
+and the selected version's notes. The workflow reads the notes from the approved
+source SHA and prepares the complete body before creating the stable tag.
+Trusted workflow helpers come from the default branch. The body includes an
+Experimental project notice and a Promotion section recording the approved RC
+tag, source SHA, and promotion-run URL. See
 [SECURITY.md](SECURITY.md#release-dependency-sbom) for the SBOM's coverage.
 
 SBOM generation uses an archive of the approved commit and must succeed before
 the stable tag is created. The release remains a draft until the SBOM upload
 succeeds. If upload or publication fails, rerun the workflow with the same RC
-to finish publishing the draft.
+to finish publishing the draft. Retries read the notes from the same approved
+revision and replace the draft body without appending duplicate sections. The
+promotion-run URL identifies the attempt that publishes the release.
 
 ## Which Version Should I Use?
 
