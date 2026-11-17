@@ -355,7 +355,7 @@ Example configuration:
 ```toml
 [modules.agent]
 max_iterations = 50
-workflow_timeout = "6H"
+workflow_timeout = "6h"
 ```
 
 Defaults from `ModuleConfig`:

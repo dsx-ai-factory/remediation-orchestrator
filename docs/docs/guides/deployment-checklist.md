@@ -94,15 +94,16 @@ through group membership and verify the mappings before broader access.
    GRANT CONNECT ON DATABASE maestro TO maestro;
    ```
 
-2. Install the `pgcrypto`, `citext`, and `btree_gist`
+2. Install the `pgcrypto`, `citext`, `btree_gist`, and `btree_gin`
    [extensions](https://www.postgresql.org/docs/current/contrib.html). All
-   three ship with standard PostgreSQL distributions, so this is three
+   four ship with standard PostgreSQL distributions, so this is four
    statements run as an administrator connected to the new database:
 
    ```sql
    CREATE EXTENSION IF NOT EXISTS pgcrypto;
    CREATE EXTENSION IF NOT EXISTS citext;
    CREATE EXTENSION IF NOT EXISTS btree_gist;
+   CREATE EXTENSION IF NOT EXISTS btree_gin;
    ```
 
    Pre-installing them as an administrator means the `maestro` role never
@@ -121,12 +122,12 @@ through group membership and verify the mappings before broader access.
    with periodic base backups is standard PostgreSQL practice for
    point-in-time recovery.
 
-**Pass condition:** the `maestro` role connects and the three extensions are
+**Pass condition:** the `maestro` role connects and the four extensions are
 present:
 
 ```sql
 SELECT extname FROM pg_extension
-WHERE extname IN ('pgcrypto', 'citext', 'btree_gist');
+WHERE extname IN ('pgcrypto', 'citext', 'btree_gist', 'btree_gin');
 ```
 
 ## 2. Provision Temporal
