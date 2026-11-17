@@ -315,10 +315,11 @@ environment. This is a deployment configuration change, separate from the script
 Tokens are short-lived, so mint a fresh one and cache it until it expires rather than
 requesting one per event.
 
-For quick manual testing, you can also copy a ready-to-use token from the Remediation Orchestrator UI's
-Debug -> Auth page instead of minting one. That token is tied
-to your own session and expires within the hour, so use it for one-off `curl` checks,
-not for a standing integration.
+For quick manual testing, you can also copy a ready-to-use token from the
+**Profile** page in the Remediation Orchestrator UI (user menu, then **Profile**)
+instead of minting one. The page also shows when the token expires and a sample
+`curl` command. The token is tied to your own session, so use it for one-off
+`curl` checks, not for a standing integration.
 
 ## Where To Go Next
 
