@@ -1828,6 +1828,8 @@ type PodDetail struct {
 	Image     string
 	Labels    map[string]string
 	CreatedAt time.Time
+	Ready     bool
+	Deleting  bool
 }
 
 func (p *PodDetail) Attrs() scriptrt.StarDict {
@@ -1839,6 +1841,8 @@ func (p *PodDetail) Attrs() scriptrt.StarDict {
 		"image":      scriptrt.MakeStarValue("Container image.", p.Image),
 		"labels":     scriptrt.MakeStarValue("The pod's labels.", p.Labels),
 		"created_at": scriptrt.MakeStarValue("Pod creation timestamp.", p.CreatedAt),
+		"ready":      scriptrt.MakeStarValue("True when the pod's Ready condition is True. A Running pod with a failing readiness probe is not ready.", p.Ready),
+		"deleting":   scriptrt.MakeStarValue("True when the pod is terminating (deletion timestamp set). A terminating pod keeps phase Running until its containers stop.", p.Deleting),
 	}
 }
 
@@ -1858,6 +1862,13 @@ func podDetailFromPod(p *coreV1.Pod) *PodDetail {
 	if len(p.Spec.Containers) > 0 {
 		image = p.Spec.Containers[0].Image
 	}
+	ready := false
+	for _, condition := range p.Status.Conditions {
+		if condition.Type == coreV1.PodReady {
+			ready = condition.Status == coreV1.ConditionTrue
+			break
+		}
+	}
 	return &PodDetail{
 		Name:      p.Name,
 		Namespace: p.Namespace,
@@ -1866,6 +1877,8 @@ func podDetailFromPod(p *coreV1.Pod) *PodDetail {
 		Image:     image,
 		Labels:    p.Labels,
 		CreatedAt: p.CreationTimestamp.Time,
+		Ready:     ready,
+		Deleting:  p.DeletionTimestamp != nil,
 	}
 }
 

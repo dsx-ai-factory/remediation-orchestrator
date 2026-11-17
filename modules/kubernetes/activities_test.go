@@ -1627,6 +1627,62 @@ func TestListPods(t *testing.T) {
 			t.Fatalf("field selector = %q, want %q", gotFields, "spec.nodeName=node-a")
 		}
 	})
+
+	// Phase Running alone proves neither readiness nor liveness: a pod with a
+	// failing readiness probe and a terminating pod both keep the phase, so
+	// the detail must carry both facts for resolvers picking among matches.
+	t.Run("ready and deleting reflect conditions and the deletion timestamp", func(t *testing.T) {
+		running := coreV1.PodStatus{
+			Phase:      coreV1.PodRunning,
+			Conditions: []coreV1.PodCondition{{Type: coreV1.PodReady, Status: coreV1.ConditionTrue}},
+		}
+		notReady := coreV1.PodStatus{
+			Phase:      coreV1.PodRunning,
+			Conditions: []coreV1.PodCondition{{Type: coreV1.PodReady, Status: coreV1.ConditionFalse}},
+		}
+		now := metaV1.Now()
+		terminating := &coreV1.Pod{
+			ObjectMeta: metaV1.ObjectMeta{
+				Name: "terminating-pod", Namespace: "probe",
+				DeletionTimestamp: &now,
+				// the fake clientset deletes a pod with no finalizer outright
+				Finalizers: []string{"test.nvidia.com/hold"},
+			},
+			Status: running,
+		}
+		readyPod := &coreV1.Pod{ObjectMeta: metaV1.ObjectMeta{Name: "ready-pod", Namespace: "probe"}, Status: running}
+		unreadyPod := &coreV1.Pod{ObjectMeta: metaV1.ObjectMeta{Name: "unready-pod", Namespace: "probe"}, Status: notReady}
+		noConditions := &coreV1.Pod{ObjectMeta: metaV1.ObjectMeta{Name: "bare-pod", Namespace: "probe"}}
+		a := &Activities{
+			allowedClusterNames: newAllowedClusterNames([]string{"alpha"}),
+			clientsetFactory: func(string) (kubernetes.Interface, error) {
+				return fake.NewSimpleClientset(terminating, readyPod, unreadyPod, noConditions), nil
+			},
+		}
+		result, err := a.listPods(t.Context(), listPodsArgs{ClusterName: "alpha", Namespace: "probe", Limit: 100})
+		if err != nil {
+			t.Fatalf("listPods() error = %v", err)
+		}
+		want := map[string]struct{ ready, deleting bool }{
+			"ready-pod":       {ready: true},
+			"unready-pod":     {},
+			"bare-pod":        {},
+			"terminating-pod": {ready: true, deleting: true},
+		}
+		if len(result.Pods) != len(want) {
+			t.Fatalf("listPods() returned %d pods, want %d", len(result.Pods), len(want))
+		}
+		for _, p := range result.Pods {
+			expected, known := want[p.Name]
+			if !known {
+				t.Fatalf("listPods() returned unexpected pod %q", p.Name)
+			}
+			if p.Ready != expected.ready || p.Deleting != expected.deleting {
+				t.Fatalf("pod %q ready=%v deleting=%v, want ready=%v deleting=%v",
+					p.Name, p.Ready, p.Deleting, expected.ready, expected.deleting)
+			}
+		}
+	})
 }
 
 func TestListCRsPages(t *testing.T) {
