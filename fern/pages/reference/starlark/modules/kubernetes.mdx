@@ -265,20 +265,22 @@ Get details about a pod.
 
 ## exec_in_pod
 
-<StarlarkMember signature="kubernetes.exec_in_pod(pod, command, args?, timeout?, env?, container?)">
-Execute a command in a running pod. Returns stdout, stderr, and exit code.
+<StarlarkMember signature="kubernetes.exec_in_pod(pod, command, args?, timeout?, env?, container?, maximum_attempts?, keep_descendants_alive?)">
+Execute a command in a running pod. Returns stdout, stderr, and exit code. Nothing is written in the pod: the kill finds the command through a tag in its environment (a command that scrubs its environment escapes it), and needs grep in the container image, plus tr when keep\_descendants\_alive is set.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="pod" type="kubernetes.PodHandle">The PodHandle from create\_pod or pod\_handle.</StarlarkParam>
 <StarlarkParam name="command" type="string">The command to execute.</StarlarkParam>
 <StarlarkParam name="args" type="list[string]" optional>Literal arguments to append to the command; shell syntax belongs in command.</StarlarkParam>
-<StarlarkParam name="timeout" type="string" optional>Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m.</StarlarkParam>
+<StarlarkParam name="timeout" type="string" optional>Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m. Counts from the first attempt's schedule across retries; expiry kills the command in the pod.</StarlarkParam>
 <StarlarkParam name="env" type="dict[string:string]" optional>Environment variables as a dict. Values may use \{secret:NAME\} placeholders. Names must be shell identifiers.</StarlarkParam>
 <StarlarkParam name="container" type="string" optional>Container to exec into. Defaults to 'executor', the create\_pod container name.</StarlarkParam>
+<StarlarkParam name="maximum_attempts" type="int" optional>Maximum Temporal activity attempts. Zero keeps the module default of retrying until the timeout; one disables retries. Each retry kills what the previous attempt left running, then re-runs the whole command.</StarlarkParam>
+<StarlarkParam name="keep_descendants_alive" type="bool" optional>On every kill this call issues (timeout, retry sweep, failure cleanup), signal only the command itself and leave processes it spawned running, including runs it detached into their own sessions. By default a kill takes the command's whole process group when the image has setsid, otherwise only the tagged processes.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
-<StarlarkParam name="result" type="kubernetes.ExecResult">ExecResult with exit\_code, stdout, and stderr.</StarlarkParam>
+<StarlarkParam name="result" type="kubernetes.ExecResult">ExecResult with exit\_code, stdout, stderr, stdout\_truncated, and stderr\_truncated.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>

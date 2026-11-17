@@ -171,7 +171,7 @@ Append to the E2E touchless pipeline eligible-node filter.
 <StarlarkParams label="Parameters">
 <StarlarkParam name="node_id_filter" type="string">Non-empty Slurm node-list filter to append, e.g. node\[001-018\].</StarlarkParam>
 <StarlarkParam name="reason" type="string" optional>Optional reason for the append.</StarlarkParam>
-<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E. Use "pipeline\_main\_v3\_canary" for the v3 canary.</StarlarkParam>
+<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
@@ -221,7 +221,7 @@ Create E2E touchless domain-threshold overrides.
 <StarlarkParam name="phases" type="list[string]">List of phases this threshold override applies to, e.g. \["MNST", "MRST"\].</StarlarkParam>
 <StarlarkParam name="min_nodes" type="int">Approved minimum viable node count for the listed phases.</StarlarkParam>
 <StarlarkParam name="override_reason" type="string" optional>Optional audit note explaining why the reduced threshold is approved.</StarlarkParam>
-<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod e2e. Use "pipeline\_main\_v3\_canary" for the v3 canary.</StarlarkParam>
+<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod e2e.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
@@ -287,7 +287,7 @@ Create a FixedPhaseConfig for a fixed phase in screen testing
 Read active E2E touchless domain-threshold overrides.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E. Use "pipeline\_main\_v3\_canary" for the v3 canary.</StarlarkParam>
+<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
@@ -328,7 +328,7 @@ Read the E2E touchless per-config dynamic-threshold hw/sw tags for this cluster 
 Read the active eligible-node filter for the E2E touchless pipeline.
 
 <StarlarkParams label="Parameters">
-<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E. Use "pipeline\_main\_v3\_canary" for the v3 canary.</StarlarkParam>
+<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
@@ -554,7 +554,7 @@ Mark E2E touchless domain-threshold overrides as used.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="override_ids" type="list[int]">Override IDs whose domains fully passed the overridden phase.</StarlarkParam>
-<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E. Use "pipeline\_main\_v3\_canary" for the v3 canary.</StarlarkParam>
+<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
@@ -923,7 +923,7 @@ Set the E2E touchless pipeline eligible-node filter.
 <StarlarkParams label="Parameters">
 <StarlarkParam name="node_id_filter" type="string">Slurm node-list filter to store exactly. Empty clears to no eligible nodes; "\*" screens all observed nodes.</StarlarkParam>
 <StarlarkParam name="reason" type="string" optional>Optional reason for the set.</StarlarkParam>
-<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E. Use "pipeline\_main\_v3\_canary" for the v3 canary.</StarlarkParam>
+<StarlarkParam name="pipeline_entrypoint_name" type="string" optional>Pipeline entrypoint to target. Omit for prod E2E.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
