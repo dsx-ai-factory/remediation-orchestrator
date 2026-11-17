@@ -35,7 +35,6 @@ import (
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/util/httpstream"
 	utilvalidation "k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
@@ -198,7 +197,8 @@ func (a *Activities) executeOnNode(ctx context.Context, args executeOnNodeArgs) 
 
 	// Generate a deterministic pod name based on workflow run ID for idempotency.
 	// This ensures that retries find the same pod instead of creating duplicates.
-	podName := fmt.Sprintf("nro-exec-%s", activityInfo.WorkflowExecution.RunID)
+	// The prefix is live state: a retry must compute the name a running pod already has.
+	podName := fmt.Sprintf("maestro-exec-%s", activityInfo.WorkflowExecution.RunID)
 
 	// Check if user timeout has expired (based on when the activity was first scheduled, not this attempt)
 	if args.Timeout > 0 && time.Since(activityInfo.ScheduledTime) > args.Timeout {
@@ -2008,8 +2008,9 @@ const (
 // killablePodStdin is the stdin script for a killable command: it freezes the shell's own pid
 // into the environment, then podEnvScript's exec turns that shell into the command, keeping
 // the pid. So the command's exec-time environment names its own pid, while every descendant
-// inherits the command's pid, which differs from their own. That asymmetry is the only exact
-// way to pick the command out of its tagged relatives with nothing written in the pod.
+// inherits the command's pid, which differs from their own. That asymmetry picks the command
+// out of its tagged relatives with nothing written in the pod. Limits: a command that scrubs
+// its environment escapes the scan, and a spared descendant's child can reuse the pid.
 func killablePodStdin(cmd []string, env map[string]string) string {
 	return "export " + execPidEnvName + "=$$\n" + podEnvScript(cmd, env)
 }
@@ -2023,10 +2024,10 @@ func killablePodStdin(cmd []string, env map[string]string) string {
 // wrapper itself never reads stdin, because a shell reading a script from a pipe may buffer
 // ahead (dash does) and starve a shell that is handed the rest.
 //
-// setsid MUST stay a waited child; never "exec setsid". The wrapper is a process group
-// leader (a container exec always is), and util-linux and busybox setsid fork and exit 0 at
-// once when their caller leads a group, which would end the stream with exit 0 and no output
-// while the command runs on.
+// setsid MUST stay a waited child; never "exec setsid". setsid(1) forks and exits 0 when its
+// own process leads a group. As a waited child it never does; "exec setsid" would hand it the
+// wrapper's leadership (a container exec always leads), ending the stream with exit 0 and no
+// output while the command runs on.
 func killablePodWrapper(tag string) []string {
 	return []string{
 		"/bin/sh", "-c",
@@ -2054,7 +2055,7 @@ var killTaggedProcessesScript string
 func killPodCommand(tags []string, keepDescendantsAlive bool, graceSeconds int) []string {
 	return append([]string{
 		"/bin/sh", "-c", killTaggedProcessesScript, "sh",
-		strconv.FormatBool(keepDescendantsAlive), strconv.Itoa(graceSeconds),
+		strconv.FormatBool(keepDescendantsAlive), strconv.Itoa(graceSeconds), execPidEnvName,
 	}, tags...)
 }
 
@@ -2080,10 +2081,9 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-// expiredUserDeadline says the user timeout fired. The transport reports an expired deadline
-// as an i/o timeout as often as it wraps context.DeadlineExceeded, so the check also reads the
-// context. The clock check keeps the activity's own StartToClose deadline from being
-// mislabelled a user timeout.
+// expiredUserDeadline says the user timeout fired. After expiry, any stream error counts as
+// the timeout (the transport hides the real cause behind i/o timeouts); the clock check only
+// keeps the activity's own StartToClose deadline from being mislabelled a user timeout.
 func expiredUserDeadline(ctx context.Context, err error, userDeadline time.Time) bool {
 	if userDeadline.IsZero() || time.Now().Before(userDeadline) {
 		return false
@@ -2119,7 +2119,8 @@ func (a *Activities) killPodExec(ctx context.Context, restCfg *rest.Config, clie
 		var stdout bytes.Buffer
 		err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr})
 	}
-	if err != nil {
+	// A pod that refuses the exec runs nothing, so there is nothing to report.
+	if err != nil && !commandNeverStarted(err) {
 		activity.GetLogger(ctx).Warn("kill in pod failed; could not confirm the command stopped",
 			"pod", args.PodName, "stderr", truncateFailureReason(stderr.String()), "error", err)
 	}
@@ -2159,7 +2160,7 @@ func (a *Activities) killPriorAttempts(ctx context.Context, restCfg *rest.Config
 // the only handle on it; upstream's own IsHTTPSProxyError does the same.
 func commandNeverStarted(err error) bool {
 	var status *k8serrors.StatusError
-	return httpstream.IsUpgradeFailure(err) || errors.As(err, &status) ||
+	return errors.As(err, &status) ||
 		strings.Contains(err.Error(), "unable to upgrade connection")
 }
 
@@ -2301,7 +2302,9 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 			result.ExitCode = codeErr.Code
 			return result, nil
 		case expiredUserDeadline(ctx, err, userDeadline):
-			a.killPodExec(killCtx, restCfg, clientset, args, []string{tag})
+			if !commandNeverStarted(err) {
+				a.killPodExec(killCtx, restCfg, clientset, args, []string{tag})
+			}
 			if result.Stdout != "" || result.Stderr != "" {
 				// The output rides the log, not the error: ssh.bash's timeout error carries
 				// none, and an error lands in workflow history where it is kept and surfaced.

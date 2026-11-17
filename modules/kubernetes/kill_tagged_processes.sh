@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Kills the exec commands carrying the given attempt tags.
-# Usage: /bin/sh -c <this script> sh <keep_descendants_alive> <grace_seconds> <tag>...
+# Usage: /bin/sh -c <this script> sh <keep_descendants_alive> <grace_seconds> <pid_env_name> <tag>...
 #
 # The scan reads only /proc, so nothing touches a filesystem in the pod. Tags are
 # hex from a hash, so unquoted expansion below is safe. grep and tr are required (tr
@@ -11,17 +11,21 @@
 #
 # This script's own command line carries the marker nro-exec-killer, which is
 # how concurrent killers skip each other.
-for tool in grep tr; do
+keep=$1
+grace=$2
+pidvar=$3
+shift 3
+[ "$#" -eq 0 ] && exit 0
+
+# Only the keep branch splits environ with tr, so a grep-only image keeps the default kill.
+tools=grep
+[ "$keep" = "true" ] && tools="grep tr"
+for tool in $tools; do
 	command -v "$tool" >/dev/null 2>&1 || {
 		echo "cannot kill the exec command: the container image has no $tool" >&2
 		exit 3
 	}
 done
-
-keep=$1
-grace=$2
-shift 2
-[ "$#" -eq 0 ] && exit 0
 patterns=
 for t in "$@"; do patterns="$patterns -e $t"; done
 
@@ -87,10 +91,12 @@ for p in $pids; do
 		# leadership and parentage prove nothing here: a run the command detached into its
 		# own session is a tagged group leader whose parent is gone, exactly like the
 		# command after its wrapper dies. The pid match is a whole line via tr and grep -x,
-		# so pid 12 never matches EXEC_IN_POD_PID=123, and an unreadable environ spares.
-		if ! grep -q -s -F $patterns "/proc/$p/environ" 2>/dev/null; then
+		# so pid 12 never matches a stored 123, and an unreadable environ spares. The dead
+		# killer-marker operand keeps this grep's own argv off a concurrent killer's scan.
+		[ -r "/proc/$p/environ" ] || continue
+		if ! grep -q -s -F $patterns "/proc/$p/environ" /proc/nro-exec-killer 2>/dev/null; then
 			add_target "$p"
-		elif tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -q -x -F "EXEC_IN_POD_PID=$p"; then
+		elif tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null | grep -q -x -F "$pidvar=$p"; then
 			add_target "$p"
 		fi
 		continue
@@ -143,7 +149,12 @@ if alive; then
 	sleep 1
 fi
 if alive; then
-	echo "kill did not land for: $pids" >&2
+	survivors=
+	for p in $pids; do
+		gone "$p" && continue
+		targeted "$p" && survivors="$survivors $p"
+	done
+	echo "kill did not land for:$survivors" >&2
 	exit 1
 fi
 exit 0

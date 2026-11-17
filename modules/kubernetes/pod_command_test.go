@@ -484,7 +484,7 @@ func TestKillablePodWrapperExportsTheTagAndTheFrozenPid(t *testing.T) {
 
 func TestKillPodCommandArgvShape(t *testing.T) {
 	got := killPodCommand([]string{"nro-exec-a", "nro-exec-b"}, false, 10)
-	want := []string{"/bin/sh", "-c", killTaggedProcessesScript, "sh", "false", "10", "nro-exec-a", "nro-exec-b"}
+	want := []string{"/bin/sh", "-c", killTaggedProcessesScript, "sh", "false", "10", execPidEnvName, "nro-exec-a", "nro-exec-b"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("kill argv = %q, want %q", got, want)
 	}
@@ -494,7 +494,7 @@ func TestKillPodCommandArgvShape(t *testing.T) {
 	}
 	for _, need := range []string{
 		execKillerMarker, `command -v "$tool"`, `add_target "-$g"`, `if matched "$g"; then`,
-		execPidEnvName + `=$p`, "grep -q -x -F",
+		`"$pidvar=$p"`, "grep -q -x -F",
 	} {
 		if !strings.Contains(killTaggedProcessesScript, need) {
 			t.Fatalf("kill script misses %q", need)
@@ -767,8 +767,8 @@ func TestKillPriorAttemptsBoundsTheSweep(t *testing.T) {
 	if len(argvs) != 1 {
 		t.Fatalf("sweep sent %d kill execs, want one", len(argvs))
 	}
-	// argv = sh, -c, script, sh, keep, grace, then the tags
-	if got, want := len(argvs[0])-6, maxSweptPriorAttempts; got != want {
+	// argv = sh, -c, script, sh, keep, grace, pid env name, then the tags
+	if got, want := len(argvs[0])-7, maxSweptPriorAttempts; got != want {
 		t.Fatalf("sweep carries %d tags, want the %d most recent", got, want)
 	}
 	joined := strings.Join(argvs[0], " ")
@@ -836,7 +836,7 @@ func TestExpiredUserDeadline(t *testing.T) {
 	}
 }
 
-func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
+func TestExecInPodTimeoutSkipsTheKillWhenNothingStarted(t *testing.T) {
 	commands := make(chan []string, 4)
 	var execs atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -869,23 +869,20 @@ func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
 		t.Fatalf("error = %v, want the user timeout", err)
 	}
 
-	var first, kill []string
+	var first []string
 	select {
 	case first = <-commands:
 	default:
 		t.Fatal("the exec never reached the API server")
 	}
-	select {
-	case kill = <-commands:
-	default:
-		t.Fatal("the timeout produced no kill exec")
-	}
 	if len(first) != 3 || !strings.Contains(first[2], execTagEnvName+"='nro-exec-") {
 		t.Fatalf("exec command = %q, want the tagged wrapper", first)
 	}
-	killScript := strings.Join(kill, " ")
-	if !strings.Contains(killScript, "kill") || !strings.Contains(killScript, execKillerMarker) {
-		t.Fatalf("kill exec = %q, want a tag-scanning kill", killScript)
+	// The stream never upgraded, so no command ran and the timeout sends no kill exec.
+	select {
+	case kill := <-commands:
+		t.Fatalf("the timeout sent a kill for a command that never started: %q", kill)
+	default:
 	}
 }
 
