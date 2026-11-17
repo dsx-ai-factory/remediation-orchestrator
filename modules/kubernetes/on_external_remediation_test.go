@@ -18,9 +18,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
+	"github.com/stretchr/testify/mock"
 	"go.temporal.io/api/enums/v1"
+	"go.temporal.io/api/serviceerror"
+	workflowpb "go.temporal.io/api/workflow/v1"
+	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
+	temporalmocks "go.temporal.io/sdk/mocks"
 	"go.temporal.io/sdk/testsuite"
 	temporalworker "go.temporal.io/sdk/worker"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -28,7 +33,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/workflows"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 func TestExternalRemediationPollingEligibility(t *testing.T) {
@@ -75,7 +84,7 @@ func TestExternalRemediationPollingEligibility(t *testing.T) {
 				candidate["spec"].(map[string]any)["healthEvent"] = tt.healthEvent
 			}
 			control := externalRemediationObject("control", "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-2")
-			a := externalRemediationTestActivities(t, []map[string]any{candidate, control})
+			a := externalRemediationTestActivities(t, map[string][]map[string]any{"alpha": {candidate, control}})
 			a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false)}}
 			var names []string
 			a.executeWorkflow = func(_ context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
@@ -103,19 +112,27 @@ func TestExternalRemediationPollingEligibility(t *testing.T) {
 
 func TestExternalRemediationRouting(t *testing.T) {
 	for _, allClusters := range []bool{false, true} {
-		for _, cluster := range []string{"alpha", "beta"} {
-			t.Run(fmt.Sprintf("all=%t/cluster=%s", allClusters, cluster), func(t *testing.T) {
+		for _, tc := range []struct {
+			cluster, name, uid, node, workflowID string
+		}{
+			{"alpha", "request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1", "on_external_remediation_remediate.star-handoff-alpha-request-1-11111111"},
+			{"beta", "request-2", "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-2", "on_external_remediation_remediate.star-handoff-beta-request-2-22222222"},
+		} {
+			t.Run(fmt.Sprintf("all=%t/cluster=%s", allClusters, tc.cluster), func(t *testing.T) {
 				entrypoint := testExternalRemediationEntrypoint(t, allClusters)
 				store := &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{entrypoint}}
-				a := externalRemediationTestActivities(t, []map[string]any{externalRemediationObject("request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1")})
+				a := externalRemediationTestActivities(t, map[string][]map[string]any{
+					"alpha": {externalRemediationObject("request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1")},
+					"beta":  {externalRemediationObject("request-2", "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-2")},
+				})
 				a.store = store
 				ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
-				pending, err := a.getPendingExtRRs(ctx, cluster)
+				pending, err := a.getPendingExtRRs(ctx, tc.cluster)
 				if err != nil {
 					t.Fatal(err)
 				}
 				wantCount := 1
-				if !allClusters && cluster == "beta" {
+				if !allClusters && tc.cluster == "beta" {
 					wantCount = 0
 				}
 				if len(pending) != wantCount {
@@ -126,7 +143,7 @@ func TestExternalRemediationRouting(t *testing.T) {
 				}
 				// Inject a candidate even for an unmatched registration to check dispatch independently of polling.
 				if len(pending) == 0 {
-					pending = []*ExtRR{{Name: "request-1", NodeName: "worker-1", UID: "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", GVR: DefaultExternalRemediationGVR()}}
+					pending = []*ExtRR{{Name: tc.name, NodeName: tc.node, UID: tc.uid, GVR: DefaultExternalRemediationGVR()}}
 				}
 				var requests []core.WorkflowExecutionRequest
 				a.executeWorkflow = func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
@@ -139,7 +156,7 @@ func TestExternalRemediationRouting(t *testing.T) {
 					}
 					return nil, nil
 				}
-				result := runExternalRemediationDispatch(t, a, cluster, pending)
+				result := runExternalRemediationDispatch(t, a, tc.cluster, pending)
 				if result.NumWorkflowsLaunched != wantCount || len(requests) != wantCount || len(result.Errors) != 0 {
 					t.Fatalf("dispatch result = %+v; requests = %d", result, len(requests))
 				}
@@ -147,14 +164,14 @@ func TestExternalRemediationRouting(t *testing.T) {
 					return
 				}
 				req := requests[0]
-				wantID := "on_external_remediation_remediate.star-handoff-" + cluster + "-request-1-11111111"
+				wantID := tc.workflowID
 				if req.WorkflowID != wantID || result.WorkflowsLaunched[0] != wantID {
 					t.Errorf("workflow IDs = %q, %v, want %q", req.WorkflowID, result.WorkflowsLaunched, wantID)
 				}
 				if req.ScriptName != "remediate.star" || req.WorkflowName != "callback" || req.Workflow != entrypoint.Workflow() {
 					t.Errorf("wrong workflow definition: %+v", req)
 				}
-				wantArgs := map[string]any{"cr_name": "request-1", "node_name": "worker-1", "cluster_name": cluster, "gvr_group": "nvsentinel.dgxc.nvidia.com", "gvr_version": "v1", "gvr_resource": "externalremediationrequests", "marker": "operator-value", "health_event": map[string]any{"nodeName": "worker-1", "checkName": "maintenance"}}
+				wantArgs := map[string]any{"cr_name": tc.name, "node_name": tc.node, "cluster_name": tc.cluster, "gvr_group": "nvsentinel.dgxc.nvidia.com", "gvr_version": "v1", "gvr_resource": "externalremediationrequests", "marker": "operator-value", "health_event": map[string]any{"nodeName": tc.node, "checkName": "maintenance"}}
 				if !reflect.DeepEqual(req.Args, wantArgs) {
 					t.Errorf("args = %#v, want %#v", req.Args, wantArgs)
 				}
@@ -162,13 +179,92 @@ func TestExternalRemediationRouting(t *testing.T) {
 				for _, opt := range req.Options {
 					opt(&opts)
 				}
-				if !opts.GlobalDedupe || opts.Hostname != "worker-1" {
+				if !opts.GlobalDedupe || opts.Hostname != tc.node {
 					t.Errorf("options = %+v", opts)
 				}
 				if opts.WorkflowIDReusePolicy != enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE || opts.WorkflowIDConflictPolicy != enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL {
 					t.Errorf("duplicate policies = %v / %v, want REJECT_DUPLICATE / FAIL", opts.WorkflowIDReusePolicy, opts.WorkflowIDConflictPolicy)
 				}
 			})
+		}
+	}
+}
+
+func TestExternalRemediationDispatchThroughCore(t *testing.T) {
+	const (
+		logicalID = "on_external_remediation_remediate.star-handoff-alpha-request-1-11111111"
+		tenantAID = "tenant-a:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa:" + logicalID
+		tenantBID = "tenant-b:bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:" + logicalID
+	)
+	tc := temporalmocks.NewClient(t)
+	tc.On("DescribeWorkflowExecution", mock.Anything, tenantAID, "").Return(nil, serviceerror.NewNotFound("workflow not found")).Once()
+	tc.On("DescribeWorkflowExecution", mock.Anything, tenantAID, "").Return(&workflowservice.DescribeWorkflowExecutionResponse{
+		WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: enums.WORKFLOW_EXECUTION_STATUS_COMPLETED},
+	}, nil).Once()
+	tc.On("DescribeWorkflowExecution", mock.Anything, tenantBID, "").Return(nil, serviceerror.NewNotFound("workflow not found")).Once()
+	var starts []client.StartWorkflowOptions
+	tc.On("ExecuteWorkflow", mock.Anything, mock.Anything, core.ScriptWorkflowName, mock.Anything).
+		Run(func(args mock.Arguments) { starts = append(starts, args.Get(1).(client.StartWorkflowOptions)) }).Return(nil, nil).Twice()
+
+	ctx := temporalutil.WithTemporalRuntimeContext(t.Context(), temporalutil.TemporalRuntimeContext{Client: tc})
+	m := core.NewMinimal(ctx, mockstore.NewMockStore(mockstore.MockStoreData{}),
+		scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules()),
+		worker.NewMockWorker(), workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
+	a := externalRemediationTestActivities(t, map[string][]map[string]any{
+		"alpha": {externalRemediationObject("request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1")},
+	})
+	a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false)}}
+	var taskQueue string
+	a.executeWorkflow = func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
+		taskQueue = activity.GetInfo(ctx).TaskQueue
+		return m.ExecuteWorkflow(ctx, req)
+	}
+
+	for _, poll := range []struct {
+		name, tenantID, tenantUUID string
+		wantLaunched, wantStarts   int
+	}{
+		{"first poll", "tenant-a", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 1, 1},
+		{"repeated poll", "tenant-a", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 0, 1},
+		{"independent tenant", "tenant-b", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", 1, 2},
+	} {
+		t.Run(poll.name, func(t *testing.T) {
+			activityCtx := tenantcontext.WithTenantUUIDInContext(ctx, poll.tenantUUID)
+			activityCtx = tenantcontext.WithTenantIDInContext(activityCtx, poll.tenantID)
+			pending, err := a.getPendingExtRRs(activityCtx, "alpha")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestActivityEnvironment()
+			env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: activityCtx})
+			env.RegisterActivity(a.triggerOnExternalRemediationWorkflows)
+			value, err := env.ExecuteActivity(a.triggerOnExternalRemediationWorkflows, triggerOnExternalRemediationArgs{ClusterName: "alpha", PendingExtRRs: pending})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result triggerOnExternalRemediationResult
+			if err := value.Get(&result); err != nil {
+				t.Fatal(err)
+			}
+			if result.NumWorkflowsLaunched != poll.wantLaunched || len(result.WorkflowsLaunched) != poll.wantLaunched || len(result.Errors) != 0 || len(starts) != poll.wantStarts {
+				t.Fatalf("dispatch = %+v; Temporal starts = %d, want %d", result, len(starts), poll.wantStarts)
+			}
+			if poll.wantLaunched == 1 && result.WorkflowsLaunched[0] != logicalID {
+				t.Errorf("launched ID = %q, want %q", result.WorkflowsLaunched[0], logicalID)
+			}
+		})
+	}
+	if len(starts) != 2 {
+		t.Fatalf("Temporal starts = %d, want 2", len(starts))
+	}
+	for i, wantID := range []string{tenantAID, tenantBID} {
+		opts := starts[i]
+		if opts.ID != wantID || opts.TaskQueue == "" || opts.TaskQueue != taskQueue {
+			t.Errorf("Temporal start = %+v, want ID %q and task queue %q", opts, wantID, taskQueue)
+		}
+		if opts.WorkflowIDReusePolicy != enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE || opts.WorkflowIDConflictPolicy != enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL || !opts.WorkflowExecutionErrorWhenAlreadyStarted {
+			t.Errorf("Temporal duplicate policies = %+v", opts)
 		}
 	}
 }
@@ -271,10 +367,12 @@ func externalRemediationObject(name, uid, node string) map[string]any {
 	}
 }
 
-func externalRemediationTestActivities(t *testing.T, items []map[string]any) *Activities {
+func externalRemediationTestActivities(t *testing.T, itemsByCluster map[string][]map[string]any) *Activities {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/apis/nvsentinel.dgxc.nvidia.com/v1/externalremediationrequests" {
+		cluster, resourcePath, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+		items, ok := itemsByCluster[cluster]
+		if !ok || r.Method != http.MethodGet || resourcePath != "apis/nvsentinel.dgxc.nvidia.com/v1/externalremediationrequests" {
 			t.Errorf("unexpected Kubernetes request: %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
 			return
@@ -288,22 +386,25 @@ func externalRemediationTestActivities(t *testing.T, items []map[string]any) *Ac
 	config := fmt.Sprintf(`apiVersion: v1
 kind: Config
 clusters:
-- name: test
+- name: alpha
   cluster:
-    server: %s
+    server: %s/alpha
+- name: beta
+  cluster:
+    server: %s/beta
 contexts:
 - name: alpha
   context:
-    cluster: test
+    cluster: alpha
     user: test
 - name: beta
   context:
-    cluster: test
+    cluster: beta
     user: test
 users:
 - name: test
   user: {}
-`, server.URL)
+`, server.URL, server.URL)
 	path := filepath.Join(t.TempDir(), "kubeconfig")
 	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
@@ -326,6 +427,19 @@ func testExternalRemediationEntrypoint(t *testing.T, allClusters bool) *scriptrt
 	))
 	session, err := rt.LoadScript(&scriptrt.Script{ID: uuid.New(), Name: "remediate.star", Contents: `
 def callback(cr_name, node_name, cluster_name, gvr_group, gvr_version, gvr_resource, health_event=None, marker=""):
+    """Handle an external remediation request.
+
+    Args:
+        cr_name: string, request name.
+        node_name: string, node name.
+        cluster_name: string, Kubernetes context.
+        gvr_group: string, API group.
+        gvr_version: string, API version.
+        gvr_resource: string, resource name.
+    Kwargs:
+        health_event: dict[string:any], health event payload.
+        marker: string, operator argument.
+    """
     return None
 
 wf = register_workflow(callback)
