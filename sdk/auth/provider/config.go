@@ -43,6 +43,12 @@ func (cfg Config) Validate() error {
 	return nil
 }
 
+// Authenticates reports whether NewChain adds at least one provider. It lists
+// the same switches NewChain reads, so a new provider belongs in both.
+func (cfg Config) Authenticates() bool {
+	return cfg.EnableKubernetes || cfg.DexIssuerURL != "" || cfg.EnableOIDC || cfg.EnableTeleport || !cfg.DisableNVProxy
+}
+
 // NewChain builds a provider chain from the configuration. When enabled, Kubernetes
 // bearer authentication comes first so rejected ServiceAccount tokens cannot fall
 // through to another provider. When DexIssuerURL is set, Dex bearer-token

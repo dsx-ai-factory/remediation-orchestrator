@@ -45,6 +45,7 @@ Slurm inventory and history population:
 MAESTRO_STATIC_DIR="$(bazel info bazel-bin)/sdk/staticfiles" \
 MAESTRO_CONFIG_FILE=config_files/local_config.toml \
 MAESTRO_FRONTEND_DEV_SERVER_PORT=0 \
+MAESTRO_AUTHORIZATION_PROVIDER=none \
 bazel run //cmd/maestro -- \
   --populate-slurm-db --populate-history-db --sync-slurm-to-noderegistry
 ```
@@ -91,6 +92,7 @@ On ordinary restarts, omit population flags to preserve your local data:
 MAESTRO_STATIC_DIR="$(bazel info bazel-bin)/sdk/staticfiles" \
 MAESTRO_CONFIG_FILE=config_files/local_config.toml \
 MAESTRO_FRONTEND_DEV_SERVER_PORT=0 \
+MAESTRO_AUTHORIZATION_PROVIDER=none \
 bazel run //cmd/maestro
 ```
 

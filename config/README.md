@@ -225,13 +225,13 @@ maestro
 ```
 
 ### Local Development Setup
-For local development with Docker Compose, the default values are configured to work out of the box:
+For local development with Docker Compose, the default values work once authorization is turned off:
 ```bash
 # Start dependencies
 docker compose -f ./docker-compose.yml up
 
-# Start Remediation Orchestrator with default configuration
-bazel run //cmd/maestro
+# Start Remediation Orchestrator; local development has no authentication provider
+MAESTRO_AUTHORIZATION_PROVIDER=none bazel run //cmd/maestro
 
 # Start the Vite dev server for frontend work
 bazel run //sdk/staticfiles:dev

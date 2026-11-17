@@ -29,11 +29,13 @@ go_test(
     srcs = [
         "auth_test.go",
         "middleware_test.go",
+        "system_test.go",
     ],
     embed = [":auth"],
     deps = [
         "//sdk/auth/authz",
         "//sdk/auth/token",
         "//sdk/identity",
+        "@com_github_neilotoole_slogt//:slogt",
     ],
 )

@@ -32,6 +32,7 @@ docker compose -f ./docker-compose.yml up
 4. Run the service and, for frontend work, the Vite dev server:
 
 ```bash
+export MAESTRO_AUTHORIZATION_PROVIDER=none  # no authentication provider locally
 bazel run //cmd/maestro
 bazel run //sdk/staticfiles:dev
 ```

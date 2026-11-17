@@ -352,6 +352,13 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 		ContextAttributes: tenantcontext.MetricAttributesFromContext,
 	})
 
+	// Before migrations, so a deployment that can never authorize anyone stops
+	// without touching the database.
+	authorizer, err := newAuthorizer(maestroConfig, logger)
+	if err != nil {
+		return err
+	}
+
 	tenantWorkflowExecutor := workflowexec.NewTenantExecutor(workflowexec.ModeForDynamicLoading(maestroConfig.EnableDynamicModules))
 
 	// Log startup settings
@@ -598,7 +605,6 @@ func realMain(ctx context.Context, logger *slog.Logger, logHandler *loglevels.Ha
 	mux := router.WithRouteTags(originalMux)
 	publicMux := http.NewServeMux()
 	publicRoutes := router.WithRouteTags(publicMux)
-	authorizer := newAuthorizer(maestroConfig.AuthorizationProvider, maestroConfig.SiteAdminGroups, logger)
 	authMux := authz.NewAuthorizedMux(mux, authorizer)
 
 	// Smoke-test scripts ship embedded in the binary and resolve from there
@@ -1290,20 +1296,27 @@ func loadLatestScripts(ctx context.Context, rt *scriptrt.Runtime, l *slog.Logger
 	}
 }
 
-func newAuthorizer(provider, siteAdminGroups string, logger *slog.Logger) authz.Authorizer {
-	switch provider {
-	case "rbac":
+func newAuthorizer(maestroConfig *config.Config, logger *slog.Logger) (authz.Authorizer, error) {
+	switch maestroConfig.AuthorizationProvider {
+	case config.AuthorizationProviderRBAC:
+		// RBAC grants nothing to a caller without an identity, so with no
+		// authentication provider every route would deny everyone.
+		authConfig := authConfigFromMaestro(maestroConfig)
+		if !authConfig.Authenticates() {
+			return nil, fmt.Errorf("authorization provider %q needs an authentication provider to identify callers: enable one (Dex, OIDC, Teleport, Kubernetes or NVProxy), or set MAESTRO_AUTHORIZATION_PROVIDER=%s for local development",
+				config.AuthorizationProviderRBAC, config.AuthorizationProviderNone)
+		}
 		logger.Info("using RBAC authorization provider")
 		// Empty siteAdminGroups hides all site:admin routes like onboarding and tenant lifecycle.
-		if siteAdminGroups == "" {
+		if maestroConfig.SiteAdminGroups == "" {
 			logger.Warn("MAESTRO_SITE_ADMIN_GROUPS is empty while MAESTRO_AUTHORIZATION_PROVIDER=rbac; site:admin routes will deny all users")
 		}
-		return authz.NewRBACAuthorizer(strings.Split(siteAdminGroups, ",")...)
-	case "", "none":
+		return authz.NewRBACAuthorizer(strings.Split(maestroConfig.SiteAdminGroups, ",")...), nil
+	case config.AuthorizationProviderNone:
 		logger.Info("authorization disabled (allow-all)")
-		return authz.NewAllowAllAuthorizer()
+		return authz.NewAllowAllAuthorizer(), nil
 	default:
-		logger.Warn("unknown authorization provider, using allow-all", slog.String("provider", provider))
-		return authz.NewAllowAllAuthorizer()
+		return nil, fmt.Errorf("unknown authorization provider %q: expected %q or %q",
+			maestroConfig.AuthorizationProvider, config.AuthorizationProviderRBAC, config.AuthorizationProviderNone)
 	}
 }

@@ -40,6 +40,32 @@ type Config struct {
 	RequireUIAuth           bool   // when true (and DexBackendURL is set), unauthenticated requests redirect to login
 }
 
+// Authenticates reports whether Setup builds a provider chain that can
+// identify anyone, without building it, so startup can check it first.
+func (cfg *Config) Authenticates() bool {
+	return cfg.providerConfig(nil).Authenticates()
+}
+
+func (cfg *Config) providerConfig(sessions session.Store) authprovider.Config {
+	return authprovider.Config{
+		DexIssuerURL:            cfg.DexIssuerURL,
+		DexBackendURL:           cfg.DexBackendURL,
+		DexClientID:             cfg.DexClientID,
+		SessionStore:            sessions,
+		DisableNVProxy:          cfg.DisableNVProxy,
+		EnableOIDC:              cfg.EnableOIDC,
+		EnableTeleport:          cfg.EnableTeleport,
+		EnableKubernetes:        cfg.EnableKubernetes,
+		KubernetesIssuer:        cfg.KubernetesIssuer,
+		KubernetesAudience:      cfg.KubernetesAudience,
+		KubernetesReviewTimeout: cfg.KubernetesReviewTimeout,
+		TeleportIssuer:          cfg.TeleportIssuer,
+		TeleportAudience:        cfg.TeleportAudience,
+		TeleportJWKSURL:         cfg.TeleportJWKSURL,
+		TrustedJWTIssuers:       cfg.TrustedJWTIssuers,
+	}
+}
+
 // System holds the auth chain and session cleanup lifecycle.
 type System struct {
 	chain        authprovider.Chain
@@ -82,23 +108,7 @@ func Setup(ctx context.Context, cfg Config, sessions session.Store, mux *http.Se
 		requireLogin: cfg.RequireUIAuth && cfg.DexBackendURL != "",
 	}
 
-	chainCfg := authprovider.Config{
-		DexIssuerURL:            cfg.DexIssuerURL,
-		DexBackendURL:           cfg.DexBackendURL,
-		DexClientID:             cfg.DexClientID,
-		SessionStore:            sessions,
-		DisableNVProxy:          cfg.DisableNVProxy,
-		EnableOIDC:              cfg.EnableOIDC,
-		EnableTeleport:          cfg.EnableTeleport,
-		EnableKubernetes:        cfg.EnableKubernetes,
-		KubernetesIssuer:        cfg.KubernetesIssuer,
-		KubernetesAudience:      cfg.KubernetesAudience,
-		KubernetesReviewTimeout: cfg.KubernetesReviewTimeout,
-		TeleportIssuer:          cfg.TeleportIssuer,
-		TeleportAudience:        cfg.TeleportAudience,
-		TeleportJWKSURL:         cfg.TeleportJWKSURL,
-		TrustedJWTIssuers:       cfg.TrustedJWTIssuers,
-	}
+	chainCfg := cfg.providerConfig(sessions)
 	chain, err := authprovider.NewChain(ctx, chainCfg, logger)
 	if err != nil {
 		return nil, err

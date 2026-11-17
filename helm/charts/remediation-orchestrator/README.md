@@ -463,7 +463,7 @@ surrounding whitespace. With `rbac` an empty list fails, because
 every administrator route would be unreachable; set `auth.allowEmptySiteAdminGroups: true`
 to deploy that way on purpose. The flag fails once groups are listed, so remove it then.
 
-`auth.authorizationProvider: none` disables scope checks and is the binary's default.
+`auth.authorizationProvider: none` disables scope checks.
 With it, `auth.siteAdminGroups` must be empty and `auth.allowEmptySiteAdminGroups` must
 stay `false`. The provider does not itself require an identity, so in the proxy modes
 most routes rely on the external proxy to authenticate requests. The REPL and Temporal UI

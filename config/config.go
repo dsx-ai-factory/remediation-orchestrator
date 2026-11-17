@@ -13,6 +13,15 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalstorage"
 )
 
+// Values accepted by authorization-provider.
+const (
+	// AuthorizationProviderRBAC enforces the built-in tenant role checks.
+	AuthorizationProviderRBAC = "rbac"
+	// AuthorizationProviderNone allows every request. It fits local development
+	// and deployments behind a proxy that already authorizes every request.
+	AuthorizationProviderNone = "none"
+)
+
 type Config struct {
 	ConfigFile                      string
 	TemporalURI                     string
@@ -88,7 +97,7 @@ type Config struct {
 	EnableOnboardingUI              bool          // Flag to enable the tenant onboarding UI at /onboarding
 	EnableDynamicModules            bool          // Enable dynamic module loading via TOML config
 	AmplitudeAPIKey                 string        // Amplitude analytics API key; empty disables tracking
-	AuthorizationProvider           string        // Authorization provider to use; default is "none" (no authorization), other option is "rbac"
+	AuthorizationProvider           string        // "rbac" (default) enforces tenant roles; "none" allows every request
 	SiteAdminGroups                 string        // Comma-separated OIDC groups allowed to administer tenants across the deployment
 	TenantReaperStaleAfterDays      int           // Days a tenant may sit in configuring with no updates before the reaper soft-deletes it
 	TenantReaperIntervalHours       int           // How often, in hours, the onboarding reaper runs
@@ -413,8 +422,8 @@ func newConfigOptions(c *Config) configOptions {
 		},
 		{
 			destination:  &c.AuthorizationProvider,
-			defaultValue: "none",
-			description:  "authorization provider: \"none\" (allow all) or \"rbac\" (built-in RBAC)",
+			defaultValue: AuthorizationProviderRBAC,
+			description:  "authorization provider: \"rbac\" (default, built-in RBAC) or \"none\" (allow all, for local development or behind an authorizing proxy)",
 			flagName:     "authorization-provider",
 			envName:      "MAESTRO_AUTHORIZATION_PROVIDER",
 		},

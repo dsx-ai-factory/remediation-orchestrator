@@ -427,6 +427,9 @@ func maestroEnvironment(configPath, scriptPath, databaseURL, temporalAddress, na
 		environment = append(environment, entry)
 	}
 	return append(environment,
+		// The child process enables no authentication provider, so RBAC
+		// would refuse to start.
+		"MAESTRO_AUTHORIZATION_PROVIDER=none",
 		"MAESTRO_CONFIG_FILE="+configPath,
 		"MAESTRO_DB_CONNECTION_STRING="+databaseURL,
 		"MAESTRO_DISABLE_NVPROXY_AUTH=true",

@@ -115,7 +115,7 @@ tracked TOML configuration.
 Start NRO in the terminal where you exported the example configuration:
 
 ```bash
-bazel run //cmd/maestro -- \
+MAESTRO_AUTHORIZATION_PROVIDER=none bazel run //cmd/maestro -- \
   --load-scripts-from-folder=examples/starlark/breakfix
 ```
 

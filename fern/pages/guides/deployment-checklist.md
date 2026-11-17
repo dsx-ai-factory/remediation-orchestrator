@@ -286,12 +286,18 @@ Authorization-related variables:
 
 | Variable | Purpose |
 | --- | --- |
-| `MAESTRO_AUTHORIZATION_PROVIDER` | `none` (default, allow-all) or `rbac` (built-in RBAC) |
+| `MAESTRO_AUTHORIZATION_PROVIDER` | `rbac` (default, built-in RBAC) or `none` (allow-all) |
 | `MAESTRO_SITE_ADMIN_GROUPS` | Comma-separated OIDC groups that receive `site:admin` when RBAC is enabled |
 
-`MAESTRO_AUTHORIZATION_PROVIDER` defaults to `none` (allow-all). Set it to
-`rbac` to enable built-in authorization. When `rbac` is enabled, set
-`MAESTRO_SITE_ADMIN_GROUPS`: an empty list leaves every `site:admin` route
+`MAESTRO_AUTHORIZATION_PROVIDER` defaults to `rbac`. Any value other than
+`rbac` or `none` stops startup. With `rbac`, startup also fails unless an
+authentication provider above is enabled, because RBAC grants nothing to a
+caller it cannot identify. Set `none` (allow-all) only for local development,
+or behind a service mesh or proxy that validates every request before
+forwarding it; a mesh that should keep per-tenant roles passes the caller's
+identity through and keeps `rbac`. Deployments that relied on the old `none`
+default set `MAESTRO_AUTHORIZATION_PROVIDER=none` to keep that behavior.
+When `rbac` is enabled, set `MAESTRO_SITE_ADMIN_GROUPS`: an empty list leaves every `site:admin` route
 (tenant onboarding and lifecycle) behind a permanently empty allow-list, and
 Remediation Orchestrator logs a warning at startup. Access is granted only where a tenant
 grants it: without an `[rbac]` TOML section, or with a `default_role` that is

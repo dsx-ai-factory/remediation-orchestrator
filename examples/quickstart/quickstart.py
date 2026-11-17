@@ -253,6 +253,8 @@ class Quickstart:
         env.update(
             {
                 "BUILD_WORKSPACE_DIRECTORY": str(self.root),
+                # The quickstart enables no authentication provider, so RBAC would refuse to start.
+                "MAESTRO_AUTHORIZATION_PROVIDER": "none",
                 "MAESTRO_CONFIG_FILE": str(self.state / "config.toml"),
                 "MAESTRO_STATIC_DIR": str(Path(artifacts["frontend"]).parent),
                 "MAESTRO_FRONTEND_DEV_SERVER_PORT": "0",

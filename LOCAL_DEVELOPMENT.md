@@ -317,9 +317,11 @@ This starts:
 
 ### Step 2: Initialize Remediation Orchestrator
 
-Start Remediation Orchestrator at least once to build and initialize it.
+Start Remediation Orchestrator at least once to build and initialize it. Local development runs without an authentication provider, so turn authorization off for the shell that runs it; with the default `rbac`, startup stops and says so.
 
 ```bash
+export MAESTRO_AUTHORIZATION_PROVIDER=none
+
 # Using bazel run (recommended)
 bazel run //cmd/maestro
 
@@ -365,7 +367,7 @@ curl http://localhost:6787/api/v1/scripts
 
 ## Slurm
 
-To use a static Slurm database run:
+To use a static Slurm database run (with `MAESTRO_AUTHORIZATION_PROVIDER=none` exported, as in step 2):
 
 ```bash
 bazel run //cmd/maestro -- -populate-slurm-db
@@ -463,7 +465,7 @@ If successful, you should see JSON data about BCM nodes.
 
 **Advanced seeding via Remediation Orchestrator flags:**
 
-Use **`-populate-seed-type`** to choose topology and **`-populate-node-count`** to set node count for both Slurm and History in one go:
+Use **`-populate-seed-type`** to choose topology and **`-populate-node-count`** to set node count for both Slurm and History in one go. These commands assume `MAESTRO_AUTHORIZATION_PROVIDER=none` is exported, as in step 2:
 
 **H100 / standard cluster** (gpu-x100 and mixed CPU/GPU node names):
 

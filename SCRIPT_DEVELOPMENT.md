@@ -130,7 +130,7 @@ Note that this config requires the `JIRA_TOKEN` environment variable to be set i
 1) Change directory into the root of your checkout of the repository.
 2) Start Remediation Orchestrator's dependencies by running `docker compose -f ./docker-compose.yml up`.
 3) (Optional) If you want add scripts from a directory to the store at startup, set the `MAESTRO_LOAD_SCRIPTS_FROM_FOLDER` environment variable to point to your scripts directory. This will be relative to the directory where you start Remediation Orchestrator.  Eg, `export MAESTRO_LOAD_SCRIPTS_FROM_FOLDER=scripts`
-4) Start Remediation Orchestrator by running `bazel run //cmd/maestro`.
+4) Start Remediation Orchestrator by running `MAESTRO_AUTHORIZATION_PROVIDER=none bazel run //cmd/maestro`. Local runs have no authentication provider, and the default `rbac` refuses to start without one.
 
 Please note that the scripts from the MAESTRO_LOAD_SCRIPTS_FROM_FOLDER directory will be copied into the database.  Removing the script from this directory will NOT remove it from the database.  You'll need to call the API manually to remove it.
 

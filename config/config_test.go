@@ -236,6 +236,23 @@ func TestNVProxyRequiresExplicitTrust(t *testing.T) {
 	}
 }
 
+func TestAuthorizationProviderEnforcesByDefault(t *testing.T) {
+	t.Setenv("MAESTRO_AUTHORIZATION_PROVIDER", "")
+	if err := os.Unsetenv("MAESTRO_AUTHORIZATION_PROVIDER"); err != nil {
+		t.Fatal(err)
+	}
+	if cfg := configFromArgs(t); cfg.AuthorizationProvider != AuthorizationProviderRBAC {
+		t.Fatalf("default AuthorizationProvider = %q, want %q", cfg.AuthorizationProvider, AuthorizationProviderRBAC)
+	}
+	if cfg := configFromArgs(t, "--authorization-provider=none"); cfg.AuthorizationProvider != AuthorizationProviderNone {
+		t.Fatalf("flag opt-out AuthorizationProvider = %q, want %q", cfg.AuthorizationProvider, AuthorizationProviderNone)
+	}
+	t.Setenv("MAESTRO_AUTHORIZATION_PROVIDER", "none")
+	if cfg := configFromArgs(t); cfg.AuthorizationProvider != AuthorizationProviderNone {
+		t.Fatalf("env opt-out AuthorizationProvider = %q, want %q", cfg.AuthorizationProvider, AuthorizationProviderNone)
+	}
+}
+
 func TestOIDCAuthenticationConfiguration(t *testing.T) {
 	issuers := `[{"issuer":"https://issuer.example.org","audience":"maestro","jwksUrl":"https://issuer.example.org/keys"}]`
 	t.Setenv("MAESTRO_ENABLE_OIDC_AUTH", "true")

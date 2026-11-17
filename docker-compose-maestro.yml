@@ -23,6 +23,8 @@ services:
             - MAESTRO_HOST=localhost:6887
             - MAESTRO_ENABLE_ONBOARDING_UI=true
             - MAESTRO_ENABLE_DYNAMIC_MODULES=true
+            # Local development enables no authentication provider, so RBAC would refuse to start.
+            - MAESTRO_AUTHORIZATION_PROVIDER=none
         volumes:
             - ~/.ssh/known_hosts:/root/.ssh/known_hosts:ro
             - ~/.kube:/root/.kube:ro

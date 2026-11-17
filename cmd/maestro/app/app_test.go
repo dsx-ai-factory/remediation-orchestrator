@@ -34,6 +34,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/config"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
@@ -727,6 +728,64 @@ default_model = "test-model"
 	}
 }
 
+func TestNewAuthorizer(t *testing.T) {
+	tests := []struct {
+		name         string
+		cfg          config.Config
+		wantAllowAll bool
+		wantErr      string
+	}{
+		{
+			name: "rbac with an authentication provider enforces roles",
+			cfg:  config.Config{AuthorizationProvider: "rbac", DexIssuerURL: "https://dex.example.com", DisableNVProxyAuth: true, SiteAdminGroups: "admins"},
+		},
+		{
+			name:         "none allows every request without an authentication provider",
+			cfg:          config.Config{AuthorizationProvider: "none", DisableNVProxyAuth: true},
+			wantAllowAll: true,
+		},
+		{
+			name:    "rbac without an authentication provider",
+			cfg:     config.Config{AuthorizationProvider: "rbac", DisableNVProxyAuth: true},
+			wantErr: `authorization provider "rbac" needs an authentication provider to identify callers: enable one (Dex, OIDC, Teleport, Kubernetes or NVProxy), or set MAESTRO_AUTHORIZATION_PROVIDER=none for local development`,
+		},
+		{
+			name:    "empty provider",
+			cfg:     config.Config{AuthorizationProvider: "", DisableNVProxyAuth: true},
+			wantErr: `unknown authorization provider "": expected "rbac" or "none"`,
+		},
+		{
+			name:    "misspelled provider",
+			cfg:     config.Config{AuthorizationProvider: "rabc", DexIssuerURL: "https://dex.example.com"},
+			wantErr: `unknown authorization provider "rabc": expected "rbac" or "none"`,
+		},
+		{
+			name:    "provider names are case sensitive",
+			cfg:     config.Config{AuthorizationProvider: "RBAC", DexIssuerURL: "https://dex.example.com"},
+			wantErr: `unknown authorization provider "RBAC": expected "rbac" or "none"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			authorizer, err := newAuthorizer(&tt.cfg, slogt.New(t))
+			if tt.wantErr != "" {
+				if err == nil || err.Error() != tt.wantErr {
+					t.Fatalf("newAuthorizer() error = %v, want %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("newAuthorizer() error = %v", err)
+			}
+			_, allowAll := authorizer.(*authz.AllowAllAuthorizer)
+			_, rbac := authorizer.(*authz.RBACAuthorizer)
+			if allowAll != tt.wantAllowAll || rbac == tt.wantAllowAll {
+				t.Fatalf("newAuthorizer() = %T, want allow-all %v", authorizer, tt.wantAllowAll)
+			}
+		})
+	}
+}
+
 func TestMaestroCommand(t *testing.T) {
 	tests := []struct {
 		name              string
@@ -765,6 +824,27 @@ func TestMaestroCommand(t *testing.T) {
 			wantErrNotMatches: []string{"failed to run migrations", "failed to create store"},
 		},
 		{
+			name:              "serve rejects the default rbac provider without authentication before migrations",
+			args:              invalidDatabaseArgs(t),
+			wantErrMatch:      `authorization provider "rbac" needs an authentication provider to identify callers`,
+			wantErrNotMatches: []string{"failed to run migrations", "failed to create store"},
+		},
+		{
+			name: "serve rejects an unknown authorization provider before migrations",
+			args: invalidDatabaseArgs(t),
+			env: map[string]string{
+				"MAESTRO_AUTHORIZATION_PROVIDER": "rabc",
+			},
+			wantErrMatch:      `unknown authorization provider "rabc": expected "rbac" or "none"`,
+			wantErrNotMatches: []string{"failed to run migrations", "failed to create store"},
+		},
+		{
+			name:              "migrate does not check the authorization provider",
+			args:              append(invalidDatabaseArgs(t), "migrate"),
+			wantErrMatch:      "failed to run migrations",
+			wantErrNotMatches: []string{"authorization provider"},
+		},
+		{
 			name:              "unknown command",
 			args:              append(invalidStartupArgs(t), "migarte"),
 			wantErrMatch:      "unknown maestro command",
@@ -780,6 +860,12 @@ func TestMaestroCommand(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// The local development docs export this variable, so a shell run
+			// must not leak it into the default-provider rows.
+			t.Setenv("MAESTRO_AUTHORIZATION_PROVIDER", "")
+			if err := os.Unsetenv("MAESTRO_AUTHORIZATION_PROVIDER"); err != nil {
+				t.Fatal(err)
+			}
 			for key, value := range tt.env {
 				t.Setenv(key, value)
 			}
@@ -806,6 +892,7 @@ func TestMaestroCommandStartupRejectsPendingMigrations(t *testing.T) {
 		"-config="+filepath.Join(t.TempDir(), "missing.toml"),
 		"-db-connection-string="+pool.Config().ConnString(),
 		"-disable-startup-schema-migrations=true",
+		"-authorization-provider="+config.AuthorizationProviderNone,
 	)
 	if err == nil || !strings.Contains(err.Error(), "database schema version 0 is behind required version") {
 		t.Fatalf("got err %v, want startup to reject pending migrations", err)
@@ -899,7 +986,14 @@ func runMaestroCommandForTest(t *testing.T, args ...string) error {
 	return runMaestroCommand(t.Context(), args, rootFlags, maestroConfig)
 }
 
+// invalidStartupArgs reaches the database step and fails there. It opts out of
+// authorization because nothing in these arguments authenticates a caller.
 func invalidStartupArgs(t *testing.T) []string {
+	t.Helper()
+	return append(invalidDatabaseArgs(t), "-authorization-provider="+config.AuthorizationProviderNone)
+}
+
+func invalidDatabaseArgs(t *testing.T) []string {
 	t.Helper()
 	return []string{
 		"-config=" + filepath.Join(t.TempDir(), "missing.toml"),
