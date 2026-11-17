@@ -34,6 +34,8 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/config"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
@@ -904,5 +906,59 @@ func invalidStartupArgs(t *testing.T) []string {
 	return []string{
 		"-config=" + filepath.Join(t.TempDir(), "missing.toml"),
 		"-db-connection-string=://invalid",
+	}
+}
+
+func TestNewAuthorizerLoadsSiteConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "site.toml")
+	if err := os.WriteFile(path, []byte("[[rbac.group_mappings]]\ngroup = 'ops'\nrole = 'operator'"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	az, err := newAuthorizer(&config.Config{AuthorizationProvider: "rbac", SiteConfigFile: path}, slogt.New(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := token.ContextWithClaims(t.Context(), &token.Claims{Groups: []string{"ops"}})
+	if err := az.Authorize(ctx, rbac.ScopeWorkflowOperate); err != nil {
+		t.Fatalf("site operator denied: %v", err)
+	}
+	if err := az.Authorize(ctx, rbac.ScopeSiteAdmin); err == nil {
+		t.Fatal("site mapping granted Site Admin")
+	}
+	// The deployed file is a startup snapshot; changing it requires a restart.
+	if err := os.WriteFile(path, []byte("invalid TOML ["), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := az.Authorize(ctx, rbac.ScopeWorkflowOperate); err != nil {
+		t.Fatalf("loaded policy changed after a file edit: %v", err)
+	}
+	if _, err := newAuthorizer(&config.Config{AuthorizationProvider: "rbac", SiteConfigFile: path}, slogt.New(t)); err == nil {
+		t.Fatal("invalid configured policy must fail startup")
+	}
+}
+
+func TestNewAuthorizerSiteConfigEnablement(t *testing.T) {
+	for _, test := range []struct {
+		name, provider, groups string
+		wantError              bool
+	}{
+		{"enabled missing file fails", "rbac", "admins", true},
+		{"no site admins still loads file", "rbac", "", true},
+		{"empty group list still loads file", "rbac", " , , ", true},
+		{"allow all skips file", "none", "admins", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := newAuthorizer(&config.Config{
+				AuthorizationProvider: test.provider,
+				SiteAdminGroups:       test.groups,
+				SiteConfigFile:        filepath.Join(t.TempDir(), "missing.toml"),
+			}, slogt.New(t))
+			if (err != nil) != test.wantError {
+				t.Fatalf("error = %v, want error = %v", err, test.wantError)
+			}
+		})
+	}
+	if _, err := newAuthorizer(&config.Config{AuthorizationProvider: "rbac", SiteAdminGroups: "admins"}, slogt.New(t)); err != nil {
+		t.Fatalf("omitted site config must preserve existing behavior: %v", err)
 	}
 }

@@ -35,6 +35,25 @@ func testJWT(t *testing.T, claims map[string]any) string {
 	return segment(header) + "." + segment(claims) + ".c2ln"
 }
 
+func TestHandlerJSONReportsInheritedSiteRole(t *testing.T) {
+	authorizer := authz.NewRBACAuthorizer("site-admins").WithSiteRoleMapping(
+		rbac.NewRoleMapping().Add("ops", rbac.RoleOperator))
+	ctx := token.ContextWithAuthentication(t.Context(), &token.Authentication{
+		Claims: &token.Claims{Groups: []string{"ops"}},
+	})
+	req := httptest.NewRequest(http.MethodGet, "/auth/profile", nil).WithContext(ctx)
+	req.Header.Set("Accept", "application/json")
+	rec := httptest.NewRecorder()
+	Handler(slogt.New(t), authorizer)(rec, req)
+	var got profileJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Role != "operator" {
+		t.Fatalf("profile role = %q, want operator", got.Role)
+	}
+}
+
 // TestHandlerJSONReportsAuthenticationState pins the machine-readable view of
 // /auth/profile.
 //

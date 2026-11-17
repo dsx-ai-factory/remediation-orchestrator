@@ -65,8 +65,7 @@ func WithPathTenant(
 			TenantID: tenantID,
 		})
 		if authorizer.IsEnforced() {
-			role := tenant.RoleMappingFromParsedConfig(info.ParsedConfig).
-				ResolveRole(token.ClaimsFromContext(ctx))
+			role := authz.ResolveRole(ctx, authorizer)
 			ctx = rbac.ContextWithRole(ctx, role)
 		}
 		authz.RequireFunc(authorizer, scope, func(w http.ResponseWriter, r *http.Request) {

@@ -732,6 +732,20 @@ func TestTenantReaperIntervalHoursFlagOverridesEnv(t *testing.T) {
 	}
 }
 
+func TestSiteConfigFileConfiguration(t *testing.T) {
+	t.Setenv("MAESTRO_SITE_CONFIG_FILE", "")
+	if got := configFromArgs(t).SiteConfigFile; got != "" {
+		t.Fatalf("default SiteConfigFile = %q, want empty", got)
+	}
+	t.Setenv("MAESTRO_SITE_CONFIG_FILE", "/etc/config/site.toml")
+	if got := configFromArgs(t).SiteConfigFile; got != "/etc/config/site.toml" {
+		t.Fatalf("SiteConfigFile = %q", got)
+	}
+	if got := configFromArgs(t, "-site-config=/override/site.toml").SiteConfigFile; got != "/override/site.toml" {
+		t.Fatalf("flag SiteConfigFile = %q", got)
+	}
+}
+
 func TestSiteAdminGroupsConfiguration(t *testing.T) {
 	t.Setenv("MAESTRO_SITE_ADMIN_GROUPS", "platform-admins, emergency-admins")
 

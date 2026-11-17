@@ -6,6 +6,8 @@ package authz
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/google/uuid"
@@ -410,5 +412,87 @@ func TestRBACAuthorizerUnknownDefaultRoleDenies(t *testing.T) {
 		&token.Claims{Email: "outsider@example.com", Groups: []string{"unrelated"}})
 	if err := authorizer.Authorize(noDefault, rbac.ScopeWorkflowList); err == nil {
 		t.Error("caller allowed on a tenant with no default_role; access is granted only where a tenant grants it")
+	}
+}
+
+func TestSiteMappingPrecedence(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		tenant *rbac.RoleMapping
+		site   *rbac.RoleMapping
+		claims *token.Claims
+		want   string
+	}{
+		{"tenant group overrides site", rbac.NewRoleMapping().Add("ops", rbac.RoleAdmin), rbac.NewRoleMapping().Add("ops", rbac.RoleOperator), &token.Claims{Groups: []string{"ops"}}, "admin"},
+		{"tenant role overrides site group", rbac.NewRoleMapping().AddClaimRole("local", rbac.RoleMaintainer), rbac.NewRoleMapping().Add("ops", rbac.RoleOperator), &token.Claims{Groups: []string{"ops"}, Roles: []string{"local"}}, "maintainer"},
+		{"tenant client overrides site group", rbac.NewRoleMapping().AddClient("client", rbac.RoleViewer), rbac.NewRoleMapping().Add("ops", rbac.RoleAdmin), &token.Claims{Groups: []string{"ops"}, AuthorizedParty: "client"}, "viewer"},
+		{"tenant denial overrides site", rbac.NewRoleMapping().Add("ops", rbac.RoleNoAccess), rbac.NewRoleMapping().Add("ops", rbac.RoleAdmin), &token.Claims{Groups: []string{"ops"}}, "no-access"},
+		{"tenant grant overrides site denial", rbac.NewRoleMapping().Add("ops", rbac.RoleViewer), rbac.NewRoleMapping().Add("ops", rbac.RoleNoAccess), &token.Claims{Groups: []string{"ops"}}, "viewer"},
+		{"unrelated tenant mapping permits inheritance", rbac.NewRoleMapping().Add("other", rbac.RoleAdmin), rbac.NewRoleMapping().Add("ops", rbac.RoleOperator), &token.Claims{Groups: []string{"ops"}}, "operator"},
+		{"site role overrides tenant default", rbac.NewRoleMapping().SetDefaultRole(rbac.RoleAdmin), rbac.NewRoleMapping().AddClaimRole("reader", rbac.RoleViewer), &token.Claims{Roles: []string{"reader"}}, "viewer"},
+		{"site client overrides tenant default", rbac.NewRoleMapping(), rbac.NewRoleMapping().AddClient("client", rbac.RoleOperator), &token.Claims{AuthorizedParty: "client"}, "operator"},
+		{"site denial overrides tenant default", rbac.NewRoleMapping().SetDefaultRole(rbac.RoleAdmin), rbac.NewRoleMapping().Add("ops", rbac.RoleNoAccess), &token.Claims{Groups: []string{"ops"}}, "no-access"},
+		{"unmatched uses tenant default", rbac.NewRoleMapping().SetDefaultRole(rbac.RoleViewer), rbac.NewRoleMapping().SetDefaultRole(rbac.RoleAdmin), &token.Claims{}, "viewer"},
+		{"site group precedes role and client", rbac.NewRoleMapping(), rbac.NewRoleMapping().Add("ops", rbac.RoleOperator).AddClaimRole("reader", rbac.RoleViewer).AddClient("client", rbac.RoleAdmin), &token.Claims{Groups: []string{"ops"}, Roles: []string{"reader"}, AuthorizedParty: "client"}, "operator"},
+		{"site role precedes client", rbac.NewRoleMapping(), rbac.NewRoleMapping().AddClaimRole("reader", rbac.RoleViewer).AddClient("client", rbac.RoleAdmin), &token.Claims{Roles: []string{"reader"}, AuthorizedParty: "client"}, "viewer"},
+		{"site first match wins", rbac.NewRoleMapping(), rbac.NewRoleMapping().Add("first", rbac.RoleViewer).Add("second", rbac.RoleAdmin), &token.Claims{Groups: []string{"second", "first"}}, "viewer"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := test.tenant.ResolveRole(test.claims, test.site).Name; got != test.want {
+				t.Fatalf("role = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestSiteMappingAuthorizationAndCachedRoleAgree(t *testing.T) {
+	siteMapping := rbac.NewRoleMapping().Add("ops", rbac.RoleOperator)
+	for _, groups := range [][]string{nil, {"", " "}, {"site-admins"}} {
+		authorizer := NewRBACAuthorizer(groups...).WithSiteRoleMapping(siteMapping)
+		ctx := contextWithRBACAndClaims(nil, "no-access", &token.Claims{Groups: []string{"ops"}})
+		wantAllowed := true
+		if got := authorizer.Authorize(ctx, rbac.ScopeWorkflowOperate) == nil; got != wantAllowed {
+			t.Fatalf("groups %v: direct authorization = %v, want %v", groups, got, wantAllowed)
+		}
+		handler := WithAuthorizer(authorizer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			role, ok := rbac.RoleFromContext(r.Context())
+			if !ok || role.Scopes[rbac.ScopeWorkflowOperate] != wantAllowed {
+				t.Errorf("groups %v: cached role = %v, present = %v", groups, role.Name, ok)
+			}
+			if got := rbac.Allowed(r.Context(), rbac.ScopeWorkflowOperate); got != wantAllowed {
+				t.Errorf("groups %v: UI authorization = %v, want %v", groups, got, wantAllowed)
+			}
+		}))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
+	}
+}
+
+func TestSiteMappingCannotGrantOrRevokeSiteAdmin(t *testing.T) {
+	authorizer := NewRBACAuthorizer("site-admins").WithSiteRoleMapping(
+		rbac.NewRoleMapping().Add("ops", rbac.RoleAdmin).Add("site-admins", rbac.RoleNoAccess))
+	ctx := contextWithRBACAndClaims(nil, "no-access", &token.Claims{Groups: []string{"ops"}})
+	if err := authorizer.Authorize(ctx, rbac.ScopeSiteAdmin); err == nil {
+		t.Fatal("site admin scope granted by a mapped admin role")
+	}
+	ctx = token.ContextWithClaims(ctx, &token.Claims{Groups: []string{"site-admins"}})
+	if err := authorizer.Authorize(ctx, rbac.ScopeSiteAdmin); err != nil {
+		t.Fatalf("site admin denied by mapping: %v", err)
+	}
+	if err := authorizer.Authorize(t.Context(), rbac.ScopeWorkflowList); err == nil {
+		t.Fatal("anonymous caller granted access")
+	}
+}
+
+func TestResolveRoleRecomputesTargetTenant(t *testing.T) {
+	authorizer := NewRBACAuthorizer("site-admins").WithSiteRoleMapping(rbac.NewRoleMapping().Add("ops", rbac.RoleOperator))
+	ctx := contextWithRBACAndClaims(nil, "no-access", &token.Claims{Groups: []string{"ops"}})
+	ctx = rbac.ContextWithRole(ctx, rbac.RoleAdmin)
+	if got := ResolveRole(ctx, authorizer).Name; got != "operator" {
+		t.Fatalf("inherited role = %q, want operator", got)
+	}
+	tc := tenant.FromContext(ctx)
+	tc.PrimaryTenant().ParsedConfig.RBAC.GroupMappings = []tenant.GroupMapping{{Group: "ops", Role: "viewer"}}
+	if got := ResolveRole(ctx, authorizer).Name; got != "viewer" {
+		t.Fatalf("target tenant role = %q, want viewer", got)
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 type Config struct {
 	ConfigFile                      string
+	SiteConfigFile                  string
 	TemporalURI                     string
 	TemporalNamespace               string // Temporal namespace; empty means SDK default ("default")
 	TemporalAPIKey                  string // Temporal API key; empty uses unauthenticated local/self-hosted Temporal
@@ -424,6 +425,13 @@ func newConfigOptions(c *Config) configOptions {
 			description:  "comma-separated OIDC groups allowed to administer tenants across the deployment; set when authorization-provider is rbac",
 			flagName:     "site-admin-groups",
 			envName:      "MAESTRO_SITE_ADMIN_GROUPS",
+		},
+		{
+			destination:  &c.SiteConfigFile,
+			defaultValue: "",
+			description:  "path to site-wide role-mapping TOML loaded at startup; requires RBAC authorization",
+			flagName:     "site-config",
+			envName:      "MAESTRO_SITE_CONFIG_FILE",
 		},
 		{
 			destination:  &c.KubernetesAuthIssuer,
