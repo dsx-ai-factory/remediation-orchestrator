@@ -495,8 +495,8 @@ func TestKillPodCommandArgvShape(t *testing.T) {
 		t.Fatalf("kill argv flags = %q, want keep=true grace=5", spare[3:6])
 	}
 	for _, need := range []string{
-		execKillerMarker, `command -v "$tool"`, `add_target "-$g"`, `if matched "$g"; then`,
-		`"$pidvar=$p"`, "grep -q -x -F",
+		execKillerMarker, `command -v "$tool"`, `add_target "-$group_id"`, `if matched "$group_id"; then`,
+		`"$pid_env_name=$pid"`, "grep -q -x -F",
 	} {
 		if !strings.Contains(killTaggedProcessesScript, need) {
 			t.Fatalf("kill script misses %q", need)
@@ -504,12 +504,12 @@ func TestKillPodCommandArgvShape(t *testing.T) {
 	}
 	// A dead leader proves nothing about its group's members, so it must never widen the
 	// kill to the group.
-	if strings.Contains(killTaggedProcessesScript, `gone "$g"`) {
+	if strings.Contains(killTaggedProcessesScript, `gone "$group_id"`) {
 		t.Fatal("the group kill fires on a dead, unproven leader")
 	}
 	// The keep branch must never trust group leadership or parentage: a detached run leads
 	// its own group and reparents to pid 1, exactly like the command (!581 review).
-	if strings.Contains(killTaggedProcessesScript, `"$st_pgrp" = "$p"`) {
+	if strings.Contains(killTaggedProcessesScript, `"$stat_group_id" = "$pid"`) {
 		t.Fatal("the keep branch still guesses the command by group leadership")
 	}
 }
