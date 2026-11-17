@@ -4,9 +4,14 @@
 # Kills the exec commands carrying the given attempt tags.
 # Usage: /bin/sh -c <this script> sh <keep_descendants_alive> <grace_seconds> <pid_env_name> <tag>...
 #
+# How an attempt's processes read in /proc (environ is frozen at exec, so the
+# wrapper's own export is visible only to processes started after it):
+#   wrapper: tag in cmdline, no tag in environ
+#   command: tag in environ, <pid_env_name> equals its own pid
+#   child:   tag in environ, <pid_env_name> names a different pid
+#
 # The scan reads only /proc, so nothing touches a filesystem in the pod. Tags are
-# hex from a hash, so unquoted expansion below is safe. grep and tr are required (tr
-# splits the NUL-separated environ for the exact pid match); a missing sleep only
+# hex from a hash, so unquoted expansion below is safe. A missing sleep only
 # shortens the TERM grace, so it is not preflighted.
 #
 # This script's own command line carries the marker nro-exec-killer, which is
@@ -29,9 +34,9 @@ done
 patterns=
 for t in "$@"; do patterns="$patterns -e $t"; done
 
-# tagged: the pid carries a tag in its exec-time environment or command line. The dead
-# /proc/nro-exec-killer operand marks this grep's own command line as a killer, so a
-# concurrent killer hunting the same tags never targets it; -s swallows the missing file.
+# tagged: the pid has a tag in its environment or command line. The /proc/nro-exec-killer
+# operand is a file that never exists; it only puts the killer marker in this grep's own
+# command line, so another kill running at the same time skips it. -s silences the error.
 tagged() {
 	grep -q -s -F $patterns "/proc/$1/environ" "/proc/$1/cmdline" /proc/nro-exec-killer 2>/dev/null
 }
@@ -86,13 +91,12 @@ add_target() { case " $targets " in *" $1 "*) ;; *) targets="$targets $1" ;; esa
 for p in $pids; do
 	read_stat "$p" || continue
 	if [ "$keep" = "true" ]; then
-		# Spare descendants: target the wrapper (tagged command line, untagged environment)
-		# and the command, the one process whose environment names its own pid. Group
-		# leadership and parentage prove nothing here: a run the command detached into its
-		# own session is a tagged group leader whose parent is gone, exactly like the
-		# command after its wrapper dies. The pid match is a whole line via tr and grep -x,
-		# so pid 12 never matches a stored 123, and an unreadable environ spares. The dead
-		# killer-marker operand keeps this grep's own argv off a concurrent killer's scan.
+		# Keep mode targets the wrapper and the command only (see the header table).
+		# Group and parent checks cannot stand in: a detached run is also a tagged
+		# group leader, and after the wrapper dies both reparent to pid 1. The pid
+		# check compares whole lines (tr splits, grep -x), so 12 never matches 123.
+		# An unreadable environment is skipped; the killer-marker operand keeps this
+		# grep off another kill's scan.
 		[ -r "/proc/$p/environ" ] || continue
 		if ! grep -q -s -F $patterns "/proc/$p/environ" /proc/nro-exec-killer 2>/dev/null; then
 			add_target "$p"

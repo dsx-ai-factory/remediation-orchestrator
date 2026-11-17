@@ -110,7 +110,7 @@ users:
 	}
 	select {
 	case cmd := <-requests:
-		// Arguments ride stdin now, so the exec argv is only the tagged wrapper; the
+		// Arguments travel on stdin, so the exec argv is only the tagged wrapper. The
 		// literal-arguments proof runs the same wrapper and script shape locally.
 		if len(cmd) != 3 || cmd[0] != "/bin/sh" || cmd[1] != "-c" ||
 			!strings.Contains(cmd[2], execTagEnvName+"='nro-exec-") {
@@ -466,8 +466,8 @@ func TestKillablePodWrapperExportsTheTagAndTheFrozenPid(t *testing.T) {
 	tag := "nro-exec-wrapped"
 	wrapper := killablePodWrapper(tag)
 	cmd := exec.Command(wrapper[0], wrapper[1:]...)
-	// The command refuses unless the frozen pid names its own pid, proving the export
-	// happens in the shell that exec turns into the command, not in a relative.
+	// The command exits 9 unless the stored pid equals its own pid, which proves the
+	// export happens in the shell that exec turns into the command, not in a relative.
 	cmd.Stdin = strings.NewReader(killablePodStdin(
 		podShellCommand(fmt.Sprintf(`[ "$%s" = "$$" ] || exit 9; printf '%%s %%s' "$%s" "$MARKER"`,
 			execPidEnvName, execTagEnvName), nil),
@@ -584,7 +584,7 @@ func TestKillPodCommandSparesABystanderOfADeadLeader(t *testing.T) {
 	// An untagged bystander shares a group whose leader exits. A dead leader proves nothing
 	// about the group, so the kill must take the tagged pid alone. The tag is assembled from
 	// halves so only the tagged child carries it.
-	// The pid rides a file, not stdout: busybox ash keeps a background job's copy of the
+	// The pid is written to a file, not stdout: busybox ash keeps a background job's copy of the
 	// stdout pipe open, which would make reading stdout wait out the sleep.
 	pidFile := filepath.Join(t.TempDir(), "bystander.pid")
 	parent := exec.Command("/bin/sh", "-c",
@@ -932,7 +932,7 @@ func TestKillPodCommandKeepSparesADetachedRun(t *testing.T) {
 		if len(tagMatches(t, tag)) == 0 {
 			t.Fatal("the detached run is gone; keep_descendants_alive killed it")
 		}
-		// The default kill owns the detached run: it is a tagged group leader.
+		// The default kill must take the detached run: it is a tagged group leader.
 		runKill(t, []string{tag}, false, 10)
 		waitTagGone(t, tag)
 	})
