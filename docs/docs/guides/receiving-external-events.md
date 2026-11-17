@@ -129,7 +129,7 @@ takes optional callbacks the next sections use:
 
 The monitor detects node health signals (link-down, NVLink bandwidth loss,
 symbol errors) and, while a node stays unhealthy, posts a fresh alert every minute.
-The script drains the node so the existing break/fix flow picks it up.
+The script drains the node so the existing breakfix flow picks it up.
 
 The monitor calls:
 
@@ -234,7 +234,7 @@ entity, but the check finds nothing wrong, so the entity passes, returns to serv
 unfixed, and the source fires again.
 
 Node health monitors show this directly. Most of their signals are transient (a port flaps,
-bandwidth drops for a window), and break/fix validates with point-in-time health
+bandwidth drops for a window), and breakfix validates with point-in-time health
 checks, so the condition is usually gone by the time the node is re-checked.
 
 ```mermaid

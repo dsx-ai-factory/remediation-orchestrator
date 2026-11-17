@@ -21,7 +21,7 @@ def wait_for_provider(hostname):
 register_workflow(wait_for_provider)
 ```
 
-Temporal durably records workflow progress, so the workflow can continue through Remediation Orchestrator restarts, deployments, and worker downtime. See [Starlark / Temporal](./starlark-temporal.md) for the runtime model.
+Temporal durably records workflow progress, so the workflow can continue through Remediation Orchestrator restarts, deployments, and worker downtime. See [Starlark and Temporal](./starlark-temporal.md) for the runtime model.
 
 The core abstractions start at workflows, regardless of whether a workflow drains a node, creates a ticket, runs validation, populates inventory, or responds to an operator action.
 

@@ -2,7 +2,7 @@
 sidebar_position: 2
 ---
 
-# Starlark / Temporal
+# Starlark and Temporal
 
 Remediation Orchestrator is a Temporal-backed DSL system. Starlark belongs to the workflow side of Temporal execution: it is workflow code interpreted by the orchestrator. Temporal is the async, event-sourced runtime for that interpreter.
 
