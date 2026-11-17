@@ -95,7 +95,7 @@ There is a trade-off. Moving behavior into Go modules improves reuse, typing, ob
 
 ## Pages And Operator Views
 
-Pages such as `monitor` are operator experiences built on top of Remediation Orchestrator data and related systems. They can be useful views over nodes, workflow history, SLURM state, tickets, and timelines.
+Pages such as `monitor` are operator experiences built on top of Remediation Orchestrator data and related systems. They can be useful views over nodes, workflow history, Slurm state, tickets, and timelines.
 
 Core docs should treat these pages as views. Each page should be explainable in terms of workflows, workflow runs, modules, and external state.
 
