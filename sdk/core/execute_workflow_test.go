@@ -710,7 +710,7 @@ func TestPrepareWorkflowExecutionFromScript_WorkflowContextLoadDeps(t *testing.T
 			)
 
 			parent := func(ctx workflow.Context) error {
-				_, err := m.prepareWorkflowExecutionFromScript(ctx, root, "child_wf", "child-wf-id", map[string]any{}, tenant.ConfigRef{})
+				_, err := m.prepareWorkflowExecutionFromScript(ctx, root, "child_wf", "child-wf-id", map[string]any{}, tenant.ConfigRef{}, false)
 				// Reaching workflow lookup proves load() completed without using m.Store.
 				if err != nil && strings.Contains(err.Error(), "workflow child_wf not found") {
 					return nil
@@ -750,7 +750,7 @@ func TestPrepareWorkflowExecutionFromScript_UsesActivityTenantWhenHTTPContextHas
 		Contents: "def wf(): pass",
 	}
 
-	_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "wf", "", map[string]any{}, tenant.ConfigRef{})
+	_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "wf", "", map[string]any{}, tenant.ConfigRef{}, false)
 	if err == nil {
 		t.Fatal("prepareWorkflowExecutionFromScript() error = nil, want workflow lookup error")
 	}
@@ -807,7 +807,7 @@ func TestPrepareWorkflowExecutionFromScript_ConfigRefPinsDraftRuntime(t *testing
 
 		// GetWorkflow fails (no workflow registered), but that is past the point
 		// the bug manifested; the assertions below pin the runtime selection.
-		_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "smoke", "", map[string]any{}, tenant.ConfigRef{ConfigID: 31})
+		_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "smoke", "", map[string]any{}, tenant.ConfigRef{ConfigID: 31}, false)
 
 		if !pingCalled {
 			t.Fatalf("script did not run against the draft-config runtime (ping never called); err=%v", err)
@@ -834,7 +834,7 @@ func TestPrepareWorkflowExecutionFromScript_ConfigRefPinsDraftRuntime(t *testing
 			},
 		}
 
-		_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "smoke", "", map[string]any{}, tenant.ConfigRef{})
+		_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "smoke", "", map[string]any{}, tenant.ConfigRef{}, false)
 
 		if !usedActive {
 			t.Error("active-config runtime builder was not consulted for a zero ConfigRef")
@@ -858,7 +858,7 @@ func TestPrepareWorkflowExecutionFromScript_ConfigRefPinsDraftRuntime(t *testing
 			},
 		}
 
-		_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "smoke", "", map[string]any{}, tenant.ConfigRef{ConfigID: 31})
+		_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "smoke", "", map[string]any{}, tenant.ConfigRef{ConfigID: 31}, false)
 
 		if !errors.Is(err, ErrRequestedConfigVersionCannotLoadScript) {
 			t.Fatalf("want ErrRequestedConfigVersionCannotLoadScript for a draft runtime that cannot load the script, got: %v", err)
@@ -875,7 +875,7 @@ func TestPrepareWorkflowExecutionFromScript_ConfigRefPinsDraftRuntime(t *testing
 			// rather than silently fall back to the active-config runtime.
 		}
 
-		_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "smoke", "", map[string]any{}, tenant.ConfigRef{ConfigID: 31})
+		_, err := m.prepareWorkflowExecutionFromScript(ctx, script, "smoke", "", map[string]any{}, tenant.ConfigRef{ConfigID: 31}, false)
 
 		if err == nil || !strings.Contains(err.Error(), "configRefRuntimeBuilder") {
 			t.Fatalf("want a wiring error for a pinned ConfigRef with no builder, got: %v", err)
