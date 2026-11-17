@@ -24,6 +24,11 @@ The Documentation workflow checks both Pages and Fern, including whether the
 committed export is current. Validation and publication use the pinned CLI with
 organization version redirection disabled.
 
+The path gate checks YAML scalar values, including page frontmatter, as file
+inputs for agent text overrides, assets and integrations. Only known URL routes
+(`href`, `slug`, and top-level redirect entries) can use absolute URL paths. Recheck the pinned CLI's
+file inputs when upgrading Fern.
+
 Publishing uses separate hosted runners. Generation runs the selected revision's
 Bazel graph without an environment, OIDC permission, private policy, or publishing
 credentials. Validation compares the transferred artifact's file list and bytes
@@ -65,10 +70,15 @@ global theme; do not copy its assets or add local color overrides.
 
 ## Authenticated staging
 
-Create a `docs-preview` GitHub environment and put the authenticated Fern
-organization's API key in its `FERN_TOKEN_PREVIEW` secret. Configure the
-environment's allowed branch as the default branch. Set the repository variable
-`DOCS_FERN_PREVIEW_ENABLED=true` after this setup is complete.
+The upstream repository inherits `FERN_TOKEN_AUTHED` and `FERN_TOKEN` from the
+GitHub organization. Staging uses `FERN_TOKEN_AUTHED` for `nvidia-authed`;
+production uses `FERN_TOKEN` for `nvidia`. Confirm access to these existing
+organization secrets with the documentation team during onboarding.
+
+Create a `docs-preview` GitHub environment and allow only default-branch runs.
+The final publishing step passes `FERN_TOKEN_AUTHED` to the CLI as `FERN_TOKEN`.
+Set the repository variable `DOCS_FERN_PREVIEW_ENABLED=true` after this setup is
+complete.
 
 Publishing also requires the existing `guardwords` environment and its read-only
 policy App configuration (`GUARDWORDS_APP_ID`, `GUARDWORDS_APP_PRIVATE_KEY`, and
@@ -96,8 +106,8 @@ Before setting it:
    redirects, and authenticated staging. Account for private documentation
    separately; it must not be added to the public export.
 3. Create the `docs-production` environment with required reviewers and allow
-   only default-branch workflow runs. Store the public Fern organization's API
-   key in its `FERN_TOKEN` secret. Keep it out of repository-wide secrets.
+   only default-branch workflow runs. After environment approval, the final
+   publishing step uses the inherited `FERN_TOKEN` organization secret.
 4. Enable production only when the product's public release is approved.
 
 Run **Publish Fern documentation** from the default branch, select
