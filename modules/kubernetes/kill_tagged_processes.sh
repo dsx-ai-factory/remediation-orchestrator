@@ -23,7 +23,7 @@ shift 3
 [ "$#" -eq 0 ] && exit 0
 
 # Only the keep branch splits environ with tr, so a grep-only image keeps the default kill.
-required_tools=grep
+required_tools="grep"
 [ "$keep_descendants_alive" = "true" ] && required_tools="grep tr"
 for tool in $required_tools; do
 	command -v "$tool" >/dev/null 2>&1 || {
@@ -60,17 +60,16 @@ for pid in $(collect); do
 done
 [ -z "$tagged_pids" ] && exit 0
 
-# read_stat: state, ppid, and pgrp for a pid. The split happens after the last ')'
-# because the comm field may contain spaces and parentheses.
+# read_stat: state and process group for a pid. The split happens after the last ')'
+# because the comm field may contain spaces and parentheses; field 2 (the parent pid)
+# is skipped because nothing reads it.
 read_stat() {
 	stat_state=
-	stat_parent_pid=
 	stat_group_id=
 	{ read -r stat_line <"/proc/$1/stat"; } 2>/dev/null || return 1
 	stat_line=${stat_line##*) }
 	set -- $stat_line
 	stat_state=$1
-	stat_parent_pid=$2
 	stat_group_id=$3
 }
 
