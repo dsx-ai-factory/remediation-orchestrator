@@ -9,7 +9,7 @@
 # splits the NUL-separated environ for the exact pid match); a missing sleep only
 # shortens the TERM grace, so it is not preflighted.
 #
-# This script's own command line carries the marker maestro-exec-killer, which is
+# This script's own command line carries the marker nro-exec-killer, which is
 # how concurrent killers skip each other.
 for tool in grep tr; do
 	command -v "$tool" >/dev/null 2>&1 || {
@@ -26,10 +26,10 @@ patterns=
 for t in "$@"; do patterns="$patterns -e $t"; done
 
 # tagged: the pid carries a tag in its exec-time environment or command line. The dead
-# /proc/maestro-exec-killer operand marks this grep's own command line as a killer, so a
+# /proc/nro-exec-killer operand marks this grep's own command line as a killer, so a
 # concurrent killer hunting the same tags never targets it; -s swallows the missing file.
 tagged() {
-	grep -q -s -F $patterns "/proc/$1/environ" "/proc/$1/cmdline" /proc/maestro-exec-killer 2>/dev/null
+	grep -q -s -F $patterns "/proc/$1/environ" "/proc/$1/cmdline" /proc/nro-exec-killer 2>/dev/null
 }
 
 # collect: every tagged pid, skipping this shell and other killers.
@@ -37,7 +37,7 @@ collect() {
 	for d in /proc/[0-9]*; do
 		p=${d#/proc/}
 		[ "$p" = "$$" ] && continue
-		grep -q -s -F maestro-exec-killer "$d/cmdline" 2>/dev/null && continue
+		grep -q -s -F nro-exec-killer "$d/cmdline" 2>/dev/null && continue
 		tagged "$p" && printf '%s ' "$p"
 	done
 }

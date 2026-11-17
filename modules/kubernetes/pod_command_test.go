@@ -111,13 +111,13 @@ users:
 		// Arguments ride stdin now, so the exec argv is only the tagged wrapper; the
 		// literal-arguments proof runs the same wrapper and script shape locally.
 		if len(cmd) != 3 || cmd[0] != "/bin/sh" || cmd[1] != "-c" ||
-			!strings.Contains(cmd[2], execTagEnvName+"='maestro-exec-") {
+			!strings.Contains(cmd[2], execTagEnvName+"='nro-exec-") {
 			t.Fatalf("exec command = %q, want the tagged killable wrapper", cmd)
 		}
 	default:
 		t.Fatal("exec activity never reached the API server")
 	}
-	wrapper := killablePodWrapper("maestro-exec-testtag")
+	wrapper := killablePodWrapper("nro-exec-testtag")
 	run := exec.Command(wrapper[0], wrapper[1:]...)
 	run.Stdin = strings.NewReader(killablePodStdin(podShellCommand(`printf '%s\000'`, args), nil))
 	output, runErr := run.CombinedOutput()
@@ -361,7 +361,7 @@ func requireLinux(t *testing.T) {
 // other's victims, and the kill script never matches an unrelated host process.
 func testTag(t *testing.T, name string) string {
 	t.Helper()
-	return fmt.Sprintf("maestro-exec-%s-%d", name, os.Getpid())
+	return fmt.Sprintf("nro-exec-%s-%d", name, os.Getpid())
 }
 
 // tagMatches reports the pids whose exec-time environment or command line carries the tag,
@@ -452,8 +452,8 @@ func TestExecAttemptTagIsPerAttempt(t *testing.T) {
 	if execAttemptTag(first) == execAttemptTag(retry) {
 		t.Fatal("two attempts share one tag")
 	}
-	if !strings.HasPrefix(execAttemptTag(first), "maestro-exec-") {
-		t.Fatalf("tag = %q, want the maestro-exec prefix", execAttemptTag(first))
+	if !strings.HasPrefix(execAttemptTag(first), "nro-exec-") {
+		t.Fatalf("tag = %q, want the nro-exec prefix", execAttemptTag(first))
 	}
 	if strings.Contains(execAttemptTag(first), "run-a") {
 		t.Fatal("the raw run id leaked into the tag")
@@ -461,7 +461,7 @@ func TestExecAttemptTagIsPerAttempt(t *testing.T) {
 }
 
 func TestKillablePodWrapperExportsTheTagAndTheFrozenPid(t *testing.T) {
-	tag := "maestro-exec-wrapped"
+	tag := "nro-exec-wrapped"
 	wrapper := killablePodWrapper(tag)
 	cmd := exec.Command(wrapper[0], wrapper[1:]...)
 	// The command refuses unless the frozen pid names its own pid, proving the export
@@ -483,12 +483,12 @@ func TestKillablePodWrapperExportsTheTagAndTheFrozenPid(t *testing.T) {
 }
 
 func TestKillPodCommandArgvShape(t *testing.T) {
-	got := killPodCommand([]string{"maestro-exec-a", "maestro-exec-b"}, false, 10)
-	want := []string{"/bin/sh", "-c", killTaggedProcessesScript, "sh", "false", "10", "maestro-exec-a", "maestro-exec-b"}
+	got := killPodCommand([]string{"nro-exec-a", "nro-exec-b"}, false, 10)
+	want := []string{"/bin/sh", "-c", killTaggedProcessesScript, "sh", "false", "10", "nro-exec-a", "nro-exec-b"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("kill argv = %q, want %q", got, want)
 	}
-	spare := killPodCommand([]string{"maestro-exec-a"}, true, 5)
+	spare := killPodCommand([]string{"nro-exec-a"}, true, 5)
 	if spare[4] != "true" || spare[5] != "5" {
 		t.Fatalf("kill argv flags = %q, want keep=true grace=5", spare[3:6])
 	}
@@ -880,7 +880,7 @@ func TestExecInPodTimeoutKillsTheCommand(t *testing.T) {
 	default:
 		t.Fatal("the timeout produced no kill exec")
 	}
-	if len(first) != 3 || !strings.Contains(first[2], execTagEnvName+"='maestro-exec-") {
+	if len(first) != 3 || !strings.Contains(first[2], execTagEnvName+"='nro-exec-") {
 		t.Fatalf("exec command = %q, want the tagged wrapper", first)
 	}
 	killScript := strings.Join(kill, " ")

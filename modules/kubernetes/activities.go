@@ -198,7 +198,7 @@ func (a *Activities) executeOnNode(ctx context.Context, args executeOnNodeArgs) 
 
 	// Generate a deterministic pod name based on workflow run ID for idempotency.
 	// This ensures that retries find the same pod instead of creating duplicates.
-	podName := fmt.Sprintf("maestro-exec-%s", activityInfo.WorkflowExecution.RunID)
+	podName := fmt.Sprintf("nro-exec-%s", activityInfo.WorkflowExecution.RunID)
 
 	// Check if user timeout has expired (based on when the activity was first scheduled, not this attempt)
 	if args.Timeout > 0 && time.Since(activityInfo.ScheduledTime) > args.Timeout {
@@ -1986,14 +1986,12 @@ type (
 	}
 )
 
-// execAttemptTag names one attempt's command. The value is deterministic from Temporal state
-// alone, so the timeout path and every later attempt can rebuild any earlier attempt's tag
-// without storing anything, in the pod or anywhere else. It is a hash so the raw Temporal ids
-// do not ride into every process listing in the container.
+// execAttemptTag names one attempt's command: deterministic from Temporal state, so any later
+// attempt can rebuild it, and hashed so the raw ids stay out of process listings.
 func execAttemptTag(info activity.Info) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%d",
 		info.WorkflowExecution.RunID, info.ActivityID, info.Attempt))
-	return "maestro-exec-" + hex.EncodeToString(sum[:8])
+	return "nro-exec-" + hex.EncodeToString(sum[:8])
 }
 
 // execTagEnvName carries the attempt tag into the command's environment, and execPidEnvName
@@ -2039,7 +2037,7 @@ func killablePodWrapper(tag string) []string {
 
 // execKillerMarker in a process's command line marks a kill script, so killers never match
 // each other. The embedded script and the operands of every grep it forks carry the literal.
-const execKillerMarker = "maestro-exec-killer"
+const execKillerMarker = "nro-exec-killer"
 
 // killTaggedProcessesScript scans /proc for the tags in each process's exec-time environment
 // (the command and its descendants inherit the exported tag) and command line (the launch
