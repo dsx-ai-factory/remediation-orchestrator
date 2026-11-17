@@ -428,6 +428,7 @@ go_test(
         "@io_temporal_go_sdk//activity",
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//interceptor",
         "@io_temporal_go_sdk//log",
         "@io_temporal_go_sdk//mocks",
         "@io_temporal_go_sdk//temporal",

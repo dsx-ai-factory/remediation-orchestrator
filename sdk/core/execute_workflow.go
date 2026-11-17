@@ -230,6 +230,13 @@ func (m *Maestro) ExecuteWorkflow(
 		return nil, errors.New("temporal client missing from context")
 	}
 
+	// Resolve the queue before validation, which counts the start against the
+	// circuit breaker, so a start that cannot run leaves no trace.
+	taskQueue, err := startTaskQueue(ctx, req.TaskQueue)
+	if err != nil {
+		return nil, fmt.Errorf("failed to execute workflow %s: %w", req.WorkflowName, err)
+	}
+
 	// Apply options
 	var opts ExecuteWorkflowOptions
 	for _, opt := range req.Options {
@@ -243,7 +250,6 @@ func (m *Maestro) ExecuteWorkflow(
 
 	// Prepare the workflow execution
 	var prepared *preparedWorkflow
-	var err error
 	if req.Workflow != nil {
 		prepared, err = m.prepareLoadedWorkflowExecution(ctx, req)
 	} else {
@@ -265,7 +271,7 @@ func (m *Maestro) ExecuteWorkflow(
 	wfRun, err := m.TenantWorkflowExecutor.Execute(ctx, m.Client, workflowexec.TenantStartRequest{
 		ID: workflowIDPolicy(prepared.workflowID),
 		Options: client.StartWorkflowOptions{
-			TaskQueue:                                req.TaskQueue,
+			TaskQueue:                                taskQueue,
 			WorkflowIDReusePolicy:                    opts.WorkflowIDReusePolicy,
 			WorkflowIDConflictPolicy:                 opts.WorkflowIDConflictPolicy,
 			WorkflowExecutionErrorWhenAlreadyStarted: opts.WorkflowIDConflictPolicy == enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL,
@@ -291,6 +297,25 @@ func (m *Maestro) ExecuteWorkflow(
 	}
 
 	return wfRun, nil
+}
+
+// startTaskQueue picks the queue a client-side start runs on. A module built
+// by a tenant runtime holds a capturing worker with no queue, so a start that
+// names none takes the queue its caller runs on: the activity's own, or the
+// process queue the HTTP middleware puts on the request. An activity running
+// in a session reports the session's host queue, which no workflow worker
+// polls, so a session activity must name the queue it starts on.
+func startTaskQueue(ctx context.Context, requested string) (string, error) {
+	if requested != "" {
+		return requested, nil
+	}
+	if activity.IsActivity(ctx) {
+		return activity.GetInfo(ctx).TaskQueue, nil
+	}
+	if rtc, ok := temporalutil.TemporalRuntimeContextFromContext(ctx); ok && rtc.TaskQueue != "" {
+		return rtc.TaskQueue, nil
+	}
+	return "", ErrNoTaskQueue
 }
 
 func workflowIDPolicy(workflowID string) workflowexec.IDPolicy {

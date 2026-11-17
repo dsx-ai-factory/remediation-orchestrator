@@ -34,6 +34,7 @@ var (
 	ErrCircuitBreakerOpen                     = errors.New("circuit breaker is open")
 	ErrEntrypointDisabled                     = errors.New("entrypoint is disabled")
 	ErrWorkflowAlreadyExists                  = errors.New("workflow already exists")
+	ErrNoTaskQueue                            = errors.New("no task queue: the start names none and its context carries none")
 	ErrRequestedConfigVersionCannotLoadScript = errors.New("requested tenant config version cannot load the script")
 )
 

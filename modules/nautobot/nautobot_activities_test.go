@@ -149,7 +149,6 @@ func TestProcessDeviceCallbacks(t *testing.T) {
 
 	m := core.New(mockStore, nil, worker.NewMockWorker(), temporaltest.SetupInProcessTestTemporal(t).GetClient(), workflowexec.NewTenantExecutor(workflowexec.ModeSingle))
 	activities.store = m.Store
-	activities.taskQueue = m.Worker.TaskQueue()
 	activities.executeWorkflow = m.ExecuteWorkflow
 	activities.executeFn = m.ExecuteFn
 

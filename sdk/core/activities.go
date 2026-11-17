@@ -54,11 +54,15 @@ type (
 
 func (a *activities) executeWorkflow(ctx context.Context, args executeWorkflowArgs) (*executeWorkflowResult, error) {
 	scriptWorkflowName := fmt.Sprintf("%s/%s", args.ScriptName, args.FunctionName)
+	taskQueue, err := startTaskQueue(ctx, args.TaskQueue)
+	if err != nil {
+		return nil, fmt.Errorf("start %s: %w", scriptWorkflowName, err)
+	}
 
 	wfRun, err := a.maestro.TenantWorkflowExecutor.Execute(ctx, activity.GetClient(ctx), workflowexec.TenantStartRequest{
 		ID: workflowIDPolicy(args.WorkflowID),
 		Options: client.StartWorkflowOptions{
-			TaskQueue:             args.TaskQueue,
+			TaskQueue:             taskQueue,
 			TypedSearchAttributes: buildScriptWorkflowSearchAttributes(scriptWorkflowName, args.Hostname, args.ClusterID, createdByFromContext(ctx, args.CreatedBy)),
 		},
 	}, ScriptWorkflowName, ScriptWorkflowArgs{
