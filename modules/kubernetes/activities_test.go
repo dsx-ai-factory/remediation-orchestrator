@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1631,10 +1632,13 @@ func TestListPods(t *testing.T) {
 	// Phase Running alone proves neither readiness nor liveness: a pod with a
 	// failing readiness probe and a terminating pod both keep the phase, so
 	// the detail must carry both facts for resolvers picking among matches.
-	t.Run("ready and deleting reflect conditions and the deletion timestamp", func(t *testing.T) {
+	t.Run("conditions and deleting reflect the pod status and deletion timestamp", func(t *testing.T) {
 		running := coreV1.PodStatus{
-			Phase:      coreV1.PodRunning,
-			Conditions: []coreV1.PodCondition{{Type: coreV1.PodReady, Status: coreV1.ConditionTrue}},
+			Phase: coreV1.PodRunning,
+			Conditions: []coreV1.PodCondition{
+				{Type: coreV1.PodReady, Status: coreV1.ConditionTrue},
+				{Type: coreV1.PodScheduled, Status: coreV1.ConditionTrue},
+			},
 		}
 		notReady := coreV1.PodStatus{
 			Phase:      coreV1.PodRunning,
@@ -1658,11 +1662,15 @@ func TestListPods(t *testing.T) {
 		if err != nil {
 			t.Fatalf("listPods() error = %v", err)
 		}
-		want := map[string]struct{ ready, deleting bool }{
-			"ready-pod":       {ready: true},
-			"unready-pod":     {},
-			"bare-pod":        {},
-			"terminating-pod": {ready: true, deleting: true},
+		runningConditions := map[string]string{"Ready": "True", "PodScheduled": "True"}
+		want := map[string]struct {
+			conditions map[string]string
+			deleting   bool
+		}{
+			"ready-pod":       {conditions: runningConditions},
+			"unready-pod":     {conditions: map[string]string{"Ready": "False"}},
+			"bare-pod":        {conditions: map[string]string{}},
+			"terminating-pod": {conditions: runningConditions, deleting: true},
 		}
 		if len(result.Pods) != len(want) {
 			t.Fatalf("listPods() returned %d pods, want %d", len(result.Pods), len(want))
@@ -1672,9 +1680,9 @@ func TestListPods(t *testing.T) {
 			if !known {
 				t.Fatalf("listPods() returned unexpected pod %q", p.Name)
 			}
-			if p.Ready != expected.ready || p.Deleting != expected.deleting {
-				t.Fatalf("pod %q ready=%v deleting=%v, want ready=%v deleting=%v",
-					p.Name, p.Ready, p.Deleting, expected.ready, expected.deleting)
+			if !maps.Equal(p.Conditions, expected.conditions) || p.Deleting != expected.deleting {
+				t.Fatalf("pod %q conditions=%v deleting=%v, want conditions=%v deleting=%v",
+					p.Name, p.Conditions, p.Deleting, expected.conditions, expected.deleting)
 			}
 		}
 	})

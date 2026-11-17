@@ -1787,7 +1787,7 @@ type SessionPodDetail struct {
 	RunID      string
 	Image      string
 	CreatedAt  time.Time
-	Ready      bool
+	Conditions map[string]string
 	Deleting   bool
 }
 
@@ -1802,7 +1802,7 @@ func (s *SessionPodDetail) Attrs() scriptrt.StarDict {
 		"run_id":      scriptrt.MakeStarValue("Temporal workflow run ID.", s.RunID),
 		"image":       scriptrt.MakeStarValue("Container image.", s.Image),
 		"created_at":  scriptrt.MakeStarValue("Pod creation timestamp.", s.CreatedAt),
-		"ready":       scriptrt.MakeStarValue("True when the pod's Ready condition is True. A Running pod with a failing readiness probe is not ready.", s.Ready),
+		"conditions":  scriptrt.MakeStarValue("Pod condition statuses by type, e.g. {\"Ready\": \"True\"}. A Running pod with a failing readiness probe has Ready \"False\".", s.Conditions),
 		"deleting":    scriptrt.MakeStarValue("True when the pod is terminating (deletion timestamp set). A terminating pod keeps phase Running until its containers stop.", s.Deleting),
 	}
 }
@@ -1825,15 +1825,15 @@ const defaultListPodsLimit = 500
 // module created. Unlike SessionPodDetail it carries the pod's labels, which
 // callers selecting by label need to pick one pod from several matches.
 type PodDetail struct {
-	Name      string
-	Namespace string
-	NodeName  string
-	Phase     string
-	Image     string
-	Labels    map[string]string
-	CreatedAt time.Time
-	Ready     bool
-	Deleting  bool
+	Name       string
+	Namespace  string
+	NodeName   string
+	Phase      string
+	Image      string
+	Labels     map[string]string
+	CreatedAt  time.Time
+	Conditions map[string]string
+	Deleting   bool
 }
 
 func (p *PodDetail) Attrs() scriptrt.StarDict {
@@ -1845,7 +1845,7 @@ func (p *PodDetail) Attrs() scriptrt.StarDict {
 		"image":      scriptrt.MakeStarValue("Container image.", p.Image),
 		"labels":     scriptrt.MakeStarValue("The pod's labels.", p.Labels),
 		"created_at": scriptrt.MakeStarValue("Pod creation timestamp.", p.CreatedAt),
-		"ready":      scriptrt.MakeStarValue("True when the pod's Ready condition is True. A Running pod with a failing readiness probe is not ready.", p.Ready),
+		"conditions": scriptrt.MakeStarValue("Pod condition statuses by type, e.g. {\"Ready\": \"True\"}. A Running pod with a failing readiness probe has Ready \"False\".", p.Conditions),
 		"deleting":   scriptrt.MakeStarValue("True when the pod is terminating (deletion timestamp set). A terminating pod keeps phase Running until its containers stop.", p.Deleting),
 	}
 }
@@ -1861,15 +1861,14 @@ func (l *PodList) Attrs() scriptrt.StarDict {
 	}
 }
 
-// podReady reports whether the pod's Ready condition is True. An absent
-// condition or Unknown status reads as not ready.
-func podReady(p *coreV1.Pod) bool {
+// podConditions projects the pod's conditions to type -> status ("True",
+// "False", "Unknown"), so callers read any condition without new fields.
+func podConditions(p *coreV1.Pod) map[string]string {
+	conditions := make(map[string]string, len(p.Status.Conditions))
 	for _, condition := range p.Status.Conditions {
-		if condition.Type == coreV1.PodReady {
-			return condition.Status == coreV1.ConditionTrue
-		}
+		conditions[string(condition.Type)] = string(condition.Status)
 	}
-	return false
+	return conditions
 }
 
 func podDetailFromPod(p *coreV1.Pod) *PodDetail {
@@ -1878,15 +1877,15 @@ func podDetailFromPod(p *coreV1.Pod) *PodDetail {
 		image = p.Spec.Containers[0].Image
 	}
 	return &PodDetail{
-		Name:      p.Name,
-		Namespace: p.Namespace,
-		NodeName:  p.Spec.NodeName,
-		Phase:     string(p.Status.Phase),
-		Image:     image,
-		Labels:    p.Labels,
-		CreatedAt: p.CreationTimestamp.Time,
-		Ready:     podReady(p),
-		Deleting:  p.DeletionTimestamp != nil,
+		Name:       p.Name,
+		Namespace:  p.Namespace,
+		NodeName:   p.Spec.NodeName,
+		Phase:      string(p.Status.Phase),
+		Image:      image,
+		Labels:     p.Labels,
+		CreatedAt:  p.CreationTimestamp.Time,
+		Conditions: podConditions(p),
+		Deleting:   p.DeletionTimestamp != nil,
 	}
 }
 
@@ -1905,7 +1904,7 @@ func sessionPodDetailFromPod(p *coreV1.Pod) *SessionPodDetail {
 		RunID:      p.Annotations["maestro.nvidia.com/run-id"],
 		Image:      image,
 		CreatedAt:  p.CreationTimestamp.Time,
-		Ready:      podReady(p),
+		Conditions: podConditions(p),
 		Deleting:   p.DeletionTimestamp != nil,
 	}
 }
