@@ -505,7 +505,7 @@ Run validation tests on a single node.
 <StarlarkParam name="node_id" type="runbooks.NodeID">The ID of the node to validate.</StarlarkParam>
 <StarlarkParam name="fail_fast" type="bool" optional>Whether to fail on the first failure.</StarlarkParam>
 <StarlarkParam name="perform_snst" type="bool" optional>Whether to run SNST tests (when feature flag enabled).</StarlarkParam>
-<StarlarkParam name="publish_eud_results" type="bool" optional>Require a durable EUD report for artifact-based reporting, including tenant opt-in wfrun execution. Allows at most one eud feature per invocation. Requires objectstore; publication failures return an infrastructure error even when fail\_fast is false. Historical execution paths are unchanged.</StarlarkParam>
+<StarlarkParam name="publish_eud_results" type="bool" optional>Require a durable direct-SSH EUD report for artifact-based reporting. Allows at most one eud feature per invocation. Requires objectstore; publication failures return an infrastructure error even when fail\_fast is false. Legacy wfrun execution is unchanged.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">
