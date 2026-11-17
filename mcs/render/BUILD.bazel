@@ -13,7 +13,6 @@ go_library(
         "register.go",
         "slurm.go",
         "systemd.go",
-        "veracity.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/mcs/render",
     visibility = ["//visibility:public"],

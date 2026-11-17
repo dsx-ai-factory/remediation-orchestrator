@@ -1,7 +1,9 @@
 ---
-title: "Pause Breakfix Workflows"
+sidebar_position: 3
 description: Pause and resume breakfix workflows during maintenance.
 ---
+
+# Pause Breakfix Workflows
 
 Use the **Pause** button on the **Break/Fix** > **Maintenance** page to temporarily stop breakfix workflows from starting new runs during maintenance.
 

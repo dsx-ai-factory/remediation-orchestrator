@@ -24,13 +24,13 @@ Remediation Orchestrator manages automated diagnostic and remediation workflows 
 
 ## Working Agreements
 
-- Use Bazel for builds and tests. Check `MODULE.bazel`, `BUILD.bazel` files, `.bazelrc`, and `.bazel/*.bazelrc` for configuration. Commands below run from the standalone repository root; in the primary monorepo, use its root Bazel workspace and corresponding targets.
+- Use Bazel for builds and tests. Check `MODULE.bazel`, `BUILD.bazel` files, `.bazelrc`, and `.bazel/*.bazelrc` for configuration. Commands below run from this repository root; consuming workspaces use their own Bazel root and external-module targets.
 - GitHub CI workflows are defined in `.github/workflows/`. Follow [CONTRIBUTING.md](CONTRIBUTING.md) for the current contribution status, fork workflow, signed commits, DCO sign-off, and pull-request CI.
 - This file and the `.claude/`, `.cursor/` and `.agents/` agent files are generated. Edit `.rules-source/` and run `bazel run //.rules-source:generate-rules`.
 - Commit messages and PR titles must follow Conventional Commits.
 - After adding files or changing imports, run `bazel run //tools/gazelle`.
 - Use `bazel run //tools/format` when formatting or import cleanup is required. Follow neighboring code and the repository's formatters.
-- Run tests for the code you changed, for example `bazel test //modules/slurm/...`. For broad changes, follow CI's test scope with `bazel test -- //...`. Bazel generates documentation but does not build the site: for documentation changes, run `bazel run //docs:sync`, then `fern check` in `fern/`.
+- Run tests for the code you changed, for example `bazel test //modules/slurm/...`. For broad changes, follow CI's test scope with `bazel test -- //... -//docs:docusaurus_test`. Build documentation changes with `bazel build //docs:build`.
 - Root `//...` excludes the independent `helm/` module. Follow [helm/VALIDATION.md](helm/VALIDATION.md) for Helm checks. Some integration tests need Docker or external services; state which checks you ran and which you could not run.
 
 ### Contribution scope
@@ -75,7 +75,7 @@ cutoff := time.Now().Add(-time.Minute)
 
 ## Open Source Readiness
 
-This repository contains a generated snapshot of the primary source tree. Changes made directly here can be replaced by the next projection. See [CONTRIBUTING.md](CONTRIBUTING.md) for the current contribution status.
+Remediation Orchestrator is maintained in this GitHub repository. Submit shared code changes through the fork and pull-request process in [CONTRIBUTING.md](CONTRIBUTING.md). Consuming workspaces track approved revisions independently.
 
 ### Assume Every Change Is Public
 

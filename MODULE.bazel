@@ -104,6 +104,7 @@ use_repo(
     "com_github_aws_aws_sdk_go_v2_config",
     "com_github_aws_aws_sdk_go_v2_credentials",
     "com_github_aws_aws_sdk_go_v2_service_s3",
+    "com_github_aws_aws_sdk_go_v2_service_sts",
     "com_github_aws_smithy_go",
     "com_github_aws_smithy_go_metrics_smithyotelmetrics",
     "com_github_azure_azure_sdk_for_go_sdk_azcore",
@@ -400,6 +401,14 @@ npm.npm_translate_lock(
     pnpm_lock = "//:pnpm-lock.yaml",
     public_hoist_packages = {
         "typescript-eslint": [""],
+        # Mermaid's langium dependency needs these hoisted
+        "vscode-jsonrpc@8.2.1": [""],
+        "vscode-languageserver-protocol@3.17.5": [""],
+        "vscode-languageserver-types@3.17.5": [""],
+        "@chevrotain/regexp-to-ast@11.0.3": [""],
+        # docusaurus-openapi-docs imports these but doesn't declare them as deps
+        "@docusaurus/plugin-content-docs@3.10.2": ["docs"],
+        "@docusaurus/theme-common@3.10.2": ["docs"],
     },
     # use_home_npmrc = True,
     # Recommended attribute that also checks the .bazelignore file

@@ -4,8 +4,8 @@
  */}}
 
 {{/*
-Identity helpers shared with the Helmfile extension loader, which renders this file with
-Helmfile's template engine to compute the extension Target (helmfile/_extensions.tpl).
+Identity helpers kept usable by Helmfile's template engine for a Helmfile extension loader,
+which this module's Helmfile does not include; the stack tests check this compatibility.
 Use only functions present in both Helm and Helmfile (default, trunc, trimSuffix, contains,
 printf, quote, include). Do not add defines here; put new helpers in _helpers.tpl.
 */}}

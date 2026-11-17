@@ -2,8 +2,8 @@
 
 # Contributing to Remediation Orchestrator
 
-We accept contributions beginning November 30, 2026. Everyone follows the same
-fork and pull request process, including NVIDIA engineers.
+We accept contributions. Everyone follows the same fork and pull request process,
+including NVIDIA engineers.
 
 All participants must follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -132,7 +132,7 @@ bazelisk run //tools/format
 bazelisk run //tools/gazelle
 
 # For documentation changes
-bazelisk run //docs:sync   # then run fern check in fern/
+bazelisk build //docs:build
 ```
 
 Some integration tests need Docker or external services. State which checks you
@@ -151,6 +151,14 @@ Commit messages and PR titles must follow
 `fix: handle missing node metadata`.
 
 ### Pull-request CI
+
+Dependency versions are currently frozen. CI checks dependency manifests,
+lockfiles, and toolchain pins against
+[`tools/dependency_freeze/baseline.json`](tools/dependency_freeze/baseline.json).
+Run `python3 tools/dependency_freeze/dependency_freeze.py` before submitting a
+change. The check rejects added, removed, or edited dependency inputs, including
+manifest changes that leave versions unchanged. Changing the baseline requires
+maintainer review of the freeze policy.
 
 `copy-pr-bot` copies approved commits to `pull-request/<number>` in the upstream
 repository. The push starts CI, and results appear on your original PR. Keep

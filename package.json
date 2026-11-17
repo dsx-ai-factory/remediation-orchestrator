@@ -19,7 +19,6 @@
         "@nvidia-elements/styles": "^2.1.2",
         "@nvidia-elements/themes": "2.0.1",
         "@sgratzl/chartjs-chart-boxplot": "^4.4.5",
-        "@tailwindcss/cli": "^4.1.12",
         "@types/react": "^19.2.7",
         "@types/react-dom": "^19.2.3",
         "chart.js": "^4.4.8",
@@ -37,13 +36,13 @@
         "rollup-plugin-visualizer": "^6.0.5",
         "tailwindcss": "^4.1.12",
         "typescript": "5.8.3",
-        "vite": "7.3.1",
-        "xunit-viewer": "^10.6.1"
+        "vite": "7.3.1"
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
         "@html-eslint/eslint-plugin": "^0.65.0",
         "@nvidia-elements/lint": "^2.3.0",
+        "@tailwindcss/cli": "^4.1.12",
         "@tailwindcss/vite": "4.1.18",
         "@types/node": "22.15.1",
         "@vitejs/plugin-react": "5.1.4",
@@ -53,7 +52,8 @@
         "eslint-plugin-react-hooks": "^7.1.1",
         "globals": "^16.4.0",
         "typescript-eslint": "^8.67.0",
-        "vite-plugin-compression2": "2.4.0"
+        "vite-plugin-compression2": "2.4.0",
+        "xunit-viewer": "^10.6.1"
     },
     "pnpm": {
         "overrides": {

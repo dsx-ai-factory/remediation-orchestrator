@@ -19,12 +19,11 @@ import (
 	httpmodule "github.com/dsx-ai-factory/remediation-orchestrator/modules/http"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/sharedresultstore"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/testresultstore/routes"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker/workertest"
 )
 
-func TestPhaseRunnerRecordsPathMismatchIsPublicationFailureBeforeValidator(t *testing.T) {
+func TestPhaseRunnerBlockedPostingURLIsPublicationFailureBeforeValidator(t *testing.T) {
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -34,7 +33,7 @@ func TestPhaseRunnerRecordsPathMismatchIsPublicationFailureBeforeValidator(t *te
 	client, err := httpmodule.NewModule(&httpmodule.ModuleConfig{Auth: map[string]httpmodule.OAuthClientCredentials{
 		"uploader": {
 			TokenURL: server.URL + "/token", ClientID: "synthetic-client", ClientSecret: "synthetic-secret",
-			AllowedURLPrefixes: []string{server.URL + routes.DispatchesPath},
+			AllowedURLPrefixes: []string{server.URL + "/allowed-posting"},
 		},
 	}}, workertest.NewRecordingWorker())
 	if err != nil {
@@ -43,7 +42,7 @@ func TestPhaseRunnerRecordsPathMismatchIsPublicationFailureBeforeValidator(t *te
 	env, logs := newPublicationTestEnvironment(t)
 	m, state := configurePhaseUploadTestModule(t, env, ValidatorResult{Result: true, ResultRecord: publicationTestDocuments().Record})
 	configurePublicationTestModuleWithConfig(t, env, m, client, &sharedresultstore.Config{
-		BaseURL: server.URL + "?tenant=shared", AuthProfile: "uploader",
+		BaseURL: server.URL + "/posting", AuthProfile: "uploader",
 	})
 	var publicationError error
 	env.SetOnActivityCompletedListener(func(info *activity.Info, _ converter.EncodedValue, err error) {
@@ -55,8 +54,8 @@ func TestPhaseRunnerRecordsPathMismatchIsPublicationFailureBeforeValidator(t *te
 	start := ops.ExecuteChildWorkflowFn
 	ops.ExecuteChildWorkflowFn = func(ctx workflow.Context, req core.WorkflowExecutionRequest) (*core.ChildWorkflowResult, error) {
 		var deliveryError *temporal.ApplicationError
-		if !errors.As(publicationError, &deliveryError) || !deliveryError.NonRetryable() || !strings.Contains(deliveryError.Message(), routes.RecordsPath) {
-			t.Errorf("records-path mismatch was not reported as a publication failure before validator start: %v", publicationError)
+		if !errors.As(publicationError, &deliveryError) || !deliveryError.NonRetryable() || !strings.Contains(deliveryError.Message(), "auth profile URL not permitted") {
+			t.Errorf("posting URL rejection was not reported as a publication failure before validator start: %v", publicationError)
 		}
 		return start(ctx, req)
 	}
@@ -65,7 +64,7 @@ func TestPhaseRunnerRecordsPathMismatchIsPublicationFailureBeforeValidator(t *te
 		return PhaseRunnerWorkflow_v1(ctx, m, phaseUploadTestInput(t))
 	})
 	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("records-path mismatch failed the phase: %v", err)
+		t.Fatalf("posting URL rejection failed the phase: %v", err)
 	}
 	var result PhaseRunResult
 	if err := env.GetWorkflowResult(&result); err != nil {
@@ -73,12 +72,12 @@ func TestPhaseRunnerRecordsPathMismatchIsPublicationFailureBeforeValidator(t *te
 	}
 	group := result.Results["group-1"]
 	if state.childStarts != 1 || group.Error != "" || group.ValidatorResult == nil || !group.ValidatorResult.Result || len(group.NodeResults) != 0 {
-		t.Fatalf("records-path mismatch changed test execution or verdict: starts=%d, group=%+v", state.childStarts, group)
+		t.Fatalf("posting URL rejection changed test execution or verdict: starts=%d, group=%+v", state.childStarts, group)
 	}
-	if !strings.Contains(logs.String(), `level=WARN msg="failed to publish validated dispatch"`) || !strings.Contains(logs.String(), routes.RecordsPath) {
-		t.Fatalf("records-path failure did not produce a local warning: %s", logs.String())
+	if !strings.Contains(logs.String(), `level=WARN msg="failed to publish validated dispatch"`) || !strings.Contains(logs.String(), "auth profile URL not permitted") {
+		t.Fatalf("posting URL rejection did not produce a local warning: %s", logs.String())
 	}
-	if result.DispatchPublication == nil || result.DispatchPublication.Dispatch != testValidatedDispatch() || result.DispatchPublication.Config.BaseURL != server.URL+"?tenant=shared" {
+	if result.DispatchPublication == nil || result.DispatchPublication.Dispatch != testValidatedDispatch() || result.DispatchPublication.Config.BaseURL != server.URL+"/posting" {
 		t.Fatalf("destination validation failure lost publication handoff: %+v", result.DispatchPublication)
 	}
 	if len(state.validation) != 1 || requests.Load() != 0 {

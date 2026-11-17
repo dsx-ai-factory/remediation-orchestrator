@@ -1,5 +1,6 @@
 ---
 title: Architecture
+sidebar_position: 2
 description: How Remediation Orchestrator runs durable datacenter automation
 ---
 
@@ -7,6 +8,8 @@ description: How Remediation Orchestrator runs durable datacenter automation
  * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  */}
+
+# Architecture
 
 This page describes how Remediation Orchestrator runs durable datacenter automation: the service process, the required backing systems, and the optional modules that connect workflows to real infrastructure.
 
@@ -31,6 +34,8 @@ flowchart LR
 Read the diagram from left to right. Callers start work through the API or UI. The Remediation Orchestrator service validates the request, loads the right Starlark workflow, and runs it on Temporal. Temporal and Postgres are always present. Modules are enabled as needed to call systems such as ticketing, schedulers, SSH, Kubernetes, health data, LLMs, and human handoff tools.
 
 ## Required Runtime
+
+<a id="maestro-service"></a>
 
 ### Remediation Orchestrator Service
 
@@ -58,7 +63,8 @@ Agentic automation fits here too. The agent module is not a second control plane
 
 ## Where To Go Next
 
-- [Getting Started](../getting-started/index.mdx): run the local stack and start a first workflow.
-- [Helm deployment](../deployment/helm/index.md): deploy the stack on Kubernetes.
-- [Guides](../guides/index.md): operate workflows, write runbooks, add modules, and troubleshoot.
-- [Reference](../reference/index.md): look up APIs, Starlark built-ins, module docs, and generated endpoints.
+- [Getting Started](/docs/getting-started): run the local stack and start a first workflow.
+- [Helm deployment](/docs/deployment/helm/index): deploy the stack on Kubernetes.
+- [Guides](/docs/guides): operate workflows, write runbooks, add modules, and troubleshoot.
+- [Reference](/docs/reference): look up APIs, Starlark built-ins, module docs, and generated endpoints.
+- [Contributing](/docs/contributing): work on Remediation Orchestrator itself.

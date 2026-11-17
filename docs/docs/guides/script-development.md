@@ -1,7 +1,9 @@
 ---
-title: "Writing Scripts"
+sidebar_position: 4
 description: How to write Remediation Orchestrator scripts in Starlark
 ---
+
+# Writing Scripts
 
 This guide covers script development: calling modules, registering
 entrypoints, scheduling, sharing code, managing inventory, and enabling
@@ -47,7 +49,7 @@ execution, `noderegistry` for inventory, and `bcm`, `teleport`, or `slurm` as
 the environment requires. Each module is enabled at deploy time by the Remediation Orchestrator
 operator; add only the modules a given script actually calls. Ask your operator to enable a
 module rather than redeploying yourself; with Helm, operators set module configuration as
-described in [Helm configuration](../deployment/helm/reference/application-chart.md#configuration-and-scripts).
+described in [Helm configuration](/docs/deployment/helm/reference/application-chart#configuration-and-scripts).
 
 The steps in [Your First Script](./first-scripts-checklist.md) work with no
 modules. Real breakfix does not.
@@ -232,7 +234,9 @@ def populate_noderegistry():
       hostname            str   The node's hostname
       ip                  str   Management IP address; set to "" if not applicable
       identifiers         dict  Map of system name to system-specific identifier dict
-                                e.g. {"teleport": {"system_node_id": "node-001"}}
+                                e.g. {"teleport": {"system_node_id": node.name}}, where
+                                node comes from teleport.get_nodes(); Monitor console
+                                links need the Teleport node name
 
     Returning an empty list clears inventory for this cluster.
     """
@@ -274,7 +278,7 @@ scriptnoderegistrypopulator.set_noderegistry_populator(
 
 When a deployed workflow breaks, the owning team works through the steps below in order.
 
-This section covers breaks caused by the workflow script itself. If the root cause is a Remediation Orchestrator module or service bug, report it in the [issue tracker](https://github.com/dsx-ai-factory/remediation-orchestrator/issues) instead. If it is platform health - Postgres, Temporal, the API, or the script indexer - see [Platform SLOs](../ops/platform-slos.md).
+This section covers breaks caused by the workflow script itself. If the root cause is a Remediation Orchestrator module or service bug, fix and redeploy the service through [Contributing](../contributing/index.md) instead. If it is platform health - Postgres, Temporal, the API, or the script indexer - see [Platform SLOs](../ops/platform-slos.md).
 
 - **Diagnose**: find the failing run in the Remediation Orchestrator UI (Automation > Workflow Runs, or the node's monitor page) to see its status, history events, and logs, then open the Temporal UI (proxied at `/temporal/`) to walk the activity timeline - inputs, outputs, retries, and the error - and pinpoint where it broke.
 - **Owner**: resolve the owning team from the script's path in `CODEOWNERS`, or from the "created by" uploader on the script in the Remediation Orchestrator UI. That team owns the fix.
@@ -283,6 +287,8 @@ This section covers breaks caused by the workflow script itself. If the root cau
 - **Fix tracking**: track the break and its fix so the repair is traceable from report to deploy - typically a Jira issue linked to the `fix(...)` merge request.
 - **Deploy the fix**: review the change in your script repository, then deploy the updated tenant bundle through your delivery pipeline. See [Deploying Scripts from CI](./deploying-scripts.md) for an example pipeline.
 - **Repair in-flight workflows**: a running workflow keeps the script version it started with, so a deployed fix does not reach it automatically. To move an existing run onto the fix, restart it - this spawns a fresh instance on the latest script. A restart replays the script from the top against the current node, ticket, and reservation state and does not reconcile whatever changed while the original run was live, so first check it will actually make progress rather than re-enter a stale wait or bail out. If a clean restart is not safe, either repair that external state (tickets, tags, reservations) by hand first, or let the stuck run drain and rely on new runs already using the fixed script.
+
+<a id="appendix-can-maestro-run-without-modules"></a>
 
 ## Appendix: Can Remediation Orchestrator run without modules?
 

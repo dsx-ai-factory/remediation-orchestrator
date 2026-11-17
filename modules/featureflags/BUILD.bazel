@@ -57,7 +57,7 @@ go_test(
     embed = [":featureflags"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//modules/metrics",

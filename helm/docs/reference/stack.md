@@ -9,7 +9,7 @@ are relative to the Helm module root, the directory containing `helmfile/` and
 
 ## Components
 
-A chart is a package of Kubernetes resource templates; a release is one installed
+A chart is a package of Kubernetes resource templates. A release is one installed
 instance of a chart. The table uses Helmfile release names, including releases that
 are omitted when you use external services.
 
@@ -22,23 +22,25 @@ are omitted when you use external services.
 | `nro-bootstrap` | `charts/remediation-orchestrator-bootstrap` |
 | `remediation-orchestrator` | `charts/remediation-orchestrator` |
 
-`nro-db` stores NRO's application data; `nro-temporal-db` stores Temporal's workflow
+`nro-db` stores NRO's application data. `nro-temporal-db` stores Temporal's workflow
 history and visibility data. Temporal coordinates workflow execution, while
 `nro-collector` receives metrics and traces. `nro-bootstrap` prepares the NRO database
 schema and Temporal prerequisites before Helmfile installs or upgrades the NRO server.
 CloudNativePG (CNPG) is the Kubernetes operator that manages the PostgreSQL clusters.
 
-`nro-db`, `nro-temporal-db`, `nro-temporal` and `nro-collector` are rendered only while
-their backing service is `managed`, the default. An `external` service has no release
+Helmfile renders `nro-db`, `nro-temporal-db`, `nro-temporal` and `nro-collector` only
+while their backing service is `managed`, the default. An `external` service has no release
 ([Use existing backing services](../configuration/services.md#use-existing-backing-services)).
-Upstream chart versions, archive checksums and image tags are pinned in
-[`helmfile/locks/upstream.lock.json`](../../helmfile/locks/upstream.lock.json). Each
-local chart records its version in its `Chart.yaml`. The stack does not install Dex;
-`dex` mode expects an existing Dex instance. Every release except the operator goes to
-one namespace.
+Every release except the operator goes to one namespace. The stack does not install Dex,
+so `dex` mode expects an existing Dex instance.
+
+[`helmfile/locks/upstream.lock.json`](../../helmfile/locks/upstream.lock.json) pins the
+upstream chart versions, archive checksums and image tags. Each local chart records its
+version in its `Chart.yaml`.
 
 Each release carries a `component` label (`operator`, `database`, `temporal`,
-`telemetry`, `bootstrap`, `remediation-orchestrator`).
+`telemetry`, `bootstrap`, `remediation-orchestrator`). Use these selectors to act on part
+of the stack:
 
 | Selector | Selects |
 | --- | --- |
@@ -49,8 +51,8 @@ Each release carries a `component` label (`operator`, `database`, `temporal`,
 A `sync` with a selector installs only the selected releases and uses their dependencies
 as they currently are. Add `--include-transitive-needs` to sync the releases they need
 first, in order. This matters, for example, after changing the database mode. Repeat the
-environment, context and state-value flags you installed with; a selector sync does not
-remember earlier overrides, such as a changed
+environment, context and state-value flags you installed with, because a selector sync
+does not remember earlier overrides, such as a changed
 [local port](../quick-start/local-k8s.md#use-another-local-port):
 
 ```sh
@@ -69,15 +71,21 @@ helmfile -f ./helmfile -e local -l name=remediation-orchestrator sync --include-
 | Telemetry (OTLP/HTTP) | `nro-collector.<ns>.svc:4318`; external: `telemetry.metricsEndpoint`, `telemetry.tracesEndpoint`; `none`: unset |
 | Dex client Secret | `auth.dex.existingSecret`, key `auth.dex.clientSecretKey` (default `client-secret`); you create it |
 | Bootstrap Jobs | `nro-bootstrap-migrate-<hash>` and `nro-bootstrap-temporal-<hash>`; `temporal.bootstrapJob: false` omits the Temporal Job |
-| Install order | Helmfile follows each release's `needs`; independent releases can run in parallel. `nro-temporal` needs `nro-temporal-db`, and its `pre-install,pre-upgrade` [schema hook](../configuration/services.md#temporal-schema-migration) migrates both Temporal stores before the servers start or update. `nro-bootstrap` needs `nro-db` and `nro-temporal`. See the [release graph](../../DESIGN.md#architecture), or run `show-dag` with your environment and state file |
+| Install order | Helmfile follows each release's `needs`; independent releases can run in parallel. Refer to the [release graph](../../DESIGN.md#architecture), or run `show-dag` with your environment and state file |
 
-Keep secret contents in Kubernetes Secrets; state holds their names and keys.
-Managed database Secret names are derived from fixed release names. `nro-bootstrap`
-runs the schema migration and prepares the Temporal namespace and search attributes. It
-uses `manage` mode against the managed Temporal server. Against an external server, it
-uses the mode that `temporal.management` selects, `verify` by default
+Keep secret contents in Kubernetes Secrets. State holds their names and keys. The stack
+derives managed database Secret names from fixed release names.
+
+`nro-bootstrap` runs the schema migration and prepares the Temporal namespace and search
+attributes. It uses `manage` mode against the managed Temporal server. Against an
+external server, it uses the mode that `temporal.management` selects, `verify` by default
 ([why](../../DESIGN.md#bootstrap-chart)). [Readiness gating](../../DESIGN.md#readiness-gating)
 lists the presync gates that hold each release until its dependencies are ready.
+
+`nro-temporal` needs `nro-temporal-db`. Its `pre-install,pre-upgrade`
+[schema hook](../configuration/services.md#temporal-schema-migration) migrates both
+Temporal stores before the servers start or update. `nro-bootstrap` needs `nro-db` and
+`nro-temporal`.
 
 ## Glossary
 
@@ -86,7 +94,7 @@ These terms appear throughout the deployment guides.
 | Term | Meaning |
 | --- | --- |
 | NRO | NVIDIA Remediation Orchestrator, the service this Helm module deploys. Its release and chart are named `remediation-orchestrator`; state selects its namespace and image. Supporting releases use the prefix `nro-`, except for the optional `cnpg` operator |
-| `maestro` | The NRO binary's historical name, kept at runtime: `/bin/maestro`, `MAESTRO_*` environment variables, the Docker image `maestro:latest` and the application's Bazel targets |
+| `maestro` | The NRO binary's historical name, kept at runtime: `/bin/maestro`, `MAESTRO_*` environment variables, the Docker image `maestro:latest` and the application's Bazel targets. The application's Bazel module is `nv_maestro`, so a dependent module writes `@nv_maestro//...` labels |
 | Tenant | A configuration and script scope inside one NRO installation; the `default` tenant receives the chart's `config.toml` |
 | `csp`, `datacenter` | Top-level `config.toml` keys: a cloud service provider hint and the datacenter name for the installation, reported in telemetry. The examples use placeholders such as `csp = "example-provider"` |
 | Namespace | Either a Kubernetes namespace or a Temporal namespace. The state key `namespace` sets the Kubernetes namespace that holds the releases; `temporal.namespace` sets the Temporal namespace that NRO's workflows run in. They need not match: `local` uses Kubernetes namespace `remediation-orchestrator` and Temporal namespace `default` |
@@ -96,7 +104,7 @@ These terms appear throughout the deployment guides.
 | Managed, external | Backing-service modes: `managed` deploys PostgreSQL, Temporal or the collector with the stack; `external` points NRO at one you already run |
 | CloudNativePG (CNPG) | The Kubernetes operator that runs the managed PostgreSQL clusters. `cnpg` is also its Helm repository and the name of its optional release |
 | Presync gate | A script Helmfile runs before it installs or upgrades a release. This stack uses gates to wait for the CNPG operator and for database access |
-| Init container | A container that must finish before the main container of its Pod starts. By default, the bootstrap migrate Job uses one to wait for PostgreSQL |
+| Init container | A container that must finish before the main container of its Pod starts. By default, the bootstrap migration Job uses one to wait for PostgreSQL |
 | Dex | An open source OpenID Connect provider. In `dex` mode NRO signs users in through an existing Dex |
 | nvproxy | An authenticating reverse proxy integration for services without their own login. The proxy forwards the user's token in the `X-Nvproxy-Auth-Token` header or the `nvproxyIdToken` cookie; `auth.mode: nvproxy` selects this integration |
 | Teleport | Teleport application access; in `teleport` mode NRO verifies the JWT the Teleport agent forwards |
@@ -108,12 +116,13 @@ These terms matter when you configure specific modules, connections or exposure.
 
 | Term | Meaning |
 | --- | --- |
-| NICo | [NVIDIA Infra Controller](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico), the open-source suite for site-local, zero-trust bare-metal lifecycle management of compute hosts, DPUs, firmware and multi-tenant networking. NRO's `nico` module calls its REST and gRPC APIs to act on hardware |
+| NICo | [NVIDIA Infra Controller](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico), which manages bare-metal hosts, DPUs, firmware and networking. NRO's `nico` module calls its REST and gRPC APIs |
 | Data hall | One NICo-managed site, configured as a `[[modules.nico.data_halls]]` entry. NRO reaches it directly over admin mTLS or through an Agent |
 | Agent | The `agent` binary from the application source (`cmd/agent/`). It runs next to a NICo instance and relays NRO's requests to it |
 | Agent call-home | A mode in which the Agent dials NRO over mTLS gRPC instead of NRO dialing the data hall |
+| `teleport` module | The application module configured as `[modules.teleport]`. It lists the nodes registered in a Teleport cluster and is separate from the `teleport` sign-in mode ([Teleport module](../../../modules/teleport/README.md)) |
 | DSN | Data source name: a database connection string, such as a `postgresql://` URI |
-| JWKS | JSON Web Key Set: the public keys that verify a signed token. In `teleport` mode, NRO verifies tokens against the Teleport cluster's JWKS, and in `nvproxy` and `oidcProxy` modes against each `auth.trustedJwtIssuers` entry's JWKS |
+| JWKS | JSON Web Key Set: the public keys that verify a signed token. In `teleport` mode, NRO verifies tokens against the Teleport cluster's JWKS. In `nvproxy` and `oidcProxy` modes, and in `dex` mode when `auth.trustedJwtIssuers` has entries, NRO verifies tokens against each entry's JWKS |
 | pgx | The Go PostgreSQL driver NRO uses. It accepts connection-string parameters that libpq tools such as `psql` reject |
 | REPL | NRO's interactive Starlark session (read-eval-print loop) |
 | SNI | Server Name Indication: the host name a TLS client sends in its handshake. A TLS-passthrough Gateway routes by it |
@@ -139,4 +148,10 @@ These terms matter when you configure specific modules, connections or exposure.
 | `docs/` | The deployment guides: `quick-start/` ([Local K8s](../quick-start/local-k8s.md), [Shared K8s](../quick-start/shared-k8s.md)), `configuration/`, `operations/` and `reference/`. |
 | `DESIGN.md`, `BAZEL.md`, `VALIDATION.md` | [Design](../../DESIGN.md), [Bazel integration](../../BAZEL.md) and [Validation](../../VALIDATION.md). |
 | `MODULE.bazel`, `BUILD.bazel`, `bazel/`, `tools/` | The Bazel module `nro_helm`: tool pins and test targets ([Bazel integration](../../BAZEL.md)). |
+| `examples/consumer-module/` | A separate Bazel module that depends on `nro_helm`; build it from its own directory ([Bazel integration](../../BAZEL.md)). |
 | `skills/nro-helm/` | The portable [NRO Helm skill](../../skills/nro-helm/SKILL.md) for AI coding agents. |
+
+## Next steps
+
+- Why the stack is built this way: [Design](../../DESIGN.md).
+- Configure an installation: [Environments and state](../configuration/environments.md).

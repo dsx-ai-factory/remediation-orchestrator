@@ -4,7 +4,6 @@
 package mcs
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -14,22 +13,20 @@ import (
 )
 
 type ClusterState struct {
-	mu                  sync.RWMutex
-	clusterID           string
-	now                 func() time.Time
-	nodes               map[string]*NodeState
-	serialNodes         map[string]string
-	reservations        map[string]*Reservation
-	scenarios           map[string]*Scenario
-	nodeDomains         map[string]string
-	domainNodes         map[string]map[string]bool
-	renderers           *RendererRegistry
-	coverage            *commandCoverage
-	queuedJobPressure   bool
-	controllersDown     bool
-	veracityUploads     map[string]VeracityUploadRecord
-	objectStoreUploader ObjectStoreUploader
-	resumeRefused       map[string]bool
+	mu                sync.RWMutex
+	clusterID         string
+	now               func() time.Time
+	nodes             map[string]*NodeState
+	serialNodes       map[string]string
+	reservations      map[string]*Reservation
+	scenarios         map[string]*Scenario
+	nodeDomains       map[string]string
+	domainNodes       map[string]map[string]bool
+	renderers         *RendererRegistry
+	coverage          *commandCoverage
+	queuedJobPressure bool
+	controllersDown   bool
+	resumeRefused     map[string]bool
 }
 
 // SetResumeRefused pins a node whose drain does not lift on resume: scontrol
@@ -42,85 +39,6 @@ func (c *ClusterState) SetResumeRefused(nodeID string, refused bool) {
 		c.resumeRefused = map[string]bool{}
 	}
 	c.resumeRefused[nodeID] = refused
-}
-
-// ObjectStoreUploader writes an object directly to whatever object store MCS
-// is configured to use. Defined here (not in cmd/mcs) since RenderContext,
-// the point of use, lives in this package; the AWS-SDK-backed implementation
-// lives in cmd/mcs so this package doesn't need that dependency for tests
-// that never configure an uploader. Unlike the real objectstore module,
-// which resolves the bucket per call from an s3://bucket/... path, the
-// bucket here is fixed at construction — there's only ever one configured
-// object store per MCS instance today.
-type ObjectStoreUploader interface {
-	Put(key string, data []byte) error
-}
-
-// ErrObjectStoreUploaderNotConfigured distinguishes "no uploader was set up"
-// (a valid local-dev state — MCS simply can't write anywhere) from "the
-// uploader was set up but the write failed" (a real error to surface).
-var ErrObjectStoreUploaderNotConfigured = errors.New("object store uploader not configured")
-
-// SetObjectStoreUploader wires a direct-write client into this cluster, for
-// scenario configs (`ClusterStateConfigOptions.ObjectStoreUploader`) or
-// tests that want to exercise the direct-upload path without constructing
-// a ClusterConfig.
-func (c *ClusterState) SetObjectStoreUploader(uploader ObjectStoreUploader) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.objectStoreUploader = uploader
-}
-
-// UploadToObjectStore releases the lock before calling Put so a slow or
-// hung network write never blocks unrelated command handling on other
-// goroutines.
-func (c *ClusterState) UploadToObjectStore(key string, data []byte) error {
-	c.mu.RLock()
-	uploader := c.objectStoreUploader
-	c.mu.RUnlock()
-	if uploader == nil {
-		return ErrObjectStoreUploaderNotConfigured
-	}
-	return uploader.Put(key, data)
-}
-
-// VeracityUploadRecord snapshots what a simulated veracity validate submit
-// uploaded, so a later status poll for the same run_id can report it back
-// without recomputing pass/fail from whatever fault state the node happens
-// to have at poll time (which can differ from submit time — MCS allows
-// toggling faults mid-scenario).
-type VeracityUploadRecord struct {
-	ObjectKey     string
-	OverallStatus string
-	ExitCode      int
-	// Uploaded is true only when MCS actually wrote resultJSON to the
-	// object store (the --upload-policy branch). The no-policy branch
-	// records a deterministic ObjectKey for status polls to report but
-	// never writes anything there, so a status poll must be able to tell
-	// the two apart rather than always claiming the upload succeeded.
-	Uploaded bool
-}
-
-// RecordVeracityUpload records a veracity validate submit's outcome,
-// scoped to this cluster so independent ClusterState instances (e.g. in
-// tests) never share state even if they reuse the same run_id.
-func (c *ClusterState) RecordVeracityUpload(runID string, record VeracityUploadRecord) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.veracityUploads == nil {
-		c.veracityUploads = make(map[string]VeracityUploadRecord)
-	}
-	c.veracityUploads[runID] = record
-}
-
-// LookupVeracityUpload reads what RecordVeracityUpload stored for run_id.
-// A status poll uses this rather than recomputing pass/fail from the node's
-// current fault state, which can differ from what was true at submit time.
-func (c *ClusterState) LookupVeracityUpload(runID string) (VeracityUploadRecord, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	record, ok := c.veracityUploads[runID]
-	return record, ok
 }
 
 // SetQueuedJobPressure simulates a deep job queue. While enabled, any node left
@@ -206,7 +124,6 @@ func (c *ClusterState) CloneSlurmState(nodes []NodeState, reservations []Reserva
 	c.scenarios = make(map[string]*Scenario)
 	c.nodeDomains = make(map[string]string)
 	c.domainNodes = make(map[string]map[string]bool)
-	c.veracityUploads = make(map[string]VeracityUploadRecord)
 	snapshotFlags := make(map[string]map[SlurmFlag]bool, len(nodes))
 
 	for _, input := range nodes {

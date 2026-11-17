@@ -346,7 +346,7 @@ func TestPhaseRunnerPublishesDispatchBeforeValidatorAndPinsDestination(t *testin
 		t.Fatalf("requests = %v, want only dispatch publication", poster.urls)
 	}
 	for _, endpoint := range poster.urls {
-		if !strings.HasPrefix(endpoint, "https://store.example.com/") || !strings.HasSuffix(endpoint, "?tenant=shared") {
+		if endpoint != publicationTestConfig().BaseURL {
 			t.Errorf("publication used changed configuration: %s", endpoint)
 		}
 	}

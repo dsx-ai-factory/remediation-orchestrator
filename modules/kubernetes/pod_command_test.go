@@ -267,3 +267,61 @@ users:
 	}
 	return configPath
 }
+
+func TestModuleTenantPodHandleResolvesTheCluster(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		clusters    []string
+		wantCluster string
+		wantError   string
+	}{
+		{"resolves the tenant's one cluster", []string{"alpha"}, "alpha", ""},
+		{"refuses a two-cluster tenant", []string{"alpha", "beta"}, "", "exactly one kubernetes cluster; got 2"},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			suite := &testsuite.WorkflowTestSuite{}
+			env := suite.NewTestWorkflowEnvironment()
+			mod := &Module{config: &ModuleConfig{ClusterNames: tt.clusters}}
+
+			type workflowResult struct {
+				Cluster string
+				Error   string
+			}
+			wf := func(ctx workflow.Context) (*workflowResult, error) {
+				handle, err := mod.TenantPodHandle(ctx, "veracity", "veracity-home-0")
+				if err != nil {
+					return &workflowResult{Error: err.Error()}, nil
+				}
+				return &workflowResult{Cluster: handle.Cluster}, nil
+			}
+			env.RegisterWorkflow(wf)
+			env.ExecuteWorkflow(wf)
+			if !env.IsWorkflowCompleted() {
+				t.Fatal("workflow did not complete")
+			}
+			var got workflowResult
+			if err := env.GetWorkflowResult(&got); err != nil {
+				t.Fatalf("GetWorkflowResult() error = %v", err)
+			}
+			if tt.wantError != "" {
+				if !strings.Contains(got.Error, tt.wantError) {
+					t.Fatalf("TenantPodHandle() error = %q, want containing %q", got.Error, tt.wantError)
+				}
+				return
+			}
+			if got.Error != "" {
+				t.Fatalf("TenantPodHandle() error = %q", got.Error)
+			}
+			if got.Cluster != tt.wantCluster {
+				t.Fatalf("TenantPodHandle() cluster = %q, want %q", got.Cluster, tt.wantCluster)
+			}
+		})
+	}
+}

@@ -240,9 +240,9 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 	canSet := slices.Contains(meta.Operations, "set")
 	canRemove := slices.Contains(meta.Operations, "remove")
 
-	addOp := func(valueFn func(itemHint string, removal bool) (extra any, err error)) {
+	addOp := func(valueFn func(itemHint string, removal bool) (extra any, err error)) error {
 		if valueFn == nil {
-			return
+			return nil
 		}
 		var itemHint string
 		rev.Header(MetadataKeyItemHint, &itemHint)
@@ -262,22 +262,29 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 				if itemHint != "" {
 					if v, err := valueFn(itemHint, false); err == nil {
 						u.Edit(meta.Key, v)
-						return
+						return nil
 					}
 				}
-				if v, err := valueFn("", false); err == nil {
-					u.Add(meta.Key, v)
+				v, err := valueFn("", false)
+				if err != nil {
+					return err
 				}
+				u.Add(meta.Key, v)
 			case canAdd:
-				if v, err := valueFn("", false); err == nil {
-					u.Add(meta.Key, v)
+				v, err := valueFn("", false)
+				if err != nil {
+					return err
 				}
+				u.Add(meta.Key, v)
 			case canSet:
-				if v, err := valueFn("", false); err == nil {
-					u.Set(meta.Key, v)
+				v, err := valueFn("", false)
+				if err != nil {
+					return err
 				}
+				u.Set(meta.Key, v)
 			}
 		}
+		return nil
 	}
 
 	switch meta.Schema.Type {
@@ -287,7 +294,7 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 			return err
 		}
 		properties := commentPropertiesFromRevision(rev)
-		addOp(func(itemHint string, removal bool) (any, error) {
+		return addOp(func(itemHint string, removal bool) (any, error) {
 			var id string
 			if itemHint != "" {
 				if comments, err := atlassian.CoerceViaJSONTo[*models.IssueCommentPageScheme](currentValue); err == nil && comments != nil {
@@ -377,7 +384,7 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 	case "string":
 		switch class {
 		case "description", "environment", "com.atlassian.jira.plugin.system.customfieldtypes:textarea":
-			addOp(func(itemHint string, removal bool) (any, error) {
+			return addOp(func(itemHint string, removal bool) (any, error) {
 				for f, v := range content(FormatADF, FormatJiraWiki, messaging.FormatText) {
 					switch f {
 					case FormatADF:
@@ -399,7 +406,7 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 				return nil, fmt.Errorf("no expected content formats")
 			})
 		default:
-			addOp(func(itemHint string, removal bool) (any, error) {
+			return addOp(func(itemHint string, removal bool) (any, error) {
 				for _, v := range content(messaging.FormatText) {
 					str, err := atlassian.CoerceToString(v, atlassian.MaxSingleLineTextLen)
 					if err == nil {
@@ -410,7 +417,7 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 			})
 		}
 	case "user":
-		addOp(func(itemHint string, removal bool) (any, error) {
+		return addOp(func(itemHint string, removal bool) (any, error) {
 			for _, v := range content(nativeFormat, messaging.FormatEmail, messaging.FormatToken, messaging.FormatText) {
 				switch t := v.(type) {
 				case *mail.Address:
@@ -431,6 +438,8 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 							DisplayName:  addr.Name,
 						}, nil
 					}
+				case map[string]any:
+					return atlassian.CoerceViaJSONTo[*models.UserDetailScheme](t)
 				case *models.UserDetailScheme:
 					return t, nil
 				}
@@ -574,7 +583,7 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 	default:
 		// anything not handled specifically above will be handled like
 		// a generic field.
-		addOp(func(itemHint string, removal bool) (any, error) {
+		return addOp(func(itemHint string, removal bool) (any, error) {
 			if removal {
 				// if we're removing an item, then check the item hint against the allowed values
 				// if we find one, we'll return it. Otherwise we'll ignore the removal.
@@ -669,6 +678,4 @@ func (u *workItemUpdates) AddRevision(meta *atlassian.WorkItemFieldMetadata, can
 			return nil, fmt.Errorf("no expected content formats")
 		})
 	}
-
-	return nil
 }

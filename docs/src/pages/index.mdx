@@ -1,0 +1,118 @@
+---
+title: Home
+description: Agentic operations platform for datacenter break-fix automation
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import Link from '@docusaurus/Link'
+import styles from './index.module.css'
+
+export const PathCard = ({ to, mode, title, children, action }) => (
+    <Link to={to} className={styles.pathCard}>
+        <span className={styles.pathMode}>{mode}</span>
+        <h3>{title}</h3>
+        <div className={styles.cardText}>{children}</div>
+        <span className={styles.cardAction}>
+            <span>{action}</span>
+            <nve-icon
+                className={styles.cardArrow}
+                name="arrow-angle"
+                size="sm"
+                aria-hidden="true"
+            ></nve-icon>
+        </span>
+    </Link>
+)
+
+<header className={styles.hero}>
+    <div className={styles.heroInner}>
+        <p className={styles.heroEyebrow}>Agentic operations platform</p>
+        <h1 className={styles.heroTitle}>Remediation Orchestrator</h1>
+        <div className={styles.heroSubtitle}>
+            Safely automate datacenter break-fix with durable workflows that
+            coordinate services, runbooks, tickets, and human handoffs.
+        </div>
+        <div className={styles.heroButtons}>
+            <Link
+                className={`${styles.heroButton} ${styles.heroButtonPrimary}`}
+                to="/docs/getting-started"
+            >
+                {'Start here'}
+            </Link>
+            <Link
+                className={`${styles.heroButton} ${styles.heroButtonSecondary}`}
+                to="/docs/reference"
+            >
+                {'Reference'}
+            </Link>
+        </div>
+    </div>
+</header>
+
+<main>
+  <section className={styles.paths}>
+    <div className={styles.sectionHeader}>
+      <p className={styles.sectionEyebrow}>Choose your path</p>
+      <h2>What do you need today?</h2>
+    </div>
+
+    <div className={styles.pathGrid}>
+      <PathCard
+        to="/docs/getting-started"
+        mode="Tutorials"
+        title="New to Remediation Orchestrator?"
+        action="Get started"
+      >
+        Run the local stack and walk through your first workflow.
+      </PathCard>
+
+      <PathCard
+        to="/docs/guides"
+        mode="How-to guides"
+        title="Operating Remediation Orchestrator?"
+        action="Browse guides"
+      >
+        Run workflows, write runbooks, add modules, and troubleshoot with practical steps.
+      </PathCard>
+
+      <PathCard
+        to="/docs/concepts"
+        mode="Explanation"
+        title="Curious how it works?"
+        action="Read concepts"
+      >
+        See how runbooks, modules, and the workflow engine fit together.
+      </PathCard>
+
+      <PathCard
+        to="/docs/reference"
+        mode="Reference"
+        title="Need a specific detail?"
+        action="Open reference"
+      >
+        Look up APIs, Starlark built-ins, module behavior, generated endpoints, and CLI details.
+      </PathCard>
+    </div>
+
+  </section>
+
+  <section className={styles.contributing}>
+    <Link to="/docs/contributing" className={styles.contributingCard}>
+      <div>
+        <span className={styles.pathMode}>Contributing</span>
+        <h2>Working on Remediation Orchestrator itself?</h2>
+        <div className={styles.cardText}>
+          Find local setup notes, Bazel commands, tests, formatting, and review guidance.
+        </div>
+      </div>
+      <span className={styles.cardAction}>
+        <span>Contributing guide</span>
+        <nve-icon className={styles.cardArrow} name="arrow-angle" size="sm" aria-hidden="true"></nve-icon>
+      </span>
+    </Link>
+  </section>
+</main>

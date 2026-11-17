@@ -5,6 +5,7 @@ package sharedresultstore
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,11 +31,17 @@ import (
 
 type observedFileSource struct {
 	body   string
+	onOpen func(context.Context) error
 	opens  atomic.Int32
 	closes atomic.Int32
 }
 
-func (s *observedFileSource) OpenFile(context.Context, string, string) (io.ReadCloser, error) {
+func (s *observedFileSource) OpenFile(ctx context.Context, _, _ string) (io.ReadCloser, error) {
+	if s.onOpen != nil {
+		if err := s.onOpen(ctx); err != nil {
+			return nil, err
+		}
+	}
 	s.opens.Add(1)
 	return &observedFileReader{Reader: strings.NewReader(s.body), source: s}, nil
 }
@@ -73,7 +80,7 @@ func TestPublishRetriesWithinDedicatedActivity(t *testing.T) {
 		{name: "cancel during backoff", status: 503, failures: 10, cancel: true, wantAttempts: 1, wantError: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			const documentBody = `{"synthetic_record":"read-inside-each-attempt"}`
+			const documentBody = `{"record_id":"record-1","correlation_id":"run-1","schema_version":"3.0.0","synthetic_record":"read-inside-each-attempt"}`
 			var attempts, tokenRequests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/token" {
@@ -86,7 +93,9 @@ func TestPublishRetriesWithinDedicatedActivity(t *testing.T) {
 					t.Errorf("unexpected upload method, route, tenant, or auth header")
 				}
 				body, err := io.ReadAll(r.Body)
-				if err != nil || string(body) != documentBody {
+				var envelope publicationEnvelope
+				decodeErr := json.Unmarshal(body, &envelope)
+				if err != nil || decodeErr != nil || envelope.Payload != documentBody {
 					t.Errorf("upload body = %q, error = %v, want reopened document", body, err)
 				}
 				if attempts.Add(1) <= test.failures {
@@ -98,7 +107,7 @@ func TestPublishRetriesWithinDedicatedActivity(t *testing.T) {
 					return
 				}
 				w.WriteHeader(http.StatusCreated)
-				fmt.Fprint(w, storedRecordResponse().Body)
+				fmt.Fprint(w, acceptedResponse().Body)
 			}))
 			t.Cleanup(server.Close)
 			registry := scriptrt.NewFileSourceRegistry()
@@ -119,7 +128,7 @@ func TestPublishRetriesWithinDedicatedActivity(t *testing.T) {
 				t.Fatal(err)
 			}
 			registerTestActivities(env, w)
-			config.BaseURL = server.URL + "?tenant=test-results"
+			config.BaseURL = server.URL + routes.RecordsPath + "?tenant=test-results"
 			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: config}).Once()
 			activityID := ""
 			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, _ converter.EncodedValues) {

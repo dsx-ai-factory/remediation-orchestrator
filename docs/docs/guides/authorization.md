@@ -1,11 +1,13 @@
 ---
-title: "Authorization"
+sidebar_position: 2
 description: Configure Remediation Orchestrator's built-in role-based access control and understand its roles and scopes.
 ---
 
+# Authorization
+
 Remediation Orchestrator's built-in role-based access control (RBAC) maps OIDC groups, role claims, and authenticated client IDs to a role for each tenant. A role grants a set of scopes, which control the UI actions and API endpoints an identity can use.
 
-Enable built-in RBAC by setting `MAESTRO_AUTHORIZATION_PROVIDER=rbac`. When authorization is disabled, Remediation Orchestrator does not enforce role or scope checks. See the [deployment checklist](./deployment-checklist.md#appendix-b-authentication-and-authorization) for authentication prerequisites. With the Helm charts, the [Helm authorization settings](../deployment/helm/reference/application-chart.md#authorization) set the provider and site administrator groups; this page owns the role and scope semantics.
+Enable built-in RBAC by setting `MAESTRO_AUTHORIZATION_PROVIDER=rbac`. When authorization is disabled, Remediation Orchestrator does not enforce role or scope checks. See the [deployment checklist](./deployment-checklist.md#appendix-b-authentication-and-authorization) for authentication prerequisites. With the Helm charts, the [Helm authorization settings](/docs/deployment/helm/reference/application-chart#authorization) set the provider and site administrator groups; this page owns the role and scope semantics.
 
 ## How role mapping works
 

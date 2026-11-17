@@ -132,9 +132,15 @@ latest RC. The workflow records its SHA before entering the release queue and
 rejects a moved tag or an already published version. It creates stable tag
 `vX.Y.Z` at that exact SHA, never at an implicitly selected branch tip.
 
-The GitHub release contains source archives and generated notes since the
-previous stable ancestor release. Its Promotion section records the approved RC
-tag, source SHA, and promotion-run URL.
+The GitHub release contains source archives, a CycloneDX source dependency SBOM,
+and generated notes since the previous stable ancestor release. Its Promotion
+section records the approved RC tag, source SHA, and promotion-run URL. See
+[SECURITY.md](SECURITY.md#release-dependency-sbom) for the SBOM's coverage.
+
+SBOM generation uses an archive of the approved commit and must succeed before
+the stable tag is created. The release remains a draft until the SBOM upload
+succeeds. If upload or publication fails, rerun the workflow with the same RC
+to finish publishing the draft.
 
 ## Which Version Should I Use?
 

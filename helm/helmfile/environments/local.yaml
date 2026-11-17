@@ -7,7 +7,8 @@
 # The local environment always targets the kube context kind-remediation-orchestrator, the
 # kind cluster from kind/config.yaml (helmfile.yaml.gotmpl sets it), whatever the current
 # kubectl context is. Only --kube-context or the HELMFILE_KUBE_CONTEXT environment variable
-# overrides it, so unset HELMFILE_KUBE_CONTEXT before -e local (README.md, Environments).
+# overrides it, so unset HELMFILE_KUBE_CONTEXT before -e local
+# (docs/configuration/environments.md, Environments).
 namespace: remediation-orchestrator
 environmentId: local
 publicUrl: http://localhost:6787

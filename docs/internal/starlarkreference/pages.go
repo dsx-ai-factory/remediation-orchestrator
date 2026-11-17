@@ -7,18 +7,22 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-// NavFile is the navigation fragment written beside the pages. Its paths are
-// relative to the documentation root, below NavRoot.
 const (
-	NavFile = "nav.yml"
-	NavRoot = "reference/starlark"
+	githubEditBaseURL            = "https://github.com/dsx-ai-factory/remediation-orchestrator/edit/main/"
+	pageGeneratorSourcePath      = "docs/internal/starlarkreference/pages.go"
+	referenceGeneratorSourcePath = "docs/internal/starlarkreference/reference.go"
+	coreBuiltinDocsSourcePath    = "sdk/scriptrt/core_builtin_docs.go"
 )
+
+type generatedPage struct {
+	content    string
+	sourcePath string
+}
 
 func WriteJSON(path string, ref *Reference) error {
 	data, err := Marshal(ref)
@@ -34,9 +38,6 @@ func WriteJSON(path string, ref *Reference) error {
 	return nil
 }
 
-// WritePages writes the reference as Fern MDX pages plus a navigation fragment.
-// Each member's signature, parameters and return values are rendered into the
-// page, so the pages need no client-side data.
 func WritePages(outDir string, ref *Reference) error {
 	if outDir == "" {
 		return fmt.Errorf("docs output directory is required")
@@ -51,48 +52,104 @@ func WritePages(outDir string, ref *Reference) error {
 		return fmt.Errorf("create docs output directory: %w", err)
 	}
 
-	pages := map[string]string{
-		"overview.mdx":         overviewPage(ref),
-		"globals.mdx":          globalsPage(ref.MaestroGlobals),
-		"modules/overview.mdx": modulesOverviewPage(ref.CoreModules, ref.MaestroModules),
-		"types/overview.mdx":   typesOverviewPage(allMaestroTypes(ref)),
+	files := map[string]string{
+		"_category_.json":         categoryPage("Starlark", 2),
+		"globals/_category_.json": categoryPage("Globals", 2),
+		"modules/_category_.json": categoryPage("Modules", 3),
+		"types/_category_.json":   categoryPage("Types", 4),
+	}
+	pages := map[string]generatedPage{
+		"overview.mdx": {
+			content:    overviewPage(ref),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"globals/overview.mdx": {
+			content:    globalsOverviewPage(),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"globals/constants.mdx": {
+			content:    constantsPage(ref.Language.Constants),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"globals/language-functions.mdx": {
+			content:    languageFunctionsPage(ref.Language.Functions),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"globals/maestro.mdx": {
+			content:    maestroGlobalsPage(ref.MaestroGlobals),
+			sourcePath: referenceGeneratorSourcePath,
+		},
+		"modules/overview.mdx": {
+			content:    modulesOverviewPage(ref.CoreModules, ref.MaestroModules),
+			sourcePath: pageGeneratorSourcePath,
+		},
+		"types/overview.mdx": {
+			content:    typesOverviewPage(ref.Language.Types, allMaestroTypes(ref)),
+			sourcePath: pageGeneratorSourcePath,
+		},
 	}
 
-	for _, module := range ref.CoreModules {
-		if err := addGeneratedPage(pages, fmt.Sprintf("modules/%s.mdx", pageName(module.Name)), modulePage(module, false)); err != nil {
+	for i, module := range ref.CoreModules {
+		if err := addGeneratedPage(pages, fmt.Sprintf("modules/%s.mdx", pageName(module.Name)), generatedPage{
+			content:    modulePage(module, i+2, false),
+			sourcePath: coreBuiltinDocsSourcePath,
+		}); err != nil {
 			return err
 		}
 	}
-	for _, module := range ref.MaestroModules {
-		if err := addGeneratedPage(pages, fmt.Sprintf("modules/%s.mdx", pageName(module.Name)), modulePage(module, true)); err != nil {
+	for i, module := range ref.MaestroModules {
+		if err := addGeneratedPage(pages, fmt.Sprintf("modules/%s.mdx", pageName(module.Name)), generatedPage{
+			content:    modulePage(module, len(ref.CoreModules)+i+2, true),
+			sourcePath: moduleSourcePath(module),
+		}); err != nil {
 			return err
 		}
 	}
-	for _, typ := range allMaestroTypes(ref) {
-		if err := addGeneratedPage(pages, fmt.Sprintf("types/%s.mdx", pageName(typ.Name)), maestroTypePage(typ)); err != nil {
+	for i, typ := range ref.Language.Types {
+		if err := addGeneratedPage(pages, fmt.Sprintf("types/%s.mdx", pageName(typ.Name)), generatedPage{
+			content:    languageTypePage(typ, i+2),
+			sourcePath: pageGeneratorSourcePath,
+		}); err != nil {
 			return err
 		}
 	}
-	pages[NavFile] = navFragment(ref)
+	for i, typ := range allMaestroTypes(ref) {
+		if typ.Location == nil {
+			return fmt.Errorf("Maestro type %q has no source location", typ.Name)
+		}
+		if err := addGeneratedPage(pages, fmt.Sprintf("types/%s.mdx", pageName(typ.Name)), generatedPage{
+			content:    maestroTypePage(typ, len(ref.Language.Types)+i+2),
+			sourcePath: typ.Location.File,
+		}); err != nil {
+			return err
+		}
+	}
 
-	for name, content := range pages {
-		content = withComponentImports(name, content)
+	for name, page := range pages {
+		content, err := page.withEditURL()
+		if err != nil {
+			return fmt.Errorf("render %s: %w", name, err)
+		}
+		files[name] = content
+	}
+
+	for name, content := range files {
 		path := filepath.Join(outDir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return fmt.Errorf("create docs output directory: %w", err)
 		}
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-			return fmt.Errorf("write %s: %w", name, err)
+			return fmt.Errorf("write %s: %w", path, err)
 		}
 	}
 	return nil
 }
 
-func addGeneratedPage(pages map[string]string, name, content string) error {
+func addGeneratedPage(pages map[string]generatedPage, name string, page generatedPage) error {
 	if _, ok := pages[name]; ok {
 		return fmt.Errorf("duplicate generated page path %q", name)
 	}
-	pages[name] = content
+	pages[name] = page
 	return nil
 }
 
@@ -105,76 +162,62 @@ func allMaestroTypes(ref *Reference) []scriptrt.StarTypeDoc {
 	return types
 }
 
-// navFragment lists the pages as Fern navigation items. Pages keep the order the
-// reference defines; the overview of each section is its landing page.
-func navFragment(ref *Reference) string {
-	var b strings.Builder
-	item := func(indent int, name, slug, path string) {
-		pad := strings.Repeat(" ", indent)
-		fmt.Fprintf(&b, "%s- page: %s\n%s  slug: %s\n%s  path: %s/%s\n", pad, strconv.Quote(name), pad, strconv.Quote(slug), pad, NavRoot, path)
-	}
-	section := func(name, slug, path string) {
-		fmt.Fprintf(&b, "    - section: %s\n      slug: %s\n      path: %s/%s\n      contents:\n", strconv.Quote(name), strconv.Quote(slug), NavRoot, path)
-	}
-
-	fmt.Fprintf(&b, "- section: Starlark\n  slug: starlark\n  path: %s/overview.mdx\n  contents:\n", NavRoot)
-
-	item(4, "Globals", "globals", "globals.mdx")
-
-	section("Modules", "modules", "modules/overview.mdx")
-	for _, module := range ref.CoreModules {
-		item(8, module.Name, pageName(module.Name), fmt.Sprintf("modules/%s.mdx", pageName(module.Name)))
-	}
-	for _, module := range ref.MaestroModules {
-		item(8, module.Name, pageName(module.Name), fmt.Sprintf("modules/%s.mdx", pageName(module.Name)))
-	}
-
-	section("Types", "types", "types/overview.mdx")
-	for _, typ := range allMaestroTypes(ref) {
-		item(8, typ.Name, pageName(typ.Name), fmt.Sprintf("types/%s.mdx", pageName(typ.Name)))
-	}
-	return b.String()
-}
-
-// components are the MDX components of fern/components that member pages use.
-var components = []string{"StarlarkMember", "StarlarkParams", "StarlarkParam"}
-
-// withComponentImports adds the imports for the components a page uses after its
-// front matter. Fern resolves them from the fern/components directory with a
-// path relative to the page, counted from the documentation root's parent: the
-// documentation root, docs/docs, is two levels below it.
-func withComponentImports(name, content string) string {
-	if !strings.Contains(content, "<StarlarkMember") {
-		return content
-	}
-	prefix := strings.Repeat("../", strings.Count(NavRoot+"/"+name, "/")+2)
-	var imports strings.Builder
-	for _, component := range components {
-		if strings.Contains(content, "<"+component) {
-			fmt.Fprintf(&imports, "import { %s } from %q;\n", component, prefix+"components/"+component)
+func moduleSourcePath(module scriptrt.StarModuleDoc) string {
+	for _, fn := range module.Functions {
+		if fn.Location != nil {
+			return fn.Location.File
 		}
 	}
-	const end = "\n---\n\n"
-	i := strings.Index(content, end)
-	if i < 0 {
-		return content
+	for _, constant := range module.Constants {
+		if constant.Location != nil {
+			return constant.Location.File
+		}
 	}
-	i += len(end)
-	return content[:i] + imports.String() + "\n" + content[i:]
+	for _, typ := range module.Types {
+		if typ.Location != nil {
+			return typ.Location.File
+		}
+	}
+	return referenceGeneratorSourcePath
 }
 
-func frontMatter(title string) string {
-	return fmt.Sprintf("---\ntitle: %s\n---\n\n", strconv.Quote(title))
+func (page generatedPage) withEditURL() (string, error) {
+	const frontMatterStart = "---\n"
+	if !strings.HasPrefix(page.content, frontMatterStart) {
+		return "", fmt.Errorf("page has no front matter")
+	}
+	frontMatter := fmt.Sprintf("%scustom_edit_url: %s%s\n", frontMatterStart, githubEditBaseURL, page.sourcePath)
+	return strings.Replace(page.content, frontMatterStart, frontMatter, 1), nil
+}
+
+func categoryPage(label string, position int) string {
+	return fmt.Sprintf(`{
+  "label": "%s",
+  "position": %d
+}
+`, label, position)
 }
 
 func overviewPage(ref *Reference) string {
 	var b strings.Builder
-	b.WriteString(frontMatter("Starlark Reference"))
-	b.WriteString(`Use this reference to look up the globals, modules, and types that Remediation Orchestrator adds to workflow scripts. It does not document the Starlark language.
+	b.WriteString(`---
+sidebar_position: 1
+sidebar_label: Overview
+pagination_label: Starlark overview
+slug: /reference/starlark/
+---
+
+# Starlark Reference
+
+Use this reference to look up the globals, modules, and types available inside Remediation Orchestrator workflow scripts.
 
 ## Globals
 
-Top-level names the orchestrator provides without loading a module: see [Globals](./globals.mdx).
+Top-level names available without loading a module.
+
+- [Constants](./globals/constants)
+- [Language functions](./globals/language-functions)
+- [Remediation Orchestrator globals](./globals/maestro)
 
 ## Modules
 
@@ -182,66 +225,167 @@ Starlark modules available through load().
 
 `)
 	for _, module := range ref.CoreModules {
-		fmt.Fprintf(&b, "- [%s](./modules/%s.mdx)\n", module.Name, pageName(module.Name))
+		fmt.Fprintf(&b, "- [%s](./modules/%s)\n", module.Name, pageName(module.Name))
 	}
 	for _, module := range ref.MaestroModules {
-		fmt.Fprintf(&b, "- [%s](./modules/%s.mdx)\n", module.Name, pageName(module.Name))
+		fmt.Fprintf(&b, "- [%s](./modules/%s)\n", module.Name, pageName(module.Name))
 	}
 	b.WriteString(`
 ## Types
 
-Types returned by Remediation Orchestrator globals and modules.
+Starlark value types and custom types returned by Remediation Orchestrator globals.
 
 `)
-	writeTypeLinks(&b, "./types/", allMaestroTypes(ref))
+	writeTypeLinks(&b, "./types/", ref.Language.Types, allMaestroTypes(ref))
 	return b.String()
 }
 
-func globalsPage(module scriptrt.StarModuleDoc) string {
+func globalsOverviewPage() string {
+	return `---
+sidebar_position: 1
+sidebar_label: Overview
+pagination_label: Globals overview
+slug: /reference/starlark/globals/
+---
+
+# Globals
+
+Top-level Starlark names available in Remediation Orchestrator workflow scripts.
+
+## Language
+
+- [Constants](./constants)
+- [Language functions](./language-functions)
+
+<a id="maestro"></a>
+
+## Remediation Orchestrator
+
+- [Remediation Orchestrator globals](./maestro)
+`
+}
+
+func constantsPage(constants []LanguageSymbol) string {
 	var b strings.Builder
-	b.WriteString(frontMatter("Globals"))
-	b.WriteString("Globals provided by the orchestrator, available without loading a module.\n\n")
+	b.WriteString(`---
+sidebar_position: 2
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# Constants
+
+Values available in every Starlark file.
+
+`)
+	writeMemberList(&b, languageMemberNames(constants))
+	for _, constant := range constants {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"language-constant\" name=\"%s\" />\n\n", constant.Name, mdxAttr(constant.Name))
+	}
+	return b.String()
+}
+
+func languageFunctionsPage(functions []LanguageSymbol) string {
+	var b strings.Builder
+	b.WriteString(`---
+sidebar_position: 3
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# Language Functions
+
+Functions provided by the Starlark language runtime.
+
+`)
+	writeMemberList(&b, languageMemberNames(functions))
+	for _, fn := range functions {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"language-function\" name=\"%s\" />\n\n", fn.Name, mdxAttr(fn.Name))
+	}
+	return b.String()
+}
+
+func maestroGlobalsPage(module scriptrt.StarModuleDoc) string {
+	var b strings.Builder
+	b.WriteString(`---
+sidebar_position: 4
+title: Remediation Orchestrator Globals
+hide_title: true
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+<a id="maestro-globals"></a>
+
+# Remediation Orchestrator Globals
+
+Globals provided by the orchestrator, available without loading a module.
+
+`)
 	writeMemberList(&b, functionMemberNames(module.Functions))
 	for _, fn := range module.Functions {
-		writeFunction(&b, fn, "")
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"maestro-function\" name=\"%s\" />\n\n", fn.Name, mdxAttr(fn.Name))
 	}
 	return b.String()
 }
 
 func modulesOverviewPage(coreModules []scriptrt.StarModuleDoc, maestroModules []scriptrt.StarModuleDoc) string {
 	var b strings.Builder
-	b.WriteString(frontMatter("Modules"))
-	b.WriteString("Modules available to Remediation Orchestrator workflow scripts.\n\n")
+	b.WriteString(`---
+sidebar_position: 1
+sidebar_label: Overview
+pagination_label: Modules overview
+slug: /reference/starlark/modules/
+---
+
+# Modules
+
+Modules available to Remediation Orchestrator workflow scripts.
+
+`)
 	if len(coreModules) > 0 {
 		b.WriteString("## Core Modules\n\n")
 		for _, module := range coreModules {
-			fmt.Fprintf(&b, "- [%s](./%s.mdx): %s\n", module.Name, pageName(module.Name), mdxText(module.Doc))
+			fmt.Fprintf(&b, "- [%s](./%s): %s\n", module.Name, pageName(module.Name), mdxText(module.Doc))
 		}
 		b.WriteString("\n")
 	}
 	if len(maestroModules) > 0 {
-		b.WriteString("## Remediation Orchestrator Modules\n\n")
+		b.WriteString("<a id=\"maestro-modules\"></a>\n\n## Remediation Orchestrator Modules\n\n")
 	}
 	for _, module := range maestroModules {
-		fmt.Fprintf(&b, "- [%s](./%s.mdx): %s\n", module.Name, pageName(module.Name), mdxText(module.Doc))
+		fmt.Fprintf(&b, "- [%s](./%s): %s\n", module.Name, pageName(module.Name), mdxText(module.Doc))
 	}
 	return b.String()
 }
 
-func modulePage(module scriptrt.StarModuleDoc, isMaestro bool) string {
+func modulePage(module scriptrt.StarModuleDoc, position int, isMaestro bool) string {
 	var b strings.Builder
-	b.WriteString(frontMatter(module.Name))
+	fmt.Fprintf(&b, `---
+sidebar_position: %d
+sidebar_label: %s
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# %s
+
+`, position, module.Name, module.Name)
 	if isMaestro {
-		b.WriteString(`<Warning>
+		b.WriteString(`:::warning
+
 Remediation Orchestrator is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
-</Warning>
+
+:::
 
 `)
 	}
 	if isMaestro && !module.AutoLoaded {
-		b.WriteString(`<Note>
+		b.WriteString(`:::note
+
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
-</Note>
+
+:::
 
 `)
 	}
@@ -249,40 +393,88 @@ This module must be enabled in your Remediation Orchestrator config before it is
 
 	writeMemberList(&b, moduleMemberNames(module))
 	for _, constant := range module.Constants {
-		writeGeneric(&b, constant, module.Name+"."+constant.Name)
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"module-constant\" moduleName=\"%s\" name=\"%s\" />\n\n", constant.Name, mdxAttr(module.Name), mdxAttr(constant.Name))
 	}
 	for _, fn := range module.Functions {
-		writeFunction(&b, fn, module.Name)
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"module-function\" moduleName=\"%s\" name=\"%s\" />\n\n", fn.Name, mdxAttr(module.Name), mdxAttr(fn.Name))
 	}
 	return b.String()
 }
 
-func typesOverviewPage(maestroTypes []scriptrt.StarTypeDoc) string {
+func typesOverviewPage(languageTypes []LanguageType, maestroTypes []scriptrt.StarTypeDoc) string {
 	var b strings.Builder
-	b.WriteString(frontMatter("Types"))
-	b.WriteString("Types returned by Remediation Orchestrator globals and modules.\n\n")
-	writeTypeLinks(&b, "./", maestroTypes)
+	b.WriteString(`---
+sidebar_position: 1
+sidebar_label: Overview
+pagination_label: Types overview
+slug: /reference/starlark/types/
+---
+
+# Types
+
+Starlark value types and custom types returned by Remediation Orchestrator workflow globals.
+
+`)
+	writeTypeLinks(&b, "./", languageTypes, maestroTypes)
 	return b.String()
 }
 
-func maestroTypePage(typ scriptrt.StarTypeDoc) string {
+func languageTypePage(typ LanguageType, position int) string {
 	var b strings.Builder
-	b.WriteString(frontMatter(typ.Name))
-	fmt.Fprintf(&b, "%s\n\n", mdxText(typ.Doc))
+	fmt.Fprintf(&b, `---
+sidebar_position: %d
+sidebar_label: %s
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# %s
+
+%s
+
+`, position, typ.Name, typ.Name, mdxText(typ.Description))
+
+	writeMemberList(&b, languageMemberNames(typ.Methods))
+	for _, method := range typ.Methods {
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"language-type-method\" typeName=\"%s\" name=\"%s\" />\n\n", method.Name, mdxAttr(typ.Name), mdxAttr(method.Name))
+	}
+	return b.String()
+}
+
+func maestroTypePage(typ scriptrt.StarTypeDoc, position int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `---
+sidebar_position: %d
+sidebar_label: %s
+---
+
+import { StarlarkReference } from '@site/src/components/StarlarkReference'
+
+# %s
+
+%s
+
+`, position, typ.Name, typ.Name, mdxText(typ.Doc))
 
 	writeMemberList(&b, typeMemberNames(typ))
 	for _, attr := range typ.Attributes {
-		writeGeneric(&b, attr, typ.Name+"."+attr.Name)
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"maestro-type-attribute\" typeName=\"%s\" name=\"%s\" />\n\n", attr.Name, mdxAttr(typ.Name), mdxAttr(attr.Name))
 	}
 	for _, fn := range typ.Functions {
-		writeFunction(&b, fn, typ.Name)
+		fmt.Fprintf(&b, "## %s\n\n<StarlarkReference view=\"maestro-type-method\" typeName=\"%s\" name=\"%s\" />\n\n", fn.Name, mdxAttr(typ.Name), mdxAttr(fn.Name))
 	}
 	return b.String()
 }
 
-func writeTypeLinks(b *strings.Builder, prefix string, maestroTypes []scriptrt.StarTypeDoc) {
+func writeTypeLinks(b *strings.Builder, prefix string, languageTypes []LanguageType, maestroTypes []scriptrt.StarTypeDoc) {
+	b.WriteString("## Language Types\n\n")
+	for _, typ := range languageTypes {
+		fmt.Fprintf(b, "- [%s](%s%s): %s\n", typ.Name, prefix, pageName(typ.Name), mdxText(typ.Description))
+	}
+
+	b.WriteString("\n<a id=\"maestro-types\"></a>\n\n## Remediation Orchestrator Types\n\n")
 	for _, typ := range maestroTypes {
-		fmt.Fprintf(b, "- [%s](%s%s.mdx): %s\n", typ.Name, prefix, pageName(typ.Name), mdxText(typ.Doc))
+		fmt.Fprintf(b, "- [%s](%s%s): %s\n", typ.Name, prefix, pageName(typ.Name), mdxText(typ.Doc))
 	}
 }
 
@@ -298,58 +490,12 @@ func writeMemberList(b *strings.Builder, names []string) {
 	b.WriteString("\n")
 }
 
-// writeGeneric renders a constant or attribute with the StarlarkMember component.
-func writeGeneric(b *strings.Builder, doc scriptrt.StarGenericDoc, signature string) {
-	fmt.Fprintf(b, "## %s\n\n", headingText(doc.Name))
-	fmt.Fprintf(b, "<StarlarkMember signature=%s%s>\n%s\n</StarlarkMember>\n\n", attr(signature), typeAttr(doc.Type), inlineText(doc.Doc))
-}
-
-// writeFunction renders a function with the StarlarkMember, StarlarkParams and
-// StarlarkParam components that fern/components defines.
-func writeFunction(b *strings.Builder, fn scriptrt.StarFnDoc, prefix string) {
-	fmt.Fprintf(b, "## %s\n\n", headingText(fn.Name))
-	fmt.Fprintf(b, "<StarlarkMember signature=%s>\n%s\n\n", attr(formatFunctionSignature(fn, prefix)), inlineText(fn.Doc))
-	writeParams(b, "Parameters", fn.Params)
-	writeParams(b, "Returns", fn.Returns)
-	b.WriteString("</StarlarkMember>\n\n")
-}
-
-func writeParams(b *strings.Builder, label string, docs []scriptrt.StarGenericDoc) {
-	if len(docs) == 0 {
-		return
+func languageMemberNames(symbols []LanguageSymbol) []string {
+	names := make([]string, 0, len(symbols))
+	for _, symbol := range symbols {
+		names = append(names, symbol.Name)
 	}
-	fmt.Fprintf(b, "<StarlarkParams label=%s>\n", attr(label))
-	for _, doc := range docs {
-		optional := ""
-		if doc.Optional != nil && *doc.Optional {
-			optional = " optional"
-		}
-		fmt.Fprintf(b, "<StarlarkParam name=%s%s%s>%s</StarlarkParam>\n", attr(doc.Name), typeAttr(doc.Type), optional, inlineText(doc.Doc))
-	}
-	b.WriteString("</StarlarkParams>\n\n")
-}
-
-// typeAttr is the type attribute of a component, or nothing for an empty type.
-func typeAttr(typ string) string {
-	if typ == "" {
-		return ""
-	}
-	return " type=" + attr(typ)
-}
-
-func formatFunctionSignature(fn scriptrt.StarFnDoc, prefix string) string {
-	if prefix != "" {
-		prefix += "."
-	}
-	params := make([]string, 0, len(fn.Params))
-	for _, param := range fn.Params {
-		name := param.Name
-		if param.Optional != nil && *param.Optional {
-			name += "?"
-		}
-		params = append(params, name)
-	}
-	return fmt.Sprintf("%s%s(%s)", prefix, fn.Name, strings.Join(params, ", "))
+	return names
 }
 
 func functionMemberNames(functions []scriptrt.StarFnDoc) []string {
@@ -382,7 +528,6 @@ func typeMemberNames(typ scriptrt.StarTypeDoc) []string {
 	return names
 }
 
-// mdxText escapes text for MDX prose.
 func mdxText(s string) string {
 	replacer := strings.NewReplacer(
 		"\\", "\\\\",
@@ -391,66 +536,17 @@ func mdxText(s string) string {
 		"<", "&lt;",
 		">", "&gt;",
 	)
-	// Paired code spans stay literal, as in escapeOutsideCode.
-	parts := strings.Split(s, "`")
-	if len(parts)%2 == 0 {
-		return replacer.Replace(s)
-	}
-	for i := 0; i < len(parts); i += 2 {
-		parts[i] = replacer.Replace(parts[i])
-	}
-	return strings.Join(parts, "`")
+	return replacer.Replace(s)
 }
 
-// headingText escapes a member name for an MDX heading.
-func headingText(s string) string {
-	return mdxText(s)
-}
-
-var plainEscaper = strings.NewReplacer(
-	"\\", "\\\\",
-	"*", "\\*",
-	"_", "\\_",
-	"`", "\\`",
-	"~", "\\~",
-	"[", "\\[",
-	"]", "\\]",
-	"{", "\\{",
-	"}", "\\}",
-	"<", "&lt;",
-	">", "&gt;",
-)
-
-// escapeOutsideCode escapes s except inside paired backtick code spans, where
-// MDX treats braces and angle brackets literally and a backslash would show.
-func escapeOutsideCode(s string) string {
-	parts := strings.Split(s, "`")
-	if len(parts)%2 == 0 {
-		// Unpaired backtick: escape everything so it stays literal.
-		return plainEscaper.Replace(s)
-	}
-	for i, p := range parts {
-		if i%2 == 0 {
-			parts[i] = plainEscaper.Replace(p)
-		}
-	}
-	return strings.Join(parts, "`")
-}
-
-// inlineText renders documentation as plain text on one line, as the reference
-// shows it: Markdown characters in a description such as "PHASE_*" stay literal.
-func inlineText(s string) string {
-	s = escapeOutsideCode(strings.Join(strings.Fields(s), " "))
-	// A leading marker would start a heading, list or quote.
-	if strings.HasPrefix(s, "#") || strings.HasPrefix(s, "-") || strings.HasPrefix(s, "+") || strings.HasPrefix(s, "|") {
-		s = "\\" + s
-	}
-	return s
-}
-
-// attr quotes a component attribute value.
-func attr(s string) string {
-	return `"` + strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;", ">", "&gt;").Replace(strings.Join(strings.Fields(s), " ")) + `"`
+func mdxAttr(s string) string {
+	replacer := strings.NewReplacer(
+		"&", "&amp;",
+		"\"", "&quot;",
+		"<", "&lt;",
+		">", "&gt;",
+	)
+	return replacer.Replace(s)
 }
 
 func pageName(s string) string {

@@ -1,5 +1,6 @@
 ---
 title: Getting Started
+sidebar_position: 1
 description: Run a local Remediation Orchestrator breakfix demonstration or deploy with Helm, then write your own workflow.
 ---
 
@@ -8,10 +9,14 @@ description: Run a local Remediation Orchestrator breakfix demonstration or depl
  * SPDX-License-Identifier: Apache-2.0
  */}
 
+import Link from '@docusaurus/Link';
+
+# Getting Started
+
 Choose how to run Remediation Orchestrator:
 
 - On your machine: follow the local breakfix demonstration below.
-- On Kubernetes: follow the [Local K8s quick start](../deployment/helm/quick-start/local-k8s.md) to try the full stack on a local cluster, or the [Shared K8s quick start](../deployment/helm/quick-start/shared-k8s.md) to deploy on an existing cluster.
+- On Kubernetes: follow the [Local K8s quick start](/docs/deployment/helm/quick-start/local-k8s) to try the full stack on a local cluster, or the [Shared K8s quick start](/docs/deployment/helm/quick-start/shared-k8s) to deploy on an existing cluster.
 
 The local NVIDIA Remediation Orchestrator (NRO) breakfix demonstration uses an
 HTTP entrypoint, a scheduled poller, and an agent-assisted remediation workflow.
@@ -29,6 +34,9 @@ a real cluster.
   API key, and model below. Use the endpoint's documented placeholder key if
   your local server does not require authentication.
 - Free local ports: 2223, 5432, 5433, 6787, 7233, 8080, 8081, 8090, and 10443.
+
+<a id="run-maestro"></a>
+<a id="run-remediation-orchestrator"></a>
 
 ## Run NRO
 
@@ -115,8 +123,8 @@ services occupying the required ports must be stopped first.
   bazelisk run //examples/quickstart -- --timeout=1800
   ```
 
-The repository's [docker-compose.yml](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/docker-compose.yml)
-defines the PostgreSQL and Temporal dependencies the launcher uses, along with other services the launcher omits.
+The downloadable <Link to="pathname:///docker-compose.yml" target="_self" download>docker-compose.yml</Link>
+contains the same PostgreSQL and Temporal dependencies used by the launcher.
 It does not build NRO, start the simulators, or submit a workflow by itself.
 The quickstart requires a source checkout.
 
@@ -128,4 +136,4 @@ with your own configuration and secrets.
 NRO's internal indexing workflows start on their own and can appear in Temporal
 before you add your own scripts.
 
-Continue with [Your First Script](../guides/first-scripts-checklist.md) to write, upload and run your own workflow.
+Continue with [Your First Script](/docs/guides/first-scripts-checklist) to write, upload and run your own workflow.

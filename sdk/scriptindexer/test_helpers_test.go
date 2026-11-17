@@ -54,19 +54,18 @@ func insertTestWorkflowRun(ctx context.Context, s *ScriptStore, run *store.Workf
 		tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID).String(),
 	)
 
-	// Update script-specific fields if any are set
+	// Script-specific fields, if any are set
+	var analysis *store.WorkflowRunAnalysisUpdate
 	if run.ScriptID != nil || run.WorkflowName != nil || run.ScriptSHA256 != "" {
-		if err := s.mainStore.UpdateWorkflowRunFromAnalysis(exactCtx, run.WorkflowID, run.RunID, &store.WorkflowRunAnalysisUpdate{
+		analysis = &store.WorkflowRunAnalysisUpdate{
 			ScriptID:     run.ScriptID,
 			ScriptSHA256: run.ScriptSHA256,
 			WorkflowName: run.WorkflowName,
-		}); err != nil {
-			return err
 		}
 	}
 
-	// Update generic indexing state if it differs from the insert defaults
-	if run.Status != "RUNNING" || run.CompletedAt != nil || run.LastAnalyzedAt != nil || run.IndexedByVersion != 0 || run.IndexingError != nil || run.IndexingRetries != 0 || run.CreatedBy != nil {
+	// Update the run if it has script fields or its indexing state differs from the insert defaults
+	if analysis != nil || run.Status != "RUNNING" || run.CompletedAt != nil || run.LastAnalyzedAt != nil || run.IndexedByVersion != 0 || run.IndexingError != nil || run.IndexingRetries != 0 || run.CreatedBy != nil || run.HistoryLength != 0 {
 		if err := s.UpdateRun(exactCtx, run.WorkflowID, run.RunID, &indexer.IndexerRunUpdate{
 			Status:           run.Status,
 			CompletedAt:      run.CompletedAt,
@@ -75,6 +74,8 @@ func insertTestWorkflowRun(ctx context.Context, s *ScriptStore, run *store.Workf
 			IndexedByVersion: run.IndexedByVersion,
 			IndexingError:    run.IndexingError,
 			IndexingRetries:  run.IndexingRetries,
+			HistoryLength:    run.HistoryLength,
+			Analysis:         analysis,
 		}); err != nil {
 			return err
 		}

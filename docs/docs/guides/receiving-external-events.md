@@ -1,7 +1,9 @@
 ---
-title: "Receiving External Events"
+sidebar_position: 6
 description: Receive webhook-style event pushes from external systems through the Remediation Orchestrator script API
 ---
+
+# Receiving External Events
 
 ## There Is No Webhook Receiver To Build
 
@@ -322,7 +324,7 @@ not for a standing integration.
 
 - [Using the Remediation Orchestrator Agent](./agent.md): add bounded agentic decisions inside a
   receiving script.
-- [Architecture](../concepts/architecture.mdx): how the API, workflow IDs, dedupe,
+- [Architecture](/docs/concepts/architecture): how the API, workflow IDs, dedupe,
   and the circuit breaker fit together.
-- [Reference](../reference/index.md): look up module functions such as `register_workflow`
+- [Reference](/docs/reference): look up module functions such as `register_workflow`
   and the Slurm and Slack builtins used above.

@@ -56,7 +56,7 @@ go_test(
     embed = [":monitor"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//modules/history",

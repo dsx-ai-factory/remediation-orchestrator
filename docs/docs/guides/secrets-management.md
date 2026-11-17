@@ -1,7 +1,9 @@
 ---
-title: "Managing Secrets"
+sidebar_position: 8
 description: Configure and use secrets without exposing their values in Remediation Orchestrator workflows
 ---
+
+# Managing Secrets
 
 Remediation Orchestrator workflows must never contain secret values. A deployment delivers
 values onto each worker as environment variables or local files; Remediation Orchestrator
@@ -18,8 +20,8 @@ or a JSON file mounted onto the worker for local use.
 With the Helm charts, the operator places values on the worker pods through the
 application chart's `extraEnv`, `extraEnvFrom`, `extraVolumes` and `extraVolumeMounts`,
 and supplies the TOML mapping through its configuration
-([Helm configuration](../deployment/helm/reference/application-chart.md#configuration-and-scripts),
-[important values](../deployment/helm/reference/application-chart.md#important-values)). The charts
+([Helm configuration](/docs/deployment/helm/reference/application-chart#configuration-and-scripts),
+[important values](/docs/deployment/helm/reference/application-chart#important-values)). The charts
 do not install a secrets manager: the referenced Kubernetes Secrets must already exist or
 be synchronized by your own tooling. This guide owns placeholder resolution and rotation.
 
@@ -36,12 +38,12 @@ be synchronized by your own tooling. This guide owns placeholder resolution and 
 TOML placeholders belong in configuration only. In scripts, pass
 `{secret:NAME}` to modules that support secrets.
 
-<Note>
+:::note
 Writing `"{secret:NAME}"` in a normal Starlark string does nothing — Remediation Orchestrator
 will not replace it with the secret. Pass it only through a supported module
 argument (for example SSH `env` or an HTTP header) and the module will fill in the
 real value inside the activity.
-</Note>
+:::
 
 ## Setup
 
@@ -123,7 +125,7 @@ history.
 
 ### Pass a secret to an SSH command
 
-The [ssh](../reference/starlark/modules/ssh.mdx) module accepts `{secret:NAME}`
+The [ssh](/docs/reference/starlark/modules/ssh) module accepts `{secret:NAME}`
 in `env` map values. The **entire** value must be the placeholder — not part of
 a larger string. This example maps the Remediation Orchestrator secret to the remote process's
 `SERVICE_TOKEN` environment variable:
@@ -145,7 +147,7 @@ logs.
 
 ### Add a secret to an HTTP header
 
-The [http](../reference/starlark/modules/http.mdx) module expands `{secret:NAME}`
+The [http](/docs/reference/starlark/modules/http) module expands `{secret:NAME}`
 anywhere in a header value inside the activity. This example sends the Remediation Orchestrator
 secret as a Bearer token in the `Authorization` header:
 

@@ -5,22 +5,32 @@ package starlarkreference
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/bazelbuild/rules_go/go/runfiles"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/third_party/starlark-go/starlark"
 )
 
+var specRunfilePath string
+
 func TestGenerateIncludesExpectedSections(t *testing.T) {
-	ref, err := Generate()
+	ref, err := Generate(loadSpecDocs(t))
 	if err != nil {
 		t.Fatalf("Generate() failed: %v", err)
 	}
 
-	if ref.SchemaVersion != 3 {
-		t.Fatalf("SchemaVersion = %d, want 3", ref.SchemaVersion)
+	if ref.SchemaVersion != 2 {
+		t.Fatalf("SchemaVersion = %d, want 2", ref.SchemaVersion)
+	}
+	if len(ref.Language.Functions) == 0 {
+		t.Fatal("expected language functions")
 	}
 	if len(ref.CoreModules) != 3 {
 		t.Fatalf("CoreModules length = %d, want 3", len(ref.CoreModules))
@@ -38,7 +48,7 @@ func TestGenerateIncludesExpectedSections(t *testing.T) {
 }
 
 func TestGenerateIncludesConfiguredMaestroModules(t *testing.T) {
-	ref, err := Generate(`
+	ref, err := Generate(loadSpecDocs(t), `
 [modules.http]
 timeout = "5s"
 `)
@@ -52,7 +62,7 @@ timeout = "5s"
 }
 
 func TestMarshalIsStableJSON(t *testing.T) {
-	ref, err := Generate()
+	ref, err := Generate(loadSpecDocs(t))
 	if err != nil {
 		t.Fatalf("Generate() failed: %v", err)
 	}
@@ -93,7 +103,7 @@ func TestWritePagesUsesCategoryRoutes(t *testing.T) {
 		}
 	}
 
-	ref, err := Generate()
+	ref, err := Generate(loadSpecDocs(t))
 	if err != nil {
 		t.Fatalf("Generate() failed: %v", err)
 	}
@@ -102,25 +112,24 @@ func TestWritePagesUsesCategoryRoutes(t *testing.T) {
 		t.Fatalf("WritePages() failed: %v", err)
 	}
 
-	globalsPage := filepath.Join(dir, "globals.mdx")
+	globalsPage := filepath.Join(dir, "globals", "overview.mdx")
 	content, readErr := os.ReadFile(globalsPage)
 	if readErr != nil {
 		t.Fatalf("ReadFile(%q) failed: %v", globalsPage, readErr)
 	}
-	if !strings.Contains(string(content), `title: "Globals"`) {
+	if !strings.Contains(string(content), "# Globals") {
 		t.Fatalf("globals page did not contain expected heading: %s", content)
-	}
-	for _, language := range []string{"globals/constants.mdx", "globals/language-functions.mdx", "types/dict.mdx"} {
-		if _, err := os.Stat(filepath.Join(dir, language)); !os.IsNotExist(err) {
-			t.Errorf("%s documents the Starlark language, which the reference omits (err %v)", language, err)
-		}
 	}
 	generatedFiles := []string{
 		"overview.mdx",
-		"globals.mdx",
+		"globals/overview.mdx",
+		"globals/constants.mdx",
+		"globals/language-functions.mdx",
+		"globals/maestro.mdx",
 		"modules/overview.mdx",
 		"modules/math.mdx",
 		"types/overview.mdx",
+		"types/dict.mdx",
 		"types/result.mdx",
 	}
 	for _, generatedFile := range generatedFiles {
@@ -128,30 +137,21 @@ func TestWritePagesUsesCategoryRoutes(t *testing.T) {
 			t.Fatalf("%s should be generated, got err %v", generatedFile, err)
 		}
 	}
-	for generatedFile, want := range map[string]string{
-		"modules/math.mdx":   "<StarlarkMember signature=\"math.",
-		"globals.mdx":        "<StarlarkParam name=",
-		"types/overview.mdx": "[Result](./result.mdx)",
-		NavFile:              "path: " + NavRoot + "/modules/math.mdx",
-	} {
-		content, err := os.ReadFile(filepath.Join(dir, generatedFile))
-		if err != nil {
-			t.Fatalf("ReadFile(%q) failed: %v", generatedFile, err)
-		}
-		if !strings.Contains(string(content), want) {
-			t.Errorf("%s did not contain %q", generatedFile, want)
-		}
+	expectedEditSources := map[string]string{
+		"overview.mdx":          pageGeneratorSourcePath,
+		"globals/constants.mdx": pageGeneratorSourcePath,
+		"globals/maestro.mdx":   referenceGeneratorSourcePath,
+		"modules/math.mdx":      coreBuiltinDocsSourcePath,
+		"types/workflow.mdx":    "modules/workflows/workflows.go",
 	}
-	for generatedFile, want := range map[string]string{
-		"globals.mdx":      `import { StarlarkMember } from "../../../../components/StarlarkMember";`,
-		"modules/math.mdx": `import { StarlarkParam } from "../../../../../components/StarlarkParam";`,
-	} {
+	for generatedFile, sourcePath := range expectedEditSources {
 		content, err := os.ReadFile(filepath.Join(dir, generatedFile))
 		if err != nil {
 			t.Fatalf("ReadFile(%q) failed: %v", generatedFile, err)
 		}
-		if !strings.Contains(string(content), want) {
-			t.Errorf("%s did not contain %q", generatedFile, want)
+		expectedEditURL := "custom_edit_url: " + githubEditBaseURL + sourcePath
+		if !strings.Contains(string(content), expectedEditURL) {
+			t.Errorf("%s did not contain %q", generatedFile, expectedEditURL)
 		}
 	}
 	if err := filepath.Walk(dir, func(path string, info os.FileInfo, walkErr error) error {
@@ -165,11 +165,8 @@ func TestWritePagesUsesCategoryRoutes(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if !strings.HasPrefix(string(content), "---\ntitle: ") {
-			t.Errorf("%s did not start with a title", path)
-		}
-		if strings.Contains(string(content), "StarlarkReference") {
-			t.Errorf("%s still embeds the client-side reference component", path)
+		if !strings.Contains(string(content), "custom_edit_url: ") {
+			t.Errorf("%s did not contain a custom edit URL", path)
 		}
 		return nil
 	}); err != nil {
@@ -187,12 +184,18 @@ func TestWritePagesRejectsDuplicateTypePages(t *testing.T) {
 		MaestroGlobals: scriptrt.StarModuleDoc{
 			Types: []scriptrt.StarTypeDoc{{
 				Name: "Duplicate",
+				Location: &scriptrt.SourceLocation{
+					File: "sdk/scriptrt/duplicate.go",
+				},
 			}},
 		},
 		MaestroModules: []scriptrt.StarModuleDoc{{
 			Name: "example",
 			Types: []scriptrt.StarTypeDoc{{
 				Name: "Duplicate",
+				Location: &scriptrt.SourceLocation{
+					File: "modules/example/example.go",
+				},
 			}},
 		}},
 	}
@@ -203,6 +206,74 @@ func TestWritePagesRejectsDuplicateTypePages(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `duplicate generated page path "types/duplicate.mdx"`) {
 		t.Fatalf("WritePages() error = %v, want duplicate type page path", err)
+	}
+}
+
+func TestLanguageCatalogCoversUniverse(t *testing.T) {
+	ref := languageReference(loadSpecDocs(t))
+	documented := make(map[string]bool)
+	for _, constant := range ref.Constants {
+		documented[constant.Name] = true
+	}
+	for _, fn := range ref.Functions {
+		documented[fn.Name] = true
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(starlark.Universe)) {
+		if !documented[name] {
+			t.Errorf("missing language doc for starlark.Universe name %q", name)
+		}
+	}
+}
+
+func TestSpecDocsIncludeVendoredSections(t *testing.T) {
+	specDocs := loadSpecDocs(t)
+	for _, name := range []string{"None", "True", "False", "abs", "dict", "range"} {
+		if _, ok := specDocs.Symbols[name]; !ok {
+			t.Errorf("missing spec docs for symbol %q", name)
+		}
+	}
+	if _, ok := specDocs.Methods["dict"]["get"]; !ok {
+		t.Errorf("missing spec docs for dict.get")
+	}
+	if _, ok := specDocs.Methods["string"]["split"]; !ok {
+		t.Errorf("missing spec docs for string.split")
+	}
+}
+
+func TestLanguageCatalogCoversBuiltinTypeMethods(t *testing.T) {
+	ref := languageReference(loadSpecDocs(t))
+	typeMethods := make(map[string]map[string]bool)
+	for _, typ := range ref.Types {
+		typeMethods[typ.Name] = make(map[string]bool)
+		for _, method := range typ.Methods {
+			typeMethods[typ.Name][method.Name] = true
+		}
+	}
+
+	tests := []struct {
+		typeName string
+		names    []string
+	}{
+		{typeName: "bytes", names: starlark.Bytes("x").AttrNames()},
+		{typeName: "dict", names: starlark.NewDict(0).AttrNames()},
+		{typeName: "list", names: starlark.NewList(nil).AttrNames()},
+		{typeName: "set", names: starlark.NewSet(0).AttrNames()},
+		{typeName: "string", names: starlark.String("x").AttrNames()},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.typeName, func(t *testing.T) {
+			documented, ok := typeMethods[tt.typeName]
+			if !ok {
+				t.Fatalf("missing type docs for %s", tt.typeName)
+			}
+			for _, name := range tt.names {
+				if !documented[name] {
+					t.Errorf("missing method doc for %s.%s", tt.typeName, name)
+				}
+			}
+		})
 	}
 }
 
@@ -224,6 +295,26 @@ func assertModule(t *testing.T, docs []scriptrt.StarModuleDoc, name string) {
 		}
 	}
 	t.Fatalf("missing module %q", name)
+}
+
+func loadSpecDocs(t *testing.T) SpecDocs {
+	t.Helper()
+	if specRunfilePath == "" {
+		t.Fatal("specRunfilePath is not set")
+	}
+	rf, err := runfiles.New()
+	if err != nil {
+		t.Fatalf("runfiles.New() failed: %v", err)
+	}
+	path, err := rf.Rlocation(specRunfilePath)
+	if err != nil {
+		t.Fatalf("Rlocation(%q) failed: %v", specRunfilePath, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(%q) failed: %v", path, err)
+	}
+	return ParseSpecDocs(data)
 }
 
 func assertType(t *testing.T, docs []scriptrt.StarTypeDoc, name string) {

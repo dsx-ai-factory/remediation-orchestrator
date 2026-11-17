@@ -33,6 +33,8 @@ const (
 	// between_analysis (time since last analysis) AND from_completion (time since
 	// workflow finished). These measure different things - a workflow may complete
 	// 1 second after an analysis, then wait 14 minutes for the next analysis run.
+	//
+	// A check that skips the replay records no sample.
 	MetricIndexingDelay = "maestro_scriptindexer_indexing_delay_seconds"
 
 	// MetricIndexingOperationsTotal tracks total indexing operations by result
@@ -96,7 +98,7 @@ func NewIndexerMetrics(meter metric.Meter) (*IndexerMetrics, error) {
 
 	indexingOperationsTotal, err := meter.Int64Counter(
 		MetricIndexingOperationsTotal,
-		metric.WithDescription("Total number of indexing operations by result (success, error, expired)"),
+		metric.WithDescription("Total number of indexing operations by result (success, unchanged, error, expired)"),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create indexing operations counter: %w", err)
@@ -195,6 +197,20 @@ func (m *IndexerMetrics) RecordIndexingExpired(ctx context.Context, lastKnownSta
 	attrs := append(append([]attribute.KeyValue(nil), extraAttrs...),
 		attribute.String("workflow_status", lastKnownStatus),
 		attribute.String("result", "expired"),
+	)
+
+	m.indexingOperationsTotal.Add(ctx, 1, metric.WithAttributes(attrs...))
+}
+
+// RecordIndexingUnchanged records metrics for a run that needed no replay
+func (m *IndexerMetrics) RecordIndexingUnchanged(ctx context.Context, status string, extraAttrs ...attribute.KeyValue) {
+	if m == nil {
+		return
+	}
+
+	attrs := append(append([]attribute.KeyValue(nil), extraAttrs...),
+		attribute.String("workflow_status", status),
+		attribute.String("result", "unchanged"),
 	)
 
 	m.indexingOperationsTotal.Add(ctx, 1, metric.WithAttributes(attrs...))

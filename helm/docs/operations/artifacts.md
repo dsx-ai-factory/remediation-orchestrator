@@ -1,7 +1,8 @@
 # Build and consume artifacts
 
-Build the NRO Helm charts with Bazel, then sign, publish, copy, and install them. You can
-build the charts as Helm packages, or as an OCI bundle with or without the NRO image.
+Use these pages to build the Remediation Orchestrator (NRO) Helm charts with Bazel and
+then sign, publish, copy, and install them. You can build the charts as Helm packages, or
+as an OCI bundle with or without the NRO image.
 
 This page assumes that you know Bazel labels, Helm packages, OCI registries, and the
 values your deployment needs. Builds write only local files. They load no image into a
@@ -27,10 +28,10 @@ Both bundles hold the two NRO charts:
 - `//:charts_with_image_bundle` adds the NRO image and presets `image.digest`. Build it
   from the application source root.
 
-Each bundle `<target>` has a signing target `<target>_attest` and a publish target
+Each bundle `<target>` has a signing target, `<target>_attest`, and a publish target,
 `<target>_publish`. [Artifact targets](../../BAZEL.md#artifact-targets) lists every target
-and output. The image bundle holds no other image, upstream chart, or other input of a
-disconnected installation.
+and output. The image bundle does not cover a disconnected installation. It holds no other
+image, upstream chart, or other input that such an installation needs.
 
 ## Before you start
 
@@ -40,11 +41,12 @@ Bazel commands on these pages run from one of two directories:
   in an application source checkout.
 - **Application source root:** the directory that contains `cmd/maestro/` and `helm/`.
 
-Each task has these prerequisites:
+What you need depends on the task. Find yours in this list:
 
 - **Chart packages and the chart-only bundle:** the Helm module root and Bazel at the
   version in its `.bazelversion` ([Bazel integration](../../BAZEL.md)). They need no
   application source, Go toolchain, container engine, cluster, or registry credentials.
+  Bazel's Python launchers start through a `python3` on `PATH`.
 - **The image bundle:** the application source root of a public application source
   checkout, with its image-build toolchains for both Linux architectures
   ([Toolchain and architecture](../../../docs/docs/deployment/images.md#toolchain-and-architecture)). It needs no
@@ -86,6 +88,17 @@ run_jq() { jq "$@"; }
 run_cosign() { cosign "$@"; }
 ```
 
+Write summaries, Sigstore bundles, signing configurations and archives outside the
+checkout. `--config=stamp` takes the release version only from a checkout with no
+untracked files, so a file written into it makes the next stamped build fall back to the
+digest version. Set `out_dir` in the same shell:
+
+```sh
+# A directory outside the checkout for the files these pages write.
+out_dir="$HOME/nro-artifacts"
+mkdir -p "$out_dir"
+```
+
 ## Know which digest you have
 
 A digest is the SHA-256 hash of a file's contents. The bundle's root index lists its
@@ -110,6 +123,8 @@ digest or a chart digest as `image.digest`.
 - Every provenance field and the signing rule:
   [Provenance statement](../reference/bundle-format.md#provenance-statement) and
   [nro_oci_attest](../reference/bazel-rules.md#nro_oci_attest).
+- Bundle layout:
+  [Bundle and provenance formats](../reference/bundle-format.md).
 - The tests that cover these artifacts: [Validation](../../VALIDATION.md).
 - Configure and install the charts: the
   [application chart](../../charts/remediation-orchestrator/README.md) and the

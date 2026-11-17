@@ -42,6 +42,14 @@ func init() {
 			Description: "Node registry sync behavior",
 			FieldGroups: []modules.FormFieldGroup{
 				{
+					Label: "Topology",
+					Rows: []modules.FormRow{
+						{Fields: []modules.FormField{
+							{ID: "noderegistry-topology-provider", JSONPath: "topology_provider", Label: "Topology Provider", Type: "text", Placeholder: `empty or "per_node"`, HelpText: "Leave blank when another module (slurm or nautobot) provides topology. Set to per_node to treat every node as its own domain and rack, for clusters with no topology source at all (e.g. single-node GPU architectures such as RTX PRO 6000). per_node is never a fallback: it only applies when set here."},
+						}},
+					},
+				},
+				{
 					Rows: []modules.FormRow{
 						{Fields: []modules.FormField{
 							{

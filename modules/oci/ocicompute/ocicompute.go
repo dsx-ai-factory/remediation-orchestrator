@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/oci"
@@ -400,6 +401,21 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 			func(ctx workflow.Context) ([]string, error) {
 				return m.instanceCompartmentOCIDs, nil
+			},
+		),
+		"get_instance_strict": scriptrt.MakeStarFn(
+			"Get exact OCI instance details and propagate lookup errors. Errors never establish instance absence or termination.",
+			[]scriptrt.Param{{Name: "instance_ocid", Doc: "The immutable instance OCID to retrieve."}},
+			[]scriptrt.Return{{Name: "instance", Doc: "The OCI instance details, only after a successful read."}},
+			func(ctx workflow.Context, instanceOCID string) (*OciInstance, error) {
+				if instanceOCID == "" || strings.TrimSpace(instanceOCID) != instanceOCID {
+					return nil, fmt.Errorf("instance_ocid is required and must not contain surrounding whitespace")
+				}
+				res, err := m.getInstanceFn(ctx, getInstanceArgs{InstanceOCID: instanceOCID}).Get(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("get OCI instance %q: %w", instanceOCID, err)
+				}
+				return validateStrictInstance(instanceOCID, res)
 			},
 		),
 		"get_instance": scriptrt.MakeStarFn(
@@ -1082,4 +1098,14 @@ func (m *Module) ListGpuMemoryFabrics(ctx workflow.Context) ([]*OciGpuMemoryFabr
 	}
 
 	return fabrics, nil
+}
+
+// validateStrictInstance accepts only a complete read of the requested
+// instance. Anything else is an error so callers never see a synthetic or
+// terminated-looking instance.
+func validateStrictInstance(instanceOCID string, res *getInstanceResult) (*OciInstance, error) {
+	if res == nil || res.Instance == nil || res.Instance.Instance == nil || res.Instance.Instance.Id == nil || *res.Instance.Instance.Id != instanceOCID || res.Instance.Instance.LifecycleState == "" {
+		return nil, fmt.Errorf("OCI returned incomplete or mismatched instance details for %q", instanceOCID)
+	}
+	return res.Instance, nil
 }

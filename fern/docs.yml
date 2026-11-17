@@ -6,12 +6,8 @@ instances:
     custom-domain: docs.nvidia.com/remediation-orchestrator
     multi-source: true
 
-redirects:
-  - source: /remediation-orchestrator/index.html
-    destination: /remediation-orchestrator
-
 title: NVIDIA Remediation Orchestrator
-
+# Shared NVIDIA branding and layout require authentication in local previews.
 global-theme: nvidia
 
 experimental:
@@ -20,7 +16,6 @@ experimental:
 
 logo:
   href: /remediation-orchestrator
-  right-text: Remediation Orchestrator
 
 navbar-links:
   - type: github
@@ -28,5 +23,10 @@ navbar-links:
 
 products:
   - display-name: Remediation Orchestrator
-    path: ../docs/docs/index.yml
+    path: ./index.yml
     slug: /
+
+redirects:
+  - source: /index.html
+    destination: /remediation-orchestrator
+    permanent: true

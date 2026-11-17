@@ -30,6 +30,12 @@ You need these tools on `PATH`:
   [build prerequisites](../../../README.md#prerequisites).
   Skip them if you already have a compatible image.
 
+`kind/config.yaml` pins no node image, so the cluster runs your kind release's default
+Kubernetes version. The CNPG operator needs 1.29 or later
+([support matrix](../reference/tools.md#support-matrix)), so use a kind release whose
+default meets it. After you create the cluster, `kubectl version` shows the server's
+version.
+
 [Tools and compatibility](../reference/tools.md) explains how to install these tools with
 checksum verification and lists the versions the tests cover.
 
@@ -40,25 +46,26 @@ directory. The image build runs from the application source root, which contains
 `cmd/maestro/`; in a clone, this is the clone root. Each command block below names its
 directory.
 
-If you build the image from source, use the same shell session for the build and
-deployment steps so `nro_helm_dir` remains available when you return from the
-application source root.
-
-Native Helmfile uses your persistent Helm repository configuration and cache. Chart
-preparation may download indexes and archives, and the first deployment pulls container
-images.
+Helmfile uses your own Helm configuration and cache. The first preview downloads the
+pinned upstream charts, and the first install pulls container images, so both need network
+access.
 
 ## Build the NRO image
 
-No published NRO image is supplied. The `local` environment expects one in Docker as
+This module supplies no published NRO image, so you build one or use a compatible image
+of your own. The `local` environment runs `remediation-orchestrator:local` from the kind
+nodes and never pulls it. The commands below start from an image in Docker named
 `maestro:latest`.
 
 If you already have a compatible image, skip the build and tag it as `maestro:latest`,
 for example with `docker pull` and `docker tag <your image> maestro:latest`.
 
 A compatible image contains `/bin/maestro`, the UI assets and a `/bin/database-ready`
-probe that accepts the retry flags bootstrap passes. An image built before those flags
-existed fails at the bootstrap `wait-postgres` init container.
+probe that accepts the `--timeout-seconds`, `--wait-seconds` and `--interval-seconds`
+flags bootstrap passes. An image built before those flags existed fails at the bootstrap
+`wait-postgres` init container.
+[Validation messages](../operations/troubleshooting.md#validation-messages) lists that
+failure and its fix.
 
 To build from source, first record the Helm module root so you can return to it. Then
 change to the application source root, which is the parent directory in a public clone:
@@ -69,6 +76,9 @@ nro_helm_dir="$PWD"
 # Change to the application source root, the directory holding cmd/maestro/.
 cd "$nro_helm_dir/.."
 ```
+
+Use the same shell session for the build and deployment steps, so `nro_helm_dir` remains
+available when you return from the application source root.
 
 From the application source root, build the image and load it into Docker:
 
@@ -93,17 +103,20 @@ source layouts, the toolchain each host architecture needs and what the image co
 ## Preview without a cluster
 
 From the Helm module root, list the releases and their installation order, then render
-the manifests. These commands do not change any cluster. Continue to installation only if
-the render succeeds:
+the manifests. These commands do not change any cluster, so you can check the setup
+before you create anything. Continue to installation only if the render succeeds:
 
 ```sh
 # List the releases the local environment declares.
 helmfile -f ./helmfile -e local list
 # Show the order in which the releases install.
 helmfile -f ./helmfile -e local show-dag
-# Render every manifest without contacting a cluster.
-helmfile -f ./helmfile -e local template
+# Render every manifest to a file without contacting a cluster.
+helmfile -f ./helmfile -e local template > /tmp/remediation-orchestrator-local.yaml
 ```
+
+A zero exit status means the render succeeded. The file then holds every manifest for
+review.
 
 ## Create the cluster and install
 
@@ -125,25 +138,27 @@ kind load docker-image remediation-orchestrator:local --name remediation-orchest
 helmfile -f ./helmfile -e local sync
 ```
 
+`sync` installs the releases in dependency order and waits for each one. A step that
+cannot finish fails with a message after its deadline. `readiness.timeoutSeconds` sets
+the Helm timeout and the presync gate deadline, 900 seconds by default. The bootstrap
+Jobs have shorter deadlines of their own
+([Deadlines and render checks](../../charts/remediation-orchestrator-bootstrap/README.md#deadlines-and-render-checks)).
+If `sync` fails, start with [Troubleshooting](../operations/troubleshooting.md).
+
 `use-context` makes the kind cluster the current context in your kubeconfig for the
 `kubectl` and `helm` commands below. It also changes the cluster that other terminals
 using that kubeconfig reach.
 
-Helmfile selects its cluster separately: `-e local` pins it to
-`kind-remediation-orchestrator`, whatever the current context is, unless you override it
-with `--kube-context` or `HELMFILE_KUBE_CONTEXT`. A shell prepared for another cluster
-with `HELMFILE_KUBE_CONTEXT` set would send the local stack there. The `unset` clears
-that override, and Helm's, so neither tool reaches another cluster
+Helmfile selects its cluster separately. `-e local` pins it to
+`kind-remediation-orchestrator`, whatever the current context is. Only `--kube-context`
+or `HELMFILE_KUBE_CONTEXT` overrides that pin. A shell prepared for another cluster with
+`HELMFILE_KUBE_CONTEXT` set would send the local stack there. The `unset` clears that
+override, and Helm's, so neither tool reaches another cluster
 ([Select the cluster](../configuration/environments.md#select-the-cluster)).
-
-`kind/config.yaml` pins no node image, so the cluster runs your kind release's default
-Kubernetes version. The CNPG operator needs 1.29 or later
-([support matrix](../reference/tools.md#support-matrix)); `kubectl version` shows the
-server's version.
 
 ## Check and open NRO
 
-Check the pods and Jobs, then run the chart's health test:
+When `sync` returns, check the pods and Jobs, then run the chart's health test:
 
 ```sh
 # Show the stack's pods and initialization Jobs.
@@ -152,8 +167,8 @@ kubectl -n remediation-orchestrator get pods,jobs
 helm -n remediation-orchestrator test remediation-orchestrator --logs
 ```
 
-Expect the NRO pod and its dependency pods (the two databases, Temporal and the
-collector) to be `Running` and ready. Two initialization Jobs should be complete:
+Expect the NRO, PostgreSQL, Temporal and collector pods to be `Running` and ready. The
+two initialization Jobs below should be complete, and their pods show `Completed`:
 
 | Job | Release | Role |
 | --- | --- | --- |
@@ -162,11 +177,12 @@ collector) to be `Running` and ready. Two initialization Jobs should be complete
 
 A third Job, `nro-temporal-schema`, creates or updates the Temporal server's database
 schemas as a Helm hook before the Temporal servers start. Helm deletes it on success, so a
-successful sync does not list it; a failed one stays for inspection
+successful sync does not list it. A failed one stays for inspection
 ([Temporal schema migration](../configuration/services.md#temporal-schema-migration)).
-On the first install, Temporal pods can restart while the servers initialize. A nonzero
-restart count alone is not a failure. If pods keep restarting, stay unready or pending,
-or a Job fails, see [Troubleshooting](../operations/troubleshooting.md).
+Temporal pods can restart during the first install while the servers initialize. That is
+expected, so a nonzero restart count alone is not a failure. If pods keep restarting, stay
+unready or pending, or a Job fails, refer to
+[Troubleshooting](../operations/troubleshooting.md).
 
 The Helm test requests NRO's `/status` and passes when PostgreSQL and Temporal checks
 succeed.
@@ -178,7 +194,8 @@ Open the web UI:
 kubectl -n remediation-orchestrator port-forward svc/remediation-orchestrator 6787:6787
 ```
 
-The NRO port-forward keeps this terminal occupied. Open http://localhost:6787.
+The NRO port-forward keeps this terminal occupied. Open `http://localhost:6787` in a
+browser to reach the NRO web UI.
 
 The port-forward attaches to one NRO pod, even through `svc/remediation-orchestrator`.
 It stops when that pod is replaced, for example after a rebuild or upgrade. Wait for the
@@ -193,15 +210,12 @@ kubectl -n remediation-orchestrator port-forward svc/remediation-orchestrator 67
 
 To open the Temporal UI, use a second terminal with the same kubeconfig. Run
 `kubectl -n remediation-orchestrator port-forward svc/nro-temporal-web 8080:8080`, then
-open http://localhost:8080/namespaces/default/, the base of NRO's workflow links. The
-charts load no user scripts, but NRO starts its internal indexing workflows on its own.
-The workflow list can show `script-indexer` and `temporal-workflow-indexer` runs before
-you add a script. They use minute-based schedules by default; when the first runs appear
-depends on startup and scheduling.
+open http://localhost:8080/namespaces/default/, the base of NRO's workflow links.
 
-To test the application chart's `examples/local.yaml` with plain Helm against the
-dependencies you just installed, follow
-[Try the example on the local stack](../../charts/remediation-orchestrator/README.md#try-the-example-on-the-local-stack).
+The charts load no user scripts, but NRO starts its internal indexing workflows on its own.
+The workflow list can show `script-indexer` and `temporal-workflow-indexer` runs before
+you add a script. They use minute-based schedules by default. When the first runs appear
+depends on startup and scheduling.
 
 ## Use another local port
 
@@ -227,21 +241,24 @@ a default StorageClass. The repository tests and the commands above use kind; th
 minikube commands below follow those tools' own documentation and are examples, not
 tested paths.
 
-`-e local` pins Helmfile and its readiness hooks to the kube context
+`-e local` pins Helmfile and its presync gates to the kube context
 `kind-remediation-orchestrator` on purpose. The environment installs an unauthenticated
 NRO and a cluster-wide operator, and the pin keeps them off a shared cluster that happens
 to be your current context. Changing your current kubectl context does not move the pin.
 
 Name the other cluster's context explicitly, with `--kube-context` or the
-`HELMFILE_KUBE_CONTEXT` environment variable; `--kube-context` wins when both are set.
+`HELMFILE_KUBE_CONTEXT` environment variable. When both are set, `--kube-context` wins.
 
 Complete [Build the NRO image](#build-the-nro-image) and
 [Preview without a cluster](#preview-without-a-cluster) as written. Then, from the Helm
 module root, follow these steps instead of
 [Create the cluster and install](#create-the-cluster-and-install):
 
-1. Create the cluster with your tool, then find its context name with
-   `kubectl config get-contexts`. k3d names it `k3d-<cluster>` and minikube `minikube`.
+1. Create the cluster with your tool, for example
+   `k3d cluster create remediation-orchestrator` or `minikube start`. Then find its context
+   name with `kubectl config get-contexts`. k3d names it `k3d-<cluster>` and minikube
+   `minikube`. The commands below use `k3d-remediation-orchestrator`; substitute your
+   context.
 2. Make it the current context for the plain `kubectl` and `helm` commands, which do not
    read Helmfile's selection:
 
@@ -253,8 +270,8 @@ module root, follow these steps instead of
    ```
 
 3. Place the image on every node. The `local` environment sets
-   `image.pullPolicy: Never`, so the nodes never pull `remediation-orchestrator:local`:
-   each node must already hold it. Tag the image, then use your tool's image import:
+   `image.pullPolicy: Never`, so the nodes never pull `remediation-orchestrator:local`.
+   Each node must already hold it. Tag the image, then use your tool's image import:
 
    ```sh
    # Give the built image the reference the local environment expects.
@@ -289,10 +306,10 @@ module root, follow these steps instead of
 5. Continue with [Check and open NRO](#check-and-open-nro); its `kubectl` and `helm`
    commands use the current context you selected in step 2.
 
-The readiness hooks receive the Helmfile context but read kubeconfig through
+The presync gates receive the Helmfile context but read kubeconfig through
 `KUBECONFIG`. If the context lives in a kubeconfig file other than the default, export
 `KUBECONFIG=/absolute/path/to/config` in every terminal you use, including one running a
-port-forward. Native Helmfile's `--kubeconfig` reaches Helm only, not the hooks.
+port-forward. Native Helmfile's `--kubeconfig` reaches Helm only, not the gates.
 
 The rebuild and removal commands in this guide and in
 [Update and remove deployments](../operations/maintenance.md) are written for kind. For
@@ -315,9 +332,11 @@ follow [Remove the local deployment](../operations/maintenance.md#remove-the-loc
 
 ## Next steps
 
-Run your first workflow with
-[Your First Script](../../../docs/docs/guides/first-scripts-checklist.md).
-
+- Run your first workflow:
+  [Your First Script](../../../docs/docs/guides/first-scripts-checklist.md).
+- Test the NRO chart's `examples/local.yaml` with plain Helm against the dependencies you
+  installed:
+  [Try the example on the local stack](../../charts/remediation-orchestrator/README.md#try-the-example-on-the-local-stack).
 - Rebuild after a code change, or remove releases:
   [Update and remove deployments](../operations/maintenance.md#rebuild-and-redeploy).
 - Something failed: [Troubleshooting](../operations/troubleshooting.md).

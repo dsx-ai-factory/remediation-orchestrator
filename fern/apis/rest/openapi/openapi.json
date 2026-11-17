@@ -78,10 +78,7 @@
           "type": "string"
         },
         "time_series": {
-          "items": {
-            "type": "integer"
-          },
-          "type": "array"
+          "type": "object"
         }
       },
       "type": "object"
@@ -117,10 +114,7 @@
           "type": "number"
         },
         "time_series": {
-          "items": {
-            "type": "integer"
-          },
-          "type": "array"
+          "type": "object"
         },
         "total_error": {
           "type": "integer"
@@ -408,10 +402,7 @@
           "type": "string"
         },
         "event_data": {
-          "items": {
-            "type": "integer"
-          },
-          "type": "array"
+          "type": "object"
         },
         "event_timestamp": {
           "type": "string"

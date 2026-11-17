@@ -1,11 +1,12 @@
 # Bazel network use
 
-This page lists what the `nro_helm` module, its tests, and its artifact rules fetch or
-contact, and how to [build through a mirror](#networks-that-need-a-mirror).
+Use this page when you plan a firewall allowlist or a mirror. It lists what the `nro_helm`
+module, its tests, and its artifact rules fetch or contact, and how to
+[build through a mirror](#networks-that-need-a-mirror).
 
 ## Network use
 
-Each activity uses the network as follows:
+Find the activity in the first column to see its network use:
 
 | Activity | Network |
 | --- | --- |
@@ -21,10 +22,11 @@ Each activity uses the network as follows:
 
 - **Downloads:** Bazel checks each download against its recorded checksum. This module's
   tool and chart locks use sha256.
-- **Tests:** they are built to use downloaded inputs with no outside network. The
-  `block-network` execution tag requests blocking under sandboxed execution. The module's
-  `.bazelrc` also sets `--sandbox_default_allow_network=false`. These settings do not
-  create a network boundary for unsandboxed or externally configured execution.
+- **Tests:** the module builds its tests to use downloaded inputs and no outside
+  network. The `block-network` execution tag requests blocking under sandboxed
+  execution. The module's `.bazelrc` also sets `--sandbox_default_allow_network=false`.
+  These settings do not create a network boundary for unsandboxed or externally
+  configured execution.
 - **Signing and verification:** a KMS key needs the KMS. Keyless signing uses an OIDC
   identity and Sigstore services. The default signing configuration uses Sigstore
   services even with a key file. Verifying a logged signature without `--trusted-root`
@@ -48,7 +50,8 @@ Bazel requests these hosts:
 
 | Host | What `nro_helm` fetches from it |
 | --- | --- |
-| `bcr.bazel.build`, `mirror.bazel.build` | Module metadata and sources |
+| `bcr.bazel.build` | Module metadata from the Bazel Central Registry |
+| `mirror.bazel.build` | Bazel 9.0.0's own coverage tools (`@remote_coverage_tools`). Coverage-enabled test runs use them, including `bazel coverage` and `bazel test --collect_code_coverage`. An explicit repository fetch, such as `bazel fetch --all`, can also download them without coverage. The lockfile names no module source on this host |
 | `github.com` | Helmfile, jq, yq, ORAS, and Cosign; the upstream chart archives; the Python interpreter; module source archives |
 | `get.helm.sh` | Helm |
 | `dl.k8s.io` | kubectl |
@@ -68,8 +71,9 @@ common --lockfile_mode=off
 ```
 
 The `--downloader_config` file rewrites three download hosts to the mirror and blocks
-every host except the mirrors and their subdomains. Bazel does not apply these rules to
-redirects, so use mirrors that serve the files directly:
+every host except the mirrors and their subdomains. The blocked hosts include
+`mirror.bazel.build`, so add a rewrite for it before a run that collects coverage. Bazel
+does not apply these rules to redirects, so use mirrors that serve the files directly:
 
 ```text
 # downloader_config.txt
@@ -85,11 +89,11 @@ Bazel checks `allow` and `block` against the rewritten URL. It checks registry f
 too, so each mirror host needs its own `allow` line. An `allow` line overrides `block *`
 wherever it appears in the file.
 
-`--lockfile_mode=off` keeps mirror URLs out of the committed `MODULE.bazel.lock`. Bazel
-then stops updating the lockfile. Bazel 9.0.0 still uses the registry hashes it records
-for URLs it already lists. A mirror's URLs have no recorded hashes, so its metadata
-supplies the module source hashes. Use a registry mirror you trust. Bazel still checks
-tool and chart archives against the sha256 values in this module's locks.
+Use a registry mirror you trust. `--lockfile_mode=off` keeps mirror URLs out of the
+committed `MODULE.bazel.lock`, and Bazel then stops updating the lockfile. Bazel 9.0.0
+still uses the registry hashes it records for URLs it already lists. A mirror's URLs have
+no recorded hashes, so the mirror's metadata supplies the module source hashes. Bazel
+still checks tool and chart archives against the sha256 values in this module's locks.
 
 Credentials for the mirror belong in `~/.netrc` or a credential helper, never in these
 files. If your module depends on `nro_helm`, set the same flags in its own configuration.

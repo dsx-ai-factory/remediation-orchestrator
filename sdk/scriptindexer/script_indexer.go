@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel/attribute"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 
@@ -148,13 +147,8 @@ func New(
 			t := analysisLog.WorkflowCloseTime
 			run.CompletedAt = &t
 		}
-		if analysisLog.WorkflowName != "" {
-			run.MetricAttrs = []attribute.KeyValue{
-				attribute.String("workflow_type", "script-workflow"),
-				attribute.String("script_name", analysisLog.WorkflowName),
-			}
-		}
-		return scriptStore.UpdateWorkflowRunFromAnalysis(ctx, run.WorkflowID, run.RunID, buildScriptAnalysisUpdate(analysisLog))
+		run.Analysis = buildScriptAnalysisUpdate(analysisLog)
+		return nil
 	}
 
 	idx := indexer.NewIndexer(scriptStore, temporalClient, scriptStore, core.ScriptWorkflowName, indexFn, indexerConfig)

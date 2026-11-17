@@ -167,6 +167,7 @@ NON_SOURCE_NAMES = {
 # Exact data assets whose bytes cannot carry a source header.
 NON_SOURCE_PATHS = {
     # Preserve the official binary artwork.
+    "docs/static/img/nvidia-favicon.ico",
     "sdk/htmlutil/templates/nvidia-favicon.ico",
     # DCGM parser vectors include malformed JSON and exact diagnostic output.
     # Stamping a comment would change the parser inputs; other .tst files still

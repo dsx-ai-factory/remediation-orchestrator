@@ -1,7 +1,9 @@
 ---
-title: "Circuit Breakers"
+sidebar_position: 4
 description: Limit new workflow starts when a workflow is running too often.
 ---
+
+# Circuit Breakers
 
 A circuit breaker is a safety limit for an individual workflow. It stops new runs from starting after the workflow reaches a configured number of starts within a time interval. Use it to contain repeated or unexpectedly frequent workflow activity while you investigate.
 

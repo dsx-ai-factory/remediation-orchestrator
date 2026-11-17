@@ -9,6 +9,7 @@ package all
 
 import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/akamai"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/analysis"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/archive"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/atlassian/jira"
@@ -34,6 +35,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/lakehouse"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/llm"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/logging"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/messaging"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/monitor"

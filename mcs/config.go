@@ -74,10 +74,6 @@ type ClusterStateConfigOptions struct {
 	// ScenarioBaseDir is used to resolve relative [[fault]].scenario paths.
 	// LoadClusterState defaults this to the directory containing the config.
 	ScenarioBaseDir string
-	// ObjectStoreUploader, if set, lets the veracity renderer write results
-	// directly to an object store for submits that carry no --upload-policy.
-	// Nil is a valid, common state (no local RustFS configured).
-	ObjectStoreUploader ObjectStoreUploader
 }
 
 func LoadClusterConfig(configPath string) (ClusterConfig, error) {
@@ -124,7 +120,6 @@ func NewClusterStateFromConfigWithOptions(cfg ClusterConfig, opts ClusterStateCo
 	if err != nil {
 		return nil, err
 	}
-	cluster.SetObjectStoreUploader(opts.ObjectStoreUploader)
 	for _, fault := range cfg.Faults {
 		if fault.Node == "" {
 			return nil, fmt.Errorf("fault node is required")

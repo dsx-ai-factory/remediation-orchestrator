@@ -470,11 +470,12 @@ func TestAddRevisionOperationSelection(t *testing.T) {
 func TestAddRevisionAllowedValues(t *testing.T) {
 	allowed := map[string]any{"id": "100", "name": "Alpha"}
 	tests := []struct {
-		name   string
-		value  any
-		remove bool
-		hint   string
-		want   workItemUpdates
+		name    string
+		value   any
+		remove  bool
+		hint    string
+		want    workItemUpdates
+		wantErr bool
 	}{
 		{
 			name: "filter invalid array elements", value: []string{"unknown", "ALPHA"},
@@ -484,7 +485,7 @@ func TestAddRevisionAllowedValues(t *testing.T) {
 			name: "wrap an allowed scalar for an array field", value: "100",
 			want: workItemUpdates{Fields: map[string]any{"customfield_1": []any{allowed}}},
 		},
-		{name: "reject an unmatched scalar", value: "unknown"},
+		{name: "reject an unmatched scalar", value: "unknown", wantErr: true},
 		{
 			name: "remove an allowed value by hint", remove: true, hint: "alpha",
 			want: workItemUpdates{Operations: map[string][]map[string]any{"customfield_1": {{"remove": allowed}}}},
@@ -505,8 +506,9 @@ func TestAddRevisionAllowedValues(t *testing.T) {
 				opts = append(opts, messaging.SetContent(messaging.FormatText, tt.value))
 			}
 			var got workItemUpdates
-			if err := got.AddRevision(meta, true, nil, messaging.Field(meta.Key, opts...)); err != nil {
-				t.Fatal(err)
+			err := got.AddRevision(meta, true, nil, messaging.Field(meta.Key, opts...))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("AddRevision error = %v, want error = %v", err, tt.wantErr)
 			}
 			assertWorkItemUpdatePayload(t, got, tt.want)
 		})
@@ -587,5 +589,56 @@ func TestAddRevisionTransitions(t *testing.T) {
 			}
 			assertWorkItemUpdatePayload(t, got, want)
 		})
+	}
+}
+
+func TestAddRevisionNativeUserAccountID(t *testing.T) {
+	for _, field := range []string{"assignee", "reporter"} {
+		t.Run(field, func(t *testing.T) {
+			meta := &atlassian.WorkItemFieldMetadata{
+				Key: field, Operations: []string{"set"},
+				Schema: &models.IssueFieldSchemaScheme{Type: "user", System: field},
+			}
+			var updates workItemUpdates
+			err := updates.AddRevision(meta, true, nil, messaging.Field(field,
+				messaging.SetContent(fieldSchemaFormat(meta.Schema), map[string]any{"accountId": "account-123"}),
+			))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertWorkItemUpdatePayload(t, updates, workItemUpdates{Fields: map[string]any{
+				field: &models.UserDetailScheme{AccountID: "account-123"},
+			}})
+		})
+	}
+}
+
+func TestAddRevisionUserConversionErrors(t *testing.T) {
+	for _, operation := range []string{"set", "add", "edit"} {
+		for _, payload := range []struct {
+			name  string
+			value any
+		}{
+			{name: "malformed account ID", value: map[string]any{"accountId": 123}},
+			{name: "unsupported content", value: true},
+		} {
+			t.Run(operation+"/"+payload.name, func(t *testing.T) {
+				meta := &atlassian.WorkItemFieldMetadata{
+					Key: "assignee", Operations: []string{operation},
+					Schema: &models.IssueFieldSchemaScheme{Type: "user", System: "assignee"},
+				}
+				var updates workItemUpdates
+				err := updates.AddRevision(meta, true, nil, messaging.Assignment(
+					messaging.SetContent(fieldSchemaFormat(meta.Schema), payload.value),
+					messaging.SetHeader(MetadataKeyItemHint, "previous-account"),
+				))
+				if err == nil {
+					t.Fatal("expected a user conversion error")
+				}
+				if !updates.IsEmpty() {
+					t.Fatalf("invalid user produced an update: %#v", updates)
+				}
+			})
+		}
 	}
 }

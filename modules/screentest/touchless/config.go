@@ -22,6 +22,9 @@ const PlatformSlurm = "slurm"
 // PlatformNico selects the nico_-prefixed wrapper set
 const PlatformNico = "nico"
 
+// PlatformKubernetes selects the kubernetes_-prefixed wrapper set
+const PlatformKubernetes = "kubernetes"
+
 // PlatformDeps are the platform-neutral modules every wrapper set is built over
 type PlatformDeps struct {
 	ScreenTest screentestModule
@@ -55,6 +58,13 @@ var platforms = map[string]platformEntry{
 			return parseNicoBindings(block, specName, bound)
 		},
 		assemble: assembleNico,
+	},
+	PlatformKubernetes: {
+		module: "kubernetes",
+		parseBindings: func(block map[string]any, specName string, bound pipelineBindings) (any, error) {
+			return parseKubernetesBindings(block, specName, bound)
+		},
+		assemble: assembleKubernetes,
 	},
 }
 

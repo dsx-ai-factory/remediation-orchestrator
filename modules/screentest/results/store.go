@@ -26,6 +26,7 @@ import (
 var (
 	ErrOverridesExist      = errors.New("cannot re-parse: manual overrides exist for this run")
 	ErrInvalidStatusFilter = errors.New("invalid status filter value")
+	ErrRunExists           = errors.New("a screentest run is already kept under this run_id")
 )
 
 // validTestStatuses is the set of values accepted by the screentest_test_status
@@ -126,28 +127,76 @@ func NewStore(pool *pgxpool.Pool, metrics *StoreMetrics) *Store {
 
 // StoreResult stores a parsed result in the database, recording metrics on completion.
 func (s *Store) StoreResult(ctx context.Context, result *parser.ParsedResult) (int64, error) {
+	var summaryID int64
+	err := s.ObserveStore(func() error {
+		tx, err := s.pool.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to begin transaction: %w", err)
+		}
+		defer tx.Rollback(ctx)
+		summaryID, err = s.writeResult(ctx, tx, result, true)
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("failed to commit transaction: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return summaryID, nil
+}
+
+// StoreNewResultInTx stores a parsed result as part of the caller's transaction, so the
+// result lands only if whatever else the caller writes does. The caller commits, and
+// records metrics by wrapping the write and its commit in ObserveStore. Unlike
+// StoreResult it never replaces a run: when a summary is already kept under the result's
+// run_id it returns ErrRunExists, so a caller that picks its own run_id cannot overwrite a
+// run written by someone else.
+func (s *Store) StoreNewResultInTx(ctx context.Context, tx pgx.Tx, result *parser.ParsedResult) (int64, error) {
+	return s.writeResult(ctx, tx, result, false)
+}
+
+func (s *Store) DeleteResultInTx(ctx context.Context, tx pgx.Tx, runID string) error {
+	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM screentest_run_summaries
+		WHERE tenant_uuid = @tenant_uuid AND run_id = @run_id`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "run_id": runID},
+	); err != nil {
+		return fmt.Errorf("failed to delete screentest run %q: %w", runID, err)
+	}
+	return nil
+}
+
+// ObserveStore runs store as one screentest store operation and records its duration and
+// outcome. A caller of StoreNewResultInTx wraps both the write and its commit, so a write
+// whose transaction fails to commit counts as an error.
+func (s *Store) ObserveStore(store func() error) error {
 	const op = "store_result"
 	s.metrics.recordResult(op, "total")
 	start := time.Now()
 
-	summaryID, err := s.storeResult(ctx, result)
+	err := store()
 
 	status := "success"
 	if err != nil {
 		status = "error"
 	}
-
 	s.metrics.recordDuration(op, status, time.Since(start).Seconds())
 	if err != nil {
 		s.metrics.recordResult(op, "error")
-		return summaryID, err
 	}
-
-	return summaryID, nil
+	return err
 }
 
-// storeResult uses a transaction to ensure atomicity across summary, results, and hosts tables.
-func (s *Store) storeResult(ctx context.Context, result *parser.ParsedResult) (int64, error) {
+// writeResult takes the transaction from its caller so StoreResult can commit the result on
+// its own while StoreNewResultInTx commits it together with the caller's writes. replace is
+// true only for a workflow's own run_id, which a re-parse must be able to overwrite; any
+// other run_id may already belong to someone else, so the write is refused with ErrRunExists.
+func (s *Store) writeResult(ctx context.Context, tx pgx.Tx, result *parser.ParsedResult, replace bool) (int64, error) {
 	if result == nil {
 		return 0, fmt.Errorf("result cannot be nil")
 	}
@@ -159,15 +208,8 @@ func (s *Store) storeResult(ctx context.Context, result *parser.ParsedResult) (i
 		return 0, fmt.Errorf("run %q declares %d artifacts, exceeding the %d-per-run limit; this indicates a misbehaving producer", result.Summary.RunID, len(result.Artifacts), MaxArtifactsPerRun)
 	}
 
-	// Start transaction
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to begin transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
 	// Validate and insert/update summary
-	summaryID, err := s.upsertSummary(ctx, tx, result.Summary)
+	summaryID, err := s.upsertSummary(ctx, tx, result.Summary, replace)
 	if err != nil {
 		return 0, fmt.Errorf("failed to upsert summary: %w", err)
 	}
@@ -226,11 +268,6 @@ func (s *Store) storeResult(ctx context.Context, result *parser.ParsedResult) (i
 	err = s.insertArtifacts(ctx, tx, summaryID, result.Artifacts, extToResultID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to insert artifacts: %w", err)
-	}
-
-	err = tx.Commit(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
 	return summaryID, nil
@@ -517,7 +554,7 @@ func (s *Store) GetScreentestRunSummary(ctx context.Context, runID string) (*par
 
 // upsertSummary validates and inserts or updates a summary record
 // Returns the summary ID on success
-func (s *Store) upsertSummary(ctx context.Context, tx pgx.Tx, parsedSummary *parser.ParsedSummary) (int64, error) {
+func (s *Store) upsertSummary(ctx context.Context, tx pgx.Tx, parsedSummary *parser.ParsedSummary, replace bool) (int64, error) {
 	// Convert parser.ParsedSummary to ScreentestRunSummary for validation
 	summary := &ScreentestRunSummary{
 		ParsedSummary: *parsedSummary,
@@ -529,7 +566,22 @@ func (s *Store) upsertSummary(ctx context.Context, tx pgx.Tx, parsedSummary *par
 		return 0, fmt.Errorf("invalid summary: %w", validateErr)
 	}
 
-	// Insert or update summary (UPSERT for idempotency)
+	// UPSERT so a workflow re-parse replaces its own run; insert-only otherwise.
+	onConflict := `DO NOTHING`
+	if replace {
+		onConflict = `DO UPDATE SET
+			test_timestamp = EXCLUDED.test_timestamp,
+			schema_version = EXCLUDED.schema_version,
+			test_type = EXCLUDED.test_type,
+			result_path = EXCLUDED.result_path,
+			overall_passed = EXCLUDED.overall_passed,
+			total_tests = EXCLUDED.total_tests,
+			passed_tests = EXCLUDED.passed_tests,
+			failed_tests = EXCLUDED.failed_tests,
+			skipped_tests = EXCLUDED.skipped_tests,
+			extensions = EXCLUDED.extensions,
+			updated_at = NOW()`
+	}
 	var summaryID int64
 	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
 	insertErr := tx.QueryRow(ctx, `
@@ -542,18 +594,7 @@ func (s *Store) upsertSummary(ctx context.Context, tx pgx.Tx, parsedSummary *par
 			@overall_passed, @overridden, @total_tests, @passed_tests, @failed_tests, @skipped_tests,
 			@extensions
 		)
-		ON CONFLICT (tenant_uuid, run_id) DO UPDATE SET
-			test_timestamp = EXCLUDED.test_timestamp,
-			schema_version = EXCLUDED.schema_version,
-			test_type = EXCLUDED.test_type,
-			result_path = EXCLUDED.result_path,
-			overall_passed = EXCLUDED.overall_passed,
-			total_tests = EXCLUDED.total_tests,
-			passed_tests = EXCLUDED.passed_tests,
-			failed_tests = EXCLUDED.failed_tests,
-			skipped_tests = EXCLUDED.skipped_tests,
-			extensions = EXCLUDED.extensions,
-			updated_at = NOW()
+		ON CONFLICT (tenant_uuid, run_id) `+onConflict+`
 		RETURNING id`,
 		pgx.NamedArgs{
 			"tenant_uuid":    tenantUUID,
@@ -571,6 +612,9 @@ func (s *Store) upsertSummary(ctx context.Context, tx pgx.Tx, parsedSummary *par
 			"extensions":     parsedSummary.Extensions,
 		},
 	).Scan(&summaryID)
+	if !replace && errors.Is(insertErr, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("%w: %q", ErrRunExists, parsedSummary.RunID)
+	}
 	if insertErr != nil {
 		return 0, fmt.Errorf("failed to insert summary: %w", insertErr)
 	}

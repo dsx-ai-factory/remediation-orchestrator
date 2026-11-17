@@ -11,6 +11,7 @@ import (
 	"time"
 
 	nvsprotos "github.com/nvidia/nvsentinel/data-models/pkg/protos"
+	"go.temporal.io/sdk/workflow"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -38,6 +39,14 @@ type (
 		Name string `json:"name"`
 		UID  string `json:"uid"`
 	}
+	createMaintenanceRequestsArgs struct {
+		ClusterName string               `json:"cluster_name"`
+		Requests    []MaintenanceRequest `json:"requests"`
+	}
+	createMaintenanceRequestsResult struct {
+		// Failures carries only failed requests, keyed by request name; absence means created.
+		Failures map[string]string `json:"failures"`
+	}
 	deleteMaintenanceRequestArgs struct {
 		ClusterName string `json:"cluster_name"`
 		Name        string `json:"name"`
@@ -46,6 +55,13 @@ type (
 		Deleted bool `json:"deleted"`
 	}
 )
+
+// MaintenanceRequest is one NVSentinel MaintenanceRequest to create
+type MaintenanceRequest struct {
+	Name        string         `json:"name"`
+	HealthEvent map[string]any `json:"health_event"`
+	StartTime   string         `json:"start_time"`
+}
 
 // DefaultMaintenanceRequestGVR returns the GVR for NVSentinel MaintenanceRequest CRs.
 func DefaultMaintenanceRequestGVR() *GVR {
@@ -153,6 +169,91 @@ func createMaintenanceRequestWithClient(ctx context.Context, dynamicClient dynam
 		Name: created.GetName(),
 		UID:  string(created.GetUID()),
 	}, nil
+}
+
+// createMaintenanceRequests files each request on its own, fail-forward like the bulk
+// node mutations: failures come back per request, an identical existing request counts
+// as created, and the caller's next tick retries the failed ones
+func (a *Activities) createMaintenanceRequests(ctx context.Context, args createMaintenanceRequestsArgs) (*createMaintenanceRequestsResult, error) {
+	if err := validateMaintenanceRequests(args.Requests); err != nil {
+		return nil, err
+	}
+	dynamicClient, err := a.DynamicClientForContext(args.ClusterName)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get dynamic client: %w", err)
+	}
+	return createMaintenanceRequestsWithClient(ctx, dynamicClient, args)
+}
+
+// validateMaintenanceRequests refuses duplicate names because the name keys the failures
+func validateMaintenanceRequests(requests []MaintenanceRequest) error {
+	if len(requests) == 0 {
+		return invalidNodeMutationArgsError("maintenance requests are required")
+	}
+	if len(requests) > maxBulkNodes {
+		return invalidNodeMutationArgsError(
+			fmt.Sprintf("too many maintenance requests: %d exceeds the max of %d per call", len(requests), maxBulkNodes))
+	}
+	seen := make(map[string]struct{}, len(requests))
+	for _, request := range requests {
+		if request.Name == "" {
+			return invalidNodeMutationArgsError("maintenance request names must not be empty")
+		}
+		if _, ok := seen[request.Name]; ok {
+			return invalidNodeMutationArgsError(fmt.Sprintf("duplicate maintenance request name %q", request.Name))
+		}
+		seen[request.Name] = struct{}{}
+	}
+	return nil
+}
+
+func createMaintenanceRequestsWithClient(ctx context.Context, dynamicClient dynamic.Interface, args createMaintenanceRequestsArgs) (*createMaintenanceRequestsResult, error) {
+	byName := make(map[string]MaintenanceRequest, len(args.Requests))
+	names := make([]string, 0, len(args.Requests))
+	for _, request := range args.Requests {
+		byName[request.Name] = request
+		names = append(names, request.Name)
+	}
+	failures, err := forEachNodeConcurrently(ctx, names, "created MaintenanceRequests for",
+		func(name string) error {
+			request := byName[name]
+			_, err := createMaintenanceRequestWithClient(ctx, dynamicClient, createMaintenanceRequestArgs{
+				ClusterName: args.ClusterName,
+				Name:        request.Name,
+				HealthEvent: request.HealthEvent,
+				StartTime:   request.StartTime,
+			})
+			return err
+		},
+		// the create error already names the request
+		func(_ string, err error) string {
+			return err.Error()
+		})
+	if err != nil {
+		return nil, err
+	}
+	return &createMaintenanceRequestsResult{Failures: failures}, nil
+}
+
+// CreateMaintenanceRequests creates the requests in one activity on the tenant's single
+// cluster, fail-forward with per-request failures keyed by request name; requests absent
+// from the failures were created or already existed with the same spec
+func (m *Module) CreateMaintenanceRequests(ctx workflow.Context, requests []MaintenanceRequest) (*BulkNodeMutationResult, error) {
+	if len(requests) == 0 {
+		return &BulkNodeMutationResult{}, nil
+	}
+	cluster, err := m.tenantClusterName(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result, err := m.createMaintenanceRequestsFn(ctx, createMaintenanceRequestsArgs{
+		ClusterName: cluster,
+		Requests:    requests,
+	}).Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &BulkNodeMutationResult{Failures: result.Failures}, nil
 }
 
 func (a *Activities) deleteMaintenanceRequest(ctx context.Context, args deleteMaintenanceRequestArgs) (*deleteMaintenanceRequestResult, error) {

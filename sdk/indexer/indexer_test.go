@@ -7,12 +7,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
@@ -116,12 +119,19 @@ type fakeUpdateCall struct {
 
 type fakeTemporalClient struct {
 	client.Client
+	historyLength int64
+	paused        bool
 }
 
 func (c *fakeTemporalClient) DescribeWorkflowExecution(context.Context, string, string) (*workflowservicepb.DescribeWorkflowExecutionResponse, error) {
+	status := enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING
+	if c.paused {
+		status = enumspb.WORKFLOW_EXECUTION_STATUS_PAUSED
+	}
 	return &workflowservicepb.DescribeWorkflowExecutionResponse{
 		WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{
-			Status: enumspb.WORKFLOW_EXECUTION_STATUS_RUNNING,
+			Status:        status,
+			HistoryLength: c.historyLength,
 		},
 	}, nil
 }
@@ -220,9 +230,6 @@ func TestIndexBatchActivityUsesScheduledTimeAcrossRetries(t *testing.T) {
 		}
 	}
 	wantStoreCutoffs := []time.Time{wantCutoff, wantCutoff}
-	if !slices.Equal(store.countPendingCutoffs, wantStoreCutoffs) {
-		t.Errorf("CountPendingIndexing cutoffs = %v, want %v", store.countPendingCutoffs, wantStoreCutoffs)
-	}
 	if !slices.Equal(store.getRunsCutoffs, wantStoreCutoffs) {
 		t.Errorf("GetRunsToIndex cutoffs = %v, want %v", store.getRunsCutoffs, wantStoreCutoffs)
 	}
@@ -238,11 +245,52 @@ func TestIndexBatchActivityPreservesProvidedRunningCooldownCutoff(t *testing.T) 
 	if result.RunningCooldownCutoff == nil || !result.RunningCooldownCutoff.Equal(cutoff) {
 		t.Fatalf("RunningCooldownCutoff = %v, want %v", result.RunningCooldownCutoff, cutoff)
 	}
-	if len(store.countPendingCutoffs) != 1 || !store.countPendingCutoffs[0].Equal(cutoff) {
-		t.Errorf("CountPendingIndexing cutoffs = %v, want [%v]", store.countPendingCutoffs, cutoff)
-	}
 	if len(store.getRunsCutoffs) != 1 || !store.getRunsCutoffs[0].Equal(cutoff) {
 		t.Errorf("GetRunsToIndex cutoffs = %v, want [%v]", store.getRunsCutoffs, cutoff)
+	}
+}
+
+func TestIndexBatchActivityCountsPendingOnlyForFullBatch(t *testing.T) {
+	cutoff := time.Date(2026, time.July, 14, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name             string
+		batchSize        int
+		skipPendingCount bool
+		wantCountCutoffs []time.Time
+	}{
+		{name: "full batch", batchSize: 1, wantCountCutoffs: []time.Time{cutoff}},
+		{name: "batch that is not full", batchSize: 2},
+		{name: "full batch that skips the count", batchSize: 1, skipPendingCount: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tenantUUID := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+			store := &fakeIndexerStore{runs: []*IndexerRun{{
+				TenantUUID:   &tenantUUID,
+				WorkflowID:   "wf",
+				RunID:        "run",
+				WorkflowType: "script-workflow",
+				Status:       "RUNNING",
+				StartedAt:    time.Now().Add(-time.Hour),
+			}}}
+			idx := NewIndexer(store, &fakeTemporalClient{}, nil, "script-workflow", func(context.Context, *IndexerRun) error {
+				return nil
+			}, DefaultIndexerConfig())
+
+			executeIndexBatchActivity(t, idx, IndexBatchActivityArgs{
+				BatchSize:             tt.batchSize,
+				RunningCooldownCutoff: &cutoff,
+				SkipPendingCount:      tt.skipPendingCount,
+			})
+
+			if !slices.EqualFunc(store.countPendingCutoffs, tt.wantCountCutoffs, time.Time.Equal) {
+				t.Errorf("CountPendingIndexing cutoffs = %v, want %v", store.countPendingCutoffs, tt.wantCountCutoffs)
+			}
+			if len(store.getRunsCutoffs) != 1 {
+				t.Errorf("GetRunsToIndex calls = %d, want 1", len(store.getRunsCutoffs))
+			}
+		})
 	}
 }
 
@@ -289,7 +337,13 @@ func TestIndexerWorkflowReusesRunningCooldownCutoff(t *testing.T) {
 	if received[0].RunningCooldownCutoff != nil {
 		t.Fatalf("first cutoff = %v, want nil", received[0].RunningCooldownCutoff)
 	}
+	if received[0].SkipPendingCount {
+		t.Fatalf("first SkipPendingCount = true, want false")
+	}
 	for i := 1; i < len(received); i++ {
+		if !received[i].SkipPendingCount {
+			t.Fatalf("call %d SkipPendingCount = false, want true", i+1)
+		}
 		if received[i].RunningCooldownCutoff == nil || *received[i].RunningCooldownCutoff != cutoff {
 			t.Fatalf("call %d cutoff = %v, want %v", i+1, received[i].RunningCooldownCutoff, cutoff)
 		}
@@ -505,5 +559,154 @@ func TestIndexBatchActivity_PerRunTimeoutMarksErrorAndContinues(t *testing.T) {
 	}
 	if nextUpdate.IndexingRetries != 0 {
 		t.Errorf("next run retries = %d, want 0", nextUpdate.IndexingRetries)
+	}
+}
+
+func TestIndexBatchActivityReplaysOnlyChangedHistory(t *testing.T) {
+	replayErr := errors.New("failed to analyze workflow")
+	tests := []struct {
+		name              string
+		storedLength      int64
+		storedVersion     int
+		describeLength    int64
+		neverAnalyzed     bool
+		paused            bool
+		replayErr         error
+		wantReplays       int
+		wantHistoryLength int64
+	}{
+		{name: "same length", storedLength: 7, storedVersion: IndexerVersion, describeLength: 7, wantReplays: 0, wantHistoryLength: 7},
+		{name: "same length while paused", storedLength: 7, storedVersion: IndexerVersion, describeLength: 7, paused: true, wantReplays: 0, wantHistoryLength: 7},
+		{name: "longer history", storedLength: 7, storedVersion: IndexerVersion, describeLength: 9, wantReplays: 1, wantHistoryLength: 9},
+		{name: "no replay recorded", storedLength: 0, storedVersion: IndexerVersion, describeLength: 9, wantReplays: 1, wantHistoryLength: 9},
+		{name: "older indexer version", storedLength: 7, storedVersion: IndexerVersion - 1, describeLength: 7, wantReplays: 1, wantHistoryLength: 7},
+		{name: "never analyzed", storedLength: 7, storedVersion: IndexerVersion, describeLength: 7, neverAnalyzed: true, wantReplays: 1, wantHistoryLength: 7},
+		{name: "failed replay", storedLength: 7, storedVersion: IndexerVersion, describeLength: 9, replayErr: replayErr, wantReplays: 1, wantHistoryLength: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lastAnalyzedAt := time.Now().Add(-time.Hour)
+			store := &fakeIndexerStore{runs: []*IndexerRun{{
+				WorkflowID:       "wf",
+				RunID:            "run",
+				WorkflowType:     "script-workflow",
+				Status:           "RUNNING",
+				StartedAt:        time.Now().Add(-2 * time.Hour),
+				LastAnalyzedAt:   &lastAnalyzedAt,
+				IndexedByVersion: tt.storedVersion,
+				HistoryLength:    tt.storedLength,
+			}}}
+			if tt.neverAnalyzed {
+				store.runs[0].LastAnalyzedAt = nil
+			}
+			replays := 0
+			temporalClient := &fakeTemporalClient{historyLength: tt.describeLength, paused: tt.paused}
+			idx := NewIndexer(store, temporalClient, nil, "script-workflow", func(context.Context, *IndexerRun) error {
+				replays++
+				return tt.replayErr
+			}, DefaultIndexerConfig())
+
+			executeIndexBatchActivity(t, idx, IndexBatchActivityArgs{BatchSize: 10})
+
+			if replays != tt.wantReplays {
+				t.Errorf("replays = %d, want %d", replays, tt.wantReplays)
+			}
+			if len(store.updateCalls) != 1 {
+				t.Fatalf("UpdateRun calls = %d, want 1", len(store.updateCalls))
+			}
+			update := store.updateCalls[0].update
+			if update.HistoryLength != tt.wantHistoryLength {
+				t.Errorf("HistoryLength = %d, want %d", update.HistoryLength, tt.wantHistoryLength)
+			}
+			if update.LastAnalyzedAt == nil || !update.LastAnalyzedAt.After(lastAnalyzedAt) {
+				t.Errorf("LastAnalyzedAt = %v, want after %v", update.LastAnalyzedAt, lastAnalyzedAt)
+			}
+			if tt.wantReplays == 0 && update.Status != "RUNNING" {
+				t.Errorf("Status = %q, want RUNNING", update.Status)
+			}
+		})
+	}
+}
+
+func TestBulkReindexActivityReplaysUnchangedHistory(t *testing.T) {
+	store := &fakeIndexerStore{runs: []*IndexerRun{{
+		WorkflowID:       "wf",
+		RunID:            "run",
+		WorkflowType:     "script-workflow",
+		Status:           "RUNNING",
+		StartedAt:        time.Now().Add(-time.Hour),
+		IndexedByVersion: IndexerVersion,
+		HistoryLength:    7,
+	}}}
+	replays := 0
+	idx := NewIndexer(store, &fakeTemporalClient{historyLength: 7}, nil, "script-workflow", func(context.Context, *IndexerRun) error {
+		replays++
+		return nil
+	}, DefaultIndexerConfig())
+
+	testSuite := &testsuite.WorkflowTestSuite{}
+	env := testSuite.NewTestActivityEnvironment()
+	env.RegisterActivity(idx.BulkReindexActivity)
+	args := BulkReindexArgs{Workflows: []WorkflowIdentifier{{WorkflowID: "wf", RunID: "run"}}}
+	if _, err := env.ExecuteActivity(idx.BulkReindexActivity, args); err != nil {
+		t.Fatalf("ExecuteActivity(BulkReindexActivity): %v", err)
+	}
+
+	if replays != 1 {
+		t.Errorf("replays = %d, want 1", replays)
+	}
+}
+
+// The dashboards read the success count as the rate of replays, so a check without a replay must stay out of it.
+func TestIndexRunAndRecordMetricsCountsUnchangedRun(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() {
+		if err := provider.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	metrics, err := NewIndexerMetrics(provider.Meter("indexer-test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastAnalyzedAt := time.Now().Add(-time.Hour)
+	run := &IndexerRun{
+		WorkflowID:       "wf",
+		RunID:            "run",
+		WorkflowType:     "script-workflow",
+		Status:           "RUNNING",
+		StartedAt:        time.Now().Add(-2 * time.Hour),
+		LastAnalyzedAt:   &lastAnalyzedAt,
+		IndexedByVersion: IndexerVersion,
+		HistoryLength:    7,
+	}
+	idx := NewIndexer(&fakeIndexerStore{}, &fakeTemporalClient{historyLength: 7}, nil, "script-workflow", func(context.Context, *IndexerRun) error {
+		return nil
+	}, DefaultIndexerConfig())
+
+	if result := idx.indexRunAndRecordMetrics(t.Context(), run, metrics); !result.success {
+		t.Fatalf("indexRunAndRecordMetrics: %v", result.err)
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &rm); err != nil {
+		t.Fatal(err)
+	}
+	results := map[string]int64{}
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != MetricIndexingOperationsTotal {
+				continue
+			}
+			for _, dp := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				result, _ := dp.Attributes.Value("result")
+				results[result.AsString()] += dp.Value
+			}
+		}
+	}
+	if want := map[string]int64{"unchanged": 1}; !maps.Equal(results, want) {
+		t.Errorf("operations by result = %v, want %v", results, want)
 	}
 }

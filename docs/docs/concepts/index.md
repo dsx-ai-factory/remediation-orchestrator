@@ -1,6 +1,8 @@
 ---
-title: "Concepts"
+sidebar_position: 1
 ---
+
+# Concepts
 
 Remediation Orchestrator is a durable, scripted "if this, then that" workflow system for datacenter automation. It lets teams knit reusable Go modules into environment-specific business logic written in Starlark, while every deployment runs the same Go codebase.
 
@@ -96,6 +98,8 @@ There is a trade-off. Moving behavior into Go modules improves reuse, typing, ob
 Pages such as `monitor` are operator experiences built on top of Remediation Orchestrator data and related systems. They can be useful views over nodes, workflow history, SLURM state, tickets, and timelines.
 
 Core docs should treat these pages as views. Each page should be explainable in terms of workflows, workflow runs, modules, and external state.
+
+<a id="reading-a-maestro-workflow"></a>
 
 ## Reading A Remediation Orchestrator Workflow
 

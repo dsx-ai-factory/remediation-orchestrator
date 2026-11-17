@@ -15,7 +15,7 @@ import type { CSSProperties, ReactNode } from 'react'
  * writes these tags. Do not import React here; Fern's build uses the automatic
  * JSX runtime.
  */
-export interface StarlarkMemberProps {
+export type StarlarkMemberProps = {
     signature: string
     type?: string
     children?: ReactNode
@@ -87,7 +87,9 @@ export function StarlarkMember({
                     style={copyStyle}
                     title={`Copy ${signature}`}
                     aria-label={`Copy ${signature}`}
-                    onClick={() => navigator.clipboard?.writeText(signature)}
+                    onClick={function copySignature() {
+                        return navigator.clipboard.writeText(signature)
+                    }}
                 >
                     Copy
                 </button>

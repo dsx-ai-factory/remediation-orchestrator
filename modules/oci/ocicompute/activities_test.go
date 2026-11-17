@@ -1151,3 +1151,28 @@ func TestMarkClusterAsUnhealthyActivity(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateStrictInstanceRejectsEveryNonExactRead(t *testing.T) {
+	id := "instance-a"
+	other := "instance-b"
+	complete := func() *getInstanceResult {
+		return &getInstanceResult{Instance: &OciInstance{Instance: &core.Instance{Id: &id, LifecycleState: core.InstanceLifecycleStateTerminating}}}
+	}
+	cases := map[string]*getInstanceResult{
+		"nil result":      nil,
+		"nil wrapper":     {},
+		"nil instance":    {Instance: &OciInstance{}},
+		"nil id":          {Instance: &OciInstance{Instance: &core.Instance{LifecycleState: core.InstanceLifecycleStateRunning}}},
+		"mismatched id":   {Instance: &OciInstance{Instance: &core.Instance{Id: &other, LifecycleState: core.InstanceLifecycleStateRunning}}},
+		"empty lifecycle": {Instance: &OciInstance{Instance: &core.Instance{Id: &id}}},
+	}
+	for name, res := range cases {
+		if got, err := validateStrictInstance(id, res); err == nil || got != nil {
+			t.Errorf("%s: got %v err=%v", name, got, err)
+		}
+	}
+	got, err := validateStrictInstance(id, complete())
+	if err != nil || got == nil || got.Instance.LifecycleState != core.InstanceLifecycleStateTerminating {
+		t.Fatalf("complete read rejected: %v %v", got, err)
+	}
+}

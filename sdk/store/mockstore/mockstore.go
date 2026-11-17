@@ -1447,30 +1447,6 @@ func (ms *MockStore) UpdateSkippedWorkflowRunCompletedAt(ctx context.Context, wo
 	return nil
 }
 
-func (ms *MockStore) UpdateWorkflowRunFromAnalysis(ctx context.Context, workflowID, runID string, updates *store.WorkflowRunAnalysisUpdate) error {
-	ms.mu.Lock()
-	defer ms.mu.Unlock()
-
-	tenantUUID := tenantcontext.ResolveUUIDFromContextWithDefault(ctx, tenant.DefaultTenantUUID)
-	run := ms.findWorkflowRun(workflowID, runID, &tenantUUID)
-	if run == nil {
-		return store.ErrRowNotFound
-	}
-
-	run.ScriptID = updates.ScriptID
-	run.ScriptSHA256 = updates.ScriptSHA256
-	run.WorkflowName = updates.WorkflowName
-	run.UpdatedAt = time.Now()
-
-	if updates.ScriptID != nil {
-		if s, ok := ms.scriptIDToScript[*updates.ScriptID]; ok {
-			run.TenantUUID = s.TenantUUID
-		}
-	}
-
-	return nil
-}
-
 // GetWorkflowRun retrieves a workflow run by workflow ID and run ID
 func (ms *MockStore) GetWorkflowRun(ctx context.Context, workflowID, runID string) (*store.WorkflowRun, error) {
 	ms.mu.RLock()

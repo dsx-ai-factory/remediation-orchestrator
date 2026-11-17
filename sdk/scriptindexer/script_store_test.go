@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/indexer"
@@ -173,6 +174,78 @@ func TestStore_UpdateRun_TenantScopedWithDuplicateWorkflowIDs(t *testing.T) {
 	}
 	if runB.LastAnalyzedAt != nil {
 		t.Fatalf("Tenant B last_analyzed_at = %v, want nil", runB.LastAnalyzedAt)
+	}
+}
+
+func TestStore_UpdateRun_WritesAnalysisWithState(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.NewMaestroTestDB(t)
+	mainStore, _, err := pgxstore.NewPGXStore(ctx, pool.Config().ConnString(), nil, slogt.New(t))
+	if err != nil {
+		t.Fatalf("Failed to create main store: %v", err)
+	}
+	indexerStore := NewScriptStore(mainStore, pool)
+
+	tenantA := uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+	insertTestTenants(t, pool, tenantA)
+	ctxA := tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantA}})
+	script, err := mainStore.AddNewScript(ctxA, "analysis.star", "print('a')", "test")
+	if err != nil {
+		t.Fatalf("Failed to create script: %v", err)
+	}
+
+	// The run starts in the default tenant and the analysis finds a script of tenant A.
+	if _, insertErr := mainStore.InsertWorkflowRun(ctx, "wf-analysis", "run-analysis", "pending-analysis", json.RawMessage(`{}`), time.Now().Add(-time.Hour), nil, false); insertErr != nil {
+		t.Fatalf("Failed to insert workflow run: %v", insertErr)
+	}
+	lastAnalyzedAt := time.Now()
+	if updateErr := indexerStore.UpdateRun(ctx, "wf-analysis", "run-analysis", &indexer.IndexerRunUpdate{
+		Status:           "RUNNING",
+		LastAnalyzedAt:   &lastAnalyzedAt,
+		IndexedByVersion: indexer.IndexerVersion,
+		HistoryLength:    12,
+		Analysis: &store.WorkflowRunAnalysisUpdate{
+			ScriptID:     &script.ID,
+			ScriptSHA256: script.ContentsSHA256,
+			WorkflowName: stringPtr("main"),
+		},
+	}); updateErr != nil {
+		t.Fatalf("UpdateRun with analysis failed: %v", updateErr)
+	}
+
+	run, err := mainStore.GetWorkflowRun(ctxA, "wf-analysis", "run-analysis")
+	if err != nil {
+		t.Fatalf("Failed to get the run in the tenant of its script: %v", err)
+	}
+	if run.ScriptID == nil || *run.ScriptID != script.ID || run.ScriptSHA256 != script.ContentsSHA256 || run.WorkflowName == nil || *run.WorkflowName != "main" {
+		t.Errorf("script fields = (%v, %q, %v), want (%v, %q, main)", run.ScriptID, run.ScriptSHA256, run.WorkflowName, script.ID, script.ContentsSHA256)
+	}
+	if run.LastAnalyzedAt == nil || run.IndexedByVersion != indexer.IndexerVersion || run.HistoryLength != 12 {
+		t.Errorf("state = (%v, %d, %d), want (set, %d, 12)", run.LastAnalyzedAt, run.IndexedByVersion, run.HistoryLength, indexer.IndexerVersion)
+	}
+
+	// An update with no analysis keeps the script fields.
+	if updateErr := indexerStore.UpdateRun(ctxA, "wf-analysis", "run-analysis", &indexer.IndexerRunUpdate{
+		Status:           "RUNNING",
+		IndexedByVersion: indexer.IndexerVersion,
+		HistoryLength:    15,
+	}); updateErr != nil {
+		t.Fatalf("UpdateRun without analysis failed: %v", updateErr)
+	}
+
+	runs, err := indexerStore.GetRunsToIndex(ctx, 10, time.Now())
+	if err != nil {
+		t.Fatalf("GetRunsToIndex failed: %v", err)
+	}
+	if len(runs) != 1 || runs[0].HistoryLength != 15 {
+		t.Fatalf("GetRunsToIndex = %+v, want one run with history length 15", runs)
+	}
+	run, err = mainStore.GetWorkflowRun(ctxA, "wf-analysis", "run-analysis")
+	if err != nil {
+		t.Fatalf("Failed to get the run after the second update: %v", err)
+	}
+	if run.ScriptID == nil || *run.ScriptID != script.ID || run.ScriptSHA256 != script.ContentsSHA256 || run.WorkflowName == nil || *run.WorkflowName != "main" {
+		t.Errorf("script fields after an update with no analysis = (%v, %q, %v), want them unchanged", run.ScriptID, run.ScriptSHA256, run.WorkflowName)
 	}
 }
 
@@ -1146,7 +1219,7 @@ func TestStore_TenantFiltering_GetWorkflowRuns(t *testing.T) {
 	tenantB := uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")
 	insertTestTenants(t, pool, tenantA, tenantB)
 
-	// Create scripts for each tenant so UpdateWorkflowRunFromAnalysis resolves tenant
+	// Create scripts for each tenant so UpdateRun resolves tenant
 	ctxA := tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantA}})
 	ctxB := tenant.NewContext(ctx, &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantB}})
 

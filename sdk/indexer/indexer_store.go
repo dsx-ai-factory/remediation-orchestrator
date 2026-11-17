@@ -9,6 +9,8 @@ import (
 
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
 )
 
 // IndexerStore is the read/update interface used by the Indexer batch loop.
@@ -43,6 +45,12 @@ type IndexerRun struct {
 	IndexingError    *string
 	IndexingRetries  int
 	SkipIndexing     bool
+	// HistoryLength is the Temporal history length at the last successful replay, 0 when there is none
+	// or when a later attempt failed.
+	HistoryLength int64
+	// Analysis holds the script fields that the script indexer found in a replay. A nil value writes
+	// no script fields.
+	Analysis *store.WorkflowRunAnalysisUpdate
 	// MetricAttrs are store-specific OTel attributes added to all metric recordings for this run.
 	MetricAttrs []attribute.KeyValue
 }
@@ -56,4 +64,7 @@ type IndexerRunUpdate struct {
 	IndexedByVersion int
 	IndexingError    *string
 	IndexingRetries  int
+	HistoryLength    int64
+	// Analysis is written with the other fields when it is not nil.
+	Analysis *store.WorkflowRunAnalysisUpdate
 }

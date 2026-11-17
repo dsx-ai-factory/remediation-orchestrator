@@ -144,6 +144,7 @@ type WorkflowRun struct {
 	IndexingError           *string         `db:"indexing_error"`
 	IndexingRetries         int             `db:"indexing_retries"`
 	SkipIndexing            bool            `db:"skip_indexing"`
+	HistoryLength           int64           `db:"history_length"`
 	CreatedAt               time.Time       `db:"created_at"`
 	UpdatedAt               time.Time       `db:"updated_at"`
 	CreatedBy               *string         `db:"created_by"`
@@ -262,7 +263,6 @@ type Store interface {
 
 	InsertWorkflowRun(ctx context.Context, workflowID, runID string, scriptName string, executionMetadata json.RawMessage, startedAt time.Time, previousRunID *string, skipIndexing bool) (int64, error)
 	InsertTemporalWorkflowRun(ctx context.Context, workflowID, runID, workflowType string, startedAt time.Time, parentWorkflowID, parentRunID *string) error
-	UpdateWorkflowRunFromAnalysis(ctx context.Context, workflowID, runID string, updates *WorkflowRunAnalysisUpdate) error
 	UpdateWorkflowRunScriptID(ctx context.Context, workflowID, runID string, scriptID uuid.UUID) error
 	UpdateSkippedWorkflowRunCompletedAt(ctx context.Context, workflowID, runID string, completedAt time.Time) error
 	GetWorkflowRun(ctx context.Context, workflowID, runID string) (*WorkflowRun, error)
@@ -287,7 +287,7 @@ type Store interface {
 }
 
 // WorkflowRunAnalysisUpdate contains script-specific fields updated after analysis.
-// Generic indexing state (status, timing, retries) is written separately via IndexerStore.UpdateRun.
+// IndexerStore.UpdateRun writes them together with the generic indexing state.
 type WorkflowRunAnalysisUpdate struct {
 	ScriptID     *uuid.UUID
 	ScriptSHA256 string

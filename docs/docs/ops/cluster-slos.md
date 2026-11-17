@@ -1,7 +1,9 @@
 ---
-title: "Cluster Health SLOs"
+sidebar_position: 2
 description: SLOs for cluster health, owned by the operator team running the cluster
 ---
+
+# Cluster Health SLOs
 
 These signals cover the health of the clusters Remediation Orchestrator manages. They are the responsibility of the operator team, not the Remediation Orchestrator engineering team. Remediation Orchestrator surfaces the data; the operator owns the response.
 

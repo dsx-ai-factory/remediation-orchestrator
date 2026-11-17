@@ -24,7 +24,7 @@ go_test(
     embed = [":database-ready_lib"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//internal/postgresready",

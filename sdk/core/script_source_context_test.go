@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/pgxstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -232,4 +234,160 @@ func TestExecuteFnDoesNotReloadTheScript(t *testing.T) {
 			t.Errorf("%s by function = %v, want %v", name, calls[name], wantCalls)
 		}
 	}
+}
+
+func TestExecuteWorkflowDoesNotReloadTheEntrypointScript(t *testing.T) {
+	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("testmod", scriptrt.ModuleFunc(
+		"Test-only helper for registering a callback entrypoint with a workflow ID function.",
+		func(s *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+			return scriptrt.StarDict{
+				"register": scriptrt.MakeStarFn(
+					"Register the given function as a drain callback entrypoint under its own name.",
+					[]scriptrt.Param{
+						{Name: "fn", Doc: "The Starlark function to register."},
+						{Name: "id_fn", Doc: "The Starlark function that returns the workflow ID."},
+					},
+					[]scriptrt.Return{},
+					func(_ *starlark.Thread, fn, idFn *starlark.Function) error {
+						wf, err := s.RegisterWorkflow(fn, idFn, nil, nil, nil, 0, nil)
+						if err != nil {
+							return err
+						}
+						return RegisterEntrypoint(s, wf, fn.Name(), scriptrt.EntrypointTypeOnDrainNode, nil, nil)
+					},
+				),
+			}
+		},
+	))))
+	db := mockstore.NewMockStore(mockstore.MockStoreData{})
+	// callback_id has no docstring: its arguments take their types from the workflow function.
+	pinnedLib, err := db.AddNewScript(t.Context(), "lib.star", `def callback_id(node):
+    return node + "-pinned"
+`, store.DefaultUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script, err := db.AddNewScript(t.Context(), "callback.star", `load("lib.star", "callback_id")
+
+def callback(node):
+    """Handle a drained node.
+
+    Args:
+        node: string, the node name.
+    """
+    return None
+
+testmod.register(callback, callback_id)
+`, store.DefaultUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.InsertScriptDependencies(t.Context(), script.ID, []scriptrt.DependencyEdge{
+		{Name: pinnedLib.Name, DependencyScriptID: pinnedLib.ID},
+	}, store.DefaultUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A later lib.star version that callback.star does not pin.
+	_, err = db.AddNewScript(t.Context(), "lib.star", `def callback_id(node):
+    return node + "-latest"
+`, store.DefaultUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := scriptrt.LoadScriptWithPinnedDependencies(t.Context(), rt, db, script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entrypoints, err := session.GetEntrypoints()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entrypoints) != 1 {
+		t.Fatalf("entrypoints = %d, want 1", len(entrypoints))
+	}
+	args := map[string]any{"node": "node-1"}
+
+	requests := []struct {
+		name      string
+		request   func(context.Context) WorkflowExecutionRequest
+		wantReads int
+		wantID    string
+		wantErr   string
+	}{
+		{"entrypoint callback", func(ctx context.Context) WorkflowExecutionRequest {
+			return NewEntrypointWorkflowExecutionRequestFromActivity(ctx, "task-queue", &FilteredEntrypoint{
+				Entrypoint: entrypoints[0], Args: args,
+			}, false)
+		}, 0, "node-1-pinned", ""},
+		{"script and workflow name", func(context.Context) WorkflowExecutionRequest {
+			return WorkflowExecutionRequest{TaskQueue: "task-queue", ScriptName: script.Name, WorkflowName: "callback", Args: args}
+		}, 2, "node-1-latest", ""},
+		{"entrypoint callback with pinned config", func(ctx context.Context) WorkflowExecutionRequest {
+			req := NewEntrypointWorkflowExecutionRequestFromActivity(ctx, "task-queue", &FilteredEntrypoint{
+				Entrypoint: entrypoints[0], Args: args,
+			}, false)
+			req.ConfigRef = tenant.ConfigRef{ConfigID: 31}
+			return req
+		}, 0, "", "does not support pinned config 31"},
+		{"entrypoint callback with a different workflow name", func(ctx context.Context) WorkflowExecutionRequest {
+			req := NewEntrypointWorkflowExecutionRequestFromActivity(ctx, "task-queue", &FilteredEntrypoint{
+				Entrypoint: entrypoints[0], Args: args,
+			}, false)
+			req.WorkflowName = "other"
+			return req
+		}, 0, "", `loaded workflow definition is "callback", not the requested workflow "other"`},
+	}
+	for _, tc := range requests {
+		t.Run(tc.name, func(t *testing.T) {
+			recording := &scriptContextRecordingStore{Store: db}
+			temporalClient := &fakeTemporalClient{describeErr: serviceerror.NewNotFound("not found")}
+			m := &Maestro{
+				Store: recording, Runtime: rt, metrics: NewMetrics(),
+				Client:                 temporalClient,
+				TenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeSingle),
+			}
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestActivityEnvironment()
+			env.RegisterActivityWithOptions(func(ctx context.Context) error {
+				_, executeErr := m.ExecuteWorkflow(ctx, tc.request(ctx))
+				return executeErr
+			}, activity.RegisterOptions{Name: "start"})
+
+			_, err := env.ExecuteActivity("start")
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("ExecuteWorkflow() error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(recording.contexts) != tc.wantReads {
+				t.Errorf("script reads = %d, want %d", len(recording.contexts), tc.wantReads)
+			}
+			if temporalClient.executeCalls != 1 {
+				t.Errorf("workflow starts = %d, want 1", temporalClient.executeCalls)
+			}
+			if got := temporalClient.startOptions.ID; got != tc.wantID {
+				t.Errorf("workflow ID = %q, want %q", got, tc.wantID)
+			}
+		})
+	}
+
+	t.Run("entrypoint callback outside an activity", func(t *testing.T) {
+		m := &Maestro{
+			Store: db, Runtime: rt, metrics: NewMetrics(),
+			Client:                 &fakeTemporalClient{describeErr: serviceerror.NewNotFound("not found")},
+			TenantWorkflowExecutor: workflowexec.NewTenantExecutor(workflowexec.ModeSingle),
+		}
+		_, executeErr := m.ExecuteWorkflow(t.Context(), NewEntrypointWorkflowExecutionRequestFromActivity(t.Context(), "task-queue", &FilteredEntrypoint{
+			Entrypoint: entrypoints[0], Args: args,
+		}, false))
+		wantErr := "loaded workflow definition needs an activity context"
+		if executeErr == nil || !strings.Contains(executeErr.Error(), wantErr) {
+			t.Fatalf("ExecuteWorkflow() error = %v, want %q", executeErr, wantErr)
+		}
+	})
 }

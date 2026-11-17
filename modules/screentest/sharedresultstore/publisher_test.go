@@ -45,6 +45,7 @@ type fakeFilePoster struct {
 	profileChecks          []string
 	validateAuthProfileURL func(string, string) error
 	urlChecks              [][2]string
+	readFileBodies         bool
 }
 
 func (p *fakeFilePoster) HasAuthProfile(name string) bool {
@@ -69,8 +70,23 @@ func (p *fakeFilePoster) ValidateAuthProfileURL(name, endpoint string) error {
 	return nil
 }
 
-func (p *fakeFilePoster) PostFile(_ context.Context, endpoint string, document *scriptrt.File, headers map[string]string, auth, contentType string) (*httpmodule.Response, error) {
+func (p *fakeFilePoster) PostFile(ctx context.Context, endpoint string, document *scriptrt.File, headers map[string]string, auth, contentType string) (*httpmodule.Response, error) {
 	p.calls = append(p.calls, postCall{endpoint, document, headers, auth, contentType})
+	if p.readFileBodies {
+		reader, err := document.Open(ctx)
+		if err != nil {
+			return nil, err
+		}
+		body, readErr := io.ReadAll(reader)
+		closeErr := reader.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		p.bodies = append(p.bodies, string(body))
+	}
 	return p.respond()
 }
 
@@ -89,51 +105,39 @@ func (p *fakeFilePoster) respond() (*httpmodule.Response, error) {
 }
 
 func validConfig() Config {
-	return Config{BaseURL: "https://results.example.com/prefix/?tenant=shared+tenant+%26other%3D1&source=screen%2Ftest", AuthProfile: "uploader"}
+	return Config{BaseURL: "https://results.example.com/prefix/?tenant=shared+tenant+%26other%3D1&source=screen%2Ftest", AuthProfile: "uploader", Format: "envelope"}
 }
 
 const receiptContentHash = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-func storedRecordResponse() httpmodule.Response {
-	return httpmodule.Response{StatusCode: http.StatusCreated, Body: `{"status":"stored","record_id":"arbitrary-record-id","content_hash":"` + receiptContentHash + `"}`}
-}
-
-func storedDispatchResponse() httpmodule.Response {
-	return httpmodule.Response{StatusCode: http.StatusCreated, Body: `{"status":"stored","message_id":"arbitrary-message-id","content_hash":"` + receiptContentHash + `"}`}
-}
-
-func duplicateDispatchResponse() httpmodule.Response {
-	return httpmodule.Response{StatusCode: http.StatusOK, Body: `{"status":"duplicate","message_id":"arbitrary-message-id","content_hash":"` + receiptContentHash + `"}`}
+func acceptedResponse() httpmodule.Response {
+	return httpmodule.Response{StatusCode: http.StatusCreated, Body: `{"status":"Created"}`}
 }
 
 func TestConfigValidate(t *testing.T) {
-	tests := []struct {
-		name string
-		edit func(*Config)
+	for _, test := range []struct {
+		name, url, profile, format string
+		wantErr                    bool
 	}{
-		{"plain HTTP", func(c *Config) { c.BaseURL = "http://results.example.com" }},
-		{"relative URL", func(c *Config) { c.BaseURL = "/results" }},
-		{"credentials", func(c *Config) { c.BaseURL = "https://user:password@results.example.com" }},
-		{"missing tenant", func(c *Config) { c.BaseURL = "https://results.example.com" }},
-		{"empty query", func(c *Config) { c.BaseURL = "https://results.example.com?" }},
-		{"fragment", func(c *Config) { c.BaseURL = "https://results.example.com#records" }},
-		{"empty tenant", func(c *Config) { c.BaseURL = "https://results.example.com?tenant=" }},
-		{"padded tenant", func(c *Config) { c.BaseURL = "https://results.example.com?tenant=+tenant+" }},
-		{"duplicate tenant", func(c *Config) { c.BaseURL = "https://results.example.com?tenant=first&tenant=second" }},
-		{"invalid query escape", func(c *Config) { c.BaseURL = "https://results.example.com?tenant=%zz" }},
-		{"invalid query separator", func(c *Config) { c.BaseURL = "https://results.example.com?tenant=first;second" }},
-		{"empty profile", func(c *Config) { c.AuthProfile = "" }},
-		{"padded profile", func(c *Config) { c.AuthProfile = " uploader " }},
-	}
-	if err := validConfig().Validate(); err != nil {
-		t.Fatalf("valid configuration: %v", err)
-	}
-	for _, test := range tests {
+		{name: "complete posting URL", url: "https://ingest.example.com/dataflow/dataset/posting"},
+		{name: "explicit envelope", url: "https://ingest.example.com/posting", format: "envelope"},
+		{name: "raw JSON", url: "https://ingest.example.com/posting", format: "raw"},
+		{name: "unknown format", url: "https://ingest.example.com/posting", format: "unknown", wantErr: true},
+		{name: "padded format", url: "https://ingest.example.com/posting", format: " raw ", wantErr: true},
+		{name: "optional profile", url: "https://ingest.example.com/posting", profile: "uploader"},
+		{name: "opaque query", url: "https://ingest.example.com/posting?source=test"},
+		{name: "plain HTTP", url: "http://ingest.example.com/posting", wantErr: true},
+		{name: "relative URL", url: "/posting", wantErr: true},
+		{name: "missing URL", wantErr: true},
+		{name: "credentials", url: "https://user:password@ingest.example.com/posting", wantErr: true},
+		{name: "fragment", url: "https://ingest.example.com/posting#fragment", wantErr: true},
+		{name: "invalid query escape", url: "https://ingest.example.com/posting?key=%zz", wantErr: true},
+		{name: "padded profile", url: "https://ingest.example.com/posting", profile: " uploader ", wantErr: true},
+	} {
 		t.Run(test.name, func(t *testing.T) {
-			config := validConfig()
-			test.edit(&config)
-			if err := config.Validate(); err == nil {
-				t.Fatal("Validate() succeeded for invalid configuration")
+			err := (Config{BaseURL: test.url, AuthProfile: test.profile, Format: test.format}).Validate()
+			if (err != nil) != test.wantErr {
+				t.Fatalf("Validate()=%v, wantErr=%t", err, test.wantErr)
 			}
 		})
 	}
@@ -168,17 +172,18 @@ func TestNewRequiresConfiguredHTTPProfile(t *testing.T) {
 
 func TestPublishUsesHTTPAuthDestinationPolicy(t *testing.T) {
 	for _, test := range []struct {
-		name       string
-		path       string
-		restricted bool
-		blocked    bool
+		name          string
+		path          string
+		kind, idField string
+		restricted    bool
+		blocked       bool
 	}{
-		{name: "unrestricted dispatch", path: routes.DispatchesPath},
-		{name: "allowed destination", path: routes.RecordsPath, restricted: true},
-		{name: "blocked destination", path: routes.RecordsPath, restricted: true, blocked: true},
+		{name: "unrestricted dispatch", path: routes.DispatchesPath, kind: "dispatch", idField: "message_id"},
+		{name: "allowed destination", path: routes.RecordsPath, kind: "result", idField: "record_id", restricted: true},
+		{name: "blocked destination", path: routes.RecordsPath, kind: "result", idField: "record_id", restricted: true, blocked: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			const documentBody = `{"synthetic_document":"auth-policy"}`
+			const documentBody = `{"schema_version":"3.0.0","correlation_id":"run-1","record_id":"record-1","message_id":"dispatch-1","synthetic_document":"auth-policy"}`
 			var tokens, posts atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/token" {
@@ -189,13 +194,15 @@ func TestPublishUsesHTTPAuthDestinationPolicy(t *testing.T) {
 				}
 				posts.Add(1)
 				body, err := io.ReadAll(r.Body)
-				if err != nil || string(body) != documentBody || r.Method != http.MethodPost || r.URL.Path != test.path || r.URL.Query().Get("tenant") != "test-results" || r.Header.Get("Authorization") != "Bearer synthetic-token" || r.Header.Get("Content-Type") != "application/json" {
+				var envelope publicationEnvelope
+				if decodeErr := json.Unmarshal(body, &envelope); decodeErr != nil {
+					t.Error(decodeErr)
+				}
+				received := envelope.Payload
+				if err != nil || received != documentBody || r.Method != http.MethodPost || r.URL.Path != test.path || r.URL.Query().Get("tenant") != "test-results" || r.Header.Get("Authorization") != "Bearer synthetic-token" || r.Header.Get("Content-Type") != "application/json" {
 					t.Errorf("POST body=%q, error=%v, method=%s, path=%s, tenant=%q, auth=%q, content type=%q", body, err, r.Method, r.URL.Path, r.URL.Query().Get("tenant"), r.Header.Get("Authorization"), r.Header.Get("Content-Type"))
 				}
-				response := storedRecordResponse()
-				if test.path == routes.DispatchesPath {
-					response = storedDispatchResponse()
-				}
+				response := acceptedResponse()
 				w.WriteHeader(response.StatusCode)
 				fmt.Fprint(w, response.Body)
 			}))
@@ -223,10 +230,10 @@ func TestPublishUsesHTTPAuthDestinationPolicy(t *testing.T) {
 			env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(t.Context(), registry)})
 			// A recorded local URL exercises the real HTTP client while constructor
 			// validation retains the production HTTPS requirement.
-			config.BaseURL = server.URL + "?tenant=test-results"
+			config.BaseURL = server.URL + test.path + "?tenant=test-results"
 			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: config}).Once()
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				return publisher.publish(ctx, test.path, scriptrt.NewFile("document.json", "results", "document.json"))
+				return publisher.publish(ctx, test.kind, test.idField, scriptrt.NewFile("document.json", "results", "document.json"))
 			})
 			publishErr := env.GetWorkflowError()
 			if test.blocked {
@@ -252,7 +259,7 @@ func TestConfigForExecutionChecksCurrentHTTPProfileOnlyInActivity(t *testing.T) 
 		{name: "removed profile while disabled", removedProfile: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client := &fakeFilePoster{responses: []httpmodule.Response{storedRecordResponse()}}
+			client := &fakeFilePoster{responses: []httpmodule.Response{acceptedResponse()}}
 			config := validConfig()
 			var current *Config
 			if test.currentEnabled {
@@ -265,7 +272,7 @@ func TestConfigForExecutionChecksCurrentHTTPProfileOnlyInActivity(t *testing.T) 
 			recorded.BaseURL = "https://recorded.example.com?tenant=recorded"
 			env.OnSideEffect().Return(workflowConfig{Enabled: true, Config: recorded}).Once()
 			started := 0
-			wantURL := "https://recorded.example.com" + routes.RecordsPath + "?tenant=recorded"
+			wantURL := recorded.BaseURL
 			env.SetOnActivityStartedListener(func(info *activity.Info, _ context.Context, args converter.EncodedValues) {
 				started++
 				var payload publishActivityArgs
@@ -321,41 +328,82 @@ func TestPublishDisabled(t *testing.T) {
 
 func TestPublishRoutesAndForwardsFileToHTTP(t *testing.T) {
 	for _, test := range []struct {
-		name     string
-		path     string
-		response httpmodule.Response
-		publish  func(*Publisher, workflow.Context, *scriptrt.File) error
+		name, path string
+		response   httpmodule.Response
+		publish    func(*Publisher, workflow.Context, *scriptrt.File) error
+		wantErr    bool
 	}{
-		{"dispatch insert", routes.DispatchesPath, storedDispatchResponse(), (*Publisher).PublishDispatch},
-		{"dispatch duplicate", routes.DispatchesPath, duplicateDispatchResponse(), (*Publisher).PublishDispatch},
-		{"record insert", routes.RecordsPath, storedRecordResponse(), (*Publisher).PublishRecord},
+		{"dispatch", routes.DispatchesPath, acceptedResponse(), (*Publisher).PublishDispatch, false},
+		{"record", routes.RecordsPath, acceptedResponse(), (*Publisher).PublishRecord, false},
+		{"login page", routes.RecordsPath, httpmodule.Response{StatusCode: 200, Body: "login"}, (*Publisher).PublishRecord, true},
+		{"unconfirmed creation", routes.RecordsPath, httpmodule.Response{StatusCode: 201}, (*Publisher).PublishRecord, true},
+		{"missing receipt", routes.RecordsPath, httpmodule.Response{StatusCode: 204}, (*Publisher).PublishRecord, true},
+		{"forbidden", routes.RecordsPath, httpmodule.Response{StatusCode: 403}, (*Publisher).PublishRecord, true},
+		{"retries exhausted", routes.RecordsPath, httpmodule.Response{StatusCode: 503}, (*Publisher).PublishRecord, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := validConfig()
-			client := &fakeFilePoster{responses: []httpmodule.Response{test.response}}
+			config.BaseURL = "https://ingest.example.com/dataflow/dataset/posting?source=screen%2Ftest"
+			wantURL := config.BaseURL
+			client := &fakeFilePoster{responses: []httpmodule.Response{test.response}, readFileBodies: true}
 			publisher, env := newTestPublisher(t, &config, client)
-			config.BaseURL = "https://changed.example.com"
-			document := scriptrt.NewFile("document.json", "results", "document.json")
-			env.ExecuteWorkflow(func(ctx workflow.Context) error { return test.publish(publisher, ctx, document) })
-			if err := env.GetWorkflowError(); err != nil {
-				t.Fatalf("publish: %v", err)
+			client.profileChecks = nil
+			config.BaseURL = "https://changed.example.com/posting"
+			body := `{"schema_version":"3.0.0","correlation_id":"run-1","record_id":"record-1","message_id":"dispatch-1","original":"unchanged"}`
+			source := &observedFileSource{body: body}
+			registry := scriptrt.NewFileSourceRegistry()
+			registry.Register("results", source)
+			env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(t.Context(), registry)})
+			env.ExecuteWorkflow(func(ctx workflow.Context) error {
+				return test.publish(publisher, ctx, scriptrt.NewFile("document.json", "results", "document.json"))
+			})
+			if err := env.GetWorkflowError(); (err != nil) != test.wantErr {
+				t.Fatalf("publish=%v wantErr=%t", err, test.wantErr)
 			}
-			if len(client.calls) != 1 {
-				t.Fatalf("HTTP calls = %d, want 1", len(client.calls))
+			wantCalls := 1
+			if test.response.StatusCode == 503 {
+				wantCalls = 3
 			}
-			call := client.calls[0]
-			wantURL := "https://results.example.com/prefix" + test.path + "?tenant=shared+tenant+%26other%3D1&source=screen%2Ftest"
-			if call.endpoint != wantURL || call.document == nil || *call.document != *document || call.auth != "uploader" || call.contentType != "application/json" || len(call.headers) != 0 {
-				t.Fatalf("PostFile() arguments = %+v, want URL %q, file reference, auth profile, and JSON", call, wantURL)
+			if len(client.calls) != wantCalls || len(client.bodies) != wantCalls || source.opens.Load() != int32(wantCalls) || source.closes.Load() != int32(wantCalls) {
+				t.Fatalf("calls=%d bodies=%d opens=%d closes=%d want %d", len(client.calls), len(client.bodies), source.opens.Load(), source.closes.Load(), wantCalls)
+			}
+			for i, call := range client.calls {
+				if call.endpoint != wantURL || call.auth != "uploader" || call.contentType != "application/json" || len(call.headers) != 0 {
+					t.Fatalf("POST changed destination or authentication: %+v", call)
+				}
+				var envelope publicationEnvelope
+				if err := json.Unmarshal([]byte(client.bodies[i]), &envelope); err != nil || envelope.Payload != body || envelope.PublishedAt < 1_000_000_000_000 {
+					t.Fatalf("invalid envelope %s: %v", client.bodies[i], err)
+				}
 			}
 		})
+	}
+}
+
+func TestPublishExportWithoutAuthProfile(t *testing.T) {
+	config := validConfig()
+	config.AuthProfile = ""
+	client := &fakeFilePoster{readFileBodies: true, responses: []httpmodule.Response{{StatusCode: 201, Body: `{"status":"Created"}`}}}
+	publisher, env := newTestPublisher(t, &config, client)
+	client.profileChecks = nil
+	registry := scriptrt.NewFileSourceRegistry()
+	registry.Register("original", &observedFileSource{body: `{"record_id":"record-1","correlation_id":"run-1","schema_version":"3.0.0"}`})
+	env.SetWorkerOptions(temporalworker.Options{BackgroundActivityContext: scriptrt.WithFileSourceRegistry(t.Context(), registry)})
+	env.ExecuteWorkflow(func(ctx workflow.Context) error {
+		return publisher.PublishRecord(ctx, scriptrt.NewFile("record.json", "original", "record"))
+	})
+	if err := env.GetWorkflowError(); err != nil {
+		t.Fatal(err)
+	}
+	if len(client.calls) != 1 || client.calls[0].auth != "" || len(client.profileChecks) != 0 {
+		t.Fatalf("anonymous export consulted or sent an auth profile: calls=%v checks=%v", client.calls, client.profileChecks)
 	}
 }
 
 func TestPublishUsesRecordedConfiguration(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
-			client := &fakeFilePoster{responses: []httpmodule.Response{storedDispatchResponse()}}
+			client := &fakeFilePoster{responses: []httpmodule.Response{acceptedResponse()}}
 			config := validConfig()
 			var current *Config
 			if !enabled {
@@ -374,7 +422,7 @@ func TestPublishUsesRecordedConfiguration(t *testing.T) {
 			if !enabled && len(client.calls) != 0 {
 				t.Fatal("disabled recorded configuration scheduled an HTTP request")
 			}
-			wantURL := "https://recorded.example.com" + routes.DispatchesPath + "?tenant=recorded-tenant"
+			wantURL := recorded.Config.BaseURL
 			if enabled && (len(client.calls) != 1 || client.calls[0].endpoint != wantURL) {
 				t.Fatalf("HTTP calls = %+v, want recorded URL", client.calls)
 			}
@@ -444,7 +492,7 @@ func TestPublishRejectsMissingDocument(t *testing.T) {
 }
 
 func TestPublishRejectsPermanentStatusWithoutResponseBody(t *testing.T) {
-	for _, status := range []int{301, 400, 401, 403, 404, 409, 413, 415, 422} {
+	for _, status := range []int{202, 301, 400, 401, 403, 404, 409, 413, 415, 422} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			client := &fakeFilePoster{responses: []httpmodule.Response{{StatusCode: status, Body: "private response detail"}}}
 			env := publishTest(t, client, scriptrt.NewFile("record.json", "results", "record.json"))
@@ -479,7 +527,7 @@ func TestPublishPropagatesHTTPErrorAndCancellation(t *testing.T) {
 
 func TestPublishUsesDedicatedActivityWithOnlyFileReference(t *testing.T) {
 	config := validConfig()
-	client := &fakeFilePoster{responses: []httpmodule.Response{storedDispatchResponse()}}
+	client := &fakeFilePoster{responses: []httpmodule.Response{acceptedResponse()}}
 	publisher, env := newTestPublisher(t, &config, client)
 	document := scriptrt.NewFile("dispatch.json", "results", "dispatch.json")
 	started := 0
@@ -489,7 +537,7 @@ func TestPublishUsesDedicatedActivityWithOnlyFileReference(t *testing.T) {
 		if decodeErr := args.Get(&payload); decodeErr != nil {
 			t.Error(decodeErr)
 		}
-		if info.ActivityType.Name != "screentest/publish_shared_result_store" || payload.URL != "https://results.example.com/prefix"+routes.DispatchesPath+"?tenant=shared+tenant+%26other%3D1&source=screen%2Ftest" || payload.Path != routes.DispatchesPath || payload.AuthProfile != "uploader" || payload.Document == nil || *payload.Document != *document {
+		if info.ActivityType.Name != "screentest/publish_shared_result_store" || payload.URL != config.BaseURL || payload.Kind != "dispatch" || payload.IDField != "message_id" || payload.AuthProfile != "uploader" || payload.Document == nil || *payload.Document != *document {
 			t.Errorf("activity %s payload = %+v, want dedicated file-reference request", info.ActivityType.Name, payload)
 		}
 		encoded, encodeErr := json.Marshal(payload)

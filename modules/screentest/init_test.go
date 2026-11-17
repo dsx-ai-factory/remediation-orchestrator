@@ -30,8 +30,9 @@ func TestParseConfig_RoundTrip(t *testing.T) {
 		"notification_slack_channel_v2": "#dca-screentest-alerts",
 		"notification_excluded_tags": ["no-notify"],
 		"shared_result_store_publisher": {
-			"base_url": "https://results.example.com?tenant=test-results",
-			"auth_profile": "shared_result_store"
+			"base_url": "https://ingest.example.com/documents",
+			"auth_profile": "shared_result_store",
+			"format": "envelope"
 		}
 	}`)
 
@@ -80,9 +81,28 @@ func TestParseConfig_RoundTrip(t *testing.T) {
 	if !slices.Equal(cfg.NotificationExcludedTags, []string{"no-notify"}) {
 		t.Errorf("NotificationExcludedTags = %v, want [no-notify]", cfg.NotificationExcludedTags)
 	}
-	if cfg.SharedResultStorePublisher == nil || cfg.SharedResultStorePublisher.BaseURL != "https://results.example.com?tenant=test-results" ||
-		cfg.SharedResultStorePublisher.AuthProfile != "shared_result_store" {
-		t.Errorf("SharedResultStorePublisher = %+v, want tenant-qualified destination URL and HTTP profile from form", cfg.SharedResultStorePublisher)
+	if cfg.SharedResultStorePublisher == nil || cfg.SharedResultStorePublisher.BaseURL != "https://ingest.example.com/documents" ||
+		cfg.SharedResultStorePublisher.AuthProfile != "shared_result_store" || cfg.SharedResultStorePublisher.Format != "envelope" {
+		t.Errorf("SharedResultStorePublisher = %+v, want posting URL, HTTP profile, and format from form", cfg.SharedResultStorePublisher)
+	}
+}
+
+func TestParseConfig_PublisherAuthProfileIsOptional(t *testing.T) {
+	payload := json.RawMessage(`{"shared_result_store_publisher":{"base_url":"https://ingest.example.com/documents"}}`)
+	parsed, err := modules.ParseModuleInput(ModuleName, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, ok := parsed.(*ModuleConfig)
+	if !ok || cfg.SharedResultStorePublisher == nil {
+		t.Fatalf("publisher configuration was lost: %T", parsed)
+	}
+	publisher := cfg.SharedResultStorePublisher
+	if publisher.AuthProfile != "" || publisher.Format != "" || publisher.BaseURL != "https://ingest.example.com/documents" {
+		t.Fatalf("anonymous publisher configuration changed: %+v", publisher)
+	}
+	if err := publisher.Validate(); err != nil {
+		t.Fatalf("onboarding rejected an omitted auth profile: %v", err)
 	}
 }
 
@@ -99,7 +119,6 @@ func TestParseConfig_EmptyAppliesRuntimeDefaults(t *testing.T) {
 	if cfg.SharedResultStorePublisher != nil {
 		t.Error("empty onboarding payload must leave shared-store publishing disabled")
 	}
-
 	if cfg.MaxParallelTests != defaultMaxParallelTests {
 		t.Errorf("MaxParallelTests = %d, want %d", cfg.MaxParallelTests, defaultMaxParallelTests)
 	}
@@ -156,11 +175,14 @@ func TestConfigDescriptor_DefaultsMatchRuntime(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{"shared_result_store_publisher.base_url", "shared_result_store_publisher.auth_profile"} {
+	for _, path := range []string{"shared_result_store_publisher.base_url", "shared_result_store_publisher.auth_profile", "shared_result_store_publisher.format"} {
 		field, ok := fields[path]
 		if !ok || field.Type != "text" || field.Required {
 			t.Errorf("field %q = %+v, want optional text field for opt-in publishing", path, field)
 		}
+	}
+	if field := fields["shared_result_store_publisher.format"]; field.Placeholder != "raw" {
+		t.Errorf("publication format default=%q, want raw", field.Placeholder)
 	}
 	if _, exists := fields["shared_result_store_publisher.tenant"]; exists {
 		t.Error("tenant must be configured in the destination URL, not as a separate form field")
@@ -237,10 +259,18 @@ func TestConfigDescriptor_DeclaresDependencies(t *testing.T) {
 	if !ok {
 		t.Fatal("screentest module not registered with a ConfigDescriptor")
 	}
-	for _, dep := range []string{"noderegistry", "slurm"} {
+	for _, dep := range []string{"noderegistry"} {
 		if !slices.Contains(desc.Dependencies, dep) {
 			t.Errorf("descriptor Dependencies = %v, want to include %q", desc.Dependencies, dep)
 		}
+	}
+	// The topology requirement is "slurm OR nautobot.topology OR
+	// [modules.noderegistry] topology_provider = per_node", which Dependencies
+	// cannot express; it is enforced at load time by pickTopologyProvider.
+	// Declaring slurm here would over-reject nautobot-only and per-node
+	// tenants at onboarding.
+	if slices.Contains(desc.Dependencies, "slurm") {
+		t.Errorf("descriptor Dependencies = %v, must not unconditionally require slurm", desc.Dependencies)
 	}
 }
 

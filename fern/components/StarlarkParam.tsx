@@ -6,7 +6,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 
 /** One parameter or return value: its name, type badge and description. */
-export interface StarlarkParamProps {
+export type StarlarkParamProps = {
     name: string
     type?: string
     optional?: boolean

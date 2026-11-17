@@ -7,8 +7,10 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "starlarkreference",
     srcs = [
+        "language.go",
         "pages.go",
         "reference.go",
+        "spec.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/starlarkreference",
     visibility = ["//docs:__subpackages__"],
@@ -19,6 +21,7 @@ go_library(
         "//modules/workflows",
         "//sdk/scriptrt",
         "//sdk/worker",
+        "//third_party/starlark-go/starlark",
     ],
 )
 
@@ -28,9 +31,15 @@ go_test(
         "modules_link_test.go",
         "reference_test.go",
     ],
+    data = ["//third_party/starlark-go/doc:spec.md"],
     embed = [":starlarkreference"],
+    x_defs = {
+        "github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/starlarkreference.specRunfilePath": "$(rlocationpath //third_party/starlark-go/doc:spec.md)",
+    },
     deps = [
         "//modules/all",
         "//sdk/scriptrt",
+        "//third_party/starlark-go/starlark",
+        "@rules_go//go/runfiles",
     ],
 )

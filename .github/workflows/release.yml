@@ -86,6 +86,17 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Install Trivy
+        run: bash tools/license_check/install_trivy.sh
+      - name: Generate release source SBOM
+        id: sbom
+        env:
+          APPROVED_SHA: ${{ needs.select.outputs.sha }}
+          TRIVY_PATH: ${{ runner.temp }}/trivy
+          SBOM_OUTPUT: ${{ runner.temp }}/nro-source-sbom.cdx.json
+        # Archive the approved commit before creating the stable tag. The current
+        # checkout supplies trusted helpers, not the source being inventoried.
+        run: python3 .github/scripts/release.py sbom
       - name: Promote the selected candidate
         id: release
         env:
@@ -93,12 +104,15 @@ jobs:
           APPROVED_SHA: ${{ needs.select.outputs.sha }}
         run: python3 .github/scripts/release.py promote
       - name: Publish stable GitHub release
+        # This action uploads assets to a draft before publishing the release.
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           target_commitish: ${{ steps.release.outputs.sha }}
           name: Release ${{ steps.release.outputs.tag }}
           prerelease: false
+          files: ${{ steps.sbom.outputs.sbom }}
+          fail_on_unmatched_files: true
           body: |
             ### Promotion
 

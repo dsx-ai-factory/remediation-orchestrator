@@ -1,12 +1,37 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+load("@aspect_bazel_lib//lib:copy_file.bzl", "copy_file")
 load("@aspect_bazel_lib//lib:run_binary.bzl", "run_binary")
+load("@aspect_rules_js//js:defs.bzl", "js_run_devserver")
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
+load("@npm//:defs.bzl", "npm_link_all_packages")
+load("@npm//docs:@docusaurus/core/package_json.bzl", docusaurus_bin = "bin")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+npm_link_all_packages()
 
 # The inventory of published Helm manuals, also read by checks outside this
 # package.
 exports_files(["helm_docs.json"])
+
+copy_file(
+    name = "quickstart_compose",
+    src = "//:docker-compose.quickstart",
+    out = "static/docker-compose.yml",
+)
+
+copy_file(
+    name = "favicon_svg",
+    src = "//:logo.svg",
+    out = "static/img/favicon.svg",
+)
+
+copy_file(
+    name = "swagger_json",
+    src = "//sdk/docserver:swagger",
+    out = "static/swagger.json",
+)
 
 # The generator decides which modules the reference documents. The repository
 # .bazelrc can point this at a generator that links more modules.
@@ -15,24 +40,62 @@ label_flag(
     build_setting_default = "//docs/cmd/genstarlarkreference",
 )
 
-# Besides the pages, the directory holds starlark-reference.json. It is not
-# copied into the tree; the documentation workflow audits it against the
-# reviewed scope.
 run_binary(
     name = "gen_starlark_reference",
-    srcs = ["starlark_reference_modules.toml"],
-    args = [
-        "-out-json=$(RULEDIR)/generated/starlark/starlark-reference.json",
-        "-out-docs-dir=$(RULEDIR)/generated/starlark",
-        "-module-config=$(location starlark_reference_modules.toml)",
+    srcs = [
+        "starlark_reference_modules.toml",
+        "//third_party/starlark-go/doc:spec.md",
     ],
-    out_dirs = ["generated/starlark"],
+    outs = ["static/data/starlark-reference.json"],
+    args = [
+        "-out-json=$(RULEDIR)/static/data/starlark-reference.json",
+        "-out-docs-dir=$(RULEDIR)/docs/reference/starlark",
+        "-module-config=$(location starlark_reference_modules.toml)",
+        "-starlark-spec=$(location //third_party/starlark-go/doc:spec.md)",
+    ],
+    out_dirs = ["docs/reference/starlark"],
     tool = ":starlark_reference_generator",
 )
 
+# Fern always documents the public modules, including in the private workspace
+# where the existing Pages generator is deliberately overridden.
+run_binary(
+    name = "gen_fern_reference",
+    srcs = [
+        "starlark_reference_modules.toml",
+        "//third_party/starlark-go/doc:spec.md",
+    ],
+    outs = ["fern-data/starlark-reference.json"],
+    args = [
+        "-out-json=$(RULEDIR)/fern-data/starlark-reference.json",
+        "-out-docs-dir=$(RULEDIR)/fern-data/starlark",
+        "-module-config=$(location starlark_reference_modules.toml)",
+        "-starlark-spec=$(location //third_party/starlark-go/doc:spec.md)",
+    ],
+    out_dirs = ["fern-data/starlark"],
+    tool = "//docs/cmd/genstarlarkreference",
+)
+
+sh_binary(
+    name = "sync",
+    srcs = ["sync.sh"],
+    args = [
+        "$(rootpath //docs/cmd/docsync)",
+        "-reference=$(rootpath :fern-data/starlark-reference.json)",
+        "-helm=$(rootpath :gen_helm_docs)",
+        "-openapi=$(rootpath //sdk/docserver:swagger_docs)",
+    ],
+    data = [
+        ":fern-data/starlark-reference.json",
+        ":gen_helm_docs",
+        "//docs/cmd/docsync",
+        "//sdk/docserver:swagger_docs",
+    ],
+)
+
 # The Helm manuals listed in helm_docs.json, read through the docs-only
-# @nro_helm_docs repository (helm_docs.bzl), become MDX pages under
-# deployment/helm/.
+# @nro_helm_docs repository (helm_docs.bzl), become CommonMark pages under
+# /docs/deployment/helm/.
 run_binary(
     name = "gen_helm_docs",
     srcs = [
@@ -43,35 +106,31 @@ run_binary(
     args = [
         "-inventory=$(location helm_docs.json)",
         "-helm-root=$(execpath @nro_helm_docs//:README.md)/..",
-        "-out-docs-dir=$(RULEDIR)/generated/helm",
+        "-out-docs-dir=$(RULEDIR)/docs/deployment/helm",
     ],
-    out_dirs = ["generated/helm"],
+    out_dirs = ["docs/deployment/helm"],
     tool = "//docs/cmd/genhelmdocs",
 )
 
-# Copies the generated pages, navigation and REST API specification into the
-# source tree, where the Fern CLI reads them: bazel run //docs:sync. Bazel only
-# generates; it does not build the site. Commit the result.
-sh_binary(
-    name = "sync",
-    srcs = ["sync.sh"],
-    args = [
-        "$(rootpath //docs/cmd/docsync)",
-        "-mount=deployment/helm=$(rootpath :gen_helm_docs)",
-        "-mount=reference/starlark=$(rootpath :gen_starlark_reference)",
-        "-openapi=rest=$(rootpath //sdk/docserver:swagger)",
-    ],
-    data = [
-        ":gen_helm_docs",
-        ":gen_starlark_reference",
-        "//docs/cmd/docsync",
-        "//sdk/docserver:swagger",
-    ],
+filegroup(
+    name = "src",
+    srcs = glob(
+        [
+            "nve-docusaurus-theme/**/*.*",
+            "docusynx-handlers/**/*.*",
+            "plugins/**/*.*",
+            "src/**/*.*",
+            "static/**/*.*",
+            "docs/**/*.*",
+        ],
+        allow_empty = True,
+    ),
 )
 
 filegroup(
     name = "projection_test_guides",
     srcs = [
+        "check-fern.sh",
         "docs/guides/agent.md",
         "docs/guides/deploying-scripts.md",
         "docs/guides/deployment-checklist.md",
@@ -80,4 +139,113 @@ filegroup(
         "starlark_reference_modules.toml",
     ],
     visibility = ["//visibility:public"],
+)
+
+DOCUSAURUS_SRCS = [
+    "docusaurus.config.ts",
+    "fix-cjs-helpers.js",
+    "helm_docs.json",
+    ":gen_helm_docs",
+    "package.json",
+    "sidebars.ts",
+    "tsconfig.json",
+    ":favicon_svg",
+    ":node_modules",
+    ":quickstart_compose",
+    ":swagger_json",
+    ":src",
+]
+
+DOCUSAURUS_SRCS_WITH_STARLARK_REFERENCE = DOCUSAURUS_SRCS + [":gen_starlark_reference"]
+
+docusaurus_bin.docusaurus(
+    name = "gen_api_docs",
+    srcs = DOCUSAURUS_SRCS_WITH_STARLARK_REFERENCE,
+    args = [
+        "gen-api-docs",
+        "maestro",
+    ],
+    chdir = package_name(),
+    out_dirs = ["docs/reference/api"],
+)
+
+DOCUSAURUS_SRCS_WITH_API = DOCUSAURUS_SRCS_WITH_STARLARK_REFERENCE + [":gen_api_docs"]
+
+docusaurus_bin.docusaurus(
+    name = "build",
+    srcs = DOCUSAURUS_SRCS_WITH_API,
+    args = ["build"],
+    chdir = package_name(),
+    # Docusaurus's 'advanced' minifier reorders NVE's theme custom properties.
+    # The simple minifier preserves their light/dark cascade order.
+    # This issue is also fixed in the 'future' Docusaurus configuration (via
+    # future.faster.lightningCssMinimizer).
+    env = {"USE_SIMPLE_CSS_MINIFIER": "true"},
+    out_dirs = ["build"],
+    visibility = ["//visibility:public"],
+)
+
+docusaurus_bin.docusaurus(
+    name = "pages_build",
+    srcs = DOCUSAURUS_SRCS_WITH_API,
+    args = [
+        "build",
+        "--out-dir",
+        "pages",
+    ],
+    chdir = package_name(),
+    env = {
+        "DOCS_BASE_URL": "$(DOCS_BASE_URL)",
+        "DOCS_SITE_URL": "$(DOCS_SITE_URL)",
+        "USE_SIMPLE_CSS_MINIFIER": "true",
+    },
+    out_dirs = ["pages"],
+    # Pages metadata is supplied explicitly by the publishing workflow.
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+)
+
+docusaurus_bin.docusaurus(
+    name = "docusynx_build",
+    srcs = DOCUSAURUS_SRCS_WITH_API,
+    args = [
+        "build",
+        "--out-dir",
+        "docusynx-build",
+    ],
+    chdir = package_name(),
+    env = {
+        "DOCUSYNX_EXPORT": "true",
+        "USE_SIMPLE_CSS_MINIFIER": "true",
+    },
+    out_dirs = ["docusynx-build"],
+    visibility = ["//visibility:public"],
+)
+
+build_test(
+    name = "docusaurus_test",
+    targets = [":build"],
+)
+
+docusaurus_bin.docusaurus_binary(
+    name = "docusaurus_bin",
+    fixed_args = [
+        "start",
+        "--port",
+        "$${MAESTRO_DOCS_LISTEN_PORT:-3000}",
+    ],
+)
+
+js_run_devserver(
+    name = "serve",
+    chdir = package_name(),
+    data = DOCUSAURUS_SRCS_WITH_API,
+    tool = ":docusaurus_bin",
+)
+
+sh_binary(
+    name = "publish",
+    srcs = ["publish.sh"],
+    args = ["$(location :build)"],
+    data = [":build"],
 )

@@ -71,3 +71,7 @@ user = "docs-user"
 
 [modules.ssh.client_options.default]
 known_hosts_file = ""
+
+[modules.teleport]
+identity_path = "/etc/tbot/identity/identity"
+proxy_address = "teleport.example.com:443"

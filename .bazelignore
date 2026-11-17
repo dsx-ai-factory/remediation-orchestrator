@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 node_modules/
+docs/node_modules/
 out/
 
 # Independent Bazel module, present in the public repository root; the

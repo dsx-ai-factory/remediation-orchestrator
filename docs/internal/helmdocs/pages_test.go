@@ -24,7 +24,7 @@ func TestRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"[extensions](./extensions.md#settings)", "[asset](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/helmfile/state.schema.json)", "[ref]: <./extensions.md#settings> \"Title\"", "`[literal](extensions/README.md)`", "```sh\n[example](extensions/README.md)\n```", "    [indented](extensions/README.md)", "[web](https://example.com) [anchor](#local)"} {
+	for _, want := range []string{"[extensions](/docs/deployment/helm/extensions#settings)", "[asset](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/helmfile/state.schema.json)", "[ref]: </docs/deployment/helm/extensions#settings> \"Title\"", "`[literal](extensions/README.md)`", "```sh\n[example](extensions/README.md)\n```", "    [indented](extensions/README.md)", "[web](https://example.com) [anchor](#local)"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("missing %q in %s", want, got)
 		}
@@ -50,7 +50,7 @@ func TestRewriteCodeSpansAndLiteralProse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := literal + " [real](./index.md#heading)"
+		want := literal + " [real](/docs/deployment/helm/index#heading)"
 		if string(got) != want {
 			t.Errorf("Rewrite(%q) = %q, want %q", input, got, want)
 		}
@@ -63,11 +63,11 @@ func TestRewriteLiteralHTML(t *testing.T) {
 		{
 			// The closing </pre> and --> lines are closure segments outside the block's lines.
 			input: "<pre>\n[example](../example.md)\n</pre>\n\n<!--\n[hidden](../example.md) -->\n\n[real](README.md#literal-html-example)\n",
-			want:  "<pre>\n[example](../example.md)\n</pre>\n\n<!--\n[hidden](../example.md) -->\n\n[real](./index.md#literal-html-example)\n",
+			want:  "<pre>\n[example](../example.md)\n</pre>\n\n<!--\n[hidden](../example.md) -->\n\n[real](/docs/deployment/helm/index#literal-html-example)\n",
 		},
 		{
 			input: "Text <span title=\"[literal](../example.md)\">[real](README.md)</span>.\n",
-			want:  "Text <span title=\"[literal](../example.md)\">[real](./index.md)</span>.\n",
+			want:  "Text <span title=\"[literal](../example.md)\">[real](/docs/deployment/helm/index)</span>.\n",
 		},
 	}
 	for _, tt := range cases {
@@ -89,7 +89,7 @@ func TestRewriteLiteralHTML(t *testing.T) {
 // titles and malformed link-shaped text keep their exact bytes.
 func TestRewriteSyntaxBoundaries(t *testing.T) {
 	docs := []Document{{Source: "README.md", Page: "index", Title: "Helm"}, {Source: "quick-start/local-k8s.md", Page: "quick-start/local-k8s", Title: "Local K8s"}}
-	const local, asset = "./quick-start/local-k8s.md", "https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/diagram.png"
+	const local, asset = "/docs/deployment/helm/quick-start/local-k8s", "https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/diagram.png"
 	cases := []struct{ input, want string }{
 		{"[Local][local]\n\n[local]:\n  quick-start/local-k8s.md\n", "[Local][local]\n\n[local]:\n  " + local + "\n"},
 		{"> [local]: quick-start/local-k8s.md\n>\n> [Local][local]\n", "> [local]: " + local + "\n>\n> [Local][local]\n"},
@@ -140,13 +140,13 @@ func TestRewriteEscapedDestinations(t *testing.T) {
 		{input: `[asset](examples/file\(copy\).yaml)`, path: "/dsx-ai-factory/remediation-orchestrator/blob/main/helm/examples/file(copy).yaml"},
 		{input: `[asset](examples/file&amp;copy.yaml?one=1&amp;two=2#part)`, path: "/dsx-ai-factory/remediation-orchestrator/blob/main/helm/examples/file&copy.yaml", query: "one=1&two=2", fragment: "part"},
 		{input: `[asset](examples/file&amp;copy;.yaml)`, path: "/dsx-ai-factory/remediation-orchestrator/blob/main/helm/examples/file&copy;.yaml"},
-		{input: `[manual](README&#46;md#heading)`, path: "./index.md", fragment: "heading"},
+		{input: `[manual](README&#46;md#heading)`, path: "/docs/deployment/helm/index", fragment: "heading"},
 		{input: "[asset][file]\n\n[file]: examples/file\\(copy\\).yaml", path: "/dsx-ai-factory/remediation-orchestrator/blob/main/helm/examples/file(copy).yaml"},
 		// Links leaving the Helm module resolve against the application repository.
-		{input: `[guide](../docs/docs/guides/deploying-scripts.md?tab=cli#steps)`, path: "../../guides/deploying-scripts.md", query: "tab=cli", fragment: "steps"},
-		{input: `[guides](../docs/docs/guides/index.md)`, path: "../../guides/index.md"},
-		{input: `[start](../docs/docs/getting-started/index.mdx#install)`, path: "../../getting-started/index.mdx", fragment: "install"},
-		{input: `[home](../docs/docs/index.md)`, path: "../../index.md"},
+		{input: `[guide](../docs/docs/guides/deploying-scripts.md?tab=cli#steps)`, path: "/docs/guides/deploying-scripts", query: "tab=cli", fragment: "steps"},
+		{input: `[guides](../docs/docs/guides/index.md)`, path: "/docs/guides"},
+		{input: `[start](../docs/docs/getting-started/index.mdx#install)`, path: "/docs/getting-started", fragment: "install"},
+		{input: `[home](../docs/docs/index.md)`, path: "/docs/"},
 		{input: `[readme](../README.md#prerequisites)`, path: "/dsx-ai-factory/remediation-orchestrator/blob/main/README.md", fragment: "prerequisites"},
 	}
 	for _, tt := range cases {
@@ -182,13 +182,13 @@ func TestRewriteEscapedDestinations(t *testing.T) {
 }
 
 func TestInventoryValidation(t *testing.T) {
-	for _, input := range []string{`[]`, `[{"source":"../README.md","page":"index","title":"Helm"}]`, `[{"source":"README.md","page":"../index","title":"Helm"}]`, `[{"source":"README.md","page":"index","title":"Helm"},{"source":"README.md","page":"other","title":"Duplicate"}]`} {
+	for _, input := range []string{`[]`, `[{"source":"README.md","page":"index","title":"Helm"}]`, `[{"source":"README.md","page":"index","title":"Helm","audience":"invalid"}]`, `[{"source":"../README.md","page":"index","title":"Helm","audience":"operator"}]`, `[{"source":"README.md","page":"../index","title":"Helm","audience":"operator"}]`, `[{"source":"README.md","page":"index","title":"Helm","audience":"operator"},{"source":"README.md","page":"other","title":"Duplicate","audience":"operator"}]`} {
 		if _, err := Load([]byte(input)); err == nil {
 			t.Errorf("accepted %s", input)
 		}
 	}
 	for _, page := range []string{"", "Index", "a b", "a:b", "a\nb", "a{b}", "-index", "index-", "a--b", "/index", "quick-start/", "quick-start//local", "./index", "quick-start/../index", "../index", "..", "a\\b", "Quick-Start/local", "quick-start/local.md"} {
-		input, err := json.Marshal([]Document{{Source: "README.md", Page: page, Title: "Helm"}})
+		input, err := json.Marshal([]Document{{Source: "README.md", Page: page, Title: "Helm", Audience: "operator"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,7 +196,7 @@ func TestInventoryValidation(t *testing.T) {
 			t.Errorf("accepted page %q", page)
 		}
 	}
-	docs, err := Load([]byte(`[{"source":"README.md","page":"index","title":"Helm"},{"source":"charts/README.md","page":"application-chart-2","title":"Chart"},{"source":"quick-start/local-k8s.md","page":"quick-start/local-k8s","title":"Local K8s"}]`))
+	docs, err := Load([]byte(`[{"source":"README.md","page":"index","title":"Helm","audience":"operator"},{"source":"charts/README.md","page":"application-chart-2","title":"Chart","audience":"developer"},{"source":"quick-start/local-k8s.md","page":"quick-start/local-k8s","title":"Local K8s","audience":"operator"}]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,8 +220,8 @@ func TestWriteDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.HasPrefix(first, []byte("---\ntitle: \"Helm\"\n---\n\n<a id")) || !bytes.HasSuffix(first, []byte("| x | \\{literal\\} |\n")) {
-		t.Fatalf("invalid MDX page: %s", first)
+	if !bytes.Contains(first, []byte("mdx:\n  format: md")) || !bytes.HasSuffix(first, source) {
+		t.Fatalf("invalid CommonMark page: %s", first)
 	}
 	if err = WritePages(root, out, docs); err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestWriteDeterministic(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(entries) != 2 {
-		t.Fatalf("got %d generated entries, want page and navigation", len(entries))
+		t.Fatalf("got %d generated entries, want page and category", len(entries))
 	}
 }
 
@@ -283,91 +283,67 @@ func TestWriteNestedPages(t *testing.T) {
 		return string(data)
 	}
 	for name, wants := range map[string][]string{
-		"index.md":                      {"title: \"Helm\"\n", "[Local](./quick-start/local-k8s.md#steps)"},
-		"quick-start/local-k8s.md":      {"title: \"Local K8s\"\n", "[Overview](../index.md#install-the-stack)", "[Shared](./shared-k8s.md)", "[Cluster](../configuration/environments.md#select-the-cluster)", "[kind](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/kind/config.yaml)", "[Script](../../../guides/first-scripts-checklist.md#write)", "[Prerequisites](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/README.md#prerequisites)"},
-		"quick-start/shared-k8s.md":     {"[Local](./local-k8s.md#steps)"},
-		"configuration/environments.md": {"[Matrix](../reference/tools.md#support-matrix)", "[Limits](../reference/design.md#known-limits)"},
-		"operations/images.md":          {"[Build](../quick-start/local-k8s.md#build-the-nro-image)"},
-		"reference/tools.md":            {"[lock](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/bazel/tools.lock.json)"},
-		"reference/design.md":           {"[Toolchain](../operations/images.md#toolchain-and-architecture)"},
+		"index.md":                      {"slug: /deployment/helm/index\n", "[Local](/docs/deployment/helm/quick-start/local-k8s#steps)"},
+		"quick-start/local-k8s.md":      {"title: \"Local K8s\"\n", "slug: /deployment/helm/quick-start/local-k8s\n", "sidebar_position: 2\n", "mdx:\n  format: md", "[Overview](/docs/deployment/helm/index#install-the-stack)", "[Shared](/docs/deployment/helm/quick-start/shared-k8s)", "[Cluster](/docs/deployment/helm/configuration/environments#select-the-cluster)", "[kind](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/kind/config.yaml)", "[Script](/docs/guides/first-scripts-checklist#write)", "[Prerequisites](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/README.md#prerequisites)"},
+		"quick-start/shared-k8s.md":     {"slug: /deployment/helm/quick-start/shared-k8s\n", "sidebar_position: 3\n", "[Local](/docs/deployment/helm/quick-start/local-k8s#steps)"},
+		"configuration/environments.md": {"slug: /deployment/helm/configuration/environments\n", "sidebar_position: 4\n", "[Matrix](/docs/deployment/helm/reference/tools#support-matrix)", "[Limits](/docs/deployment/helm/reference/design#known-limits)"},
+		"operations/images.md":          {"slug: /deployment/helm/operations/images\n", "[Build](/docs/deployment/helm/quick-start/local-k8s#build-the-nro-image)"},
+		"reference/tools.md":            {"slug: /deployment/helm/reference/tools\n", "[lock](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/bazel/tools.lock.json)"},
+		"reference/design.md":           {"slug: /deployment/helm/reference/design\n", "sidebar_position: 7\n", "[Toolchain](/docs/deployment/helm/operations/images#toolchain-and-architecture)"},
 	} {
 		page := read(name)
-		// The documentation build supplies navigation, so no page carries a slug or position.
-		if strings.Contains(page, "\n# ") {
-			t.Errorf("%s keeps its heading, which the page title already shows:\n%s", name, page)
-		}
-		for _, unwanted := range []string{"slug:", "sidebar_position:", "pagination_", "mdx:", "hide-title"} {
-			if strings.Contains(page, unwanted) {
-				t.Errorf("%s has stale Docusaurus front matter %q:\n%s", name, unwanted, page)
-			}
-		}
+		// Helm pages are independent tasks, so none links to an inventory neighbor.
+		wants = append(wants, "pagination_prev: null\n", "pagination_next: null\n")
 		for _, want := range wants {
 			if !strings.Contains(page, want) {
 				t.Errorf("%s lacks %q:\n%s", name, want, page)
 			}
 		}
 	}
-
-	// Each directory is a section placed at its first page, below the Helm landing page.
-	wantNav := `- section: Helm
-  slug: helm
-  path: deployment/helm/index.md
-  contents:
-    - section: "Quick Start"
-      slug: "quick-start"
-      contents:
-        - page: "Local K8s"
-          slug: "local-k8s"
-          path: deployment/helm/quick-start/local-k8s.md
-        - page: "Shared K8s"
-          slug: "shared-k8s"
-          path: deployment/helm/quick-start/shared-k8s.md
-    - section: "Configuration"
-      slug: "configuration"
-      contents:
-        - page: "Environments"
-          slug: "environments"
-          path: deployment/helm/configuration/environments.md
-    - section: "Operations"
-      slug: "operations"
-      contents:
-        - page: "Images"
-          slug: "images"
-          path: deployment/helm/operations/images.md
-    - section: "Reference"
-      slug: "reference"
-      contents:
-        - page: "Tools"
-          slug: "tools"
-          path: deployment/helm/reference/tools.md
-        - page: "Design"
-          slug: "design"
-          path: deployment/helm/reference/design.md
-`
-	if got := read(NavFile); got != wantNav {
-		t.Errorf("navigation = %q, want %q", got, wantNav)
+	type category struct {
+		Label    string `json:"label"`
+		Position int    `json:"position"`
 	}
-	// Regenerating the same inventory writes the same navigation.
+	// Each category sits at the inventory position of its first page.
+	for dir, want := range map[string]category{
+		"quick-start":   {Label: "Quick Start", Position: 2},
+		"configuration": {Label: "Configuration", Position: 4},
+		"operations":    {Label: "Operations", Position: 5},
+		"reference":     {Label: "Reference", Position: 6},
+	} {
+		var got category
+		if err := json.Unmarshal([]byte(read(dir+"/_category_.json")), &got); err != nil {
+			t.Fatalf("%s category: %v", dir, err)
+		}
+		if got != want {
+			t.Errorf("%s category = %+v, want %+v", dir, got, want)
+		}
+	}
+	var helm struct {
+		Label string `json:"label"`
+		Link  struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		} `json:"link"`
+	}
+	if err := json.Unmarshal([]byte(read("_category_.json")), &helm); err != nil {
+		t.Fatal(err)
+	}
+	if helm.Label != "Helm" || helm.Link.Type != "doc" || helm.Link.ID != "deployment/helm/index" {
+		t.Errorf("Helm category lost its index link: %+v", helm)
+	}
+	// Regenerating the same inventory writes the same root and category metadata.
+	metadata := []string{"_category_.json", "quick-start/_category_.json", "configuration/_category_.json", "operations/_category_.json", "reference/_category_.json"}
+	first := map[string]string{}
+	for _, name := range metadata {
+		first[name] = read(name)
+	}
 	if err := WritePages(root, out, docs); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(NavFile); got != wantNav {
-		t.Errorf("navigation changed on regeneration: %q", got)
-	}
-}
-
-func TestMDXSafe(t *testing.T) {
-	cases := []struct{ input, want string }{
-		{"Use <mode> and <ns>.\n", "Use &lt;mode&gt; and &lt;ns&gt;.\n"},
-		{"A {value} and \\{kept\\} and 1 < 2.\n", "A \\{value\\} and \\{kept\\} and 1 &lt; 2.\n"},
-		{"Line<br>break and <img src=\"x.png\"> and <b>bold</b>.\n", "Line<br />break and <img src=\"x.png\" /> and <b>bold</b>.\n"},
-		{"`<mode> {code}`\n\n```sh\n<ns> {block}\n```\n\n    <indented> {block}\n", "`<mode> {code}`\n\n```sh\n<ns> {block}\n```\n\n    <indented> {block}\n"},
-		{"<details>\n<summary>More <code>x</code></summary>\n\nBody <mode>.\n\n</details>\n", "<Accordion title=\"More x\">\n\nBody &lt;mode&gt;.\n\n</Accordion>\n"},
-		{"[label {x}](./page.md)\n", "[label \\{x\\}](./page.md)\n"},
-	}
-	for _, tt := range cases {
-		if got := string(MDXSafe([]byte(tt.input))); got != tt.want {
-			t.Errorf("MDXSafe(%q) = %q, want %q", tt.input, got, tt.want)
+	for _, name := range metadata {
+		if got := read(name); got != first[name] {
+			t.Errorf("%s changed on regeneration: %q, then %q", name, first[name], got)
 		}
 	}
 }

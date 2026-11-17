@@ -1,10 +1,12 @@
 ---
-title: "Your First Script"
+sidebar_position: 3
 description: Write and run your first Remediation Orchestrator script
 ---
 
+# Your First Script
+
 This guide picks up once Remediation Orchestrator is deployed, either with
-[Helm](../deployment/helm/index.md) or by following the non-Helm
+[Helm](/docs/deployment/helm/index) or by following the non-Helm
 [deployment checklist](./deployment-checklist.md): a running deployment with an empty
 workflow list. It covers what a script is, how to write one, and how to get it running.
 

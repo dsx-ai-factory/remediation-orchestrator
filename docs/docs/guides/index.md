@@ -1,13 +1,15 @@
 ---
-title: "Guides"
+sidebar_position: 1
 ---
+
+# Guides
 
 Task-oriented walkthroughs for deploying Remediation Orchestrator, writing runbooks, adding
 modules, and troubleshooting workflows.
 
 ## Available Guides
 
-- [Deploy with Helm](../deployment/helm/index.md): deploy the application and its backing services on Kubernetes, starting with a local walkthrough on kind.
+- [Deploy with Helm](/docs/deployment/helm/index): deploy the application and its backing services on Kubernetes, starting with a local walkthrough on kind.
 - [Remediation Orchestrator Deployment Checklist](./deployment-checklist.md): an alternative to
   Helm that stands up a provider-neutral instance with PostgreSQL, Temporal, migrations,
   runtime configuration, and Day 1 verification.

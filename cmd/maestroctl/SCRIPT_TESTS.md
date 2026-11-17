@@ -409,9 +409,19 @@ env = test.environment(manifest=MANIFEST, mock_db=True, jira=test.jira("test"))
 
 `test.teleport_fake(nodes=[...])` serves the Teleport node listing the
 `teleport` module uses. A node is a dict with `hostname`, `name` (the hostname
-by default) and `labels`; label and hostname filters match as in Teleport. Set
-`[modules.teleport]` `identity_path` and `proxy_address` to the fake's
-`identity_path` and `address`.
+by default) and `labels`. Label filters and the `hostname` search keyword match
+as in Teleport. Set `[modules.teleport]` `identity_path` and `proxy_address` to
+the fake's `identity_path` and `address`. The
+[module reference](../../modules/teleport/README.md) lists the other keys.
+
+```python
+fake = test.teleport_fake(nodes=[{"hostname": "node1", "labels": {"rack": "a"}}])
+env = test.environment(mock_db=True, scripts={"nodes.star": SCRIPT}, config='''
+[modules.teleport]
+identity_path = "%s"
+proxy_address = "%s"
+''' % (fake.identity_path, fake.address))
+```
 
 `test.s3(objects={...})` serves one in-memory bucket named `test`. A value is
 the object's body, or a dict with `body` and `size`, which object metadata

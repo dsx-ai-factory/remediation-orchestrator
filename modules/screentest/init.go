@@ -77,10 +77,13 @@ func init() {
 					Label: "Shared Result Store Publisher",
 					Rows: []modules.FormRow{
 						{Fields: []modules.FormField{
-							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Destination Base URL", Type: "text", Placeholder: "e.g. https://results.example.com?tenant=test-results", HelpText: "HTTPS publishing destination including a tenant query parameter. Leave the shared-store publisher section unset to disable uploads. When configured, both publisher fields and the HTTP module are required."},
+							{ID: "screentest-shared-store-base-url", JSONPath: "shared_result_store_publisher.base_url", Label: "Posting URL", Type: "text", Placeholder: "e.g. https://ingest.example.com/documents", HelpText: "Complete HTTPS posting URL for dispatch and result documents. No API path is appended. Leave the entire publisher section unset to disable uploads. This posting URL must not be used with a touchless on_pass fitness_policy."},
 						}},
 						{Fields: []modules.FormField{
-							{ID: "screentest-shared-store-auth-profile", JSONPath: "shared_result_store_publisher.auth_profile", Label: "HTTP Auth Profile", Type: "text", Placeholder: "e.g. shared_result_store", HelpText: "Existing modules.http.auth profile name. Credentials stay in the HTTP module; this field is not a secret or access token."},
+							{ID: "screentest-shared-store-auth-profile", JSONPath: "shared_result_store_publisher.auth_profile", Label: "Optional Auth Profile", Type: "text", Placeholder: "e.g. shared_result_store", HelpText: "Existing modules.http.auth profile for posting requests. Leave blank to send without a bearer token."},
+						}},
+						{Fields: []modules.FormField{
+							{ID: "screentest-publication-format", JSONPath: "shared_result_store_publisher.format", Label: "Publication Format", Type: "text", Placeholder: "raw", HelpText: "raw (default) sends the original JSON unchanged and accepts any HTTP 2xx response. envelope adds indexed metadata and requires HTTP 201 with status Created. HTTP acceptance does not confirm downstream storage."},
 						}},
 					},
 				},
@@ -139,16 +142,21 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	if err != nil {
 		return nil, err
 	}
-	topologyProvider, slurmProvider := pickTopologyProvider(infra.Logger, infra.Config.Datacenter, slurmMod, nautobotMod)
+	nrMod, err := modules.LoadDependency[*noderegistry.Module](l, "noderegistry")
+	if err != nil {
+		return nil, err
+	}
+	topologyProvider, slurmProvider := pickTopologyProvider(infra.Logger, infra.Config.Datacenter, nrMod, slurmMod, nautobotMod)
 	if topologyProvider == nil {
 		// No topology provider is configured. Surface the not-configured
 		// sentinel so LoadAll skips screentest instead of failing the whole
 		// tenant runtime, the contract ModuleConfig.Dependencies documents.
-		return nil, fmt.Errorf("screentest needs a topology provider: %w: %q or %q", modules.ErrDependencyNotConfigured, "slurm", "nautobot.topology")
+		return nil, fmt.Errorf("screentest needs a topology provider: %w: %q, %q, or [modules.noderegistry] topology_provider = %q", modules.ErrDependencyNotConfigured, "slurm", "nautobot.topology", noderegistry.TopologyProviderPerNode)
 	}
-	nrMod, err := modules.LoadDependency[*noderegistry.Module](l, "noderegistry")
-	if err != nil {
-		return nil, err
+	if _, perNode := topologyProvider.(*noderegistry.PerNodeTopologyProvider); perNode {
+		if groupingErr := cfg.disableSlurmTopologyGrouping(); groupingErr != nil {
+			return nil, groupingErr
+		}
 	}
 	resultsMod, err := modules.LoadDependency[*results.Module](l, results.ModuleName)
 	if err != nil {
@@ -257,9 +265,29 @@ func newModuleFromConfig(cfg *ModuleConfig, l *modules.Loader, infra modules.Inf
 	)
 }
 
-// pickTopologyProvider selects screentest's topology provider from whichever
-// candidate modules loaded, slurm first by decision.
-func pickTopologyProvider(logger *slog.Logger, datacenter string, slurmModule *slurm.Module, nautobotModule *nautobot.Module) (TopologyProvider, SlurmProvider) {
+// registryTopologySource yields the topology provider the registry's config
+// declares, nil when it declares none. Satisfied by *noderegistry.Module.
+type registryTopologySource interface {
+	Topology() noderegistry.TopologyProvider
+}
+
+// pickTopologyProvider selects screentest's topology provider. The registry's
+// explicit topology_provider declaration wins; otherwise whichever candidate
+// module loaded, slurm first by decision.
+func pickTopologyProvider(logger *slog.Logger, datacenter string, nodeRegistry registryTopologySource, slurmModule *slurm.Module, nautobotModule *nautobot.Module) (TopologyProvider, SlurmProvider) {
+	if registryTopology := nodeRegistry.Topology(); registryTopology != nil {
+		// Topology and reservations are separate roles: slurm stays the
+		// reservation source when the registry answers topology (e.g.
+		// Slinky). Assign only when non-nil: a nil *slurm.Module in the
+		// interface would be non-nil at the interface level.
+		var slurmProvider SlurmProvider
+		if slurmModule != nil {
+			slurmProvider = slurmModule
+			logger.Info("screentest registry topology overrides slurm topology, slurm reservations kept", "datacenter", datacenter)
+		}
+		logger.Info("screentest topology provider selected", "provider", "noderegistry", "type", fmt.Sprintf("%T", registryTopology), "datacenter", datacenter)
+		return registryTopology, slurmProvider
+	}
 	if slurmModule != nil {
 		logger.Info("screentest topology provider selected", "provider", "slurm", "datacenter", datacenter)
 		return slurmModule, slurmModule

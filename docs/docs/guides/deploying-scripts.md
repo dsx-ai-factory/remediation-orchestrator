@@ -1,7 +1,9 @@
 ---
-title: "Deploying Scripts from CI"
+sidebar_position: 10
 description: Set up a script repository whose GitLab CI validates, plans, and deploys tenant bundles with maestroctl
 ---
+
+# Deploying Scripts from CI
 
 This guide sets up a script repository for one or more Remediation Orchestrator deployments.
 Each tenant's scripts live in their own directory, and GitLab CI turns them
@@ -21,7 +23,10 @@ own.
   `script-uploader` role, in each tenant. Plan only reads, so a merge request
   never holds a credential that can deploy. See
   [Authorization](./authorization.md). Teleport deployments use Teleport bot
-  identities instead.
+  identities instead. A Teleport identity carries its Teleport role names in the
+  JWT `roles` claim. In each tenant, map the plan bot's role to `viewer` and the
+  deploy bot's role to `script-uploader` with `[[rbac.role_mappings]]`
+  `claim_role`.
 - Add two masked CI/CD variables, both named
   `MAESTRO_SCRIPT_MANAGER_CLIENT_SECRET`: one holding the plan client's secret
   with environment scope `maestro-script-plan`, and one holding the deploy
@@ -332,7 +337,8 @@ command for each one. A tunnel that is not ready within 30 seconds is left
 out, so `maestroctl` fails only that deployment's tenants and still runs
 the rest. Without Teleport deployments it runs the command unchanged.
 
-<Accordion title="ci/with-teleport-app.sh">
+<details>
+<summary><code>ci/with-teleport-app.sh</code></summary>
 
 ```sh
 #!/bin/sh
@@ -445,7 +451,7 @@ fi
 "$@"
 ```
 
-</Accordion>
+</details>
 
 ### 6.2 install-maestroctl.sh
 
@@ -456,7 +462,8 @@ publishes `maestroctl-linux-amd64`, `maestroctl-darwin-arm64`, and a
 update them together with the release URL. If your release location needs
 authentication, add the header to the `curl` call.
 
-<Accordion title="ci/install-maestroctl.sh">
+<details>
+<summary><code>ci/install-maestroctl.sh</code></summary>
 
 ```sh
 #!/bin/sh
@@ -496,7 +503,7 @@ if [ "${actual_sha256}" != "${expected_sha256}" ]; then
 fi
 chmod +x "${destination}"
 ```
-</Accordion>
+</details>
 
 ### 6.3 install-tbot.sh
 
@@ -507,7 +514,8 @@ extracts `tbot` from it. Teleport publishes the archive at
 checksum at the same URL with `.sha256` appended. If you download it from a
 mirror that needs authentication, add the header to the `curl` call.
 
-<Accordion title="ci/install-tbot.sh">
+<details>
+<summary><code>ci/install-tbot.sh</code></summary>
 
 ```sh
 #!/bin/sh
@@ -529,7 +537,7 @@ mkdir -p "$(dirname "${destination}")"
 tar -xzf "${archive}" -O teleport/tbot >"${destination}"
 chmod +x "${destination}"
 ```
-</Accordion>
+</details>
 
 ## 7. Add the pipeline
 
@@ -537,7 +545,8 @@ Add this `.gitlab-ci.yml` at the repository root. Replace the example values in
 `variables`, the plan and deploy client IDs, and for Teleport the join tokens
 and the `aud` of `TBOT_GITLAB_JWT`.
 
-<Accordion title=".gitlab-ci.yml">
+<details>
+<summary><code>.gitlab-ci.yml</code></summary>
 
 ```yaml
 stages:
@@ -605,7 +614,7 @@ discover:
   script:
     - |
       set -eu
-      base="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-${CI_COMMIT_BEFORE_SHA:-}}"
+      base="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}"
       if [ -n "${base}" ] && git cat-file -e "${base}^{commit}" 2>/dev/null &&
         git diff --quiet "${base}" HEAD -- ci/ .gitlab-ci.yml; then
         set --
@@ -689,7 +698,7 @@ deploy:
       - results/
       - tbot.log
 ```
-</Accordion>
+</details>
 
 ## 8. Check it end to end
 
@@ -700,9 +709,12 @@ deploy:
    the scripts that were uploaded another way. If the tenant config sets
    `uploads_remove_omitted_scripts = true`, a deploy removes those scripts
    instead. Review a tenant's first plan before merging.
-2. Merge the merge request. The `deploy` job on the default branch deploys the
-   changed bundles and keeps each tenant's `deploy.json` in its `results/`
+2. Merge the merge request. The `deploy` job on the default branch reconciles
+   every tenant and keeps each tenant's `deploy.json` in its `results/`
    artifact.
+   Every default-branch pipeline prepares every tenant so a later deployment
+   also retries changes missed by an earlier failed or partially successful
+   deployment. Merge request pipelines select only tenants affected by their diff.
 3. The first default-branch pipeline creates the `maestro-script-bundles`
    resource group. Only one deploy runs at a time. Set the group's process mode
    to `oldest_first` so deploys also run in commit order:
@@ -758,16 +770,16 @@ such as `deployments/*/deployment.yaml`. Each match must be
 
 ### 9.2 Jobs
 
-- `discover` pipes the files changed since the merge request base, or since
-  the previous commit on the default branch, to `maestroctl scripts discover`,
+- `discover` pipes the files changed since the merge request base to `maestroctl scripts discover`,
   with the base commit's `template_registry.bzl` when it has one.
-  When `ci/` or `.gitlab-ci.yml` changed, or the base commit is not usable, it
-  selects every tenant instead. `maestroctl scripts prepare` then stages the
+  Default-branch pipelines select every tenant. A merge request also selects
+  every tenant when `ci/` or `.gitlab-ci.yml` changed, or its base is not usable.
+  `maestroctl scripts prepare` then stages the
   selected tenants in `.prepared-bundles/` for the later jobs.
 - `validate` checks each prepared bundle offline.
 - `plan` runs in merge requests and shows what a deploy would change on each
   server.
-- `deploy` runs on the default branch and deploys each changed bundle, one
+- `deploy` runs on the default branch and reconciles every tenant, one
   deploy at a time.
 
 The server validates each bundle and applies it as a unit, and deploying a

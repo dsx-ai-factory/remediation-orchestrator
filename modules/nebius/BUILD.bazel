@@ -58,7 +58,7 @@ go_test(
     embed = [":nebius"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//modules/signalstore",

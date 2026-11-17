@@ -1,12 +1,17 @@
 ---
-title: "Remediation Orchestrator Deployment Checklist"
+sidebar_label: Deployment Checklist
+sidebar_position: 2
 description: Quickstart checklist for standing up Remediation Orchestrator
 ---
+
+# Remediation Orchestrator Deployment Checklist
+
+<a id="maestro-deployment-checklist"></a>
 
 The shortest path to a running Remediation Orchestrator deployment. No prescribed hosting
 provider, orchestrator, secrets manager, or delivery pipeline. An empty workflow list is valid on first start.
 
-For Kubernetes, follow the [Helm deployment guide](../deployment/helm/index.md) instead of this checklist. It can deploy PostgreSQL and Temporal alongside the application, and it runs schema migrations in a bootstrap Job before the application release installs. The provisioning and startup steps below are for deployments without Helm.
+For Kubernetes, follow the [Helm deployment guide](/docs/deployment/helm/index) instead of this checklist. It can deploy PostgreSQL and Temporal alongside the application, and it runs schema migrations in a bootstrap Job before the application release installs. The provisioning and startup steps below are for deployments without Helm.
 
 ## Prerequisites
 
@@ -173,6 +178,8 @@ Set these environment variables:
 
 **Pass condition:** environment and secret inputs resolve.
 
+<a id="4-start-and-expose-maestro"></a>
+
 ## 4. Start and expose Remediation Orchestrator
 
 1. Start the image with no arguments. Without Helm, schema migrations apply
@@ -226,8 +233,7 @@ returns `200` to exercise authentication and the database together.
 Authentication and authorization are not required for Remediation Orchestrator to start. Keep
 the service on a trusted network until they are configured.
 
-<Warning>
-**Authentication defaults apply to every ingress profile**
+:::warning Authentication defaults apply to every ingress profile
 
 The legacy proxy-auth provider is disabled by default
 (`MAESTRO_DISABLE_NVPROXY_AUTH=true`). When explicitly enabled, it reads identity
@@ -239,7 +245,8 @@ Clients can supply NVProxy tokens directly, including when Dex handles browser
 login. Use built-in RBAC to limit permissions. If your deployment relies on
 additional rules enforced only by a proxy, block paths that bypass it; token
 verification does not enforce those rules.
-</Warning>
+
+:::
 
 **Migration: legacy proxy authentication is now opt-in.**
 
@@ -274,6 +281,9 @@ Authentication-related variables (including the built-in Dex profile):
 | `MAESTRO_ENABLE_OIDC_AUTH` | `true` only when the sole ingress validates OIDC bearer tokens |
 | `MAESTRO_TRUSTED_JWT_ISSUERS` | JSON array of `{issuer, audience, jwksUrl}`; required when legacy proxy or OIDC authentication is enabled |
 | `MAESTRO_ENABLE_TELEPORT_AUTH` | `true` only when Teleport's app proxy is the sole ingress |
+| `MAESTRO_TELEPORT_ISSUER` | Teleport cluster name, which must equal the JWT `iss` claim exactly, without scheme or port; required with Teleport authentication |
+| `MAESTRO_TELEPORT_AUDIENCE` | URI of the Teleport application that fronts the service, which the JWT `aud` claim must contain; required with Teleport authentication |
+| `MAESTRO_TELEPORT_JWKS_URL` | Optional; default `https://<issuer>/.well-known/jwks.json`. Set it when the Teleport proxy does not serve its keys at that address |
 
 Authorization-related variables:
 

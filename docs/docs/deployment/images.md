@@ -1,11 +1,14 @@
 ---
 title: Build and publish images
 description: Build, load, and publish NVIDIA Remediation Orchestrator container images from source.
+sidebar_position: 2
 pagination_prev: null
 pagination_next: null
 mdx:
   format: md
 ---
+
+# Build and publish images
 
 Build the NVIDIA Remediation Orchestrator (NRO) container image from source. Then load
 it into Docker or push it to a registry. NRO supplies no published image, so each
@@ -13,7 +16,7 @@ deployment needs an image that you build or one that you already have.
 
 This guide applies to any deployment method. Sections that apply only to Helm say so.
 To package the image with both Helm charts in one OCI bundle, follow
-[Build and consume artifacts](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/docs/operations/artifacts.md).
+[Build and consume artifacts](/docs/deployment/helm/operations/artifacts).
 
 ## Before you begin
 
@@ -36,7 +39,7 @@ target names, and the locally loaded image tag. All of these refer to NRO.
 
 Skip the build if you already have a compatible image. For Helm deployments on a shared
 cluster, put its repository and tag or digest in your state file
-([Write your state file](./helm/quick-start/shared-k8s.md#4-write-your-state-file)).
+([Write your state file](/docs/deployment/helm/quick-start/shared-k8s#4-write-your-state-file)).
 For the local Helm quick start, make it available in Docker as `maestro:latest`, for
 example with `docker pull` and `docker tag`.
 
@@ -56,7 +59,7 @@ Run the build from the application source root, the directory that contains
 
 If you are following a Helm quick start, run this block while you are still in the Helm
 module root. It records that directory so that you can return to it
-([Where to keep your state file](./helm/configuration/environments.md#where-to-keep-your-state-file)).
+([Where to keep your state file](/docs/deployment/helm/configuration/environments#where-to-keep-your-state-file)).
 Skip it if you do not deploy with Helm:
 
 ```sh
@@ -83,16 +86,16 @@ The first build can take several minutes. What comes next depends on how you dep
 
 - **Local Helm quick start:** return to the Helm module root, for example with
   `cd "$nro_helm_dir"`. Then continue with
-  [Create the cluster and install](./helm/quick-start/local-k8s.md#create-the-cluster-and-install).
+  [Create the cluster and install](/docs/deployment/helm/quick-start/local-k8s#create-the-cluster-and-install).
 - **Existing local Helm deployment:** after a code change, follow
-  [Rebuild and redeploy](./helm/operations/maintenance.md#rebuild-and-redeploy).
+  [Rebuild and redeploy](/docs/deployment/helm/operations/maintenance#rebuild-and-redeploy).
 
 ## Build and publish your image
 
 A shared cluster pulls the image from a registry. You need permission to push to the
 repository, and the cluster must be able to pull from it. For Helm deployments with a
 private registry, configure pull credentials in
-[Create the namespace and Secrets](./helm/quick-start/shared-k8s.md#3-create-the-namespace-and-secrets).
+[Create the namespace and Secrets](/docs/deployment/helm/quick-start/shared-k8s#3-create-the-namespace-and-secrets).
 
 The push target builds Linux amd64 and arm64 images, so it needs the
 [image-build toolchain](#toolchain-and-architecture) for both. In the example below,
@@ -135,7 +138,7 @@ The push target accepts the runtime flags of the pinned
 
 To deploy the image with Helm, change to the Helm module root. Then set the repository
 and your explicit tag in your state file
-([Write your state file](./helm/quick-start/shared-k8s.md#4-write-your-state-file)).
+([Write your state file](/docs/deployment/helm/quick-start/shared-k8s#4-write-your-state-file)).
 For a digest, set `tag: ""` and `digest: sha256:<64 hex>`.
 
 ## Toolchain and architecture
@@ -166,7 +169,7 @@ build or load a separate image for it.
 By default, Helmfile uses the locked admin-tools image from the same Temporal release as
 the server. To select a mirror or a compatible override, set
 `upstreamImages.temporalAdminTools`. The selected image must meet the bootstrap chart's
-[image contract](./helm/reference/bootstrap-chart.md#images).
+[image contract](/docs/deployment/helm/reference/bootstrap-chart#images).
 
 PostgreSQL readiness uses `/bin/database-ready` in the NRO application image. Rebuild
 that image to include the retry flags that the bootstrap chart requires.
@@ -174,12 +177,12 @@ that image to include the retry flags that the bootstrap chart requires.
 ## Next steps
 
 - For the local Helm quick start, install a locally loaded image:
-  [Create the cluster and install](./helm/quick-start/local-k8s.md#create-the-cluster-and-install).
+  [Create the cluster and install](/docs/deployment/helm/quick-start/local-k8s#create-the-cluster-and-install).
 - For a shared Helm deployment, select the pushed image:
-  [Write your state file](./helm/quick-start/shared-k8s.md#4-write-your-state-file).
+  [Write your state file](/docs/deployment/helm/quick-start/shared-k8s#4-write-your-state-file).
 - For an existing Helm deployment, roll out a new image:
-  [Upgrade](./helm/operations/maintenance.md#upgrade).
+  [Upgrade](/docs/deployment/helm/operations/maintenance#upgrade).
 - For image-build failures, check the Helm troubleshooting guide:
-  [Preparation and rendering](./helm/operations/troubleshooting.md#preparation-and-rendering).
+  [Preparation and rendering](/docs/deployment/helm/operations/troubleshooting#preparation-and-rendering).
 - For Helm deployments, bundle the image with both charts in one OCI bundle:
-  [Build and consume artifacts](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/helm/docs/operations/artifacts.md).
+  [Build and consume artifacts](/docs/deployment/helm/operations/artifacts).

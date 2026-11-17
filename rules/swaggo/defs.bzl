@@ -77,7 +77,10 @@ export GOPATH={gopath}
 export GO111MODULE=off
 export GOROOT=`$PWD/{godir}/go env GOROOT`
 export PATH=$GOROOT/bin:$PWD/{godir}:$PATH
-export GOCACHE=$GOPATH/pkg
+# The GOPATH tree is another action's output and is read-only when this action
+# runs unsandboxed, so keep the build cache in a scratch directory.
+export GOCACHE=$(mktemp -d)
+trap 'rm -rf "$GOCACHE"' EXIT
 {tool} init \
   --dir {swaggo_dirs} \
   --outputTypes json \

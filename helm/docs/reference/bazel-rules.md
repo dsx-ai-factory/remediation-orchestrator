@@ -35,7 +35,7 @@ load(
 
 ## nro_helm_package
 
-This rule packages one chart with the pinned Helm 4 `helm package`. The rule accepts these
+This rule packages one chart with the pinned Helm 4 `helm package`. It takes these
 attributes:
 
 | Attribute | Type | Meaning |
@@ -51,6 +51,16 @@ With `image`, the action rewrites the staged `values.yaml` with the pinned yq. I
 aliases and merges documents as Helm does, sets `image.digest` to the image's root digest,
 and empties `image.tag`. The chart's `values.yaml` must have an `image.digest` key.
 Rewriting can change YAML formatting and comments.
+
+The packaged `version` and default `appVersion` depend on these conditions, and an
+explicit `app_version` always sets `appVersion`. Find your case in the first column:
+
+| Condition | Packaged `version` | `appVersion` without `app_version` |
+| --- | --- | --- |
+| `version` set | `version` | With `image`, `version` with `+` written as `_`; without `image`, the source value |
+| `image`, no `version`, `stamp` in effect and `STABLE_NRO_VERSION` present | `STABLE_NRO_VERSION` | That version with `+` written as `_` |
+| `image`, no `version`, and no stamping or no `STABLE_NRO_VERSION` | The digest version | That version with `+` written as `_` |
+| No `image` and no `version` | The source version | The source value |
 
 With `image`, an explicit `version` wins. Otherwise, with `stamp` in effect, the action uses
 the stable status key `STABLE_NRO_VERSION`, the NRO release version, if that key is present.
@@ -68,26 +78,26 @@ default, so `helm list` shows the image tag. An `--image-tag` at publish time do
 change it. Bundled charts with different versions get different `appVersion` values, and
 their publish run needs an explicit `--image-tag`.
 
-With `stamp` in effect, the action also records the stable status key
-`STABLE_NRO_REVISION`, the source commit, as the `org.opencontainers.image.revision`
-annotation in the packaged `Chart.yaml`, if that key is present. This applies with or
-without `image`. It replaces a source annotation of that name. The value must be a full
-lowercase Git commit name, 40 or 64 hex characters; any other value fails the action.
-`helm show chart` prints the annotation. The rule does not copy it into the chart's OCI
-manifest annotations.
+With `stamp` in effect and the stable status key `STABLE_NRO_REVISION` present, the action
+also records that key's value, the source commit. It writes the value as the
+`org.opencontainers.image.revision` annotation in the packaged `Chart.yaml`, with or
+without `image`, and replaces a source annotation of that name. The value must be a full
+lowercase Git commit name of 40 or 64 hex characters. Any other value fails the action.
+`helm show chart` prints the annotation, but the rule does not copy it into the chart's
+OCI manifest annotations.
 
 The action reads the status file only with `stamp` in effect, so unstamped packages stay
 cached when it changes. The application source root's `--config=stamp` sets
-`STABLE_NRO_REVISION` to HEAD when no file differs from it and no untracked file exists;
-Git-ignored files do not count. It sets `STABLE_NRO_VERSION` when that clean HEAD also
-carries a `vX.Y.Z` or `vX.Y.Z-rc.N` tag. In any other root module, print them from your
-own `--workspace_status_command`.
+`STABLE_NRO_REVISION` to HEAD when no file differs from it and no untracked file exists.
+Git-ignored files do not count. The same configuration sets `STABLE_NRO_VERSION` when
+that clean HEAD also carries a `vX.Y.Z` or `vX.Y.Z-rc.N` tag. In any other root module,
+print them from your own `--workspace_status_command`.
 
 The action stages `srcs` at their repository-relative paths and packages them with
 `SOURCE_DATE_EPOCH=0` and isolated Helm directories. The chart's `.helmignore` applies to
-`srcs`; files outside `srcs` never reach the package. It runs no `helm dependency update`,
-so a chart with dependencies must vendor them among `srcs` under its `charts/` directory.
-Archives with subcharts are sorted reproducibly.
+`srcs`, and files outside `srcs` never reach the package. It runs no
+`helm dependency update`, so a chart with dependencies must vendor them among `srcs` under
+its `charts/` directory. Archives with subcharts are sorted reproducibly.
 
 Outputs: `<name>.tgz` by default, and `<name>.chart.json` in output group `metadata`, the
 packaged `Chart.yaml` converted to JSON by the pinned yq. The rule returns `NroChartInfo`.
@@ -118,22 +128,23 @@ the manifest digest. The rule returns `NroOciInfo` and the package's `NroChartIn
 ## nro_oci_bundle
 
 This rule combines chart manifests and up to one container image in an OCI image index.
-The rule accepts these attributes:
+It takes these attributes:
 
 | Attribute | Type | Meaning |
 | --- | --- | --- |
 | `charts` | Labels, required, not empty | `nro_helm_oci` targets with distinct chart names; each provides `NroOciInfo` and `NroChartInfo` |
-| `image` | Label | A target, such as an `oci_image` or `oci_image_index` target, whose only default output is an OCI image layout directory. The layout has one root: an image manifest or an image index. Its default runfiles are action inputs |
+| `image` | Label | A target, such as an `oci_image` or `oci_image_index` target, whose only default output is an OCI image layout directory. The layout has one root: an image manifest or an image index, with an OCI or Docker media type. Its default runfiles are action inputs |
 | `image_acquisition` | String | How you got the image, as the provenance declares it. `supplied`, the default, covers any layout given to the rule. `local-build-target` declares an image built in the same Bazel build. Values other than `supplied` need `image` |
 
 `image_acquisition` is a declaration. It does not show that the image corresponds to any
 source.
 
 The image root must reach runnable images only. An image manifest needs a container image
-config. An image index must name at least one image manifest or image index child whose
-platform `os` is not `unknown`. Each such child must meet the same rule. A child whose
-platform `os` is `unknown`, the convention for attestation manifests, is exempt. The
-bundle copies exempt children and any other content the image root reaches unchanged.
+config. An image index must name at least one child, an image manifest or image index,
+whose platform `os` is not `unknown`. Each such child must meet the same rule. A child
+whose platform `os` is `unknown`, the convention for attestation manifests, is exempt.
+The bundle copies exempt children, and any other content the image root reaches,
+unchanged.
 
 The same action writes three default outputs:
 
@@ -184,7 +195,7 @@ The macro takes these arguments:
 | Argument | Meaning |
 | --- | --- |
 | `name` | The bundle's name and the prefix of the generated chart targets |
-| `image` | As `nro_oci_bundle` `image` |
+| `image` | Required. As `nro_oci_bundle` `image` |
 | `image_acquisition` | As `nro_oci_bundle` `image_acquisition`. Default: `supplied` |
 | `stamp` | As `nro_helm_package` `stamp`, for both chart packages. Default: `-1` |
 | Other keyword arguments | Common attributes of the bundle |
@@ -216,6 +227,9 @@ pinned Cosign when you `bazel run` it. The macro takes these arguments:
 | `name` | String, required | The executable's name |
 | `bundle` | Label, required | An `nro_oci_bundle` target, which provides `NroOciInfo` and `NroProvenanceInfo` |
 | Common attributes | Varies | Such as `tags` and `visibility` |
+
+The macro also declares `<name>_launcher`, which writes `<name>_launcher.py` in the
+calling package. Do not reuse either name for another target or file in that package.
 
 Give the signing target of a bundle tagged `manual` the same tag, so that a wildcard
 build does not build the bundle through it:
@@ -251,6 +265,11 @@ starts, `bazel run <target> -- <arguments>` checks the following:
 - None of `COSIGN_STATEMENT`, `COSIGN_PREDICATE`, `COSIGN_TYPE`, `COSIGN_HASH`, and
   `COSIGN_NEW_BUNDLE_FORMAT` is set.
 
+The environment check matches those exact names. Cosign also reads the dash spelling
+`COSIGN_NEW-BUNDLE-FORMAT`, which the launcher does not refuse. Set to `false`, it makes
+Cosign write a legacy signature file where a Sigstore bundle is expected, so keep it
+unset.
+
 The launcher then prints the subject digest to standard error. It changes to
 `BUILD_WORKING_DIRECTORY`, so relative paths in your arguments resolve from where
 `bazel run` started. Then it runs
@@ -285,7 +304,8 @@ As with [nro_oci_attest](#nro_oci_attest), give the target of a bundle tagged `m
 the same tag.
 
 Building and running the launcher work as for [nro_oci_attest](#nro_oci_attest), with
-ORAS added to the runfiles. Building publishes and signs nothing. With `--sign`, one run
+ORAS added to the runfiles. The macro declares the same `<name>_launcher` target and
+`<name>_launcher.py` file. Building publishes and signs nothing. With `--sign`, one run
 signs and publishes the bundle that this invocation built.
 
 ### Runtime flags
@@ -302,7 +322,7 @@ bazel run <target> -- --registry <registry>/<prefix>
 ```
 
 The *tag form* of a version writes `+` as `_`, because OCI tags cannot contain `+`. When
-the charts do not share one version, there is no default tag: give `--image-tag` for a
+the charts do not share one version, there is no default tag. Give `--image-tag` for a
 bundle with an image, and `--bundle-tag` with `--bundle-repository`.
 
 The default bundle tag adds `-bundled` to the shared version's tag form for a bundle with

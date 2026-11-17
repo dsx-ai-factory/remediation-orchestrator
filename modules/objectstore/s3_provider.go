@@ -16,8 +16,10 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/metrics/smithyotelmetrics"
 	"go.opentelemetry.io/otel"
@@ -54,6 +56,19 @@ func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (
 		return nil, fmt.Errorf("failed to create object store config: %w", err)
 	}
 
+	// Specifying the credentials explicitly. The last value is intentionally left blank because we don't
+	// have a session value to specify.
+	var creds aws.CredentialsProvider = credentials.NewStaticCredentialsProvider(mc.AccessKeyID, mc.SecretAccessKey, "")
+	if mc.RoleArn != "" {
+		stsClient := sts.NewFromConfig(objectStoreCfg, func(o *sts.Options) {
+			o.Region = mc.Region
+			o.Credentials = creds
+		})
+		creds = aws.NewCredentialsCache(stscreds.NewAssumeRoleProvider(stsClient, mc.RoleArn, func(o *stscreds.AssumeRoleOptions) {
+			o.RoleSessionName = "maestro-session"
+		}))
+	}
+
 	s3Client := s3.NewFromConfig(objectStoreCfg, func(o *s3.Options) {
 		// Export AWS SDK client metrics to our OTel provider.
 		// https://github.com/aws/aws-sdk-go-v2/discussions/2810
@@ -67,8 +82,7 @@ func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (
 		// as Remediation Orchestrator is and we will ONLY be interacting with that object store service. Setting it to "auto".
 		o.Region = "auto"
 		if mc.Region != "" {
-			// The current use case of this parameter is when we have to read from
-			// NVIDIA Internal Object Store (not the same as SCP Object Store).
+			// Set for stores that need a real region, such as NVIDIA Internal Object Store or AWS S3 with role_arn.
 			o.Region = mc.Region
 		}
 
@@ -77,9 +91,7 @@ func newS3ObjectStoreProviderFromConfig(ctx context.Context, mc *ModuleConfig) (
 		// which was the default behavior in the past.
 		o.UsePathStyle = true
 
-		// Specifying the credentials explicitly. The last value is intentionally left blank because we don't
-		// have a session value to specify.
-		o.Credentials = credentials.NewStaticCredentialsProvider(mc.AccessKeyID, mc.SecretAccessKey, "")
+		o.Credentials = creds
 
 		if mc.DisableIntegrityProtections {
 			o.RequestChecksumCalculation = aws.RequestChecksumCalculationWhenRequired

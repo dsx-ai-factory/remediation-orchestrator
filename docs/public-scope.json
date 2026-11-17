@@ -8,6 +8,9 @@
         "www.postgresql.org",
         "tesseract-ocr.github.io",
         "docs.temporal.io",
+        "go.temporal.io",
+        "cloudnative-pg.github.io",
+        "open-telemetry.github.io",
         "www.rfc-editor.org",
         "cdn.teleport.dev",
         "schema.org",
@@ -26,7 +29,9 @@
         "mirror.example.org",
         "remediation-orchestrator.example.org",
         "temporal.example.org",
-        "dex.identity.svc"
+        "dex.identity.svc",
+        "buildwithfern.com",
+        "nvidia-remediation-orchestrator.docs.buildwithfern.com"
     ],
     "modules": {
         "agent": "agent",
@@ -43,6 +48,7 @@
         "jira": "atlassian",
         "kubernetes": "kubernetes",
         "llm": "llm",
+        "logging": "logging",
         "messaging": "messaging",
         "metrics": "metrics",
         "monitor": "monitor",
@@ -57,6 +63,7 @@
         "slurm": "slurm",
         "ssh": "ssh",
         "stringutils": "stringutils",
+        "teleport": "teleport",
         "temporal": "temporal"
     }
 }

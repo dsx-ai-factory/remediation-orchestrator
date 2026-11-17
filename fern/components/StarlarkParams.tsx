@@ -6,7 +6,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 
 /** A labeled group of StarlarkParam rows, such as Parameters or Returns. */
-export interface StarlarkParamsProps {
+export type StarlarkParamsProps = {
     label: string
     children?: ReactNode
 }

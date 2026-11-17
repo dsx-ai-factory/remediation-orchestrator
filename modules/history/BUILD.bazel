@@ -73,7 +73,7 @@ go_test(
     embed = [":history"],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         "//sdk/auth/authz",
