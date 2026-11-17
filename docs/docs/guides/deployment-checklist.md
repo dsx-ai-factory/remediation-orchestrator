@@ -165,7 +165,9 @@ API in the selected namespace.
 
 ## 3. Set the runtime environment
 
-Tenant and module configuration belongs to the multitenancy onboarding flow;
+Module configuration lives in a TOML file set by `MAESTRO_CONFIG_FILE` (default
+`config_files/local_config.toml`). It is reloaded on every start and replaces
+edits made in the UI.
 
 Set these environment variables:
 
