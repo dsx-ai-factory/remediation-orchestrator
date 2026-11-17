@@ -20,17 +20,11 @@ type PipelineID string
 const (
 	// PipelineTouchless is the current touchless screentest pipeline.
 	PipelineTouchless PipelineID = "touchless"
-	// PipelineTouchlessV3 is the temporary v3 canary scope.
-	PipelineTouchlessV3 PipelineID = "touchless-v3"
 	// PipelineTouchlessSpecTesting is the spec-driven pipeline under test
 	PipelineTouchlessSpecTesting PipelineID = "touchless-spec-testing"
 
-	// E2ETouchlessPipelineTag selects runs that contribute to Touchless pipelines.
+	// E2ETouchlessPipelineTag selects runs launched by the production Touchless pipeline
 	E2ETouchlessPipelineTag = "e2e_touchless_pipeline"
-	// MainPipelineTag selects runs launched by the production Touchless pipeline.
-	MainPipelineTag = "main"
-	// E2EV3CanaryTag selects runs launched by the Touchless v3 pipeline.
-	E2EV3CanaryTag = "e2e_v3_canary"
 	// E2ETouchlessSpecPipelineTag selects runs launched by the spec-driven pipeline
 	E2ETouchlessSpecPipelineTag = "e2e_touchless_spec_pipeline"
 
@@ -38,7 +32,6 @@ const (
 	// the registered touchless pipeline scope
 	TouchlessPipelineScriptName               = "e2e_touchless_pipeline.star"
 	TouchlessPipelineEntrypointName           = "pipeline_main_live"
-	TouchlessPipelineV3CanaryEntrypointName   = "pipeline_main_v3_canary"
 	TouchlessPipelineSpecEntrypointName       = "pipeline_spec_main"
 	TouchlessPipelineSpecDryRunEntrypointName = "pipeline_spec_dry_run"
 )
@@ -68,14 +61,6 @@ func TouchlessPipelineScope() PipelineScope {
 	}
 }
 
-// TouchlessPipelineV3CanaryScope returns the temporary v3 canary scope.
-func TouchlessPipelineV3CanaryScope() PipelineScope {
-	return PipelineScope{
-		ScriptName:     TouchlessPipelineScriptName,
-		EntrypointName: TouchlessPipelineV3CanaryEntrypointName,
-	}
-}
-
 // TouchlessPipelineSpecScope returns the spec-driven pipeline's scope
 func TouchlessPipelineSpecScope() PipelineScope {
 	return PipelineScope{
@@ -93,18 +78,8 @@ func RegisteredPipelines() []RegisteredPipeline {
 			Label:                 "Touchless",
 			Description:           "Showing Touchless pipeline runs.",
 			Help:                  "Production Touchless pipeline runs, using only its pipeline resets.",
-			RunSelectionTags:      []string{E2ETouchlessPipelineTag, MainPipelineTag},
+			RunSelectionTags:      []string{E2ETouchlessPipelineTag},
 			Scope:                 TouchlessPipelineScope(),
-			IncludesPipelineState: true,
-			SupportsResetHistory:  true,
-		},
-		{
-			ID:                    PipelineTouchlessV3,
-			Label:                 "Touchless v3",
-			Description:           "Showing Touchless v3 pipeline runs.",
-			Help:                  "Touchless v3 pipeline runs, using only v3 pipeline resets.",
-			RunSelectionTags:      []string{E2ETouchlessPipelineTag, E2EV3CanaryTag},
-			Scope:                 TouchlessPipelineV3CanaryScope(),
 			IncludesPipelineState: true,
 			SupportsResetHistory:  true,
 		},

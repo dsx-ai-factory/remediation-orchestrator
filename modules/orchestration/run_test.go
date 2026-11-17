@@ -420,14 +420,14 @@ func TestRunStore(t *testing.T) {
 	})
 
 	t.Run("migration rollback and reapply", func(t *testing.T) {
-		if err := schema.MigrateTo(ctx, slogt.New(t), pool.Config().ConnString(), 269); err != nil {
+		if err := schema.MigrateTo(ctx, slogt.New(t), pool.Config().ConnString(), 270); err != nil {
 			t.Fatal(err)
 		}
 		var absent bool
 		if err := pool.QueryRow(ctx, `SELECT to_regclass('orchestration_runs') IS NULL`).Scan(&absent); err != nil || !absent {
 			t.Fatalf("table remains after rollback: absent=%v error=%v", absent, err)
 		}
-		if err := schema.MigrateTo(ctx, slogt.New(t), pool.Config().ConnString(), 270); err != nil {
+		if err := schema.MigrateTo(ctx, slogt.New(t), pool.Config().ConnString(), 271); err != nil {
 			t.Fatal(err)
 		}
 		if _, inserted, err := store.Insert(ctx, newTestRun()); err != nil || !inserted {
