@@ -1,6 +1,7 @@
 {
     "external_hosts": [
         "github.com",
+        "api.openai.com",
         "pkg.go.dev",
         "docusaurus.io",
         "developer.hashicorp.com",
