@@ -54,7 +54,7 @@ go_test(
     ],
     tags = [
         "cpu:2",
-        "no-remote",
+        "no-remote-exec",
     ],
     deps = [
         ":pgxstore",
