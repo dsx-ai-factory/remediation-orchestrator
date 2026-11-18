@@ -48,11 +48,12 @@ var templateFS embed.FS
 // Both fields must be set for the feature to activate.
 type TeleportConsoleConfig struct {
 	// ProxyAddress is the Teleport proxy address including port (e.g. "teleport.example.com:443").
-	// Links appear only when identifier_key is set too.
+	// Links appear only when identifier_key is set and the noderegistry
+	// module is loaded.
 	ProxyAddress string `toml:"proxy_address"`
 	// IdentifierKey is the key in the node registry identifiers map that holds the Teleport node UUID
 	// (e.g. "teleport"). Must match whatever key your node registry populator uses. Links appear only
-	// when proxy_address is set too.
+	// when proxy_address is set and the noderegistry module is loaded.
 	IdentifierKey string `toml:"identifier_key"`
 }
 
