@@ -5,8 +5,10 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -367,7 +369,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"bulk_add_taint": scriptrt.MakeStarFn(
-			"Add one taint to many nodes: any existing taint with the same key is replaced regardless of effect, and other taints are never touched. Fail-forward: per-node failures come back in the result while successes stand, with no rollback. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_add_taint([\"node-1\", \"node-2\"], \"screentest.dgxc.nvidia.com/role\"); failed = result.failures. Can only be called from within a Temporal workflow.",
+			"Add one taint to many nodes: any existing taint with the same key is replaced regardless of effect, and other taints are never touched. Fail-forward: per-node failures come back in the result while successes stand, with no rollback. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_add_taint([\"node-1\", \"node-2\"], \"screening.example.com/role\"); failed = result.failures. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "nodes", Doc: "Node names to taint (max 1000 per call)."},
 				{Name: "key", Doc: "The key of the taint to add."},
@@ -380,7 +382,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			m.BulkAddTaint,
 		),
 		"bulk_remove_taint": scriptrt.MakeStarFn(
-			"Remove the taint with the given key from many nodes, leaving taints under other keys untouched; a node without the taint is a success. Fail-forward: per-node failures come back in the result while successes stand, with no rollback. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_remove_taint([\"node-1\", \"node-2\"], \"screentest.dgxc.nvidia.com/role\"); failed = result.failures.",
+			"Remove the taint with the given key from many nodes, leaving taints under other keys untouched; a node without the taint is a success. Fail-forward: per-node failures come back in the result while successes stand, with no rollback. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_remove_taint([\"node-1\", \"node-2\"], \"screening.example.com/role\"); failed = result.failures.",
 			[]scriptrt.Param{
 				{Name: "nodes", Doc: "Node names to remove the taint from (max 1000 per call)."},
 				{Name: "key", Doc: "The key of the taint to remove."},
@@ -944,7 +946,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		"list_node_details": scriptrt.MakeStarFn(
 			"List the tenant's nodes with the requested label values, plus taints, cordon state, readiness, and GPU counts. Unlike list_nodes, which returns identity fields and full NodeConditions for an explicit cluster, this returns a lean NodeDetail sized for cluster-wide reads, and the cluster is the tenant's single configured cluster, never a parameter. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
-				{Name: "label_keys", Doc: "Projection only: label keys whose values to return (e.g. [\"screentest.dgxc.nvidia.com/role\"]). Never changes which nodes return. Keys absent on a node are omitted; labels nobody asked for are never returned, keeping the payload small.", Optional: true, Default: []string{}},
+				{Name: "label_keys", Doc: "Projection only: label keys whose values to return (e.g. [\"screening.example.com/role\"]). Never changes which nodes return. Keys absent on a node are omitted; labels nobody asked for are never returned, keeping the payload small.", Optional: true, Default: []string{}},
 				{Name: "label_selector", Doc: "A Kubernetes label selector, filtered on the API server. Empty returns all nodes. Composes with taint_key; its keys need not appear in label_keys.", Optional: true, Default: ""},
 				{Name: "taint_key", Doc: "Only return nodes carrying a taint with this key, filtered in the activity because the API server cannot select on taints. Composes with label_selector.", Optional: true, Default: ""},
 				{Name: "page_size", Doc: "Nodes per API page. Must be positive. Defaults to 500; values above 2000 are capped at 2000.", Optional: true, Default: defaultNodeListPageSize},
@@ -1046,10 +1048,10 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"bulk_set_node_labels": scriptrt.MakeStarFn(
-			"Set labels on the given nodes in one call: each requested key is written, other labels are never touched. The batch is not atomic and fails forward: per-node failures come back in the result while successes stand, with no rollback, and a node already carrying the requested values counts as success. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_set_node_labels([\"node-1\"], {\"screentest.dgxc.nvidia.com/role\": \"screening\"}); failed = result.failures.",
+			"Set labels on the given nodes in one call: each requested key is written, other labels are never touched. The batch is not atomic and fails forward: per-node failures come back in the result while successes stand, with no rollback, and a node already carrying the requested values counts as success. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_set_node_labels([\"node-1\"], {\"screening.example.com/role\": \"screening\"}); failed = result.failures.",
 			[]scriptrt.Param{
 				{Name: "nodes", Doc: "Names of the nodes to label. At most 1000 per call."},
-				{Name: "labels", Doc: "Labels set on every node (e.g. {\"screentest.dgxc.nvidia.com/role\": \"screening\"})."},
+				{Name: "labels", Doc: "Labels set on every node (e.g. {\"screening.example.com/role\": \"screening\"})."},
 			},
 			[]scriptrt.Return{
 				{Name: "result", Doc: "BulkNodeMutationResult with per-node failure reasons; nodes absent from it succeeded."},
@@ -1076,7 +1078,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"bulk_remove_node_labels": scriptrt.MakeStarFn(
-			"Remove label keys from many nodes: a node carrying none of the keys counts as success, and other labels are never touched. Fail-forward: per-node failures come back in the result while successes stand, with no rollback. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_remove_node_labels([\"node-1\", \"node-2\"], [\"screentest.dgxc.nvidia.com/role\"]); failed = result.failures. Can only be called from within a Temporal workflow.",
+			"Remove label keys from many nodes: a node carrying none of the keys counts as success, and other labels are never touched. Fail-forward: per-node failures come back in the result while successes stand, with no rollback. The cluster is the tenant's single configured cluster, never a parameter. Example: result = kubernetes.bulk_remove_node_labels([\"node-1\", \"node-2\"], [\"screening.example.com/role\"]); failed = result.failures. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "nodes", Doc: "Node names to remove the labels from (max 1000 per call)."},
 				{Name: "keys", Doc: "The label keys removed from every node (max 256 per call)."},
@@ -1187,19 +1189,21 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			m.TenantPodHandle,
 		),
 		"exec_in_pod": scriptrt.MakeStarFn(
-			"Execute a command in a running pod. Returns stdout, stderr, and exit code.",
+			"Execute a command in a running pod. Returns stdout, stderr, and exit code. Nothing is written in the pod: the kill finds the command through a tag in its environment (a command that scrubs its environment escapes it), and needs grep in the container image, plus tr when keep_descendants_alive is set.",
 			[]scriptrt.Param{
 				{Name: "pod", Doc: "The PodHandle from create_pod or pod_handle."},
 				{Name: "command", Doc: "The command to execute."},
 				{Name: "args", Doc: "Literal arguments to append to the command; shell syntax belongs in command.", Optional: true, Default: []string{}},
-				{Name: "timeout", Doc: "Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m.", Optional: true, Default: "5m"},
+				{Name: "timeout", Doc: "Timeout for the command as a duration string (e.g. '5m', '1h'). Max 24h. Defaults to 5m. Counts from the first attempt's schedule across retries; expiry kills the command in the pod.", Optional: true, Default: "5m"},
 				{Name: "env", Doc: "Environment variables as a dict. Values may use {secret:NAME} placeholders. Names must be shell identifiers.", Optional: true, Default: map[string]string{}},
 				{Name: "container", Doc: "Container to exec into. Defaults to 'executor', the create_pod container name.", Optional: true, Default: defaultExecutorContainerName},
+				{Name: "maximum_attempts", Doc: "Maximum Temporal activity attempts. Zero keeps the module default of retrying until the timeout; one disables retries. Each retry kills what the previous attempt left running, then re-runs the whole command.", Optional: true, Default: 0},
+				{Name: "keep_descendants_alive", Doc: "On every kill this call issues (timeout, retry sweep, failure cleanup), signal only the command itself and leave processes it spawned running, including runs it detached into their own sessions. By default a kill takes the command's whole process group when the image has setsid, otherwise only the tagged processes.", Optional: true, Default: false},
 			},
 			[]scriptrt.Return{
-				{Name: "result", Doc: "ExecResult with exit_code, stdout, and stderr."},
+				{Name: "result", Doc: "ExecResult with exit_code, stdout, stderr, stdout_truncated, and stderr_truncated."},
 			},
-			func(ctx workflow.Context, pod *PodHandle, command string, args []string, timeoutStr string, env map[string]string, container string) (*ExecResult, error) {
+			func(ctx workflow.Context, pod *PodHandle, command string, args []string, timeoutStr string, env map[string]string, container string, maximumAttempts int, keepDescendantsAlive bool) (*ExecResult, error) {
 				timeout, err := time.ParseDuration(timeoutStr)
 				if err != nil {
 					return nil, fmt.Errorf("invalid timeout duration %q: %w", timeoutStr, err)
@@ -1210,6 +1214,12 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				if container == "" {
 					return nil, fmt.Errorf("container must be a non-empty container name")
 				}
+				if maximumAttempts < 0 {
+					return nil, errors.New("maximum_attempts must not be negative")
+				}
+				if maximumAttempts > math.MaxInt32 {
+					return nil, fmt.Errorf("maximum_attempts must not exceed %d", math.MaxInt32)
+				}
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, pod.Cluster); validationErr != nil {
 					return nil, validationErr
 				}
@@ -1218,24 +1228,32 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 					ctx = secrets.Provide(ctx, secretNames)
 				}
 
+				var opts []temporalutil.ActivityOption
+				if maximumAttempts > 0 {
+					opts = append(opts, temporalutil.WithActivityMaximumAttempts(int32(maximumAttempts)))
+				}
+
 				result, err := m.execInPodFn(ctx, execInPodArgs{
-					ClusterName: pod.Cluster,
-					Namespace:   pod.Namespace,
-					PodName:     pod.PodName,
-					Command:     command,
-					Args:        args,
-					Env:         env,
-					Container:   container,
-					Timeout:     timeout,
-				}).Get(ctx)
+					ClusterName:          pod.Cluster,
+					Namespace:            pod.Namespace,
+					PodName:              pod.PodName,
+					Command:              command,
+					Args:                 args,
+					Env:                  env,
+					Container:            container,
+					Timeout:              timeout,
+					KeepDescendantsAlive: keepDescendantsAlive,
+				}, opts...).Get(ctx)
 				if err != nil {
 					return nil, fmt.Errorf("failed to exec in pod %s: %w", pod.PodName, err)
 				}
 
 				return &ExecResult{
-					ExitCode: result.ExitCode,
-					Stdout:   result.Stdout,
-					Stderr:   result.Stderr,
+					ExitCode:        result.ExitCode,
+					Stdout:          result.Stdout,
+					Stderr:          result.Stderr,
+					StdoutTruncated: result.StdoutTruncated,
+					StderrTruncated: result.StderrTruncated,
 				}, nil
 			},
 		),
@@ -1741,16 +1759,20 @@ func (p *PodHandle) Attrs() scriptrt.StarDict {
 
 // ExecResult is the Starlark-exposed result type for kubernetes.exec_in_pod().
 type ExecResult struct {
-	ExitCode int
-	Stdout   string
-	Stderr   string
+	ExitCode        int
+	Stdout          string
+	Stderr          string
+	StdoutTruncated bool
+	StderrTruncated bool
 }
 
 func (r *ExecResult) Attrs() scriptrt.StarDict {
 	return scriptrt.StarDict{
-		"exit_code": scriptrt.MakeStarValue("Exit code of the command.", r.ExitCode),
-		"stdout":    scriptrt.MakeStarValue("Standard output of the command.", r.Stdout),
-		"stderr":    scriptrt.MakeStarValue("Standard error of the command.", r.Stderr),
+		"exit_code":        scriptrt.MakeStarValue("Exit code of the command.", r.ExitCode),
+		"stdout":           scriptrt.MakeStarValue("Standard output of the command.", r.Stdout),
+		"stderr":           scriptrt.MakeStarValue("Standard error of the command.", r.Stderr),
+		"stdout_truncated": scriptrt.MakeStarValue("Stdout was cut at the output cap; the tail is lost.", r.StdoutTruncated),
+		"stderr_truncated": scriptrt.MakeStarValue("Stderr was cut at the output cap; the tail is lost.", r.StderrTruncated),
 	}
 }
 
