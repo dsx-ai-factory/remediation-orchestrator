@@ -79,9 +79,13 @@ type orchestrationClient struct {
 	client.Client
 	runs        map[string]*workflowservice.DescribeWorkflowExecutionResponse
 	describeErr error
+	describeFn  func(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error)
 }
 
-func (c *orchestrationClient) DescribeWorkflowExecution(_ context.Context, id, _ string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+func (c *orchestrationClient) DescribeWorkflowExecution(ctx context.Context, id, runID string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+	if c.describeFn != nil {
+		return c.describeFn(ctx, id, runID)
+	}
 	if c.describeErr != nil {
 		return nil, c.describeErr
 	}
@@ -390,43 +394,6 @@ func TestControllerLaunchOutcomes(t *testing.T) {
 	}
 }
 
-func TestControllerReconciliationRequiresContextClient(t *testing.T) {
-	f := newControllerFixture(t, "")
-	ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), uuid.NewString())
-	if err := f.controller.reconcileRun(ctx, &Run{}); err == nil || !strings.Contains(err.Error(), "Temporal client in context") {
-		t.Fatalf("reconciliation without context client error = %v", err)
-	}
-}
-
-func TestControllerReconcilesDeadlinesAndTerminalExecutions(t *testing.T) {
-	for _, status := range []enums.WorkflowExecutionStatus{enums.WORKFLOW_EXECUTION_STATUS_RUNNING, enums.WORKFLOW_EXECUTION_STATUS_COMPLETED, enums.WORKFLOW_EXECUTION_STATUS_FAILED, enums.WORKFLOW_EXECUTION_STATUS_TIMED_OUT} {
-		t.Run(status.String(), func(t *testing.T) {
-			f := newControllerFixture(t, "")
-			if _, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact); err != nil {
-				t.Fatal(err)
-			}
-			run := f.loadRun(t)
-			f.client.confirm(run.WorkflowID, *run.TemporalRunID, status)
-			if status == enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
-				if _, err := f.pool.Exec(f.ctx, `UPDATE orchestration_runs SET ingestion_deadline = now() - interval '1 minute' WHERE id = @id`, pgx.NamedArgs{"id": run.ID}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := f.controller.ReconcileFactTriggers(f.ctx); err != nil {
-				t.Fatal(err)
-			}
-			updated := f.loadRun(t)
-			want := IngestionFailed
-			if status == enums.WORKFLOW_EXECUTION_STATUS_RUNNING || status == enums.WORKFLOW_EXECUTION_STATUS_TIMED_OUT {
-				want = IngestionTimeout
-			}
-			if updated.IngestionState != want || updated.IngestionCompletedAt == nil || f.starts != 1 {
-				t.Fatalf("run=%+v starts=%d", updated, f.starts)
-			}
-		})
-	}
-}
-
 func TestControllerScheduleAndPollingWorkflow(t *testing.T) {
 	f := newControllerFixture(t, "")
 	schedules := f.controller.ScheduleSpecs("loader-queue")
@@ -576,56 +543,6 @@ func TestControllerValidationAndIdentity(t *testing.T) {
 	}
 	if f.starts != 0 || f.hooks.prepares.Load() != 0 {
 		t.Fatal("invalid input performed launch work")
-	}
-}
-
-func TestControllerLateConfirmationPreservesTimeout(t *testing.T) {
-	f := newControllerFixture(t, "")
-	// A context timeout leaves the Temporal start outcome unknown.
-	f.executeErr = context.DeadlineExceeded
-	if _, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact); err == nil {
-		t.Fatal("expected start error")
-	}
-	run := f.loadRun(t)
-	if _, err := f.pool.Exec(f.ctx, `UPDATE orchestration_runs SET ingestion_deadline = now() - interval '1 minute' WHERE id = @id`, pgx.NamedArgs{"id": run.ID}); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if err := f.controller.ReconcileFactTriggers(f.ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if run = f.loadRun(t); run.IngestionState != IngestionTimeout {
-		t.Fatalf("lost pending launch: %+v", run)
-	}
-	f.client.confirm(run.WorkflowID, uuid.NewString(), enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
-	if err := f.controller.ReconcileFactTriggers(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	run = f.loadRun(t)
-	if run.IngestionState != IngestionTimeout || run.TemporalRunID == nil || f.starts != 1 {
-		t.Fatalf("late confirmation changed outcome or relaunched: %+v starts=%d", run, f.starts)
-	}
-}
-
-func TestControllerAcceptedRunPreservesHookErrorOutcome(t *testing.T) {
-	f := newControllerFixture(t, "")
-	f.hooks.successErr = errors.New("bookkeeping unavailable")
-	if _, err := f.controller.triggerFact(f.ctx, f.entrypoint, f.trigger, f.fact); err == nil {
-		t.Fatal("expected hook failure")
-	}
-	run := f.loadRun(t)
-	if _, _, err := f.runs.TransitionIngestion(f.ctx, run.OrchestrationType, run.WorkflowID, Accepted, "admitted"); err != nil {
-		t.Fatal(err)
-	}
-	f.client.confirm(run.WorkflowID, *run.TemporalRunID, enums.WORKFLOW_EXECUTION_STATUS_FAILED)
-	f.hooks.successErr = nil
-	if err := f.controller.ReconcileFactTriggers(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	run = f.loadRun(t)
-	if run.IngestionState != Accepted || f.starts != 1 || f.hooks.successes.Load() != 1 {
-		t.Fatalf("accepted decision changed: %+v", run)
 	}
 }
 

@@ -15,8 +15,22 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
+const reconcileQueryTimeout = 15 * time.Second
+
+// queryContext bounds one operation while retaining parent time for subsequent
+// bookkeeping. Each operation gets a fresh child; cancellation stays local.
+func queryContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	timeout := reconcileQueryTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline)/2)
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 func (c *Controller) reconcileRuns(ctx context.Context) error {
-	runs, err := c.config.Runtime.Runs.ListPending(ctx, c.orchestrationType)
+	queryCtx, cancel := queryContext(ctx)
+	runs, err := c.config.Runtime.Runs.ListPending(queryCtx, c.orchestrationType)
+	cancel()
 	if err != nil {
 		return err
 	}
@@ -35,7 +49,9 @@ func (c *Controller) reconcileRun(ctx context.Context, run *Run) error {
 	if tc == nil {
 		return fmt.Errorf("orchestration reconciliation requires a Temporal client in context")
 	}
-	description, err := tc.DescribeWorkflowExecution(ctx, run.WorkflowID, "")
+	queryCtx, cancel := queryContext(ctx)
+	description, err := tc.DescribeWorkflowExecution(queryCtx, run.WorkflowID, "")
+	cancel()
 	var notFound *serviceerror.NotFound
 	if err != nil && !errors.As(err, &notFound) {
 		if run.IngestionState == Ingesting && !time.Now().Before(run.IngestionDeadline) {
@@ -57,7 +73,9 @@ func (c *Controller) reconcileRun(ctx context.Context, run *Run) error {
 		return fmt.Errorf("Temporal returned a different workflow identity")
 	}
 	if run.TemporalRunID == nil {
-		stored, storeErr := runtime.Runs.SetTemporalRunID(ctx, c.orchestrationType, run.WorkflowID, info.Execution.RunId)
+		updateCtx, updateCancel := queryContext(ctx)
+		stored, storeErr := runtime.Runs.SetTemporalRunID(updateCtx, c.orchestrationType, run.WorkflowID, info.Execution.RunId)
+		updateCancel()
 		if storeErr != nil {
 			return storeErr
 		}
@@ -85,7 +103,9 @@ func (c *Controller) expireIngestion(ctx context.Context, run *Run) error {
 }
 
 func (c *Controller) transitionPending(ctx context.Context, run *Run, state IngestionState, reason string) error {
-	_, _, err := c.config.Runtime.Runs.TransitionIngestion(ctx, c.orchestrationType, run.WorkflowID, state, reason)
+	queryCtx, cancel := queryContext(ctx)
+	defer cancel()
+	_, _, err := c.config.Runtime.Runs.TransitionIngestion(queryCtx, c.orchestrationType, run.WorkflowID, state, reason)
 	// A committed acceptance or skip wins a race with the reconciler.
 	if errors.Is(err, ErrRunConflict) {
 		return nil
