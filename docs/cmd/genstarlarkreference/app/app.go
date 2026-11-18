@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/modulecatalog"
 	"github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/starlarkreference"
 )
 
@@ -19,7 +21,27 @@ func Run(extraModuleConfig string) {
 	outDocsDir := flag.String("out-docs-dir", "", "output directory for generated MDX pages")
 	starlarkSpec := flag.String("starlark-spec", "", "vendored Starlark spec.md file")
 	moduleConfig := flag.String("module-config", "", "Remediation Orchestrator module TOML config for static module docs")
+	outCatalog := flag.String("out-catalog", "", "output module catalog Markdown file")
+	catalogOnly := flag.Bool("catalog-only", false, "write catalog without constructing modules or reading a Starlark spec")
 	flag.Parse()
+	if *outCatalog != "" {
+		if root := os.Getenv("BUILD_WORKSPACE_DIRECTORY"); root != "" && !filepath.IsAbs(*outCatalog) {
+			*outCatalog = filepath.Join(root, *outCatalog)
+		}
+		entries, err := modulecatalog.Load()
+		if err != nil {
+			exitf("%v", err)
+		}
+		if err := os.WriteFile(*outCatalog, []byte(modulecatalog.Markdown(entries)), 0o644); err != nil {
+			exitf("write catalog: %v", err)
+		}
+	}
+	if *catalogOnly {
+		if *outCatalog == "" {
+			exitf("-catalog-only requires -out-catalog")
+		}
+		return
+	}
 
 	if *outJSON == "" {
 		exitf("-out-json is required")

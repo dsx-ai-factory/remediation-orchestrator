@@ -11,9 +11,9 @@ import { StarlarkMember } from "../../../../components/StarlarkMember";
 import { StarlarkParams } from "../../../../components/StarlarkParams";
 import { StarlarkParam } from "../../../../components/StarlarkParam";
 
-<Warning>
-Remediation Orchestrator is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
-</Warning>
+**Deprecated.** Avoid new adoption. Follow the module's replacement and retirement guidance.
+
+Deprecated: avoid new adoption. Move deployment-specific diagnostic and remediation sequences into operator-owned Starlark workflows, replacing operations individually with command.execute, ssh.bash, and the relevant integration APIs. These are building blocks, not drop-in replacements for every suite. Maintenance follows the release policy: selected bug and security fixes in the current minor series. No removal release is scheduled; existing workflow histories must retain the interfaces needed for replay.
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

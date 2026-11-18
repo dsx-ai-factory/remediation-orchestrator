@@ -83,7 +83,11 @@ repository's existing GitHub Pages settings. See
 [Pages setup](../.github/PAGES.md)
 for activation, access control, domain configuration, and release integration.
 
-Refresh the committed Fern export after changing a guide, Helm manual, or API:
+Module lifecycle and prerequisite metadata in `docs/internal/modulecatalog/metadata.json`
+feeds both the module catalog and individual module notices in Pages and Fern.
+Modules inherit Experimental unless that metadata declares an override.
+
+Refresh the committed Fern export after changing a guide, Helm manual, API, or module metadata:
 
 ```sh
 bazel run //docs:sync

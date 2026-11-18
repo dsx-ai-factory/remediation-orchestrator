@@ -114,6 +114,15 @@ jobs:
           files: ${{ steps.sbom.outputs.sbom }}
           fail_on_unmatched_files: true
           body: |
+            ### Project lifecycle
+
+            Remediation Orchestrator is Experimental and intended for evaluation.
+            Interfaces, configuration, and behavior may change incompatibly.
+            Modules inherit Experimental unless they declare a lifecycle override.
+            Review effective lifecycles and prerequisites in
+            [the module catalog](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/${{ steps.release.outputs.tag }}/MODULES.md).
+            A stable release tag does not promote Experimental modules to Stable.
+
             ### Promotion
 
             - Approved release candidate: `${{ inputs.tag }}`

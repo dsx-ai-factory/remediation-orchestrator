@@ -38,6 +38,29 @@ Bug fixes, documentation, tests, and improvements to the runtime and public inte
 
 Keep deployment-specific scripts and private integrations out of this repository. Do not submit AI-generated security policies, legal text, or license text. Report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
+### Module lifecycle and prerequisites
+
+Modules and named families inherit the Experimental project default. Record
+only lifecycle exceptions and module guidance in
+`docs/internal/modulecatalog/metadata.json`; registrations supply the complete
+inventory. Keep prerequisites and limitations explicit even when lifecycle is
+inherited. Lifecycle values are
+Experimental, Stable, and Deprecated; prerequisites are ordinary documentation,
+not another designation. Keep `Doc()` focused on the callable API. Shared metadata
+supplies catalog and generated-reference notices; document required external
+services, tools, credentials, and access without suggesting unavailable public
+setups are ready to use. Deprecated modules need grounded replacement and
+retirement guidance, including whether removal is scheduled.
+
+After changing registrations or metadata, regenerate `MODULES.md` with
+`bazel run //docs/cmd/genstarlarkreference -- -catalog-only -out-catalog=MODULES.md`,
+refresh Fern with `bazel run //docs:sync`, and run
+`bazel test //docs/internal/modulecatalog/... //docs/internal/starlarkreference/... //docs/internal/fernreference/...`.
+Every registered name and family appears in the catalog, including extensions
+without metadata. Missing lifecycle overrides inherit Experimental; unknown
+values fail validation. Exact registrations never inherit a matching family's
+override.
+
 ### Starlark workflow development
 
 For script-authoring patterns, see [Writing Scripts](docs/docs/guides/script-development.md). Use the [public Starlark examples](examples/starlark/) for complete workflows and [Script tests](cmd/maestroctl/SCRIPT_TESTS.md) for local testing and replay checks.
