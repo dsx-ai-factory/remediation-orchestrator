@@ -14,6 +14,7 @@ go_test(
         "integration_nexus_test.go",
         "modularity_test.go",
         "replay_test.go",
+        "schedules_test.go",
         "synchronization_test.go",
     ],
     args = [
@@ -26,6 +27,7 @@ go_test(
     ],
     deps = [
         "//moduleloader",
+        "//modules",
         "//modules/all",
         "//modules/nexus",
         "//sdk/dbtest",
@@ -38,6 +40,7 @@ go_test(
         "//sdk/tenant",
         "//sdk/tenantcontext",
         "//sdk/worker",
+        "//sdk/workflowexec",
         "//testenv",
         "@com_github_google_uuid//:uuid",
         "@com_github_neilotoole_slogt//:slogt",

@@ -382,6 +382,7 @@ func ConstructDocsRuntimeFromTOML(logger *slog.Logger, configTOML string, opts .
 
 // DynamicMuxResult holds the per-tenant HTTP mux and auxiliary setters built from a TOML config.
 type DynamicMuxResult struct {
+	persistent            *dynamicPersistentWorkflows
 	Mux                   *http.ServeMux
 	MaintenanceModeSetter func(ctx context.Context, enabled bool, updatedBy string) error
 	// skipped are the tables in the tenant's config whose module the build did
@@ -427,7 +428,7 @@ func BuildHTTPMuxFromTOML(logger *slog.Logger, configTOML string, infra ModuleIn
 	if err != nil {
 		return nil, err
 	}
-	return &DynamicMuxResult{Mux: httpMux, skipped: tenantRuntime.Skipped, MaintenanceModeSetter: setter}, nil
+	return &DynamicMuxResult{persistent: collectDynamicPersistentWorkflows(mods), Mux: httpMux, skipped: tenantRuntime.Skipped, MaintenanceModeSetter: setter}, nil
 }
 
 func moduleMapFromFeatures(featuresByName map[string]modules.ModuleFeatures) map[string]scriptrt.Module {
@@ -658,6 +659,8 @@ func DynamicActivityDefinition(
 			return nil, err
 		}
 
+		build.persistent.apply(ctx, activity.GetClient(ctx), activity.GetInfo(ctx).TaskQueue, infra.Logger)
+
 		activities, ok := build.activities[name.moduleName]
 		if !ok {
 			return nil, temporal.NewNonRetryableApplicationError(
@@ -683,6 +686,7 @@ func DynamicActivityDefinition(
 // reuses the same module instances, secrets and file sources instead of
 // constructing each module again.
 type dynamicActivityBuild struct {
+	persistent  *dynamicPersistentWorkflows
 	activities  map[string]modules.Activities
 	secrets     map[string]string
 	fileSources *scriptrt.FileSourceRegistry
@@ -718,6 +722,7 @@ func buildDynamicActivity(tenantConfigID, configTOML string, infra ModuleInfra, 
 	registerFileSourceSpecs(moduleMap, fileSources.Register)
 
 	return &dynamicActivityBuild{
+		persistent:  collectDynamicPersistentWorkflows(moduleMap),
 		activities:  activities,
 		secrets:     parsed.Secrets(),
 		fileSources: fileSources,

@@ -7,12 +7,81 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
 
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/query/v1"
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/client"
 )
+
+type discoveryWaitClient struct {
+	client.Client
+	query func() (*client.QueryWorkflowWithOptionsResponse, error)
+}
+
+func (c discoveryWaitClient) QueryWorkflowWithOptions(context.Context, *client.QueryWorkflowWithOptionsRequest) (*client.QueryWorkflowWithOptionsResponse, error) {
+	return c.query()
+}
+
+type discoveryWaitValue struct {
+	reply discoveryReply
+	err   error
+}
+
+func (v discoveryWaitValue) HasValue() bool { return true }
+func (v discoveryWaitValue) Get(out any) error {
+	if v.err != nil {
+		return v.err
+	}
+	*out.(*discoveryReply) = v.reply
+	return nil
+}
+
+func TestWaitForDiscoveryPreservesQueryAndDecodeErrors(t *testing.T) {
+	for _, decode := range []bool{false, true} {
+		want := errors.New("decode discovery response")
+		if !decode {
+			want = serviceerror.NewPermissionDenied("discovery query denied", "")
+		}
+		t.Run(want.Error(), func(t *testing.T) {
+			calls := 0
+			tc := discoveryWaitClient{query: func() (*client.QueryWorkflowWithOptionsResponse, error) {
+				calls++
+				if decode {
+					return &client.QueryWorkflowWithOptionsResponse{QueryResult: discoveryWaitValue{err: want}}, nil
+				}
+				return nil, want
+			}}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			_, err := WaitForDiscovery(ctx, tc, nexusdiscovery.LookupRequest{})
+			if !errors.Is(err, want) || calls != 1 {
+				t.Fatalf("error=%v calls=%d; want original error after one query", err, calls)
+			}
+		})
+	}
+}
+
+func TestWaitForDiscoveryPollsMissingAndPendingUntilReady(t *testing.T) {
+	calls := 0
+	want := nexusdiscovery.Description{ProtocolVersion: nexusdiscovery.ProtocolVersion, Service: "inventory", Methods: []string{"reserve"}}
+	tc := discoveryWaitClient{query: func() (*client.QueryWorkflowWithOptionsResponse, error) {
+		calls++
+		if calls == 1 {
+			return nil, serviceerror.NewNotFound("not registered yet")
+		}
+		return &client.QueryWorkflowWithOptionsResponse{QueryResult: discoveryWaitValue{reply: discoveryReply{Registered: true, Result: nexusdiscovery.LookupResult{Ready: calls >= 3, Description: want}}}}, nil
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	out, err := WaitForDiscovery(ctx, tc, nexusdiscovery.LookupRequest{Endpoint: "satellite", Service: "inventory"})
+	if err != nil || calls != 3 || out.Endpoint != "satellite" || out.Service != want.Service || out.ProtocolVersion != want.ProtocolVersion || len(out.Methods) != 1 || out.Methods[0] != "reserve" {
+		t.Fatalf("description=%+v error=%v calls=%d", out, err, calls)
+	}
+}
 
 type closedDiscoveryClient struct {
 	client.Client

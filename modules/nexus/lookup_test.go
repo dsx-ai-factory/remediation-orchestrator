@@ -15,7 +15,6 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexuslifecycle"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 func TestLookupCanRecoverWithinRunWithoutCachingFailures(t *testing.T) {
@@ -23,7 +22,7 @@ func TestLookupCanRecoverWithinRunWithoutCachingFailures(t *testing.T) {
 		t.Run(first, func(t *testing.T) {
 			env := newEnv(t)
 			m := *testModule
-			m.lookup = temporalutil.NewExecuteActivityFunc("nexus", "lookup", func(context.Context, nexusdiscovery.LookupRequest) (*lookupResult, error) { return nil, nil }, temporalutil.DefaultFastTimeout)
+
 			svc := nexuslifecycle.Service{Endpoint: testEndpoint, Name: testService}
 			calls := 0
 			env.RegisterActivityWithOptions(func(_ context.Context, in nexusdiscovery.LookupRequest) (*lookupResult, error) {
@@ -40,26 +39,25 @@ func TestLookupCanRecoverWithinRunWithoutCachingFailures(t *testing.T) {
 				return &lookupResult{Allowed: true, LookupResult: nexusdiscovery.LookupResult{Ready: true, Description: nexusdiscovery.Description{ProtocolVersion: 1, Service: testService, Methods: []string{testOperation}}}}, nil
 			}, activity.RegisterOptions{Name: nexusdiscovery.LookupActivity})
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
-				st := &runState{}
-				allowed, err := m.lookupService(ctx, st, svc)
+				allowed, err := m.lookupService(ctx, svc)
 				if first == "activity failure" {
-					if err == nil || len(st.policyDecisions) != 0 {
+					if err == nil {
 						return fmt.Errorf("failed lookup was cached: allowed=%t error=%v", allowed.Allowed, err)
 					}
 				} else {
 					if err != nil || !allowed.Allowed {
 						return fmt.Errorf("pending lookup rejected policy: %v", err)
 					}
-					if _, err = m.description(ctx, svc, allowed.LookupResult); err == nil || !strings.Contains(err.Error(), "never been successfully discovered") {
+					if _, err = m.description(svc, allowed.LookupResult); err == nil || !strings.Contains(err.Error(), "never been successfully discovered") {
 						return fmt.Errorf("expected pending discovery, got %v", err)
 					}
 				}
 				for range 2 {
-					allowed, err = m.lookupService(ctx, st, svc)
+					allowed, err = m.lookupService(ctx, svc)
 					if err != nil || !allowed.Allowed {
 						return fmt.Errorf("recovered policy: allowed=%t error=%v", allowed.Allowed, err)
 					}
-					d, err := m.description(ctx, svc, allowed.LookupResult)
+					d, err := m.description(svc, allowed.LookupResult)
 					if err != nil || d.OperationLabel(testOperation) != testOperation {
 						return fmt.Errorf("recovered description=%+v error=%v", d, err)
 					}

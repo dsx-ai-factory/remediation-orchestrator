@@ -16,7 +16,7 @@ import (
 // Service identifies a handler independently of its operations.
 type Service = nexusdiscovery.Service
 
-// TenantConfig is embedded in the tenant's [modules.nexus] module configuration.
+// TenantConfig is decoded from the tenant's ordinary [modules.nexus] table.
 // An empty list enables no services.
 type TenantConfig = nexusdiscovery.Config
 

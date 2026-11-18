@@ -13,22 +13,20 @@ import (
 	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/activity"
-	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 )
 
 const (
 	// AcquireActivity is the durable activity name recorded for dependency admission.
 	AcquireActivity = "nexus/acquire"
-	// ReconcileWorkflow is the optional workflow type for explicitly scheduled dependency cleanup.
-	ReconcileWorkflow = "nexus_lifecycle/reconcile"
-	// ScheduleID identifies the deployment-wide reconciliation schedule.
+	// ReconcileWorkflow is the tenant module workflow used by ScheduleSpecs.
+	ReconcileWorkflow = "nexus/reconcile"
+	// ScheduleID is the logical ID of each tenant's reconciliation schedule.
 	ScheduleID = "nexus_lifecycle_reconcile"
 )
 
@@ -73,19 +71,23 @@ type TemporalClient interface {
 	TerminateWorkflow(context.Context, string, string, string, ...interface{}) error
 }
 
-// Reconcile settles dependencies for closed runs even while their deployment
+// Reconcile processes only the specified tenant and Temporal namespace.
+// It settles dependencies for closed runs even while their deployment
 // services remain available. Running callers are terminated only for durable
 // accepted retirements, using server-side termination even when a workflow task
 // is permanently rejected.
-// Registry outages and service connectivity never trigger termination.
+// Discovery failures and service connectivity never trigger termination.
 // It processes up to 1000 records, returning the number settled and any joined
 // per-record errors; failed records remain eligible for a later attempt.
-func Reconcile(ctx context.Context, s Store, c TemporalClient, namespace string) (int, error) {
-	return reconcileBatch(ctx, s, c, namespace, 1000)
+func Reconcile(ctx context.Context, s Store, c TemporalClient, namespace, tenantUUID string) (int, error) {
+	return reconcileBatch(ctx, s, c, namespace, tenantUUID, 1000)
 }
 
-func reconcileBatch(ctx context.Context, s Store, c TemporalClient, namespace string, limit int) (int, error) {
-	pending, err := s.pending(ctx, namespace, limit, true)
+func reconcileBatch(ctx context.Context, s Store, c TemporalClient, namespace, tenantUUID string, limit int) (int, error) {
+	if tenantUUID == "" {
+		return 0, fmt.Errorf("Nexus reconciliation requires a tenant identity")
+	}
+	pending, err := s.pending(ctx, namespace, tenantUUID, limit, true)
 	if err != nil {
 		return 0, err
 	}
@@ -130,37 +132,15 @@ func reconcileBatch(ctx context.Context, s Store, c TemporalClient, namespace st
 	return count, errors.Join(errs...)
 }
 
-// Register installs admission and reconciliation handlers on w.
-// An empty namespace selects "default".
-// Explicit hosts and lifecycle test fixtures can install these handlers directly.
-func Register(w worker.Worker, s Store, namespace string) {
+// Register installs the tenant module's admission and scheduled reconciliation handlers.
+// Reconciliation uses the activity's tenant and namespace, never workflow arguments.
+func Register(w worker.Worker, s Store) {
 	w.RegisterActivity(AcquireActivity, func(ctx context.Context, in AcquireArgs) (*AcquireResult, error) { return Acquire(ctx, s, in) })
-	RegisterReconciliation(w, s, namespace)
-}
-
-// RegisterReconciliation installs an explicitly operated reconciliation workflow.
-// The Nexus module normally uses a process-local periodic task for retirement
-// reconciliation, separate from its shared discovery workflow.
-func RegisterReconciliation(w worker.Worker, s Store, namespace string) {
-	if namespace == "" {
-		namespace = "default"
-	}
-	reconcile := temporalutil.RegisterActivity(w, "nexus_lifecycle", "reconcile_dependencies",
+	reconcile := temporalutil.RegisterActivity(w, "nexus", "reconcile_dependencies",
 		func(ctx context.Context, _ struct{}) (*struct{}, error) {
-			_, err := Reconcile(ctx, s, activity.GetClient(ctx), namespace)
+			tenantUUID := tenantcontext.ExecutionTenantIdentityFromContext(ctx).TenantUUID
+			_, err := Reconcile(ctx, s, activity.GetClient(ctx), activity.GetInfo(ctx).WorkflowNamespace, tenantUUID)
 			return &struct{}{}, err
-		}, temporalutil.Timeout{StartToClose: time.Minute, ScheduleToClose: 5 * time.Minute})
+		}, temporalutil.Timeout{StartToClose: 30 * time.Second, ScheduleToClose: time.Minute})
 	w.RegisterWorkflow(ReconcileWorkflow, func(ctx workflow.Context) error { _, err := reconcile(ctx, struct{}{}).Get(ctx); return err })
-}
-
-// ScheduleRequest describes an optional deployment-wide reconciliation schedule
-// for hosts using RegisterReconciliation. The Nexus module does not create it.
-func ScheduleRequest(taskQueue string) workflowexec.GlobalScheduleRequest {
-	return workflowexec.GlobalScheduleRequest{ID: ScheduleID, ActionID: ScheduleID, Options: client.ScheduleOptions{
-		// Existing schedules resume on their next tick; startup must not depend
-		// on a separate request to accelerate background reconciliation.
-		TriggerImmediately: true,
-		Spec:               client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Minute}}},
-		Action:             &client.ScheduleWorkflowAction{Workflow: ReconcileWorkflow, TaskQueue: taskQueue},
-	}}
 }

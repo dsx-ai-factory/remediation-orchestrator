@@ -16,7 +16,7 @@ import (
 // CheckHistory is an offline deployment-compatibility check, separate from
 // determinism. The proposed catalog is explicit; recorded tenant configuration
 // must not silently stand in for the proposed deployment. Tenant authorization
-// remains in recorded workflow configuration and is not a catalog input.
+// is recorded in lookup activity results and is not a catalog input.
 func CheckHistory(c Catalog, h *history.History) error {
 	if err := c.Validate(); err != nil {
 		return err

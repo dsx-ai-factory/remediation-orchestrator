@@ -125,14 +125,6 @@ register_workflow(run)
 		t.Fatal(err)
 	}
 	ordinary(plain.String(), "outage")
-	// A Nexus caller recreates a terminated coordinator; a plain caller did not.
-	if err := env.RunWorkflow("broken.star", "run", nil, WithTenantUUID(broken.String())).Get(t.Context(), nil); err != nil {
-		t.Fatal(err)
-	}
-	coordinator, coordinatorErr := env.TemporalService.GetClient().DescribeWorkflowExecution(t.Context(), nexus.DiscoveryWorkflowID, "")
-	if coordinatorErr != nil || coordinator.GetWorkflowExecutionInfo().GetStatus() != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
-		t.Fatalf("Nexus did not recreate discovery: %v %v", coordinator, coordinatorErr)
-	}
 
 	env.upsertTestTenantWithConfig(broken, "nexus-broken", "")
 	nextConfig, nextErr := env.TenantManager.GetDynamicConfigSnapshot(t.Context(), broken.String())

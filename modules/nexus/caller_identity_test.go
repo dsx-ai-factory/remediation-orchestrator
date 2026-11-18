@@ -56,6 +56,7 @@ func TestCallUsesOneExecutionTenantAcrossBoundaries(t *testing.T) {
 				Interceptors: []interceptor.WorkerInterceptor{nexusidentity.NewInterceptor()},
 			})
 			registerEndpointCheck(env, false)
+			registerLookup(env, defaultLookup)
 			var admitted nexuslifecycle.AcquireArgs
 			env.RegisterActivityWithOptions(func(_ context.Context, in nexuslifecycle.AcquireArgs) (struct{}, error) {
 				admitted = in
@@ -71,7 +72,6 @@ func TestCallUsesOneExecutionTenantAcrossBoundaries(t *testing.T) {
 			}
 			service := nexuslifecycle.Service{Endpoint: testEndpoint, Name: testService}
 			module := *testModule
-			module.policy = &ModuleConfig{Services: []nexuslifecycle.Service{service}}
 			env.ExecuteWorkflow(func(ctx workflow.Context) (string, error) {
 				ctx = tenantcontext.WithTenantUUID(ctx, test.propagated.TenantUUID)
 				ctx = tenantcontext.WithTenantID(ctx, test.propagated.TenantID)

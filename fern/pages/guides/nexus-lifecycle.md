@@ -35,17 +35,28 @@ Tenant TOML is the sole source of tenant access. Publish tenant configuration
 through NRO's normal configuration flow; no new deployment inventory revision is
 needed to enable or disable a tenant's access to an existing service. The inventory
 does not contain tenant identifiers, allowlists, or tenant configuration paths.
-A call must pass its recorded tenant policy and find an active deployment service
-generation. Enabling an undeployed service does not make it available.
+Business calls require tenant authorization and deployment service admission.
+Enabling an undeployed service does not make it available.
 
-Tenant config edits affect new workflow policy decisions. They do not retire
-deployment services or terminate existing runs using their recorded configuration.
+Nexus follows the ordinary module configuration behavior. Under dynamic tenant
+configuration, later lookup activities use the tenant's current active config,
+including calls from workflows already in progress. Removing a service from the
+allowlist makes those calls fail with "not enabled for this tenant"; adding it
+back allows later calls again. Explicitly pinned configurations use the normal
+configuration-pinning behavior. Config edits do not retire deployment services
+or terminate existing runs.
+
+Discovery caching is independent of tenant authorization. A cached description
+cannot authorize an unconfigured service. Conversely, a satellite outage does
+not remove tenant authorization or discard a successfully discovered description.
 
 Nexus settings use the same module configuration parser and placeholder resolution
 as other modules. The constructor receives the parsed configuration. Its ordinary
-activities use those values for tenant access checks and discovery. Activity results
-record the observed access decision and interface in workflow history; Nexus adds
-no fields to tenant configuration snapshots, workflow initialization, or REPL inputs.
+activities use those values for tenant access checks; live module loading passes
+configured endpoint/service pairs to the shared discovery workflow. Only that
+workflow probes satellite interfaces. Lookup activity results record each call's
+observed access decision and interface in workflow history; Nexus adds no fields
+to tenant configuration snapshots, workflow initialization, or REPL inputs.
 
 ## Tenant opt-in and opt-out
 
@@ -55,18 +66,22 @@ workflow execution retain their ordinary behavior. Discovery failures, exhaustio
 and cache invalidation for other tenants do not affect them.
 
 The Nexus module owns one deployment-wide discovery workflow on NRO's main
-worker. Live module routes and lookup activities register their already parsed
-endpoint/service pairs, starting the workflow if necessary. Static module routes
-can enroll immediately; dynamic modules enroll through their normal request or
-activity context. Constructors, documentation, validation, and offline replay do
-not start it. A deployment that never activates Nexus performs no discovery.
+worker. The module declares it through the ordinary persistent-workflow lifecycle.
+Live module loading starts that workflow or signals its already parsed
+endpoint/service pairs to the existing execution. Dynamic loaders apply this
+declaration once per cached module build, retrying startup failures on later live
+accesses. Routes and business lookups do not start or repair discovery.
+Constructors, documentation, validation, and offline replay remain passive.
+A deployment that never loads a live Nexus module performs no discovery.
 
-Automatic opt-out cleanup is not provided. Removing the module removes its
-namespace and routes from newly built tenant runtimes. The shared workflow keeps
-previous registrations, descriptions, and deadlines across worker restarts and
-continue-as-new. Recreating the discovery workflow clears those registrations;
-modules register their configuration again as they become active. Other tenants'
-ordinary operations never depend on discovery or satellite health.
+Removing the module removes its namespace and routes from newly built tenant
+runtimes. The ordinary schedule loader also removes that tenant's retirement
+reconciliation schedule. Shared discovery registrations are retained. The shared
+workflow keeps previous registrations, descriptions, and deadlines across worker
+restarts and continue-as-new. Recreating the discovery workflow clears those registrations;
+modules register their configuration again when loaded after a configuration
+change or worker restart. Other tenants' ordinary operations never depend on
+discovery or satellite health.
 Removing a tenant module does not retire a deployment service. Existing workflows
 retain their recorded results; later activities still require a configured module
 under the ordinary activity-dispatch rules.
@@ -85,8 +100,9 @@ if err := nexusdiscovery.RegisterService(w, "hardware", getStock, reserve); err 
 Here `getStock` and `reserve` are Nexus operations with registered names.
 The registration helper adds the synchronous `__nro_describe` operation
 automatically. Its reply contains the protocol version, service name, and
-registered method names. The method definition belongs to the service version
-and is identical for all tenants; tenant TOML controls access to the service.
+registered method names. The method list comes from the handler's
+registered operations and is identical for all tenants. Tenant TOML controls
+access to the service; service owners manage interface compatibility.
 
 Participating tenants and configuration revisions share discovery for the same
 endpoint/service pair. Repeated loads and tenant grant changes do not rediscover
@@ -104,8 +120,8 @@ workflow issues bounded `__nro_describe` Nexus operations on the main worker,
 checking endpoint existence through a local activity first. These metadata
 operations create no business dependency. Caller cancellation cannot cancel shared
 discovery. Worker replacement resumes it from history, preserving cache state and
-retry deadlines. Continue-as-new carries registrations, cache entries, retry
-deadlines, and flush receipts into the next execution.
+retry deadlines. Continue-as-new carries registrations, cache entries,
+and retry deadlines into the next execution.
 
 A missing, unreachable, or incorrectly implemented satellite does not prevent NRO
 startup or unrelated workflow execution. Invalid local configuration still fails
@@ -117,13 +133,12 @@ Repeated reads and calls do not restart an exhausted job.
 Successful descriptions remain cached until an explicit flush or recreation of
 the discovery workflow. Every business call observes shared discovery through an
 ordinary Nexus lookup activity; caller workflows do not cache service interfaces.
-After the discovery workflow acknowledges a flush, subsequent lookups require
+After the discovery workflow processes a flush, subsequent lookups require
 successful rediscovery in the new cache generation, including calls in workflows
 that previously used the service. Rediscovery is shared per endpoint/service pair,
-rather than repeated for each caller. Calls
-whose lookup already completed may finish using that observation. Replay uses
-the activity results recorded in history, including observations from before and
-after a flush, without consulting live discovery.
+rather than repeated for each caller. Calls whose lookup already completed may
+finish using that observation. Replay uses the activity results recorded in history,
+including observations from before and after a flush, without consulting live discovery.
 Subsequent satellite outages do not erase a successful description; business calls
 use their normal timeouts.
 
@@ -139,12 +154,9 @@ Method lists are not maintained in tenant TOML or the deployment catalog.
 Use the authenticated, Site-Admin-authorized administrative command:
 
 ```sh
-maestroctl nexus flush-discovery -deployment deployment.yaml -tenant TENANT_UUID -request-id REQUEST_UUID -wait 2m
+maestroctl nexus flush-discovery -deployment deployment.yaml -tenant TENANT_UUID -timeout 2m
 ```
 
-The request UUID identifies one invalidation. Reuse it when retrying a command
-whose result was lost; a duplicate request does not restart discovery again.
-Omit `-request-id` to generate a UUID, which the command prints with its status.
 Connection, authentication, and Teleport tunnel options match the lifecycle
 command below. No database credentials are needed by the client.
 
@@ -155,15 +167,12 @@ attempts cannot repopulate cleared entries. Subsequent lookups, including those
 from existing workflows, observe pending discovery until rediscovery succeeds.
 Replay preserves the observations already recorded in caller histories.
 
-A successful response confirms that the workflow applied the flush and returns
-its generation. It does not mean satellite rediscovery has completed. The CLI's
-`-wait` bounds the request duration; `-wait 0` uses the caller's request context.
-A timeout or API failure is not confirmation: retry with the same request UUID.
-The workflow retains flush receipts across worker replacement and continue-as-new
-so repeated requests do not reset discovery again. The status endpoint is
-`GET /api/v1/nexus/discovery/flushes/REQUEST_UUID`. Receipts belong to the shared
-workflow's state: manually recreating it clears them along with registrations and
-cached descriptions.
+A successful response confirms that Temporal accepted the flush signal for
+processing. It does not mean satellite rediscovery has completed. The CLI's
+`-timeout` bounds the request duration; `-timeout 0` uses the caller's request
+context. If the command cannot confirm acceptance, try again later. A lost
+response may mean the earlier flush was accepted; another request simply flushes
+the cache again and restarts discovery budgets.
 
 ## Retirement contract
 
@@ -176,13 +185,18 @@ An administrator first plans a removal to inspect recorded dependent workflow/ru
 IDs. To let existing workflows finish naturally, keep the service available and
 repeat the plan before applying. Administrators can also accept removal while
 dependent runs remain active. Applying retirement blocks new dependency admission
-and starts terminating the recorded dependent runs; the CLI's `-wait` option waits
-for that reconciliation, rather than allowing those runs to finish naturally.
+and lets each enabled tenant's scheduled reconciliation terminate its recorded
+dependent runs. The CLI's `-wait` option waits for that reconciliation; it does
+not let those runs finish naturally.
 
 Dependency records describe admitted runs and can include closed executions until
 background reconciliation settles them. They are not an exhaustive prediction of
-future calls. A zero outstanding count means recorded dependencies on retired
-generations have been settled.
+future calls. The retirement wait counts unsettled dependencies only for active
+tenants whose current configuration applies the `nexus` module. An empty `[modules.nexus]` table
+counts as enabled, independently of its service allowlist. Opted-out tenants do
+not hold up the wait. Their records remain unsettled; re-enabling Nexus makes
+those records eligible for reconciliation and the wait again. Planning still
+reports recorded dependencies, including records belonging to opted-out tenants.
 
 Once an endpoint/service is removed, subsequent calls that need it can fail through
 the normal Nexus error or timeout paths. This includes historical workflows reset
@@ -224,22 +238,33 @@ maestroctl nexus -deployment deployment.yaml -tenant TENANT_UUID -manifest nexus
 
 Additions need no acceptance token. Repeating an identical revision is safe.
 Every changed inventory must have a higher revision, including rollbacks.
-A stale NRO replica does not publish configuration at startup and cannot
-restore an older catalog. The acceptance token binds both the proposed catalog
-and its predecessor revision; a concurrent deployment invalidates the plan.
+Module loading never publishes the deployment catalog, and a stale NRO replica
+cannot restore an older catalog. The acceptance token binds both the proposed
+catalog and its predecessor revision; a concurrent deployment invalidates the plan.
 
 For additions, provision the endpoint and handlers before publishing availability.
 For removals, publish the accepted retirement **before** deleting the endpoint
-or stopping a removed handler. Wait for the command to succeed before
-deregistering the satellite. A timeout means retirement remains pending:
-keep the registration and retry the identical apply command. The durable state
-continues reconciling while the caller is disconnected.
+or stopping a removed handler. Use `-wait` and wait for it to succeed before
+deregistering the satellite. Without `-wait`, a successful apply confirms only
+that the catalog was accepted; dependent runs can still be pending reconciliation.
+A timeout means retirement remains pending: keep the registration and retry the
+identical apply command. The durable state continues reconciling while the caller
+is disconnected. The wait covers the Nexus-enabled tenants described above;
+it does not prove that every historical or opted-out run has stopped using a service.
 
-The module-owned process-local task reconciles durable retirements every minute
-after a live module entry point supplies its Temporal client and namespace. It can
-continue after a tenant removes the module. After an NRO restart, activate Nexus
-again before expecting pending retirements to resume. Keep a Nexus-enabled tenant
-for administrative routing and maintenance while retirements are outstanding.
+The Nexus module declares a tenant-owned reconciliation schedule through the
+ordinary `ScheduleSpecs` interface. Each scheduled workflow checks only its own
+tenant and Temporal namespace, including closed dependencies on services that
+remain available. It runs every minute, with the scheduler's normal jitter and
+no overlapping runs for the same tenant. Schedules persist through NRO restarts
+and do not require a new Nexus call to resume work.
+
+The loader reconciles schedule creation and deletion on its normal three-minute
+cycle. Removing Nexus opts the tenant out of automatic retirement handling; its
+existing workflows may fail or time out when a retired satellite disappears.
+Re-enabling the module recreates its schedule and resumes processing retained
+dependencies. Keep a Nexus-enabled tenant for administrative routing while
+operating the deployment-wide catalog.
 
 ## Replay compatibility
 
@@ -249,8 +274,10 @@ Deployment replay runners should load the **proposed** inventory with
 Nexus check does not modify the ordinary script workflow replay runner.
 
 This checks recorded service dependencies in addition to determinism.
-Historical tenant configuration is still used to reproduce execution and its
-recorded access decisions; it is not copied into the proposed inventory.
+Historical workflow configuration and recorded activity results reproduce past
+execution, including each call's access decision. Replay does not recheck the
+current tenant allowlist. Tenant configuration is not copied into the proposed
+inventory.
 A missing deployment dependency fails with
 its tenant, endpoint/service and history event ID. Histories with business Nexus
 commands but no recorded tenant admission require explicit review. Only the
@@ -281,12 +308,12 @@ granting tenant permissions. Unrelated services behind the same endpoint
 continue working.
 
 The reconciler uses Temporal's external termination API with a reason naming
-the service, endpoint, scope and deployment revision. It does not depend on the
+the endpoint/service pair and deployment revision. It does not depend on the
 caller processing another workflow task, so it can terminate a caller stuck on
 a rejected Nexus scheduling command. Closed executions are settled without
-termination. The same background reconciler checks dependencies while services
-remain enabled, settling closed or missing runs before a future deployment needs
-to consider them. Running workflows retain their dependencies. Checks use bounded
+termination. Each tenant's scheduled reconciler also checks its dependencies while
+services remain enabled, settling closed or missing runs before a future deployment
+needs to consider them. Running workflows retain their dependencies. Checks use bounded
 batches, prioritize retirements, and rotate through the least recently checked
 records so long-running executions do not block cleanup of later records.
 Transient Temporal errors leave work pending for retry.
@@ -300,7 +327,7 @@ For settled dependencies, `updated_at` records when settlement occurred, so rete
 can measure age from settlement rather than the start of a long-running workflow.
 Unsettled dependencies must remain available to retirement reconciliation.
 
-An unavailable handler, network outage, failed registry lookup, or revoked
+An unavailable handler, network outage, failed endpoint lookup, or revoked
 Temporal credentials never creates a retirement. These continue through the
 normal error/retry/timeout paths. Directly deleting endpoints outside this
 protocol bypasses the compatibility gate; publish an accepted removal to

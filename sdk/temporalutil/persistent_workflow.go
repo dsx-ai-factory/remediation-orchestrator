@@ -21,11 +21,15 @@ type PersistentWorkflowSignal struct {
 
 // PersistentWorkflowSpec describes a module-owned workflow and its startup behavior.
 type PersistentWorkflowSpec struct {
+	// StartOnDynamicLoad also applies this declaration when a live tenant module
+	// is loaded dynamically. Its type must be registered globally before worker
+	// startup. Metadata and workflow replay builds remain passive.
+	StartOnDynamicLoad bool
 	// RegisterOnly installs the workflow type without starting an execution.
-	// Modules with runtime activation start it explicitly when needed.
-	RegisterOnly         bool
-	WorkflowID           string
-	WorkflowName         string
+	RegisterOnly bool
+	WorkflowID   string
+	WorkflowName string
+	// Workflow may be nil when a global declaration already registers its type.
 	Workflow             any
 	StartArgs            []any
 	AlreadyStartedSignal *PersistentWorkflowSignal

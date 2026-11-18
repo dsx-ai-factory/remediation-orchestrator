@@ -28,6 +28,9 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(s.Endpoint) == "" || strings.TrimSpace(s.Name) == "" || len(s.Name) > 1000 {
 			return fmt.Errorf("invalid Nexus service %q", s.String())
 		}
+		if strings.HasPrefix(s.Endpoint, "__temporal_") || strings.HasPrefix(s.Name, "__temporal_") {
+			return fmt.Errorf("Nexus service %q uses the reserved __temporal_ prefix", s.String())
+		}
 		if seen[s] {
 			return fmt.Errorf("duplicate Nexus service %q", s.String())
 		}

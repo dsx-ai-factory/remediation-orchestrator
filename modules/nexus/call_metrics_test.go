@@ -20,7 +20,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexuslifecycle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
@@ -37,7 +36,6 @@ func TestCallCounterIncludesFailuresBeforeDispatch(t *testing.T) {
 	}{
 		{name: "not enabled", wantError: "not enabled for this tenant", operation: nexusdiscovery.UnknownOperation, outcome: "error"},
 		{name: "admission", wantError: "admission refused", operation: nexusdiscovery.UnknownOperation, outcome: "error"},
-		{name: "allowlist decoding", wantError: "read Nexus allowlist decision", operation: nexusdiscovery.UnknownOperation, outcome: "error"},
 		{name: "discovery pending", wantError: "never been successfully discovered", operation: nexusdiscovery.UnknownOperation, outcome: "error"},
 		{name: "discovery exhausted", wantError: "four-hour retry budget", operation: nexusdiscovery.UnknownOperation, outcome: "error"},
 		{name: "discovery activity", wantError: "cache read failed", operation: nexusdiscovery.UnknownOperation, outcome: "error"},
@@ -65,7 +63,7 @@ func TestCallCounterIncludesFailuresBeforeDispatch(t *testing.T) {
 			suite.SetMetricsHandler(countingHandler{mu: mu, tags: map[string]string{}, calls: &samples})
 			env := suite.NewTestWorkflowEnvironment()
 			m := *testModule
-			m.policy = &ModuleConfig{Services: []nexuslifecycle.Service{{Endpoint: testEndpoint, Name: testService}}}
+			registerLookup(env, defaultLookup)
 			env.RegisterActivityWithOptions(func(context.Context, nexuslifecycle.AcquireArgs) (struct{}, error) {
 				if tc.name == "admission" {
 					return struct{}{}, temporal.NewNonRetryableApplicationError("admission refused", "test", nil)
@@ -75,11 +73,11 @@ func TestCallCounterIncludesFailuresBeforeDispatch(t *testing.T) {
 			args := validArgs()
 			switch tc.name {
 			case "not enabled":
-				m.policy = &ModuleConfig{}
-			case "allowlist decoding":
-				env.OnSideEffect().Return("invalid boolean").Times(2)
+				registerLookup(env, func(context.Context, nexusdiscovery.LookupRequest) (*lookupResult, error) {
+					return &lookupResult{}, nil
+				})
 			case "discovery pending", "discovery exhausted", "discovery activity", "invalid description":
-				m.lookup = temporalutil.NewExecuteActivityFunc("nexus", "lookup", func(context.Context, nexusdiscovery.LookupRequest) (*lookupResult, error) { return nil, nil }, temporalutil.DefaultFastTimeout)
+
 				env.RegisterActivityWithOptions(func(context.Context, nexusdiscovery.LookupRequest) (*lookupResult, error) {
 					switch tc.name {
 					case "discovery exhausted":
@@ -168,7 +166,7 @@ func TestCallCounterIncludesFailuresBeforeDispatch(t *testing.T) {
 					"nexus_endpoint": testEndpoint, "nexus_service": testService,
 					"nexus_operation": tc.operation, "tenant": testTenantID, "outcome": tc.outcome,
 				}
-				if tc.name == "not enabled" || tc.name == "allowlist decoding" || tc.name == "discovery activity" {
+				if tc.name == "not enabled" || tc.name == "discovery activity" {
 					wantTags["nexus_endpoint"] = "unknown_endpoint"
 					wantTags["nexus_service"] = "unknown_service"
 				}

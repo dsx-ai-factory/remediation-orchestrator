@@ -25,6 +25,8 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
+	"github.com/google/uuid"
 )
 
 const (
@@ -40,7 +42,18 @@ var (
 func initialCatalog() Catalog {
 	return Catalog{Revision: 1, Description: "initial", Services: []Service{svc, other}}
 }
-func newStore(t *testing.T) Store { t.Helper(); return Store{Pool: dbtest.NewMaestroTestDB(t)} }
+
+func newStore(t *testing.T) Store {
+	t.Helper()
+	s := Store{Pool: dbtest.NewMaestroTestDB(t)}
+	for _, tenant := range []string{tenantA, tenantB} {
+		if err := tenantstore.NewPgxTenantStore(s.Pool).UpsertDefaultTenant(t.Context(), uuid.MustParse(tenant), "tenant-"+tenant[:8], "[modules.nexus]\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
 func apply(t *testing.T, s Store, c Catalog) Plan {
 	t.Helper()
 	p, err := s.Plan(t.Context(), c)
@@ -220,12 +233,12 @@ func TestReconcileRetriesFailuresAndNeverTouchesUnrelatedExecutions(t *testing.T
 	c.Services = []Service{other}
 	apply(t, s, c)
 	f := &fakeTemporal{states: map[string]enums.WorkflowExecutionStatus{"running": enums.WORKFLOW_EXECUTION_STATUS_RUNNING, "closed": enums.WORKFLOW_EXECUTION_STATUS_COMPLETED, "retry": enums.WORKFLOW_EXECUTION_STATUS_RUNNING, "other-tenant": enums.WORKFLOW_EXECUTION_STATUS_RUNNING}, failures: map[string]error{"missing": serviceerror.NewNotFound("gone"), "retry": serviceerror.NewUnavailable("outage")}, terminated: map[string]string{}}
-	n, err := Reconcile(t.Context(), s, f, "test")
+	n, err := Reconcile(t.Context(), s, f, "test", tenantA)
 	if n != 3 || err == nil || len(f.terminated) != 1 {
 		t.Fatalf("n=%d err=%v terminated=%v", n, err, f.terminated)
 	}
 	delete(f.failures, "retry")
-	n, err = Reconcile(t.Context(), Store{Pool: s.Pool}, f, "test")
+	n, err = Reconcile(t.Context(), Store{Pool: s.Pool}, f, "test", tenantA)
 	if n != 1 || err != nil || len(f.terminated) != 2 {
 		t.Fatalf("retry n=%d err=%v terminated=%v", n, err, f.terminated)
 	}
@@ -234,7 +247,7 @@ func TestReconcileRetriesFailuresAndNeverTouchesUnrelatedExecutions(t *testing.T
 			t.Fatalf("wrong run terminated: %s", key)
 		}
 	}
-	if n, err := Reconcile(t.Context(), s, f, "test"); n != 0 || err != nil {
+	if n, err := Reconcile(t.Context(), s, f, "test", tenantA); n != 0 || err != nil {
 		t.Fatalf("idempotent reconcile=%d %v", n, err)
 	}
 	if n, _ := s.Outstanding(t.Context(), 2); n != 1 {
@@ -377,7 +390,7 @@ func TestReconcileSettlesClosedRunsBeforeRetirement(t *testing.T) {
 	if err := s.Acquire(t.Context(), tenantA, svc, Execution{Namespace: "another", WorkflowID: "closed", RunID: "closed-run"}); err != nil {
 		t.Fatal(err)
 	}
-	n, err := Reconcile(t.Context(), s, f, "test")
+	n, err := Reconcile(t.Context(), s, f, "test", tenantA)
 	if n != len(closed)+2 || err == nil || len(f.terminated) != 0 {
 		t.Fatalf("cleanup n=%d err=%v terminated=%v", n, err, f.terminated)
 	}
@@ -402,7 +415,7 @@ func TestReconcileSettlesClosedRunsBeforeRetirement(t *testing.T) {
 	delete(f.failures, "retry")
 	f.states["retry"] = enums.WORKFLOW_EXECUTION_STATUS_COMPLETED
 	f.states["unknown"] = enums.WORKFLOW_EXECUTION_STATUS_COMPLETED
-	if n, err := Reconcile(t.Context(), Store{Pool: s.Pool}, f, "test"); n != 2 || err != nil {
+	if n, err := Reconcile(t.Context(), Store{Pool: s.Pool}, f, "test", tenantA); n != 2 || err != nil {
 		t.Fatalf("retry cleanup n=%d err=%v", n, err)
 	}
 	p = apply(t, s, c)
@@ -430,12 +443,12 @@ func TestReconcileRotatesBatchesAcrossRestartsAndPrioritizesRetirement(t *testin
 		failures:   map[string]error{"b-retry": serviceerror.NewUnavailable("outage")},
 		terminated: map[string]string{},
 	}
-	if n, err := reconcileBatch(t.Context(), s, f, "test", 2); n != 0 || err == nil {
+	if n, err := reconcileBatch(t.Context(), s, f, "test", tenantA, 2); n != 0 || err == nil {
 		t.Fatalf("first batch=%d %v", n, err)
 	}
 	// The persisted check times survive a new controller; running and failed
 	// lookups in the first batch must not starve closed runs in the next batch.
-	if n, err := reconcileBatch(t.Context(), Store{Pool: s.Pool}, f, "test", 2); n != 2 || err != nil {
+	if n, err := reconcileBatch(t.Context(), Store{Pool: s.Pool}, f, "test", tenantA, 2); n != 2 || err != nil {
 		t.Fatalf("second batch=%d %v", n, err)
 	}
 	if len(f.described) != 4 || len(f.terminated) != 0 {
@@ -446,7 +459,7 @@ func TestReconcileRotatesBatchesAcrossRestartsAndPrioritizesRetirement(t *testin
 	c.Description = "retire inventory"
 	c.Services = []Service{other}
 	apply(t, s, c)
-	if n, err := reconcileBatch(t.Context(), s, f, "test", 1); n != 1 || err != nil {
+	if n, err := reconcileBatch(t.Context(), s, f, "test", tenantA, 1); n != 1 || err != nil {
 		t.Fatalf("retirement batch=%d %v", n, err)
 	}
 	if len(f.terminated) != 1 || f.terminated["a-running/a-running-run"] == "" {
@@ -469,10 +482,10 @@ func TestReconcileUsesExactRunWhenWorkflowIDIsReused(t *testing.T) {
 		},
 		terminated: map[string]string{},
 	}
-	if n, err := Reconcile(t.Context(), s, f, "test"); n != 1 || err != nil {
+	if n, err := Reconcile(t.Context(), s, f, "test", tenantA); n != 1 || err != nil {
 		t.Fatalf("cleanup=%d %v", n, err)
 	}
-	remaining, err := s.pending(t.Context(), "test", 10, true)
+	remaining, err := s.pending(t.Context(), "test", "", 10, true)
 	if err != nil || len(remaining) != 1 || remaining[0].RunID != "new" || len(f.terminated) != 0 {
 		t.Fatalf("remaining=%+v err=%v terminated=%v", remaining, err, f.terminated)
 	}
@@ -488,7 +501,7 @@ func TestUnknownTemporalStatusRemainsPending(t *testing.T) {
 	c.Services = nil
 	apply(t, s, c)
 	f := &fakeTemporal{states: map[string]enums.WorkflowExecutionStatus{}, failures: map[string]error{}, terminated: map[string]string{}}
-	if n, err := Reconcile(t.Context(), s, f, "test"); n != 0 || err == nil {
+	if n, err := Reconcile(t.Context(), s, f, "test", tenantA); n != 0 || err == nil {
 		t.Fatalf("unknown status settled: %d %v", n, err)
 	}
 	if n, _ := s.Outstanding(t.Context(), 2); n != 1 {
@@ -505,7 +518,7 @@ func TestReconcilePausedRunRequiresRetirementBeforeTermination(t *testing.T) {
 		states:     map[string]enums.WorkflowExecutionStatus{"paused": enums.WORKFLOW_EXECUTION_STATUS_PAUSED},
 		terminated: map[string]string{},
 	}
-	if n, err := Reconcile(t.Context(), s, f, "test"); n != 0 || err != nil || len(f.terminated) != 0 {
+	if n, err := Reconcile(t.Context(), s, f, "test", tenantA); n != 0 || err != nil || len(f.terminated) != 0 {
 		t.Fatalf("paused run before retirement: settled=%d err=%v terminated=%v", n, err, f.terminated)
 	}
 	c.Revision = 2
@@ -518,7 +531,7 @@ func TestReconcilePausedRunRequiresRetirementBeforeTermination(t *testing.T) {
 	if n, err := s.Outstanding(t.Context(), 2); n != 1 || err != nil {
 		t.Fatalf("paused run outstanding=%d err=%v", n, err)
 	}
-	if n, err := Reconcile(t.Context(), s, f, "test"); n != 1 || err != nil || f.terminated["paused/paused-run"] == "" {
+	if n, err := Reconcile(t.Context(), s, f, "test", tenantA); n != 1 || err != nil || f.terminated["paused/paused-run"] == "" {
 		t.Fatalf("paused run after retirement: settled=%d err=%v terminated=%v", n, err, f.terminated)
 	}
 	if n, err := s.Outstanding(t.Context(), 2); n != 0 || err != nil {

@@ -34,7 +34,7 @@ type ServiceDescription struct {
 	Description
 }
 
-// Description is the discovery response for one registered service version.
+// Description is the discovery response for a service's registered interface.
 // Methods lists its business operations and excludes the reserved discovery
 // operation. Callers must Validate the response before using its method list.
 type Description struct {
@@ -68,8 +68,8 @@ func (d Description) OperationLabel(operation string) string {
 	return UnknownOperation
 }
 
-// RegisterService uses the operation registrations themselves as the description,
-// so a service version cannot acquire a separate, stale list of method names.
+// RegisterService derives the description from the operation registrations,
+// keeping the published method list tied to the installed handlers.
 // It adds the reserved discovery operation and rejects invalid registrations
 // before publishing the service to w.
 func RegisterService(w Registrar, name string, operations ...nexus.RegisterableOperation) error {

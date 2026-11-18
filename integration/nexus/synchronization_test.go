@@ -13,8 +13,21 @@ import (
 	"go.temporal.io/sdk/converter"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	sdkworker "github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
 )
+
+func init() {
+	// Make the synchronization helper available through normal dynamic loading.
+	modules.RegisterConstruct("testsync", func(_ *synchronizationConfig, _ *modules.Loader, _ modules.Infra, _ sdkworker.Worker) (scriptrt.Module, error) {
+		return newNexusTestSynchronization(), nil
+	})
+}
+
+type synchronizationConfig struct{}
+
+func (*synchronizationConfig) Validate() error { return nil }
 
 const (
 	nexusTestSignal = "nexus-test-continue"
@@ -22,7 +35,7 @@ const (
 )
 
 // newNexusTestSynchronization uses recorded workflow signals and memo updates
-// to coordinate the cancellation test without external blocking activities.
+// to coordinate integration tests without external blocking activities.
 func newNexusTestSynchronization() scriptrt.Module {
 	return scriptrt.ModuleFunc("testsync", func(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
 		return scriptrt.StarDict{

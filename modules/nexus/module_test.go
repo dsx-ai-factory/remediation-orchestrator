@@ -99,14 +99,7 @@ const (
 // testModule dispatches the endpoint check by name, so a test decides what the
 // cluster says with registerEndpointCheck instead of running a server.
 var testModule = &Module{
-	policy: &ModuleConfig{Services: []nexuslifecycle.Service{
-		{Endpoint: testEndpoint, Name: testService},
-		{Endpoint: testEndpoint, Name: strings.Repeat("s", 1000)},
-	}},
-	descriptions: map[nexuslifecycle.Service]nexusdiscovery.Description{
-		{Endpoint: testEndpoint, Name: testService}:               {ProtocolVersion: 1, Service: testService, Methods: []string{testOperation, "failed_method"}},
-		{Endpoint: testEndpoint, Name: strings.Repeat("s", 1000)}: {ProtocolVersion: 1, Service: strings.Repeat("s", 1000), Methods: []string{strings.Repeat("o", 1000)}},
-	},
+	lookup:        temporalutil.NewExecuteActivityFunc("nexus", "lookup", defaultLookup, temporalutil.DefaultFastTimeout),
 	checkEndpoint: temporalutil.NewExecuteActivityFunc("nexus", "check_endpoint", checkEndpoint, checkEndpointTimeout),
 }
 
@@ -120,7 +113,22 @@ func callWorkflow(ctx workflow.Context, in callArgs, tenantUUID string) (string,
 	return testModule.call(ctx, in)
 }
 
+func defaultLookup(_ context.Context, in nexusdiscovery.LookupRequest) (*lookupResult, error) {
+	methods := []string{testOperation, "failed_method"}
+	allowed := in.Endpoint == testEndpoint && in.Service == testService
+	if in.Endpoint == testEndpoint && in.Service == strings.Repeat("s", 1000) {
+		allowed = true
+		methods = []string{strings.Repeat("o", 1000)}
+	}
+	return &lookupResult{Allowed: allowed, LookupResult: nexusdiscovery.LookupResult{Ready: true, Description: nexusdiscovery.Description{ProtocolVersion: 1, Service: in.Service, Methods: methods}}}, nil
+}
+
+func registerLookup(env *testsuite.TestWorkflowEnvironment, fn func(context.Context, nexusdiscovery.LookupRequest) (*lookupResult, error)) {
+	env.RegisterActivityWithOptions(fn, activity.RegisterOptions{Name: nexusdiscovery.LookupActivity})
+}
+
 func registerAdmission(env *testsuite.TestWorkflowEnvironment) {
+	registerLookup(env, defaultLookup)
 	env.RegisterActivityWithOptions(func(context.Context, nexuslifecycle.AcquireArgs) (struct{}, error) {
 		return struct{}{}, nil
 	}, activity.RegisterOptions{Name: nexuslifecycle.AcquireActivity})

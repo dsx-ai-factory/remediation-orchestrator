@@ -5,13 +5,12 @@
 // process outside Remediation Orchestrator.
 //
 // Tenant configuration controls which services a script may call. Live module
-// routes and activities activate one shared discovery workflow on the main worker.
+// loading starts one shared discovery workflow on the main worker.
 // It retains registrations and successful descriptions across worker replacement.
 // A flush clears descriptions and restarts each service's four-hour retry budget.
 //
 // Business workflows read the shared cache through an activity on every call.
 // An undiscovered service fails only its call; a later call can observe recovery.
-// Direct Go callers can instead supply descriptions with FromDescriptions.
 // Replay uses recorded observations without consulting live discovery.
 //
 // # Design boundary
@@ -19,9 +18,10 @@
 // The deployment catalog owns available services and their retirement generations.
 // Tenant TOML is the sole source of tenant authorization. Keep tenant allowlists
 // out of catalog revisions and lifecycle tables: publishing tenant configuration
-// must enable or disable new callers without publishing deployment inventory.
-// Workflow policy decisions are recorded for replay; tenant config edits do not
-// retire services or terminate runs using their recorded configuration.
+// changes access for later calls, including calls in existing runs, without
+// publishing deployment inventory. Lookup activities use ordinary module
+// configuration and record each result for replay. Tenant config edits do not
+// retire deployment services.
 // Dependency admission checks current deployment availability and records the
 // exact caller run. It must never become a second tenant authorization registry.
 // TestNexusTenantConfigUpdatesDoNotPublishOrRetireDeploymentServices in the
@@ -58,12 +58,11 @@ type Module struct {
 	dependencies  *moduleDependencies
 	lookup        temporalutil.ExecuteActivityFunc[nexusdiscovery.LookupRequest, lookupResult]
 	policy        *nexuslifecycle.TenantConfig
-	descriptions  map[nexuslifecycle.Service]nexusdiscovery.Description
 	checkEndpoint temporalutil.ExecuteActivityFunc[checkEndpointArgs, checkEndpointResult]
 }
 
 // Construction registers bindings and activities without starting background work.
-// Live routes and lookup activities activate discovery with their runtime context.
+// Live loaders apply the module's persistent workflow declarations.
 func newModule(w worker.Worker, cfg nexuslifecycle.TenantConfig) *Module {
 	cfg.Services = slices.Clone(cfg.Services)
 	policy := &cfg
@@ -164,10 +163,9 @@ const maxNexusNameBytes = 1000
 // runState is shared by all Nexus calls and coroutines in one script run via
 // thread-local storage. Replay rebuilds it from the run's recorded results.
 type runState struct {
-	policyDecisions map[nexuslifecycle.Service]bool
-	services        map[nexuslifecycle.Service]bool
-	pending         []workflow.Future
-	endpoints       map[string]struct{} // seen to exist earlier in this run
+	services  map[nexuslifecycle.Service]bool
+	pending   []workflow.Future
+	endpoints map[string]struct{} // seen to exist earlier in this run
 }
 
 const runStateKey = "nexus"
@@ -234,7 +232,7 @@ func (m *Module) call(ctx workflow.Context, in callArgs) (result string, retErr 
 
 	st := stateOf(ctx)
 	svc := nexuslifecycle.Service{Endpoint: in.Endpoint, Name: in.Service}
-	observation, err := m.lookupService(ctx, st, svc)
+	observation, err := m.lookupService(ctx, svc)
 	if err != nil {
 		return "", err
 	}
@@ -251,7 +249,7 @@ func (m *Module) call(ctx workflow.Context, in callArgs) (result string, retErr 
 		}
 		st.services[svc] = true
 	}
-	description, err := m.description(ctx, svc, observation.LookupResult)
+	description, err := m.description(svc, observation.LookupResult)
 	if err != nil {
 		return "", fmt.Errorf("load Nexus module %s/%s: %w", in.Endpoint, in.Service, err)
 	}
@@ -323,33 +321,14 @@ func (m *Module) call(ctx workflow.Context, in callArgs) (result string, retErr 
 	return string(raw), nil
 }
 
-// lookupService records a fresh discovery observation for every call. Tenant
-// policy decisions and dependency admission are retained per run; interfaces are not.
-func (m *Module) lookupService(ctx workflow.Context, st *runState, svc nexuslifecycle.Service) (lookupResult, error) {
-	var result lookupResult
-	if m.lookup != nil {
-		out, err := m.lookup(ctx, nexusdiscovery.LookupRequest{Endpoint: svc.Endpoint, Service: svc.Name}).Get(ctx)
-		if err != nil {
-			return result, fmt.Errorf("load Nexus service %q: %w", svc.String(), err)
-		}
-		result = *out
+// lookupService records the configured access decision and discovery observation
+// for each call. Activity dispatch supplies configuration just as for other modules.
+func (m *Module) lookupService(ctx workflow.Context, svc nexuslifecycle.Service) (lookupResult, error) {
+	out, err := m.lookup(ctx, nexusdiscovery.LookupRequest{Endpoint: svc.Endpoint, Service: svc.Name}).Get(ctx)
+	if err != nil {
+		return lookupResult{}, fmt.Errorf("load Nexus service %q: %w", svc.String(), err)
 	}
-	if allowed, ok := st.policyDecisions[svc]; ok {
-		result.Allowed = allowed
-		return result, nil
-	}
-	if m.lookup == nil {
-		// Direct Go callers record policy without a lookup activity.
-		encoded := workflow.SideEffect(ctx, func(workflow.Context) any { return m.policy.Allows(svc) })
-		if err := encoded.Get(&result.Allowed); err != nil {
-			return result, fmt.Errorf("read Nexus allowlist decision for %q: %w", svc.String(), err)
-		}
-	}
-	if st.policyDecisions == nil {
-		st.policyDecisions = map[nexuslifecycle.Service]bool{}
-	}
-	st.policyDecisions[svc] = result.Allowed
-	return result, nil
+	return *out, nil
 }
 
 // ensureEndpoint rejects an initially missing endpoint before it can fail a

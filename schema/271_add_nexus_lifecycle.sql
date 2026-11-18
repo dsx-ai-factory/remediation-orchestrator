@@ -42,7 +42,7 @@ CREATE TABLE nexus_dependencies (
  UNIQUE(generation_id,namespace,workflow_id,run_id)
 );
 CREATE INDEX nexus_dependencies_unsettled ON nexus_dependencies(generation_id) WHERE NOT settled;
-CREATE INDEX nexus_dependencies_check_order ON nexus_dependencies(namespace,last_checked_at,generation_id,workflow_id,run_id) WHERE NOT settled;
+CREATE INDEX nexus_dependencies_check_order ON nexus_dependencies(namespace,tenant_uuid,last_checked_at,generation_id,workflow_id,run_id) WHERE NOT settled;
 
 ---- create above / drop below ----
 DROP TABLE nexus_dependencies;

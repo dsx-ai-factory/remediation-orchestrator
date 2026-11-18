@@ -15,10 +15,11 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nexus"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexuslifecycle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
 	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
 )
 
@@ -46,12 +47,6 @@ func NewTestEnvironment(t *testing.T, options ...testOption) *TestEnvironment {
 	for _, option := range options {
 		option(&cfg)
 	}
-	// Explicit reconciliation workflows are retirement test fixtures.
-	// The Nexus module uses its own process-local retirement task in production.
-	cfg.SetupEnvBeforeWorkerStartHook = func(env *testenv.Environment) error {
-		nexuslifecycle.RegisterReconciliation(env.TemporalWorker, nexuslifecycle.Store{Pool: env.Pool}, env.TemporalService.GetNamespace())
-		return nil
-	}
 	var err error
 	cfg.PostgreSQL, err = dbtest.PostgresConfig(true)
 	if err != nil {
@@ -67,7 +62,6 @@ func NewTestEnvironment(t *testing.T, options ...testOption) *TestEnvironment {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		nexus.StopReconciliation(inner.Pool)
 		if err := inner.Close(); err != nil {
 			t.Error(err)
 		}
@@ -114,4 +108,21 @@ func (env *TestEnvironment) RunWorkflow(script, function string, args any, optio
 		env.t.Fatal(err)
 	}
 	return run
+}
+
+func (env *TestEnvironment) reconcileNexus(ctx context.Context, queue, tenantUUID string) {
+	env.t.Helper()
+	selected, err := env.TenantStore.GetByUUID(ctx, uuid.MustParse(tenantUUID))
+	if err != nil {
+		env.t.Fatal(err)
+	}
+	ctx = tenantcontext.WithTenantUUIDInContext(ctx, tenantUUID)
+	ctx = tenantcontext.WithTenantIDInContext(ctx, *selected.ID)
+	run, err := env.TenantWorkflowExecutor.Execute(ctx, env.TemporalService.GetClient(), workflowexec.TenantStartRequest{ID: workflowexec.AutoID(), Options: client.StartWorkflowOptions{TaskQueue: queue}}, nexuslifecycle.ReconcileWorkflow)
+	if err != nil {
+		env.t.Fatal(err)
+	}
+	if err := run.Get(ctx, nil); err != nil {
+		env.t.Fatal(err)
+	}
 }

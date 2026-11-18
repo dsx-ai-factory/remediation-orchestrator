@@ -50,16 +50,17 @@ func readDiscovery(t *testing.T, env *testsuite.TestWorkflowEnvironment, in disc
 	return result
 }
 
-func TestDiscoverySharesRegistrationsAndFlushesOncePerRequest(t *testing.T) {
+func TestDiscoverySharesRegistrationsAndFlushes(t *testing.T) {
 	env := discoveryEnvironment(t)
 	services := []nexuslifecycle.Service{{Endpoint: "satellite", Name: "inventory"}, {Endpoint: "satellite", Name: "hardware"}}
 	for _, svc := range services {
 		mockDiscovery(env, svc.Name, "old", 0)
 		mockDiscovery(env, svc.Name, "new", 0)
+		mockDiscovery(env, svc.Name, "newest", 0)
 	}
 	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(discoveryRegister, services)
-		env.SignalWorkflow(discoveryRegister, services)
+		env.SignalWorkflow(discoveryRegister, services[1:])
+		env.SignalWorkflow(discoveryRegister, services[1:])
 	}, 0)
 	env.RegisterDelayedCallback(func() {
 		for _, svc := range services {
@@ -67,18 +68,25 @@ func TestDiscoverySharesRegistrationsAndFlushesOncePerRequest(t *testing.T) {
 				t.Fatalf("initial discovery=%+v", out)
 			}
 		}
-		env.SignalWorkflow(discoveryFlush, "request")
-		env.SignalWorkflow(discoveryFlush, "request")
+		env.SignalWorkflow(discoveryFlush, struct{}{})
 	}, time.Second)
 	env.RegisterDelayedCallback(func() {
 		for _, svc := range services {
-			if out := readDiscovery(t, env, discoveryQuery{Service: svc, RequestID: "request"}); out.Generation != 1 || !out.Result.Ready || out.Result.Description.Methods[0] != "new" {
+			if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Ready || out.Result.Description.Methods[0] != "new" {
 				t.Fatalf("refreshed discovery=%+v", out)
 			}
 		}
-		env.CancelWorkflow()
+		env.SignalWorkflow(discoveryFlush, struct{}{})
 	}, 2*time.Second)
-	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{})
+	env.RegisterDelayedCallback(func() {
+		for _, svc := range services {
+			if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Ready || out.Result.Description.Methods[0] != "newest" {
+				t.Fatalf("second flush did not rediscover: %+v", out)
+			}
+		}
+		env.CancelWorkflow()
+	}, 3*time.Second)
+	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{InitialServices: services[:1]})
 	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
 		t.Fatalf("workflow error=%v", err)
 	}
@@ -93,7 +101,7 @@ func TestDiscoveryFlushFencesAnInFlightAttempt(t *testing.T) {
 	mockDiscovery(env, svc.Name, "old", 3*time.Second)
 	mockDiscovery(env, svc.Name, "new", 0)
 	env.RegisterDelayedCallback(func() { env.SignalWorkflow(discoveryRegister, []nexuslifecycle.Service{svc}) }, 0)
-	env.RegisterDelayedCallback(func() { env.SignalWorkflow(discoveryFlush, "flush") }, time.Second)
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow(discoveryFlush, struct{}{}) }, time.Second)
 	env.RegisterDelayedCallback(func() {
 		if got := attempts.Load(); got != 1 {
 			t.Fatalf("flush released an operation still running on the server: attempts=%d", got)
@@ -128,7 +136,7 @@ func TestDiscoveryBudgetIncludesWaitingAndFlushRestartsIt(t *testing.T) {
 		if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Exhausted {
 			t.Fatalf("budget did not expire: %+v", out)
 		}
-		env.SignalWorkflow(discoveryFlush, "retry")
+		env.SignalWorkflow(discoveryFlush, struct{}{})
 	}, 1500*time.Millisecond)
 	env.RegisterDelayedCallback(func() {
 		if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Ready || out.Result.Exhausted {
@@ -143,11 +151,11 @@ func TestDiscoveryBudgetIncludesWaitingAndFlushRestartsIt(t *testing.T) {
 	env.AssertExpectations(t)
 }
 
-func TestDiscoveryCarriesCacheDeadlinesAndFlushReceiptsAcrossContinueAsNew(t *testing.T) {
+func TestDiscoveryCarriesCacheAndDeadlinesAcrossContinueAsNew(t *testing.T) {
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
 	env.SetContinueAsNewSuggested(true)
-	state := discoveryState{Generation: 2, Flushes: map[string]int64{"request": 2}, Services: []discoveryService{{Service: nexuslifecycle.Service{Endpoint: "satellite", Name: "inventory"}, Result: nexusdiscovery.LookupResult{Ready: true, Description: nexusdiscovery.Description{ProtocolVersion: 1, Service: "inventory", Methods: []string{"ping"}}}, Deadline: time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC)}}}
+	state := discoveryState{Generation: 2, Services: []discoveryService{{Service: nexuslifecycle.Service{Endpoint: "satellite", Name: "inventory"}, Result: nexusdiscovery.LookupResult{Ready: true, Description: nexusdiscovery.Description{ProtocolVersion: 1, Service: "inventory", Methods: []string{"ping"}}}, Deadline: time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC)}}}
 	env.ExecuteWorkflow(discoveryWorkflow, state)
 	var continued *workflow.ContinueAsNewError
 	if err := env.GetWorkflowError(); !errors.As(err, &continued) {
@@ -157,7 +165,7 @@ func TestDiscoveryCarriesCacheDeadlinesAndFlushReceiptsAcrossContinueAsNew(t *te
 	if err := converter.GetDefaultDataConverter().FromPayloads(continued.Input, &next); err != nil {
 		t.Fatal(err)
 	}
-	if next.Generation != 2 || next.Flushes["request"] != 2 || len(next.Services) != 1 || !next.Services[0].Result.Ready || !next.Services[0].Deadline.Equal(state.Services[0].Deadline) {
+	if next.Generation != 2 || len(next.Services) != 1 || !next.Services[0].Result.Ready || !next.Services[0].Deadline.Equal(state.Services[0].Deadline) {
 		t.Fatalf("lost discovery state: %+v", next)
 	}
 }

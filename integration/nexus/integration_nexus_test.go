@@ -28,7 +28,6 @@ import (
 	sdkworker "go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
-	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nexus"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexuslifecycle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/replserver"
@@ -364,10 +363,12 @@ func holdNexusThroughCancellation(ctx workflow.Context, in map[string]any) (map[
 func TestNexusCancellationRetainsSlotsUntilOperationsClose(t *testing.T) {
 	t.Parallel()
 	env := NewTestEnvironment(t,
+		WithDynamicModuleLoading(),
 		WithModuleConfig("testing", ""),
+		WithModuleConfig("testsync", ""),
 		WithModuleConfig("nexus", ""),
 	)
-	env.AddModule("testsync", newNexusTestSynchronization())
+	tenantUUID := env.CreateTestTenant("nexus-cancel-slots").String()
 	release, started := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
@@ -401,8 +402,8 @@ func TestNexusCancellationRetainsSlotsUntilOperationsClose(t *testing.T) {
 	})
 	t.Cleanup(unblock)
 
-	enableNexusTest(t, env, tenant.DefaultTenantUUID.String(), tenant.DefaultTenantID, endpoint, "slots")
-	if err := env.AddScript("nexus_cancel_slots.star", `
+	enableNexusTest(t, env, tenantUUID, "nexus-cancel-slots", endpoint, "slots")
+	if err := env.AddScriptWithTenant("nexus_cancel_slots.star", `
 def _wait_or_call(n):
     if n == 30:
         return testsync.wait()
@@ -422,12 +423,12 @@ def test_cancel_slots():
     nexus.call("`+endpoint+`", "slots", "quick")
 
 register_workflow(test_cancel_slots)
-`); err != nil {
+`, tenantUUID); err != nil {
 		t.Fatalf("failed to add script: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	run := env.RunWorkflow("nexus_cancel_slots.star", "test_cancel_slots", nil)
+	run := env.RunWorkflow("nexus_cancel_slots.star", "test_cancel_slots", nil, WithTenantUUID(tenantUUID))
 	select {
 	case <-started:
 	case <-ctx.Done():
@@ -486,15 +487,10 @@ func enableNexusTest(t *testing.T, env *TestEnvironment, tenantUUID, tenantID, e
 	t.Helper()
 	svc := nexuslifecycle.Service{Endpoint: endpoint, Name: service}
 	env.upsertTestTenantWithConfig(uuid.MustParse(tenantUUID), tenantID, fmt.Sprintf("[modules.nexus]\nservices=[{endpoint=%q,name=%q}]\n", endpoint, service))
-	description, err := env.WaitForNexusDiscovery(t.Context(), tenantUUID, endpoint, service)
+	_, err := env.WaitForNexusDiscovery(t.Context(), tenantUUID, endpoint, service)
 	if err != nil {
 		t.Fatal(err)
 	}
-	module, err := nexus.FromDescriptions(worker.NewMockWorker(), nexus.ModuleConfig{Services: []nexuslifecycle.Service{svc}}, []nexusdiscovery.ServiceDescription{description})
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.AddModule("nexus", module)
 	catalog := nexuslifecycle.Catalog{Revision: 1, Description: "integration", Services: []nexuslifecycle.Service{svc}}
 	if _, err := (nexuslifecycle.Store{Pool: env.Pool}).Apply(t.Context(), catalog, ""); err != nil {
 		t.Fatal(err)
@@ -742,9 +738,8 @@ register_workflow(run)
 	if description, err := env.WaitForNexusDiscovery(ctx, id.String(), endpoint, svc.Name); err != nil || description.OperationLabel("new_method") != nexusdiscovery.UnknownOperation || describes.Load() != 1 {
 		t.Fatalf("unrelated config revision changed interface: %+v describes=%d err=%v", description, describes.Load(), err)
 	}
-	requestID := uuid.NewString()
-	var flush nexusdiscovery.FlushStatus
-	nexusAPIRequest(t, ctx, env, http.MethodPost, "/api/v1/nexus/discovery/flush", nexusdiscovery.FlushRequest{RequestID: requestID}, &flush)
+	var flush struct{}
+	nexusAPIRequest(t, ctx, env, http.MethodPost, "/api/v1/nexus/discovery/flush", nil, &flush)
 	reloaded := fmt.Sprintf(`def run():
     nexus.call(%q, "inventory", "new_method")
 register_workflow(run)
@@ -770,7 +765,7 @@ register_workflow(run)
 
 func TestNexusTenantConfigUpdatesDoNotPublishOrRetireDeploymentServices(t *testing.T) {
 	t.Parallel()
-	env := NewTestEnvironment(t, WithDynamicModuleLoading(), WithModuleConfig("nexus", ""), WithModuleConfig("testing", ""))
+	env := NewTestEnvironment(t, WithDynamicModuleLoading(), WithModuleConfig("nexus", ""), WithModuleConfig("testing", ""), WithModuleConfig("testsync", ""))
 	a := env.CreateTestTenant("config-a")
 	b := env.CreateTestTenant("config-b")
 	var calls atomic.Int32
@@ -795,12 +790,21 @@ def denied():
     result = nexus.call(%q, "inventory", "ping", maestro = {"use_result": True})
     testing.assert(result.is_err(), True)
 def waiting():
-    nexus.call(%q, "inventory", "ping")
+    for phase in ["initial", "reenabled"]:
+        nexus.call(%q, "inventory", "ping")
+        testsync.phase(phase)
+        testsync.wait()
+        if phase == "initial":
+            result = nexus.call(%q, "inventory", "ping", maestro = {"use_result": True})
+            if not result.is_err() or "not enabled for this tenant" not in result.error:
+                fail("in-flight call did not honor the updated allowlist")
+            testsync.phase("denied")
+            testsync.wait()
     sleep("1h")
 register_workflow(allowed)
 register_workflow(denied)
 register_workflow(waiting)
-`, endpoint, endpoint, endpoint)
+`, endpoint, endpoint, endpoint, endpoint)
 	for _, id := range []uuid.UUID{a, b} {
 		if err := env.AddScriptWithTenant(script, text, id.String()); err != nil {
 			t.Fatal(err)
@@ -835,24 +839,26 @@ register_workflow(waiting)
 	t.Cleanup(func() {
 		_ = env.TemporalService.GetClient().TerminateWorkflow(context.Background(), waiting.GetID(), waiting.GetRunID(), "test cleanup")
 	})
-	waitNexusMethod(t, ctx, env, waiting, "ping")
+	waitNexusTestPhase(t, ctx, env, waiting, "initial")
 	configure(a, "config-a", false)
+	if err := env.TemporalService.GetClient().SignalWorkflow(ctx, waiting.GetID(), waiting.GetRunID(), nexusTestSignal, "check removed service"); err != nil {
+		t.Fatal(err)
+	}
+	waitNexusTestPhase(t, ctx, env, waiting, "denied")
 	run(a, "denied")
 	configure(b, "config-b", true)
 	run(b, "allowed")
 	run(a, "denied")
 	configure(a, "config-a", true)
+	if err := env.TemporalService.GetClient().SignalWorkflow(ctx, waiting.GetID(), waiting.GetRunID(), nexusTestSignal, "check restored service"); err != nil {
+		t.Fatal(err)
+	}
+	waitNexusTestPhase(t, ctx, env, waiting, "reenabled")
 	run(a, "allowed")
-	if got := calls.Load(); got != 4 {
-		t.Fatalf("remote business calls=%d, want four authorized calls", got)
+	if got := calls.Load(); got != 5 {
+		t.Fatalf("remote business calls=%d, want five authorized calls", got)
 	}
-	reconcile, err := env.TemporalService.GetClient().ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: env.TemporalWorker.TaskQueue()}, nexuslifecycle.ReconcileWorkflow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = reconcile.Get(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
+	env.reconcileNexus(ctx, env.TemporalWorker.TaskQueue(), a.String())
 	desc, err := env.TemporalService.GetClient().DescribeWorkflowExecution(ctx, waiting.GetID(), waiting.GetRunID())
 	if err != nil || desc.GetWorkflowExecutionInfo().GetStatus() != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
 		t.Fatalf("tenant config change retired a live dependency: %+v %v", desc, err)
@@ -922,13 +928,7 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 			if err := env.TemporalService.GetClient().TerminateWorkflow(ctx, closed.GetID(), closed.GetRunID(), "closed before retirement"); err != nil {
 				t.Fatal(err)
 			}
-			cleanup, err := env.TemporalService.GetClient().ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: env.TemporalWorker.TaskQueue()}, nexuslifecycle.ReconcileWorkflow)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = cleanup.Get(ctx, nil); err != nil {
-				t.Fatal(err)
-			}
+			env.reconcileNexus(ctx, env.TemporalWorker.TaskQueue(), a)
 			for _, run := range []client.WorkflowRun{affected, tenantB, unrelated} {
 				t.Cleanup(func() {
 					_ = env.TemporalService.GetClient().TerminateWorkflow(context.Background(), run.GetID(), run.GetRunID(), "test cleanup")
@@ -946,14 +946,14 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 				t.Fatalf("removal report includes closed runs: %+v", plan)
 			}
 			nexusAPIRequest(t, ctx, env, http.MethodPut, "/api/v1/nexus/catalog", nexuslifecycle.ApplyRequest{Catalog: catalog, Acceptance: plan.Acceptance}, &plan)
-			if err = store.Acquire(ctx, a, selected, nexuslifecycle.Execution{Namespace: env.TemporalService.GetNamespace(), WorkflowID: "new", RunID: "new"}); err == nil {
+			if err := store.Acquire(ctx, a, selected, nexuslifecycle.Execution{Namespace: env.TemporalService.GetNamespace(), WorkflowID: "new", RunID: "new"}); err == nil {
 				t.Fatal("retired service still admitted calls")
 			}
 			queue := env.TemporalWorker.TaskQueue()
 			if withRestart {
 				env.TemporalWorker.Stop()
 				replacement := worker.NewTemporalWorker(env.TemporalService.GetClient(), "nexus-retirement-recovery")
-				nexuslifecycle.Register(replacement, nexuslifecycle.Store{Pool: env.Pool}, env.TemporalService.GetNamespace())
+				nexuslifecycle.Register(replacement, nexuslifecycle.Store{Pool: env.Pool})
 				stop, startErr := replacement.Start()
 				if startErr != nil {
 					t.Fatal(startErr)
@@ -961,13 +961,8 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 				t.Cleanup(stop)
 				queue = replacement.TaskQueue()
 			}
-			reconcile, err := env.TemporalService.GetClient().ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: queue}, nexuslifecycle.ReconcileWorkflow)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = reconcile.Get(ctx, nil); err != nil {
-				t.Fatal(err)
-			}
+			env.reconcileNexus(ctx, queue, a)
+			env.reconcileNexus(ctx, queue, b)
 			terminated := []client.WorkflowRun{affected, tenantB}
 			for _, run := range terminated {
 				event := waitNexusEvent(t, ctx, env, run, func(e *history.HistoryEvent) bool { return e.GetWorkflowExecutionTerminatedEventAttributes() != nil })
@@ -1038,7 +1033,7 @@ func TestNexusRetirementTerminatesAWorkflowWithRejectedScheduling(t *testing.T) 
 		t.Fatal(err)
 	}
 	w := worker.NewTemporalWorker(env.TemporalService.GetClient(), "rejected-nexus-caller")
-	nexuslifecycle.Register(w, store, env.TemporalService.GetNamespace())
+	nexuslifecycle.Register(w, store)
 	w.RegisterWorkflow("rejected-nexus-caller", func(ctx workflow.Context, svc nexuslifecycle.Service) error {
 		if err := nexuslifecycle.AcquireDependency(ctx, svc); err != nil {
 			return err
@@ -1096,13 +1091,7 @@ func TestNexusRetirementTerminatesAWorkflowWithRejectedScheduling(t *testing.T) 
 	if _, err = store.Apply(ctx, catalog, plan.Acceptance); err != nil {
 		t.Fatal(err)
 	}
-	reconcile, err := env.TemporalService.GetClient().ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: w.TaskQueue()}, nexuslifecycle.ReconcileWorkflow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = reconcile.Get(ctx, nil); err != nil {
-		t.Fatal(err)
-	}
+	env.reconcileNexus(ctx, w.TaskQueue(), tenantUUID)
 	e := waitNexusEvent(t, ctx, env, run, func(e *history.HistoryEvent) bool { return e.GetWorkflowExecutionTerminatedEventAttributes() != nil })
 	if !strings.Contains(e.GetWorkflowExecutionTerminatedEventAttributes().GetReason(), "remove deleted satellite") {
 		t.Fatal("missing retirement reason")
@@ -1110,8 +1099,8 @@ func TestNexusRetirementTerminatesAWorkflowWithRejectedScheduling(t *testing.T) 
 }
 
 // Capture real histories so a replay failure cannot be hidden by a hand-authored
-// sequence of policy markers. The policy cache optimization must preserve this
-// behavior without requiring an assertion about how many markers it writes.
+// sequence of policy markers. Replay must use recorded lookup results even when
+// the current configuration or satellite availability has changed.
 func TestRepeatedNexusCallsReplayRecordedPolicy(t *testing.T) {
 	env := NewTestEnvironment(t, WithDynamicModuleLoading(), WithModuleConfig("nexus", ""))
 	id := env.CreateTestTenant("nexus-replay")
@@ -1140,7 +1129,7 @@ def repeated_calls():
             fail("allowed call did not return its recorded result")
         rejected = nexus.call(%q, "denied", "ping", maestro = {"use_result": True})
         if not rejected.is_err() or "not enabled for this tenant" not in rejected.error:
-            fail("denied call did not retain its policy decision")
+            fail("denied call did not return its recorded error")
     sleep("1ms")
     return "finished"
 
@@ -1249,9 +1238,8 @@ func TestNexusStaticDefaultTenantDiscoveryAndOfflineReplay(t *testing.T) {
 
 	// Exercise the ordinary default-tenant startup wiring, without replacing the
 	// module or registering discovery services directly.
-	requestID := uuid.NewString()
-	var flush nexusdiscovery.FlushStatus
-	nexusAPIRequest(t, ctx, env, http.MethodPost, "/api/v1/nexus/discovery/flush", nexusdiscovery.FlushRequest{RequestID: requestID}, &flush)
+	var flush struct{}
+	nexusAPIRequest(t, ctx, env, http.MethodPost, "/api/v1/nexus/discovery/flush", nil, &flush)
 	if _, err := env.WaitForConfiguredNexusDiscovery(ctx, nexusdiscovery.LookupRequest{Endpoint: endpoint, Service: svc.Name}); err != nil {
 		t.Fatal(err)
 	}
@@ -1287,8 +1275,7 @@ register_workflow(static_call)
 	waitNexusTestPhase(t, ctx, env, run, "before-flush")
 	beforeFlush := describes.Load()
 	upgraded.Store(true)
-	requestID = uuid.NewString()
-	nexusAPIRequest(t, ctx, env, http.MethodPost, "/api/v1/nexus/discovery/flush", nexusdiscovery.FlushRequest{RequestID: requestID}, &flush)
+	nexusAPIRequest(t, ctx, env, http.MethodPost, "/api/v1/nexus/discovery/flush", nil, &flush)
 
 	if err := env.TemporalService.GetClient().SignalWorkflow(ctx, run.GetID(), run.GetRunID(), nexusTestSignal, "observe pending"); err != nil {
 		t.Fatal(err)

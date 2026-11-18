@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/BurntSushi/toml"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -199,7 +200,7 @@ func (s Store) change(ctx context.Context, next Catalog, acceptance string, appl
 // Acquire serializes with retirement. Once it succeeds, the exact caller run is
 // durably indexed even if the worker crashes before emitting a Nexus command.
 // It checks only deployment availability. Tenant authorization must already
-// have been checked from the workflow's recorded tenant configuration.
+// have been checked by the module before requesting admission.
 func (s Store) Acquire(ctx context.Context, tenant string, svc Service, e Execution) error {
 	if tenant == "" || e.Namespace == "" || e.WorkflowID == "" || e.RunID == "" {
 		return fmt.Errorf("Nexus dependency requires tenant and exact execution identity")
@@ -245,14 +246,20 @@ type Pending struct {
 // Pending returns up to limit unsettled dependencies on retired services in
 // namespace, ordered so the least recently checked records are visited first.
 func (s Store) Pending(ctx context.Context, namespace string, limit int) ([]Pending, error) {
-	return s.pending(ctx, namespace, limit, false)
+	return s.pending(ctx, namespace, "", limit, false)
 }
 
 // pending prioritizes retirements, then the least recently checked dependencies.
 // The check time persists across controller restarts so running or failing runs
 // cannot repeatedly occupy the first batch and starve later records.
-func (s Store) pending(ctx context.Context, namespace string, limit int, includeActive bool) ([]Pending, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT d.generation_id,d.namespace,d.workflow_id,d.run_id,COALESCE(g.retired_reason,'') FROM nexus_dependencies d JOIN nexus_service_generations g ON g.id=d.generation_id WHERE NOT d.settled AND (g.retired_reason IS NOT NULL OR @include_active) AND d.namespace=@namespace ORDER BY (g.retired_reason IS NULL),d.last_checked_at,g.id,d.workflow_id,d.run_id LIMIT @limit`, pgx.NamedArgs{"namespace": namespace, "limit": limit, "include_active": includeActive})
+func (s Store) pending(ctx context.Context, namespace, tenantUUID string, limit int, includeActive bool) ([]Pending, error) {
+	args := pgx.NamedArgs{"namespace": namespace, "limit": limit, "include_active": includeActive}
+	tenantFilter := ""
+	if tenantUUID != "" {
+		tenantFilter = " AND d.tenant_uuid=@tenant_uuid"
+		args["tenant_uuid"] = tenantUUID
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT d.generation_id,d.namespace,d.workflow_id,d.run_id,COALESCE(g.retired_reason,'') FROM nexus_dependencies d JOIN nexus_service_generations g ON g.id=d.generation_id WHERE NOT d.settled AND (g.retired_reason IS NOT NULL OR @include_active) AND d.namespace=@namespace`+tenantFilter+` ORDER BY (g.retired_reason IS NULL),d.last_checked_at,g.id,d.workflow_id,d.run_id LIMIT @limit`, args)
 	if err != nil {
 		return nil, fmt.Errorf("query pending Nexus dependencies: %w", err)
 	}
@@ -287,16 +294,39 @@ func (s Store) Settle(ctx context.Context, p Pending) error {
 	return nil
 }
 
-// Outstanding counts unsettled dependency records retired at or before revision.
-// It counts records rather than distinct runs and does not query Temporal status.
+// Outstanding counts retired, unsettled records for active tenants whose current
+// configuration applies Nexus. Opt-out excludes records without settling them;
+// re-enabling the module makes those records eligible again.
 func (s Store) Outstanding(ctx context.Context, revision int64) (int64, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT count(*) FROM nexus_dependencies d JOIN nexus_service_generations g ON g.id=d.generation_id WHERE NOT d.settled AND g.retired_revision<=@revision`, pgx.NamedArgs{"revision": revision})
+	rows, err := s.Pool.Query(ctx, `SELECT d.tenant_uuid::text, c.config_toml, count(*)
+ FROM nexus_dependencies d JOIN nexus_service_generations g ON g.id=d.generation_id
+ JOIN tenants t ON t.uuid=d.tenant_uuid AND t.deleted_at IS NULL AND t.status='active'
+ JOIN tenant_configs c ON c.id=t.active_config_id
+ WHERE NOT d.settled AND g.retired_revision<=@revision
+ GROUP BY d.tenant_uuid,c.config_toml`, pgx.NamedArgs{"revision": revision})
 	if err != nil {
-		return 0, fmt.Errorf("query outstanding Nexus dependency count: %w", err)
+		return 0, fmt.Errorf("query outstanding Nexus dependencies: %w", err)
 	}
-	count, err := pgx.CollectExactlyOneRow(rows, pgx.RowTo[int64])
+	type tenantCount struct {
+		Tenant string
+		Config string
+		Count  int64
+	}
+	counts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[tenantCount])
 	if err != nil {
-		return 0, fmt.Errorf("read outstanding Nexus dependency count: %w", err)
+		return 0, fmt.Errorf("read outstanding Nexus dependencies: %w", err)
+	}
+	var count int64
+	for _, entry := range counts {
+		// Only inspect module presence. Service configuration and placeholders are
+		// interpreted by the ordinary module loader, not by retirement status.
+		metadata, err := toml.Decode(entry.Config, &struct{}{})
+		if err != nil {
+			return 0, fmt.Errorf("read active module configuration for tenant %s: %w", entry.Tenant, err)
+		}
+		if metadata.IsDefined("modules", "nexus") {
+			count += entry.Count
+		}
 	}
 	return count, nil
 }

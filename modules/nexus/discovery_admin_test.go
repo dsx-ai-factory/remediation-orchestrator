@@ -4,17 +4,20 @@
 package nexus
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/client"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 func nexusAdminHandler(t *testing.T, a *discoveryAdmin) http.Handler {
@@ -28,7 +31,6 @@ func TestNexusAdministrativeAPIRequiresSiteAdmin(t *testing.T) {
 	handler := nexusAdminHandler(t, &discoveryAdmin{logger: slogt.New(t)})
 	for _, path := range []struct{ method, path string }{
 		{http.MethodPost, "/api/v1/nexus/discovery/flush"},
-		{http.MethodGet, "/api/v1/nexus/discovery/flushes/" + uuid.NewString()},
 	} {
 		for _, authenticated := range []bool{false, true} {
 			ctx := t.Context()
@@ -48,16 +50,41 @@ func TestNexusAdministrativeAPIRequiresSiteAdmin(t *testing.T) {
 	}
 }
 
-func TestNexusAdministrativeAPIRejectsInvalidFlushRequests(t *testing.T) {
-	handler := nexusAdminHandler(t, &discoveryAdmin{logger: slogt.New(t)})
-	for _, body := range []string{"{}", `{"request_id":"bad"}`, `{"request_id":"00000000-0000-0000-0000-000000000000"}`, `{"unknown":true}`, strings.Repeat("x", 4097)} {
-		ctx := token.ContextWithClaims(t.Context(), &token.Claims{Email: "admin@example.com", Groups: []string{"site-admins"}})
-		request := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/nexus/discovery/flush", strings.NewReader(body))
-		request.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, request)
-		if rec.Code < 400 || rec.Code >= 500 {
-			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+type flushSignalClient struct {
+	client.Client
+	t     *testing.T
+	err   error
+	calls int
+}
+
+func (c *flushSignalClient) SignalWorkflow(_ context.Context, workflowID, runID, signal string, arg any) error {
+	if workflowID != DiscoveryWorkflowID || runID != "" || signal != discoveryFlush || arg != (struct{}{}) {
+		c.t.Fatalf("unexpected flush signal: %q %q %q %#v", workflowID, runID, signal, arg)
+	}
+	c.calls++
+	return c.err
+}
+
+func TestNexusFlushAcknowledgesSignalWithoutQueryingDiscovery(t *testing.T) {
+	for _, failure := range []bool{false, true} {
+		tc := &flushSignalClient{t: t}
+		want := http.StatusAccepted
+		if failure {
+			tc.err = errors.New("Temporal unavailable")
+			want = http.StatusInternalServerError
+		}
+		handler := nexusAdminHandler(t, &discoveryAdmin{logger: slogt.New(t)})
+		for range 2 {
+			ctx := token.ContextWithClaims(t.Context(), &token.Claims{Email: "admin@example.com", Groups: []string{"site-admins"}})
+			ctx = temporalutil.WithClient(ctx, tc)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/nexus/discovery/flush", nil))
+			if rec.Code != want {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+		}
+		if tc.calls != 2 {
+			t.Fatalf("flush signals=%d; each request must send a signal", tc.calls)
 		}
 	}
 }

@@ -21,7 +21,8 @@ type ApplyRequest struct {
 }
 
 // RetirementStatus reports unsettled dependency records for an accepted revision
-// and earlier retirements. Zero means the retirement wait condition is satisfied.
+// and earlier retirements, excluding tenants whose current configuration no longer
+// applies Nexus. Zero means the retirement wait condition is satisfied.
 type RetirementStatus struct {
 	Outstanding int64 `json:"outstanding"`
 }

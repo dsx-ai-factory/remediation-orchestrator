@@ -29,20 +29,18 @@ type discoveryService struct {
 }
 
 type discoveryState struct {
-	Services   []discoveryService
-	Generation int64
-	Flushes    map[string]int64
+	InitialServices []nexuslifecycle.Service
+	Services        []discoveryService
+	Generation      int64
 }
 
 type discoveryQuery struct {
-	Service   nexuslifecycle.Service
-	RequestID string
+	Service nexuslifecycle.Service
 }
 
 type discoveryReply struct {
 	Registered bool
 	Result     nexusdiscovery.LookupResult
-	Generation int64
 }
 
 type discoveryCompletion struct {
@@ -56,11 +54,8 @@ type discoveryCompletion struct {
 // State survives worker replacement and continue-as-new. No tenant config is read
 // by the workflow: opted-in modules supply their already parsed registrations.
 func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
-	if state.Flushes == nil {
-		state.Flushes = map[string]int64{}
-	}
 	if err := workflow.SetQueryHandler(ctx, discoveryQueryName, func(in discoveryQuery) (discoveryReply, error) {
-		out := discoveryReply{Generation: state.Flushes[in.RequestID]}
+		out := discoveryReply{}
 		for _, entry := range state.Services {
 			if entry.Service == in.Service {
 				out.Registered = true
@@ -90,12 +85,10 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
 			}
 		}
 	}
-	flush := func(id string) {
-		if _, exists := state.Flushes[id]; exists {
-			return
-		}
+	register(state.InitialServices)
+	state.InitialServices = nil
+	flush := func() {
 		state.Generation++
-		state.Flushes[id] = state.Generation
 		for i := range state.Services {
 			if cancel := running[i]; cancel != nil {
 				cancel()
@@ -112,9 +105,8 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
 		for registrations.ReceiveAsync(&services) {
 			register(services)
 		}
-		var id string
-		for flushes.ReceiveAsync(&id) {
-			flush(id)
+		for flushes.ReceiveAsync(nil) {
+			flush()
 		}
 		rotate := workflow.GetInfo(ctx).GetContinueAsNewSuggested()
 		if rotate {
@@ -171,7 +163,7 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
 			ch.Receive(ctx, &services)
 			register(services)
 		})
-		selector.AddReceive(flushes, func(ch workflow.ReceiveChannel, _ bool) { var id string; ch.Receive(ctx, &id); flush(id) })
+		selector.AddReceive(flushes, func(ch workflow.ReceiveChannel, _ bool) { ch.Receive(ctx, nil); flush() })
 		selector.AddReceive(completed, func(ch workflow.ReceiveChannel, _ bool) {
 			var done discoveryCompletion
 			ch.Receive(ctx, &done)

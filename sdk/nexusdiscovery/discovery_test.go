@@ -12,6 +12,23 @@ import (
 	"github.com/nexus-rpc/sdk-go/nexus"
 )
 
+func TestConfigRejectsReservedTemporalNames(t *testing.T) {
+	for _, service := range []Service{
+		{Endpoint: "__temporal_endpoint", Name: "inventory"},
+		{Endpoint: "satellite", Name: "__temporal_service"},
+	} {
+		t.Run(service.String(), func(t *testing.T) {
+			err := (Config{Services: []Service{service}}).Validate()
+			if err == nil || !strings.Contains(err.Error(), "reserved __temporal_ prefix") {
+				t.Fatalf("expected reserved-name configuration error, got %v", err)
+			}
+		})
+	}
+	if err := (Config{Services: []Service{{Endpoint: "satellite", Name: "__nro_inventory"}}}).Validate(); err != nil {
+		t.Fatalf("non-reserved name rejected: %v", err)
+	}
+}
+
 type recordingRegistrar struct{ service *nexus.Service }
 
 func (r *recordingRegistrar) RegisterNexusService(service *nexus.Service) { r.service = service }
