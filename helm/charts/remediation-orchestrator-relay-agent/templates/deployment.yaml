@@ -1,0 +1,180 @@
+{{/*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/}}
+{{- if .Values.enabled }}
+{{- $reloadSecrets := list (required "tls.serverSecretName is required when the relay agent is enabled" .Values.tls.serverSecretName) (required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName) .Values.tls.clientCASecretName (required "nicoGRPC.clientTLSSecretName is required when the relay agent is enabled" .Values.nicoGRPC.clientTLSSecretName) }}
+{{- if .Values.callHome.enabled }}
+{{- $reloadSecrets = append $reloadSecrets (required "callHome.clientTLSSecretName is required" .Values.callHome.clientTLSSecretName) }}
+{{- $_ := required "callHome.address is required" .Values.callHome.address }}
+{{- $_ := required "callHome.authority is required" .Values.callHome.authority }}
+{{- $_ := required "callHome.siteID is required" .Values.callHome.siteID }}
+{{- end }}
+{{- $reloadConfigMaps := list }}
+{{- if not .Values.tls.clientCASecretName }}
+{{- $reloadConfigMaps = append $reloadConfigMaps (include "remediation-orchestrator-relay-agent.clientCAConfigMapName" .) }}
+{{- end }}
+{{- if .Values.nicoGRPC.rootCAConfigMap.name }}
+{{- $reloadConfigMaps = append $reloadConfigMaps .Values.nicoGRPC.rootCAConfigMap.name }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "remediation-orchestrator-relay-agent.fullname" . }}
+  labels:
+    {{- include "remediation-orchestrator-relay-agent.labels" . | nindent 4 }}
+  annotations:
+    secret.reloader.stakater.com/reload: {{ join "," (uniq (compact $reloadSecrets)) | quote }}
+    {{- if $reloadConfigMaps }}
+    configmap.reloader.stakater.com/reload: {{ join "," (uniq $reloadConfigMaps) | quote }}
+    {{- end }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "remediation-orchestrator-relay-agent.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "remediation-orchestrator-relay-agent.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: relay-agent
+          image: {{ include "remediation-orchestrator-relay-agent.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          args:
+            - --listen-address=:{{ .Values.service.port }}
+            - --metrics-listen-address=:{{ .Values.metrics.port }}
+            - --nico-rest-base-url={{ required "nicoRESTBaseURL is required when the relay agent is enabled" .Values.nicoRESTBaseURL }}
+            - --ssa-token-url={{ required "ssa.tokenURL is required when the relay agent is enabled" .Values.ssa.tokenURL }}
+            - --ssa-client-id=$(SSA_CLIENT_ID)
+            - --ssa-client-secret-path={{ .Values.ssa.mountPath }}/{{ .Values.ssa.clientSecretKey }}
+            - --ssa-scope={{ .Values.ssa.scope }}
+            - --tls-cert-path={{ .Values.tls.mountPath }}/{{ .Values.tls.certFile }}
+            - --tls-key-path={{ .Values.tls.mountPath }}/{{ .Values.tls.keyFile }}
+            - --client-ca-path={{ .Values.tls.clientCAMountPath }}/{{ .Values.tls.clientCAFile }}
+            - --grpc-listen-address=:{{ .Values.service.grpcPort }}
+            - --nico-grpc-address={{ required "nicoGRPC.address is required when the relay agent is enabled" .Values.nicoGRPC.address }}
+            - --nico-grpc-authority={{ required "nicoGRPC.tlsServerName is required when the relay agent is enabled" .Values.nicoGRPC.tlsServerName }}
+            - --nico-grpc-client-cert-path={{ .Values.nicoGRPC.mountPath }}/{{ .Values.nicoGRPC.certFile }}
+            - --nico-grpc-client-key-path={{ .Values.nicoGRPC.mountPath }}/{{ .Values.nicoGRPC.keyFile }}
+            {{- if .Values.nicoGRPC.rootCAConfigMap.name }}
+            - --nico-grpc-root-ca-path={{ .Values.nicoGRPC.rootCAMountPath }}/{{ .Values.nicoGRPC.rootCAFile }}
+            {{- else }}
+            - --nico-grpc-root-ca-path={{ .Values.nicoGRPC.mountPath }}/{{ .Values.nicoGRPC.rootCAFile }}
+            {{- end }}
+            {{- if .Values.callHome.enabled }}
+            - --maestro-address={{ .Values.callHome.address }}
+            - --maestro-authority={{ .Values.callHome.authority }}
+            - --site-id={{ .Values.callHome.siteID }}
+            - --agent-instance-id=$(POD_NAME)
+            - --maestro-client-cert-path={{ .Values.callHome.mountPath }}/{{ .Values.callHome.certFile }}
+            - --maestro-client-key-path={{ .Values.callHome.mountPath }}/{{ .Values.callHome.keyFile }}
+            - --maestro-root-ca-path={{ .Values.callHome.mountPath }}/{{ .Values.callHome.rootCAFile }}
+            {{- end }}
+          ports:
+            - name: https
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+            - name: grpc
+              containerPort: {{ .Values.service.grpcPort }}
+              protocol: TCP
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+          env:
+            {{- if .Values.callHome.enabled }}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- end }}
+            - name: SSA_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName }}
+                  key: {{ .Values.ssa.clientIDKey }}
+          readinessProbe:
+            tcpSocket:
+              port: https
+          livenessProbe:
+            tcpSocket:
+              port: https
+          volumeMounts:
+            - name: relay-server-tls
+              mountPath: {{ .Values.tls.mountPath }}
+              readOnly: true
+            - name: relay-client-ca
+              mountPath: {{ .Values.tls.clientCAMountPath }}
+              readOnly: true
+            - name: nico-ssa
+              mountPath: {{ .Values.ssa.mountPath }}
+              readOnly: true
+            - name: nico-grpc-client-tls
+              mountPath: {{ .Values.nicoGRPC.mountPath }}
+              readOnly: true
+            {{- if .Values.callHome.enabled }}
+            - name: maestro-call-home-client-tls
+              mountPath: {{ .Values.callHome.mountPath }}
+              readOnly: true
+            {{- end }}
+            {{- if .Values.nicoGRPC.rootCAConfigMap.name }}
+            - name: nico-grpc-server-ca
+              mountPath: {{ .Values.nicoGRPC.rootCAMountPath }}
+              readOnly: true
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: relay-server-tls
+          secret:
+            secretName: {{ required "tls.serverSecretName is required when the relay agent is enabled" .Values.tls.serverSecretName }}
+        - name: relay-client-ca
+          {{- if .Values.tls.clientCASecretName }}
+          secret:
+            secretName: {{ .Values.tls.clientCASecretName }}
+            items:
+              - key: {{ .Values.tls.clientCASecretKey }}
+                path: {{ .Values.tls.clientCAFile }}
+          {{- else }}
+          configMap:
+            name: {{ include "remediation-orchestrator-relay-agent.clientCAConfigMapName" . }}
+          {{- end }}
+        - name: nico-ssa
+          secret:
+            secretName: {{ required "ssa.secretName is required when the relay agent is enabled" .Values.ssa.secretName }}
+        - name: nico-grpc-client-tls
+          secret:
+            secretName: {{ required "nicoGRPC.clientTLSSecretName is required when the relay agent is enabled" .Values.nicoGRPC.clientTLSSecretName }}
+        {{- if .Values.callHome.enabled }}
+        - name: maestro-call-home-client-tls
+          secret:
+            secretName: {{ .Values.callHome.clientTLSSecretName }}
+        {{- end }}
+        {{- if .Values.nicoGRPC.rootCAConfigMap.name }}
+        - name: nico-grpc-server-ca
+          configMap:
+            name: {{ .Values.nicoGRPC.rootCAConfigMap.name }}
+            items:
+              - key: ca.crt
+                path: {{ .Values.nicoGRPC.rootCAFile }}
+        {{- end }}
+{{- end }}

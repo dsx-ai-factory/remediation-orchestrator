@@ -103,6 +103,9 @@ navigation:
               - page: "Bootstrap chart"
                 slug: "bootstrap-chart"
                 path: ./pages/deployment/helm/reference/bootstrap-chart.md
+              - page: "Relay Agent chart"
+                slug: "relay-agent-chart"
+                path: ./pages/deployment/helm/reference/relay-agent-chart.md
       # END generated: deployment/helm
       - page: Build and Publish Images
         slug: images
