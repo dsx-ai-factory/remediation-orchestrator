@@ -11,10 +11,7 @@ basis.
 - Supported platforms and environments: the [prerequisites](README.md#prerequisites)
   for local development: Bazelisk, Docker with Compose and Buildx, and Git.
   Module prerequisites and lifecycles are listed in the [module catalog](MODULES.md).
-- Out-of-scope configurations: Deprecated modules (`runbooks`, `insights`, and
-  `datainsight`), operator-owned Starlark workflows, private integrations, and
-  fork changes. Reproduce suspected upstream defects with the
-  [public examples](examples/starlark/) where possible.
+- Out-of-scope configurations: Custom workflows, private integrations, and fork changes are operator-maintained. Some modules may require prerequisites that are not publicly available and that NRO itself does not provide, for example, an API key to a cloud service provider API. Reports of suspected upstream defects are welcome. Follow the links below for where to submit bugs.
 
 ## Request routes
 
