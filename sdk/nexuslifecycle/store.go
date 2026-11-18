@@ -97,7 +97,7 @@ func (s Store) Plan(ctx context.Context, next Catalog) (Plan, error) {
 }
 
 // Apply requires the exact plan acceptance token for destructive changes.
-// Reapplying an identical revision is idempotent; stale replicas cannot roll it back.
+// Reapplying an identical latest revision is idempotent; older revisions conflict.
 func (s Store) Apply(ctx context.Context, next Catalog, acceptance string) (Plan, error) {
 	return s.change(ctx, next, acceptance, true)
 }
@@ -295,8 +295,9 @@ func (s Store) Settle(ctx context.Context, p Pending) error {
 }
 
 // Outstanding counts retired, unsettled records for active tenants whose current
-// configuration applies Nexus. Opt-out excludes records without settling them;
-// re-enabling the module makes those records eligible again.
+// configuration applies Nexus. Opt-out excludes records from this count without
+// settling them. Re-enabling includes any retained unsettled records again;
+// reconciliation already running may still settle records after opt-out.
 func (s Store) Outstanding(ctx context.Context, revision int64) (int64, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT d.tenant_uuid::text, c.config_toml, count(*)
  FROM nexus_dependencies d JOIN nexus_service_generations g ON g.id=d.generation_id

@@ -54,7 +54,7 @@ not remove tenant authorization or discard a successfully discovered description
 
 Nexus settings use the same module configuration parser and placeholder resolution
 as other modules. The constructor receives the parsed configuration. Its ordinary
-activities use those values for tenant access checks; live module loading passes
+activities use those values for tenant access checks; scheduled maintenance passes
 configured endpoint/service pairs to the shared discovery workflow. Only that
 workflow probes satellite interfaces. Lookup activity results record each call's
 observed access decision and interface in workflow history; Nexus adds no fields
@@ -67,23 +67,29 @@ Only tenants that apply the Nexus module participate in discovery or gain a
 workflow execution retain their ordinary behavior. Discovery failures, exhaustion,
 and cache invalidation for other tenants do not affect them.
 
-The Nexus module owns one deployment-wide discovery workflow on NRO's main
-worker. The module declares it through the ordinary persistent-workflow lifecycle.
-Live module loading starts that workflow or signals its already parsed
-endpoint/service pairs to the existing execution. Dynamic loaders apply this
-declaration once per cached module build, retrying startup failures on later live
-accesses. Routes and business lookups do not start or repair discovery.
-Constructors, documentation, validation, and offline replay remain passive.
-A deployment that never loads a live Nexus module performs no discovery.
+The Nexus module registers its workflow and activity handlers during ordinary
+module loading. Its tenant maintenance schedule starts the shared discovery
+workflow on NRO's main worker, or signals the existing execution with the tenant's
+resolved endpoint/service pairs. A fixed deployment-wide workflow ID keeps
+concurrent maintenance runs from creating duplicate discovery executions.
+Routes and business lookups do not start or repair discovery. Constructors,
+documentation, validation, and offline replay perform no external I/O.
+A deployment that has never enabled Nexus performs no discovery.
+
+Activation follows ordinary schedule reconciliation rather than the first
+business request. Until maintenance runs and discovery succeeds, calls report
+pending discovery through normal workflow errors. Maintenance also repairs a
+stopped discovery execution; no request-path startup coordinator is required.
 
 Removing the module removes its namespace and routes from newly built tenant
-runtimes. The ordinary schedule loader also removes that tenant's retirement
-reconciliation schedule. Shared discovery registrations are retained. The shared
-workflow keeps previous registrations, descriptions, and deadlines across worker
-restarts and continue-as-new. Recreating the discovery workflow clears those registrations;
-modules register their configuration again when loaded after a configuration
-change or worker restart. Other tenants' ordinary operations never depend on
-discovery or satellite health.
+runtimes. The ordinary schedule loader also removes that tenant's maintenance
+schedule. Shared discovery registrations are retained while the execution survives.
+Its state persists across worker restarts and continue-as-new, but ordinary
+dynamic dispatch requires the initiating tenant to keep Nexus configured. If that
+tenant opts out and discovery exits, another enabled tenant's maintenance can
+restart it. A fresh execution starts with an empty cache; each enabled tenant's
+maintenance registers its current services again. Other tenants' ordinary
+operations never depend on discovery or satellite health.
 Removing a tenant module does not retire a deployment service. Existing workflows
 retain their recorded results; later activities still require a configured module
 under the ordinary activity-dispatch rules.
@@ -115,12 +121,17 @@ Lookup uses an ordinary `nexus/lookup` activity, including from script workflows
 and the REPL. It checks the parsed tenant configuration before reading shared
 discovery state. Requests cannot enroll arbitrary endpoint/service pairs.
 
-Each service has a four-hour total discovery budget, including time waiting for
-an attempt slot. Attempts retry with exponential backoff capped at thirty seconds,
+Each service has a four-hour discovery retry budget, including time waiting for
+an attempt slot. The budget caps resources spent trying to discover an unavailable
+or misconfigured satellite; it is not a freshness limit on valid descriptions.
+A successful result processed at the budget boundary may still be cached, even
+if the workflow clock has reached the deadline. Discovery does not reject that
+result solely because its processing crossed the deadline.
+Attempts retry with exponential backoff capped at thirty seconds,
 with at most four concurrent attempts across the deployment. The discovery
 workflow issues bounded `__nro_describe` Nexus operations on the main worker,
-checking endpoint existence through a local activity first. These metadata
-operations create no business dependency. Caller cancellation cannot cancel shared
+checking endpoint existence through the ordinary Nexus endpoint-check activity
+first. These metadata operations create no business dependency. Caller cancellation cannot cancel shared
 discovery. Worker replacement resumes it from history, preserving cache state and
 retry deadlines. Continue-as-new carries registrations, cache entries,
 and retry deadlines into the next execution.
@@ -129,8 +140,9 @@ A missing, unreachable, or incorrectly implemented satellite does not prevent NR
 startup or unrelated workflow execution. Invalid local configuration still fails
 validation. While discovery is pending, calls return ordinary workflow errors
 explaining that the service has not been discovered in the current cache generation
-and may be unavailable or misconfigured. After four hours they report exhaustion.
-Repeated reads and calls do not restart an exhausted job.
+and may be unavailable or misconfigured. When the budget expires without an
+accepted successful result, discovery marks the service exhausted and stops
+attempting discovery. Repeated reads and calls do not restart an exhausted job.
 
 Successful descriptions remain cached until an explicit flush or recreation of
 the discovery workflow. Every business call observes shared discovery through an
@@ -196,9 +208,11 @@ background reconciliation settles them. They are not an exhaustive prediction of
 future calls. The retirement wait counts unsettled dependencies only for active
 tenants whose current configuration applies the `nexus` module. An empty `[modules.nexus]` table
 counts as enabled, independently of its service allowlist. Opted-out tenants do
-not hold up the wait. Their records remain unsettled; re-enabling Nexus makes
-those records eligible for reconciliation and the wait again. Planning still
-reports recorded dependencies, including records belonging to opted-out tenants.
+not hold up the wait. Opt-out does not itself settle their records or cancel
+reconciliation already in progress; that work can still terminate dependent runs
+and settle records. Re-enabling Nexus includes any remaining unsettled records
+in reconciliation and the wait again. Planning still reports recorded
+dependencies, including records belonging to opted-out tenants.
 
 Once an endpoint/service is removed, subsequent calls that need it can fail through
 the normal Nexus error or timeout paths. This includes historical workflows reset
@@ -238,35 +252,62 @@ token when applying:
 maestroctl nexus -deployment deployment.yaml -tenant TENANT_UUID -manifest nexus.toml -apply -accept-removals TOKEN -wait 5m
 ```
 
-Additions need no acceptance token. Repeating an identical revision is safe.
-Every changed inventory must have a higher revision, including rollbacks.
+Additions need no acceptance token. Repeating an identical revision is safe while
+it remains the latest accepted revision. Every changed inventory must have a
+higher revision, including rollbacks.
 Module loading never publishes the deployment catalog, and a stale NRO replica
 cannot restore an older catalog. The acceptance token binds both the proposed
 catalog and its predecessor revision; a concurrent deployment invalidates the plan.
 
 For additions, provision the endpoint and handlers before publishing availability.
-For removals, publish the accepted retirement **before** deleting the endpoint
-or stopping a removed handler. Use `-wait` and wait for it to succeed before
-deregistering the satellite. Without `-wait`, a successful apply confirms only
-that the catalog was accepted; dependent runs can still be pending reconciliation.
-A timeout means retirement remains pending: keep the registration and retry the
-identical apply command. The durable state continues reconciling while the caller
-is disconnected. The wait covers the Nexus-enabled tenants described above;
-it does not prove that every historical or opted-out run has stopped using a service.
+For removals, publish the accepted retirement **before** stopping a removed
+handler. Confirm retirement completion with `-wait` or the status endpoint below
+before stopping it. Without `-wait`, a successful apply confirms only that the
+catalog was accepted; dependent runs can still be pending reconciliation.
+The wait covers the Nexus-enabled tenants described above; it does not prove
+that every historical or opted-out run has stopped using a service.
 
-The Nexus module declares a tenant-owned reconciliation schedule through the
-ordinary `ScheduleSpecs` interface. Each scheduled workflow checks only its own
-tenant and Temporal namespace, including closed dependencies on services that
+Retiring one service does not authorize deleting its shared endpoint or stopping
+a worker that serves other available services. For example, retiring `E/A` leaves
+`E/B` available. Stop only the retired handler; keep the endpoint and shared
+worker running for `B`. Deregister an endpoint only after all services using it
+have been retired and their retirement waits have completed. Check the current
+catalog before removal, including any services reintroduced by later revisions.
+
+A wait timeout means the command could not confirm completion within that time.
+Keep the handler available; durable reconciliation continues while the caller
+is disconnected. Retry the identical apply command only while its revision
+remains the latest accepted revision. After a newer revision is accepted, that
+retry returns `revision_conflict` before waiting.
+
+To check a previously accepted retirement after a newer revision, poll
+`GET /api/v1/nexus/retirements/REVISION` with the known accepted retirement
+revision. Use the same Site Admin authentication and select a currently
+Nexus-enabled routing tenant with the `X-Tenant-UUID` header. The response
+`{"outstanding":0}` confirms that no unsettled dependencies counted by the
+retirement wait remain for retirements through that revision. This query works
+independently of the latest catalog revision. Keep the handler available until
+that count reaches zero. Do not republish an old inventory under a new revision
+just to wait; that would change the current inventory.
+
+The Nexus module declares a tenant-owned maintenance schedule through the
+ordinary `ScheduleSpecs` interface. Each scheduled workflow registers its tenant's
+services with shared discovery and reconciles retirement dependencies only in its
+own tenant and Temporal namespace, including closed dependencies on services that
 remain available. It runs every minute, with the scheduler's normal jitter and
 no overlapping runs for the same tenant. Schedules persist through NRO restarts
 and do not require a new Nexus call to resume work.
 
 The loader reconciles schedule creation and deletion on its normal three-minute
-cycle. Removing Nexus opts the tenant out of automatic retirement handling; its
-existing workflows may fail or time out when a retired satellite disappears.
-Re-enabling the module recreates its schedule and resumes processing retained
-dependencies. Keep a Nexus-enabled tenant for administrative routing while
-operating the deployment-wide catalog.
+cycle. Removing Nexus eventually removes the tenant's maintenance schedule.
+Schedule deletion does not cancel work already running, and reconciliation does
+not recheck current configuration before each dependency. In-flight reconciliation
+can therefore still terminate runs and settle records after opt-out; the loader
+cycle is not a deadline for that work to stop. Later activity dispatch follows
+the ordinary module configuration rules. Existing workflows may fail or time out
+when a retired satellite disappears. Re-enabling the module recreates its schedule
+and resumes processing retained unsettled dependencies. Keep a Nexus-enabled
+tenant for administrative routing while operating the deployment-wide catalog.
 
 ## Replay compatibility
 

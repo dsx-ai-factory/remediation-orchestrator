@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,8 +28,8 @@ func discoveryEnvironment(t *testing.T) *testsuite.TestWorkflowEnvironment {
 	t.Helper()
 	var suite testsuite.WorkflowTestSuite
 	env := suite.NewTestWorkflowEnvironment()
-	env.RegisterActivityWithOptions(func(context.Context, string) error { return nil }, activity.RegisterOptions{Name: "checkDiscoveryEndpoint"})
-	env.OnActivity("checkDiscoveryEndpoint", mock.Anything, mock.Anything).Return(nil)
+	env.RegisterActivityWithOptions(checkEndpoint, activity.RegisterOptions{Name: "nexus/check_endpoint"})
+	env.OnActivity("nexus/check_endpoint", mock.Anything, mock.Anything).Return(&checkEndpointResult{}, nil)
 	return env
 }
 
@@ -96,7 +97,7 @@ func TestDiscoverySharesRegistrationsAndFlushes(t *testing.T) {
 func TestDiscoveryFlushFencesAnInFlightAttempt(t *testing.T) {
 	env := discoveryEnvironment(t)
 	var attempts atomic.Int32
-	env.SetOnLocalActivityStartedListener(func(*activity.Info, context.Context, []any) { attempts.Add(1) })
+	env.SetOnActivityStartedListener(func(*activity.Info, context.Context, converter.EncodedValues) { attempts.Add(1) })
 	svc := nexuslifecycle.Service{Endpoint: "satellite", Name: "inventory"}
 	mockDiscovery(env, svc.Name, "old", 3*time.Second)
 	mockDiscovery(env, svc.Name, "new", 0)
@@ -165,7 +166,7 @@ func TestDiscoveryCarriesCacheAndDeadlinesAcrossContinueAsNew(t *testing.T) {
 	if err := converter.GetDefaultDataConverter().FromPayloads(continued.Input, &next); err != nil {
 		t.Fatal(err)
 	}
-	if next.Generation != 2 || len(next.Services) != 1 || !next.Services[0].Result.Ready || !next.Services[0].Deadline.Equal(state.Services[0].Deadline) {
+	if next.Generation != state.Generation || len(next.Services) != 1 || next.Services[0].Service != state.Services[0].Service || !reflect.DeepEqual(next.Services[0].Result, state.Services[0].Result) || !next.Services[0].Deadline.Equal(state.Services[0].Deadline) {
 		t.Fatalf("lost discovery state: %+v", next)
 	}
 }

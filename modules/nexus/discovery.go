@@ -4,7 +4,10 @@
 package nexus
 
 import (
+	"errors"
 	"time"
+
+	"go.temporal.io/sdk/temporal"
 
 	"go.temporal.io/sdk/workflow"
 
@@ -50,10 +53,11 @@ type discoveryCompletion struct {
 	Err         error
 }
 
-// discoveryWorkflow is explicitly global and only started by a live Nexus module.
-// State survives worker replacement and continue-as-new. No tenant config is read
-// by the workflow: opted-in modules supply their already parsed registrations.
-func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
+// discoveryWorkflow shares one ID across tenants and is started by Nexus maintenance.
+// Ordinary module loading registers its handler. Maintenance supplies resolved
+// registrations; state survives worker replacement and continue-as-new while the
+// initiating tenant can still load Nexus. A fresh execution rediscovers its cache.
+func discoveryWorkflow(ctx workflow.Context, state discoveryState) (*struct{}, error) {
 	if err := workflow.SetQueryHandler(ctx, discoveryQueryName, func(in discoveryQuery) (discoveryReply, error) {
 		out := discoveryReply{}
 		for _, entry := range state.Services {
@@ -65,7 +69,7 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
 		}
 		return out, nil
 	}); err != nil {
-		return err
+		return nil, err
 	}
 	registrations := workflow.GetSignalChannel(ctx, discoveryRegister)
 	flushes := workflow.GetSignalChannel(ctx, discoveryFlush)
@@ -99,6 +103,7 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
 			state.Services[i].Delay = time.Second
 		}
 	}
+	var dispatchErr error
 	for {
 		// Drain accepted signals before carrying state into a new execution.
 		var services []nexuslifecycle.Service
@@ -116,7 +121,7 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
 				}
 			}
 			if len(running) == 0 {
-				return workflow.NewContinueAsNewError(ctx, DiscoveryWorkflowID, state)
+				return nil, workflow.NewContinueAsNewError(ctx, DiscoveryWorkflowID, state)
 			}
 		}
 		now := workflow.Now(ctx)
@@ -172,10 +177,22 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
 			if done.Generation != state.Generation || rotate {
 				return
 			}
+			// A removed or unavailable initiating tenant cannot dispatch module
+			// activities. Exit normally so another tenant's maintenance can restart
+			// discovery, rather than exhausting every service's retry budget.
+			if app, ok := errors.AsType[*temporal.ApplicationError](done.Err); ok {
+				switch app.Type() {
+				case "DynamicActivityRouting", "DynamicActivityTenantFetch", "DynamicActivityTenantContext":
+					dispatchErr = done.Err
+					return
+				}
+			}
 			entry := &state.Services[done.Index]
 			if entry.Result.Exhausted {
 				return
 			}
+			// The budget bounds retry work, not the freshness of a valid result.
+			// Accept success at the deadline boundary unless already exhausted.
 			if done.Err == nil {
 				entry.Result = nexusdiscovery.LookupResult{Ready: true, Description: done.Description}
 			} else {
@@ -189,8 +206,11 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) error {
 		}
 		selector.Select(ctx)
 		cancelTimer()
+		if dispatchErr != nil {
+			return nil, dispatchErr
+		}
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return nil, ctx.Err()
 		}
 	}
 }

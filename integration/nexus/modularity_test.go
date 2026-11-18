@@ -10,7 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
+	"go.temporal.io/sdk/converter"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nexus"
 	"go.temporal.io/api/serviceerror"
@@ -106,6 +111,9 @@ register_workflow(run)
 `, broken.String()); err != nil {
 		t.Fatal(err)
 	}
+	if err := env.MaintainNexus(t.Context(), broken.String()); err != nil {
+		t.Fatal(err)
+	}
 	run := env.RunWorkflow("broken.star", "run", nil, WithTenantUUID(broken.String()))
 	if err := run.Get(t.Context(), nil); err != nil {
 		t.Fatal(err)
@@ -125,6 +133,7 @@ register_workflow(run)
 		t.Fatal(err)
 	}
 	ordinary(plain.String(), "outage")
+	ordinary(broken.String(), "nexus-enabled-outage")
 
 	env.upsertTestTenantWithConfig(broken, "nexus-broken", "")
 	nextConfig, nextErr := env.TenantManager.GetDynamicConfigSnapshot(t.Context(), broken.String())
@@ -168,5 +177,77 @@ services=[{endpoint="{env:NRO_NEXUS_MODULE_ENDPOINT}",name="{env:NRO_NEXUS_MODUL
 	}
 	if err := env.RunWorkflow("placeholder.star", "run", nil, WithTenantUUID(id.String())).Get(t.Context(), nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestNexusMaintenanceSharesAndRestartsDiscovery exercises ordinary tenant dispatch,
+// including starting a fresh cache after the initiating tenant removes Nexus.
+func TestNexusMaintenanceSharesAndRestartsDiscovery(t *testing.T) {
+	env := NewTestEnvironment(t, WithDynamicModuleLoading())
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	a, b := env.CreateTestTenant("discovery-a"), env.CreateTestTenant("discovery-b")
+	var describes atomic.Int32
+	endpoint := serveNexus(t, env, "maintenance", func(w sdkworker.Worker) {
+		service := nexusrpc.NewService("inventory")
+		service.MustRegister(nexusrpc.NewSyncOperation(nexusdiscovery.Operation, func(context.Context, nexusrpc.NoValue, nexusrpc.StartOperationOptions) (nexusdiscovery.Description, error) {
+			describes.Add(1)
+			return nexusdiscovery.Description{ProtocolVersion: 1, Service: "inventory", Methods: []string{"ping"}}, nil
+		}))
+		w.RegisterNexusService(service)
+	})
+	cfg := fmt.Sprintf("[modules.nexus]\nservices=[{endpoint=%q,name=\"inventory\"}]\n", endpoint)
+	env.upsertTestTenantWithConfig(a, "discovery-a", cfg)
+	env.upsertTestTenantWithConfig(b, "discovery-b", cfg)
+	tc := env.TemporalService.GetClient()
+	wait := func(id string) string {
+		t.Helper()
+		if _, err := env.WaitForNexusDiscovery(ctx, id, endpoint, "inventory"); err != nil {
+			t.Fatal(err)
+		}
+		desc, err := tc.DescribeWorkflowExecution(ctx, nexus.DiscoveryWorkflowID, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return desc.WorkflowExecutionInfo.Execution.RunId
+	}
+	first := wait(a.String())
+	if second := wait(b.String()); second != first || describes.Load() != 1 {
+		t.Fatalf("discovery not shared: first=%s second=%s describes=%d", first, second, describes.Load())
+	}
+	env.upsertTestTenantWithConfig(a, "discovery-a", "")
+	// Rediscovery must use ordinary activity dispatch and notice that the
+	// initiating tenant no longer has a Nexus module. Maintenance can then
+	// restart discovery from a tenant that still enables it.
+	if err := tc.SignalWorkflow(ctx, nexus.DiscoveryWorkflowID, first, "flush", struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.GetWorkflow(ctx, nexus.DiscoveryWorkflowID, first).Get(ctx, nil); err == nil || !strings.Contains(err.Error(), "DynamicActivityRouting") {
+		t.Fatalf("discovery did not exit after its tenant removed Nexus: %v", err)
+	}
+	second := wait(b.String())
+	if second == first || describes.Load() != 2 {
+		t.Fatalf("discovery did not restart: run=%s describes=%d", second, describes.Load())
+	}
+	events := tc.GetWorkflowHistory(ctx, nexus.DiscoveryWorkflowID, second, false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	var loadedTenant string
+	for events.HasNext() {
+		event, err := events.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if event.GetWorkflowTaskFailedEventAttributes() != nil {
+			t.Fatalf("discovery failed a workflow task: %v", event)
+		}
+		if scheduled := event.GetActivityTaskScheduledEventAttributes(); scheduled != nil && scheduled.ActivityType.Name == moduleloader.DynamicConfigActivityName {
+			var input struct{ TenantID string }
+			if err := converter.GetDefaultDataConverter().FromPayloads(scheduled.Input, &input); err != nil {
+				t.Fatal(err)
+			}
+			loadedTenant = input.TenantID
+		}
+	}
+	if loadedTenant != b.String() {
+		t.Fatalf("discovery did not use ordinary tenant module loading: tenant=%q", loadedTenant)
 	}
 }

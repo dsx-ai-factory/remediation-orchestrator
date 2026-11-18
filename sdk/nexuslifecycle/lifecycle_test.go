@@ -454,7 +454,8 @@ func TestReconcileRotatesBatchesAcrossRestartsAndPrioritizesRetirement(t *testin
 	if len(f.described) != 4 || len(f.terminated) != 0 {
 		t.Fatalf("described=%+v terminated=%v", f.described, f.terminated)
 	}
-	acquire(t, s, tenantB, other, "new-active")
+	acquire(t, s, tenantA, other, "new-active")
+	f.states["new-active"] = enums.WORKFLOW_EXECUTION_STATUS_RUNNING
 	c.Revision = 2
 	c.Description = "retire inventory"
 	c.Services = []Service{other}

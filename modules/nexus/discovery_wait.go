@@ -6,6 +6,7 @@ package nexus
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"go.temporal.io/api/enums/v1"
@@ -20,6 +21,13 @@ func queryDiscovery(ctx context.Context, tc client.Client, in discoveryQuery) (d
 	var out discoveryReply
 	value, err := tc.QueryWorkflowWithOptions(ctx, &client.QueryWorkflowWithOptionsRequest{WorkflowID: DiscoveryWorkflowID, QueryType: discoveryQueryName, Args: []any{in}, QueryRejectCondition: enums.QUERY_REJECT_CONDITION_NOT_OPEN})
 	if err != nil {
+		// Dynamic dispatch fetches tenant config before installing module query handlers.
+		// Only this SDK response means initialization is still pending; other query
+		// failures must remain visible to callers.
+		var failed *serviceerror.QueryFailed
+		if errors.As(err, &failed) && strings.HasPrefix(failed.Message, "unknown queryType "+discoveryQueryName+".") {
+			return out, serviceerror.NewNotFound("Nexus discovery is initializing")
+		}
 		return out, err
 	}
 	if value.QueryRejected != nil {
@@ -29,7 +37,8 @@ func queryDiscovery(ctx context.Context, tc client.Client, in discoveryQuery) (d
 	return out, err
 }
 
-// WaitForDiscovery only observes registrations supplied by live modules.
+// WaitForDiscovery waits for services registered by tenant maintenance.
+// It observes shared discovery without starting it or registering services.
 func WaitForDiscovery(ctx context.Context, tc client.Client, in nexusdiscovery.LookupRequest) (nexusdiscovery.ServiceDescription, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
@@ -37,6 +46,9 @@ func WaitForDiscovery(ctx context.Context, tc client.Client, in nexusdiscovery.L
 		out, err := queryDiscovery(ctx, tc, discoveryQuery{Service: nexuslifecycle.Service{Endpoint: in.Endpoint, Name: in.Service}})
 		var missing *serviceerror.NotFound
 		if err != nil && !errors.As(err, &missing) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nexusdiscovery.ServiceDescription{}, ctxErr
+			}
 			return nexusdiscovery.ServiceDescription{}, err
 		}
 		if err == nil && out.Result.Ready {

@@ -11,11 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
 func TestNexusFlushCommandUsesAuthenticatedAPI(t *testing.T) {
-	posts := 0
+	var posts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer nexus-admin" {
 			t.Error("missing deployment authentication")
@@ -26,7 +27,7 @@ func TestNexusFlushCommandUsesAuthenticatedAPI(t *testing.T) {
 		if r.ContentLength != 0 {
 			t.Errorf("flush request should have no payload, got length %d", r.ContentLength)
 		}
-		posts++
+		posts.Add(1)
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = fmt.Fprintln(w, "{}")
 	}))
@@ -48,17 +49,17 @@ func TestNexusFlushCommandUsesAuthenticatedAPI(t *testing.T) {
 			t.Fatalf("output=%s", stdout.String())
 		}
 	}
-	if posts != 2 {
-		t.Fatalf("POST count=%d", posts)
+	if got := posts.Load(); got != 2 {
+		t.Fatalf("POST count=%d", got)
 	}
 }
 
 func TestNexusFlushCommandReportsUnconfirmedFlush(t *testing.T) {
 	for _, lost := range []bool{false, true} {
 		t.Run(fmt.Sprintf("lost-acknowledgment=%t", lost), func(t *testing.T) {
-			posts := 0
+			var posts atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				posts++
+				posts.Add(1)
 				if lost {
 					conn, _, err := w.(http.Hijacker).Hijack()
 					if err != nil {
@@ -80,23 +81,28 @@ func TestNexusFlushCommandReportsUnconfirmedFlush(t *testing.T) {
 			}
 			var stdout, stderr bytes.Buffer
 			err := run(t.Context(), []string{"nexus", "flush-discovery", "-deployment", path}, &stdout, &stderr)
-			if err == nil || !strings.Contains(err.Error(), "could not confirm") || (!lost && !strings.Contains(err.Error(), "503")) || stdout.Len() != 0 || posts != 1 {
-				t.Fatalf("error=%v output=%s POST count=%d", err, stdout.String(), posts)
+			gotPosts := posts.Load()
+			if err == nil || !strings.Contains(err.Error(), "could not confirm") || (!lost && !strings.Contains(err.Error(), "503")) || stdout.Len() != 0 || gotPosts != 1 {
+				t.Fatalf("error=%v output=%s POST count=%d", err, stdout.String(), gotPosts)
 			}
 		})
 	}
 }
 
 func TestNexusFlushCommandValidatesArguments(t *testing.T) {
-	for _, args := range [][]string{
-		{"nexus", "flush-discovery"},
-		{"nexus", "flush-discovery", "-deployment", "unused", "-timeout", "-1s"},
-		{"nexus", "flush-discovery", "-deployment", "unused", "-request-id", "bad"},
+	for _, tc := range []struct {
+		args      []string
+		wantError string
+	}{
+		{[]string{"nexus", "flush-discovery"}, "requires -deployment"},
+		{[]string{"nexus", "flush-discovery", "-deployment", "unused", "-timeout", "-1s"}, "nonnegative -timeout"},
+		{[]string{"nexus", "flush-discovery", "-deployment", "unused", "-request-id", "bad"}, "request-id"},
 	} {
-		t.Run(fmt.Sprint(args), func(t *testing.T) {
+		t.Run(fmt.Sprint(tc.args), func(t *testing.T) {
 			var out, stderr bytes.Buffer
-			if err := run(t.Context(), args, &out, &stderr); err == nil {
-				t.Fatal("invalid command accepted")
+			err := run(t.Context(), tc.args, &out, &stderr)
+			if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("error=%v; want %q", err, tc.wantError)
 			}
 		})
 	}

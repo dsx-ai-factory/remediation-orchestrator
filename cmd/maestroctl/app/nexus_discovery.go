@@ -53,7 +53,7 @@ func newNexusFlushCommand(stdout, stderr io.Writer, client *http.Client) *ffcli.
 				subject: "Nexus discovery", operation: "flush", method: http.MethodPost, successStatus: http.StatusAccepted, endpoint: endpoint, auth: connection.auth,
 			})
 			if err != nil {
-				return fmt.Errorf("could not confirm Nexus discovery flush; try again later: %w", err)
+				return fmt.Errorf("could not confirm Nexus discovery flush: %w", err)
 			}
 			_, err = fmt.Fprintln(stdout, "Nexus discovery flush accepted.")
 			return err

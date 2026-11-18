@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -946,8 +947,8 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 				t.Fatalf("removal report includes closed runs: %+v", plan)
 			}
 			nexusAPIRequest(t, ctx, env, http.MethodPut, "/api/v1/nexus/catalog", nexuslifecycle.ApplyRequest{Catalog: catalog, Acceptance: plan.Acceptance}, &plan)
-			if err := store.Acquire(ctx, a, selected, nexuslifecycle.Execution{Namespace: env.TemporalService.GetNamespace(), WorkflowID: "new", RunID: "new"}); err == nil {
-				t.Fatal("retired service still admitted calls")
+			if err := store.Acquire(ctx, a, selected, nexuslifecycle.Execution{Namespace: env.TemporalService.GetNamespace(), WorkflowID: "new", RunID: "new"}); !errors.Is(err, nexuslifecycle.ErrUnavailable) {
+				t.Fatalf("retired-service admission error=%v; want ErrUnavailable", err)
 			}
 			queue := env.TemporalWorker.TaskQueue()
 			if withRestart {
@@ -1236,7 +1237,7 @@ func TestNexusStaticDefaultTenantDiscoveryAndOfflineReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Exercise the ordinary default-tenant startup wiring, without replacing the
+	// Exercise default-tenant maintenance and discovery, without replacing the
 	// module or registering discovery services directly.
 	var flush struct{}
 	nexusAPIRequest(t, ctx, env, http.MethodPost, "/api/v1/nexus/discovery/flush", nil, &flush)

@@ -73,12 +73,15 @@ func TestWaitForDiscoveryPollsMissingAndPendingUntilReady(t *testing.T) {
 		if calls == 1 {
 			return nil, serviceerror.NewNotFound("not registered yet")
 		}
-		return &client.QueryWorkflowWithOptionsResponse{QueryResult: discoveryWaitValue{reply: discoveryReply{Registered: true, Result: nexusdiscovery.LookupResult{Ready: calls >= 3, Description: want}}}}, nil
+		if calls == 2 {
+			return nil, serviceerror.NewQueryFailed("unknown queryType discovery. KnownQueryTypes=[__stack_trace]")
+		}
+		return &client.QueryWorkflowWithOptionsResponse{QueryResult: discoveryWaitValue{reply: discoveryReply{Registered: true, Result: nexusdiscovery.LookupResult{Ready: calls >= 4, Description: want}}}}, nil
 	}}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	out, err := WaitForDiscovery(ctx, tc, nexusdiscovery.LookupRequest{Endpoint: "satellite", Service: "inventory"})
-	if err != nil || calls != 3 || out.Endpoint != "satellite" || out.Service != want.Service || out.ProtocolVersion != want.ProtocolVersion || len(out.Methods) != 1 || out.Methods[0] != "reserve" {
+	if err != nil || calls != 4 || out.Endpoint != "satellite" || out.Service != want.Service || out.ProtocolVersion != want.ProtocolVersion || len(out.Methods) != 1 || out.Methods[0] != "reserve" {
 		t.Fatalf("description=%+v error=%v calls=%d", out, err, calls)
 	}
 }
@@ -100,5 +103,14 @@ func TestDiscoveryLookupRejectsStoppedCoordinator(t *testing.T) {
 	var missing *serviceerror.NotFound
 	if !errors.As(err, &missing) {
 		t.Fatalf("closed discovery was not eligible for recreation: %v", err)
+	}
+}
+
+func TestWaitForDiscoveryDoesNotHideQueryHandlerFailures(t *testing.T) {
+	want := serviceerror.NewQueryFailed("invalid discovery request")
+	tc := discoveryWaitClient{query: func() (*client.QueryWorkflowWithOptionsResponse, error) { return nil, want }}
+	_, err := WaitForDiscovery(t.Context(), tc, nexusdiscovery.LookupRequest{})
+	if !errors.Is(err, want) {
+		t.Fatalf("query failure=%v", err)
 	}
 }

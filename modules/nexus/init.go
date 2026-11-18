@@ -6,6 +6,7 @@ package nexus
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/internal/nexusidentity"
@@ -16,6 +17,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/worker"
+	"go.temporal.io/api/serviceerror"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/interceptor"
 )
@@ -43,17 +45,19 @@ func init() {
 				return out, nil
 			}
 			observed, err := queryDiscovery(ctx, activity.GetClient(ctx), discoveryQuery{Service: nexuslifecycle.Service{Endpoint: in.Endpoint, Name: in.Service}})
-			if err != nil {
+			var missing *serviceerror.NotFound
+			if err != nil && !errors.As(err, &missing) {
 				return nil, err
 			}
 			out.LookupResult = observed.Result
 			return out, nil
 		}, temporalutil.Timeout{StartToClose: 5 * time.Second, ScheduleToClose: 10 * time.Second})
+		w.RegisterWorkflow(DiscoveryWorkflowID, discoveryWorkflow)
+		m.registerMaintenance(w, infra.Pool)
 		nexuslifecycle.Register(w, nexuslifecycle.Store{Pool: infra.Pool})
 		return m, nil
 	})
 	modules.RegisterModuleDescriptor("nexus", modules.ModuleRegistration{
-		GlobalPersistentWorkflows: []temporalutil.PersistentWorkflowSpec{{RegisterOnly: true, WorkflowID: DiscoveryWorkflowID, WorkflowName: DiscoveryWorkflowID, Workflow: discoveryWorkflow}},
 		ParseConfig: func(raw json.RawMessage) (modules.ModuleConfig, error) {
 			var cfg ModuleConfig
 			if err := json.Unmarshal(raw, &cfg); err != nil {
@@ -72,20 +76,4 @@ func (m *Module) RegisterAuthorizedRoutes(mux *authz.AuthorizedMux) {
 	infra := m.dependencies.infra
 	(&discoveryAdmin{logger: infra.Logger}).RegisterRoutes(mux)
 	nexuslifecycle.NewServer(infra.Logger, nexuslifecycle.Store{Pool: infra.Pool}).RegisterRoutes(mux)
-}
-
-// PersistentWorkflowSpecs declares discovery startup and registration for live
-// module loading. Returning this declaration performs no I/O; constructors and
-// metadata/replay builds remain passive.
-func (m *Module) PersistentWorkflowSpecs() []temporalutil.PersistentWorkflowSpec {
-	if m.dependencies == nil {
-		return nil
-	}
-	return []temporalutil.PersistentWorkflowSpec{{
-		StartOnDynamicLoad:   true,
-		WorkflowID:           DiscoveryWorkflowID,
-		WorkflowName:         DiscoveryWorkflowID,
-		StartArgs:            []any{discoveryState{InitialServices: m.policy.Services}},
-		AlreadyStartedSignal: &temporalutil.PersistentWorkflowSignal{Name: discoveryRegister, Arg: m.policy.Services},
-	}}
 }

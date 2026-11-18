@@ -179,10 +179,3 @@ func TestStartOrSignalPersistentWorkflowWrapsSignalError(t *testing.T) {
 		t.Fatalf("error = %q, want workflow ID context", err.Error())
 	}
 }
-
-func TestRegistrationOnlyPersistentWorkflowDoesNotStartOrSignal(t *testing.T) {
-	// A nil client makes any attempted start/signal fail immediately.
-	if err := StartOrSignalGlobalPersistentWorkflow(t.Context(), nil, "queue", PersistentWorkflowSpec{RegisterOnly: true}); err != nil {
-		t.Fatal(err)
-	}
-}

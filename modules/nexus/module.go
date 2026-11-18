@@ -4,8 +4,8 @@
 // Package nexus lets a script call a Temporal Nexus operation served by a
 // process outside Remediation Orchestrator.
 //
-// Tenant configuration controls which services a script may call. Live module
-// loading starts one shared discovery workflow on the main worker.
+// Tenant configuration controls which services a script may call. Tenant
+// maintenance starts and repairs one shared discovery workflow on the main worker.
 // It retains registrations and successful descriptions across worker replacement.
 // A flush clears descriptions and restarts each service's four-hour retry budget.
 //
@@ -62,7 +62,7 @@ type Module struct {
 }
 
 // Construction registers bindings and activities without starting background work.
-// Live loaders apply the module's persistent workflow declarations.
+// The module's scheduled maintenance starts and repairs shared discovery.
 func newModule(w worker.Worker, cfg nexuslifecycle.TenantConfig) *Module {
 	cfg.Services = slices.Clone(cfg.Services)
 	policy := &cfg
@@ -227,8 +227,10 @@ func (m *Module) call(ctx workflow.Context, in callArgs) (result string, retErr 
 	// Names become metric labels only after configuration/interface validation.
 	metricArgs := callArgs{Endpoint: "unknown_endpoint", Service: "unknown_service"}
 	metricOperation := nexusdiscovery.UnknownOperation
-	var elapsed time.Duration
-	defer func() { recordCall(ctx, metricArgs, metricOperation, retErr, elapsed) }()
+	started := workflow.Now(ctx)
+	defer func() {
+		recordCall(ctx, metricArgs, metricOperation, retErr, workflow.Now(ctx).Sub(started))
+	}()
 
 	st := stateOf(ctx)
 	svc := nexuslifecycle.Service{Endpoint: in.Endpoint, Name: in.Service}
@@ -290,7 +292,6 @@ func (m *Module) call(ctx workflow.Context, in callArgs) (result string, retErr 
 	// The payload is handed back as JSON text for json.decode, which keeps an
 	// integer an int. Decoding into `any` here would turn every number into a
 	// float, so a count of 4 would reach the script as 4.0.
-	started := workflow.Now(ctx)
 	var raw jsontext.Value
 	err = workflow.Await(ctx, future.IsReady)
 	if err == nil {
@@ -303,7 +304,6 @@ func (m *Module) call(ctx workflow.Context, in callArgs) (result string, retErr 
 		defer cancel()
 		_, _ = workflow.AwaitWithTimeout(cleanupCtx, time.Second, future.IsReady)
 	}
-	elapsed = workflow.Now(ctx).Sub(started)
 	if err != nil {
 		// Preserve the underlying failure without the SDK wrapper's duplicate
 		// endpoint and operation details; the error below adds that context.

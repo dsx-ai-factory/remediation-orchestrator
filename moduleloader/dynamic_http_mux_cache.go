@@ -10,14 +10,12 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/router"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
 type dynamicMuxCacheEntry struct {
-	persistent *dynamicPersistentWorkflows
-	mux        *http.ServeMux
-	setter     func(ctx context.Context, enabled bool, updatedBy string) error
+	mux    *http.ServeMux
+	setter func(ctx context.Context, enabled bool, updatedBy string) error
 }
 
 // DynamicHTTPMuxBuilder resolves a tenant ID to the HTTP mux for its active config.
@@ -38,8 +36,6 @@ func NewTenantMuxResolver(builder DynamicHTTPMuxBuilder) router.TenantMuxResolve
 }
 
 // NewCachedDynamicHTTPMuxBuilder caches route registration by stable config identity.
-// Live Temporal contexts also apply opted-in persistent-workflow declarations;
-// builds without a dispatch context leave those declarations pending.
 // It also returns a DynamicMaintenanceModeSetterLookup for retrieving per-tenant setters.
 func NewCachedDynamicHTTPMuxBuilder(logger *slog.Logger, getter DynamicConfigGetter, infra ModuleInfra, opts ...DynamicDefinitionOption) (DynamicHTTPMuxBuilder, DynamicMaintenanceModeSetterLookup) {
 	cache := newConfigRefCache[*dynamicMuxCacheEntry]()
@@ -62,13 +58,10 @@ func NewCachedDynamicHTTPMuxBuilder(logger *slog.Logger, getter DynamicConfigGet
 				return nil, buildErr
 			}
 			skipped = result.skipped
-			return &dynamicMuxCacheEntry{persistent: result.persistent, mux: result.Mux, setter: result.MaintenanceModeSetter}, nil
+			return &dynamicMuxCacheEntry{mux: result.Mux, setter: result.MaintenanceModeSetter}, nil
 		})
 		if err != nil {
 			return nil, err
-		}
-		if runtime, ok := temporalutil.WorkflowDispatchContextFromContext(ctx); ok {
-			entry.persistent.apply(ctx, runtime.Client, runtime.TaskQueue, logger)
 		}
 		// Only the build that lands in the cache reports, so a config version
 		// counts once however many first requests race to build it.

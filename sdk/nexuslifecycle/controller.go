@@ -24,7 +24,7 @@ import (
 const (
 	// AcquireActivity is the durable activity name recorded for dependency admission.
 	AcquireActivity = "nexus/acquire"
-	// ReconcileWorkflow is the tenant module workflow used by ScheduleSpecs.
+	// ReconcileWorkflow reconciles one tenant without running discovery maintenance.
 	ReconcileWorkflow = "nexus/reconcile"
 	// ScheduleID is the logical ID of each tenant's reconciliation schedule.
 	ScheduleID = "nexus_lifecycle_reconcile"
@@ -79,6 +79,8 @@ type TemporalClient interface {
 // Discovery failures and service connectivity never trigger termination.
 // It processes up to 1000 records, returning the number settled and any joined
 // per-record errors; failed records remain eligible for a later attempt.
+// Reconciliation already running can finish after tenant opt-out; it does not
+// recheck current module configuration before each record.
 func Reconcile(ctx context.Context, s Store, c TemporalClient, namespace, tenantUUID string) (int, error) {
 	return reconcileBatch(ctx, s, c, namespace, tenantUUID, 1000)
 }
@@ -132,7 +134,7 @@ func reconcileBatch(ctx context.Context, s Store, c TemporalClient, namespace, t
 	return count, errors.Join(errs...)
 }
 
-// Register installs the tenant module's admission and scheduled reconciliation handlers.
+// Register installs the tenant module's admission and standalone reconciliation handlers.
 // Reconciliation uses the activity's tenant and namespace, never workflow arguments.
 func Register(w worker.Worker, s Store) {
 	w.RegisterActivity(AcquireActivity, func(ctx context.Context, in AcquireArgs) (*AcquireResult, error) { return Acquire(ctx, s, in) })

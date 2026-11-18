@@ -6,45 +6,41 @@ package nexus
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/neilotoole/slogt"
 	nexusrpc "github.com/nexus-rpc/sdk-go/nexus"
 	"github.com/stretchr/testify/mock"
-	"go.temporal.io/api/operatorservice/v1"
-	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/activity"
 	temporallog "go.temporal.io/sdk/log"
 	"go.temporal.io/sdk/testsuite"
-	"google.golang.org/grpc"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
 )
 
-type endpointClient struct {
-	client.Client
-	operator operatorservice.OperatorServiceClient
-}
-
-func (c endpointClient) OperatorService() operatorservice.OperatorServiceClient { return c.operator }
-
-type missingEndpointOperator struct {
-	operatorservice.OperatorServiceClient
-	err error
-}
-
-func (o missingEndpointOperator) ListNexusEndpoints(context.Context, *operatorservice.ListNexusEndpointsRequest, ...grpc.CallOption) (*operatorservice.ListNexusEndpointsResponse, error) {
-	return &operatorservice.ListNexusEndpointsResponse{}, o.err
-}
-
 func TestDiscoveryRejectsMissingOrInaccessibleEndpoints(t *testing.T) {
-	unavailable := errors.New("operator unavailable")
-	for _, cause := range []error{nil, unavailable} {
-		c := endpointClient{operator: missingEndpointOperator{err: cause}}
-		err := validateEndpoint(t.Context(), c, "missing")
-		if err == nil || (cause == nil && !strings.Contains(err.Error(), "does not exist")) || (cause != nil && !errors.Is(err, cause)) {
-			t.Fatalf("cause=%v load error=%v", cause, err)
-		}
+	for _, inaccessible := range []bool{false, true} {
+		t.Run(fmt.Sprint(inaccessible), func(t *testing.T) {
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			env.RegisterActivityWithOptions(checkEndpoint, activity.RegisterOptions{Name: "nexus/check_endpoint"})
+			if inaccessible {
+				env.OnActivity("nexus/check_endpoint", mock.Anything, mock.Anything).Return((*checkEndpointResult)(nil), errors.New("operator unavailable"))
+			} else {
+				env.OnActivity("nexus/check_endpoint", mock.Anything, mock.Anything).Return(&checkEndpointResult{Missing: true}, nil)
+			}
+			env.ExecuteWorkflow(discoverService, "missing", "inventory")
+			want := "does not exist"
+			if inaccessible {
+				want = "operator unavailable"
+			}
+			if err := env.GetWorkflowError(); err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("discovery error=%v", err)
+			}
+			env.AssertExpectations(t)
+		})
 	}
 }
 
@@ -71,8 +67,8 @@ func TestDiscoveryValidatesRepliesAndPropagatesServiceFailures(t *testing.T) {
 				}
 				return tc.description, nil
 			}))
-			env.RegisterActivity(checkDiscoveryEndpoint)
-			env.OnActivity(checkDiscoveryEndpoint, mock.Anything, "modules").Return(nil)
+			env.RegisterActivityWithOptions(checkEndpoint, activity.RegisterOptions{Name: "nexus/check_endpoint"})
+			env.OnActivity("nexus/check_endpoint", mock.Anything, checkEndpointArgs{Endpoint: "modules"}).Return(&checkEndpointResult{}, nil)
 			env.RegisterNexusService(service)
 			env.ExecuteWorkflow(discoverService, "modules", "inventory")
 			err := env.GetWorkflowError()

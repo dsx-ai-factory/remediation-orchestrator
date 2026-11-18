@@ -342,9 +342,7 @@ func registerPersistentWorkflows(ctx context.Context, moduleMap map[string]scrip
 }
 
 func registerPersistentWorkflow(ctx context.Context, moduleName string, spec temporalutil.PersistentWorkflowSpec, w worker.Worker, tc client.Client) error {
-	if spec.Workflow != nil {
-		w.RegisterWorkflow(spec.WorkflowName, spec.Workflow)
-	}
+	w.RegisterWorkflow(spec.WorkflowName, spec.Workflow)
 	if err := temporalutil.StartOrSignalGlobalPersistentWorkflow(ctx, tc, w.TaskQueue(), spec); err != nil {
 		return fmt.Errorf("failed to apply persistent workflow %s for module %s: %w", spec.WorkflowID, moduleName, err)
 	}
