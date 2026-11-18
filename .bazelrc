@@ -46,5 +46,11 @@ test:ci --remote_download_regex=.*/testlogs/.*/test\.log$
 
 test --test_output=errors
 test --build_tests_only
+
+# Timeout values are seconds in Bazel timeout-class order: short, moderate, long, eternal.
+# Bazel maps test size to timeout class: small=short, medium=moderate, large=long,
+# enormous=eternal. Set the target's size attribute in BUILD files to choose the class.
+test --test_timeout=30,60,180,430
+
 test:ci --test_summary=terse
 test:ci --test_env=GO_TEST_WRAP_TESTV=1
