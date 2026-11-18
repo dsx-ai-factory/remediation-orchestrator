@@ -371,15 +371,6 @@ import { StarlarkReference } from '@site/src/components/StarlarkReference'
 # %s
 
 `, position, module.Name, module.Name)
-	if isMaestro {
-		b.WriteString(`:::warning
-
-Remediation Orchestrator is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
-
-:::
-
-`)
-	}
 	if isMaestro && !module.AutoLoaded {
 		b.WriteString(`:::note
 

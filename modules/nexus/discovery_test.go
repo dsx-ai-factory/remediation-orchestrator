@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package nexus
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	nexusrpc "github.com/nexus-rpc/sdk-go/nexus"
+	"github.com/stretchr/testify/mock"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/temporal"
+	"go.temporal.io/sdk/testsuite"
+	"go.temporal.io/sdk/workflow"
+
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexuslifecycle"
+)
+
+func discoveryEnvironment(t *testing.T) *testsuite.TestWorkflowEnvironment {
+	t.Helper()
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.RegisterActivityWithOptions(func(context.Context, string) error { return nil }, activity.RegisterOptions{Name: "checkDiscoveryEndpoint"})
+	env.OnActivity("checkDiscoveryEndpoint", mock.Anything, mock.Anything).Return(nil)
+	return env
+}
+
+func mockDiscovery(env *testsuite.TestWorkflowEnvironment, service, method string, delay time.Duration) {
+	description := nexusdiscovery.Description{ProtocolVersion: 1, Service: service, Methods: []string{method}}
+	env.OnNexusOperation(service, nexusrpc.NewOperationReference[nexusrpc.NoValue, nexusdiscovery.Description](nexusdiscovery.Operation), mock.Anything, workflow.NexusOperationOptions{CancellationType: workflow.NexusOperationCancellationTypeWaitCompleted, ScheduleToCloseTimeout: 10 * time.Second, ScheduleToStartTimeout: 10 * time.Second}).Return(&nexusrpc.HandlerStartOperationResultSync[nexusdiscovery.Description]{Value: description}, nil).After(delay).Once()
+}
+
+func readDiscovery(t *testing.T, env *testsuite.TestWorkflowEnvironment, in discoveryQuery) discoveryReply {
+	t.Helper()
+	value, err := env.QueryWorkflow(discoveryQueryName, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result discoveryReply
+	if err = value.Get(&result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestDiscoverySharesRegistrationsAndFlushesOncePerRequest(t *testing.T) {
+	env := discoveryEnvironment(t)
+	services := []nexuslifecycle.Service{{Endpoint: "satellite", Name: "inventory"}, {Endpoint: "satellite", Name: "hardware"}}
+	for _, svc := range services {
+		mockDiscovery(env, svc.Name, "old", 0)
+		mockDiscovery(env, svc.Name, "new", 0)
+	}
+	env.RegisterDelayedCallback(func() {
+		env.SignalWorkflow(discoveryRegister, services)
+		env.SignalWorkflow(discoveryRegister, services)
+	}, 0)
+	env.RegisterDelayedCallback(func() {
+		for _, svc := range services {
+			if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Ready || out.Result.Description.Methods[0] != "old" {
+				t.Fatalf("initial discovery=%+v", out)
+			}
+		}
+		env.SignalWorkflow(discoveryFlush, "request")
+		env.SignalWorkflow(discoveryFlush, "request")
+	}, time.Second)
+	env.RegisterDelayedCallback(func() {
+		for _, svc := range services {
+			if out := readDiscovery(t, env, discoveryQuery{Service: svc, RequestID: "request"}); out.Generation != 1 || !out.Result.Ready || out.Result.Description.Methods[0] != "new" {
+				t.Fatalf("refreshed discovery=%+v", out)
+			}
+		}
+		env.CancelWorkflow()
+	}, 2*time.Second)
+	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{})
+	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
+		t.Fatalf("workflow error=%v", err)
+	}
+	env.AssertExpectations(t)
+}
+
+func TestDiscoveryFlushFencesAnInFlightAttempt(t *testing.T) {
+	env := discoveryEnvironment(t)
+	var attempts atomic.Int32
+	env.SetOnLocalActivityStartedListener(func(*activity.Info, context.Context, []any) { attempts.Add(1) })
+	svc := nexuslifecycle.Service{Endpoint: "satellite", Name: "inventory"}
+	mockDiscovery(env, svc.Name, "old", 3*time.Second)
+	mockDiscovery(env, svc.Name, "new", 0)
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow(discoveryRegister, []nexuslifecycle.Service{svc}) }, 0)
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow(discoveryFlush, "flush") }, time.Second)
+	env.RegisterDelayedCallback(func() {
+		if got := attempts.Load(); got != 1 {
+			t.Fatalf("flush released an operation still running on the server: attempts=%d", got)
+		}
+		if out := readDiscovery(t, env, discoveryQuery{Service: svc}); out.Result.Ready {
+			t.Fatal("flush returned the old interface")
+		}
+	}, 2*time.Second)
+	env.RegisterDelayedCallback(func() {
+		out := readDiscovery(t, env, discoveryQuery{Service: svc})
+		if !out.Result.Ready || out.Result.Description.Methods[0] != "new" {
+			t.Fatalf("stale attempt republished: %+v", out)
+		}
+		env.CancelWorkflow()
+	}, 4*time.Second)
+	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{})
+	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
+		t.Fatal(err)
+	}
+	env.AssertExpectations(t)
+}
+
+func TestDiscoveryBudgetIncludesWaitingAndFlushRestartsIt(t *testing.T) {
+	env := discoveryEnvironment(t)
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	env.SetStartTime(start)
+	svc := nexuslifecycle.Service{Endpoint: "satellite", Name: "inventory"}
+	mockDiscovery(env, svc.Name, "new", 0)
+	// This registration cannot get an attempt slot before its deadline.
+	state := discoveryState{Services: []discoveryService{{Service: svc, Deadline: start.Add(time.Second), Next: start.Add(2 * time.Second), Delay: time.Second}}}
+	env.RegisterDelayedCallback(func() {
+		if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Exhausted {
+			t.Fatalf("budget did not expire: %+v", out)
+		}
+		env.SignalWorkflow(discoveryFlush, "retry")
+	}, 1500*time.Millisecond)
+	env.RegisterDelayedCallback(func() {
+		if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Ready || out.Result.Exhausted {
+			t.Fatalf("flush did not restart discovery: %+v", out)
+		}
+		env.CancelWorkflow()
+	}, 3*time.Second)
+	env.ExecuteWorkflow(discoveryWorkflow, state)
+	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
+		t.Fatal(err)
+	}
+	env.AssertExpectations(t)
+}
+
+func TestDiscoveryCarriesCacheDeadlinesAndFlushReceiptsAcrossContinueAsNew(t *testing.T) {
+	var suite testsuite.WorkflowTestSuite
+	env := suite.NewTestWorkflowEnvironment()
+	env.SetContinueAsNewSuggested(true)
+	state := discoveryState{Generation: 2, Flushes: map[string]int64{"request": 2}, Services: []discoveryService{{Service: nexuslifecycle.Service{Endpoint: "satellite", Name: "inventory"}, Result: nexusdiscovery.LookupResult{Ready: true, Description: nexusdiscovery.Description{ProtocolVersion: 1, Service: "inventory", Methods: []string{"ping"}}}, Deadline: time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC)}}}
+	env.ExecuteWorkflow(discoveryWorkflow, state)
+	var continued *workflow.ContinueAsNewError
+	if err := env.GetWorkflowError(); !errors.As(err, &continued) {
+		t.Fatalf("continue-as-new error=%v", err)
+	}
+	var next discoveryState
+	if err := converter.GetDefaultDataConverter().FromPayloads(continued.Input, &next); err != nil {
+		t.Fatal(err)
+	}
+	if next.Generation != 2 || next.Flushes["request"] != 2 || len(next.Services) != 1 || !next.Services[0].Result.Ready || !next.Services[0].Deadline.Equal(state.Services[0].Deadline) {
+		t.Fatalf("lost discovery state: %+v", next)
+	}
+}
+
+func TestDiscoveryExpiresAnInFlightAttempt(t *testing.T) {
+	env := discoveryEnvironment(t)
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	env.SetStartTime(start)
+	svc := nexuslifecycle.Service{Endpoint: "satellite", Name: "inventory"}
+	mockDiscovery(env, svc.Name, "too-late", 5*time.Second)
+	env.RegisterDelayedCallback(func() {
+		if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Exhausted || out.Result.Ready {
+			t.Fatalf("attempt escaped its budget: %+v", out)
+		}
+		env.CancelWorkflow()
+	}, 6*time.Second)
+	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{Services: []discoveryService{{Service: svc, Deadline: start.Add(time.Second), Delay: time.Second}}})
+	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
+		t.Fatal(err)
+	}
+	env.AssertExpectations(t)
+}
+
+func TestDiscoveryBoundsConcurrentAttemptsAcrossServices(t *testing.T) {
+	env := discoveryEnvironment(t)
+	var started atomic.Int32
+	services := []nexuslifecycle.Service{}
+	for i := range 6 {
+		name := fmt.Sprintf("service-%d", i)
+		services = append(services, nexuslifecycle.Service{Endpoint: "satellite", Name: name})
+		description := nexusdiscovery.Description{ProtocolVersion: 1, Service: name, Methods: []string{"ping"}}
+		env.OnNexusOperation(name, nexusrpc.NewOperationReference[nexusrpc.NoValue, nexusdiscovery.Description](nexusdiscovery.Operation), mock.Anything, workflow.NexusOperationOptions{CancellationType: workflow.NexusOperationCancellationTypeWaitCompleted, ScheduleToCloseTimeout: 10 * time.Second, ScheduleToStartTimeout: 10 * time.Second}).Return(&nexusrpc.HandlerStartOperationResultSync[nexusdiscovery.Description]{Value: description}, nil).AfterFn(func() time.Duration { started.Add(1); return 2 * time.Second }).Once()
+	}
+	env.RegisterDelayedCallback(func() { env.SignalWorkflow(discoveryRegister, services) }, 0)
+	env.RegisterDelayedCallback(func() {
+		if got := started.Load(); got != 4 {
+			t.Fatalf("concurrent attempts=%d, want four", got)
+		}
+	}, time.Second)
+	env.RegisterDelayedCallback(func() {
+		for _, svc := range services {
+			if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Ready {
+				t.Fatalf("queued service did not complete: %+v", out)
+			}
+		}
+		env.CancelWorkflow()
+	}, 5*time.Second)
+	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{})
+	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
+		t.Fatal(err)
+	}
+	env.AssertExpectations(t)
+}

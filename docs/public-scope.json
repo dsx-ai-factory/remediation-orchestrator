@@ -52,6 +52,7 @@
         "messaging": "messaging",
         "metrics": "metrics",
         "monitor": "monitor",
+        "nexus": "nexus",
         "noderegistry": "noderegistry",
         "objectstore": "objectstore",
         "patterns": "patterns",

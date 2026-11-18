@@ -206,6 +206,9 @@ navigation:
               - page: "monitor"
                 slug: "monitor"
                 path: ./pages/reference/starlark/modules/monitor.mdx
+              - page: "nexus"
+                slug: "nexus"
+                path: ./pages/reference/starlark/modules/nexus.mdx
               - page: "noderegistry"
                 slug: "noderegistry"
                 path: ./pages/reference/starlark/modules/noderegistry.mdx

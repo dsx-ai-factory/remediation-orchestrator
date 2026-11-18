@@ -19,8 +19,11 @@ type PersistentWorkflowSignal struct {
 	Arg  any
 }
 
-// PersistentWorkflowSpec describes one persistent workflow that should exist for a loaded module.
+// PersistentWorkflowSpec describes a module-owned workflow and its startup behavior.
 type PersistentWorkflowSpec struct {
+	// RegisterOnly installs the workflow type without starting an execution.
+	// Modules with runtime activation start it explicitly when needed.
+	RegisterOnly         bool
 	WorkflowID           string
 	WorkflowName         string
 	Workflow             any
@@ -30,6 +33,9 @@ type PersistentWorkflowSpec struct {
 
 // StartOrSignalGlobalPersistentWorkflow starts an explicitly global persistent workflow or signals it if it is already running.
 func StartOrSignalGlobalPersistentWorkflow(ctx context.Context, tc client.Client, taskQueue string, spec PersistentWorkflowSpec) error {
+	if spec.RegisterOnly {
+		return nil
+	}
 	_, err := workflowexec.Global().Execute(ctx, tc, workflowexec.GlobalStartRequest{
 		ID: spec.WorkflowID,
 		Options: client.StartWorkflowOptions{

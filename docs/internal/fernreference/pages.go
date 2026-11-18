@@ -233,13 +233,6 @@ func modulesOverviewPage(coreModules []scriptrt.StarModuleDoc, maestroModules []
 func modulePage(module scriptrt.StarModuleDoc, isMaestro bool) string {
 	var b strings.Builder
 	b.WriteString(frontMatter(module.Name))
-	if isMaestro {
-		b.WriteString(`<Warning>
-Remediation Orchestrator is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
-</Warning>
-
-`)
-	}
 	if isMaestro && !module.AutoLoaded {
 		b.WriteString(`<Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
