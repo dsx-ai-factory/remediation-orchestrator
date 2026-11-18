@@ -333,7 +333,7 @@ func TestModulePageUsesSharedLifecycleAndPrerequisites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"llm", "screentest", "runbooks"} {
+	for _, name := range []string{"llm", "runbooks", "insights", "datainsight"} {
 		entry, _ := modulecatalog.Lookup(catalog, name)
 		page := modulePage(scriptrt.StarModuleDoc{Name: name}, 2, true, catalog...)
 		if !strings.Contains(page, modulecatalog.Notice(entry)) {

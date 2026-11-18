@@ -125,9 +125,12 @@ func TestMetadataJSONRoundTripAndSharedNotice(t *testing.T) {
 	if err != nil || !json.Valid(data) {
 		t.Fatalf("invalid metadata JSON: %v", err)
 	}
-	entry, _ := Lookup(entries, "screentest")
-	if !strings.Contains(Markdown(entries), Notice(entry)) || !strings.Contains(Notice(entry), "Unavailable for public use") {
-		t.Fatal("catalog lost shared restriction notice")
+	for _, name := range []string{"runbooks", "insights", "datainsight"} {
+		entry, _ := Lookup(entries, name)
+		notice := Notice(entry)
+		if !strings.Contains(Markdown(entries), notice) || !strings.Contains(notice, "Retained as an implementation reference for future replacement modules.") || !strings.Contains(notice, "No removal release is scheduled.") {
+			t.Errorf("%s catalog entry lost shared deprecation guidance", name)
+		}
 	}
 }
 

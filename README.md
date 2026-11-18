@@ -14,10 +14,10 @@ production-support status.
 
 **Experimental:** NRO is intended for evaluation. Interfaces, configuration,
 and behavior may change incompatibly unless a module documents stronger guarantees.
-Modules inherit Experimental; the [module catalog](MODULES.md) records effective
-lifecycles and module guidance. Check prerequisites before use. `runbooks`,
-`insights`, and `datainsight` are Deprecated, and `screentest` is unavailable for
-public use.
+Modules inherit Experimental. The [module catalog](MODULES.md) records their
+lifecycles and guidance. Check prerequisites before use. `runbooks`, `insights`,
+and `datainsight` are Deprecated. We retain them as implementation references
+for future replacement modules.
 
 NVIDIA Remediation Orchestrator (NRO) is a repair, remediation, and maintenance engine for GPU
 infrastructure. It runs the automation that starts when a node is marked faulty
@@ -342,10 +342,9 @@ The current implementation and local setup have the following constraints:
 
 ## Module catalog
 
-The generated [module catalog](MODULES.md) lists every exact configuration
-registration and named family, with its effective lifecycle. Registration names
-can differ from Go package names. Catalog inclusion alone does not establish
-external usability; prerequisites remain separate from lifecycle.
+The generated [module catalog](MODULES.md) lists every registered module and
+named family with its lifecycle. Registration names can differ from Go package
+names. Check module prerequisites before use.
 
 Modules provide building blocks for repair, remediation, and maintenance.
 The following groups are a navigation aid, with examples from this snapshot:
