@@ -249,7 +249,10 @@ jobs:
           monitor_pid=$!
 
           set +e
+          # The Playwright configuration and the Go runner read CI to select
+          # the timeouts and the retries for a CI run.
           "${RUNNER_TEMP}/bazelisk" test --config=ci \
+            --test_env=CI=true \
             -- \
             //ui-test/...
           bazel_status=$?
