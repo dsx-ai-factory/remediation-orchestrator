@@ -124,7 +124,7 @@ func init() {
 }
 ```
 
-A binary builds a registered module only when the module's package is linked into it. The public binary links [modules/all](./modules/all/modules_generated.go), the generated list of the public modules that register themselves. A test that builds modules through the loader imports [modules/testlink](./modules/testlink/link.go), which links that list, so a build can point `//modules/testlink` at a library that links more modules.
+A binary builds a registered module only when the module's package is linked into it. The public binary links [modules/all](./modules/all/modules_generated.go), the generated list of the public modules that register themselves. A test that builds modules through the loader imports [modules/testlink](./modules/testlink/link.go), a build setting whose default links that list.
 
 The constructor loads the modules it depends on with `modules.LoadDependency`, as [ssh/init.go](./modules/ssh/init.go) does. A module that loads without a TOML table implements `AutoLoad() bool` on its config, as [metrics](./modules/metrics/config.go) does. A module that needs `Infra.Core`, which only the single-tenant loader sets, implements `SingleTenantOnly() bool`, and tenant runtimes skip it. A builtin, whose functions scripts call by bare name, implements `Builtin() bool` and is built into the process-wide runtime that compiles scripts before any tenant loads. Any other module that runtime needs implements `ProcessRuntime() bool`, as [metrics](./modules/metrics/config.go) does.
 

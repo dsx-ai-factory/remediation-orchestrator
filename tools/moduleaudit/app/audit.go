@@ -449,15 +449,15 @@ func (t Tree) checkListImport(f *sourceFile, add func(string, string, ...any)) {
 }
 
 // checkTestImport reports a test of a tree with a TestLink that imports the
-// list. A test imports the TestLink library, so a build can point every test
-// at another list. A test of the list itself links the list.
+// list. A test imports the TestLink library, which links the list that the
+// build picks for tests. A test of the list itself links the list.
 func (t Tree) checkTestImport(f *sourceFile, add func(string, string, ...any)) {
 	if f.dir == path.Dir(t.List) {
 		return
 	}
 	for _, imp := range f.file.Imports {
 		if importPathOf(imp) == t.listImport() {
-			add(f.path, "imports %s. A test imports %s, so a build can point it at a list that links more modules.", t.listImport(), t.importPath(t.TestLink))
+			add(f.path, "imports %s. A test imports %s, which links the list that the build picks for tests.", t.listImport(), t.importPath(t.TestLink))
 		}
 	}
 }

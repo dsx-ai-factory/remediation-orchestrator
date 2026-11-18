@@ -11,8 +11,7 @@ go_library(
     deps = ["//modules/all"],
 )
 
-# The library decides which modules the tests build. The repository .bazelrc
-# can point this at a library that links more modules.
+# The library decides which modules the tests build.
 label_flag(
     name = "testlink",
     build_setting_default = ":public",

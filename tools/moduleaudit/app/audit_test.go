@@ -695,8 +695,8 @@ func TestTestLinkLibraryImportingListPasses(t *testing.T) {
 	requireNoFindings(t, tree, r)
 }
 
-// A test link point imports the TestLink library, so a build can point that
-// library at another list. Any other link point imports the list.
+// A test link point imports the TestLink library, which links the list that the
+// build picks for tests. Any other link point imports the list.
 func TestLinkPointsOfATestLinkTree(t *testing.T) {
 	for name, tc := range map[string]struct {
 		point, imports, want string
@@ -732,7 +732,7 @@ func TestTestImportingListOfATestLinkTreeFails(t *testing.T) {
 		"sdk/lib/lib_test.go":              "package lib\n\nimport _ \"" + listImport + "\"\n",
 		"sdk/lib/testdata/fixture_test.go": "package fixture\n\nimport _ \"" + listImport + "\"\n",
 	})
-	requireOneFinding(t, tree, r, "sdk/lib/lib_test.go: imports "+listImport+". A test imports "+testLinkImport+", so a build can point it at a list that links more modules.")
+	requireOneFinding(t, tree, r, "sdk/lib/lib_test.go: imports "+listImport+". A test imports "+testLinkImport+", which links the list that the build picks for tests.")
 }
 
 // A tree without a TestLink has no library for its tests to import, so they
