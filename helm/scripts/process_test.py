@@ -50,7 +50,10 @@ def orphan_code(pidfile):
         "pid=os.fork(); "
         "\nif pid: os._exit(0)"
         "\nsignal.signal(signal.SIGTERM,signal.SIG_IGN)"
-        f"\npathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()))"
+        # File existence is the parent's readiness signal, so publish only after
+        # the PID has been written and the file closed.
+        f"\npathlib.Path({str(pidfile) + '.tmp'!r}).write_text(str(os.getpid()))"
+        f"\nos.replace({str(pidfile) + '.tmp'!r}, {str(pidfile)!r})"
         "\ntime.sleep(30)"
     )
 

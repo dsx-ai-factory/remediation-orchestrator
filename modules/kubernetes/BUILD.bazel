@@ -34,6 +34,7 @@ go_library(
         "templates/kubernetes_overview.html",
         "templates/kubernetes_domains.html",
         "smoketest.star",
+        "kill_tagged_processes.sh",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/kubernetes",
     visibility = ["//visibility:public"],

@@ -46,6 +46,7 @@ js_library(
         ":node_modules/globals",
         ":node_modules/tailwindcss",
         ":node_modules/typescript-eslint",
+        "//eslint-rules:eslint_rules",
     ],
 )
 
@@ -62,7 +63,10 @@ go_library(
     visibility = ["//visibility:public"],
 )
 
-exports_files(["replay-cache.lock.json"])
+exports_files([
+    "replay-cache.lock.json",
+    "MODULES.md",
+])
 
 exports_files(
     ["logo.svg"],
@@ -116,7 +120,7 @@ npm_link_all_packages(name = "node_modules")
 
 filegroup(
     name = "github_files",
-    srcs = glob([".github/**"]),
+    srcs = glob([".github/**"]) + ["//.github/guardwords:publication_checkers"],
     visibility = ["//visibility:public"],
 )
 
@@ -124,6 +128,7 @@ exports_files([
     ".bazelversion",
     ".github/scripts/codeql_report.js",
     ".github/scripts/release.py",
+    ".github/workflows/release.yml",
     ".nvmrc",
     "CONTRIBUTING.md",
     "LICENSE",
