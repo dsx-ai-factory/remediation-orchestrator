@@ -118,14 +118,6 @@ func (r *PipelineRunResult) Attrs() scriptrt.StarDict {
 	}
 }
 
-// resolveTickScope resolves the running pipeline under the rule its history
-// recorded: the spec's name became the run-selection tag with registration,
-// so a tick recorded before it replays to the catalog tag it ran with
-func resolveTickScope(ctx workflow.Context, spec *pipelineSpec) (pipeline.ResolvedScope, error) {
-	nameIsTag := changeVersion(ctx, pipelineRegistrationChangeID) != workflow.DefaultVersion
-	return pipeline.ResolveRunningScope(ctx, spec.Name, nameIsTag)
-}
-
 // runPipeline is touchless.run_pipeline's whole body: a pipeline script
 // calls it whole
 func (m *Module) runPipeline(ctx workflow.Context, spec *pipelineSpec, scope pipeline.ResolvedScope, dryRun bool) (*PipelineRunResult, error) {
@@ -193,7 +185,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 				if spec == nil {
 					return nil, fmt.Errorf("begin_tick: spec is required; pass the handle from touchless.resolve_spec")
 				}
-				scope, err := resolveTickScope(ctx, spec)
+				scope, err := pipeline.ResolveRunningScope(ctx, spec.Name)
 				if err != nil {
 					return nil, fmt.Errorf("begin_tick: %w", err)
 				}
@@ -347,7 +339,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 				if err != nil {
 					return nil, err
 				}
-				scope, err := resolveTickScope(ctx, spec)
+				scope, err := pipeline.ResolveRunningScope(ctx, spec.Name)
 				if err != nil {
 					return nil, fmt.Errorf("run_pipeline: %w", err)
 				}

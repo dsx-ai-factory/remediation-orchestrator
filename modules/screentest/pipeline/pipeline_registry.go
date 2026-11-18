@@ -53,7 +53,7 @@ func (e *PipelineNameTakenError) Error() string {
 		e.Scope.ScriptName, e.Scope.EntrypointName, e.Name, e.Holder.ScriptName, e.Holder.EntrypointName)
 }
 
-// pgUniqueViolation is the SQLSTATE a unique index refuses a write with
+// pgUniqueViolation is Postgres's error code (SQLSTATE) for a write that a unique index refused
 const pgUniqueViolation = "23505"
 
 // RegisterPipeline records a pipeline and the spec it ticks with in one
@@ -80,7 +80,14 @@ func RegisterPipeline(ctx context.Context, db txBeginner, args RegisterPipelineA
 	}
 	// the violation aborted the transaction, which has rolled back by now, so
 	// the holder is read on its own
-	holder, holderErr := pipelineNamed(ctx, db, tenantUUID, args.Name)
+	rows, holderErr := db.Query(ctx, `
+		SELECT script_name, entrypoint_name FROM screentest_pipelines
+		WHERE tenant_uuid = @tenant_uuid AND name = @name`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "name": args.Name})
+	var holder PipelineScope
+	if holderErr == nil {
+		holder, holderErr = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[PipelineScope])
+	}
 	if holderErr != nil {
 		// the holder renamed away in between, or the read failed: either
 		// way a retry registers or names the holder
@@ -133,16 +140,4 @@ func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID
 		return fmt.Errorf("register pipeline %s/%s: commit: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
 	}
 	return nil
-}
-
-// pipelineNamed is the pipeline holding name in the tenant
-func pipelineNamed(ctx context.Context, db pgConn, tenantUUID uuid.UUID, name string) (PipelineScope, error) {
-	rows, err := db.Query(ctx, `
-		SELECT script_name, entrypoint_name FROM screentest_pipelines
-		WHERE tenant_uuid = @tenant_uuid AND name = @name`,
-		pgx.NamedArgs{"tenant_uuid": tenantUUID, "name": name})
-	if err != nil {
-		return PipelineScope{}, err
-	}
-	return pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[PipelineScope])
 }

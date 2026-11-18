@@ -166,15 +166,17 @@ func TestRegistrationIsVersionGated(t *testing.T) {
 	}
 }
 
-// a tick recorded before the spec's name became its runs' tag replays to
-// the catalog tag it ran with, whatever the name; a tick recorded after
-// holds the name to the catalog tag. Both primitives that open a tick agree
-func TestTickScopeRuleIsVersionGated(t *testing.T) {
+// a tick recorded before the name check replays as it ran: any name ticks
+// with the catalog tag and registers nothing. A tick recorded after refuses
+// a name other than the catalog tag before any effect, and registers a
+// matching one. Both primitives that open a tick agree
+func TestTickNameCheckIsVersionGated(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
-		version workflow.Version
-		entries []string
-		wantErr string
+		version        workflow.Version
+		entries        []string
+		wantErr        string
+		wantRegistered bool
 	}{
 		"recorded before, named touchless": {
 			version: workflow.DefaultVersion,
@@ -186,8 +188,9 @@ func TestTickScopeRuleIsVersionGated(t *testing.T) {
 			wantErr: `spec name "touchless" differs from "e2e_touchless_pipeline"`,
 		},
 		"recorded after, named as the catalog tag": {
-			version: 1,
-			entries: []string{"tick_one", "run_live"},
+			version:        1,
+			entries:        []string{"tick_one", "run_live"},
+			wantRegistered: true,
 		},
 	}
 	for name, tc := range cases {
@@ -213,6 +216,9 @@ func TestTickScopeRuleIsVersionGated(t *testing.T) {
 				}
 				if !slices.Equal(cluster.runTags, []string{pipeline.E2ETouchlessPipelineTag}) {
 					t.Errorf("run minted tagged %v, want the catalog tag %q", cluster.runTags, pipeline.E2ETouchlessPipelineTag)
+				}
+				if registered := len(cluster.registered) == 1; registered != tc.wantRegistered {
+					t.Errorf("registered = %+v, want a registration %v", cluster.registered, tc.wantRegistered)
 				}
 			})
 		}

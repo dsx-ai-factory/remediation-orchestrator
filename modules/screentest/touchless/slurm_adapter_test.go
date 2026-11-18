@@ -14,6 +14,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/builtins"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 )
 
 // a config selecting any platform but slurm must be refused here: Validate
@@ -123,7 +124,7 @@ func TestAssembleSlurmWrappedPipelineWiresSpecBindings(t *testing.T) {
 	}
 
 	raw := map[string]any{
-		"name": "e2e_binding_smoke",
+		"name": pipeline.E2ETouchlessPipelineTag,
 		"bindings": map[string]any{
 			"role_bindings":        map[string]any{"screening": "res_screening"},
 			"notification_channel": "#pipeline-alerts",
