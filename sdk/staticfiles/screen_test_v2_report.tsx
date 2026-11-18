@@ -7,10 +7,19 @@ import { createPortal } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { useAbortableFetch } from './components/useAbortableFetch'
 import { announceContentLoaded } from './fragment_target_page'
-import { storedHeaderFacts } from './screen_test_v2_adapter'
-import type { StoredHeaderFacts, StoredVerdict } from './screen_test_v2_adapter'
+import { headerFacts } from './screen_test_v2_adapter'
+import type { HeaderFacts, Verdict } from './screen_test_v2_adapter'
 import { readOverview } from './screen_test_v2_api'
-import type { ReportBootstrap, V2Overview } from './screen_test_v2_types'
+import {
+    SummaryNotice,
+    useRequestSummaries,
+    useSummaries,
+} from './screen_test_v2_summaries'
+import type {
+    ReportBootstrap,
+    SummaryState,
+    V2Overview,
+} from './screen_test_v2_types'
 
 const SECTIONS = [
     { id: 'results', title: 'Results' },
@@ -28,7 +37,7 @@ function countLabel(count: number, noun: string): string {
     return `${count} ${window.maestro.pluralize(noun, count)}`
 }
 
-function nodesFact(facts: StoredHeaderFacts): { value: string; note?: string } {
+function nodesFact(facts: HeaderFacts): { value: string; note?: string } {
     if (facts.nodeCount === null) return { value: 'Not recorded' }
     const label = countLabel(facts.nodeCount, 'unique node')
     if (facts.partialNodes)
@@ -59,7 +68,7 @@ function SummaryFact({
     )
 }
 
-function VerdictBadge({ verdict }: { verdict: StoredVerdict }) {
+function VerdictBadge({ verdict }: { verdict: Verdict }) {
     return createPortal(
         <nve-badge
             data-testid="report-verdict"
@@ -122,9 +131,54 @@ function Warnings({ warnings }: { warnings: string[] }) {
     )
 }
 
-function ReportHeader({ overview }: { overview: V2Overview }) {
-    const facts = storedHeaderFacts(overview)
-    const resultsText = facts.sourceCount
+// Stored attention is labeled as stored, because it cannot tell a producer
+// FAIL from an ERROR.
+function attentionValue(facts: HeaderFacts): string {
+    const parts = facts.effectiveAttention.map(([status, count]) => {
+        return `${count} ${status}`
+    })
+    if (facts.storedAttention > 0) parts.push(`${facts.storedAttention} stored`)
+    if (parts.length > 0) return parts.join(' · ')
+    if (facts.loaded !== facts.summaryCount) return 'Not known'
+    return facts.recordedAttention ? 'Recorded summary needs attention' : 'None'
+}
+
+function attentionNote(facts: HeaderFacts): string {
+    const parts = [
+        facts.loaded === facts.summaryCount
+            ? `${countLabel(facts.summaryCount, 'summary')} loaded`
+            : `${facts.loaded} of ${countLabel(facts.summaryCount, 'summary')} loaded`,
+    ]
+    if (facts.unavailable > 0) parts.push(`${facts.unavailable} unavailable`)
+    if (facts.unmatched > 0) parts.push(`${facts.unmatched} unmatched`)
+    if (facts.overriddenCount > 0)
+        parts.push(countLabel(facts.overriddenCount, 'overridden result'))
+    return parts.join(' · ')
+}
+
+function AttentionFact({ facts }: { facts: HeaderFacts }) {
+    if (facts.summaryCount === 0) return null
+    const value = attentionValue(facts)
+    const note = attentionNote(facts)
+    return (
+        <SummaryFact
+            testId="report-summary-attention"
+            label="Needs attention"
+            value={value}
+            note={note}
+        />
+    )
+}
+
+function ReportHeader({
+    overview,
+    states,
+}: {
+    overview: V2Overview
+    states: ReadonlyMap<number, SummaryState>
+}) {
+    const facts = headerFacts(overview, states)
+    const resultsText = facts.summaryCount
         ? `${facts.passed} / ${facts.total} passed`
         : 'No results recorded'
     const nodeFact = nodesFact(facts)
@@ -155,6 +209,7 @@ function ReportHeader({ overview }: { overview: V2Overview }) {
                                 value={resultsText}
                                 note="Stored effective counts"
                             />
+                            <AttentionFact facts={facts} />
                             <SummaryFact
                                 testId="report-summary-phases"
                                 label="Phase results"
@@ -162,10 +217,7 @@ function ReportHeader({ overview }: { overview: V2Overview }) {
                                     overview.phases.length,
                                     'phase'
                                 )}
-                                note={countLabel(
-                                    facts.sourceCount,
-                                    'source result'
-                                )}
+                                note={countLabel(facts.summaryCount, 'summary')}
                             />
                             <SummaryFact
                                 testId="report-summary-nodes"
@@ -192,7 +244,13 @@ function ReportHeader({ overview }: { overview: V2Overview }) {
     )
 }
 
-function ReportSections({ fileCount }: { fileCount: number }) {
+function ReportSections({
+    fileCount,
+    resultsContent,
+}: {
+    fileCount: number
+    resultsContent: ReactNode
+}) {
     return (
         <>
             <nav
@@ -212,10 +270,20 @@ function ReportSections({ fileCount }: { fileCount: number }) {
             </nav>
             {SECTIONS.map(({ id, title }) => {
                 return (
-                    <section key={id} id={id} aria-labelledby={`${id}-heading`}>
-                        <h2 id={`${id}-heading`} nve-text="heading">
+                    <section
+                        key={id}
+                        id={id}
+                        aria-labelledby={`${id}-heading`}
+                        nve-layout="column gap:md"
+                    >
+                        <h2
+                            id={`${id}-heading`}
+                            nve-text="heading"
+                            tabIndex={-1}
+                        >
                             {title}
                         </h2>
+                        {id === 'results' && resultsContent}
                     </section>
                 )
             })}
@@ -304,13 +372,35 @@ function OverviewError({
     )
 }
 
+function focusResults(): void {
+    requireElement('results-heading').focus()
+}
+
 function ReportContent({ overview }: { overview: V2Overview }) {
+    const { states, request, retry } = useSummaries(overview.sources)
+    useRequestSummaries(overview.sources, request)
     // Source documents are listed with the run's artifacts.
     const fileCount = overview.sources.length + overview.artifacts.length
+    const summaryNotices = overview.sources.map((summary) => {
+        return (
+            <SummaryNotice
+                key={summary.summary_id}
+                summary={summary}
+                state={states.get(summary.summary_id)}
+                onRetry={() => {
+                    retry(summary.summary_id)
+                }}
+                restoreFocus={focusResults}
+            />
+        )
+    })
     return (
         <div nve-layout="column gap:lg">
-            <ReportHeader overview={overview} />
-            <ReportSections fileCount={fileCount} />
+            <ReportHeader overview={overview} states={states} />
+            <ReportSections
+                fileCount={fileCount}
+                resultsContent={summaryNotices}
+            />
         </div>
     )
 }
