@@ -1,0 +1,414 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package childworkflows_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"maps"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/neilotoole/slogt"
+	"go.temporal.io/api/enums/v1"
+	historypb "go.temporal.io/api/history/v1"
+	"go.temporal.io/api/serviceerror"
+	"go.temporal.io/sdk/workflow"
+
+	// builtins looks up its optional slurm dependency by name, which fails
+	// unless slurm is linked, so the tests link every public module.
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptworkflow"
+	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
+)
+
+// Neither workflow handles cancellation, so a cancelled sleep ends it CANCELED.
+// The parent never calls handle.get(), which would turn a cancelled child into
+// a result value and let the parent complete instead.
+const cancellationScript = `
+def child():
+    '''Wait to be cancelled.'''
+    sleep("1h")
+
+def survivor():
+    '''Wait for the release signal, then complete.'''
+    testsignal.wait("release")
+
+def parent(attached, detached):
+    '''Start children, then wait to be cancelled.
+
+    Args:
+        attached: list[string], workflow IDs of children to start attached.
+        detached: dict[string:string], parent-close policy name by workflow ID of children to start detached. The ABANDON child waits for a release signal.
+    '''
+    for workflow_id in attached:
+        childworkflow.run_workflow("cancellation.star", "child", {}, workflow_id = workflow_id)
+    for workflow_id, policy in detached.items():
+        name = "survivor" if policy == "ABANDON" else "child"
+        childworkflow.run_workflow("cancellation.star", name, {}, workflow_id = workflow_id, detached = True, parent_close_policy = getattr(childworkflow.ParentClosePolicy, policy))
+    sleep("1h")
+
+register_workflow(child)
+register_workflow(survivor)
+register_workflow(parent)
+`
+
+// cancelWorkflowsActivity is the activity a cancelled parent uses to request
+// cancellation of its attached children.
+const cancelWorkflowsActivity = "core/cancel_workflows"
+
+// historyServiceIdentity is the identity the pinned Temporal server gives a
+// cancellation request it sends for a workflow, including one applying a
+// REQUEST_CANCEL parent-close policy.
+const historyServiceIdentity = "history-service"
+
+func TestCancelParent(t *testing.T) {
+	env := newEnvironment(t, nil)
+	children := []struct {
+		name string
+		// detachedPolicy is the parent-close policy of a detached child, and
+		// empty for an attached child.
+		detachedPolicy   string
+		afterParentClose enums.WorkflowExecutionStatus
+		workflowID       string
+		runID            string
+	}{
+		{name: "attached", afterParentClose: enums.WORKFLOW_EXECUTION_STATUS_CANCELED},
+		{name: "terminate", detachedPolicy: "TERMINATE", afterParentClose: enums.WORKFLOW_EXECUTION_STATUS_TERMINATED},
+		{name: "request-cancel", detachedPolicy: "REQUEST_CANCEL", afterParentClose: enums.WORKFLOW_EXECUTION_STATUS_CANCELED},
+		{name: "abandon", detachedPolicy: "ABANDON", afterParentClose: enums.WORKFLOW_EXECUTION_STATUS_RUNNING},
+	}
+	attached := []string{}
+	detached := map[string]string{}
+	for i := range children {
+		children[i].workflowID = t.Name() + "-" + children[i].name
+		if children[i].detachedPolicy == "" {
+			attached = append(attached, children[i].workflowID)
+		} else {
+			detached[children[i].workflowID] = children[i].detachedPolicy
+		}
+	}
+	parentID, parentRunID := startParent(t, env, attached, detached)
+	for i := range children {
+		children[i].runID = waitForStatus(t, env, children[i].workflowID, "", enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
+	}
+
+	cancelWorkflow(t, env, parentID, parentRunID)
+
+	waitForStatus(t, env, parentID, parentRunID, enums.WORKFLOW_EXECUTION_STATUS_CANCELED)
+	// A detached child gets no cancellation request from its parent. The
+	// ABANDON child is checked after its siblings, whose outcomes show the
+	// server has applied this parent's close policies.
+	if got, want := cancelRequests(t, env, parentID, parentRunID), map[string]bool{attached[0]: true}; !maps.Equal(got, want) {
+		t.Fatalf("parent requested cancellation of %v, want %v", got, want)
+	}
+	for _, child := range children {
+		if child.detachedPolicy != "ABANDON" {
+			waitForStatus(t, env, child.workflowID, child.runID, child.afterParentClose)
+		}
+	}
+	for _, child := range children {
+		requests := cancelRequested(t, env, child.workflowID, child.runID)
+		switch child.detachedPolicy {
+		case "":
+			// The SDK's request, which names the parent and its initiating
+			// event, or the cleanup activity's, which names no parent. Never
+			// the close policy's, which names the parent but no event; this
+			// child's policy is ABANDON.
+			if len(requests) == 0 {
+				t.Fatalf("%s got no cancellation request", child.name)
+			}
+			for _, r := range requests {
+				external := r.GetExternalWorkflowExecution()
+				fromSDK := external.GetWorkflowId() == parentID && external.GetRunId() == parentRunID && r.GetExternalInitiatedEventId() > 0
+				fromCleanup := external == nil && r.GetExternalInitiatedEventId() == 0
+				if !fromSDK && !fromCleanup {
+					t.Fatalf("%s got a cancellation request from neither its parent nor its cleanup: %v", child.name, r)
+				}
+			}
+		case "REQUEST_CANCEL":
+			// Only the server applying the parent-close policy: it names the
+			// parent but no event in the parent's history.
+			if len(requests) != 1 {
+				t.Fatalf("%s got %d cancellation requests, want 1: %v", child.name, len(requests), requests)
+			}
+			r := requests[0]
+			if r.GetIdentity() != historyServiceIdentity || r.GetExternalInitiatedEventId() != 0 ||
+				r.GetExternalWorkflowExecution().GetWorkflowId() != parentID || r.GetExternalWorkflowExecution().GetRunId() != parentRunID {
+				t.Fatalf("%s cancellation request = %v, want one from %q naming parent %s/%s and no parent event", child.name, r, historyServiceIdentity, parentID, parentRunID)
+			}
+		default:
+			if len(requests) != 0 {
+				t.Fatalf("%s got cancellation requests %v, want none", child.name, requests)
+			}
+		}
+	}
+	for _, child := range children {
+		if child.detachedPolicy == "ABANDON" {
+			waitForStatus(t, env, child.workflowID, child.runID, child.afterParentClose)
+			if err := env.TemporalService.GetClient().SignalWorkflow(env.Context(), child.workflowID, child.runID, "release", nil); err != nil {
+				t.Fatal(err)
+			}
+			waitForStatus(t, env, child.workflowID, child.runID, enums.WORKFLOW_EXECUTION_STATUS_COMPLETED)
+		}
+	}
+}
+
+// TestRestartDuringCancellation sends a restart command while a cancelled
+// parent is cancelling its attached child. The parent finishes cancelling
+// instead of restarting.
+func TestRestartDuringCancellation(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	env := newEnvironment(t, func(ctx context.Context, activity string, _ int32, _ []any) error {
+		if activity != cancelWorkflowsActivity {
+			return nil
+		}
+		once.Do(func() { close(entered) })
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	childID := t.Name() + "-child"
+	parentID, parentRunID := startParent(t, env, []string{childID}, map[string]string{})
+	childRunID := waitForStatus(t, env, childID, "", enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
+
+	cancelWorkflow(t, env, parentID, parentRunID)
+	select {
+	case <-entered:
+	case <-env.Context().Done():
+		t.Fatal("parent never started cancelling its attached child")
+	}
+	restart(t, env, parentID, parentRunID)
+	// Let the parent handle the command before the cleanup finishes.
+	waitForTaskAfterSignal(t, env, parentID, parentRunID)
+	close(release)
+
+	waitForStatus(t, env, parentID, parentRunID, enums.WORKFLOW_EXECUTION_STATUS_CANCELED)
+	waitForStatus(t, env, childID, childRunID, enums.WORKFLOW_EXECUTION_STATUS_CANCELED)
+}
+
+// TestRestartSkipsCancellation restarts a parent that was not cancelled. It
+// neither cancels its attached child nor records the cleanup's version.
+func TestRestartSkipsCancellation(t *testing.T) {
+	env := newEnvironment(t, nil)
+	childID := t.Name() + "-child"
+	parentID, parentRunID := startParent(t, env, []string{childID}, map[string]string{})
+	childRunID := waitForStatus(t, env, childID, "", enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
+
+	restart(t, env, parentID, parentRunID)
+
+	waitForStatus(t, env, parentID, parentRunID, enums.WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW)
+	for _, event := range history(t, env, parentID, parentRunID) {
+		if a := event.GetActivityTaskScheduledEventAttributes(); a.GetActivityType().GetName() == cancelWorkflowsActivity {
+			t.Fatalf("restarted parent scheduled %s", cancelWorkflowsActivity)
+		}
+		if marker := event.GetMarkerRecordedEventAttributes(); marker != nil && strings.Contains(marker.String(), "cancel-attached-children") {
+			t.Fatal("restarted parent recorded the cancellation cleanup version")
+		}
+	}
+	if requests := cancelRequested(t, env, childID, childRunID); len(requests) != 0 {
+		t.Fatalf("child of restarted parent got cancellation requests %v", requests)
+	}
+}
+
+// testSignal lets a script wait for a signal.
+type testSignal struct{}
+
+func (testSignal) Doc() string { return "Wait for test signals." }
+
+func (testSignal) ToStarDict(*scriptrt.Session, *slog.Logger) scriptrt.StarDict {
+	return scriptrt.StarDict{
+		"wait": scriptrt.MakeStarFn(
+			"Wait for a signal.",
+			[]scriptrt.Param{{Name: "name", Doc: "Signal name."}},
+			[]scriptrt.Return{},
+			func(ctx workflow.Context, name string) error {
+				workflow.GetSignalChannel(ctx, name).Receive(ctx, nil)
+				return nil
+			},
+		),
+	}
+}
+
+func newEnvironment(t *testing.T, hook testenv.ActivityHook) *testenv.Environment {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	env, err := testenv.New(ctx, slogt.New(t), testenv.Config{
+		TestName:          t.Name(),
+		MockDB:            true,
+		Scripts:           map[string]string{"cancellation.star": cancellationScript},
+		AdditionalModules: []scriptrt.ModuleOptions{scriptrt.WithModule("testsignal", testSignal{})},
+		ActivityHook:      hook,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := env.Close(); closeErr != nil {
+			t.Error(closeErr)
+		}
+	})
+	return env
+}
+
+// startParent starts the parent workflow and returns its ID and run ID once
+// it is running.
+func startParent(t *testing.T, env *testenv.Environment, attached []string, detached map[string]string) (string, string) {
+	t.Helper()
+	parent, err := env.StartWorkflow("cancellation.star", "parent", map[string]any{
+		"attached": attached,
+		"detached": detached,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parent.GetID(), waitForStatus(t, env, parent.GetID(), "", enums.WORKFLOW_EXECUTION_STATUS_RUNNING)
+}
+
+// restart sends the restart-with-latest command to a script workflow run.
+func restart(t *testing.T, env *testenv.Environment, workflowID, runID string) {
+	t.Helper()
+	command := scriptworkflow.MakeScriptWorkflowControlCommand(scriptworkflow.ScriptWorkflowControlCommandRestartWithLatest, url.Values{"reason": {"test"}})
+	if err := env.TemporalService.GetClient().SignalWorkflow(env.Context(), workflowID, runID, scriptworkflow.ScriptWorkflowControlSignalName, command); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitForTaskAfterSignal waits until the run completes a workflow task after
+// its last signal.
+func waitForTaskAfterSignal(t *testing.T, env *testenv.Environment, workflowID, runID string) {
+	t.Helper()
+	for {
+		signaled := false
+		for _, event := range history(t, env, workflowID, runID) {
+			switch event.GetEventType() {
+			case enums.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED:
+				signaled = true
+			case enums.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
+				if signaled {
+					return
+				}
+			}
+		}
+		select {
+		case <-env.Context().Done():
+			t.Fatalf("%s/%s never handled its signal", workflowID, runID)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func history(t *testing.T, env *testenv.Environment, workflowID, runID string) []*historypb.HistoryEvent {
+	t.Helper()
+	var history []*historypb.HistoryEvent
+	events := env.TemporalService.GetClient().GetWorkflowHistory(env.Context(), workflowID, runID, false, enums.HISTORY_EVENT_FILTER_TYPE_ALL_EVENT)
+	for events.HasNext() {
+		event, err := events.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		history = append(history, event)
+	}
+	return history
+}
+
+// cancelRequests returns the IDs of the workflows the run asked to cancel.
+func cancelRequests(t *testing.T, env *testenv.Environment, workflowID, runID string) map[string]bool {
+	t.Helper()
+	ids := map[string]bool{}
+	for _, event := range history(t, env, workflowID, runID) {
+		if request := event.GetRequestCancelExternalWorkflowExecutionInitiatedEventAttributes(); request != nil {
+			ids[request.GetWorkflowExecution().GetWorkflowId()] = true
+		}
+	}
+	return ids
+}
+
+// cancelRequested returns the cancellation requests the run received.
+func cancelRequested(t *testing.T, env *testenv.Environment, workflowID, runID string) []*historypb.WorkflowExecutionCancelRequestedEventAttributes {
+	t.Helper()
+	var requests []*historypb.WorkflowExecutionCancelRequestedEventAttributes
+	for _, event := range history(t, env, workflowID, runID) {
+		if request := event.GetWorkflowExecutionCancelRequestedEventAttributes(); request != nil {
+			requests = append(requests, request)
+		}
+	}
+	return requests
+}
+
+// cancelWorkflow cancels a run through the script API, as a user does.
+func cancelWorkflow(t *testing.T, env *testenv.Environment, workflowID, runID string) {
+	t.Helper()
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for name, value := range map[string]string{"workflow_id": workflowID, "run_id": runID} {
+		if err := form.WriteField(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(env.Context(), http.MethodPost, env.ServerURL+"/api/v1/workflow/cancel", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	res, err := env.HTTPClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		resBody, _ := io.ReadAll(res.Body)
+		t.Fatalf("cancel %s/%s: status %d: %s", workflowID, runID, res.StatusCode, resBody)
+	}
+}
+
+// waitForStatus polls Temporal until the run has the wanted status and
+// returns its run ID. An empty runID means the latest run, which may not have
+// started yet. A closed run never changes status, so any other closed status
+// fails at once.
+func waitForStatus(t *testing.T, env *testenv.Environment, workflowID, runID string, want enums.WorkflowExecutionStatus) string {
+	t.Helper()
+	ctx := env.Context()
+	var got enums.WorkflowExecutionStatus
+	for {
+		description, err := env.TemporalService.GetClient().DescribeWorkflowExecution(ctx, workflowID, runID)
+		var notFound *serviceerror.NotFound
+		switch {
+		case err == nil:
+			info := description.GetWorkflowExecutionInfo()
+			got = info.GetStatus()
+			if got == want {
+				return info.GetExecution().GetRunId()
+			}
+			if got != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
+				t.Fatalf("%s/%s status = %s, want %s", workflowID, runID, got, want)
+			}
+		case !errors.As(err, &notFound) && ctx.Err() == nil:
+			t.Fatalf("describe %s/%s: %v", workflowID, runID, err)
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s/%s status = %s, want %s", workflowID, runID, got, want)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}

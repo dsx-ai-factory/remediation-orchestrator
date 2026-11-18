@@ -37,7 +37,7 @@ These constants use Temporal's enum names and numeric values.
 
 Parent-context cancellation and parent closure affect the child separately:
 
-- With `detached=False`, canceling the parent's context sends a cancellation request to the child, regardless of `parent_close_policy`. The parent can still be running while it handles cancellation.
+- With `detached=False`, canceling the parent's context sends a cancellation request to the child, regardless of `parent_close_policy`. The parent can still be running while it handles cancellation. If the script workflow is canceled while `run_workflow` waits for an attached child to start, `run_workflow` returns at once, and the handle's `get()` reports an `exception`. After its handlers finish, a canceled script workflow makes a bounded attempt, of about a minute, to deliver this request to its still-running attached children before it closes, including children it was still starting; it does not wait for them to finish. A restart-with-latest command that arrives after the workflow is canceled is ignored.
 - Once the parent closes, Temporal applies `parent_close_policy` to any child still running, even when `detached=True`.
 
 The following table assumes the child is still running at each stage:
