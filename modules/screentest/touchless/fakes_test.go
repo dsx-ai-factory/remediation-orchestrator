@@ -427,6 +427,8 @@ type fakeCluster struct {
 	placementFreshness []placementFreshness
 	// runScopes records the scope each pipeline-run mint was asked under
 	runScopes []pipeline.PipelineScope
+	// runTags records the run-selection tag of each mint's scope
+	runTags []string
 	// registered records each pipeline registration; registerErr fails it
 	registered  []pipeline.RegisterPipelineArgs
 	registerErr error
@@ -1056,6 +1058,7 @@ func (f *fakeCluster) RegisterPipeline(_ workflow.Context, args pipeline.Registe
 func (f *fakeCluster) GetOrCreatePipelineRun(_ workflow.Context, scope pipeline.ResolvedScope) (int64, error) {
 	f.log("get_or_create_pipeline_run")
 	f.runScopes = append(f.runScopes, scope.Scope())
+	f.runTags = append(f.runTags, scope.RunSelectionTag())
 	return 7, nil
 }
 

@@ -281,7 +281,7 @@ func resolvedScopeOf(t *testing.T, scope pipeline.PipelineScope) pipeline.Resolv
 			name = entry.RunSelectionTags[0]
 		}
 	}
-	resolved, err := pipeline.ResolveRunningScope(runningWorkflowCtx(detachedCtx{}, scope.ScriptName, scope.EntrypointName), name)
+	resolved, err := pipeline.ResolveRunningScope(runningWorkflowCtx(detachedCtx{}, scope.ScriptName, scope.EntrypointName), name, true)
 	if err != nil {
 		t.Fatalf("resolve scope %v: %v", scope, err)
 	}

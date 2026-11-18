@@ -87,8 +87,12 @@ func runSmokeEntrypointUnder(t *testing.T, rt *scriptrt.Runtime, script, entry s
 // runScriptEntrypoint runs entry in a test workflow whose context run
 // prepares, standing in for what the script workflow records about the run
 func runScriptEntrypoint(rt *scriptrt.Runtime, script, entry string, run func(workflow.Context) workflow.Context) error {
-	testSuite := &testsuite.WorkflowTestSuite{}
-	env := testSuite.NewTestWorkflowEnvironment()
+	return runScriptEntrypointIn((&testsuite.WorkflowTestSuite{}).NewTestWorkflowEnvironment(), rt, script, entry, run)
+}
+
+// runScriptEntrypointIn is runScriptEntrypoint in an environment the caller
+// prepared, such as one replaying a recorded version
+func runScriptEntrypointIn(env *testsuite.TestWorkflowEnvironment, rt *scriptrt.Runtime, script, entry string, run func(workflow.Context) workflow.Context) error {
 	testWf := func(ctx workflow.Context) error {
 		session, err := rt.LoadScript(&scriptrt.Script{Name: "engine_smoke.star", Contents: script})
 		if err != nil {

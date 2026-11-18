@@ -138,7 +138,8 @@ loads.
 ```
 
 - `name`: the pipeline's identity and the one tag its runs carry (see
-  Scope), so it must be a legal run tag as well as a legal phase name.
+  Scope), so it must be a legal phase name of at most 128 characters, the
+  run-tag length limit.
 - `suites`: each named suite is one validator test (`script_name`,
   `workflow_name`, and optionally `advisory_on_failure`, `tags`,
   `invocations`); a phase runs several validators by listing several suite

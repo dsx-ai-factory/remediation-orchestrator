@@ -5287,8 +5287,8 @@ func (m *Module) LaunchScreenTest(ctx workflow.Context, args LaunchScreenTestArg
 		return false, "", nil, fmt.Errorf("launch composes %d run tags (%s); at most %d fit a run", len(args.Tags), strings.Join(args.Tags, ","), MaxTagsPerRun)
 	}
 	for _, tag := range args.Tags {
-		if !pipeline.IsValidRunTag(tag) {
-			return false, "", nil, fmt.Errorf("launch run tag %q must be a word or key:value using only letters, numbers, '_' '.' '-' (max %d chars)", tag, pipeline.RunTagMaxLength)
+		if !isTagValid(tag) {
+			return false, "", nil, fmt.Errorf("launch run tag %q must be a word or key:value using only letters, numbers, '_' '.' '-' (max %d chars)", tag, tagMaxLength)
 		}
 	}
 	if args.MinLaunchable < 1 || args.MinLaunchable > len(args.Hostnames) {

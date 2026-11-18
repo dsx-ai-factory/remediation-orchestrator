@@ -46,7 +46,7 @@ func runPipelineDict(module *Module, ctx workflow.Context, dict map[string]any, 
 func liveScope(t *testing.T) pipeline.ResolvedScope {
 	t.Helper()
 	ctx := runningWorkflowCtx(detachedCtx{}, pipeline.TouchlessPipelineScriptName, pipeline.TouchlessPipelineEntrypointName)
-	scope, err := pipeline.ResolveRunningScope(ctx, pipeline.E2ETouchlessPipelineTag)
+	scope, err := pipeline.ResolveRunningScope(ctx, pipeline.E2ETouchlessPipelineTag, true)
 	if err != nil {
 		t.Fatalf("resolve the live pipeline's scope: %v", err)
 	}

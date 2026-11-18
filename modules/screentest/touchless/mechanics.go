@@ -740,7 +740,8 @@ const (
 	compactReadsChangeID = "touchless_compact_reads"
 	// a member under repair holds its group wherever it sits and is never routed
 	repairingHoldsChangeID = "touchless_repairing_holds"
-	// a live tick registers its pipeline and spec before any other effect
+	// a live tick registers its pipeline and spec before any other effect,
+	// and every tick's runs carry the spec's name as their tag
 	pipelineRegistrationChangeID = "touchless_pipeline_registration"
 	// a phase's observation records and its receipts each ride one write
 	// across all groups instead of one write per group

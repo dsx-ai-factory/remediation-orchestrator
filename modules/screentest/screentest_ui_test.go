@@ -3192,6 +3192,43 @@ func TestHandleScreenTestStart_RequiresTags(t *testing.T) {
 	}
 }
 
+func TestIsTagValid(t *testing.T) {
+	tests := []struct {
+		name  string
+		tag   string
+		valid bool
+	}{
+		{name: "simple word", tag: "testing", valid: true},
+		{name: "key:value", tag: "provider:aws", valid: true},
+		{name: "allowed special chars", tag: "a.b-c_d", valid: true},
+		{name: "value with special chars", tag: "key:val.ue-1", valid: true},
+		{name: "exactly 128 chars", tag: strings.Repeat("a", 128), valid: true},
+		{name: "empty string", tag: "", valid: false},
+		{name: "whitespace only", tag: "  ", valid: false},
+		{name: "contains space", tag: "has space", valid: false},
+		{name: "special char @", tag: "@invalid", valid: false},
+		{name: "empty key", tag: ":value", valid: false},
+		{name: "empty value", tag: "key:", valid: false},
+		{name: "dots only", tag: "...", valid: false},
+		{name: "dots only value", tag: "key:...", valid: false},
+		{name: "dots only key", tag: "...:value", valid: false},
+		{name: "multiple colons", tag: "a:b:c", valid: false},
+		{name: "exceeds 128 chars", tag: strings.Repeat("a", 129), valid: false},
+		{name: "leading/trailing spaces trimmed valid", tag: "  testing  ", valid: true},
+		{name: "padded tagging input", tag: "    tagging    ", valid: true},
+		{name: "tab character", tag: "has\ttab", valid: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := isTagValid(tt.tag)
+			if got != tt.valid {
+				t.Errorf("isTagValid(%q) = %v, want %v", tt.tag, got, tt.valid)
+			}
+		})
+	}
+}
+
 func TestHandleScreenTestStart_RejectsInvalidTagFormat(t *testing.T) {
 	db := dbtest.NewMaestroTestDB(t)
 	logger := slogt.New(t)
