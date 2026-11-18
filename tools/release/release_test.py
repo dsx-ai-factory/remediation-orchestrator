@@ -171,30 +171,29 @@ class ReleaseNotesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "regular Markdown file"):
             release.custom_notes("1.2.0", sha)
 
-    def test_automatic_sections_are_reserved(self):
-        for heading in (
-            "### Promotion",
-            "## Project lifecycle",
-            "   ### Promotion ###",
-            "  ## pRoJeCt LiFeCyClE",
-            "Promotion\n=========",
-            "Project lifecycle\n-----------------",
-            "   promotion\n   ---",
-            "  PROJECT LIFECYCLE\n  ===",
-        ):
-            with self.subTest(heading=heading):
-                sha = self.commit({"release-notes/v1.2.0.md": "Introduction.\n\n" + heading + "\n\nExample"})
-                with self.assertRaisesRegex(ValueError, "must omit"):
-                    release.custom_notes("1.2.0", sha)
-
-    def test_release_specific_headings_are_allowed(self):
+    def test_markdown_examples_pass_through_with_promotion_provenance(self):
         notes = (
-            "## Changes\n\nExample.\n\n"
-            "   ### Promotion requirements\n\nExample.\n\n"
-            "Project lifecycle changes\n-------------------------\n\nExample."
+            "## Changes\n\nMarkdown examples:\n\n"
+            "```markdown\n### Promotion\n```\n\n"
+            "~~~markdown\nProject lifecycle\n-----------------\n~~~\n\n"
+            "Upgrade notes\n-------------\n\nReviewed instructions."
         )
-        _, sha = self.candidate(notes=notes)
+        tag, sha = self.candidate(notes=notes)
         self.assertEqual(release.custom_notes("1.2.0", sha), notes)
+        body = self.body(tag, sha)
+        self.assertIn(f"### Promotion\n\n- Approved release candidate: `{tag}`", body)
+        self.assertIn(f"- Approved source revision: `{sha}`", body)
+        self.assertIn(f"- Promotion run: https://github.com/{self.api.repo}/actions/runs/123", body)
+        self.assertTrue(body.endswith(f"\n\n{notes}\n"))
+
+    def test_unclosed_fence_cannot_hide_generated_provenance(self):
+        tag, sha = self.candidate(notes="## Changes\n\n```markdown\nExample with an unclosed fence.")
+        body = self.body(tag, sha)
+        fence = body.index("```markdown")
+        self.assertLess(body.index("### Project lifecycle"), fence)
+        self.assertLess(body.index("### Promotion"), fence)
+        self.assertLess(body.index(f"`{sha}`"), fence)
+        self.assertLess(body.index(f"https://github.com/{self.api.repo}/actions/runs/123"), fence)
 
     def test_oversized_body_fails_before_tag_including_utf16_characters(self):
         tag, sha = self.candidate(notes="Example " + "\U0001f600" * 63000)

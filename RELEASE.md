@@ -140,9 +140,10 @@ committed Markdown file.
 4. Run **Release** with that RC tag and `promote=true`, as described below.
 
 Use whatever Markdown headings suit the release. Omit `Project lifecycle` and
-`Promotion`: the workflow adds those sections. Put one-time context in the notes
-itself; for `v0.12.0`, explain that this is the first public release and continues
-the earlier private version sequence.
+`Promotion`: the workflow adds those sections before the reviewed text. Put
+one-time context in the notes itself; for `v0.12.0`, explain that this is the first
+public release and continues the earlier private version sequence. Maintainers
+review Markdown content and rendering; the script does not parse it.
 
 Candidate checks validate the file when present, before starting the other CI
 workflows. A missing file is allowed during stabilization, but promotion requires

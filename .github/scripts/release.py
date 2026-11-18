@@ -194,13 +194,6 @@ def custom_notes(version, sha, *, required=True):
     notes = git("show", f"{sha}:{path}")
     if not notes:
         raise ValueError(f"{path} must not be empty")
-    reserved = r"(?:Project[ \t]+lifecycle|Promotion)"
-    heading = rf"^ {{0,3}}#{{1,6}}[ \t]+{reserved}(?:[ \t]+#+)?[ \t]*$"
-    setext = rf"^ {{0,3}}{reserved}[ \t]*\n {{0,3}}(?:=+|-+)[ \t]*$"
-    if re.search(heading, notes, re.MULTILINE | re.IGNORECASE) or re.search(
-        setext, notes, re.MULTILINE | re.IGNORECASE
-    ):
-        raise ValueError(f"{path} must omit the automatic Project lifecycle and Promotion sections")
     return notes
 
 
@@ -218,10 +211,10 @@ def release_notes(api, tag, expected_sha, output):
     )
     run_url = f"{os.environ['GITHUB_SERVER_URL']}/{api.repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     body = (
-        f"{lifecycle}\n\n{notes}\n\n### Promotion\n\n"
+        f"{lifecycle}\n\n### Promotion\n\n"
         f"- Approved release candidate: `{tag}`\n"
         f"- Approved source revision: `{sha}`\n"
-        f"- Promotion run: {run_url}\n"
+        f"- Promotion run: {run_url}\n\n{notes}\n"
     )
     # The pinned publication action truncates JavaScript strings at this size.
     # Count UTF-16 code units so astral characters cannot truncate provenance.
