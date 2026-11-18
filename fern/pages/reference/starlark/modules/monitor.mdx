@@ -17,7 +17,7 @@ Enable history and satisfy its shared PostgreSQL and Temporal runtime prerequisi
 
 ### Setup
 
-Add empty [modules.history] and [modules.monitor] tables to the tenant TOML; no monitor-specific fields are required. Record node events through history, including breakfix lifecycle events, then open /monitor. Configure Slurm only for its details/actions. For optional Teleport console links, set [modules.monitor.teleport_console] proxy_address and identifier_key, and populate matching Node Registry identifiers. Links require a history-derived cluster ID, a signed-in viewer with repl:write, and Teleport access; the URL assumes the proxy hostname equals the Teleport cluster name and uses the viewer identity before @ as the login. See modules/monitor/README.md for link configuration.
+Add empty [modules.history] and [modules.monitor] tables to the tenant TOML; no monitor-specific fields are required. Record node events through history, including breakfix lifecycle events, then open /monitor. Configure Slurm only for its details/actions. For optional Teleport console links, set [modules.monitor.teleport_console] proxy_address and identifier_key, and populate matching Node Registry identifiers. Links require a history-derived cluster ID, a signed-in viewer with repl:write, and Teleport access; the URL assumes the proxy hostname equals the Teleport cluster name and uses the viewer identity before @ as the login. See [`modules/monitor/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/monitor/README.md) for link configuration.
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

@@ -21,7 +21,7 @@ No additional module-specific services, credentials or binaries are required bey
 
 ### Setup
 
-No [modules.noderegistry] table is needed for the default configuration. For inventory ingestion, follow syncnoderegistry setup and the selected collector's prerequisites, then confirm populated nodes in `System > Node Registry` or a workflow calling noderegistry.list_nodes(). See config_files/examples/workflows.toml and examples/starlark/breakfix/example_inventory.star for a public script-collector example. Add [modules.noderegistry] only to override optional registry settings.
+No [modules.noderegistry] table is needed for the default configuration. For inventory ingestion, follow syncnoderegistry setup and the selected collector's prerequisites, then confirm populated nodes in `System > Node Registry` or a workflow calling noderegistry.list_nodes(). See [`config_files/examples/workflows.toml`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/config_files/examples/workflows.toml) and [`examples/starlark/breakfix/example_inventory.star`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/examples/starlark/breakfix/example_inventory.star) for a public script-collector example. Add [modules.noderegistry] only to override optional registry settings.
 
 This module provides functionality for interacting with the node registry.
 

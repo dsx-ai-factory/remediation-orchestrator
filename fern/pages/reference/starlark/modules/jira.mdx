@@ -30,7 +30,7 @@ authentication.basic.username = "svc@example.com"
 authentication.basic.password = "{env:JIRA_API_TOKEN}"
 ```
 
-For an endpoint accepting Bearer authentication, replace both basic fields with `authentication.bearer.token = "{env:JIRA_API_TOKEN}"`. In a workflow or REPL, call jira.open("example").info() to check standard Jira access. Scope operations to your project with space(project_key), JSM with service_desk(service_desk_id).request_type(request_type_id), or Assets with assets(workspace_id); use integer JSM IDs. For case_jql and legacy polling waits, also enable [modules.signalstore] using its setup instructions. See modules/atlassian/jira/README.md for operation examples.
+For an endpoint accepting Bearer authentication, replace both basic fields with `authentication.bearer.token = "{env:JIRA_API_TOKEN}"`. In a workflow or REPL, call jira.open("example").info() to check standard Jira access. Scope operations to your project with space(project_key), JSM with service_desk(service_desk_id).request_type(request_type_id), or Assets with assets(workspace_id); use integer JSM IDs. For case_jql and legacy polling waits, also enable [modules.signalstore] using its setup instructions. See [`modules/atlassian/jira/README.md`](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/atlassian/jira/README.md) for operation examples.
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
