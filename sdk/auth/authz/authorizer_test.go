@@ -484,6 +484,28 @@ func TestSiteMappingCannotGrantOrRevokeSiteAdmin(t *testing.T) {
 	}
 }
 
+func TestBrokenTenantConfigIgnoresSiteMapping(t *testing.T) {
+	authorizer := NewRBACAuthorizer("site-admins").WithSiteRoleMapping(rbac.NewRoleMapping().Add("ops", rbac.RoleOperator))
+	tenantUUID := uuid.New()
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{
+		SelectedTenants: []uuid.UUID{tenantUUID},
+		TenantInfos: map[uuid.UUID]*tenant.TenantInfo{
+			tenantUUID: {ConfigParseError: "invalid TOML"},
+		},
+	})
+	opsCtx := token.ContextWithClaims(ctx, &token.Claims{Groups: []string{"ops"}})
+	if got := ResolveRole(opsCtx, authorizer).Name; got != "no-access" {
+		t.Fatalf("role = %q, want no-access", got)
+	}
+	if err := authorizer.Authorize(opsCtx, rbac.ScopeWorkflowOperate); err == nil {
+		t.Fatal("site mapping granted access to a tenant with a broken config")
+	}
+	adminCtx := token.ContextWithClaims(ctx, &token.Claims{Groups: []string{"site-admins"}})
+	if err := authorizer.Authorize(adminCtx, rbac.ScopeTenantWrite); err != nil {
+		t.Fatalf("site admin denied on a broken tenant config: %v", err)
+	}
+}
+
 func TestResolveRoleRecomputesTargetTenant(t *testing.T) {
 	authorizer := NewRBACAuthorizer("site-admins").WithSiteRoleMapping(rbac.NewRoleMapping().Add("ops", rbac.RoleOperator))
 	ctx := contextWithRBACAndClaims(nil, "no-access", &token.Claims{Groups: []string{"ops"}})

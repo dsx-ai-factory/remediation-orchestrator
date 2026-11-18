@@ -28,9 +28,10 @@ type TenantResolver interface {
 type PathTenantHandler func(http.ResponseWriter, *http.Request, *tenant.TenantInfo)
 
 // WithPathTenant resolves the {tenantID} path value and authorizes scope
-// against that tenant's own role mappings, so a caller's role in one tenant
-// never carries over to another. Register it with HandlePublicFunc, because
-// the scope can only be checked once the tenant is known.
+// against that tenant's role mappings, falling back to site-wide mappings, so a
+// caller's role in one tenant never carries over to another. Register it with
+// HandlePublicFunc, because the scope can only be checked once the tenant is
+// known.
 func WithPathTenant(
 	logger *slog.Logger,
 	resolver TenantResolver,
