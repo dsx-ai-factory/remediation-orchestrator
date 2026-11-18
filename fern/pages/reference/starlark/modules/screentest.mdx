@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Unavailable for public use. The public source does not provide a complete, supported external screening setup. Enabling the module or building its APIs does not make the screening workflows usable. Per-node topology supplies no physical rack/domain grouping. Touchless automation has separate prerequisites; burnup views require history.
+
+### Prerequisites
+
+Requires the shared PostgreSQL/Temporal runtime, populated node inventory, and a topology source: configured Slurm, Nautobot topology, or explicit noderegistry topology_provider = "per_node". noderegistry loads automatically; screentest_results loads with screentest. Running tests requires operator-provided workflows registered with screentest.validator(), plus the diagnostic tools, images, credentials and target-node access those workflows use. Slurm reservation/state selection and NICo claim selection require their respective integrations. Artifact downloads require objectstore access to the recorded objects. Shared-result publication requires http and an HTTPS posting endpoint, with an HTTP auth profile when authentication is needed. Optional history sync requires a reachable source; token-authenticated sync additionally needs an Entra tenant, client ID/secret and app scope. Completion notifications require Slack with direct-send support; agent analysis requires the corresponding operator-supplied scripts and their dependencies.
+
+### Setup
+
+For an existing operator integration, enable [modules.screentest], configure the selected topology provider and populate noderegistry. Register the operator's validator workflow and configure its execution dependencies. Follow the selected integration modules' prerequisites for access and credentials. UI/API readers need screentest:view; starting or cancelling tests needs screentest:manage. Configure optional integrations only for the operations used. No complete public end-to-end setup is supplied.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>

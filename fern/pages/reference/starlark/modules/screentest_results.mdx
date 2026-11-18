@@ -9,6 +9,16 @@ title: "screentest_results"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Unavailable for public use as part of screentest: the public source does not provide a complete external screening setup. This module parses and stores results; it does not execute diagnostics. Its Starlark operations are exposed through screentest, with no independent screentest_results API.
+
+### Prerequisites
+
+Requires the shared PostgreSQL/Temporal runtime and [modules.screentest]; follow screentest prerequisites for its callable workflow integration. Parsing requires a compatible Screen Test results JSON file and a registered file source with read access to that file. Reparsing additionally requires configured objectstore access to the previously recorded result file. No separate module credentials, diagnostic binaries or schema downloads are required by the parser.
+
+### Setup
+
+For an existing operator integration, configure [modules.screentest] and its prerequisites; screentest_results loads automatically and has no configuration fields. Supply schema-compatible results through a readable file source, then call screentest.parse_results(result_file) from the validator workflow. For screentest.reparse_results(run_id), configure objectstore and retain the original result object and stored summary. Follow the file-source module prerequisites for backend credentials and permissions. No complete public end-to-end setup is supplied.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>

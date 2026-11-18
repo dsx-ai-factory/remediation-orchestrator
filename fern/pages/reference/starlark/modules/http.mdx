@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+HTTP requests, polling, and file transfers execute from the worker; http.file creates a reference and downloads only when opened. Authentication is selected per request. Configure OAuth2 profiles or supported secret-backed inputs when needed; http.file accepts an OAuth2 profile but has no headers argument.
+
+### Prerequisites
+
+Enable [modules.http]; no other module or external binary is required. Requests and downloads require worker network access to their destinations and trusted certificates for HTTPS. Authentication and endpoint permissions are required only by the services called. File uploads also require a readable NRO File and its registered source's prerequisites. Local helpers require no external service.
+
+### Setup
+
+Add an empty [modules.http] table to tenant TOML; the module is not automatically loaded. For protected endpoints, supply the service's required credentials and permissions. Header placeholders such as `{secret:API_TOKEN}` require a corresponding top-level [secrets] mapping. For OAuth2 client credentials, add [modules.http.auth.service] with token_url, client_id, and client_secret (for example, `{env:HTTP_CLIENT_SECRET}`), then pass auth="service". Ensure the worker can reach the token endpoint; configure scope and auth_style only as required by that provider. For uploads, enable and configure the module producing the File, or use http.file with a reachable source URL.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>

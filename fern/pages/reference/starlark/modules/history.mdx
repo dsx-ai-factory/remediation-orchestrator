@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Records and queries node events and breakfix timelines. Results depend on events recorded by workflows or integrations; enabling history alone does not collect node state. Jira/provider settings generate ticket links and are optional. Closing a ticket through history records a closure event locally; it does not close the external ticket.
+
+### Prerequisites
+
+Explicitly enable history in the tenant configuration. It uses the shared NRO PostgreSQL database with current schema migrations and the Temporal worker for Starlark activities; the runtime database identity needs access appropriate to history reads and writes. No other module, separate service credentials, or external binary is required. History UI/API access requires the node:view scope.
+
+### Setup
+
+Add an empty [modules.history] table to the tenant TOML; no history-specific fields are required. Record events from workflows with history.record_v2, supplying its required cluster_id, hostname, and state arguments; state must be a supported event constant. Record ENTERED_BREAKFIX and EXITED_BREAKFIX around a breakfix cycle for its timeline. Optionally configure jira_issue_base_url with jira_issue_projects, or provider_issue_base_url with an optional provider_issue_prefix, to link recorded ticket IDs.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>

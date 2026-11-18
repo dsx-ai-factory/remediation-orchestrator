@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Provides string case conversion, Base64 encoding/decoding, URL path escaping, and regular-expression matching. URL encoding uses path escaping; regex patterns use Go regexp syntax.
+
+### Prerequisites
+
+No additional module-specific prerequisites beyond the NRO script runtime. These in-process helpers require no external services, credentials, command-line tools, or dependency modules.
+
+### Setup
+
+The module loads automatically; no [modules.stringutils] table or module-specific settings are required. Call the stringutils namespace directly, for example stringutils.to_lower("HELLO").
+
 This module provides utilities for string manipulation.
 
 ## Members

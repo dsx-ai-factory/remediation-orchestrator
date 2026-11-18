@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Stores values shared by functions within the current workflow context. Values belong to that context; this module does not provide a shared store across workflow runs. Calls fail when thread-local storage is absent.
+
+### Prerequisites
+
+No additional module-specific services, credentials, binaries, or module dependencies are required. Calls require NRO's Temporal workflow context with initialized thread-local storage, supplied by normal script workflows and the server REPL.
+
+### Setup
+
+The module loads automatically; no [modules.globals] configuration is needed. Inside a workflow or server REPL session, use globals.set("key", value), globals.get("key"), and globals.unset("key").
+
 Globals module allows setting and getting global variables within a workflow context. This is useful for storing state that is shared across multiple functions in a workflow which includes the failure & cancel handlers.
 
 ## Members

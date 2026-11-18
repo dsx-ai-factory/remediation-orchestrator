@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Records workflow metrics through the shared telemetry pipeline. Declare metrics during script loading before recording them in a workflow. Successful recording calls do not confirm delivery to a collector.
+
+### Prerequisites
+
+No additional module-specific service, credentials, or binaries are required to record metrics. The module uses NRO’s shared Temporal workflow runtime and OpenTelemetry meter provider. External collection requires a scraper that can reach NRO’s /metrics endpoint or an OTLP/HTTP receiver reachable from the NRO process.
+
+### Setup
+
+The module loads automatically; no [modules.metrics] table is required. For example, declare metrics.define_int_counter("workflow_runs", "Workflow runs") at script top level, then call metrics.increment_int_counter("workflow_runs", 1) inside a workflow. For collection, scrape /metrics or set MAESTRO_OPEN_TELEMETRY_METRICS_DESTINATION to an OTLP/HTTP receiver as host:port. The process defaults to 127.0.0.1:4318 and configures its OTLP metrics exporter for plain HTTP.
+
 This module provides utilities for recording workflow metrics.
 
 ## Members

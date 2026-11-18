@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Lists Teleport nodes and optionally syncs them into the knowledge graph. Identity-file access and connectivity are checked when querying, not at module load; renewed files are read on subsequent page requests. This integration is independent of NRO sign-in and the SSH module. Sync treats each successful listing as the tenant's complete Teleport snapshot, so an empty result closes all current Teleport facts.
+
+### Prerequisites
+
+A reachable Teleport proxy and a valid, worker-readable Teleport identity file whose roles permit listing the intended nodes. Keep the identity renewed externally. The metrics dependency loads automatically; optional knowledge graph sync uses the shared PostgreSQL and Temporal runtime.
+
+### Setup
+
+Mount the identity file and add [modules.teleport] with identity_path set to its worker-visible path and proxy_address set to the proxy host and port. Arrange identity renewal, for example with tbot; no Teleport CLI is invoked by the module. Optionally configure [modules.teleport.labels] to restrict every query. For scheduled sync, set enable_knowledge_graph_sync = true and provide nonempty labels or knowledge_graph_labels; verify that scope with get_nodes before enabling it. See modules/teleport/README.md for public configuration and mount examples.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>

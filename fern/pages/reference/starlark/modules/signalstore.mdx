@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Stores tenant-scoped durable workflow waiters for polling integrations and Starlark workflows. Registration alone does not create a poller or schedule; arrange a matching integration or workflow to deliver signals. Starlark query and cleanup are limited to 50 waiters per call, and query fails if the kind exceeds that limit.
+
+### Prerequisites
+
+Enable signalstore in tenant configuration. It uses the shared NRO PostgreSQL database with current schema migrations and access to read and write workflow_signals, plus the shared Temporal workflow worker for activities and signal delivery. Its required metrics dependency loads automatically. No separate service, module-specific credentials, or external binary is required.
+
+### Setup
+
+With the shared PostgreSQL and Temporal runtime configured, add an empty [modules.signalstore] table to tenant TOML. No module fields or explicit metrics table are required. Keep the default cleanup behavior. Configure the consuming integration using its own prerequisites, or use register and wait in a workflow with a separate workflow that queries matching waiters and delivers their signals.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>

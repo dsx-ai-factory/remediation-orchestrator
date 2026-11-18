@@ -13,6 +13,18 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Synchronizes Slurm state into NRO's PostgreSQL store and exposes node and reservation operations. One cluster is configured per module. Database-backed reads and waits need successful synchronization; enabling the module alone does not populate inventory. Topology is optional: the Slurm source accepts block topology records, while rack_naming derives membership from synchronized node names. BCM, a scheduler REST service, and jq are not required by this module.
+
+### Prerequisites
+
+Configure history, command, and ssh and satisfy their prerequisites; metrics, noderegistry, and featureflags load automatically. Live operations require a registered, SSH-reachable Slurm execution host with which and scontrol. Node synchronization and bulk state changes additionally need bash, gzip, and scontrol supporting node --json --future reads. Synchronization also requires reservation --json and partitions --json queries. The SSH identity must read these queries directly without sudo; bulk state changes perform direct node reads before and after the update even when scheduled synchronization is disabled. State/reservation changes require Slurm modification privileges; command-based scontrol calls, including topology reads, default to sudo unless use_sudo = false. Drain-event history additionally needs timedatectl and sacctmgr with access to Slurm accounting events.
+
+### Setup
+
+Enable [modules.history], configure [modules.command] with default_timeout = "1m" and execution_method = "ssh", and configure [modules.ssh] credentials, host verification, and remote execution permissions as described by SSH. Add [modules.slurm] with cluster_id = "example", sync_interval = "1m", breakfix_batch_size = 5, scontrol_node_tag = "scontrol-host", and sync_enabled = true. Register a current node in noderegistry with the matching cluster ID and tag plus a resolvable hostname/IP; populate it through your inventory source before the first Slurm sync. Configure use_sudo = false only when the account can execute the requested scontrol operations directly. Confirm synchronized nodes appear before relying on reads or state-change waits. See config_files/examples/workflows.toml and examples/starlark/breakfix/example_inventory.star for public configuration/inventory examples; third_party/slurm/README.md provides a source-built local Slurm fixture. Other modules in the full breakfix example are not Slurm prerequisites.
+
+For Slurm topology, set topology_enabled = true with the default topology_source = "slurm" and supply topology_name when required by the cluster. Output must contain BlockName, Nodes, and positive BlockSize fields (optional BlockIndex); switch/tree topology is unsupported. Alternatively set topology_source = "rack_naming" and configure rack_naming_pattern with node_id_pattern, positive valid rack_name_match_group and node_index_match_group capture indices, and positive nodes_per_rack; domain_name_match_group is optional. Leave topology_enabled = false for this alternative unless Slurm block topology synchronization is also wanted.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>

@@ -13,6 +13,27 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Runs a bounded LLM-driven Starlark tool loop and returns a decision to its calling workflow. Prompts and tool output are sent to the configured LLM provider. The model must return a fenced Starlark code block accepted by the agent validator. A returned decision does not establish that subsequent workflow actions succeeded. Optional approval requires both require_approval = true and approval_required = true on the selected tool; plain function tools default to no approval. The approval UI requires workflow:admin access.
+
+### Prerequisites
+
+Configure the exact llm module with a reachable OpenAI-compatible chat-completions endpoint, a nonempty API key accepted by that endpoint, and access to a usable model. Named llm clients alone do not satisfy this dependency. Agent execution uses NRO's shared Temporal worker/executor and PostgreSQL-backed runtime storage; metrics loads automatically. Each supplied tool additionally needs its own integration configuration, credentials, target access, and any external tools it invokes. These tool-specific dependencies are not required for every agent.
+
+### Setup
+
+Set LLM_BASE_URL, LLM_API_KEY, and LLM_MODEL in the NRO process environment, choosing an endpoint and model available to your account, then add:
+
+```toml
+[modules.llm]
+base_url = "{env:LLM_BASE_URL}"
+api_key = "{env:LLM_API_KEY}"
+default_model = "{env:LLM_MODEL}"
+
+[modules.agent]
+```
+
+The LLM client appends /chat/completions to base_url and sends the key as a Bearer token. The empty agent table uses defaults: 20 iterations, a four-hour workflow timeout, and approvals disabled. Call agent.execute(prompt, choices, tools, tool_params) from a loaded workflow script. Function tools must take no arguments and start with a nonempty docstring; supply their param() values through tool_params. Enable and configure the modules those tools call. Agent default_capability defaults to standard and default_model is unset. LLM resolution uses the requested capability ladder, falls back to llm.default_capability when that ladder is unavailable, and uses llm.default_model when no ladder supplies a model. Inspect runs at /system/agents with workflow:view access.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>

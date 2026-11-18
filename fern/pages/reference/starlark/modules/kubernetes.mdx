@@ -13,6 +13,25 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Synchronizes node inventory and exposes node, pod and custom-resource operations. Cluster arguments are kubeconfig context names; node mutations use Kubernetes node names, while persistent node identity uses UID. CR helpers use cluster-scoped resource paths. This module does not implement Kubernetes drain/eviction; draining workflows need their own evacuation integration. Idle-blocker reconciliation is opt-in and maintains pods until explicitly released for that node UID.
+
+### Prerequisites
+
+A reachable Kubernetes API and a worker-readable kubeconfig containing usable contexts, credentials and TLS trust. Mount any referenced credential files and install any authentication executable that the kubeconfig uses. Scheduled inventory requires cluster-scoped nodes list permission and the shared NRO PostgreSQL/Temporal runtime. Grant additional RBAC only for operations used: nodes get/update for taints and uncordon, nodes patch for labels, and nodes/status patch for conditions (setting conditions also reads the node). Pod execution requires an existing namespace, runnable/pullable images, admission permission for the generated pods, and pods get/create/list/watch/delete plus pods/log get for one-shot execution or pods/exec create for session commands. All execution images need /bin/sh; session images additionally need sleep; exec cleanup additionally uses Linux /proc, grep and process-signaling permission (tr when preserving descendants). GPU requests need available nvidia.com/gpu resources. Custom-resource operations require the relevant CRDs and resource/status permissions; NVSentinel workflows additionally need its corresponding controller. There are no mandatory module loader dependencies; signalstore is optional except for wait_for_cr_change. No kubectl or cluster-admin role is inherently required.
+
+### Setup
+
+Mount a kubeconfig in each worker and add tenant TOML, replacing the path and context with your values:
+
+```toml
+[modules.kubernetes]
+kube_config_path = "/etc/nro/kubeconfig"
+sync_nodes_interval = "5m"
+cluster_names = ["example-context"]
+```
+
+Both kube_config_path and sync_nodes_interval are required. Omitting cluster_names includes every kubeconfig context. Start with nodes list access and verify kubernetes.list_nodes("example-context") from a workflow; add permissions for the operations you enable. The connectivity smoke test additionally reads server version and lists pods across all namespaces. Enable [modules.signalstore] for CR status waits. To populate the Node Registry, also configure noderegistry and syncnoderegistry with populator = "kubernetes" using their prerequisites. For idle blockers, grant nodes get and pod lifecycle permissions, set idle_blocker_enabled = true and provide an existing idle_blocker_namespace (default "default") able to pull registry.k8s.io/pause:3.9 for automatic reconciliation.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>

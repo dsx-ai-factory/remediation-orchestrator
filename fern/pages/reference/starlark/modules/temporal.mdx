@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Provides workflow identifiers and links, schedule and event-entrypoint registration, and host workflow cancellation. Register schedules and event callbacks at script load time; workflow identifiers and cancellation run inside workflows. Cancellation results report accepted cancellation requests; individual failures and wait timeouts can be logged without failing the call.
+
+### Prerequisites
+
+No additional module-specific service, credentials, or binaries are required beyond NRO's shared Temporal client/worker and PostgreSQL-backed runtime. The Temporal namespace must have NRO's required search attributes and access for the operations used. Scheduling requires schedule management access; host cancellation requires workflow visibility and cancellation access, plus describe access when waiting. Only workflows carrying the matching Hostname search attribute are eligible for host cancellation. Viewing the schedules page also requires the shared Temporal client to list and describe schedules and list workflow executions for recent runs.
+
+### Setup
+
+The temporal namespace loads automatically; no [modules.temporal] table is needed. Configure shared runtime connectivity with MAESTRO_TEMPORAL_URI and MAESTRO_TEMPORAL_NAMESPACE, following the deployment checklist for namespace/search-attribute provisioning. Use MAESTRO_TEMPORAL_API_KEY for API-key authentication with TLS, or enable MAESTRO_TEMPORAL_TLS_ENABLED with readable MAESTRO_TEMPORAL_TLS_CERT_FILE and MAESTRO_TEMPORAL_TLS_KEY_FILE for mTLS; mTLS takes precedence. An unauthenticated local server needs neither. For schedules, pass the workflow object returned by the automatically available register_workflow() to temporal.schedule() in a loaded script; the shared reconciler creates the schedule. See examples/starlark/breakfix/example_poller.star. Optionally set top-level temporal_ui_base_url to the Temporal UI namespace URL ending in / for usable workflow links; it is not the Temporal service address. The schedules page requires workflow:view access.
+
 This module provides functionality for interacting with Temporal.
 
 ## Members

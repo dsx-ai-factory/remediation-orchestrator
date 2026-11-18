@@ -13,6 +13,16 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Creates and reads tar.gz archives using File references. Archive creation is deferred until the returned File is read. Listing and extraction inspect the source archive in activities; extracted File content is read later. Keep source files available for repeated reads. The module does not persist generated archives.
+
+### Prerequisites
+
+No additional module-specific service, credentials, or command-line tools are required. Archive operations use the shared NRO workflow/activity runtime. Input File references must have an available file source and remain readable when consumed; configure any credentials and access required by that source. Reading an existing archive requires gzip-compressed tar data.
+
+### Setup
+
+The module loads automatically; no [modules.archive] configuration is needed. Create a builder with archive.new(), add at least one File with builder.add(file), then obtain the archive File with builder.to_file(). Pass it to a configured file consumer; configure objectstore separately if you choose it for persistence. Use archive.open(archive_file) for reading an existing archive.
+
 This module provides functionality for creating and extracting file archives.
 
 ## Members

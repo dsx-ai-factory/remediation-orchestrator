@@ -13,11 +13,47 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
+Sends prompt content and the configured API key to the chosen endpoint. Endpoint reachability, authentication, and model availability are checked by requests, not by configuration validation. A single default_model is sufficient; capability ladders are optional.
+
+### Prerequisites
+
+Configure an explicit base_url for a reachable OpenAI-compatible chat-completions API, a nonempty api_key, and either default_model or a usable capabilities model ladder. Requests always send api_key as a Bearer token; authenticated providers require a valid credential with access to the chosen model. An endpoint that ignores authentication still requires a nonempty configured api_key. Workflow calls use NRO's shared Temporal worker. No NVIDIA-hosted service or additional integration module is required.
+
+### Setup
+
+Set LLM_API_KEY in the NRO process environment and add this tenant configuration (choose a model available to your provider account):
+
+```toml
+[modules.llm]
+base_url = "https://api.openai.com/v1/"
+api_key = "{env:LLM_API_KEY}"
+default_model = "gpt-4.1"
+```
+
+The module appends `/chat/completions` to `base_url`. In a loaded workflow script:
+
+```starlark
+def ask_llm(message):
+    """Ask the configured model.
+
+    Args:
+        message: string, Prompt text.
+
+    Returns:
+        string: Model response.
+    """
+    return llm.chat(message = message)
+
+register_workflow(ask_llm)
+```
+
+If the request still fails after retries and any configured model fallbacks, the call fails. Check endpoint reachability, provider credentials, and model availability. Optional capability ladders configure model fallbacks; default_capability defaults to "standard" and must name a configured ladder when capabilities are present. Named clients use their configured table name, for example `llm_fast.chat` for `[modules.llm_fast]`.
+
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
 </Note>
 
-Send messages to an LLM through a configured chat-completions endpoint. Enabling this module sends prompt content and the API key to that endpoint over HTTPS.
+Send messages to an LLM through a configured chat-completions endpoint.
 
 ## Members
 
