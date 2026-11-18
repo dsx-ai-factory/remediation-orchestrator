@@ -46,6 +46,5 @@ test:ci --remote_download_regex=.*/testlogs/.*/test\.log$
 
 test --test_output=errors
 test --build_tests_only
-
 test:ci --test_summary=terse
 test:ci --test_env=GO_TEST_WRAP_TESTV=1
