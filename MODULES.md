@@ -26,7 +26,7 @@ Modules and named families inherit the Experimental project default unless they 
 | `claim` | Experimental |
 | `command` | Experimental |
 | `cycletracker` | Experimental |
-| `datainsight` | Deprecated |
+| [`datainsight`](#datainsight) | Deprecated |
 | `domains` | Experimental |
 | `enroot` | Experimental |
 | `featureflags` | Experimental |
@@ -36,7 +36,7 @@ Modules and named families inherit the Experimental project default unless they 
 | `globals` | Experimental |
 | `history` | Experimental |
 | `http` | Experimental |
-| `insights` | Deprecated |
+| [`insights`](#insights) | Deprecated |
 | `jira` | Experimental |
 | `kubernetes` | Experimental |
 | `kv` | Experimental |
@@ -61,7 +61,7 @@ Modules and named families inherit the Experimental project default unless they 
 | `providerrecidivism` | Experimental |
 | `recidivism` | Experimental |
 | `redfish` | Experimental |
-| `runbooks` | Deprecated |
+| [`runbooks`](#runbooks) | Deprecated |
 | `screentest` | Experimental |
 | `screentest_results` | Experimental |
 | `scriptnoderegistrypopulator` | Experimental |

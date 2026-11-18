@@ -407,6 +407,30 @@ class Scope(unittest.TestCase):
                 '<StarlarkMember signature="unreviewed.fn()">',
                 True,
             ),
+            (
+                "unreviewed linked root catalog row",
+                "MODULES.md",
+                "| [`unreviewed`](#unreviewed) | Experimental |",
+                True,
+            ),
+            (
+                "unreviewed compact linked catalog row",
+                "pages/reference/starlark/catalog.mdx",
+                "|[`unreviewed`](#unreviewed)|Experimental|",
+                True,
+            ),
+            (
+                "reviewed linked catalog row",
+                "pages/reference/starlark/catalog.mdx",
+                "| [`http`](#http) | Experimental |",
+                False,
+            ),
+            (
+                "unreviewed linked catalog family",
+                "pages/reference/starlark/catalog.mdx",
+                "| [`new_<name> (named family)`](#new_-named-instances) | Experimental |",
+                True,
+            ),
             ("unreviewed root catalog row", "MODULES.md", "| `unreviewed` | Experimental |", True),
             (
                 "unreviewed compact catalog row",

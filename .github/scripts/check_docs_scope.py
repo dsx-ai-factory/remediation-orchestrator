@@ -27,7 +27,7 @@ def page_modules(file, content):
 
 def catalog_modules(file, content):
     if file.name == "MODULES.md" or (file.name == "catalog.mdx" and file.parts[-3:-1] == ("reference", "starlark")):
-        yield from re.findall(r"^[ \t]*\|[ \t]*`([^`]+)`[ \t]*\|", content, re.MULTILINE)
+        yield from re.findall(r"^[ \t]*\|[ \t]*\[?`([^`]+)`(?:\]\([^)]*\))?[ \t]*\|", content, re.MULTILINE)
 
 
 def reserved_example_host(host):

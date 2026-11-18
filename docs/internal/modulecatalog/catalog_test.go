@@ -181,11 +181,20 @@ func TestMDXSafeMarkdownPreservesExamples(t *testing.T) {
 	}
 }
 
-func TestCatalogHeadingDepthPreservesCodeExamples(t *testing.T) {
+func TestCatalogGuidanceLinksAndHeadingsPreserveCodeExamples(t *testing.T) {
 	example := "```sh\n### Restart the service\n```"
 	entry := Entry{Name: "example", Lifecycle: Experimental, Prerequisites: example, Setup: "Configure the service."}
-	page := Markdown([]Entry{entry})
-	for _, want := range []string{"### example", "#### Prerequisites", "#### Setup", example} {
+	page := Markdown([]Entry{
+		entry,
+		{Name: "example", Family: true, Lifecycle: Experimental, Guidance: "Configure named instances."},
+		{Name: "plain", Lifecycle: Experimental},
+	})
+	for _, want := range []string{
+		"| [`example`](#example) | Experimental |",
+		"| [`example<name> (named family)`](#example-named-instances) | Experimental |",
+		"| `plain` | Experimental |",
+		"### example (named instances)", "### example", "#### Prerequisites", "#### Setup", example,
+	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("catalog missing %q", want)
 		}

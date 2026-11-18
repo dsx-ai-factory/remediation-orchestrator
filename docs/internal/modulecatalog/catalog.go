@@ -235,6 +235,10 @@ func notice(entry Entry, heading string) string {
 	return text + "\n\n"
 }
 
+func hasGuidance(entry Entry) bool {
+	return entry.Prerequisites != "" || entry.Guidance != "" || entry.Setup != ""
+}
+
 // Markdown generates the checked-in catalog from the registration inventory.
 func Markdown(entries []Entry) string {
 	var b strings.Builder
@@ -247,14 +251,20 @@ func Markdown(entries []Entry) string {
 	b.WriteString("\n## Registered modules\n\n| Configuration name | Lifecycle |\n| --- | --- |\n")
 	for _, entry := range entries {
 		name := entry.Name
+		anchor := strings.ToLower(entry.Name)
 		if entry.Family {
 			name += "<name> (named family)"
+			anchor += "-named-instances"
 		}
-		fmt.Fprintf(&b, "| `%s` | %s |\n", name, entry.Lifecycle)
+		label := "`" + name + "`"
+		if hasGuidance(entry) {
+			label = "[" + label + "](#" + anchor + ")"
+		}
+		fmt.Fprintf(&b, "| %s | %s |\n", label, entry.Lifecycle)
 	}
 	b.WriteString("\nNames are configuration registrations. They can differ from Go package names. Named families accept operator-chosen suffixes. The family lifecycle applies to those instances. Exact registrations use their own overrides or the project default. Builtins and auto-loaded registrations also appear in this inventory.\n\n## Module guidance\n\n")
 	for _, entry := range entries {
-		if entry.Prerequisites == "" && entry.Guidance == "" && entry.Setup == "" {
+		if !hasGuidance(entry) {
 			continue
 		}
 		name := entry.Name
