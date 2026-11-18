@@ -311,9 +311,12 @@ wf = register_workflow(
 )
 ```
 
-The handler needs its own docstring. Remediation Orchestrator passes it only the
-arguments the docstring declares, and passes `error` and `errors` only when they
-are declared as `string` and `list[string]`.
+The handler needs its own docstring. Remediation Orchestrator drops positional
+arguments the docstring does not declare. Every keyword argument the original
+workflow receives must also be declared in the handler's docstring and signature;
+an undeclared keyword argument makes the handler fail before it runs, so no
+failure alert is sent. `error` and `errors` are passed only when declared as
+`string` and `list[string]`.
 
 The handler succeeds even though the workflow failed: that is what converts a silent
 Temporal failure into a message the right people see.
