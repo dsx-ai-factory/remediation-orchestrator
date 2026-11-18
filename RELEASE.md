@@ -35,7 +35,8 @@ or agents select the fixes that also need to reach a release branch.
 
 Pushing tag `vX.Y.Z-rc.1` at a reviewed commit on `main` creates branch
 `release/X.Y.Z` at that commit. All candidates for that version share the branch
-while QA and fixes advance it. After publication, leave the branch unchanged.
+while QA and fixes advance it. Once the stable tag is created, leave the branch
+unchanged, even if GitHub release publication still needs to be retried.
 
 Patch versions use separate branches. For example, `release/0.11.0` and
 `release/0.11.1` each have their own candidate cycle and final tag. Create a
@@ -150,8 +151,9 @@ release body must fit the publication action's 124999 UTF-16 code-unit limit;
 oversized bodies fail before stable-tag creation.
 
 Later edits on `main` or a newer release-branch tip do not change the selected
-RC's notes. To revise them before publication, commit the edit and approve a new
-RC; never move an existing tag.
+RC's notes. Before the stable tag is created, revise them by committing the edit
+and approving a new RC. Once that tag exists, follow
+[Retry and Recovery](#retry-and-recovery); never move an existing tag.
 
 ### Final Publication
 
@@ -250,8 +252,12 @@ that queue.
 - Rerun **Release candidate** on its release branch to recover tag creation or
   check dispatches. An existing RC tag at that commit is reused. Stale events
   cannot number a candidate behind the latest RC.
-- Retry manual promotion if stable-tag creation succeeded but publication failed.
-  The stable tag must match the selected RC. Once the GitHub release is published,
-  another promotion is rejected; edit its notes directly if needed.
+- Retry manual promotion with the same RC if stable-tag creation succeeded but
+  publication failed. The stable tag closes the candidate cycle and must keep
+  pointing to that RC. Retries replace the draft body, including any manual edits.
+  For wording-only corrections, finish the retry and then edit the published
+  GitHub release notes; another promotion is rejected after publication. If the
+  corrected notes must be included in the committed source, prepare a new release
+  version instead.
 - A conflicting existing tag fails. Resolve the version choice rather than
   moving a release tag.

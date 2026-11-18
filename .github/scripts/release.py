@@ -194,7 +194,12 @@ def custom_notes(version, sha, *, required=True):
     notes = git("show", f"{sha}:{path}")
     if not notes:
         raise ValueError(f"{path} must not be empty")
-    if re.search(r"^#{1,6}\s+(?:Project lifecycle|Promotion)\s*#*\s*$", notes, re.MULTILINE | re.IGNORECASE):
+    reserved = r"(?:Project[ \t]+lifecycle|Promotion)"
+    heading = rf"^ {{0,3}}#{{1,6}}[ \t]+{reserved}(?:[ \t]+#+)?[ \t]*$"
+    setext = rf"^ {{0,3}}{reserved}[ \t]*\n {{0,3}}(?:=+|-+)[ \t]*$"
+    if re.search(heading, notes, re.MULTILINE | re.IGNORECASE) or re.search(
+        setext, notes, re.MULTILINE | re.IGNORECASE
+    ):
         raise ValueError(f"{path} must omit the automatic Project lifecycle and Promotion sections")
     return notes
 

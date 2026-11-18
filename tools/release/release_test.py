@@ -172,11 +172,29 @@ class ReleaseNotesTest(unittest.TestCase):
             release.custom_notes("1.2.0", sha)
 
     def test_automatic_sections_are_reserved(self):
-        for heading in ("### Promotion", "## Project lifecycle"):
+        for heading in (
+            "### Promotion",
+            "## Project lifecycle",
+            "   ### Promotion ###",
+            "  ## pRoJeCt LiFeCyClE",
+            "Promotion\n=========",
+            "Project lifecycle\n-----------------",
+            "   promotion\n   ---",
+            "  PROJECT LIFECYCLE\n  ===",
+        ):
             with self.subTest(heading=heading):
-                sha = self.commit({"release-notes/v1.2.0.md": heading + "\n\nExample"})
+                sha = self.commit({"release-notes/v1.2.0.md": "Introduction.\n\n" + heading + "\n\nExample"})
                 with self.assertRaisesRegex(ValueError, "must omit"):
                     release.custom_notes("1.2.0", sha)
+
+    def test_release_specific_headings_are_allowed(self):
+        notes = (
+            "## Changes\n\nExample.\n\n"
+            "   ### Promotion requirements\n\nExample.\n\n"
+            "Project lifecycle changes\n-------------------------\n\nExample."
+        )
+        _, sha = self.candidate(notes=notes)
+        self.assertEqual(release.custom_notes("1.2.0", sha), notes)
 
     def test_oversized_body_fails_before_tag_including_utf16_characters(self):
         tag, sha = self.candidate(notes="Example " + "\U0001f600" * 63000)
