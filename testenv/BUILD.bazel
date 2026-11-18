@@ -80,7 +80,7 @@ go_test(
     embed = [":testenv"],
     tags = ["cpu:2"],
     deps = [
-        "//modules/all",
+        "//modules/testlink",
         "//sdk/dbtest",
         "//sdk/tenant",
         "//sdk/workflowexec",

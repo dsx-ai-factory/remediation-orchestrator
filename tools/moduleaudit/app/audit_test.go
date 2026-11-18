@@ -676,6 +676,77 @@ func TestLibraryImportingALeadingListFails(t *testing.T) {
 	}
 }
 
+const testLinkImport = "github.com/dsx-ai-factory/remediation-orchestrator/modules/testlink"
+
+// testLinkTree is a tree whose tests import a library in place of the list,
+// like the public binary's.
+func testLinkTree() Tree {
+	tree := testTree()
+	tree.TestLink = "modules/testlink"
+	return tree
+}
+
+func TestTestLinkLibraryImportingListPasses(t *testing.T) {
+	tree := testLinkTree()
+	r := audit(t, tree, map[string]string{
+		"modules/modules.go":       "package modules\n",
+		"modules/testlink/link.go": "package testlink\n\nimport _ \"" + listImport + "\"\n",
+	})
+	requireNoFindings(t, tree, r)
+}
+
+// A test link point imports the TestLink library, so a build can point that
+// library at another list. Any other link point imports the list.
+func TestLinkPointsOfATestLinkTree(t *testing.T) {
+	for name, tc := range map[string]struct {
+		point, imports, want string
+	}{
+		"a test that imports the TestLink library": {point: "sdk/lib/modules_link_test.go", imports: testLinkImport},
+		"a test that imports neither":              {point: "sdk/lib/modules_link_test.go", want: "sdk/lib/modules_link_test.go: does not import " + testLinkImport + "."},
+		"a main package that imports the list":     {point: "cmd/tool/main.go", imports: listImport},
+		"a main package that imports the library":  {point: "cmd/tool/main.go", imports: testLinkImport, want: "cmd/tool/main.go: does not import " + listImport + "."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tree := testLinkTree()
+			tree.LinkPoints = []string{tc.point}
+			src := "package main\n"
+			if tc.imports != "" {
+				src += "\nimport _ \"" + tc.imports + "\"\n"
+			}
+			r := audit(t, tree, map[string]string{"modules/modules.go": "package modules\n", tc.point: src})
+			if tc.want == "" {
+				requireNoFindings(t, tree, r)
+				return
+			}
+			requireOneFinding(t, tree, r, tc.want)
+		})
+	}
+}
+
+func TestTestImportingListOfATestLinkTreeFails(t *testing.T) {
+	tree := testLinkTree()
+	r := audit(t, tree, map[string]string{
+		"modules/modules.go": "package modules\n",
+		// A test of the list itself links the list.
+		"modules/all/registration_test.go": "package all_test\n\nimport _ \"" + listImport + "\"\n",
+		"sdk/lib/lib_test.go":              "package lib\n\nimport _ \"" + listImport + "\"\n",
+		"sdk/lib/testdata/fixture_test.go": "package fixture\n\nimport _ \"" + listImport + "\"\n",
+	})
+	requireOneFinding(t, tree, r, "sdk/lib/lib_test.go: imports "+listImport+". A test imports "+testLinkImport+", so a build can point it at a list that links more modules.")
+}
+
+// A tree without a TestLink has no library for its tests to import, so they
+// import the list.
+func TestTestLinkPointWithoutATestLinkImportsList(t *testing.T) {
+	tree := testTree()
+	tree.LinkPoints = []string{"sdk/lib/modules_link_test.go"}
+	r := audit(t, tree, map[string]string{
+		"modules/modules.go":           "package modules\n",
+		"sdk/lib/modules_link_test.go": "package lib\n\nimport _ \"" + listImport + "\"\n",
+	})
+	requireNoFindings(t, tree, r)
+}
+
 var generatedMarker = regexp.MustCompile(`(?m)^// Code generated .* DO NOT EDIT\.$`)
 
 func TestRenderedListIsMarkedGeneratedAndStable(t *testing.T) {

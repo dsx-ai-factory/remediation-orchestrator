@@ -40,8 +40,9 @@ type Tree struct {
 	Regenerate     string            // the commands that bring the list up to date
 	LeadingImports []string          // the lists this tree's list also links
 	LinkLibraries  []string          // the library directories that may link the list
+	TestLink       string            // the directory of the library that tests import in place of the list, or empty when they import the list
 	NotModules     map[string]string // relative to the modules directory, with the reason
-	LinkPoints     []string          // the files that build modules through the loader, each of which must import the list
+	LinkPoints     []string          // the files that build modules through the loader, each of which must import the list, or the TestLink library for a test
 }
 
 // finding is one audit failure, printed as "pos: message".
@@ -82,7 +83,7 @@ type registration struct {
 // audit walks the tree in fsys, which is rooted at the workspace root, and
 // applies every rule.
 func (t Tree) audit(fsys fs.FS) (report, error) {
-	files, packages, err := t.load(fsys)
+	files, tests, packages, err := t.load(fsys)
 	if err != nil {
 		return report{}, err
 	}
@@ -116,6 +117,9 @@ func (t Tree) audit(fsys fs.FS) (report, error) {
 			regs = append(regs, t.registrations(f, funcs, add)...)
 		}
 		t.checkListImport(f, add)
+	}
+	for _, f := range tests {
+		t.checkTestImport(f, add)
 	}
 
 	registered := map[string]string{} // module dir relative to its modules directory, to its first site
@@ -157,17 +161,19 @@ func (t Tree) audit(fsys fs.FS) (report, error) {
 }
 
 // load parses every Go file under Root that the audit can need, and returns
-// the directories under the modules directory that hold a Go package.
-func (t Tree) load(fsys fs.FS) ([]*sourceFile, map[string]bool, error) {
+// the directories under the modules directory that hold a Go package. It
+// returns the test files apart, and only for a tree with a TestLink, since no
+// other rule reads a test.
+func (t Tree) load(fsys fs.FS) ([]*sourceFile, []*sourceFile, map[string]bool, error) {
 	modules := path.Join(t.Root, "modules")
 	_, err := fs.Stat(fsys, modules)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, fmt.Errorf("read %s (run from the workspace root or pass --root): %w", modules, err)
+		return nil, nil, nil, fmt.Errorf("read %s (run from the workspace root or pass --root): %w", modules, err)
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	var files []*sourceFile
+	var files, tests []*sourceFile
 	packages := map[string]bool{}
 	err = fs.WalkDir(fsys, t.Root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -181,7 +187,8 @@ func (t Tree) load(fsys fs.FS) ([]*sourceFile, map[string]bool, error) {
 			}
 			return nil
 		}
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		test := strings.HasSuffix(name, "_test.go")
+		if !strings.HasSuffix(name, ".go") || test && t.TestLink == "" {
 			return nil
 		}
 		src, err := fs.ReadFile(fsys, p)
@@ -192,6 +199,10 @@ func (t Tree) load(fsys fs.FS) ([]*sourceFile, map[string]bool, error) {
 		if err != nil {
 			return err
 		}
+		if test {
+			tests = append(tests, f)
+			return nil
+		}
 		if t.underModules(f.dir) {
 			packages[t.relModules(f.dir)] = true
 		}
@@ -199,9 +210,9 @@ func (t Tree) load(fsys fs.FS) ([]*sourceFile, map[string]bool, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return files, packages, nil
+	return files, tests, packages, nil
 }
 
 func (t Tree) parseFile(p string, src []byte) (*sourceFile, error) {
@@ -423,11 +434,11 @@ func (t Tree) checkLists(packages map[string]bool, registered map[string]string,
 }
 
 // checkListImport reports a library that links this tree's list or one of its
-// LeadingImports. Only a main package, a test, or a library on LinkLibraries
-// chooses which modules a binary builds. The list itself links its
-// LeadingImports.
+// LeadingImports. Only a main package, a test, the TestLink library, or a
+// library on LinkLibraries chooses which modules a binary builds. The list
+// itself links its LeadingImports.
 func (t Tree) checkListImport(f *sourceFile, add func(string, string, ...any)) {
-	if f.file.Name.Name == "main" || f.dir == path.Dir(t.List) || slices.Contains(t.LinkLibraries, f.dir) {
+	if f.file.Name.Name == "main" || f.dir == path.Dir(t.List) || f.dir == t.TestLink || slices.Contains(t.LinkLibraries, f.dir) {
 		return
 	}
 	for _, imp := range f.file.Imports {
@@ -437,12 +448,30 @@ func (t Tree) checkListImport(f *sourceFile, add func(string, string, ...any)) {
 	}
 }
 
+// checkTestImport reports a test of a tree with a TestLink that imports the
+// list. A test imports the TestLink library, so a build can point every test
+// at another list. A test of the list itself links the list.
+func (t Tree) checkTestImport(f *sourceFile, add func(string, string, ...any)) {
+	if f.dir == path.Dir(t.List) {
+		return
+	}
+	for _, imp := range f.file.Imports {
+		if importPathOf(imp) == t.listImport() {
+			add(f.path, "imports %s. A test imports %s, so a build can point it at a list that links more modules.", t.listImport(), t.importPath(t.TestLink))
+		}
+	}
+}
+
 // checkLinkPoints reports a file that builds modules without importing the
-// list, and an entry that names no file. A link point it cannot read or parse
-// is an error, since the audit cannot check it.
+// list, and an entry that names no file. A test of a tree with a TestLink
+// imports that library in place of the list. A link point it cannot read or
+// parse is an error, since the audit cannot check it.
 func (t Tree) checkLinkPoints(fsys fs.FS, add func(string, string, ...any)) error {
-	list := t.listImport()
 	for _, p := range t.LinkPoints {
+		list := t.listImport()
+		if t.TestLink != "" && strings.HasSuffix(p, "_test.go") {
+			list = t.importPath(t.TestLink)
+		}
 		src, err := fs.ReadFile(fsys, p)
 		if errors.Is(err, fs.ErrNotExist) {
 			add(listsFile, "linkPoints names %s, which does not exist. Fix the path or delete the entry.", p)

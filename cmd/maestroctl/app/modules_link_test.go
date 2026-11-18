@@ -4,6 +4,7 @@
 package app
 
 // A module that registers itself reaches the loader only through a list. These
-// tests run this binary as the script worker, so they link the public one, as
-// cmd/maestroctl does.
-import _ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
+// tests run this binary as the script worker, so they link the list that the
+// build picks for tests. The default is the public one, which cmd/maestroctl
+// links.
+import _ "github.com/dsx-ai-factory/remediation-orchestrator/modules/testlink"

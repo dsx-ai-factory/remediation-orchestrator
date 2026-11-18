@@ -37,7 +37,7 @@ go_test(
         "github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/starlarkreference.specRunfilePath": "$(rlocationpath //third_party/starlark-go/doc:spec.md)",
     },
     deps = [
-        "//modules/all",
+        "//modules/testlink",
         "//sdk/scriptrt",
         "//third_party/starlark-go/starlark",
         "@rules_go//go/runfiles",

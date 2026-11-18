@@ -4,5 +4,6 @@
 package scripttest
 
 // A module that registers itself reaches the loader only through a list, so
-// these tests link the public one.
-import _ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
+// these tests link the list that the build picks for tests. The default is the
+// public one.
+import _ "github.com/dsx-ai-factory/remediation-orchestrator/modules/testlink"

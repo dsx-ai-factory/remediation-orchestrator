@@ -30,7 +30,7 @@ go_test(
         "//mcs/render",
         "//mcs/simcore",
         "//moduleloader",
-        "//modules/all",
+        "//modules/testlink",
         "//sdk/dbtest",
         "//testenv/postgres",
         "//third_party/starlark-go/starlark",

@@ -65,7 +65,7 @@ go_test(
         "postgreSQLTxzPath": "$(rlocationpath //third_party/embedded_postgres:embedded_postgres_txz)",
     },
     deps = [
-        "//modules/all",
+        "//modules/testlink",
         "//sdk/scriptbundle",
         "//sdk/scriptbundleapi",
         "//sdk/scriptbundleplan",

@@ -35,7 +35,7 @@ go_test(
     deps = [
         "//moduleloader",
         "//modules",
-        "//modules/all",
+        "//modules/testlink",
         "//sdk/auth/authz",
         "//sdk/auth/token",
         "//sdk/router",

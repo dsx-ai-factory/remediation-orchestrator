@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "public",
+    srcs = ["link.go"],
+    importpath = "github.com/dsx-ai-factory/remediation-orchestrator/modules/testlink",
+    visibility = ["//visibility:public"],
+    deps = ["//modules/all"],
+)
+
+# The library decides which modules the tests build. The repository .bazelrc
+# can point this at a library that links more modules.
+label_flag(
+    name = "testlink",
+    build_setting_default = ":public",
+    visibility = ["//visibility:public"],
+)

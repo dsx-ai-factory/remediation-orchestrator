@@ -12,7 +12,6 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 
-	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/command"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/featureflags"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/metrics"
@@ -21,6 +20,7 @@ import (
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/noderegistry/syncnoderegistry"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/teleport"
+	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/testlink"
 )
 
 // parserOnlyTestModule has a parser and no form, so tenants can configure it
