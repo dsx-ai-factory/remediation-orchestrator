@@ -287,23 +287,23 @@ func ProblemStrings(problems []RoleNameProblem) []string {
 // GroupToRoleMapping pairs an OIDC group claim value with a Remediation Orchestrator role name.
 // Callers convert from their config representation (e.g. tenant.GroupMapping) to this type.
 type GroupToRoleMapping struct {
-	Group string `toml:"group" json:"group"`
-	Role  string `toml:"role" json:"role"`
+	Group string
+	Role  string
 }
 
 // ClaimRoleToRoleMapping pairs a token role-claim value with a Remediation Orchestrator role name.
 // ClaimRole is the JWT/OIDC role claim, not a Remediation Orchestrator role.
 // Callers convert from their config representation (e.g. tenant.ClaimRoleMapping) to this type.
 type ClaimRoleToRoleMapping struct {
-	ClaimRole string `toml:"claim_role" json:"claim_role"`
-	Role      string `toml:"role" json:"role"`
+	ClaimRole string
+	Role      string
 }
 
 // ClientToRoleMapping pairs an authenticated application client ID with a
 // Remediation Orchestrator role name.
 type ClientToRoleMapping struct {
-	ClientID string `toml:"client_id" json:"client_id"`
-	Role     string `toml:"role" json:"role"`
+	ClientID string
+	Role     string
 }
 
 // NewRoleMappingFromConfig builds a RoleMapping from group, claim-role, and

@@ -7,22 +7,17 @@ load("//rules/go:defs.bzl", "go_test")
 go_library(
     name = "rbac",
     srcs = [
-        "config.go",
         "roles.go",
         "scope.go",
     ],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac",
     visibility = ["//visibility:public"],
-    deps = [
-        "//sdk/auth/token",
-        "@com_github_burntsushi_toml//:toml",
-    ],
+    deps = ["//sdk/auth/token"],
 )
 
 go_test(
     name = "rbac_test",
     srcs = [
-        "config_test.go",
         "roles_test.go",
         "scope_test.go",
     ],

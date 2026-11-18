@@ -449,21 +449,22 @@ func TestSiteMappingAuthorizationAndCachedRoleAgree(t *testing.T) {
 	siteMapping := rbac.NewRoleMapping().Add("ops", rbac.RoleOperator)
 	for _, groups := range [][]string{nil, {"", " "}, {"site-admins"}} {
 		authorizer := NewRBACAuthorizer(groups...).WithSiteRoleMapping(siteMapping)
-		ctx := contextWithRBACAndClaims(nil, "no-access", &token.Claims{Groups: []string{"ops"}})
-		wantAllowed := true
-		if got := authorizer.Authorize(ctx, rbac.ScopeWorkflowOperate) == nil; got != wantAllowed {
-			t.Fatalf("groups %v: direct authorization = %v, want %v", groups, got, wantAllowed)
+		for callerGroup, wantAllowed := range map[string]bool{"ops": true, "unmapped": false} {
+			ctx := contextWithRBACAndClaims(nil, "no-access", &token.Claims{Groups: []string{callerGroup}})
+			if got := authorizer.Authorize(ctx, rbac.ScopeWorkflowOperate) == nil; got != wantAllowed {
+				t.Fatalf("groups %v, caller %s: direct authorization = %v, want %v", groups, callerGroup, got, wantAllowed)
+			}
+			handler := WithAuthorizer(authorizer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				role, ok := rbac.RoleFromContext(r.Context())
+				if !ok || role.Scopes[rbac.ScopeWorkflowOperate] != wantAllowed {
+					t.Errorf("groups %v, caller %s: cached role = %v, present = %v", groups, callerGroup, role.Name, ok)
+				}
+				if got := rbac.Allowed(r.Context(), rbac.ScopeWorkflowOperate); got != wantAllowed {
+					t.Errorf("groups %v, caller %s: UI authorization = %v, want %v", groups, callerGroup, got, wantAllowed)
+				}
+			}))
+			handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
 		}
-		handler := WithAuthorizer(authorizer, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			role, ok := rbac.RoleFromContext(r.Context())
-			if !ok || role.Scopes[rbac.ScopeWorkflowOperate] != wantAllowed {
-				t.Errorf("groups %v: cached role = %v, present = %v", groups, role.Name, ok)
-			}
-			if got := rbac.Allowed(r.Context(), rbac.ScopeWorkflowOperate); got != wantAllowed {
-				t.Errorf("groups %v: UI authorization = %v, want %v", groups, got, wantAllowed)
-			}
-		}))
-		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
 	}
 }
 

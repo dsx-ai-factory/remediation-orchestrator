@@ -27,7 +27,6 @@ go_library(
         "//sdk/auth",
         "//sdk/auth/authz",
         "//sdk/auth/profile",
-        "//sdk/auth/rbac",
         "//sdk/auth/session",
         "//sdk/core",
         "//sdk/debug",

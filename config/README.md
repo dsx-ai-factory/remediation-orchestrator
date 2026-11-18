@@ -59,7 +59,7 @@ invokes this mode directly, without a shell.
 
 - `site-config` (env: `MAESTRO_SITE_CONFIG_FILE`)
   - Default: empty (no site mappings)
-  - Description: Path to a separate site-wide RBAC TOML file, loaded once at startup. Requires `MAESTRO_AUTHORIZATION_PROVIDER=rbac`; otherwise, the file is ignored. Site Admin groups are optional and do not control whether site mappings apply. Invalid or unreadable enabled files fail startup. Restart or redeploy to apply edits.
+  - Description: Path to a separate site-wide RBAC TOML file, loaded once at startup. Requires `MAESTRO_AUTHORIZATION_PROVIDER=rbac`; otherwise, the file is ignored. Site Admin groups are optional and do not control whether site mappings apply. Invalid or unreadable enabled files fail config finalization before database migrations, including for `maestro migrate`. Restart or redeploy to apply edits.
 
 - `temporal-uri` (env: `MAESTRO_TEMPORAL_URI`)
   - Default: "" (empty string for reasonable local dev defaults)
@@ -306,9 +306,9 @@ read-only rollback, UI authorization and rollout requirements.
 
 ## Site-wide RBAC file
 
-Set `MAESTRO_SITE_CONFIG_FILE` to a deployment-managed file separate from the
-ordinary tenant configuration. Site Admin membership remains environment-only.
-The file supports the same explicit mapping types as tenant RBAC:
+Set `MAESTRO_SITE_CONFIG_FILE` to a TOML file of role mappings that apply to
+every tenant. It is loaded at startup when `MAESTRO_AUTHORIZATION_PROVIDER=rbac`
+and uses the same mapping types as tenant RBAC:
 
 ```toml
 [[rbac.group_mappings]]

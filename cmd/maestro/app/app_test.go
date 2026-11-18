@@ -909,56 +909,33 @@ func invalidStartupArgs(t *testing.T) []string {
 	}
 }
 
-func TestNewAuthorizerLoadsSiteConfig(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "site.toml")
-	if err := os.WriteFile(path, []byte("[[rbac.group_mappings]]\ngroup = 'ops'\nrole = 'operator'"), 0o600); err != nil {
-		t.Fatal(err)
+func TestNewAuthorizerUsesSiteRoleMapping(t *testing.T) {
+	cfg := &config.Config{
+		AuthorizationProvider: "rbac",
+		SiteRoleMapping:       rbac.NewRoleMapping().Add("ops", rbac.RoleOperator),
 	}
-	az, err := newAuthorizer(&config.Config{AuthorizationProvider: "rbac", SiteConfigFile: path}, slogt.New(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	az := newAuthorizer(cfg, slogt.New(t))
 	ctx := token.ContextWithClaims(t.Context(), &token.Claims{Groups: []string{"ops"}})
 	if err := az.Authorize(ctx, rbac.ScopeWorkflowOperate); err != nil {
 		t.Fatalf("site operator denied: %v", err)
 	}
-	if err := az.Authorize(ctx, rbac.ScopeSiteAdmin); err == nil {
-		t.Fatal("site mapping granted Site Admin")
-	}
-	// The deployed file is a startup snapshot; changing it requires a restart.
+}
+
+func TestMaestroCommandRejectsInvalidSiteConfigBeforeMigrations(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "site.toml")
 	if err := os.WriteFile(path, []byte("invalid TOML ["), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := az.Authorize(ctx, rbac.ScopeWorkflowOperate); err != nil {
-		t.Fatalf("loaded policy changed after a file edit: %v", err)
-	}
-	if _, err := newAuthorizer(&config.Config{AuthorizationProvider: "rbac", SiteConfigFile: path}, slogt.New(t)); err == nil {
-		t.Fatal("invalid configured policy must fail startup")
-	}
-}
-
-func TestNewAuthorizerSiteConfigEnablement(t *testing.T) {
-	for _, test := range []struct {
-		name, provider, groups string
-		wantError              bool
-	}{
-		{"enabled missing file fails", "rbac", "admins", true},
-		{"no site admins still loads file", "rbac", "", true},
-		{"empty group list still loads file", "rbac", " , , ", true},
-		{"allow all skips file", "none", "admins", false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			_, err := newAuthorizer(&config.Config{
-				AuthorizationProvider: test.provider,
-				SiteAdminGroups:       test.groups,
-				SiteConfigFile:        filepath.Join(t.TempDir(), "missing.toml"),
-			}, slogt.New(t))
-			if (err != nil) != test.wantError {
-				t.Fatalf("error = %v, want error = %v", err, test.wantError)
+	for _, command := range []string{"", "migrate"} {
+		t.Run("command="+command, func(t *testing.T) {
+			args := append(invalidStartupArgs(t), "-authorization-provider=rbac", "-site-config="+path)
+			if command != "" {
+				args = append(args, command)
+			}
+			err := runMaestroCommandForTest(t, args...)
+			if err == nil || !strings.Contains(err.Error(), "configure site RBAC: read site config") {
+				t.Fatalf("got error %v, want site config error before database access", err)
 			}
 		})
-	}
-	if _, err := newAuthorizer(&config.Config{AuthorizationProvider: "rbac", SiteAdminGroups: "admins"}, slogt.New(t)); err != nil {
-		t.Fatalf("omitted site config must preserve existing behavior: %v", err)
 	}
 }
