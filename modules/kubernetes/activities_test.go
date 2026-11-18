@@ -24,6 +24,7 @@ import (
 	"github.com/neilotoole/slogt"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 	temporalworker "go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
@@ -1249,101 +1250,132 @@ func TestSyncAllNodesAndTriggerFansOutToChildren(t *testing.T) {
 }
 
 func TestSyncNodesAndTriggerContinuesAfterTriggerErrors(t *testing.T) {
-	const clusterName = "cluster"
-	taintTriggered := false
-	crTriggered := false
-	var cordonArgs triggerOnCordonArgs
-	var taintArgs triggerOnTaintArgs
+	for _, failure := range []string{"result error", "activity failure"} {
+		t.Run(failure, func(t *testing.T) {
+			const clusterName = "cluster"
+			taintTriggered := false
+			crTriggered := false
+			var cordonArgs triggerOnCordonArgs
+			var taintArgs triggerOnTaintArgs
+			var externalArgs triggerOnExternalRemediationArgs
+			externalCalls := 0
+			pending := []*ExtRR{
+				{Name: "request-1", UID: "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", NodeName: "worker-1", GVR: DefaultExternalRemediationGVR(), HealthEvent: map[string]any{"nodeName": "worker-1", "checkName": "maintenance"}},
+				{Name: "request-2", UID: "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", NodeName: "worker-2", GVR: DefaultExternalRemediationGVR(), HealthEvent: map[string]any{"nodeName": "worker-2", "checkName": "maintenance"}},
+			}
 
-	mod := &Module{
-		config: &ModuleConfig{},
-		syncNodesToDBFn: temporalutil.NewExecuteActivityFunc[syncNodesToDBArgs, syncNodesToDBResult](
-			"kubernetes", "sync_nodes_to_db", nil, temporalutil.DefaultFastTimeout,
-		),
-		triggerOnCordonFn: temporalutil.NewExecuteActivityFunc[triggerOnCordonArgs, triggerOnCordonResult](
-			"kubernetes", "trigger_on_cordon_workflows", nil, temporalutil.DefaultFastTimeout,
-		),
-		triggerOnTaintFn: temporalutil.NewExecuteActivityFunc[triggerOnTaintArgs, triggerOnTaintResult](
-			"kubernetes", "trigger_on_taint_workflows", nil, temporalutil.DefaultFastTimeout,
-		),
-		triggerOnCRCreatedFn: temporalutil.NewExecuteActivityFunc[triggerOnCRCreatedArgs, triggerOnCRCreatedResult](
-			"kubernetes", "trigger_on_cr_created_workflows", nil, temporalutil.DefaultFastTimeout,
-		),
-		triggerOnExternalRemediationFn: temporalutil.NewExecuteActivityFunc[triggerOnExternalRemediationArgs, triggerOnExternalRemediationResult](
-			"kubernetes", "trigger_on_external_remediation_workflows", nil, temporalutil.DefaultFastTimeout,
-		),
-	}
+			mod := &Module{
+				config: &ModuleConfig{},
+				syncNodesToDBFn: temporalutil.NewExecuteActivityFunc[syncNodesToDBArgs, syncNodesToDBResult](
+					"kubernetes", "sync_nodes_to_db", nil, temporalutil.DefaultFastTimeout,
+				),
+				triggerOnCordonFn: temporalutil.NewExecuteActivityFunc[triggerOnCordonArgs, triggerOnCordonResult](
+					"kubernetes", "trigger_on_cordon_workflows", nil, temporalutil.DefaultFastTimeout,
+				),
+				triggerOnTaintFn: temporalutil.NewExecuteActivityFunc[triggerOnTaintArgs, triggerOnTaintResult](
+					"kubernetes", "trigger_on_taint_workflows", nil, temporalutil.DefaultFastTimeout,
+				),
+				triggerOnCRCreatedFn: temporalutil.NewExecuteActivityFunc[triggerOnCRCreatedArgs, triggerOnCRCreatedResult](
+					"kubernetes", "trigger_on_cr_created_workflows", nil, temporalutil.DefaultFastTimeout,
+				),
+				triggerOnExternalRemediationFn: temporalutil.NewExecuteActivityFunc[triggerOnExternalRemediationArgs, triggerOnExternalRemediationResult](
+					"kubernetes", "trigger_on_external_remediation_workflows", nil, temporalutil.DefaultFastTimeout,
+				),
+			}
 
-	suite := &testsuite.WorkflowTestSuite{}
-	env := suite.NewTestWorkflowEnvironment()
-	env.RegisterActivityWithOptions(
-		func(context.Context, syncNodesToDBArgs) (*syncNodesToDBResult, error) {
-			return &syncNodesToDBResult{
-				NumNodes:           1,
-				NumCordonedNodes:   1,
-				NumNodesWithTaints: 1,
-				PendingCRs: []*CR{
-					{Name: "cr-1"},
+			suite := &testsuite.WorkflowTestSuite{}
+			env := suite.NewTestWorkflowEnvironment()
+			env.RegisterActivityWithOptions(
+				func(context.Context, syncNodesToDBArgs) (*syncNodesToDBResult, error) {
+					return &syncNodesToDBResult{
+						PendingExtRRs:      pending,
+						NumNodes:           1,
+						NumCordonedNodes:   1,
+						NumNodesWithTaints: 1,
+						PendingCRs: []*CR{
+							{Name: "cr-1"},
+						},
+					}, nil
 				},
-			}, nil
-		},
-		activity.RegisterOptions{Name: "kubernetes/sync_nodes_to_db"},
-	)
-	env.RegisterActivityWithOptions(
-		func(_ context.Context, args triggerOnCordonArgs) (*triggerOnCordonResult, error) {
-			cordonArgs = args
-			return &triggerOnCordonResult{
-				Errors: []string{"couldn't launch some on cordon workflows"},
-			}, nil
-		},
-		activity.RegisterOptions{Name: "kubernetes/trigger_on_cordon_workflows"},
-	)
-	env.RegisterActivityWithOptions(
-		func(_ context.Context, args triggerOnTaintArgs) (*triggerOnTaintResult, error) {
-			taintArgs = args
-			taintTriggered = true
-			return &triggerOnTaintResult{}, nil
-		},
-		activity.RegisterOptions{Name: "kubernetes/trigger_on_taint_workflows"},
-	)
-	env.RegisterActivityWithOptions(
-		func(context.Context, triggerOnCRCreatedArgs) (*triggerOnCRCreatedResult, error) {
-			crTriggered = true
-			return &triggerOnCRCreatedResult{}, nil
-		},
-		activity.RegisterOptions{Name: "kubernetes/trigger_on_cr_created_workflows"},
-	)
-	env.RegisterWorkflowWithOptions(mod.syncNodesAndTrigger, workflow.RegisterOptions{Name: SyncNodesAndTriggerWorkflowsName})
+				activity.RegisterOptions{Name: "kubernetes/sync_nodes_to_db"},
+			)
+			env.RegisterActivityWithOptions(
+				func(_ context.Context, args triggerOnCordonArgs) (*triggerOnCordonResult, error) {
+					cordonArgs = args
+					return &triggerOnCordonResult{
+						Errors: []string{"couldn't launch some on cordon workflows"},
+					}, nil
+				},
+				activity.RegisterOptions{Name: "kubernetes/trigger_on_cordon_workflows"},
+			)
+			env.RegisterActivityWithOptions(
+				func(_ context.Context, args triggerOnTaintArgs) (*triggerOnTaintResult, error) {
+					taintArgs = args
+					taintTriggered = true
+					return &triggerOnTaintResult{}, nil
+				},
+				activity.RegisterOptions{Name: "kubernetes/trigger_on_taint_workflows"},
+			)
+			env.RegisterActivityWithOptions(
+				func(context.Context, triggerOnCRCreatedArgs) (*triggerOnCRCreatedResult, error) {
+					crTriggered = true
+					return &triggerOnCRCreatedResult{}, nil
+				},
+				activity.RegisterOptions{Name: "kubernetes/trigger_on_cr_created_workflows"},
+			)
+			env.RegisterActivityWithOptions(
+				func(_ context.Context, args triggerOnExternalRemediationArgs) (*triggerOnExternalRemediationResult, error) {
+					externalCalls++
+					externalArgs = args
+					if failure == "activity failure" {
+						return nil, temporal.NewNonRetryableApplicationError("external dispatch unavailable", "test", nil)
+					}
+					return &triggerOnExternalRemediationResult{Errors: []string{"request-1: external dispatch unavailable"}}, nil
+				},
+				activity.RegisterOptions{Name: "kubernetes/trigger_on_external_remediation_workflows"},
+			)
+			env.RegisterWorkflowWithOptions(mod.syncNodesAndTrigger, workflow.RegisterOptions{Name: SyncNodesAndTriggerWorkflowsName})
 
-	env.ExecuteWorkflow(mod.syncNodesAndTrigger, SyncNodesAndTriggerArgs{ClusterName: clusterName})
-	if !env.IsWorkflowCompleted() {
-		t.Fatal("workflow did not complete")
-	}
-	if err := env.GetWorkflowError(); err != nil {
-		t.Fatalf("workflow failed: %v", err)
-	}
+			env.ExecuteWorkflow(mod.syncNodesAndTrigger, SyncNodesAndTriggerArgs{ClusterName: clusterName})
+			if !env.IsWorkflowCompleted() {
+				t.Fatal("workflow did not complete")
+			}
+			if err := env.GetWorkflowError(); err != nil {
+				t.Fatalf("workflow failed: %v", err)
+			}
 
-	var result SyncNodesAndTriggerResult
-	if err := env.GetWorkflowResult(&result); err != nil {
-		t.Fatalf("GetWorkflowResult() error = %v", err)
-	}
-	if !taintTriggered {
-		t.Fatal("on taint trigger was not called after on cordon errors")
-	}
-	if !crTriggered {
-		t.Fatal("on cr created trigger was not called after on cordon errors")
-	}
-	if len(result.Errors) != 1 {
-		t.Fatalf("Errors = %v, want one cordon trigger error", result.Errors)
-	}
-	if !strings.Contains(result.Errors[0], "on cordon") {
-		t.Fatalf("Errors[0] = %q, want on cordon error", result.Errors[0])
-	}
-	if cordonArgs.ClusterName != clusterName || cordonArgs.Nodes != nil || cordonArgs.NodeUIDByName != nil {
-		t.Fatalf("cordon args = %+v, want cluster-only args", cordonArgs)
-	}
-	if taintArgs.ClusterName != clusterName || taintArgs.NodesToTaints != nil || taintArgs.NodeUIDByName != nil {
-		t.Fatalf("taint args = %+v, want cluster-only args", taintArgs)
+			var result SyncNodesAndTriggerResult
+			if err := env.GetWorkflowResult(&result); err != nil {
+				t.Fatalf("GetWorkflowResult() error = %v", err)
+			}
+			if !taintTriggered {
+				t.Fatal("on taint trigger was not called after on cordon errors")
+			}
+			if !crTriggered {
+				t.Fatal("on cr created trigger was not called after on cordon errors")
+			}
+			if externalCalls != 1 || externalArgs.ClusterName != clusterName || !reflect.DeepEqual(externalArgs.PendingExtRRs, pending) {
+				t.Fatalf("external dispatch calls = %d, args = %+v, want cluster %q and requests %+v", externalCalls, externalArgs, clusterName, pending)
+			}
+			if result.NumPendingExtRRs != len(pending) {
+				t.Errorf("NumPendingExtRRs = %d, want %d", result.NumPendingExtRRs, len(pending))
+			}
+			if len(result.Errors) != 2 {
+				t.Fatalf("Errors = %v, want cordon and external remediation errors", result.Errors)
+			}
+			if !strings.Contains(result.Errors[1], "on external remediation") || !strings.Contains(result.Errors[1], "external dispatch unavailable") {
+				t.Errorf("Errors[1] = %q, want external remediation context and original error", result.Errors[1])
+			}
+			if !strings.Contains(result.Errors[0], "on cordon") {
+				t.Fatalf("Errors[0] = %q, want on cordon error", result.Errors[0])
+			}
+			if cordonArgs.ClusterName != clusterName || cordonArgs.Nodes != nil || cordonArgs.NodeUIDByName != nil {
+				t.Fatalf("cordon args = %+v, want cluster-only args", cordonArgs)
+			}
+			if taintArgs.ClusterName != clusterName || taintArgs.NodesToTaints != nil || taintArgs.NodeUIDByName != nil {
+				t.Fatalf("taint args = %+v, want cluster-only args", taintArgs)
+			}
+		})
 	}
 }
 
