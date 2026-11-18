@@ -87,6 +87,23 @@ Module lifecycle and prerequisite metadata in `docs/internal/modulecatalog/metad
 feeds both the module catalog and individual module notices in Pages and Fern.
 Modules inherit Experimental unless that metadata declares an override.
 
+The `catalog_registrations` inventory in `docs/public-scope.json` reviews
+configuration names and named families separately from callable module pages.
+Update it when adding a registration to the catalog.
+
+`prerequisites`, `guidance`, and `setup` contain MDX-safe Markdown shared by
+both renderers. Put placeholders such as `{env:API_KEY}` in backtick code spans
+or fenced code blocks. Escape literal braces (`\{` and `\}`) and angle
+brackets (`&lt;` and `&gt;`) in prose; JSON strings need doubled backslashes.
+
+After changing registrations or metadata, regenerate the root catalog and run
+the focused tests in addition to refreshing Fern below:
+
+```sh
+bazel run //docs/cmd/genstarlarkreference -- -catalog-only -out-catalog=MODULES.md
+bazel test //modules:modules_test //docs/internal/modulecatalog/... //docs/internal/starlarkreference/... //docs/internal/fernreference/...
+```
+
 Refresh the committed Fern export after changing a guide, Helm manual, API, or module metadata:
 
 ```sh

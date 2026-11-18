@@ -13,6 +13,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
+
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules"
 )
 
@@ -37,6 +41,9 @@ func (l Lifecycle) Description() string {
 	}
 }
 
+// Entry contains shared catalog metadata. Prerequisites, Guidance, and Setup
+// use MDX-safe Markdown: put literal placeholders such as {env:API_KEY} in
+// backtick code spans or fenced code blocks, or escape prose braces and angle brackets.
 type Entry struct {
 	Name          string    `json:"name"`
 	Family        bool      `json:"family,omitempty"`
@@ -63,11 +70,18 @@ func Load() ([]Entry, error) {
 // Parse returns every registered module and family, applying sparse overrides.
 // A family's designation describes its configured instances, never its siblings.
 func Parse(data []byte, names, families []string) ([]Entry, error) {
-	var overrides []Entry
+	type override struct {
+		Entry
+		Lifecycle json.RawMessage `json:"lifecycle"`
+	}
+	var overrides []override
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&overrides); err != nil {
 		return nil, fmt.Errorf("decode module metadata: %w", err)
+	}
+	if overrides == nil {
+		return nil, fmt.Errorf("module metadata must contain one JSON array")
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return nil, fmt.Errorf("module metadata must contain one JSON array")
@@ -84,7 +98,17 @@ func Parse(data []byte, names, families []string) ([]Entry, error) {
 		inventory[key{name, true}] = Entry{Name: name, Family: true, Lifecycle: Experimental}
 	}
 	seen := make(map[key]bool)
-	for _, entry := range overrides {
+	for _, record := range overrides {
+		entry := record.Entry
+		entry.Lifecycle = Experimental
+		if record.Lifecycle != nil {
+			if err := json.Unmarshal(record.Lifecycle, &entry.Lifecycle); err != nil {
+				return nil, fmt.Errorf("decode lifecycle for %q: %w", entry.Name, err)
+			}
+			if string(record.Lifecycle) == "null" {
+				return nil, fmt.Errorf("invalid null lifecycle for %q", entry.Name)
+			}
+		}
 		k := key{entry.Name, entry.Family}
 		if _, ok := inventory[k]; !ok {
 			return nil, fmt.Errorf("metadata for unknown registration %q (family=%t)", entry.Name, entry.Family)
@@ -92,14 +116,16 @@ func Parse(data []byte, names, families []string) ([]Entry, error) {
 		if seen[k] {
 			return nil, fmt.Errorf("duplicate metadata for %q (family=%t)", entry.Name, entry.Family)
 		}
-		if entry.Lifecycle == "" {
-			entry.Lifecycle = Experimental
-		}
 		if entry.Lifecycle.Description() == "" {
 			return nil, fmt.Errorf("invalid lifecycle %q for %q", entry.Lifecycle, entry.Name)
 		}
 		if entry.Lifecycle == Deprecated && strings.TrimSpace(entry.Guidance) == "" {
 			return nil, fmt.Errorf("deprecated module %q needs deprecation guidance", entry.Name)
+		}
+		for field, value := range map[string]string{"guidance": entry.Guidance, "prerequisites": entry.Prerequisites, "setup": entry.Setup} {
+			if err := validateMarkdown(value); err != nil {
+				return nil, fmt.Errorf("%s for %q: %w", field, entry.Name, err)
+			}
 		}
 		seen[k] = true
 		inventory[k] = entry
@@ -121,6 +147,37 @@ func Parse(data []byte, names, families []string) ([]Entry, error) {
 		return -1
 	})
 	return entries, nil
+}
+
+// validateMarkdown keeps shared Markdown literal in both MDX renderers.
+func validateMarkdown(value string) error {
+	source := []byte(value)
+	tree := goldmark.DefaultParser().Parse(text.NewReader(source))
+	return ast.Walk(tree, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch node := node.(type) {
+		case *ast.CodeSpan, *ast.CodeBlock, *ast.FencedCodeBlock:
+			return ast.WalkSkipChildren, nil
+		case *ast.RawHTML, *ast.HTMLBlock, *ast.AutoLink:
+			return ast.WalkStop, fmt.Errorf("use Markdown links and escape prose angle brackets for MDX")
+		case *ast.Text:
+			for i := node.Segment.Start; i < node.Segment.Stop; i++ {
+				if !strings.ContainsRune("{}<>", rune(source[i])) {
+					continue
+				}
+				backslashes := 0
+				for j := i - 1; j >= 0 && source[j] == '\\'; j-- {
+					backslashes++
+				}
+				if backslashes%2 == 0 {
+					return ast.WalkStop, fmt.Errorf("escape prose braces and angle brackets or use code spans for MDX")
+				}
+			}
+		}
+		return ast.WalkContinue, nil
+	})
 }
 
 // Lookup uses the same exact-registration precedence as module loading.
@@ -186,7 +243,7 @@ func Markdown(entries []Entry) string {
 		if entry.Family {
 			name += " (named instances)"
 		}
-		fmt.Fprintf(&b, "## %s\n\n%s", name, Notice(entry))
+		fmt.Fprintf(&b, "### %s\n\n%s", name, strings.ReplaceAll(Notice(entry), "\n### ", "\n#### "))
 	}
 	return b.String()
 }

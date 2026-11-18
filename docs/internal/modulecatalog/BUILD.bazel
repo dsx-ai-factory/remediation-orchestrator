@@ -10,7 +10,12 @@ go_library(
     embedsrcs = ["metadata.json"],
     importpath = "github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/modulecatalog",
     visibility = ["//docs:__subpackages__"],
-    deps = ["//modules"],
+    deps = [
+        "//modules",
+        "@com_github_yuin_goldmark//:goldmark",
+        "@com_github_yuin_goldmark//ast",
+        "@com_github_yuin_goldmark//text",
+    ],
 )
 
 go_test(

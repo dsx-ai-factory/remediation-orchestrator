@@ -356,3 +356,20 @@ func TestModulePageUsesSharedLifecycleAndPrerequisites(t *testing.T) {
 		t.Fatal("unregistered module inherited a lifecycle")
 	}
 }
+
+func TestCatalogPageDoesNotCollideWithModule(t *testing.T) {
+	ref := &Reference{MaestroModules: []scriptrt.StarModuleDoc{{Name: "catalog"}}}
+	out := t.TempDir()
+	if err := WritePages(out, ref); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"catalog.mdx": "# Module catalog", "modules/catalog.mdx": "# catalog"} {
+		data, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), want) {
+			t.Fatalf("%s missing %q", name, want)
+		}
+	}
+}

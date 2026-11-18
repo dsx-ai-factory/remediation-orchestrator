@@ -196,6 +196,8 @@ def promote(api, tag, expected_sha):
     version, sha = selected["version"], selected["sha"]
     if not expected_sha or sha != expected_sha:
         raise ValueError("candidate changed after it was selected for promotion")
+    # Release notes link to the catalog at the approved revision.
+    git("cat-file", "-e", f"{sha}:MODULES.md")
     stable = "v" + version
     api.ensure_ref("tags/" + stable, sha)
     return prepare(api, stable)

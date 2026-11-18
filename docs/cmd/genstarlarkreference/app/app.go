@@ -24,22 +24,25 @@ func Run(extraModuleConfig string) {
 	outCatalog := flag.String("out-catalog", "", "output module catalog Markdown file")
 	catalogOnly := flag.Bool("catalog-only", false, "write catalog without constructing modules or reading a Starlark spec")
 	flag.Parse()
-	if *outCatalog != "" {
-		if root := os.Getenv("BUILD_WORKSPACE_DIRECTORY"); root != "" && !filepath.IsAbs(*outCatalog) {
-			*outCatalog = filepath.Join(root, *outCatalog)
-		}
-		entries, err := modulecatalog.Load()
-		if err != nil {
-			exitf("%v", err)
-		}
-		if err := os.WriteFile(*outCatalog, []byte(modulecatalog.Markdown(entries)), 0o644); err != nil {
-			exitf("write catalog: %v", err)
+	writeCatalog := func() {
+		if *outCatalog != "" {
+			if root := os.Getenv("BUILD_WORKSPACE_DIRECTORY"); root != "" && !filepath.IsAbs(*outCatalog) {
+				*outCatalog = filepath.Join(root, *outCatalog)
+			}
+			entries, err := modulecatalog.Load()
+			if err != nil {
+				exitf("%v", err)
+			}
+			if err := os.WriteFile(*outCatalog, []byte(modulecatalog.Markdown(entries)), 0o644); err != nil {
+				exitf("write catalog: %v", err)
+			}
 		}
 	}
 	if *catalogOnly {
 		if *outCatalog == "" {
 			exitf("-catalog-only requires -out-catalog")
 		}
+		writeCatalog()
 		return
 	}
 
@@ -70,6 +73,8 @@ func Run(extraModuleConfig string) {
 	if err != nil {
 		exitf("%v", err)
 	}
+
+	writeCatalog()
 
 	if err := starlarkreference.WriteJSON(*outJSON, ref); err != nil {
 		exitf("%v", err)

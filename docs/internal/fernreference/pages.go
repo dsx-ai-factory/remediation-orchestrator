@@ -118,8 +118,8 @@ func navFragment(ref *starlarkreference.Reference) string {
 
 	item(4, "Globals", "globals", "globals.mdx")
 
+	item(4, "Lifecycle and prerequisites", "catalog", "catalog.mdx")
 	section("Modules", "modules", "modules/overview.mdx")
-	item(8, "Lifecycle and prerequisites", "catalog", "catalog.mdx")
 	for _, module := range ref.CoreModules {
 		item(8, module.Name, pageName(module.Name), fmt.Sprintf("modules/%s.mdx", pageName(module.Name)))
 	}

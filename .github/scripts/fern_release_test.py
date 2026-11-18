@@ -400,6 +400,14 @@ class Scope(unittest.TestCase):
                 '<StarlarkMember signature="unreviewed.fn()">',
                 True,
             ),
+            ("unreviewed catalog row", "pages/reference/starlark/catalog.mdx", "| `unreviewed` | Experimental |", True),
+            (
+                "unreviewed catalog family",
+                "pages/reference/starlark/catalog.mdx",
+                "| `new_<name> (named family)` | Experimental |",
+                True,
+            ),
+            ("reviewed catalog row", "pages/reference/starlark/catalog.mdx", "| `http` | Experimental |", False),
             ("core module", "pages/reference/starlark/modules/json.mdx", "# JSON", False),
             ("core type", "pages/reference/starlark/types/result.mdx", "# Result", False),
         ]:
@@ -407,7 +415,11 @@ class Scope(unittest.TestCase):
                 root = Path(temporary)
                 write(root, page, content)
                 reference = write(root, "reference.json", '{"maestroModules":[{"name":"http"}]}')
-                errors, _ = SCOPE([root], reference, {"modules": {"http": "http"}, "external_hosts": ["github.com"]})
+                errors, _ = SCOPE(
+                    [root],
+                    reference,
+                    {"modules": {"http": "http"}, "catalog_registrations": ["http"], "external_hosts": ["github.com"]},
+                )
                 self.assertEqual(bool(errors), rejected, errors)
 
 

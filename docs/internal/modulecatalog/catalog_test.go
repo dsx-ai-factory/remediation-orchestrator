@@ -40,6 +40,12 @@ func TestRejectsInvalidMetadataAndRegistrationDrift(t *testing.T) {
 		name, data      string
 		names, families []string
 	}{
+		{"unsafe prerequisites", `[{"name":"llm","prerequisites":"Set {env:API_KEY}."}]`, []string{"llm"}, nil},
+		{"unsafe guidance", `[{"name":"llm","guidance":"Use <token>."}]`, []string{"llm"}, nil},
+		{"unsafe setup", `[{"name":"llm","setup":"Set {env:API_KEY}."}]`, []string{"llm"}, nil},
+		{"null document", `null`, []string{"llm"}, nil},
+		{"empty lifecycle", `[{"name":"llm","lifecycle":""}]`, []string{"llm"}, nil},
+		{"null lifecycle", `[{"name":"llm","lifecycle":null}]`, []string{"llm"}, nil},
 		{"unknown lifecycle", `[{"name":"llm","lifecycle":"Documented setup"}]`, []string{"llm"}, nil},
 		{"whitespace lifecycle", `[{"name":"llm","lifecycle":" "}]`, []string{"llm"}, nil},
 		{"unknown module", `[{"name":"retired","lifecycle":"Experimental"}]`, []string{"llm"}, nil},
@@ -125,13 +131,37 @@ func TestMetadataJSONRoundTripAndSharedNotice(t *testing.T) {
 	if err != nil || !json.Valid(data) {
 		t.Fatalf("invalid metadata JSON: %v", err)
 	}
+	var restored []Entry
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"runbooks", "insights", "datainsight"} {
-		entry, _ := Lookup(entries, name)
+		entry, _ := Lookup(restored, name)
 		notice := Notice(entry)
-		if !strings.Contains(Markdown(entries), notice) || !strings.Contains(notice, "Retained as an implementation reference for future replacement modules.") || !strings.Contains(notice, "No removal release is scheduled.") {
+		if entry.Lifecycle != Deprecated || !strings.Contains(Markdown(restored), notice) || !strings.Contains(notice, "Retained as an implementation reference for future replacement modules.") || !strings.Contains(notice, "No removal release is scheduled.") {
 			t.Errorf("%s catalog entry lost shared deprecation guidance", name)
 		}
 	}
 }
 
 var catalogRunfilePath string
+
+func TestMDXSafeMarkdownPreservesExamples(t *testing.T) {
+	for _, value := range []string{
+		"Use `{env:API_KEY}` and **configure** [the service](https://example.org).",
+		"```toml\nkey = \"{env:API_KEY}\"\n```",
+		`Set \{env:API_KEY\} and &lt;token&gt;.`,
+	} {
+		data, err := json.Marshal([]Entry{{Name: "example", Prerequisites: value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries, err := Parse(data, []string{"example"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(Markdown(entries), value) || !strings.Contains(Notice(entries[0]), value) {
+			t.Fatalf("lost Markdown: %s", value)
+		}
+	}
+}

@@ -27,7 +27,10 @@ and migration notes before upgrading.
 Every release's notes must state the project lifecycle and identify lifecycle
 changes, breaking changes, migrations, and unavailable prerequisites relevant
 to that release. The release workflow includes the project notice alongside
-generated change notes. Maintainers review those notes before promotion.
+generated change notes. Maintainers review release-specific lifecycle,
+compatibility, and migration information before promotion. Generated change
+notes are created after the stable tag; maintainers check the published notes
+and edit them if corrections are needed, as described in Retry and Recovery.
 
 ## TL;DR
 

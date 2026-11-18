@@ -25,6 +25,11 @@ def page_modules(file, content):
     yield from re.findall(r"\bsignature=[\"']([a-z_][a-z0-9_]*)\.", content)
 
 
+def catalog_modules(file, content):
+    if file.name == "catalog.mdx" and file.parts[-3:-1] == ("reference", "starlark"):
+        yield from re.findall(r"^\| `([^`]+)` \| (?:Experimental|Stable|Deprecated) \|$", content, re.MULTILINE)
+
+
 def reserved_example_host(host):
     # example.com and example.org are reserved for documentation (RFC 2606).
     return any(host == domain or (host or "").endswith("." + domain) for domain in ("example.com", "example.org"))
@@ -68,6 +73,8 @@ def audit_scope(sites, reference, scope):
         content = unescape(file.read_text(encoding="utf-8"))
         for module in set(page_modules(file, content)) - set(scope["modules"]) - CORE_MODULES:
             errors.append([file.as_posix(), "unreviewed module", module])
+        for name in set(catalog_modules(file, content)) - set(scope.get("catalog_registrations", [])):
+            errors.append([file.as_posix(), "unreviewed catalog registration", name])
         try:
             hosts = set(url_hosts(content))
         except ValueError:

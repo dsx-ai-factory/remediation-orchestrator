@@ -139,13 +139,13 @@ navigation:
           - page: "Globals"
             slug: "globals"
             path: ./pages/reference/starlark/globals.mdx
+          - page: "Lifecycle and prerequisites"
+            slug: "catalog"
+            path: ./pages/reference/starlark/catalog.mdx
           - section: "Modules"
             slug: "modules"
             path: ./pages/reference/starlark/modules/overview.mdx
             contents:
-              - page: "Lifecycle and prerequisites"
-                slug: "catalog"
-                path: ./pages/reference/starlark/catalog.mdx
               - page: "json"
                 slug: "json"
                 path: ./pages/reference/starlark/modules/json.mdx
