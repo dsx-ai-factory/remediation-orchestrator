@@ -96,8 +96,6 @@ execution_method = "ssh"
 # populator = "script"
 
 # [modules.runbooks.secrets]
-# ARTIFACTORY_TOKEN = "{env:RUNBOOKS_ARTIFACTORY_TOKEN}"
-# NEW_ARTIFACTORY_TOKEN = "{env:RUNBOOKS_NEW_ARTIFACTORY_TOKEN}"
 # FOOBAR_TOKEN = "{env:RUNBOOKS_FOOBAR_TOKEN}"
 
 # [modules.gcp]
@@ -367,8 +365,6 @@ fast_cheap = ["gpt-4.1-mini", "gpt-4o-mini"]
 # when it contains spaces. TOML string delimiters do not provide shell quoting.
 # snst_prolog_script = "'sudo bash /opt/operator/prolog.sh'" # RUNBOOKS_SNST_PROLOG_SCRIPT
 # snst_llmb_nemotron_script = "/opt/operator/model-test.sh" # RUNBOOKS_SNST_LLMB_NEMOTRON_SCRIPT
-# Use a secret placeholder in the credential template; never embed a token.
-# registry_credentials_template = "machine registry.example.test login token password $ARTIFACTORY_TOKEN" # RUNBOOKS_REGISTRY_CREDENTIALS_TEMPLATE
 
 # [modules.redfish]
 # tunnel_host = "hostname.to.tunnel.host"
