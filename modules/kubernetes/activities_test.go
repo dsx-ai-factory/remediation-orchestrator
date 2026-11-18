@@ -43,6 +43,7 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/store/mockstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -422,6 +423,34 @@ func TestUpsertNodesBulkLoadsLargeCluster(t *testing.T) {
 	}
 	if len(emptyTaints) != 0 {
 		t.Fatalf("empty taints = %#v, want empty", emptyTaints)
+	}
+}
+
+func TestSyncNodesToDBIncludesPendingExternalRemediation(t *testing.T) {
+	ctx := t.Context()
+	entrypoint := testExternalRemediationEntrypoint(t, false, DefaultExternalRemediationGVR(), false)
+	st := mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{{ID: entrypoint.ScriptID(), Name: entrypoint.ScriptName()}}})
+	if err := st.AddOrUpdateEntrypoint(ctx, entrypoint); err != nil {
+		t.Fatal(err)
+	}
+	a := externalRemediationTestActivities(t, DefaultExternalRemediationGVR(), map[string][]map[string]any{
+		"alpha": {externalRemediationObject("request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1")},
+	})
+	a.p = dbtest.NewMaestroTestDB(t)
+	a.store = st
+	a.clientsetFactory = func(cluster string) (kubernetes.Interface, error) {
+		if cluster != "alpha" {
+			t.Errorf("node list cluster = %q, want alpha", cluster)
+		}
+		return fake.NewClientset(), nil
+	}
+	result, err := a.syncNodesToDB(ctx, syncNodesToDBArgs{ClusterName: "alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []*ExtRR{{Name: "request-1", UID: "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", NodeName: "worker-1", GVR: DefaultExternalRemediationGVR(), HealthEvent: map[string]any{"nodeName": "worker-1", "checkName": "maintenance"}}}
+	if result.ClusterName != "alpha" || !reflect.DeepEqual(result.PendingExtRRs, want) {
+		t.Fatalf("sync result = %+v, want cluster alpha and complete pending requests %+v", result, want)
 	}
 }
 

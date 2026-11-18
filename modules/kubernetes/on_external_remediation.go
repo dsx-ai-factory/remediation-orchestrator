@@ -180,6 +180,13 @@ func (a *Activities) triggerOnExternalRemediationWorkflow(ctx context.Context, a
 			},
 			true,
 		)
+		// ExtRR identity must remain tied to this request across polls. Copy the
+		// shared definition so other entrypoints retain their custom ID function.
+		if req.Workflow != nil && req.Workflow.IDFn != nil {
+			wf := *req.Workflow
+			wf.IDFn = nil
+			req.Workflow = &wf
+		}
 		req.Options = append(req.Options,
 			core.WithWorkflowIDReusePolicy(enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE),
 			core.WithWorkflowIDConflictPolicy(enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL),
