@@ -19,7 +19,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -38,6 +37,7 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/objectstore"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/history"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/results/parser"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/tracker"
@@ -1039,8 +1039,8 @@ func (m *Module) handleScreenTestStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, tag := range requestData.Tags {
-		if !isTagValid(tag) {
-			http.Error(w, fmt.Sprintf("Invalid tag %q: must be a word or key:value using only letters, numbers, '_' '.' '-' (max %d chars)", tag, tagMaxLength), http.StatusBadRequest)
+		if !pipeline.IsValidRunTag(tag) {
+			http.Error(w, fmt.Sprintf("Invalid tag %q: must be a word or key:value using only letters, numbers, '_' '.' '-' (max %d chars)", tag, pipeline.RunTagMaxLength), http.StatusBadRequest)
 			return
 		}
 	}
@@ -1719,8 +1719,8 @@ func (m *Module) handleUpdateScreenTestTags(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	for _, tag := range requestData.Tags {
-		if !isTagValid(tag) {
-			http.Error(w, fmt.Sprintf("Invalid tag %q: must be a word or key:value using only letters, numbers, '_' '.' '-' (max %d chars)", tag, tagMaxLength), http.StatusBadRequest)
+		if !pipeline.IsValidRunTag(tag) {
+			http.Error(w, fmt.Sprintf("Invalid tag %q: must be a word or key:value using only letters, numbers, '_' '.' '-' (max %d chars)", tag, pipeline.RunTagMaxLength), http.StatusBadRequest)
 			return
 		}
 	}
@@ -1761,30 +1761,6 @@ func (m *Module) handleToggleSubscription(w http.ResponseWriter, r *http.Request
 	json.NewEncoder(w).Encode(map[string]any{
 		"subscribed": subscribed,
 	})
-}
-
-const tagMaxLength = 128
-
-var (
-	tagFormatRegex = regexp.MustCompile(`^[A-Za-z0-9_.\-]+(:[A-Za-z0-9._\-]+)?$`)
-	dotsOnlyRegex  = regexp.MustCompile(`^\.+$`)
-)
-
-func isTagValid(tag string) bool {
-	t := strings.TrimSpace(tag)
-	if len(t) == 0 || len(t) > tagMaxLength {
-		return false
-	}
-	if !tagFormatRegex.MatchString(t) {
-		return false
-	}
-	parts := strings.SplitN(t, ":", 2)
-	for _, part := range parts {
-		if len(part) == 0 || dotsOnlyRegex.MatchString(part) {
-			return false
-		}
-	}
-	return true
 }
 
 func tagsToJSON(tags []string) string {

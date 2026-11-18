@@ -185,7 +185,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 				if spec == nil {
 					return nil, fmt.Errorf("begin_tick: spec is required; pass the handle from touchless.resolve_spec")
 				}
-				scope, err := pipeline.ResolveRunningScope(ctx, spec.runSelectionTag)
+				scope, err := pipeline.ResolveRunningScope(ctx, spec.Name)
 				if err != nil {
 					return nil, fmt.Errorf("begin_tick: %w", err)
 				}
@@ -339,7 +339,7 @@ func (m *Module) ToStarDict(_ *scriptrt.Session, _ *slog.Logger) scriptrt.StarDi
 				if err != nil {
 					return nil, err
 				}
-				scope, err := pipeline.ResolveRunningScope(ctx, spec.runSelectionTag)
+				scope, err := pipeline.ResolveRunningScope(ctx, spec.Name)
 				if err != nil {
 					return nil, fmt.Errorf("run_pipeline: %w", err)
 				}

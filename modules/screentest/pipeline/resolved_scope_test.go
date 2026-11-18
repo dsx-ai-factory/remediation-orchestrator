@@ -19,7 +19,7 @@ var testScriptID = uuid.MustParse("00000000-0000-0000-0000-0000000000a1")
 
 // resolveIn runs ResolveRunningScope inside a workflow whose context carries
 // storage, recording script and workflowName into it when record is set
-func resolveIn(t *testing.T, withStorage, record bool, script, workflowName, specTag string) (ResolvedScope, error) {
+func resolveIn(t *testing.T, withStorage, record bool, script, workflowName, name string) (ResolvedScope, error) {
 	t.Helper()
 	var resolved ResolvedScope
 	var resolveErr error
@@ -32,7 +32,7 @@ func resolveIn(t *testing.T, withStorage, record bool, script, workflowName, spe
 			}
 			ctx = scriptrt.WithThreadLocalStorageInContext(ctx, tls)
 		}
-		resolved, resolveErr = ResolveRunningScope(ctx, specTag)
+		resolved, resolveErr = ResolveRunningScope(ctx, name)
 		return nil
 	})
 	if err := env.GetWorkflowError(); err != nil {
@@ -43,8 +43,9 @@ func resolveIn(t *testing.T, withStorage, record bool, script, workflowName, spe
 
 func TestResolveRunningScopeReadsTheRunningWorkflow(t *testing.T) {
 	t.Parallel()
-	for _, want := range []PipelineScope{TouchlessPipelineScope(), TouchlessPipelineSpecScope()} {
-		resolved, err := resolveIn(t, true, true, want.ScriptName, want.EntrypointName, "")
+	for _, entry := range RegisteredPipelines() {
+		want := entry.Scope
+		resolved, err := resolveIn(t, true, true, want.ScriptName, want.EntrypointName, entry.RunSelectionTags[0])
 		if err != nil {
 			t.Fatalf("ResolveRunningScope: %v", err)
 		}
@@ -54,23 +55,11 @@ func TestResolveRunningScopeReadsTheRunningWorkflow(t *testing.T) {
 	}
 }
 
-// a spec without run_selection_tag takes its catalog entry's one tag
-func TestResolvedScopeFallsBackToTheCatalogsTag(t *testing.T) {
+// the name is the tag, for a cataloged pipeline named as its catalog entry
+// and for one outside the catalog alike
+func TestResolvedScopeTagsItsRunsWithTheSpecsName(t *testing.T) {
 	t.Parallel()
-	for _, entry := range RegisteredPipelines() {
-		resolved, err := resolveIn(t, true, true, entry.Scope.ScriptName, entry.Scope.EntrypointName, "")
-		if err != nil {
-			t.Fatalf("%s: ResolveRunningScope: %v", entry.ID, err)
-		}
-		if want := entry.RunSelectionTags; len(want) != 1 || resolved.RunSelectionTag() != want[0] {
-			t.Errorf("%s: tag = %q, want the catalog's one tag of %v", entry.ID, resolved.RunSelectionTag(), want)
-		}
-	}
-}
-
-func TestResolvedScopeTakesTheSpecsTag(t *testing.T) {
-	t.Parallel()
-	t.Run("cataloged pipeline, the catalog's tag", func(t *testing.T) {
+	t.Run("cataloged pipeline", func(t *testing.T) {
 		t.Parallel()
 		live := TouchlessPipelineScope()
 		resolved, err := resolveIn(t, true, true, live.ScriptName, live.EntrypointName, E2ETouchlessPipelineTag)
@@ -78,7 +67,7 @@ func TestResolvedScopeTakesTheSpecsTag(t *testing.T) {
 			t.Fatalf("ResolveRunningScope: %v", err)
 		}
 		if resolved.RunSelectionTag() != E2ETouchlessPipelineTag {
-			t.Errorf("tag = %q, want the spec's %q", resolved.RunSelectionTag(), E2ETouchlessPipelineTag)
+			t.Errorf("tag = %q, want the spec's name %q", resolved.RunSelectionTag(), E2ETouchlessPipelineTag)
 		}
 	})
 	t.Run("uncataloged pipeline", func(t *testing.T) {
@@ -94,29 +83,23 @@ func TestResolvedScopeTakesTheSpecsTag(t *testing.T) {
 }
 
 // views still select a cataloged pipeline's runs by the catalog's tag, so a
-// spec tagging them otherwise would hide every run it launches
-func TestResolveRunningScopeRefusesASpecTagThatDiffersFromTheCatalogs(t *testing.T) {
+// spec named otherwise would hide every run it launches
+func TestResolveRunningScopeRefusesANameThatDiffersFromTheCatalogsTag(t *testing.T) {
 	t.Parallel()
 	live := TouchlessPipelineScope()
 	_, err := resolveIn(t, true, true, live.ScriptName, live.EntrypointName, E2ETouchlessSpecPipelineTag)
-	if err == nil || !strings.Contains(err.Error(), "spec run_selection_tag") || !strings.Contains(err.Error(), "make them equal") ||
+	if err == nil || !strings.Contains(err.Error(), "spec name") ||
 		!strings.Contains(err.Error(), E2ETouchlessSpecPipelineTag) || !strings.Contains(err.Error(), E2ETouchlessPipelineTag) {
-		t.Errorf("error = %v, want the mismatch refused naming both tags", err)
+		t.Errorf("error = %v, want the mismatch refused naming both", err)
 	}
 }
 
-// with neither the spec's tag nor a catalog entry there is nothing to
-// select the pipeline's runs by
-func TestResolveRunningScopeRefusesAnUntaggedUnregisteredWorkflow(t *testing.T) {
+// an empty name would tag every run with nothing
+func TestResolveRunningScopeRefusesAnEmptyName(t *testing.T) {
 	t.Parallel()
-	for _, running := range []PipelineScope{
-		{ScriptName: TouchlessPipelineScriptName, EntrypointName: "tick_entry"},
-		{ScriptName: "other.star", EntrypointName: TouchlessPipelineEntrypointName},
-	} {
-		_, err := resolveIn(t, true, true, running.ScriptName, running.EntrypointName, "")
-		if err == nil || !strings.Contains(err.Error(), "unregistered pipeline scope") {
-			t.Errorf("%s/%s: error = %v, want the unregistered running workflow refused", running.ScriptName, running.EntrypointName, err)
-		}
+	_, err := resolveIn(t, true, true, "new.star", "run", "")
+	if err == nil || !strings.Contains(err.Error(), "has no name") {
+		t.Errorf("error = %v, want the empty name refused", err)
 	}
 }
 

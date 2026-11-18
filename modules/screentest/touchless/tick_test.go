@@ -274,7 +274,14 @@ func TestValidatePhasesForScope(t *testing.T) {
 
 func resolvedScopeOf(t *testing.T, scope pipeline.PipelineScope) pipeline.ResolvedScope {
 	t.Helper()
-	resolved, err := pipeline.ResolveRunningScope(runningWorkflowCtx(detachedCtx{}, scope.ScriptName, scope.EntrypointName), "")
+	// a cataloged pipeline is named as its catalog entry's one tag
+	var name string
+	for _, entry := range pipeline.RegisteredPipelines() {
+		if entry.Scope == scope {
+			name = entry.RunSelectionTags[0]
+		}
+	}
+	resolved, err := pipeline.ResolveRunningScope(runningWorkflowCtx(detachedCtx{}, scope.ScriptName, scope.EntrypointName), name)
 	if err != nil {
 		t.Fatalf("resolve scope %v: %v", scope, err)
 	}

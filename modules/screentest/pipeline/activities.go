@@ -382,18 +382,14 @@ func (a *Activities) MarkPipelineDomainThresholdOverridesUsed(ctx context.Contex
 
 type RegisterPipelineResult struct{}
 
-// RegisterPipeline wraps the store-level registration. A name or tag another
-// pipeline holds stays held until someone changes one, so retrying it only
+// RegisterPipeline wraps the store-level registration. A name another
+// pipeline holds stays held until someone renames one, so retrying it only
 // delays the failed tick
 func (a *Activities) RegisterPipeline(ctx context.Context, args RegisterPipelineArgs) (*RegisterPipelineResult, error) {
 	if err := RegisterPipeline(ctx, a.pool, args); err != nil {
 		var nameTaken *PipelineNameTakenError
 		if errors.As(err, &nameTaken) {
 			return nil, temporal.NewNonRetryableApplicationError(err.Error(), "PipelineNameTaken", err)
-		}
-		var tagTaken *RunSelectionTagTakenError
-		if errors.As(err, &tagTaken) {
-			return nil, temporal.NewNonRetryableApplicationError(err.Error(), "RunSelectionTagTaken", err)
 		}
 		return nil, err
 	}

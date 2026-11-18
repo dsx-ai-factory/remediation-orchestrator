@@ -19,14 +19,11 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-// registrationScript ticks the smoke spec with and without its own
-// run_selection_tag
+// registrationScript ticks the smoke spec, and the same spec named other
+// than the live pipeline's catalog tag
 const registrationScript = scopeScript + `
-def run_tagged_as_cataloged():
-    touchless.run_pipeline(dict(SPEC, run_selection_tag = "e2e_touchless_pipeline"))
-
-def run_mistagged():
-    touchless.run_pipeline(dict(SPEC, run_selection_tag = "e2e_touchless_spec_pipeline"))
+def run_misnamed():
+    touchless.run_pipeline(dict(SPEC, name = "e2e_touchless_spec_pipeline"))
 `
 
 // runLiveEntry runs entry as the live pipeline's registered workflow
@@ -58,16 +55,13 @@ func TestLiveTickRegistersItsPipelineFirst(t *testing.T) {
 				t.Fatalf("registered = %+v, want one registration", cluster.registered)
 			}
 			got := cluster.registered[0]
-			if got.Scope != pipeline.TouchlessPipelineScope() || got.ScriptID != testScriptID || got.Name != "touchless" {
-				t.Errorf("registered %s/%s script %s name %q, want the live workflow, the running script version, and the spec's name",
-					got.Scope.ScriptName, got.Scope.EntrypointName, got.ScriptID, got.Name)
-			}
-			// no spec tag: the catalog entry's
-			if got.RunSelectionTag != pipeline.E2ETouchlessPipelineTag {
-				t.Errorf("tag = %q, want the catalog's %q", got.RunSelectionTag, pipeline.E2ETouchlessPipelineTag)
+			// the registered name is the tag the tick's runs carry
+			if got.Scope != pipeline.TouchlessPipelineScope() || got.ScriptID != testScriptID || got.Name != pipeline.E2ETouchlessPipelineTag {
+				t.Errorf("registered %s/%s script %s name %q, want the live workflow, the running script version, and the spec's name %q",
+					got.Scope.ScriptName, got.Scope.EntrypointName, got.ScriptID, got.Name, pipeline.E2ETouchlessPipelineTag)
 			}
 			var raw map[string]any
-			if err := json.Unmarshal(got.Spec, &raw); err != nil || raw["name"] != "touchless" {
+			if err := json.Unmarshal(got.Spec, &raw); err != nil || raw["name"] != pipeline.E2ETouchlessPipelineTag {
 				t.Fatalf("spec = %s (%v), want the raw spec dict", got.Spec, err)
 			}
 		})
@@ -101,7 +95,7 @@ func TestRegistrationFailureFailsTheTick(t *testing.T) {
 		t.Run(entry, func(t *testing.T) {
 			t.Parallel()
 			cluster := newFakeCluster().withRole("screening", "n1", "n2")
-			cluster.registerErr = errors.New(`pipeline name "touchless" is already registered by other.star/run; rename one`)
+			cluster.registerErr = errors.New(`pipeline name "e2e_touchless_pipeline" is already registered by other.star/run; rename one`)
 			err := runLiveEntry(t, cluster, entry)
 			if err == nil || !strings.Contains(err.Error(), "already registered by other.star/run") {
 				t.Fatalf("error = %v, want the registration failure", err)
@@ -113,25 +107,14 @@ func TestRegistrationFailureFailsTheTick(t *testing.T) {
 	}
 }
 
-func TestTickRegistersTheSpecsOwnTag(t *testing.T) {
-	t.Parallel()
-	cluster := newFakeCluster().withRole("screening", "n1", "n2")
-	if err := runLiveEntry(t, cluster, "run_tagged_as_cataloged"); err != nil {
-		t.Fatal(err)
-	}
-	if len(cluster.registered) != 1 || cluster.registered[0].RunSelectionTag != pipeline.E2ETouchlessPipelineTag {
-		t.Fatalf("registered = %+v, want the spec's tag", cluster.registered)
-	}
-}
-
 // views still select the live pipeline's runs by its catalog tag, so a
-// spec tagging them otherwise fails the tick before any effect
-func TestTickRefusesASpecTagThatDiffersFromTheCatalogs(t *testing.T) {
+// spec named otherwise fails the tick before any effect
+func TestTickRefusesASpecNameThatDiffersFromTheCatalogsTag(t *testing.T) {
 	t.Parallel()
 	cluster := newFakeCluster().withRole("screening", "n1", "n2")
-	err := runLiveEntry(t, cluster, "run_mistagged")
-	if err == nil || !strings.Contains(err.Error(), "spec run_selection_tag") {
-		t.Fatalf("error = %v, want the tag mismatch refused", err)
+	err := runLiveEntry(t, cluster, "run_misnamed")
+	if err == nil || !strings.Contains(err.Error(), `spec name "e2e_touchless_spec_pipeline" differs`) {
+		t.Fatalf("error = %v, want the name mismatch refused", err)
 	}
 	if len(cluster.calls) != 0 {
 		t.Errorf("calls = %v, want no capability reached", cluster.calls)
@@ -170,40 +153,42 @@ func TestRegistrationIsVersionGated(t *testing.T) {
 	}
 }
 
-// declared empty is refused here, at load: past the parser an empty tag
-// means undeclared
-func TestSpecRunSelectionTag(t *testing.T) {
+// the name is the tag every run carries, so a name the run store would
+// refuse fails at load, even one the identity pattern admits
+func TestSpecNameMustBeALegalRunTag(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		tag  any
-		want string
-	}{
-		"empty":        {"", "run_selection_tag is empty"},
-		"blank":        {" ", "run_selection_tag is empty"},
-		"not a string": {[]any{"e2e_touchless_pipeline"}, "run_selection_tag must be a string"},
+	for name, specName := range map[string]string{
+		"dots only": "...",
+		"too long":  strings.Repeat("a", pipeline.RunTagMaxLength+1),
 	} {
-		name, tc := name, tc
+		name, specName := name, specName
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dict := engineRootDict()
-			dict["run_selection_tag"] = tc.tag
-			if _, err := New(Deps{}).resolveSpec(dict); err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("resolveSpec error = %v, want %q", err, tc.want)
+			dict["name"] = specName
+			if _, err := New(Deps{}).resolveSpec(dict); !errors.Is(err, pipeline.ErrInvalidRunTag) {
+				t.Fatalf("resolveSpec error = %v, want ErrInvalidRunTag", err)
 			}
 		})
 	}
-	t.Run("declared", func(t *testing.T) {
+	t.Run("longest legal", func(t *testing.T) {
 		t.Parallel()
 		dict := engineRootDict()
-		dict["run_selection_tag"] = "e2e_touchless_pipeline"
-		spec, err := New(Deps{}).resolveSpec(dict)
-		if err != nil {
+		dict["name"] = strings.Repeat("a", pipeline.RunTagMaxLength)
+		if _, err := New(Deps{}).resolveSpec(dict); err != nil {
 			t.Fatal(err)
 		}
-		if spec.runSelectionTag != "e2e_touchless_pipeline" {
-			t.Fatalf("tag = %q", spec.runSelectionTag)
-		}
 	})
+}
+
+// a removed key is a typo now, like any other unknown root key
+func TestSpecRefusesRunSelectionTag(t *testing.T) {
+	t.Parallel()
+	dict := engineRootDict()
+	dict["run_selection_tag"] = "e2e_touchless_pipeline"
+	if _, err := New(Deps{}).resolveSpec(dict); err == nil || !strings.Contains(err.Error(), "run_selection_tag") {
+		t.Fatalf("resolveSpec error = %v, want run_selection_tag refused", err)
+	}
 }
 
 // the encoding is the dict as the script wrote it: two dicts differing in

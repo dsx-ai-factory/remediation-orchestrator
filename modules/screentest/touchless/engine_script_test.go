@@ -21,7 +21,7 @@ import (
 
 const smokeScript = `
 SPEC = {
-    "name": "touchless",
+    "name": "e2e_touchless_pipeline",
     "bindings": {
         "role_bindings": {"screening": "r-screening", "healthy": "r-healthy"},
         "role_intake_policy": {"healthy": "none"},
@@ -117,15 +117,22 @@ def run_dry():
 
 def run_live():
     touchless.run_pipeline(SPEC)
+
+def tick_as_spec_pipeline():
+    touchless.begin_tick(touchless.resolve_spec(dict(SPEC, name = "e2e_touchless_spec_pipeline")))
 `
 
 // a tick's scope is whichever registered pipeline workflow the run executes,
 // so the same script mints its run under each pipeline it runs as
 func TestBeginTickResolvesItsScopeFromTheRunningWorkflow(t *testing.T) {
-	for _, want := range []pipeline.PipelineScope{pipeline.TouchlessPipelineScope(), pipeline.TouchlessPipelineSpecScope()} {
+	// each pipeline runs the spec named as its catalog entry's tag
+	for want, entry := range map[pipeline.PipelineScope]string{
+		pipeline.TouchlessPipelineScope():     "tick_one",
+		pipeline.TouchlessPipelineSpecScope(): "tick_as_spec_pipeline",
+	} {
 		cluster := newFakeCluster().withRole("screening", "n1", "n2")
 		rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(scriptrt.WithModule("touchless", New(cluster.deps()))))
-		err := runScriptEntrypoint(rt, scopeScript, "tick_one", func(ctx workflow.Context) workflow.Context {
+		err := runScriptEntrypoint(rt, scopeScript, entry, func(ctx workflow.Context) workflow.Context {
 			return runningWorkflowCtx(ctx, want.ScriptName, want.EntrypointName)
 		})
 		if err != nil {
@@ -215,7 +222,7 @@ func TestEngineScriptSmoke(t *testing.T) {
 // reconciliation; nvl72FullScript covers those
 const nvl72Script = `
 SPEC = {
-    "name": "touchless",
+    "name": "e2e_touchless_pipeline",
     "bindings": {
         "role_bindings": {"screening": "r-screening", "breakfix": "r-breakfix", "multirack": "r-multirack", "healthy": "r-healthy"},
         "role_intake_policy": {"breakfix": "quiesced", "healthy": "none"},

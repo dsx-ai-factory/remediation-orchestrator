@@ -11,6 +11,7 @@ import (
 	"go.temporal.io/sdk/temporal"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/kv"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/screentest/pipeline"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/identity"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
@@ -79,11 +80,11 @@ func (sta *screentestActivities) setE2EDynamicThresholdTags(ctx context.Context,
 	// Reject at set-time any value that would form a run tag the screentest_tags CHECK constraint
 	// rejects. Otherwise the bad value stores fine here and then fails insertTags on every later E2E
 	// launch (whole run-insert rolls back), a latent break. Empty values inject no tag, so skip them.
-	if args.Hw != "" && !isTagValid(hwConfigTagPrefix+args.Hw) {
+	if args.Hw != "" && !pipeline.IsValidRunTag(hwConfigTagPrefix+args.Hw) {
 		err := fmt.Errorf("set e2e dynamic threshold tags: hw %q would form an invalid run tag (allowed: letters, digits, . _ - :)", args.Hw)
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 	}
-	if args.Sw != "" && !isTagValid(swConfigTagPrefix+args.Sw) {
+	if args.Sw != "" && !pipeline.IsValidRunTag(swConfigTagPrefix+args.Sw) {
 		err := fmt.Errorf("set e2e dynamic threshold tags: sw %q would form an invalid run tag (allowed: letters, digits, . _ - :)", args.Sw)
 		return nil, temporal.NewNonRetryableApplicationError(err.Error(), "InvalidArgument", err)
 	}

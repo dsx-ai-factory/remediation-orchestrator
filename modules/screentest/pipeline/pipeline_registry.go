@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // EncodeSpec encodes a spec dict the way the pipeline registry records it.
@@ -28,18 +29,19 @@ func EncodeSpec(raw map[string]any) ([]byte, error) {
 }
 
 // RegisterPipelineArgs is one tick's pipeline as the registry records it.
+// Name is also the run-selection tag every run the pipeline launches carries.
 // Spec comes from EncodeSpec in workflow code, so the activity stores the
 // script's bytes rather than a re-encoding of a decoded dict
 type RegisterPipelineArgs struct {
-	Scope           PipelineScope
-	ScriptID        uuid.UUID
-	Name            string
-	RunSelectionTag string
-	Spec            []byte
+	Scope    PipelineScope
+	ScriptID uuid.UUID
+	Name     string
+	Spec     []byte
 }
 
 // PipelineNameTakenError refuses a pipeline a name another pipeline holds:
-// pages select a pipeline by its name
+// pages select a pipeline by its name, and evidence reads select its runs by
+// it, so a shared name would mix two pipelines' evidence
 type PipelineNameTakenError struct {
 	Name   string
 	Scope  PipelineScope
@@ -51,18 +53,8 @@ func (e *PipelineNameTakenError) Error() string {
 		e.Scope.ScriptName, e.Scope.EntrypointName, e.Name, e.Holder.ScriptName, e.Holder.EntrypointName)
 }
 
-// RunSelectionTagTakenError refuses a pipeline a tag another pipeline holds:
-// runs keep their tag, so a shared tag would mix two pipelines' evidence
-type RunSelectionTagTakenError struct {
-	Tag    string
-	Scope  PipelineScope
-	Holder PipelineScope
-}
-
-func (e *RunSelectionTagTakenError) Error() string {
-	return fmt.Sprintf("pipeline %s/%s: run selection tag %q is already registered by %s/%s; give each pipeline its own",
-		e.Scope.ScriptName, e.Scope.EntrypointName, e.Tag, e.Holder.ScriptName, e.Holder.EntrypointName)
-}
+// pgUniqueViolation is the SQLSTATE a unique index refuses a write with
+const pgUniqueViolation = "23505"
 
 // RegisterPipeline records a pipeline and the spec it ticks with in one
 // transaction. Re-registering an unchanged pipeline writes nothing, and a
@@ -78,47 +70,46 @@ func RegisterPipeline(ctx context.Context, db txBeginner, args RegisterPipelineA
 	if args.ScriptID == uuid.Nil {
 		return fmt.Errorf("register pipeline %s/%s: no script id", args.Scope.ScriptName, args.Scope.EntrypointName)
 	}
+	if args.Name == "" {
+		return fmt.Errorf("register pipeline %s/%s: no name", args.Scope.ScriptName, args.Scope.EntrypointName)
+	}
+	err = registerPipelineTx(ctx, db, tenantUUID, args)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != pgUniqueViolation || pgErr.ConstraintName != "uq_screentest_pipelines_name" {
+		return err
+	}
+	// the violation aborted the transaction, which has rolled back by now, so
+	// the holder is read on its own
+	holder, holderErr := pipelineNamed(ctx, db, tenantUUID, args.Name)
+	if holderErr != nil {
+		// the holder renamed away in between, or the read failed: either
+		// way a retry registers or names the holder
+		return fmt.Errorf("register pipeline %s/%s: name %q was taken; read its holder: %w",
+			args.Scope.ScriptName, args.Scope.EntrypointName, args.Name, holderErr)
+	}
+	return &PipelineNameTakenError{Name: args.Name, Scope: args.Scope, Holder: holder}
+}
+
+func registerPipelineTx(ctx context.Context, db txBeginner, tenantUUID uuid.UUID, args RegisterPipelineArgs) error {
 	tx, err := db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("register pipeline %s/%s: begin: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	key := pgx.NamedArgs{
-		"tenant_uuid":     tenantUUID,
-		"script_name":     args.Scope.ScriptName,
-		"entrypoint_name": args.Scope.EntrypointName,
-		"name":            args.Name,
-		"tag":             args.RunSelectionTag,
-	}
-	// looked up before the write, because a unique violation aborts the
-	// transaction the lookup would need. Two pipelines racing for one name
-	// or tag fail the loser on the index instead, and its retry lands here
-	holder, err := otherPipelineHolding(ctx, tx, "name = @name", key)
-	switch {
-	case err == nil:
-		return &PipelineNameTakenError{Name: args.Name, Scope: args.Scope, Holder: holder}
-	case !errors.Is(err, pgx.ErrNoRows):
-		return fmt.Errorf("register pipeline %s/%s: read name holder: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
-	}
-	holder, err = otherPipelineHolding(ctx, tx, "run_selection_tag = @tag", key)
-	switch {
-	case err == nil:
-		return &RunSelectionTagTakenError{Tag: args.RunSelectionTag, Scope: args.Scope, Holder: holder}
-	case !errors.Is(err, pgx.ErrNoRows):
-		return fmt.Errorf("register pipeline %s/%s: read tag holder: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
-	}
-
 	if _, err = tx.Exec(ctx, `
-		INSERT INTO screentest_pipelines (tenant_uuid, script_name, entrypoint_name, name, run_selection_tag)
-		VALUES (@tenant_uuid, @script_name, @entrypoint_name, @name, @tag)
+		INSERT INTO screentest_pipelines (tenant_uuid, script_name, entrypoint_name, name)
+		VALUES (@tenant_uuid, @script_name, @entrypoint_name, @name)
 		ON CONFLICT (tenant_uuid, script_name, entrypoint_name) DO UPDATE
 		SET name = EXCLUDED.name,
-		    run_selection_tag = EXCLUDED.run_selection_tag,
 		    updated_at = NOW()
-		WHERE (screentest_pipelines.name, screentest_pipelines.run_selection_tag)
-		      IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.run_selection_tag)`,
-		key); err != nil {
+		WHERE screentest_pipelines.name IS DISTINCT FROM EXCLUDED.name`,
+		pgx.NamedArgs{
+			"tenant_uuid":     tenantUUID,
+			"script_name":     args.Scope.ScriptName,
+			"entrypoint_name": args.Scope.EntrypointName,
+			"name":            args.Name,
+		}); err != nil {
 		return fmt.Errorf("register pipeline %s/%s: %w", args.Scope.ScriptName, args.Scope.EntrypointName, err)
 	}
 	// the digest names the exact bytes stored beside it
@@ -144,14 +135,12 @@ func RegisterPipeline(ctx context.Context, db txBeginner, args RegisterPipelineA
 	return nil
 }
 
-// otherPipelineHolding is the pipeline other than key's own that matches
-// held, or pgx.ErrNoRows when none does
-func otherPipelineHolding(ctx context.Context, tx pgx.Tx, held string, key pgx.NamedArgs) (PipelineScope, error) {
-	rows, err := tx.Query(ctx, `
+// pipelineNamed is the pipeline holding name in the tenant
+func pipelineNamed(ctx context.Context, db pgConn, tenantUUID uuid.UUID, name string) (PipelineScope, error) {
+	rows, err := db.Query(ctx, `
 		SELECT script_name, entrypoint_name FROM screentest_pipelines
-		WHERE tenant_uuid = @tenant_uuid AND `+held+`
-		  AND (script_name, entrypoint_name) <> (@script_name, @entrypoint_name)`,
-		key)
+		WHERE tenant_uuid = @tenant_uuid AND name = @name`,
+		pgx.NamedArgs{"tenant_uuid": tenantUUID, "name": name})
 	if err != nil {
 		return PipelineScope{}, err
 	}

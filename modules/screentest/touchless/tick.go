@@ -267,11 +267,10 @@ func (m *Module) beginTick(ctx workflow.Context, spec *pipelineSpec, scope pipel
 	// tick that fails later. A dry tick records nothing, this included
 	if !dryRun && changeVersion(ctx, pipelineRegistrationChangeID) != workflow.DefaultVersion {
 		if err = deps.ScreenTest.RegisterPipeline(ctx, pipeline.RegisterPipelineArgs{
-			Scope:           scope.Scope(),
-			ScriptID:        scope.ScriptID(),
-			Name:            spec.Name,
-			RunSelectionTag: scope.RunSelectionTag(),
-			Spec:            spec.encoded,
+			Scope:    scope.Scope(),
+			ScriptID: scope.ScriptID(),
+			Name:     spec.Name,
+			Spec:     spec.encoded,
 		}); err != nil {
 			return nil, fmt.Errorf("begin_tick: %w", err)
 		}

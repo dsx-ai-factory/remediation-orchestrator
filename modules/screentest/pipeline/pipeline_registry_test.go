@@ -21,19 +21,18 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 )
 
-const registryTenant = "00000000-0000-0000-0000-000000000001"
-
+// registryFixture is one tenant in the file's shared database, so parallel
+// tests stay isolated without a database each
 type registryFixture struct {
-	pool *pgxpool.Pool
-	ctx  context.Context
+	pool   *pgxpool.Pool
+	tenant string
+	ctx    context.Context
 }
 
-func newRegistryFixture(t *testing.T) *registryFixture {
+func newRegistryFixture(t *testing.T, pool *pgxpool.Pool) *registryFixture {
 	t.Helper()
-	return &registryFixture{
-		pool: dbtest.NewMaestroTestDB(t),
-		ctx:  tenantcontext.WithTenantUUIDInContext(t.Context(), registryTenant),
-	}
+	tenant := uuid.NewString()
+	return &registryFixture{pool: pool, tenant: tenant, ctx: tenantcontext.WithTenantUUIDInContext(t.Context(), tenant)}
 }
 
 // script stores a script version, the row a tick's spec is recorded under
@@ -41,7 +40,7 @@ func (f *registryFixture) script(t *testing.T, name string) uuid.UUID {
 	t.Helper()
 	rows, err := f.pool.Query(f.ctx, `
 		INSERT INTO scripts (tenant_uuid, name, contents) VALUES (@tenant_uuid, @name, @contents) RETURNING id`,
-		pgx.NamedArgs{"tenant_uuid": registryTenant, "name": name, "contents": "# " + uuid.NewString()})
+		pgx.NamedArgs{"tenant_uuid": f.tenant, "name": name, "contents": "# " + uuid.NewString()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,24 +58,20 @@ func tick(t *testing.T, scriptID uuid.UUID, scope PipelineScope, name, knob stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	return RegisterPipelineArgs{
-		Scope: scope, ScriptID: scriptID, Name: name, RunSelectionTag: "tag-" + name,
-		Spec: encoded,
-	}
+	return RegisterPipelineArgs{Scope: scope, ScriptID: scriptID, Name: name, Spec: encoded}
 }
 
 type registeredRow struct {
 	Name      string    `db:"name"`
-	Tag       string    `db:"run_selection_tag"`
 	UpdatedAt time.Time `db:"updated_at"`
 }
 
 func (f *registryFixture) pipeline(t *testing.T, scope PipelineScope) registeredRow {
 	t.Helper()
 	rows, err := f.pool.Query(f.ctx, `
-		SELECT name, run_selection_tag, updated_at FROM screentest_pipelines
+		SELECT name, updated_at FROM screentest_pipelines
 		WHERE tenant_uuid = @tenant_uuid AND script_name = @script_name AND entrypoint_name = @entrypoint_name`,
-		pgx.NamedArgs{"tenant_uuid": registryTenant, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName})
+		pgx.NamedArgs{"tenant_uuid": f.tenant, "script_name": scope.ScriptName, "entrypoint_name": scope.EntrypointName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +88,7 @@ func (f *registryFixture) specKnobs(t *testing.T) []string {
 	rows, err := f.pool.Query(f.ctx, `
 		SELECT script_id::text || ':' || (spec ->> 'knob') FROM screentest_pipeline_specs
 		WHERE tenant_uuid = @tenant_uuid ORDER BY 1`,
-		pgx.NamedArgs{"tenant_uuid": registryTenant})
+		pgx.NamedArgs{"tenant_uuid": f.tenant})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,13 +108,35 @@ func (f *registryFixture) register(t *testing.T, args RegisterPipelineArgs) {
 
 var registryScope = PipelineScope{ScriptName: "a.star", EntrypointName: "run"}
 
-func TestRegisterPipelineFirstTickRecordsBothRows(t *testing.T) {
+// one database for the file, one tenant per test
+func TestPipelineRegistry(t *testing.T) {
 	t.Parallel()
-	f := newRegistryFixture(t)
+	pool := dbtest.NewMaestroTestDB(t)
+	for name, test := range map[string]func(*testing.T, *registryFixture){
+		"first tick records both rows":                testRegisterPipelineFirstTickRecordsBothRows,
+		"unchanged retick is a no-op":                 testRegisterPipelineUnchangedRetickIsANoOp,
+		"records each spec it ticks with":             testRegisterPipelineRecordsEachSpecItTicksWith,
+		"updates a renamed pipeline":                  testRegisterPipelineUpdatesARenamedPipeline,
+		"refuses a name another pipeline holds":       testRegisterPipelineRefusesANameAnotherPipelineHolds,
+		"retry succeeds once the holder renames":      testRegisterPipelineRetrySucceedsOnceTheHolderRenames,
+		"refuses an empty name":                       testRegisterPipelineRefusesAnEmptyName,
+		"fails on a database fault":                   testRegisterPipelineFailsOnADatabaseFault,
+		"name index refuses a second pipeline":        testPipelineNameIndexRefusesASecondPipeline,
+		"two tenants register one name independently": testRegisterPipelineTwoTenantsRegisterOneNameIndependently,
+	} {
+		name, test := name, test
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			test(t, newRegistryFixture(t, pool))
+		})
+	}
+}
+
+func testRegisterPipelineFirstTickRecordsBothRows(t *testing.T, f *registryFixture) {
 	script := f.script(t, registryScope.ScriptName)
 	f.register(t, tick(t, script, registryScope, "nightly", "weekday"))
-	if got := f.pipeline(t, registryScope); got.Name != "nightly" || got.Tag != "tag-nightly" {
-		t.Fatalf("pipeline = %+v, want nightly tagged tag-nightly", got)
+	if got := f.pipeline(t, registryScope); got.Name != "nightly" {
+		t.Fatalf("pipeline = %+v, want nightly", got)
 	}
 	if knobs := f.specKnobs(t); !slices.Equal(knobs, []string{script.String() + ":weekday"}) {
 		t.Fatalf("specs = %v, want the one spec under the running script", knobs)
@@ -127,9 +144,7 @@ func TestRegisterPipelineFirstTickRecordsBothRows(t *testing.T) {
 }
 
 // every tick registers, so an unchanged one must write nothing
-func TestRegisterPipelineUnchangedRetickIsANoOp(t *testing.T) {
-	t.Parallel()
-	f := newRegistryFixture(t)
+func testRegisterPipelineUnchangedRetickIsANoOp(t *testing.T, f *registryFixture) {
 	script := f.script(t, registryScope.ScriptName)
 	args := tick(t, script, registryScope, "nightly", "weekday")
 	f.register(t, args)
@@ -145,9 +160,7 @@ func TestRegisterPipelineUnchangedRetickIsANoOp(t *testing.T) {
 }
 
 // a changed spec is a new spec row, under the same script version or a new one
-func TestRegisterPipelineRecordsEachSpecItTicksWith(t *testing.T) {
-	t.Parallel()
-	f := newRegistryFixture(t)
+func testRegisterPipelineRecordsEachSpecItTicksWith(t *testing.T, f *registryFixture) {
 	first := f.script(t, registryScope.ScriptName)
 	second := f.script(t, registryScope.ScriptName)
 	f.register(t, tick(t, first, registryScope, "nightly", "weekday"))
@@ -160,69 +173,25 @@ func TestRegisterPipelineRecordsEachSpecItTicksWith(t *testing.T) {
 	}
 }
 
-// renaming or retagging a pipeline updates its one row
-func TestRegisterPipelineUpdatesARenamedPipeline(t *testing.T) {
-	t.Parallel()
-	f := newRegistryFixture(t)
+// renaming a pipeline updates its one row
+func testRegisterPipelineUpdatesARenamedPipeline(t *testing.T, f *registryFixture) {
 	script := f.script(t, registryScope.ScriptName)
 	f.register(t, tick(t, script, registryScope, "nightly", "x"))
 	before := f.pipeline(t, registryScope)
 	f.register(t, tick(t, script, registryScope, "daily", "x"))
-	if got := f.pipeline(t, registryScope); got.Name != "daily" || got.Tag != "tag-daily" || !got.UpdatedAt.After(before.UpdatedAt) {
+	if got := f.pipeline(t, registryScope); got.Name != "daily" || !got.UpdatedAt.After(before.UpdatedAt) {
 		t.Fatalf("pipeline = %+v, want it renamed daily with updated_at moved past %v", got, before.UpdatedAt)
 	}
 }
 
-// a pipeline re-registering the tag it already holds is not a collision
-func TestRegisterPipelineKeepsItsOwnTag(t *testing.T) {
-	t.Parallel()
-	f := newRegistryFixture(t)
-	script := f.script(t, registryScope.ScriptName)
-	f.register(t, tick(t, script, registryScope, "nightly", "x"))
-	renamed := tick(t, script, registryScope, "daily", "x")
-	renamed.RunSelectionTag = "tag-nightly"
-	f.register(t, renamed)
-	if got := f.pipeline(t, registryScope); got.Name != "daily" || got.Tag != "tag-nightly" {
-		t.Fatalf("pipeline = %+v, want daily still tagged tag-nightly", got)
-	}
-}
-
-// evidence reads select by the tag alone, so a second pipeline holding it
-// would read the first one's runs as its own
-func TestRegisterPipelineRefusesATagAnotherPipelineHolds(t *testing.T) {
-	t.Parallel()
-	f := newRegistryFixture(t)
+// evidence reads select by the name alone, so a second pipeline holding it
+// would read the first one's runs as its own. The index refuses the write,
+// and the refusal names the holder
+func testRegisterPipelineRefusesANameAnotherPipelineHolds(t *testing.T, f *registryFixture) {
 	holder := PipelineScope{ScriptName: "b.star", EntrypointName: "main"}
 	f.register(t, tick(t, f.script(t, holder.ScriptName), holder, "nightly", "x"))
-	claimant := tick(t, f.script(t, registryScope.ScriptName), registryScope, "daily", "x")
-	claimant.RunSelectionTag = "tag-nightly"
+	claimant := tick(t, f.script(t, registryScope.ScriptName), registryScope, "nightly", "x")
 	err := RegisterPipeline(f.ctx, f.pool, claimant)
-	var taken *RunSelectionTagTakenError
-	if !errors.As(err, &taken) {
-		t.Fatalf("error = %v, want RunSelectionTagTakenError", err)
-	}
-	want := `pipeline a.star/run: run selection tag "tag-nightly" is already registered by b.star/main; give each pipeline its own`
-	if err.Error() != want {
-		t.Errorf("error = %q, want %q", err, want)
-	}
-	if knobs := f.specKnobs(t); len(knobs) != 1 {
-		t.Errorf("specs = %v, want only the holder's", knobs)
-	}
-
-	// the activity fails the tick at once: retrying cannot free the tag
-	_, err = NewActivities(f.pool, nil, nil).RegisterPipeline(f.ctx, claimant)
-	var appErr *temporal.ApplicationError
-	if !errors.As(err, &appErr) || !appErr.NonRetryable() || !strings.Contains(err.Error(), "already registered by b.star/main") {
-		t.Errorf("activity error = %v, want a non-retryable refusal naming the holder", err)
-	}
-}
-
-func TestRegisterPipelineRefusesANameAnotherPipelineHolds(t *testing.T) {
-	t.Parallel()
-	f := newRegistryFixture(t)
-	holder := PipelineScope{ScriptName: "b.star", EntrypointName: "main"}
-	f.register(t, tick(t, f.script(t, holder.ScriptName), holder, "nightly", "x"))
-	err := RegisterPipeline(f.ctx, f.pool, tick(t, f.script(t, registryScope.ScriptName), registryScope, "nightly", "x"))
 	var taken *PipelineNameTakenError
 	if !errors.As(err, &taken) {
 		t.Fatalf("error = %v, want PipelineNameTakenError", err)
@@ -236,17 +205,45 @@ func TestRegisterPipelineRefusesANameAnotherPipelineHolds(t *testing.T) {
 	}
 
 	// the activity fails the tick at once: retrying cannot free the name
-	_, err = NewActivities(f.pool, nil, nil).RegisterPipeline(f.ctx, tick(t, f.script(t, registryScope.ScriptName), registryScope, "nightly", "x"))
+	_, err = NewActivities(f.pool, nil, nil).RegisterPipeline(f.ctx, claimant)
 	var appErr *temporal.ApplicationError
 	if !errors.As(err, &appErr) || !appErr.NonRetryable() || !strings.Contains(err.Error(), "already registered by b.star/main") {
 		t.Errorf("activity error = %v, want a non-retryable refusal naming the holder", err)
 	}
 }
 
+// a refused registration leaves nothing behind, so the same call succeeds
+// once the holder gives the name up
+func testRegisterPipelineRetrySucceedsOnceTheHolderRenames(t *testing.T, f *registryFixture) {
+	holder := PipelineScope{ScriptName: "b.star", EntrypointName: "main"}
+	holderScript := f.script(t, holder.ScriptName)
+	f.register(t, tick(t, holderScript, holder, "nightly", "x"))
+	claimant := tick(t, f.script(t, registryScope.ScriptName), registryScope, "nightly", "x")
+	var taken *PipelineNameTakenError
+	if err := RegisterPipeline(f.ctx, f.pool, claimant); !errors.As(err, &taken) {
+		t.Fatalf("error = %v, want PipelineNameTakenError", err)
+	}
+	f.register(t, tick(t, holderScript, holder, "weekly", "x"))
+	f.register(t, claimant)
+	if got := f.pipeline(t, registryScope); got.Name != "nightly" {
+		t.Fatalf("pipeline = %+v, want the claimant holding nightly", got)
+	}
+}
+
+// the function is exported, so a caller that never loaded a spec could pass
+// no name; a nameless pipeline would tag its runs with nothing
+func testRegisterPipelineRefusesAnEmptyName(t *testing.T, f *registryFixture) {
+	err := RegisterPipeline(f.ctx, f.pool, tick(t, f.script(t, registryScope.ScriptName), registryScope, "", "x"))
+	if err == nil || !strings.Contains(err.Error(), "no name") {
+		t.Fatalf("error = %v, want the empty name refused", err)
+	}
+	if knobs := f.specKnobs(t); len(knobs) != 0 {
+		t.Errorf("specs = %v, want nothing recorded", knobs)
+	}
+}
+
 // a database fault fails the registration, and with it the tick
-func TestRegisterPipelineFailsOnADatabaseFault(t *testing.T) {
-	t.Parallel()
-	f := newRegistryFixture(t)
+func testRegisterPipelineFailsOnADatabaseFault(t *testing.T, f *registryFixture) {
 	unstored := uuid.New()
 	err := RegisterPipeline(f.ctx, f.pool, tick(t, unstored, registryScope, "nightly", "x"))
 	var pgErr *pgconn.PgError
@@ -255,7 +252,7 @@ func TestRegisterPipelineFailsOnADatabaseFault(t *testing.T) {
 	}
 	// one transaction: the pipeline row went with the spec row
 	rows, err := f.pool.Query(f.ctx, `SELECT count(*) FROM screentest_pipelines WHERE tenant_uuid = @tenant_uuid`,
-		pgx.NamedArgs{"tenant_uuid": registryTenant})
+		pgx.NamedArgs{"tenant_uuid": f.tenant})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,14 +266,12 @@ func TestRegisterPipelineFailsOnADatabaseFault(t *testing.T) {
 }
 
 // the schema itself refuses a second pipeline by one name, whatever writes it
-func TestPipelineNameIndexRefusesASecondPipeline(t *testing.T) {
-	t.Parallel()
-	f := newRegistryFixture(t)
+func testPipelineNameIndexRefusesASecondPipeline(t *testing.T, f *registryFixture) {
 	insert := func(script string) error {
 		_, err := f.pool.Exec(f.ctx, `
-			INSERT INTO screentest_pipelines (tenant_uuid, script_name, entrypoint_name, name, run_selection_tag)
-			VALUES (@tenant_uuid, @script_name, 'run', 'nightly', @script_name)`,
-			pgx.NamedArgs{"tenant_uuid": registryTenant, "script_name": script})
+			INSERT INTO screentest_pipelines (tenant_uuid, script_name, entrypoint_name, name)
+			VALUES (@tenant_uuid, @script_name, 'run', 'nightly')`,
+			pgx.NamedArgs{"tenant_uuid": f.tenant, "script_name": script})
 		return err
 	}
 	if err := insert("a.star"); err != nil {
@@ -288,22 +283,19 @@ func TestPipelineNameIndexRefusesASecondPipeline(t *testing.T) {
 	}
 }
 
-// the schema itself refuses a second pipeline by one tag, whatever writes it
-func TestPipelineTagIndexRefusesASecondPipeline(t *testing.T) {
-	t.Parallel()
-	f := newRegistryFixture(t)
-	insert := func(script string) error {
-		_, err := f.pool.Exec(f.ctx, `
-			INSERT INTO screentest_pipelines (tenant_uuid, script_name, entrypoint_name, name, run_selection_tag)
-			VALUES (@tenant_uuid, @script_name, 'run', @script_name, 'nightly')`,
-			pgx.NamedArgs{"tenant_uuid": registryTenant, "script_name": script})
-		return err
+// a name is unique within a tenant only: another tenant's pipeline of the
+// same name is neither refused nor touched
+func testRegisterPipelineTwoTenantsRegisterOneNameIndependently(t *testing.T, f *registryFixture) {
+	other := newRegistryFixture(t, f.pool)
+	f.register(t, tick(t, f.script(t, registryScope.ScriptName), registryScope, "nightly", "mine"))
+	other.register(t, tick(t, other.script(t, registryScope.ScriptName), registryScope, "nightly", "theirs"))
+	for _, fixture := range []*registryFixture{f, other} {
+		if got := fixture.pipeline(t, registryScope); got.Name != "nightly" {
+			t.Errorf("tenant %s pipeline = %+v, want nightly", fixture.tenant, got)
+		}
 	}
-	if err := insert("a.star"); err != nil {
-		t.Fatal(err)
-	}
-	var pgErr *pgconn.PgError
-	if err := insert("b.star"); !errors.As(err, &pgErr) || pgErr.ConstraintName != "uq_screentest_pipelines_run_selection_tag" {
-		t.Fatalf("error = %v, want uq_screentest_pipelines_run_selection_tag to refuse it", err)
+	if mine, theirs := f.specKnobs(t), other.specKnobs(t); len(mine) != 1 || !strings.HasSuffix(mine[0], ":mine") ||
+		len(theirs) != 1 || !strings.HasSuffix(theirs[0], ":theirs") {
+		t.Errorf("specs = %v and %v, want each tenant's own", mine, theirs)
 	}
 }
