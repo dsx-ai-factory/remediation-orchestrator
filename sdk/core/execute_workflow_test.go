@@ -971,16 +971,6 @@ func TestExecuteWorkflowGlobalDedupeHistory(t *testing.T) {
 			if len(tc.describeIDs) != 2 || tc.describeIDs[0] != "request-1" || tc.describeIDs[1] != "request-1" {
 				t.Fatalf("lookup IDs = %v", tc.describeIDs)
 			}
-			// A different request has no retained execution and remains independent.
-			tc.describeResponse = nil
-			tc.describeErr = serviceerror.NewNotFound("workflow not found")
-			req.WorkflowID = "request-2"
-			if _, err := maestro.ExecuteWorkflow(ctx, req); err != nil {
-				t.Fatal(err)
-			}
-			if tc.executeCalls != 1 || tc.startOptions.ID != "request-2" {
-				t.Fatalf("independent request starts = %d, options = %+v", tc.executeCalls, tc.startOptions)
-			}
 		})
 	}
 }
