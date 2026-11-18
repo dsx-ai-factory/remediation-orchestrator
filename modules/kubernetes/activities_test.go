@@ -1363,8 +1363,12 @@ func TestSyncNodesAndTriggerContinuesAfterTriggerErrors(t *testing.T) {
 			if len(result.Errors) != 2 {
 				t.Fatalf("Errors = %v, want cordon and external remediation errors", result.Errors)
 			}
-			if !strings.Contains(result.Errors[1], "on external remediation") || !strings.Contains(result.Errors[1], "external dispatch unavailable") {
-				t.Errorf("Errors[1] = %q, want external remediation context and original error", result.Errors[1])
+			wantExternalError := "external dispatch unavailable"
+			if failure == "result error" {
+				wantExternalError = "request-1: " + wantExternalError
+			}
+			if !strings.Contains(result.Errors[1], "on external remediation") || !strings.Contains(result.Errors[1], wantExternalError) {
+				t.Errorf("Errors[1] = %q, want external remediation context and original error %q", result.Errors[1], wantExternalError)
 			}
 			if !strings.Contains(result.Errors[0], "on cordon") {
 				t.Fatalf("Errors[0] = %q, want on cordon error", result.Errors[0])

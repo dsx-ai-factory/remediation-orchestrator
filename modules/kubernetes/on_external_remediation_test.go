@@ -84,8 +84,8 @@ func TestExternalRemediationPollingEligibility(t *testing.T) {
 				candidate["spec"].(map[string]any)["healthEvent"] = tt.healthEvent
 			}
 			control := externalRemediationObject("control", "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-2")
-			a := externalRemediationTestActivities(t, map[string][]map[string]any{"alpha": {candidate, control}})
-			a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false)}}
+			a := externalRemediationTestActivities(t, DefaultExternalRemediationGVR(), map[string][]map[string]any{"alpha": {candidate, control}})
+			a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false, DefaultExternalRemediationGVR())}}
 			var names []string
 			a.executeWorkflow = func(_ context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
 				names = append(names, req.Args["cr_name"].(string))
@@ -114,17 +114,25 @@ func TestExternalRemediationRouting(t *testing.T) {
 	for _, allClusters := range []bool{false, true} {
 		for _, tc := range []struct {
 			cluster, name, uid, node, workflowID string
+			gvr                                  *GVR
 		}{
-			{"alpha", "request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1", "on_external_remediation_remediate.star-handoff-alpha-request-1-11111111"},
-			{"beta", "request-2", "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-2", "on_external_remediation_remediate.star-handoff-beta-request-2-22222222"},
+			{"alpha", "request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1", "on_external_remediation_remediate.star-handoff-alpha-request-1-11111111", DefaultExternalRemediationGVR()},
+			{"beta", "request-2", "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-2", "on_external_remediation_remediate.star-handoff-beta-request-2-22222222", DefaultExternalRemediationGVR()},
+			{"alpha", "request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1", "on_external_remediation_remediate.star-handoff-alpha-request-1-11111111", &GVR{schema.GroupVersionResource{Group: "remediation.example.com", Version: "v2", Resource: "handoffs"}}},
 		} {
-			t.Run(fmt.Sprintf("all=%t/cluster=%s", allClusters, tc.cluster), func(t *testing.T) {
-				entrypoint := testExternalRemediationEntrypoint(t, allClusters)
+			t.Run(fmt.Sprintf("all=%t/cluster=%s/resource=%s", allClusters, tc.cluster, tc.gvr.Resource), func(t *testing.T) {
+				entrypoint := testExternalRemediationEntrypoint(t, allClusters, tc.gvr)
 				store := &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{entrypoint}}
-				a := externalRemediationTestActivities(t, map[string][]map[string]any{
+				items := map[string][]map[string]any{
 					"alpha": {externalRemediationObject("request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1")},
 					"beta":  {externalRemediationObject("request-2", "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-2")},
-				})
+				}
+				for _, objects := range items {
+					for _, object := range objects {
+						object["apiVersion"] = tc.gvr.Group + "/" + tc.gvr.Version
+					}
+				}
+				a := externalRemediationTestActivities(t, tc.gvr, items)
 				a.store = store
 				ctx := tenantcontext.WithTenantUUIDInContext(t.Context(), "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 				pending, err := a.getPendingExtRRs(ctx, tc.cluster)
@@ -143,7 +151,7 @@ func TestExternalRemediationRouting(t *testing.T) {
 				}
 				// Inject a candidate even for an unmatched registration to check dispatch independently of polling.
 				if len(pending) == 0 {
-					pending = []*ExtRR{{Name: tc.name, NodeName: tc.node, UID: tc.uid, GVR: DefaultExternalRemediationGVR()}}
+					pending = []*ExtRR{{Name: tc.name, NodeName: tc.node, UID: tc.uid, GVR: tc.gvr}}
 				}
 				var requests []core.WorkflowExecutionRequest
 				a.executeWorkflow = func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
@@ -171,7 +179,7 @@ func TestExternalRemediationRouting(t *testing.T) {
 				if req.ScriptName != "remediate.star" || req.WorkflowName != "callback" || req.Workflow != entrypoint.Workflow() {
 					t.Errorf("wrong workflow definition: %+v", req)
 				}
-				wantArgs := map[string]any{"cr_name": tc.name, "node_name": tc.node, "cluster_name": tc.cluster, "gvr_group": "nvsentinel.dgxc.nvidia.com", "gvr_version": "v1", "gvr_resource": "externalremediationrequests", "marker": "operator-value", "health_event": map[string]any{"nodeName": tc.node, "checkName": "maintenance"}}
+				wantArgs := map[string]any{"cr_name": tc.name, "node_name": tc.node, "cluster_name": tc.cluster, "gvr_group": tc.gvr.Group, "gvr_version": tc.gvr.Version, "gvr_resource": tc.gvr.Resource, "marker": "operator-value", "health_event": map[string]any{"nodeName": tc.node, "checkName": "maintenance"}}
 				if !reflect.DeepEqual(req.Args, wantArgs) {
 					t.Errorf("args = %#v, want %#v", req.Args, wantArgs)
 				}
@@ -210,10 +218,10 @@ func TestExternalRemediationDispatchThroughCore(t *testing.T) {
 	m := core.NewMinimal(ctx, mockstore.NewMockStore(mockstore.MockStoreData{}),
 		scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules()),
 		worker.NewMockWorker(), workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
-	a := externalRemediationTestActivities(t, map[string][]map[string]any{
+	a := externalRemediationTestActivities(t, DefaultExternalRemediationGVR(), map[string][]map[string]any{
 		"alpha": {externalRemediationObject("request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1")},
 	})
-	a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false)}}
+	a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false, DefaultExternalRemediationGVR())}}
 	var taskQueue string
 	a.executeWorkflow = func(ctx context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
 		taskQueue = activity.GetInfo(ctx).TaskQueue
@@ -294,13 +302,13 @@ func TestExternalRemediationDispatchThroughCoreContinuesAfterStartFailure(t *tes
 	m := core.NewMinimal(ctx, mockstore.NewMockStore(mockstore.MockStoreData{}),
 		scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules()),
 		worker.NewMockWorker(), workflowexec.NewTenantExecutor(workflowexec.ModeMulti))
-	a := externalRemediationTestActivities(t, map[string][]map[string]any{
+	a := externalRemediationTestActivities(t, DefaultExternalRemediationGVR(), map[string][]map[string]any{
 		"alpha": {
 			externalRemediationObject("request-1", "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-1"),
 			externalRemediationObject("request-2", "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "worker-2"),
 		},
 	})
-	a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false)}}
+	a.store = &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false, DefaultExternalRemediationGVR())}}
 	a.executeWorkflow = m.ExecuteWorkflow
 	pending, err := a.getPendingExtRRs(ctx, "alpha")
 	if err != nil {
@@ -319,7 +327,7 @@ func TestExternalRemediationDispatchThroughCoreContinuesAfterStartFailure(t *tes
 }
 
 func TestExternalRemediationDispatchIndependentRequests(t *testing.T) {
-	entrypoint := testExternalRemediationEntrypoint(t, false)
+	entrypoint := testExternalRemediationEntrypoint(t, false, DefaultExternalRemediationGVR())
 	a := &Activities{store: &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{entrypoint}}}
 	requests := []*ExtRR{
 		{Name: "request-1", NodeName: "worker-1", UID: "11111111-original", GVR: DefaultExternalRemediationGVR(), HealthEvent: map[string]any{"nodeName": "worker-1"}},
@@ -359,7 +367,7 @@ func TestExternalRemediationDispatchIndependentRequests(t *testing.T) {
 func TestExternalRemediationDispatchErrors(t *testing.T) {
 	for _, launchErr := range []error{core.ErrWorkflowAlreadyExists, core.ErrEntrypointDisabled, core.ErrCircuitBreakerOpen, fmt.Errorf("execution unavailable")} {
 		t.Run(launchErr.Error(), func(t *testing.T) {
-			a := &Activities{store: &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false)}}}
+			a := &Activities{store: &recordingEntrypointStore{entrypoints: []*scriptrt.Entrypoint{testExternalRemediationEntrypoint(t, false, DefaultExternalRemediationGVR())}}}
 			calls := 0
 			a.executeWorkflow = func(_ context.Context, req core.WorkflowExecutionRequest) (client.WorkflowRun, error) {
 				calls++
@@ -416,18 +424,18 @@ func externalRemediationObject(name, uid, node string) map[string]any {
 	}
 }
 
-func externalRemediationTestActivities(t *testing.T, itemsByCluster map[string][]map[string]any) *Activities {
+func externalRemediationTestActivities(t *testing.T, gvr *GVR, itemsByCluster map[string][]map[string]any) *Activities {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cluster, resourcePath, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 		items, ok := itemsByCluster[cluster]
-		if !ok || r.Method != http.MethodGet || resourcePath != "apis/nvsentinel.dgxc.nvidia.com/v1/externalremediationrequests" {
+		if !ok || r.Method != http.MethodGet || resourcePath != fmt.Sprintf("apis/%s/%s/%s", gvr.Group, gvr.Version, gvr.Resource) {
 			t.Errorf("unexpected Kubernetes request: %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(map[string]any{"apiVersion": "nvsentinel.dgxc.nvidia.com/v1", "kind": "ExternalRemediationRequestList", "metadata": map[string]any{}, "items": items}); err != nil {
+		if err := json.NewEncoder(w).Encode(map[string]any{"apiVersion": gvr.Group + "/" + gvr.Version, "kind": "ExternalRemediationRequestList", "metadata": map[string]any{}, "items": items}); err != nil {
 			t.Error(err)
 		}
 	}))
@@ -463,11 +471,14 @@ users:
 	return a
 }
 
-func testExternalRemediationEntrypoint(t *testing.T, allClusters bool) *scriptrt.Entrypoint {
+func testExternalRemediationEntrypoint(t *testing.T, allClusters bool, gvr *GVR) *scriptrt.Entrypoint {
 	t.Helper()
 	registration := `kubernetes.on_external_remediation("handoff", wf, "alpha", kubernetes.external_remediation_gvr, args={"marker": "operator-value"})`
 	if allClusters {
 		registration = `kubernetes.on_external_remediation_all_configured_clusters("handoff", wf, kubernetes.external_remediation_gvr, args={"marker": "operator-value"})`
+	}
+	if *gvr != *DefaultExternalRemediationGVR() {
+		registration = strings.ReplaceAll(registration, "kubernetes.external_remediation_gvr", fmt.Sprintf("kubernetes.gvr(%q, %q, %q)", gvr.Group, gvr.Version, gvr.Resource))
 	}
 	km := &Module{}
 	rt := scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
