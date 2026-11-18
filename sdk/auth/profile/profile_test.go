@@ -13,11 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/neilotoole/slogt"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/authz"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/rbac"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/auth/token"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
 )
 
 // testJWT builds a well-formed unsigned JWT; the handler parses without verifying.
@@ -38,7 +40,12 @@ func testJWT(t *testing.T, claims map[string]any) string {
 func TestHandlerJSONReportsInheritedSiteRole(t *testing.T) {
 	authorizer := authz.NewRBACAuthorizer("site-admins").WithSiteRoleMapping(
 		rbac.NewRoleMapping().Add("ops", rbac.RoleOperator))
-	ctx := token.ContextWithAuthentication(t.Context(), &token.Authentication{
+	tenantUUID := uuid.New()
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{
+		SelectedTenants: []uuid.UUID{tenantUUID},
+		TenantInfos:     map[uuid.UUID]*tenant.TenantInfo{tenantUUID: {}},
+	})
+	ctx = token.ContextWithAuthentication(ctx, &token.Authentication{
 		Claims: &token.Claims{Groups: []string{"ops"}},
 	})
 	req := httptest.NewRequest(http.MethodGet, "/auth/profile", nil).WithContext(ctx)

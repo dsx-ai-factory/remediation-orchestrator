@@ -102,15 +102,14 @@ func (a *RBACAuthorizer) WithSiteRoleMapping(mapping *rbac.RoleMapping) *RBACAut
 
 // ResolveRole recomputes the target tenant's role without reusing a role cached
 // for another tenant. Site Admin is checked separately during authorization.
-// A tenant whose config failed to parse denies access, since its own mappings
-// may have been meant to override the site mappings.
+// Without a loaded tenant, or when its config failed to parse, access is denied:
+// site mappings apply only to a tenant whose own mappings can override them.
 func (a *RBACAuthorizer) ResolveRole(ctx context.Context) rbac.Role {
-	if tc := tenant.FromContext(ctx); tc != nil {
-		if primary := tc.PrimaryTenant(); primary != nil && primary.ConfigParseError != "" {
-			return rbac.RoleNoAccess
-		}
+	primary := tenant.FromContext(ctx).PrimaryTenant()
+	if primary == nil || primary.ConfigParseError != "" {
+		return rbac.RoleNoAccess
 	}
-	return RoleMappingFromContext(ctx).ResolveRole(token.ClaimsFromContext(ctx), a.siteRoleMapping)
+	return tenant.RoleMappingFromParsedConfig(primary.ParsedConfig).ResolveRole(token.ClaimsFromContext(ctx), a.siteRoleMapping)
 }
 
 // ResolveRole ignores cached roles so target-tenant checks cannot inherit the

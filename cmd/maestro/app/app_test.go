@@ -915,7 +915,12 @@ func TestNewAuthorizerUsesSiteRoleMapping(t *testing.T) {
 		SiteRoleMapping:       rbac.NewRoleMapping().Add("ops", rbac.RoleOperator),
 	}
 	az := newAuthorizer(cfg, slogt.New(t))
-	ctx := token.ContextWithClaims(t.Context(), &token.Claims{Groups: []string{"ops"}})
+	tenantUUID := uuid.New()
+	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{
+		SelectedTenants: []uuid.UUID{tenantUUID},
+		TenantInfos:     map[uuid.UUID]*tenant.TenantInfo{tenantUUID: {}},
+	})
+	ctx = token.ContextWithClaims(ctx, &token.Claims{Groups: []string{"ops"}})
 	if err := az.Authorize(ctx, rbac.ScopeWorkflowOperate); err != nil {
 		t.Fatalf("site operator denied: %v", err)
 	}

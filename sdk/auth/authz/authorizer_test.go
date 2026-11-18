@@ -484,25 +484,30 @@ func TestSiteMappingCannotGrantOrRevokeSiteAdmin(t *testing.T) {
 	}
 }
 
-func TestBrokenTenantConfigIgnoresSiteMapping(t *testing.T) {
+func TestSiteMappingRequiresLoadedTenantConfig(t *testing.T) {
 	authorizer := NewRBACAuthorizer("site-admins").WithSiteRoleMapping(rbac.NewRoleMapping().Add("ops", rbac.RoleOperator))
 	tenantUUID := uuid.New()
-	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{
-		SelectedTenants: []uuid.UUID{tenantUUID},
-		TenantInfos: map[uuid.UUID]*tenant.TenantInfo{
-			tenantUUID: {ConfigParseError: "invalid TOML"},
-		},
-	})
-	opsCtx := token.ContextWithClaims(ctx, &token.Claims{Groups: []string{"ops"}})
-	if got := ResolveRole(opsCtx, authorizer).Name; got != "no-access" {
-		t.Fatalf("role = %q, want no-access", got)
-	}
-	if err := authorizer.Authorize(opsCtx, rbac.ScopeWorkflowOperate); err == nil {
-		t.Fatal("site mapping granted access to a tenant with a broken config")
-	}
-	adminCtx := token.ContextWithClaims(ctx, &token.Claims{Groups: []string{"site-admins"}})
-	if err := authorizer.Authorize(adminCtx, rbac.ScopeTenantWrite); err != nil {
-		t.Fatalf("site admin denied on a broken tenant config: %v", err)
+	for name, ctx := range map[string]context.Context{
+		"no tenant context": t.Context(),
+		"tenant not loaded": tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenantUUID}}),
+		"broken tenant config": tenant.NewContext(t.Context(), &tenant.TenantContext{
+			SelectedTenants: []uuid.UUID{tenantUUID},
+			TenantInfos:     map[uuid.UUID]*tenant.TenantInfo{tenantUUID: {ConfigParseError: "invalid TOML"}},
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			opsCtx := token.ContextWithClaims(ctx, &token.Claims{Groups: []string{"ops"}})
+			if got := ResolveRole(opsCtx, authorizer).Name; got != "no-access" {
+				t.Fatalf("role = %q, want no-access", got)
+			}
+			if err := authorizer.Authorize(opsCtx, rbac.ScopeWorkflowOperate); err == nil {
+				t.Fatal("site mapping granted access without a loaded tenant config")
+			}
+			adminCtx := token.ContextWithClaims(ctx, &token.Claims{Groups: []string{"site-admins"}})
+			if err := authorizer.Authorize(adminCtx, rbac.ScopeTenantWrite); err != nil {
+				t.Fatalf("site admin denied: %v", err)
+			}
+		})
 	}
 }
 
