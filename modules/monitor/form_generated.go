@@ -73,7 +73,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "teleport_console.proxy_address",
 							Label:    "Proxy Address",
 							Type:     "text",
-							HelpText: "The Teleport proxy address including port (e.g. \"teleport.example.com:443\"). Links appear only when identifier_key is set too.",
+							HelpText: "The Teleport proxy address including port (e.g. \"teleport.example.com:443\"). Links appear only when identifier_key is set and the noderegistry module is loaded.",
 						},
 					}},
 					{Fields: []modules.FormField{
@@ -81,7 +81,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "teleport_console.identifier_key",
 							Label:    "Identifier Key",
 							Type:     "text",
-							HelpText: "The key in the node registry identifiers map that holds the Teleport node UUID (e.g. \"teleport\"). Must match whatever key your node registry populator uses. Links appear only when proxy_address is set too.",
+							HelpText: "The key in the node registry identifiers map that holds the Teleport node UUID (e.g. \"teleport\"). Must match whatever key your node registry populator uses. Links appear only when proxy_address is set and the noderegistry module is loaded.",
 						},
 					}},
 				},

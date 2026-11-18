@@ -28,9 +28,10 @@ type ModuleConfig struct {
 }
 
 // Dependencies lets onboarding reject an enroot table without command, which
-// runs the image import and the container on the node.
+// runs the image import and the container on the node, or without ssh, which
+// command cannot load without.
 func (ModuleConfig) Dependencies() []string {
-	return []string{"command"}
+	return []string{"command", "ssh"}
 }
 
 // Validate checks configured durations before the module is exposed to workflows.
