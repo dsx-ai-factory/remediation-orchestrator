@@ -376,7 +376,13 @@ helm_docs_repository(
     inventory = "//docs:helm_docs.json",
 )
 
-node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node", dev_dependency = True)
+# The UI tests run Chromium and Node from runfiles. Neither extension is
+# dev-only, so a root module that depends on this one can also run them.
+playwright_browsers = use_extension("//rules/playwright:extensions.bzl", "playwright")
+playwright_browsers.repo()
+use_repo(playwright_browsers, "playwright")
+
+node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain(node_version_from_nvmrc = ".nvmrc")
 use_repo(node, "nodejs_toolchains")
 use_repo(node, "nodejs_darwin_amd64")
