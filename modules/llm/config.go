@@ -29,7 +29,7 @@ type ModuleConfig struct {
 	// name one of capabilities when those are set. The default is standard.
 	DefaultCapability string `toml:"default_capability"`
 	// DefaultModel is the model a request uses when no capability ladder
-	// applies. Required when capabilities is not set.
+	// applies. Required unless capabilities is set, which only TOML can do.
 	DefaultModel string `toml:"default_model"`
 
 	// Temperature is the sampling temperature a request without one uses.

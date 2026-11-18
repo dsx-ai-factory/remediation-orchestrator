@@ -188,8 +188,8 @@ type ModuleConfig struct {
 	// URL is the URL to the BCM service running on the BCM head node, as accessible to the Remediation Orchestrator service installed in the same data center.
 	URL string `toml:"url" form:"required"`
 	// SlurmClusterID is the cluster ID of the associated Slurm cluster. The
-	// form leaves it out because cluster IDs are being retired in favor of
-	// tenant scoping; existing configs keep it through TOML.
+	// form leaves it out; existing configs keep it through TOML.
+	// TODO: remove once cluster IDs give way to tenant scoping.
 	SlurmClusterID string `toml:"slurm_cluster_id" form:"-"`
 	// CertFile is the path to the certificate file for the BCM service.
 	CertFile string `toml:"cert_file"`
@@ -204,8 +204,9 @@ type ModuleConfig struct {
 	// If empty, the SSH module's configured jumpbox is used for backward compatibility.
 	SSHTunnelHost string `toml:"ssh_tunnel_host"`
 	// SSHTunnelHostClusterID is used to look up the tunnel host's cached
-	// Teleport node ID. Left out of the form for the same reason as
-	// SlurmClusterID.
+	// Teleport node ID. The form leaves it out; existing configs keep it
+	// through TOML.
+	// TODO: remove once cluster IDs give way to tenant scoping.
 	SSHTunnelHostClusterID string `toml:"ssh_tunnel_host_cluster_id" form:"-"`
 	// WaitForNodeUptimeSleepDurationOverride overrides all wait for node uptime sleep durations.
 	// This is typically used with integration testing.

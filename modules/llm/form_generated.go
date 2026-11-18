@@ -47,7 +47,7 @@ func (ModuleConfig) ConfigDescriptor() modules.ModuleConfigDescriptor {
 							JSONPath: "default_model",
 							Label:    "Default Model",
 							Type:     "text",
-							HelpText: "The model a request uses when no capability ladder applies. Required when capabilities is not set.",
+							HelpText: "The model a request uses when no capability ladder applies. Required unless capabilities is set, which only TOML can do.",
 						},
 					}},
 					{Fields: []modules.FormField{
