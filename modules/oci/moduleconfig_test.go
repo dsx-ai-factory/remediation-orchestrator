@@ -11,7 +11,7 @@ func TestBaseModuleConfigValidateRequiresTheSigningKey(t *testing.T) {
 		TenancyOCID:        "ocid1.tenancy.oc1..example",
 		Region:             "us-ashburn-1",
 		Fingerprint:        "aa:bb:cc",
-		PrivateKeyFilePath: "/etc/oci/key.pem",
+		PrivateKeyFilePath: "testdata/api-key.pem",
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("Validate() = %v on a complete config, want nil", err)
