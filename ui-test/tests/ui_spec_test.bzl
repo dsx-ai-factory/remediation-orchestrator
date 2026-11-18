@@ -44,6 +44,18 @@ NODEJS_ENV = select({
     "//platforms/configs:macos_arm64": {"NODEJS_BINARY": "$(rlocationpath @nodejs_darwin_arm64//:bin/node)"},
 }) | {"PLAYWRIGHT_NODE_MODULES_DIR": "$(rlocationpath //ui-test:node_modules/@playwright/test/dir)"}
 
+# On Linux, the shared libraries and the fonts that Chromium loads. The Chromium
+# archive does not contain them.
+CHROMIUM_SYSROOT_DATA = select({
+    "@platforms//os:linux": ["//rules/playwright:chromium_sysroot"],
+    "//conditions:default": [],
+})
+
+CHROMIUM_SYSROOT_ENV = select({
+    "@platforms//os:linux": {"CHROMIUM_SYSROOT": "$(rlocationpath //rules/playwright:chromium_sysroot)"},
+    "//conditions:default": {},
+})
+
 _EXTRA_ENV = {
     "CHROMIUM_BROWSER": "$(rlocationpath @playwright//:chromium)",
     "LLM_API_KEY": "ui-test-token",
@@ -94,8 +106,8 @@ def ui_spec_test(
         size = size,
         flaky = flaky,
         srcs = srcs,
-        data = _DATA + NODEJS_DATA,
-        env = NODEJS_ENV | _EXTRA_ENV | {
+        data = _DATA + NODEJS_DATA + CHROMIUM_SYSROOT_DATA,
+        env = NODEJS_ENV | CHROMIUM_SYSROOT_ENV | _EXTRA_ENV | {
             # go_test sets this itself to run the binary from its package directory.
             "GO_TEST_RUN_FROM_BAZEL": "1",
             "UI_TEST_SPEC_FILE": spec_file,

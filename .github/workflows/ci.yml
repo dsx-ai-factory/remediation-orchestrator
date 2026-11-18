@@ -220,15 +220,6 @@ jobs:
         run: |
           "${RUNNER_TEMP}/bazelisk" version
 
-      # The Chromium archive that Bazel downloads does not contain the system
-      # libraries that Chromium loads.
-      - name: Install Chromium system libraries
-        env:
-          # Keep this version equal to @playwright/test in ui-test/package.json.
-          PLAYWRIGHT_VERSION: 1.58.2
-        run: |
-          "${RUNNER_TEMP}/bazelisk" run -- @pnpm dlx "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium
-
       - name: Test
         id: test
         shell: bash

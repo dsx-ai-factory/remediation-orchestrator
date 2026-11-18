@@ -136,6 +136,17 @@ func runDocsPlaywright(t *testing.T, paths docsPlaywrightPaths, mappingPath, spe
 		fmt.Sprintf("PWTEST_CACHE_DIR=%s", filepath.Join(paths.configDir, ".pw-cache")),
 		"FORCE_COLOR=true",
 	}
+	// On Linux, Bazel supplies the shared libraries and the fonts that Chromium
+	// loads, because the Chromium archive does not contain them.
+	if sysroot := os.Getenv("CHROMIUM_SYSROOT"); sysroot != "" {
+		sysroot = resolveRunfile(t, sysroot)
+		commandEnvironment = append(
+			commandEnvironment,
+			fmt.Sprintf("LD_LIBRARY_PATH=%s", filepath.Join(sysroot, "lib")),
+			fmt.Sprintf("FONTCONFIG_FILE=%s", filepath.Join(sysroot, "etc", "fonts", "fonts.conf")),
+			fmt.Sprintf("XDG_DATA_HOME=%s", filepath.Join(sysroot, "share")),
+		)
+	}
 	if outputDir := os.Getenv("TEST_UNDECLARED_OUTPUTS_DIR"); outputDir != "" {
 		commandEnvironment = append(
 			commandEnvironment,

@@ -4,7 +4,7 @@
 """Per-spec Playwright rule for the statically built docs portal."""
 
 load("//rules/go:defs.bzl", "go_test")
-load(":ui_spec_test.bzl", "NODEJS_DATA", "NODEJS_ENV")
+load(":ui_spec_test.bzl", "CHROMIUM_SYSROOT_DATA", "CHROMIUM_SYSROOT_ENV", "NODEJS_DATA", "NODEJS_ENV")
 
 _DATA = [
     "//ui-test:playwright_files",
@@ -46,8 +46,8 @@ def docs_portal_spec_test(
         size = size,
         flaky = flaky,
         srcs = ["docs_portal_integration_test.go"],
-        data = _DATA + NODEJS_DATA,
-        env = NODEJS_ENV | _EXTRA_ENV | {
+        data = _DATA + NODEJS_DATA + CHROMIUM_SYSROOT_DATA,
+        env = NODEJS_ENV | CHROMIUM_SYSROOT_ENV | _EXTRA_ENV | {
             "UI_TEST_SPEC_FILE": spec_file,
         },
         tags = tags if tags != None else _DEFAULT_TAGS,
