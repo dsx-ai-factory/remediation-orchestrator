@@ -11,9 +11,9 @@ import { StarlarkMember } from "../../../../components/StarlarkMember";
 import { StarlarkParams } from "../../../../components/StarlarkParams";
 import { StarlarkParam } from "../../../../components/StarlarkParam";
 
-<Warning>
-Remediation Orchestrator is not yet open source. We are still preparing these modules for the public release. The modules are subject to backwards incompatible or breaking changes prior to the public release.
-</Warning>
+**Deprecated.** Avoid new adoption. Read the module's deprecation guidance.
+
+Deprecated because it bundles infrastructure-specific diagnostic and recovery procedures with their execution dependencies. Future replacements should expose smaller integrations that workflows can compose. Retained as an implementation reference for future replacement modules. Avoid new adoption. No removal release is scheduled. Preserve the interfaces needed to replay existing workflow histories.
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.
@@ -505,7 +505,7 @@ Run validation tests on a single node.
 <StarlarkParam name="node_id" type="runbooks.NodeID">The ID of the node to validate.</StarlarkParam>
 <StarlarkParam name="fail_fast" type="bool" optional>Whether to fail on the first failure.</StarlarkParam>
 <StarlarkParam name="perform_snst" type="bool" optional>Whether to run SNST tests (when feature flag enabled).</StarlarkParam>
-<StarlarkParam name="publish_eud_results" type="bool" optional>Require a durable EUD report for artifact-based reporting, including tenant opt-in wfrun execution. Allows at most one eud feature per invocation. Requires objectstore; publication failures return an infrastructure error even when fail\_fast is false. Historical execution paths are unchanged.</StarlarkParam>
+<StarlarkParam name="publish_eud_results" type="bool" optional>Require a durable direct-SSH EUD report for artifact-based reporting. Allows at most one eud feature per invocation. Requires objectstore; publication failures return an infrastructure error even when fail\_fast is false. Legacy wfrun execution is unchanged.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">

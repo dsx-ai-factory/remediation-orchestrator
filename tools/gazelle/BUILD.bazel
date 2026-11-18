@@ -8,6 +8,7 @@ gazelle_binary(
     languages = DEFAULT_LANGUAGES + [
         "//sdk/dbtest/gazelle_plugin",
         "//ui/gazelle_plugin",
+        "//ui-test/gazelle_plugin",
     ],
 )
 
