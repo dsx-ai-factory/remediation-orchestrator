@@ -29,6 +29,7 @@ import (
 	sdkworker "go.temporal.io/sdk/worker"
 	"go.temporal.io/sdk/workflow"
 
+	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexuslifecycle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/replserver"
@@ -572,7 +573,7 @@ register_workflow(recovered)
 	recovery := env.RunWorkflow("discovery_recovery.star", "recovered", nil, WithTenantUUID(id.String()))
 	var lookupID int64
 	waitNexusEvent(t, ctx, env, recovery, func(event *history.HistoryEvent) bool {
-		if scheduled := event.GetActivityTaskScheduledEventAttributes(); scheduled != nil && scheduled.ActivityType.GetName() == nexusdiscovery.LookupActivity {
+		if scheduled := event.GetActivityTaskScheduledEventAttributes(); scheduled != nil && scheduled.ActivityType.GetName() == "nexus/lookup" {
 			lookupID = event.GetEventId()
 		}
 		completed := event.GetActivityTaskCompletedEventAttributes()
@@ -859,7 +860,7 @@ register_workflow(waiting)
 	if got := calls.Load(); got != 5 {
 		t.Fatalf("remote business calls=%d, want five authorized calls", got)
 	}
-	env.reconcileNexus(ctx, env.TemporalWorker.TaskQueue(), a.String())
+	env.maintainNexus(ctx, env.TemporalWorker.TaskQueue(), a.String())
 	desc, err := env.TemporalService.GetClient().DescribeWorkflowExecution(ctx, waiting.GetID(), waiting.GetRunID())
 	if err != nil || desc.GetWorkflowExecutionInfo().GetStatus() != enums.WORKFLOW_EXECUTION_STATUS_RUNNING {
 		t.Fatalf("tenant config change retired a live dependency: %+v %v", desc, err)
@@ -915,21 +916,55 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 			affected := start("a", a, "inventory")
 			tenantB := start("b", b, "inventory")
 			unrelated := start("other", a, "unrelated")
-			// Closed runs are reconciled while the service is still enabled,
-			// before they can inflate a later deployment's removal report.
-			completedScript := "cleanup_completed.star"
-			if err := env.AddScriptWithTenant(completedScript, fmt.Sprintf("def complete():\n    nexus.call(%q,%q,\"ping\")\nregister_workflow(complete)\n", endpoint, "inventory"), a); err != nil {
-				t.Fatal(err)
+			// Ordinary completion, failure, and cancellation settle dependencies
+			// through module cleanup, before any reconciliation is requested.
+			for _, outcome := range []struct{ name, tail string }{
+				{"completed", ""},
+				{"failed", "    fail(\"expected cleanup test failure\")\n"},
+				{"canceled", "    sleep(\"1h\")\n"},
+			} {
+				script := "cleanup_" + outcome.name + ".star"
+				text := fmt.Sprintf("def complete():\n    nexus.call(%q,%q,\"ping\")\n%sregister_workflow(complete)\n", endpoint, "inventory", outcome.tail)
+				if err := env.AddScriptWithTenant(script, text, a); err != nil {
+					t.Fatal(err)
+				}
+				run := env.RunWorkflow(script, "complete", nil, WithTenantUUID(a))
+				if outcome.name == "canceled" {
+					waitNexusEvent(t, ctx, env, run, func(event *history.HistoryEvent) bool {
+						started := event.GetTimerStartedEventAttributes()
+						return started != nil && started.GetStartToFireTimeout().AsDuration() == time.Hour
+					})
+					if err := env.TemporalService.GetClient().CancelWorkflow(ctx, run.GetID(), run.GetRunID()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				err := run.Get(ctx, nil)
+				switch outcome.name {
+				case "completed":
+					if err != nil {
+						t.Fatal(err)
+					}
+				case "failed":
+					if err == nil || !strings.Contains(err.Error(), "expected cleanup test failure") {
+						t.Fatalf("workflow failure=%v", err)
+					}
+				case "canceled":
+					if !temporal.IsCanceledError(err) {
+						t.Fatalf("workflow cancellation=%v", err)
+					}
+				}
+				var total, pending int
+				if err := env.Pool.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE NOT settled) FROM nexus_dependencies WHERE namespace=$1 AND workflow_id=$2 AND run_id=$3", env.TemporalService.GetNamespace(), run.GetID(), run.GetRunID()).Scan(&total, &pending); err != nil || total != 1 || pending != 0 {
+					t.Fatalf("%s cleanup: total=%d pending=%d err=%v", outcome.name, total, pending, err)
+				}
 			}
-			completed := env.RunWorkflow(completedScript, "complete", nil, WithTenantUUID(a))
-			if err := completed.Get(ctx, nil); err != nil {
-				t.Fatal(err)
-			}
+			// Server-side termination cannot run cleanup; the same scheduled
+			// reconciliation pass settles its orphaned dependency.
 			closed := start("closed", a, "inventory")
 			if err := env.TemporalService.GetClient().TerminateWorkflow(ctx, closed.GetID(), closed.GetRunID(), "closed before retirement"); err != nil {
 				t.Fatal(err)
 			}
-			env.reconcileNexus(ctx, env.TemporalWorker.TaskQueue(), a)
+			env.maintainNexus(ctx, env.TemporalWorker.TaskQueue(), a)
 			for _, run := range []client.WorkflowRun{affected, tenantB, unrelated} {
 				t.Cleanup(func() {
 					_ = env.TemporalService.GetClient().TerminateWorkflow(context.Background(), run.GetID(), run.GetRunID(), "test cleanup")
@@ -954,7 +989,12 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 			if withRestart {
 				env.TemporalWorker.Stop()
 				replacement := worker.NewTemporalWorker(env.TemporalService.GetClient(), "nexus-retirement-recovery")
-				nexuslifecycle.Register(replacement, nexuslifecycle.Store{Pool: env.Pool})
+				infra := moduleloader.NoopModuleInfra()
+				infra.Pool, infra.Logger = env.Pool, env.logger
+				infra.TenantWorkflowExecutor = env.TenantWorkflowExecutor
+				replacement.RegisterDynamicActivity(moduleloader.DynamicActivityDefinition(env.TenantManager, infra))
+				replacement.RegisterActivity(moduleloader.DynamicConfigActivityName, moduleloader.DynamicConfigActivity(env.TenantManager))
+				replacement.RegisterDynamicWorkflow(moduleloader.DynamicWorkflowDefinition(infra))
 				stop, startErr := replacement.Start()
 				if startErr != nil {
 					t.Fatal(startErr)
@@ -962,8 +1002,8 @@ func TestNexusRetirementWithAndWithoutNRORestart(t *testing.T) {
 				t.Cleanup(stop)
 				queue = replacement.TaskQueue()
 			}
-			env.reconcileNexus(ctx, queue, a)
-			env.reconcileNexus(ctx, queue, b)
+			env.maintainNexus(ctx, queue, a)
+			env.maintainNexus(ctx, queue, b)
 			terminated := []client.WorkflowRun{affected, tenantB}
 			for _, run := range terminated {
 				event := waitNexusEvent(t, ctx, env, run, func(e *history.HistoryEvent) bool { return e.GetWorkflowExecutionTerminatedEventAttributes() != nil })
@@ -1034,9 +1074,9 @@ func TestNexusRetirementTerminatesAWorkflowWithRejectedScheduling(t *testing.T) 
 		t.Fatal(err)
 	}
 	w := worker.NewTemporalWorker(env.TemporalService.GetClient(), "rejected-nexus-caller")
-	nexuslifecycle.Register(w, store)
+	acquire := nexuslifecycle.Register(w, store)
 	w.RegisterWorkflow("rejected-nexus-caller", func(ctx workflow.Context, svc nexuslifecycle.Service) error {
-		if err := nexuslifecycle.AcquireDependency(ctx, svc); err != nil {
+		if _, err := acquire(ctx, nexuslifecycle.AcquireArgs{Tenant: tenantcontext.ExecutionTenantIdentityFromWorkflowContext(ctx).TenantUUID, Service: svc}).Get(ctx); err != nil {
 			return err
 		}
 		c := workflow.NewNexusClient(svc.Endpoint, svc.Name)
@@ -1092,7 +1132,7 @@ func TestNexusRetirementTerminatesAWorkflowWithRejectedScheduling(t *testing.T) 
 	if _, err = store.Apply(ctx, catalog, plan.Acceptance); err != nil {
 		t.Fatal(err)
 	}
-	env.reconcileNexus(ctx, w.TaskQueue(), tenantUUID)
+	env.maintainNexus(ctx, env.TemporalWorker.TaskQueue(), tenantUUID)
 	e := waitNexusEvent(t, ctx, env, run, func(e *history.HistoryEvent) bool { return e.GetWorkflowExecutionTerminatedEventAttributes() != nil })
 	if !strings.Contains(e.GetWorkflowExecutionTerminatedEventAttributes().GetReason(), "remove deleted satellite") {
 		t.Fatal("missing retirement reason")

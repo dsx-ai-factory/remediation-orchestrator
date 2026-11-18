@@ -91,7 +91,10 @@ func TestTenantSchedulesRetirementOptOutAndReenable(t *testing.T) {
 		run := env.RunWorkflow(script, "wait", nil, WithTenantUUID(id.String()))
 		runs[id] = run
 		t.Cleanup(func() { _ = tc.TerminateWorkflow(context.Background(), run.GetID(), run.GetRunID(), "test cleanup") })
-		waitNexusEvent(t, ctx, env, run, func(event *history.HistoryEvent) bool { return event.GetTimerStartedEventAttributes() != nil })
+		waitNexusEvent(t, ctx, env, run, func(event *history.HistoryEvent) bool {
+			started := event.GetTimerStartedEventAttributes()
+			return started != nil && started.GetStartToFireTimeout().AsDuration() == time.Hour
+		})
 		if err := store.Acquire(ctx, id.String(), service, nexuslifecycle.Execution{Namespace: env.TemporalService.GetNamespace(), WorkflowID: run.GetID(), RunID: run.GetRunID()}); err != nil {
 			t.Fatal(err)
 		}
@@ -143,9 +146,9 @@ func TestTenantSchedulesRetirementOptOutAndReenable(t *testing.T) {
 			t.Fatalf("another tenant was reconciled: %v %v", described, err)
 		}
 	}
-	pending, err := store.Pending(ctx, env.TemporalService.GetNamespace(), 10)
-	if err != nil || len(pending) != 2 {
-		t.Fatalf("excluded records were settled: %+v %v", pending, err)
+	var pending int
+	if err := env.Pool.QueryRow(ctx, "SELECT count(*) FROM nexus_dependencies WHERE namespace=$1 AND NOT settled", env.TemporalService.GetNamespace()).Scan(&pending); err != nil || pending != 2 {
+		t.Fatalf("excluded records were settled: pending=%d err=%v", pending, err)
 	}
 	env.upsertTestTenantWithConfig(a, "scheduled-a", "[modules.nexus]\n")
 	syncSchedules()

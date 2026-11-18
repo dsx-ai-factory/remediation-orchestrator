@@ -60,7 +60,7 @@ func TestDiscoverySharesRegistrationsAndFlushes(t *testing.T) {
 		mockDiscovery(env, svc.Name, "newest", 0)
 	}
 	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(discoveryRegister, services[1:])
+		env.SignalWorkflow(discoveryRegister, services)
 		env.SignalWorkflow(discoveryRegister, services[1:])
 	}, 0)
 	env.RegisterDelayedCallback(func() {
@@ -87,7 +87,7 @@ func TestDiscoverySharesRegistrationsAndFlushes(t *testing.T) {
 		}
 		env.CancelWorkflow()
 	}, 3*time.Second)
-	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{InitialServices: services[:1]})
+	env.ExecuteWorkflow(testModule.discoveryWorkflow, discoveryState{})
 	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
 		t.Fatalf("workflow error=%v", err)
 	}
@@ -118,7 +118,7 @@ func TestDiscoveryFlushFencesAnInFlightAttempt(t *testing.T) {
 		}
 		env.CancelWorkflow()
 	}, 4*time.Second)
-	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{})
+	env.ExecuteWorkflow(testModule.discoveryWorkflow, discoveryState{})
 	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestDiscoveryBudgetIncludesWaitingAndFlushRestartsIt(t *testing.T) {
 		}
 		env.CancelWorkflow()
 	}, 3*time.Second)
-	env.ExecuteWorkflow(discoveryWorkflow, state)
+	env.ExecuteWorkflow(testModule.discoveryWorkflow, state)
 	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestDiscoveryCarriesCacheAndDeadlinesAcrossContinueAsNew(t *testing.T) {
 	env := suite.NewTestWorkflowEnvironment()
 	env.SetContinueAsNewSuggested(true)
 	state := discoveryState{Generation: 2, Services: []discoveryService{{Service: nexuslifecycle.Service{Endpoint: "satellite", Name: "inventory"}, Result: nexusdiscovery.LookupResult{Ready: true, Description: nexusdiscovery.Description{ProtocolVersion: 1, Service: "inventory", Methods: []string{"ping"}}}, Deadline: time.Date(2026, 1, 1, 4, 0, 0, 0, time.UTC)}}}
-	env.ExecuteWorkflow(discoveryWorkflow, state)
+	env.ExecuteWorkflow(testModule.discoveryWorkflow, state)
 	var continued *workflow.ContinueAsNewError
 	if err := env.GetWorkflowError(); !errors.As(err, &continued) {
 		t.Fatalf("continue-as-new error=%v", err)
@@ -183,7 +183,7 @@ func TestDiscoveryExpiresAnInFlightAttempt(t *testing.T) {
 		}
 		env.CancelWorkflow()
 	}, 6*time.Second)
-	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{Services: []discoveryService{{Service: svc, Deadline: start.Add(time.Second), Delay: time.Second}}})
+	env.ExecuteWorkflow(testModule.discoveryWorkflow, discoveryState{Services: []discoveryService{{Service: svc, Deadline: start.Add(time.Second), Delay: time.Second}}})
 	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
 		t.Fatal(err)
 	}
@@ -214,9 +214,57 @@ func TestDiscoveryBoundsConcurrentAttemptsAcrossServices(t *testing.T) {
 		}
 		env.CancelWorkflow()
 	}, 5*time.Second)
-	env.ExecuteWorkflow(discoveryWorkflow, discoveryState{})
+	env.ExecuteWorkflow(testModule.discoveryWorkflow, discoveryState{})
 	if err := env.GetWorkflowError(); !temporal.IsCanceledError(err) {
 		t.Fatal(err)
 	}
 	env.AssertExpectations(t)
+}
+
+func TestDiscoveryDistinguishesDispatchFailuresFromAttemptFailures(t *testing.T) {
+	for _, errorType := range []string{
+		"DynamicActivityRouting",
+		"DynamicActivityTenantFetch",
+		"DynamicActivityTenantContext",
+		"DynamicActivityConfigParse",
+		"DynamicActivityLoading",
+		"EndpointUnavailable",
+	} {
+		t.Run(errorType, func(t *testing.T) {
+			var suite testsuite.WorkflowTestSuite
+			env := suite.NewTestWorkflowEnvironment()
+			env.RegisterActivityWithOptions(checkEndpoint, activity.RegisterOptions{Name: "nexus/check_endpoint"})
+			dispatchFailure := errorType != "EndpointUnavailable"
+			failure := temporal.NewNonRetryableApplicationError("endpoint check could not run", errorType, nil)
+			attempt := env.OnActivity("nexus/check_endpoint", mock.Anything, mock.Anything).Return((*checkEndpointResult)(nil), failure)
+			svc := nexuslifecycle.Service{Endpoint: "satellite", Name: "inventory"}
+			if !dispatchFailure {
+				attempt.Once()
+				env.OnActivity("nexus/check_endpoint", mock.Anything, mock.Anything).Return(&checkEndpointResult{}, nil).Once()
+				mockDiscovery(env, svc.Name, "ping", 0)
+			}
+			// Bound the test even if a dispatch failure is incorrectly retried.
+			env.RegisterDelayedCallback(func() {
+				if !dispatchFailure {
+					if out := readDiscovery(t, env, discoveryQuery{Service: svc}); !out.Result.Ready {
+						t.Fatalf("attempt failure prevented recovery: %+v", out)
+					}
+				}
+				env.CancelWorkflow()
+			}, 3*time.Second)
+			env.RegisterDelayedCallback(func() { env.SignalWorkflow(discoveryRegister, []nexuslifecycle.Service{svc}) }, 0)
+			env.ExecuteWorkflow(testModule.discoveryWorkflow, discoveryState{})
+			err := env.GetWorkflowError()
+			if dispatchFailure {
+				var app *temporal.ApplicationError
+				if !errors.As(err, &app) || app.Type() != errorType {
+					t.Fatalf("workflow error=%v, want %s", err, errorType)
+				}
+				env.AssertActivityNumberOfCalls(t, "nexus/check_endpoint", 1)
+			} else if !temporal.IsCanceledError(err) {
+				t.Fatal(err)
+			}
+			env.AssertExpectations(t)
+		})
+	}
 }

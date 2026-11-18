@@ -15,8 +15,8 @@ import (
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	_ "github.com/dsx-ai-factory/remediation-orchestrator/modules/all"
+	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nexus"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexuslifecycle"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporaltest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/workflowexec"
@@ -110,7 +110,7 @@ func (env *TestEnvironment) RunWorkflow(script, function string, args any, optio
 	return run
 }
 
-func (env *TestEnvironment) reconcileNexus(ctx context.Context, queue, tenantUUID string) {
+func (env *TestEnvironment) maintainNexus(ctx context.Context, queue, tenantUUID string) {
 	env.t.Helper()
 	selected, err := env.TenantStore.GetByUUID(ctx, uuid.MustParse(tenantUUID))
 	if err != nil {
@@ -118,7 +118,7 @@ func (env *TestEnvironment) reconcileNexus(ctx context.Context, queue, tenantUUI
 	}
 	ctx = tenantcontext.WithTenantUUIDInContext(ctx, tenantUUID)
 	ctx = tenantcontext.WithTenantIDInContext(ctx, *selected.ID)
-	run, err := env.TenantWorkflowExecutor.Execute(ctx, env.TemporalService.GetClient(), workflowexec.TenantStartRequest{ID: workflowexec.AutoID(), Options: client.StartWorkflowOptions{TaskQueue: queue}}, nexuslifecycle.ReconcileWorkflow)
+	run, err := env.TenantWorkflowExecutor.Execute(ctx, env.TemporalService.GetClient(), workflowexec.TenantStartRequest{ID: workflowexec.AutoID(), Options: client.StartWorkflowOptions{TaskQueue: queue}}, nexus.MaintenanceWorkflow)
 	if err != nil {
 		env.t.Fatal(err)
 	}

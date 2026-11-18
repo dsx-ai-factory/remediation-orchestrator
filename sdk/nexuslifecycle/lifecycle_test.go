@@ -12,21 +12,16 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"go.temporal.io/api/common/v1"
 	"go.temporal.io/api/enums/v1"
-	"go.temporal.io/api/history/v1"
 	"go.temporal.io/api/serviceerror"
 	workflowpb "go.temporal.io/api/workflow/v1"
 	"go.temporal.io/api/workflowservice/v1"
-	"go.temporal.io/sdk/converter"
-	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
-	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantstore"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -108,7 +103,7 @@ func TestCatalogRemovalRequiresExactAcceptanceAndIsDurable(t *testing.T) {
 	if err = restarted.Acquire(t.Context(), tenantA, svc, execution("new")); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("acquire retired=%v", err)
 	}
-	pending, err := restarted.Pending(t.Context(), "test", 100)
+	pending, err := retiredDependencies(t, restarted)
 	if err != nil || len(pending) != 3 {
 		t.Fatalf("pending=%+v err=%v", pending, err)
 	}
@@ -136,7 +131,7 @@ func TestReenabledServicePreservesOldRetirementGenerations(t *testing.T) {
 	c.Description = "remove service"
 	c.Services = []Service{other}
 	apply(t, s, c)
-	pending, err := s.Pending(t.Context(), "test", 100)
+	pending, err := retiredDependencies(t, s)
 	if err != nil || len(pending) != 2 {
 		t.Fatalf("pending=%+v err=%v", pending, err)
 	}
@@ -149,7 +144,7 @@ func TestReenabledServicePreservesOldRetirementGenerations(t *testing.T) {
 	apply(t, s, c)
 	acquire(t, s, tenantA, svc, "new-a")
 	acquire(t, s, tenantB, svc, "new-b")
-	pending, err = s.Pending(t.Context(), "test", 100)
+	pending, err = retiredDependencies(t, s)
 	if err != nil || len(pending) != 2 {
 		t.Fatalf("new generation included in old retirement: %+v err=%v", pending, err)
 	}
@@ -186,7 +181,7 @@ func TestAdmissionRacingRetirementCannotEscapeIndex(t *testing.T) {
 	c.Services = nil
 	apply(t, s, c)
 	wg.Wait()
-	pending, err := s.Pending(t.Context(), "test", 100)
+	pending, err := retiredDependencies(t, s)
 	if err != nil || int64(len(pending)) != successes.Load() {
 		t.Fatalf("admitted=%d indexed=%d err=%v", successes.Load(), len(pending), err)
 	}
@@ -292,49 +287,6 @@ func TestLoadCatalogContainsOnlyDeploymentServices(t *testing.T) {
 		if _, err := LoadCatalog(path); err == nil {
 			t.Fatal("invalid or tenant-coupled manifest accepted")
 		}
-	}
-}
-
-func TestHistoryCompatibilityChecksProposedInventory(t *testing.T) {
-	input, err := converter.GetDefaultDataConverter().ToPayloads(AcquireArgs{Tenant: tenantA, Service: svc})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := &history.History{Events: []*history.HistoryEvent{{EventId: 7, Attributes: &history.HistoryEvent_ActivityTaskScheduledEventAttributes{ActivityTaskScheduledEventAttributes: &history.ActivityTaskScheduledEventAttributes{ActivityType: &common.ActivityType{Name: AcquireActivity}, Input: input}}}, {EventId: 9, Attributes: &history.HistoryEvent_NexusOperationScheduledEventAttributes{NexusOperationScheduledEventAttributes: &history.NexusOperationScheduledEventAttributes{Endpoint: svc.Endpoint, Service: svc.Name}}}}}
-	c := initialCatalog()
-	if err := CheckHistory(c, h); err != nil {
-		t.Fatal(err)
-	}
-	c.Revision = 2
-	c.Description = "remove service"
-	c.Services = []Service{other}
-	if err := CheckHistory(c, h); err == nil || !strings.Contains(err.Error(), "event 7") {
-		t.Fatalf("removal check=%v", err)
-	}
-	if err := CheckHistory(initialCatalog(), &history.History{Events: h.Events[1:]}); err == nil {
-		t.Fatal("legacy admission silently skipped")
-	}
-}
-
-func TestHistoryCompatibilityExemptsOnlySharedDiscovery(t *testing.T) {
-	for _, tc := range []struct {
-		name, workflow, operation string
-		timeout                   time.Duration
-		wantError                 bool
-	}{
-		{name: "shared discovery", workflow: nexusdiscovery.WorkflowID, operation: nexusdiscovery.Operation},
-		{name: "business caller", workflow: "caller", operation: nexusdiscovery.Operation, timeout: 10 * time.Second, wantError: true},
-		{name: "business method", workflow: nexusdiscovery.WorkflowID, operation: "ping", timeout: 10 * time.Second, wantError: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := &history.History{Events: []*history.HistoryEvent{
-				{Attributes: &history.HistoryEvent_WorkflowExecutionStartedEventAttributes{WorkflowExecutionStartedEventAttributes: &history.WorkflowExecutionStartedEventAttributes{WorkflowType: &common.WorkflowType{Name: tc.workflow}, WorkflowExecutionTimeout: durationpb.New(tc.timeout)}}},
-				{Attributes: &history.HistoryEvent_NexusOperationScheduledEventAttributes{NexusOperationScheduledEventAttributes: &history.NexusOperationScheduledEventAttributes{Endpoint: svc.Endpoint, Service: svc.Name, Operation: tc.operation}}},
-			}}
-			if err := CheckHistory(initialCatalog(), h); (err != nil) != tc.wantError {
-				t.Fatalf("compatibility error=%v", err)
-			}
-		})
 	}
 }
 
@@ -486,7 +438,7 @@ func TestReconcileUsesExactRunWhenWorkflowIDIsReused(t *testing.T) {
 	if n, err := Reconcile(t.Context(), s, f, "test", tenantA); n != 1 || err != nil {
 		t.Fatalf("cleanup=%d %v", n, err)
 	}
-	remaining, err := s.pending(t.Context(), "test", "", 10, true)
+	remaining, err := s.pending(t.Context(), "test", tenantA, 10)
 	if err != nil || len(remaining) != 1 || remaining[0].RunID != "new" || len(f.terminated) != 0 {
 		t.Fatalf("remaining=%+v err=%v terminated=%v", remaining, err, f.terminated)
 	}
@@ -538,4 +490,73 @@ func TestReconcilePausedRunRequiresRetirementBeforeTermination(t *testing.T) {
 	if n, err := s.Outstanding(t.Context(), 2); n != 0 || err != nil {
 		t.Fatalf("retired paused run outstanding=%d err=%v", n, err)
 	}
+}
+
+func TestCleanupSettlesOnlyTheTenantAndExactExecution(t *testing.T) {
+	s := newStore(t)
+	apply(t, s, initialCatalog())
+	run := execution("cleanup")
+	for _, service := range []Service{svc, other} {
+		if err := s.Acquire(t.Context(), tenantA, service, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := run
+	later.RunID = "later-run"
+	anotherNamespace := run
+	anotherNamespace.Namespace = "another"
+	for _, e := range []Execution{later, anotherNamespace} {
+		if err := s.Acquire(t.Context(), tenantA, svc, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	acquire(t, s, tenantB, svc, "other-tenant")
+	if err := s.SettleExecution(t.Context(), "", run); err == nil {
+		t.Fatal("cleanup accepted a missing tenant")
+	}
+	if err := s.SettleExecution(t.Context(), tenantA, Execution{Namespace: run.Namespace, WorkflowID: run.WorkflowID}); err == nil {
+		t.Fatal("cleanup accepted a missing run ID")
+	}
+	// A different tenant cannot settle even an exact execution match.
+	if err := s.SettleExecution(t.Context(), tenantB, run); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		pending, err := s.pending(t.Context(), run.Namespace, tenantA, 10)
+		if err != nil || len(pending) != want {
+			t.Fatalf("pending=%+v, want %d; err=%v", pending, want, err)
+		}
+	}
+	check(3)
+	for range 2 {
+		if err := s.SettleExecution(t.Context(), tenantA, run); err != nil {
+			t.Fatal(err)
+		}
+		check(1)
+	}
+	if pending, err := s.pending(t.Context(), anotherNamespace.Namespace, tenantA, 10); err != nil || len(pending) != 1 {
+		t.Fatalf("cleanup affected another namespace: %+v %v", pending, err)
+	}
+	if pending, err := s.pending(t.Context(), run.Namespace, tenantB, 10); err != nil || len(pending) != 1 {
+		t.Fatalf("cleanup affected another tenant: %+v %v", pending, err)
+	}
+}
+
+// retiredDependencies inspects the retirement records directly, including tenants
+// that no longer participate in maintenance.
+func retiredDependencies(t *testing.T, s Store) ([]Pending, error) {
+	t.Helper()
+	rows, err := s.Pool.Query(t.Context(), `SELECT d.generation_id,d.namespace,d.workflow_id,d.run_id,g.retired_reason
+FROM nexus_dependencies d JOIN nexus_service_generations g ON g.id=d.generation_id
+WHERE NOT d.settled AND g.retired_reason IS NOT NULL AND d.namespace='test'
+ORDER BY d.workflow_id,d.run_id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Pending, error) {
+		var p Pending
+		err := r.Scan(&p.GenerationID, &p.Namespace, &p.WorkflowID, &p.RunID, &p.Reason)
+		return p, err
+	})
 }

@@ -119,7 +119,7 @@ func TestLifecycleAPIPlansAppliesAndReportsRetirement(t *testing.T) {
 	if decodeErr := json.Unmarshal(rec.Body.Bytes(), &status); decodeErr != nil || rec.Code != http.StatusOK || status.Outstanding != 2 {
 		t.Fatalf("pending status=%d body=%s err=%v", rec.Code, rec.Body.String(), decodeErr)
 	}
-	pending, err := store.Pending(t.Context(), "test", 10)
+	pending, err := retiredDependencies(t, store)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -40,7 +40,7 @@ func init() {
 			m.dependencies = &moduleDependencies{infra: infra}
 		}
 		m.lookup = temporalutil.RegisterActivity(w, "nexus", "lookup", func(ctx context.Context, in nexusdiscovery.LookupRequest) (*lookupResult, error) {
-			out := &lookupResult{Allowed: cfg.Allows(nexuslifecycle.Service{Endpoint: in.Endpoint, Name: in.Service})}
+			out := &lookupResult{Allowed: m.policy.Allows(nexuslifecycle.Service{Endpoint: in.Endpoint, Name: in.Service})}
 			if !out.Allowed {
 				return out, nil
 			}
@@ -52,9 +52,9 @@ func init() {
 			out.LookupResult = observed.Result
 			return out, nil
 		}, temporalutil.Timeout{StartToClose: 5 * time.Second, ScheduleToClose: 10 * time.Second})
-		w.RegisterWorkflow(DiscoveryWorkflowID, discoveryWorkflow)
+		w.RegisterWorkflow(DiscoveryWorkflowID, m.discoveryWorkflow)
 		m.registerMaintenance(w, infra.Pool)
-		nexuslifecycle.Register(w, nexuslifecycle.Store{Pool: infra.Pool})
+		m.acquire = nexuslifecycle.Register(w, nexuslifecycle.Store{Pool: infra.Pool})
 		return m, nil
 	})
 	modules.RegisterModuleDescriptor("nexus", modules.ModuleRegistration{

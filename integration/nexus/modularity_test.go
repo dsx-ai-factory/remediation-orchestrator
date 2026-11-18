@@ -42,7 +42,7 @@ func TestNonNexusTenantIsUnaffectedByNexusOutages(t *testing.T) {
     sleep("1ms")
 register_workflow(run)
 `, server.URL)
-	ordinary := func(id, phase string) {
+	ordinary := func(id, phase string, nexusEnabled bool) {
 		name := "ordinary-" + phase + ".star"
 		t.Helper()
 		if err := env.AddScriptWithTenant(name, script, id); err != nil {
@@ -63,14 +63,17 @@ register_workflow(run)
 				t.Fatalf("Nexus affected ordinary history: %v", event)
 			}
 			if scheduled := event.GetActivityTaskScheduledEventAttributes(); scheduled != nil {
-				if strings.HasPrefix(scheduled.ActivityType.GetName(), "nexus/") {
+				// Enabled modules run their ordinary cleanup hook even when
+				// the script does not call them. Disabled tenants must not.
+				name := scheduled.ActivityType.GetName()
+				if strings.HasPrefix(name, "nexus/") && (!nexusEnabled || name != "nexus/cleanup") {
 					t.Fatalf("ordinary workflow scheduled Nexus activity: %v", event)
 				}
 				if scheduled.ActivityType.GetName() == "http/get" {
 					activity = true
 				}
 			}
-			if event.GetTimerStartedEventAttributes() != nil {
+			if started := event.GetTimerStartedEventAttributes(); started != nil && started.GetStartToFireTimeout().AsDuration() == time.Millisecond {
 				timer = true
 			}
 		}
@@ -78,7 +81,7 @@ register_workflow(run)
 			t.Fatalf("ordinary workflow did not exercise HTTP and timer: activity=%t timer=%t", activity, timer)
 		}
 	}
-	ordinary(plain.String(), "initial")
+	ordinary(plain.String(), "initial", false)
 	_, describeErr := env.TemporalService.GetClient().DescribeWorkflowExecution(t.Context(), nexus.DiscoveryWorkflowID, "")
 	var absent *serviceerror.NotFound
 	if !errors.As(describeErr, &absent) {
@@ -132,8 +135,8 @@ register_workflow(run)
 	if err := env.TemporalService.GetClient().TerminateWorkflow(t.Context(), nexus.DiscoveryWorkflowID, "", "simulate discovery outage"); err != nil {
 		t.Fatal(err)
 	}
-	ordinary(plain.String(), "outage")
-	ordinary(broken.String(), "nexus-enabled-outage")
+	ordinary(plain.String(), "outage", false)
+	ordinary(broken.String(), "nexus-enabled-outage", true)
 
 	env.upsertTestTenantWithConfig(broken, "nexus-broken", "")
 	nextConfig, nextErr := env.TenantManager.GetDynamicConfigSnapshot(t.Context(), broken.String())
@@ -147,7 +150,7 @@ register_workflow(run)
 	if _, nextErr = nextRuntime.LoadScript(&scriptrt.Script{Name: "disabled-again.star", Contents: "value = nexus.call\n"}); nextErr == nil {
 		t.Fatal("removing Nexus retained its namespace")
 	}
-	ordinary(broken.String(), "opt-out")
+	ordinary(broken.String(), "opt-out", false)
 }
 
 func TestNexusResolvedConfigurationReachesDiscoveryAndCalls(t *testing.T) {

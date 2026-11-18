@@ -37,7 +37,7 @@ func TestLookupCanRecoverWithinRunWithoutCachingFailures(t *testing.T) {
 					return &lookupResult{Allowed: true}, nil
 				}
 				return &lookupResult{Allowed: true, LookupResult: nexusdiscovery.LookupResult{Ready: true, Description: nexusdiscovery.Description{ProtocolVersion: 1, Service: testService, Methods: []string{testOperation}}}}, nil
-			}, activity.RegisterOptions{Name: nexusdiscovery.LookupActivity})
+			}, activity.RegisterOptions{Name: "nexus/lookup"})
 			env.ExecuteWorkflow(func(ctx workflow.Context) error {
 				allowed, err := m.lookupService(ctx, svc)
 				if first == "activity failure" {

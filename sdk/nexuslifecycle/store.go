@@ -243,23 +243,12 @@ type Pending struct {
 	Reason string
 }
 
-// Pending returns up to limit unsettled dependencies on retired services in
-// namespace, ordered so the least recently checked records are visited first.
-func (s Store) Pending(ctx context.Context, namespace string, limit int) ([]Pending, error) {
-	return s.pending(ctx, namespace, "", limit, false)
-}
-
 // pending prioritizes retirements, then the least recently checked dependencies.
 // The check time persists across controller restarts so running or failing runs
 // cannot repeatedly occupy the first batch and starve later records.
-func (s Store) pending(ctx context.Context, namespace, tenantUUID string, limit int, includeActive bool) ([]Pending, error) {
-	args := pgx.NamedArgs{"namespace": namespace, "limit": limit, "include_active": includeActive}
-	tenantFilter := ""
-	if tenantUUID != "" {
-		tenantFilter = " AND d.tenant_uuid=@tenant_uuid"
-		args["tenant_uuid"] = tenantUUID
-	}
-	rows, err := s.Pool.Query(ctx, `SELECT d.generation_id,d.namespace,d.workflow_id,d.run_id,COALESCE(g.retired_reason,'') FROM nexus_dependencies d JOIN nexus_service_generations g ON g.id=d.generation_id WHERE NOT d.settled AND (g.retired_reason IS NOT NULL OR @include_active) AND d.namespace=@namespace`+tenantFilter+` ORDER BY (g.retired_reason IS NULL),d.last_checked_at,g.id,d.workflow_id,d.run_id LIMIT @limit`, args)
+func (s Store) pending(ctx context.Context, namespace, tenantUUID string, limit int) ([]Pending, error) {
+	args := pgx.NamedArgs{"namespace": namespace, "limit": limit, "tenant_uuid": tenantUUID}
+	rows, err := s.Pool.Query(ctx, `SELECT d.generation_id,d.namespace,d.workflow_id,d.run_id,COALESCE(g.retired_reason,'') FROM nexus_dependencies d JOIN nexus_service_generations g ON g.id=d.generation_id WHERE NOT d.settled AND d.namespace=@namespace AND d.tenant_uuid=@tenant_uuid ORDER BY (g.retired_reason IS NULL),d.last_checked_at,g.id,d.workflow_id,d.run_id LIMIT @limit`, args)
 	if err != nil {
 		return nil, fmt.Errorf("query pending Nexus dependencies: %w", err)
 	}
@@ -290,6 +279,20 @@ func (s Store) Settle(ctx context.Context, p Pending) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE nexus_dependencies SET settled=TRUE,updated_at=now() WHERE generation_id=@generation_id AND namespace=@namespace AND workflow_id=@workflow_id AND run_id=@run_id AND NOT settled`, pgx.NamedArgs{"generation_id": p.GenerationID, "namespace": p.Namespace, "workflow_id": p.WorkflowID, "run_id": p.RunID})
 	if err != nil {
 		return fmt.Errorf("settle Nexus dependency: %w", err)
+	}
+	return nil
+}
+
+// SettleExecution handles all dependencies for the caller run during module
+// cleanup. Tenant and exact execution identity prevent settling another run.
+// Repeated cleanup leaves settlement timestamps unchanged.
+func (s Store) SettleExecution(ctx context.Context, tenant string, e Execution) error {
+	if tenant == "" || e.Namespace == "" || e.WorkflowID == "" || e.RunID == "" {
+		return fmt.Errorf("Nexus cleanup requires tenant and exact execution identity")
+	}
+	_, err := s.Pool.Exec(ctx, `UPDATE nexus_dependencies SET settled=TRUE,updated_at=now() WHERE tenant_uuid=@tenant_uuid AND namespace=@namespace AND workflow_id=@workflow_id AND run_id=@run_id AND NOT settled`, pgx.NamedArgs{"tenant_uuid": tenant, "namespace": e.Namespace, "workflow_id": e.WorkflowID, "run_id": e.RunID})
+	if err != nil {
+		return fmt.Errorf("settle Nexus workflow dependencies: %w", err)
 	}
 	return nil
 }

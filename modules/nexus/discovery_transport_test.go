@@ -31,7 +31,7 @@ func TestDiscoveryRejectsMissingOrInaccessibleEndpoints(t *testing.T) {
 			} else {
 				env.OnActivity("nexus/check_endpoint", mock.Anything, mock.Anything).Return(&checkEndpointResult{Missing: true}, nil)
 			}
-			env.ExecuteWorkflow(discoverService, "missing", "inventory")
+			env.ExecuteWorkflow(testModule.discoverService, "missing", "inventory")
 			want := "does not exist"
 			if inaccessible {
 				want = "operator unavailable"
@@ -70,7 +70,7 @@ func TestDiscoveryValidatesRepliesAndPropagatesServiceFailures(t *testing.T) {
 			env.RegisterActivityWithOptions(checkEndpoint, activity.RegisterOptions{Name: "nexus/check_endpoint"})
 			env.OnActivity("nexus/check_endpoint", mock.Anything, checkEndpointArgs{Endpoint: "modules"}).Return(&checkEndpointResult{}, nil)
 			env.RegisterNexusService(service)
-			env.ExecuteWorkflow(discoverService, "modules", "inventory")
+			env.ExecuteWorkflow(testModule.discoverService, "modules", "inventory")
 			err := env.GetWorkflowError()
 			if (err != nil) != tc.wantError {
 				t.Fatalf("error=%v", err)

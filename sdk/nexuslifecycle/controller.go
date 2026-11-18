@@ -14,7 +14,6 @@ import (
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/temporal"
-	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenantcontext"
@@ -22,10 +21,6 @@ import (
 )
 
 const (
-	// AcquireActivity is the durable activity name recorded for dependency admission.
-	AcquireActivity = "nexus/acquire"
-	// ReconcileWorkflow reconciles one tenant without running discovery maintenance.
-	ReconcileWorkflow = "nexus/reconcile"
 	// ScheduleID is the logical ID of each tenant's reconciliation schedule.
 	ScheduleID = "nexus_lifecycle_reconcile"
 )
@@ -39,15 +34,6 @@ type AcquireArgs struct {
 
 // AcquireResult is the empty successful dependency-admission result.
 type AcquireResult struct{}
-
-// AcquireDependency records a dependency once per service per caller run.
-// It is an ordinary Nexus module activity. Removing the module can make later
-// admission attempts fail through the normal activity-dispatch error path.
-func AcquireDependency(ctx workflow.Context, svc Service) error {
-	args := AcquireArgs{Tenant: tenantcontext.ExecutionTenantIdentityFromWorkflowContext(ctx).TenantUUID, Service: svc}
-	actx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: 10 * time.Second, ScheduleToCloseTimeout: time.Minute})
-	return workflow.ExecuteActivity(actx, AcquireActivity, args).Get(ctx, nil)
-}
 
 // Acquire is the admission activity implementation. Tenant mismatches and missing
 // deployment service generations fail without retries; other store failures remain retryable.
@@ -89,7 +75,7 @@ func reconcileBatch(ctx context.Context, s Store, c TemporalClient, namespace, t
 	if tenantUUID == "" {
 		return 0, fmt.Errorf("Nexus reconciliation requires a tenant identity")
 	}
-	pending, err := s.pending(ctx, namespace, tenantUUID, limit, true)
+	pending, err := s.pending(ctx, namespace, tenantUUID, limit)
 	if err != nil {
 		return 0, err
 	}
@@ -134,15 +120,10 @@ func reconcileBatch(ctx context.Context, s Store, c TemporalClient, namespace, t
 	return count, errors.Join(errs...)
 }
 
-// Register installs the tenant module's admission and standalone reconciliation handlers.
-// Reconciliation uses the activity's tenant and namespace, never workflow arguments.
-func Register(w worker.Worker, s Store) {
-	w.RegisterActivity(AcquireActivity, func(ctx context.Context, in AcquireArgs) (*AcquireResult, error) { return Acquire(ctx, s, in) })
-	reconcile := temporalutil.RegisterActivity(w, "nexus", "reconcile_dependencies",
-		func(ctx context.Context, _ struct{}) (*struct{}, error) {
-			tenantUUID := tenantcontext.ExecutionTenantIdentityFromContext(ctx).TenantUUID
-			_, err := Reconcile(ctx, s, activity.GetClient(ctx), activity.GetInfo(ctx).WorkflowNamespace, tenantUUID)
-			return &struct{}{}, err
-		}, temporalutil.Timeout{StartToClose: 30 * time.Second, ScheduleToClose: time.Minute})
-	w.RegisterWorkflow(ReconcileWorkflow, func(ctx workflow.Context) error { _, err := reconcile(ctx, struct{}{}).Get(ctx); return err })
+// Register installs the tenant module's admission activity and returns its typed helper.
+func Register(w worker.Worker, s Store) temporalutil.ExecuteActivityFunc[AcquireArgs, AcquireResult] {
+	return temporalutil.RegisterActivity(w, "nexus", "acquire",
+		func(ctx context.Context, in AcquireArgs) (*AcquireResult, error) { return Acquire(ctx, s, in) },
+		temporalutil.Timeout{StartToClose: 10 * time.Second, ScheduleToClose: time.Minute},
+		temporalutil.WithActivityRetryPolicy(nil))
 }

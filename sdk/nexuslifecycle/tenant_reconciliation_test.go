@@ -54,7 +54,7 @@ func TestRetirementWaitTracksCurrentModulePresenceWithoutSettlingOptedOutRecords
 		if n, err := s.Outstanding(t.Context(), 2); n != want || err != nil {
 			t.Fatalf("outstanding=%d, want %d; err=%v", n, want, err)
 		}
-		pending, err := s.Pending(t.Context(), "test", 10)
+		pending, err := retiredDependencies(t, s)
 		if err != nil || len(pending) != 2 {
 			t.Fatalf("status query settled or lost dependencies: %+v %v", pending, err)
 		}

@@ -5,6 +5,7 @@ package nexus
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/temporal"
@@ -32,9 +33,8 @@ type discoveryService struct {
 }
 
 type discoveryState struct {
-	InitialServices []nexuslifecycle.Service
-	Services        []discoveryService
-	Generation      int64
+	Services   []discoveryService
+	Generation int64
 }
 
 type discoveryQuery struct {
@@ -57,7 +57,7 @@ type discoveryCompletion struct {
 // Ordinary module loading registers its handler. Maintenance supplies resolved
 // registrations; state survives worker replacement and continue-as-new while the
 // initiating tenant can still load Nexus. A fresh execution rediscovers its cache.
-func discoveryWorkflow(ctx workflow.Context, state discoveryState) (*struct{}, error) {
+func (m *Module) discoveryWorkflow(ctx workflow.Context, state discoveryState) (*struct{}, error) {
 	if err := workflow.SetQueryHandler(ctx, discoveryQueryName, func(in discoveryQuery) (discoveryReply, error) {
 		out := discoveryReply{}
 		for _, entry := range state.Services {
@@ -89,8 +89,6 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) (*struct{}, e
 			}
 		}
 	}
-	register(state.InitialServices)
-	state.InitialServices = nil
 	flush := func() {
 		state.Generation++
 		for i := range state.Services {
@@ -156,7 +154,7 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) (*struct{}, e
 				running[i] = cancel
 				index, generation, svc := i, state.Generation, entry.Service
 				workflow.Go(jobCtx, func(jobCtx workflow.Context) {
-					description, err := discoverService(jobCtx, svc.Endpoint, svc.Name)
+					description, err := m.discoverService(jobCtx, svc.Endpoint, svc.Name)
 					completed.SendAsync(discoveryCompletion{Index: index, Generation: generation, Description: description, Err: err})
 				})
 			}
@@ -177,15 +175,12 @@ func discoveryWorkflow(ctx workflow.Context, state discoveryState) (*struct{}, e
 			if done.Generation != state.Generation || rotate {
 				return
 			}
-			// A removed or unavailable initiating tenant cannot dispatch module
-			// activities. Exit normally so another tenant's maintenance can restart
-			// discovery, rather than exhausting every service's retry budget.
-			if app, ok := errors.AsType[*temporal.ApplicationError](done.Err); ok {
-				switch app.Type() {
-				case "DynamicActivityRouting", "DynamicActivityTenantFetch", "DynamicActivityTenantContext":
-					dispatchErr = done.Err
-					return
-				}
+			// If the initiating tenant cannot load or dispatch module activities,
+			// fail discovery so another tenant's maintenance can restart it with
+			// a fresh cache. These failures must not consume service retry budgets.
+			if app, ok := errors.AsType[*temporal.ApplicationError](done.Err); ok && strings.HasPrefix(app.Type(), "DynamicActivity") {
+				dispatchErr = done.Err
+				return
 			}
 			entry := &state.Services[done.Index]
 			if entry.Result.Exhausted {

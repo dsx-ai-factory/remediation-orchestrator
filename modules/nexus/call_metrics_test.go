@@ -69,7 +69,7 @@ func TestCallCounterIncludesFailuresBeforeDispatch(t *testing.T) {
 					return struct{}{}, temporal.NewNonRetryableApplicationError("admission refused", "test", nil)
 				}
 				return struct{}{}, nil
-			}, activity.RegisterOptions{Name: nexuslifecycle.AcquireActivity})
+			}, activity.RegisterOptions{Name: "nexus/acquire"})
 			args := validArgs()
 			switch tc.name {
 			case "not enabled":
@@ -89,7 +89,7 @@ func TestCallCounterIncludesFailuresBeforeDispatch(t *testing.T) {
 					default:
 						return &lookupResult{Allowed: true}, nil
 					}
-				}, activity.RegisterOptions{Name: nexusdiscovery.LookupActivity})
+				}, activity.RegisterOptions{Name: "nexus/lookup"})
 			case "unknown operation":
 				args.Operation = "script_supplied_invalid_operation"
 			}

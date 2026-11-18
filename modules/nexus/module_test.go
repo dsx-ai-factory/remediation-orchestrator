@@ -99,6 +99,8 @@ const (
 // testModule dispatches the endpoint check by name, so a test decides what the
 // cluster says with registerEndpointCheck instead of running a server.
 var testModule = &Module{
+	acquire: temporalutil.NewExecuteActivityFunc[nexuslifecycle.AcquireArgs, nexuslifecycle.AcquireResult]("nexus", "acquire", nil,
+		temporalutil.Timeout{StartToClose: 10 * time.Second, ScheduleToClose: time.Minute}, temporalutil.WithActivityRetryPolicy(nil)),
 	lookup:        temporalutil.NewExecuteActivityFunc("nexus", "lookup", defaultLookup, temporalutil.DefaultFastTimeout),
 	checkEndpoint: temporalutil.NewExecuteActivityFunc("nexus", "check_endpoint", checkEndpoint, checkEndpointTimeout),
 }
@@ -124,14 +126,14 @@ func defaultLookup(_ context.Context, in nexusdiscovery.LookupRequest) (*lookupR
 }
 
 func registerLookup(env *testsuite.TestWorkflowEnvironment, fn func(context.Context, nexusdiscovery.LookupRequest) (*lookupResult, error)) {
-	env.RegisterActivityWithOptions(fn, activity.RegisterOptions{Name: nexusdiscovery.LookupActivity})
+	env.RegisterActivityWithOptions(fn, activity.RegisterOptions{Name: "nexus/lookup"})
 }
 
 func registerAdmission(env *testsuite.TestWorkflowEnvironment) {
 	registerLookup(env, defaultLookup)
 	env.RegisterActivityWithOptions(func(context.Context, nexuslifecycle.AcquireArgs) (struct{}, error) {
 		return struct{}{}, nil
-	}, activity.RegisterOptions{Name: nexuslifecycle.AcquireActivity})
+	}, activity.RegisterOptions{Name: "nexus/acquire"})
 }
 
 func registerEndpointCheck(env *testsuite.TestWorkflowEnvironment, missing bool) {

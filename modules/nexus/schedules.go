@@ -24,9 +24,16 @@ import (
 // MaintenanceWorkflow ensures discovery is running and reconciles tenant retirements.
 const MaintenanceWorkflow = "nexus/maintenance"
 
-// registerMaintenance installs handlers through ordinary Nexus module loading.
+// registerMaintenance installs maintenance and cleanup during ordinary module loading.
 // The scheduled activity receives resolved configuration just like any module activity.
 func (m *Module) registerMaintenance(w worker.Worker, pool *pgxpool.Pool) {
+	m.cleanup = temporalutil.RegisterActivity(w, "nexus", "cleanup", func(ctx context.Context, _ struct{}) (*struct{}, error) {
+		info := activity.GetInfo(ctx)
+		err := (nexuslifecycle.Store{Pool: pool}).SettleExecution(ctx, tenantcontext.ExecutionTenantIdentityFromContext(ctx).TenantUUID, nexuslifecycle.Execution{
+			Namespace: info.WorkflowNamespace, WorkflowID: info.WorkflowExecution.ID, RunID: info.WorkflowExecution.RunID,
+		})
+		return &struct{}{}, err
+	}, temporalutil.DefaultFastTimeout)
 	maintain := temporalutil.RegisterActivity(w, "nexus", "maintain", func(ctx context.Context, _ struct{}) (*struct{}, error) {
 		tc, info := activity.GetClient(ctx), activity.GetInfo(ctx)
 		// Register discovery first so reconciliation cannot consume its time budget.
@@ -44,7 +51,7 @@ func (m *Module) registerMaintenance(w worker.Worker, pool *pgxpool.Pool) {
 func (m *Module) ScheduleSpecs(taskQueue string) []client.ScheduleOptions {
 	return []client.ScheduleOptions{{
 		ID:                 nexuslifecycle.ScheduleID,
-		Spec:               client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: time.Minute}}},
+		Spec:               client.ScheduleSpec{Intervals: []client.ScheduleIntervalSpec{{Every: 5 * time.Minute}}},
 		Action:             &client.ScheduleWorkflowAction{ID: nexuslifecycle.ScheduleID, Workflow: MaintenanceWorkflow, TaskQueue: taskQueue},
 		Overlap:            enums.SCHEDULE_OVERLAP_POLICY_SKIP,
 		TriggerImmediately: true,

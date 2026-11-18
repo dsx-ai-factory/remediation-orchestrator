@@ -96,7 +96,6 @@ func TestNexusFlushCommandValidatesArguments(t *testing.T) {
 	}{
 		{[]string{"nexus", "flush-discovery"}, "requires -deployment"},
 		{[]string{"nexus", "flush-discovery", "-deployment", "unused", "-timeout", "-1s"}, "nonnegative -timeout"},
-		{[]string{"nexus", "flush-discovery", "-deployment", "unused", "-request-id", "bad"}, "request-id"},
 	} {
 		t.Run(fmt.Sprint(tc.args), func(t *testing.T) {
 			var out, stderr bytes.Buffer

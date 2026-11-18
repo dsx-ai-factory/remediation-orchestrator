@@ -7,27 +7,30 @@ import (
 	"fmt"
 	"time"
 
-	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/nexusdiscovery"
+	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/temporalutil"
 )
 
 // discoverService performs one bounded attempt in the shared discovery workflow.
 // Endpoint lookup remains outside workflow code. Missing endpoints fail the
 // attempt before scheduling a Nexus command; satellite failures are normal errors.
-func discoverService(ctx workflow.Context, endpoint, service string) (nexusdiscovery.Description, error) {
+func (m *Module) discoverService(ctx workflow.Context, endpoint, service string) (nexusdiscovery.Description, error) {
 	var description nexusdiscovery.Description
-	checkCtx := workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: 5 * time.Second, ScheduleToCloseTimeout: 10 * time.Second, RetryPolicy: &temporal.RetryPolicy{MaximumAttempts: 1}})
-	var checked checkEndpointResult
-	if err := workflow.ExecuteActivity(checkCtx, "nexus/check_endpoint", checkEndpointArgs{Endpoint: endpoint}).Get(ctx, &checked); err != nil {
+	checked, err := m.checkEndpoint(ctx, checkEndpointArgs{Endpoint: endpoint},
+		temporalutil.WithActivityStartToCloseTimeout(5*time.Second),
+		temporalutil.WithActivityScheduleToCloseTimeout(10*time.Second),
+		temporalutil.WithActivityMaximumAttempts(1),
+	).Get(ctx)
+	if err != nil {
 		return description, err
 	}
 	if checked.Missing {
 		return description, fmt.Errorf("Nexus endpoint %q does not exist", endpoint)
 	}
 	future := workflow.NewNexusClient(endpoint, service).ExecuteOperation(ctx, nexusdiscovery.Operation, nil, workflow.NexusOperationOptions{CancellationType: workflow.NexusOperationCancellationTypeWaitCompleted, ScheduleToCloseTimeout: 10 * time.Second, ScheduleToStartTimeout: 10 * time.Second})
-	err := workflow.Await(ctx, future.IsReady)
+	err = workflow.Await(ctx, future.IsReady)
 	if err == nil {
 		err = future.Get(ctx, &description)
 	} else {

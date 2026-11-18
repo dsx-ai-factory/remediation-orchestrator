@@ -103,13 +103,6 @@ func RegisterService(w Registrar, name string, operations ...nexus.RegisterableO
 	return nil
 }
 
-// LookupActivity reads NRO's centrally discovered interface without satellite I/O.
-const LookupActivity = "nexus/lookup"
-
-// ModuleLookupActivity is the ordinary module handler behind LookupActivity.
-// Dynamic dispatch preserves the activity name already recorded in histories.
-const ModuleLookupActivity = "nexus/lookup"
-
 // LookupRequest identifies a service observed by a workflow. Discovery is shared
 // by endpoint/service; tenant access stays in TOML.
 type LookupRequest struct {

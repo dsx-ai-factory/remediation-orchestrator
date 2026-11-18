@@ -19,22 +19,36 @@ import (
 
 func queryDiscovery(ctx context.Context, tc client.Client, in discoveryQuery) (discoveryReply, error) {
 	var out discoveryReply
-	value, err := tc.QueryWorkflowWithOptions(ctx, &client.QueryWorkflowWithOptionsRequest{WorkflowID: DiscoveryWorkflowID, QueryType: discoveryQueryName, Args: []any{in}, QueryRejectCondition: enums.QUERY_REJECT_CONDITION_NOT_OPEN})
-	if err != nil {
-		// Dynamic dispatch fetches tenant config before installing module query handlers.
-		// Only this SDK response means initialization is still pending; other query
-		// failures must remain visible to callers.
-		var failed *serviceerror.QueryFailed
-		if errors.As(err, &failed) && strings.HasPrefix(failed.Message, "unknown queryType "+discoveryQueryName+".") {
-			return out, serviceerror.NewNotFound("Nexus discovery is initializing")
+	for {
+		value, err := tc.QueryWorkflowWithOptions(ctx, &client.QueryWorkflowWithOptionsRequest{WorkflowID: DiscoveryWorkflowID, QueryType: discoveryQueryName, Args: []any{in}, QueryRejectCondition: enums.QUERY_REJECT_CONDITION_NOT_OPEN})
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return out, ctxErr
+			}
+			// Dynamic dispatch loads tenant config before installing query handlers,
+			// including after continue-as-new. Poll this initialization gap for all
+			// callers; it does not mean a cached service has become undiscovered.
+			var failed *serviceerror.QueryFailed
+			if !errors.As(err, &failed) || !strings.HasPrefix(failed.Message, "unknown queryType "+discoveryQueryName+".") {
+				return out, err
+			}
+			select {
+			case <-ctx.Done():
+				return out, ctx.Err()
+			case <-time.After(10 * time.Millisecond):
+				continue
+			}
 		}
+		if value.QueryRejected != nil {
+			if value.QueryRejected.Status == enums.WORKFLOW_EXECUTION_STATUS_FAILED {
+				return out, errors.New("Nexus discovery workflow failed")
+			}
+			return out, serviceerror.NewNotFound("Nexus discovery workflow is not running")
+		}
+
+		err = value.QueryResult.Get(&out)
 		return out, err
 	}
-	if value.QueryRejected != nil {
-		return out, serviceerror.NewNotFound("Nexus discovery workflow is not running")
-	}
-	err = value.QueryResult.Get(&out)
-	return out, err
 }
 
 // WaitForDiscovery waits for services registered by tenant maintenance.

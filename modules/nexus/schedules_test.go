@@ -24,7 +24,7 @@ func TestReconciliationScheduleIsPassiveAndIndependentOfServiceAllowlist(t *test
 		if !ok || action.Workflow != MaintenanceWorkflow || action.TaskQueue != "main-queue" || len(action.Args) != 0 {
 			t.Fatalf("action=%+v", spec.Action)
 		}
-		if spec.ID != nexuslifecycle.ScheduleID || !spec.TriggerImmediately || spec.Overlap != enums.SCHEDULE_OVERLAP_POLICY_SKIP || len(spec.Spec.Intervals) != 1 || spec.Spec.Intervals[0].Every != time.Minute {
+		if spec.ID != nexuslifecycle.ScheduleID || !spec.TriggerImmediately || spec.Overlap != enums.SCHEDULE_OVERLAP_POLICY_SKIP || len(spec.Spec.Intervals) != 1 || spec.Spec.Intervals[0].Every != 5*time.Minute {
 			t.Fatalf("schedule=%+v", spec)
 		}
 	}

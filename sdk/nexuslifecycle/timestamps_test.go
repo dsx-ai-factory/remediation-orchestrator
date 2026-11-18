@@ -57,7 +57,7 @@ func TestLifecycleTimestampsTrackChangesAndPreserveRetentionAge(t *testing.T) {
 	if !duplicate.equal(inserted) {
 		t.Fatalf("duplicate admission changed identity or timestamps: before=%+v after=%+v", inserted, duplicate)
 	}
-	pending, err := store.pending(t.Context(), "test", "", 10, true)
+	pending, err := store.pending(t.Context(), "test", tenantA, 10)
 	if err != nil || len(pending) != 1 {
 		t.Fatalf("dependencies=%+v err=%v", pending, err)
 	}

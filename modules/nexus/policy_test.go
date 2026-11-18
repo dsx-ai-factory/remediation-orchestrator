@@ -45,7 +45,7 @@ func TestAllowlistDecisionUsesEveryActivityResult(t *testing.T) {
 	env.RegisterActivityWithOptions(func(context.Context, nexusdiscovery.LookupRequest) (*lookupResult, error) {
 		calls++
 		return &lookupResult{Allowed: calls%2 == 1}, nil
-	}, activity.RegisterOptions{Name: nexusdiscovery.LookupActivity})
+	}, activity.RegisterOptions{Name: "nexus/lookup"})
 	m := *testModule
 
 	env.ExecuteWorkflow(func(ctx workflow.Context) error {

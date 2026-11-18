@@ -202,8 +202,9 @@ dependent runs. The CLI's `-wait` option waits for that reconciliation; it does
 not let those runs finish naturally.
 
 Dependency records describe admitted runs and can include closed executions until
-background reconciliation settles them. They are not an exhaustive prediction of
-future calls. The retirement wait counts unsettled dependencies only for active
+workflow cleanup or background reconciliation settles them. They are not an
+exhaustive prediction of future calls. The retirement wait counts unsettled
+dependencies only for active
 tenants whose current configuration applies the `nexus` module. An empty `[modules.nexus]` table
 counts as enabled, independently of its service allowlist. Opted-out tenants do
 not hold up the wait. Opt-out does not itself settle their records or cancel
@@ -292,9 +293,11 @@ The Nexus module declares a tenant-owned maintenance schedule through the
 ordinary `ScheduleSpecs` interface. Each scheduled workflow registers its tenant's
 services with shared discovery and reconciles retirement dependencies only in its
 own tenant and Temporal namespace, including closed dependencies on services that
-remain available. It runs every minute, with the scheduler's normal jitter and
+remain available. It runs every five minutes, with the scheduler's normal jitter and
 no overlapping runs for the same tenant. Schedules persist through NRO restarts
-and do not require a new Nexus call to resume work.
+and do not require a new Nexus call to resume work. Initial activation triggers
+a maintenance run immediately; subsequent discovery restart checks share this
+five-minute cadence.
 
 The loader reconciles schedule creation and deletion on its normal three-minute
 cycle. Removing Nexus eventually removes the tenant's maintenance schedule.
@@ -306,30 +309,6 @@ the ordinary module configuration rules. Existing workflows may fail or time out
 when a retired satellite disappears. Re-enabling the module recreates its schedule
 and resumes processing retained unsettled dependencies. Keep a Nexus-enabled
 tenant for administrative routing while operating the deployment-wide catalog.
-
-## Replay compatibility
-
-Deployment replay runners should load the **proposed** inventory with
-`nexuslifecycle.LoadCatalog` and validate each history with
-`nexuslifecycle.CheckHistory` before deterministic replay or analysis. This explicit
-Nexus check does not modify the ordinary script workflow replay runner.
-
-This checks recorded service dependencies in addition to determinism.
-Historical workflow configuration and recorded activity results reproduce past
-execution, including each call's access decision. Replay does not recheck the
-current tenant allowlist. Tenant configuration is not copied into the proposed
-inventory.
-A missing deployment dependency fails with
-its tenant, endpoint/service and history event ID. Histories with business Nexus
-commands but no recorded tenant admission require explicit review. Only the
-reserved metadata operations of the shared discovery workflow are exempt from
-business dependency checks.
-
-Include the proposed inventory in the replay test inputs and cache key. Histories are samples, so the live catalog removal
-gate must also run; passing replay alone never authorizes removal. Accepted
-incompatible replay results must use the deployment pipeline's explicit test
-waiver process; acceptance of a live retirement does not silently bypass
-determinism checks.
 
 ## Runtime guarantees
 
@@ -352,9 +331,15 @@ The reconciler uses Temporal's external termination API with a reason naming
 the endpoint/service pair and deployment revision. It does not depend on the
 caller processing another workflow task, so it can terminate a caller stuck on
 a rejected Nexus scheduling command. Closed executions are settled without
-termination. Each tenant's scheduled reconciler also checks its dependencies while
-services remain enabled, settling closed or missing runs before a future deployment
-needs to consider them. Running workflows retain their dependencies. Checks use bounded
+termination. The Nexus module uses the ordinary `CleanupWorkflow` hook to settle a
+run's dependencies when script execution completes, fails, or is canceled.
+Cleanup uses the caller's tenant, namespace, workflow ID, and run ID.
+
+Termination, execution timeout, or a failed cleanup activity can leave unsettled
+records. Each tenant's five-minute maintenance pass handles both retirements and
+these orphaned records, including dependencies on services that remain available.
+It settles closed or missing runs and leaves running workflows' dependencies
+intact unless their service has been retired. Checks use bounded
 batches, prioritize retirements, and rotate through the least recently checked
 records so long-running executions do not block cleanup of later records.
 Transient Temporal errors leave work pending for retry.

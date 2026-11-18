@@ -61,7 +61,7 @@ func TestCallUsesOneExecutionTenantAcrossBoundaries(t *testing.T) {
 			env.RegisterActivityWithOptions(func(_ context.Context, in nexuslifecycle.AcquireArgs) (struct{}, error) {
 				admitted = in
 				return struct{}{}, nil
-			}, activity.RegisterOptions{Name: nexuslifecycle.AcquireActivity})
+			}, activity.RegisterOptions{Name: "nexus/acquire"})
 			var caller nexusidentity.Caller
 			op := nexusrpc.NewSyncOperation(testOperation, func(_ context.Context, _ map[string]any, options nexusrpc.StartOperationOptions) (map[string]any, error) {
 				caller = nexusidentity.Read(options.Header)
