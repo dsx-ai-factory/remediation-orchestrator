@@ -1027,6 +1027,7 @@ type (
 		NumCordonedNodes   int      `json:"num_cordoned_nodes"`
 		PendingCRs         []*CR    `json:"pending_crs"`
 		PendingExtRRs      []*ExtRR `json:"pending_extrrs"`
+		Errors             []string `json:"errors,omitempty"`
 
 		// Keep these snapshots so Temporal can replay histories written before compact
 		// sync results without changing workflow decisions or activity inputs.
@@ -1066,8 +1067,10 @@ func (a *Activities) syncNodesToDB(ctx context.Context, args syncNodesToDBArgs) 
 	}
 
 	pendingExtRRs, err := a.getPendingExtRRs(ctx, args.ClusterName)
+	var pollErrors []string
 	if err != nil {
-		return nil, fmt.Errorf("couldn't get pending ExtRRs: %w", err)
+		// ExtRR polling failures must not discard other successfully collected work.
+		pollErrors = []string{fmt.Sprintf("couldn't get pending ExtRRs for cluster %s: %v", args.ClusterName, err)}
 	}
 
 	return &syncNodesToDBResult{
@@ -1077,6 +1080,7 @@ func (a *Activities) syncNodesToDB(ctx context.Context, args syncNodesToDBArgs) 
 		NumCordonedNodes:   numCordonedNodes,
 		PendingCRs:         pendingCRs,
 		PendingExtRRs:      pendingExtRRs,
+		Errors:             pollErrors,
 	}, nil
 }
 

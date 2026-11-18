@@ -60,12 +60,17 @@ func (a *Activities) getPendingExtRRs(ctx context.Context, clusterName string) (
 	gvrMap := getWatchedExtRRTypes(entrypoints, clusterName)
 
 	extrrs := make([]*ExtRR, 0)
+	var errs []error
 
 	for _, gvrPtr := range gvrMap {
 		gvr := gvrPtr.GroupVersionResource
 		crList, err := dynamicClient.Resource(gvr).List(ctx, metaV1.ListOptions{})
+		if k8serrors.IsNotFound(err) {
+			continue // Clusters need not install every watched CRD.
+		}
 		if err != nil {
-			continue // CRD might not exist - this is expected for clusters not using this CR type
+			errs = append(errs, fmt.Errorf("couldn't list ExtRRs for %s: %w", gvr, err))
+			continue
 		}
 
 		for _, item := range crList.Items {
@@ -95,7 +100,7 @@ func (a *Activities) getPendingExtRRs(ctx context.Context, clusterName string) (
 		}
 	}
 
-	return extrrs, nil
+	return extrrs, errors.Join(errs...)
 }
 
 func (a *Activities) triggerOnExternalRemediationWorkflows(ctx context.Context, args triggerOnExternalRemediationArgs) (*triggerOnExternalRemediationResult, error) {

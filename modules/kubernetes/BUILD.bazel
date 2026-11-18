@@ -130,6 +130,7 @@ go_test(
         "node_identity_test.go",
         "node_mutations_test.go",
         "noderegistry_test.go",
+        "on_external_remediation_polling_test.go",
         "on_external_remediation_revalidation_test.go",
         "on_external_remediation_test.go",
         "pod_command_test.go",

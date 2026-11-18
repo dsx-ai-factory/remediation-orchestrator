@@ -66,7 +66,9 @@ func (s *recordingEntrypointStore) GetLatestEntrypoints(ctx context.Context, ent
 	if tenantUUID := tenantcontext.ResolveUUIDFromContext(ctx); tenantUUID != nil {
 		s.tenantUUID = tenantUUID.String()
 	}
-	return s.entrypoints, nil
+	return slices.DeleteFunc(slices.Clone(s.entrypoints), func(e *scriptrt.Entrypoint) bool {
+		return e.Type() != entrypointType
+	}), nil
 }
 
 func writeTestKubeConfig(t *testing.T) string {
@@ -1279,7 +1281,7 @@ func TestSyncAllNodesAndTriggerFansOutToChildren(t *testing.T) {
 }
 
 func TestSyncNodesAndTriggerContinuesAfterTriggerErrors(t *testing.T) {
-	for _, failure := range []string{"result error", "activity failure"} {
+	for _, failure := range []string{"result error", "activity failure", "poll error", "poll error without requests"} {
 		t.Run(failure, func(t *testing.T) {
 			testSyncNodesAndTriggerContinuesAfterTriggerErrors(t, failure)
 		})
@@ -1298,6 +1300,11 @@ func testSyncNodesAndTriggerContinuesAfterTriggerErrors(t *testing.T, failure st
 	pending := []*ExtRR{
 		{Name: "request-1", UID: "11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa", NodeName: "worker-1", GVR: DefaultExternalRemediationGVR(), HealthEvent: map[string]any{"nodeName": "worker-1", "checkName": "maintenance"}},
 		{Name: "request-2", UID: "22222222-aaaa-aaaa-aaaa-aaaaaaaaaaaa", NodeName: "worker-2", GVR: DefaultExternalRemediationGVR(), HealthEvent: map[string]any{"nodeName": "worker-2", "checkName": "maintenance"}},
+	}
+
+	pollError := strings.HasPrefix(failure, "poll error")
+	if failure == "poll error without requests" {
+		pending = nil
 	}
 
 	mod := &Module{
@@ -1322,16 +1329,18 @@ func testSyncNodesAndTriggerContinuesAfterTriggerErrors(t *testing.T, failure st
 	suite := &testsuite.WorkflowTestSuite{}
 	env := suite.NewTestWorkflowEnvironment()
 	env.RegisterActivityWithOptions(
-		func(context.Context, syncNodesToDBArgs) (*syncNodesToDBResult, error) {
-			return &syncNodesToDBResult{
-				PendingExtRRs:      pending,
-				NumNodes:           1,
-				NumCordonedNodes:   1,
-				NumNodesWithTaints: 1,
-				PendingCRs: []*CR{
-					{Name: "cr-1"},
-				},
-			}, nil
+		func(context.Context, syncNodesToDBArgs) (map[string]any, error) {
+			result := map[string]any{
+				"pending_extrrs":        pending,
+				"num_nodes":             1,
+				"num_cordoned_nodes":    1,
+				"num_nodes_with_taints": 1,
+				"pending_crs":           []*CR{{Name: "cr-1"}},
+			}
+			if pollError {
+				result["errors"] = []string{"polling denied"}
+			}
+			return result, nil
 		},
 		activity.RegisterOptions{Name: "kubernetes/sync_nodes_to_db"},
 	)
@@ -1390,24 +1399,36 @@ func testSyncNodesAndTriggerContinuesAfterTriggerErrors(t *testing.T, failure st
 	if !crTriggered {
 		t.Fatal("on cr created trigger was not called after on cordon errors")
 	}
-	if externalCalls != 1 || externalArgs.ClusterName != clusterName || !reflect.DeepEqual(externalArgs.PendingExtRRs, pending) {
+	wantExternalCalls := 1
+	if len(pending) == 0 {
+		wantExternalCalls = 0
+	}
+	if externalCalls != wantExternalCalls || (wantExternalCalls > 0 && (externalArgs.ClusterName != clusterName || !reflect.DeepEqual(externalArgs.PendingExtRRs, pending))) {
 		t.Fatalf("external dispatch calls = %d, args = %+v, want cluster %q and requests %+v", externalCalls, externalArgs, clusterName, pending)
 	}
 	if result.NumPendingExtRRs != len(pending) {
 		t.Errorf("NumPendingExtRRs = %d, want %d", result.NumPendingExtRRs, len(pending))
 	}
-	if len(result.Errors) != 2 {
-		t.Fatalf("Errors = %v, want cordon and external remediation errors", result.Errors)
+	wantErrors := [][]string{{"on cordon"}}
+	if pollError {
+		wantErrors = append([][]string{{"sync nodes", "polling denied"}}, wantErrors...)
 	}
-	wantExternalError := "external dispatch unavailable"
-	if failure == "result error" {
-		wantExternalError = "request-1: " + wantExternalError
+	if wantExternalCalls > 0 {
+		wantExternalError := "external dispatch unavailable"
+		if failure != "activity failure" {
+			wantExternalError = "request-1: " + wantExternalError
+		}
+		wantErrors = append(wantErrors, []string{"on external remediation", wantExternalError})
 	}
-	if !strings.Contains(result.Errors[1], "on external remediation") || !strings.Contains(result.Errors[1], wantExternalError) {
-		t.Errorf("Errors[1] = %q, want external remediation context and original error %q", result.Errors[1], wantExternalError)
+	if len(result.Errors) != len(wantErrors) {
+		t.Fatalf("Errors = %v, want %v", result.Errors, wantErrors)
 	}
-	if !strings.Contains(result.Errors[0], "on cordon") {
-		t.Fatalf("Errors[0] = %q, want on cordon error", result.Errors[0])
+	for i, details := range wantErrors {
+		for _, want := range details {
+			if !strings.Contains(result.Errors[i], want) {
+				t.Errorf("Errors[%d] = %q, want context %q", i, result.Errors[i], want)
+			}
+		}
 	}
 	if cordonArgs.ClusterName != clusterName || cordonArgs.Nodes != nil || cordonArgs.NodeUIDByName != nil {
 		t.Fatalf("cordon args = %+v, want cluster-only args", cordonArgs)
