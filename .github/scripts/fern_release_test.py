@@ -382,6 +382,13 @@ class Paths(unittest.TestCase):
 
 
 class Scope(unittest.TestCase):
+    def test_root_catalog_file_argument(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            catalog = write(Path(temporary), "MODULES.md", "|`unreviewed`|Experimental|")
+            errors, count = SCOPE([catalog], None, {"modules": {}, "catalog_registrations": [], "external_hosts": []})
+            self.assertEqual(count, 1)
+            self.assertTrue(errors)
+
     def test_urls_components_and_module_pages_are_checked_independently_of_metadata(self):
         for name, page, content, rejected in [
             ("absolute URL", "guide.mdx", "[link](https://identity.service.invalid/admin)", True),
@@ -398,6 +405,19 @@ class Scope(unittest.TestCase):
                 "disguised module",
                 "pages/reference/starlark/modules/http.mdx",
                 '<StarlarkMember signature="unreviewed.fn()">',
+                True,
+            ),
+            ("unreviewed root catalog row", "MODULES.md", "| `unreviewed` | Experimental |", True),
+            (
+                "unreviewed compact catalog row",
+                "pages/reference/starlark/catalog.mdx",
+                "|`unreviewed`|Experimental|",
+                True,
+            ),
+            (
+                "unreviewed spaced catalog row",
+                "pages/reference/starlark/catalog.mdx",
+                "\t|\t`unreviewed`\t|\tExperimental\t|  ",
                 True,
             ),
             ("unreviewed catalog row", "pages/reference/starlark/catalog.mdx", "| `unreviewed` | Experimental |", True),

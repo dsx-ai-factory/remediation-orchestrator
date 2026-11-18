@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/modulecatalog"
 	"github.com/dsx-ai-factory/remediation-orchestrator/docs/internal/starlarkreference"
@@ -24,11 +25,11 @@ func Run(extraModuleConfig string) {
 	outCatalog := flag.String("out-catalog", "", "output module catalog Markdown file")
 	catalogOnly := flag.Bool("catalog-only", false, "write catalog without constructing modules or reading a Starlark spec")
 	flag.Parse()
+	if root := os.Getenv("BUILD_WORKSPACE_DIRECTORY"); root != "" && *outCatalog != "" && !filepath.IsAbs(*outCatalog) {
+		*outCatalog = filepath.Join(root, *outCatalog)
+	}
 	writeCatalog := func() {
 		if *outCatalog != "" {
-			if root := os.Getenv("BUILD_WORKSPACE_DIRECTORY"); root != "" && !filepath.IsAbs(*outCatalog) {
-				*outCatalog = filepath.Join(root, *outCatalog)
-			}
 			entries, err := modulecatalog.Load()
 			if err != nil {
 				exitf("%v", err)
@@ -54,6 +55,24 @@ func Run(extraModuleConfig string) {
 	}
 	if *starlarkSpec == "" {
 		exitf("-starlark-spec is required")
+	}
+
+	if *outCatalog != "" {
+		catalogPath, err := filepath.Abs(*outCatalog)
+		if err != nil {
+			exitf("resolve catalog path: %v", err)
+		}
+		docsPath, err := filepath.Abs(*outDocsDir)
+		if err != nil {
+			exitf("resolve docs path: %v", err)
+		}
+		relative, err := filepath.Rel(docsPath, catalogPath)
+		if err != nil {
+			exitf("compare output paths: %v", err)
+		}
+		if relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			exitf("-out-catalog must be outside -out-docs-dir; choose another catalog path")
+		}
 	}
 
 	specData, err := os.ReadFile(*starlarkSpec)

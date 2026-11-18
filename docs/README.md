@@ -95,6 +95,8 @@ Update it when adding a registration to the catalog.
 both renderers. Put placeholders such as `{env:API_KEY}` in backtick code spans
 or fenced code blocks. Escape literal braces (`\{` and `\}`) and angle
 brackets (`&lt;` and `&gt;`) in prose; JSON strings need doubled backslashes.
+Use closed fenced blocks instead of indented code. Escape a paragraph-leading
+`import ` or `export ` when it is prose rather than a code example.
 
 After changing registrations or metadata, regenerate the root catalog and run
 the focused tests in addition to refreshing Fern below:

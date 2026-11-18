@@ -170,7 +170,10 @@ section records the approved RC tag, source SHA, and promotion-run URL. See
 SBOM generation uses an archive of the approved commit and must succeed before
 the stable tag is created. The release remains a draft until the SBOM upload
 succeeds. If upload or publication fails, rerun the workflow with the same RC
-to finish publishing the draft.
+to finish publishing the draft. The candidate must contain a regular `MODULES.md`
+file before a new stable tag is created. When retrying an older tag without that
+file, the catalog link uses the trusted workflow helper revision; it describes
+that revision rather than the older release.
 
 ## Which Version Should I Use?
 

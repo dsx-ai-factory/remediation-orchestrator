@@ -6,6 +6,7 @@ package modulecatalog
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,6 +41,11 @@ func TestRejectsInvalidMetadataAndRegistrationDrift(t *testing.T) {
 		name, data      string
 		names, families []string
 	}{
+		{"indented code", `[{"name":"llm","prerequisites":"    Set {env:API_KEY}."}]`, []string{"llm"}, nil},
+		{"unclosed code fence", "[{\"name\":\"llm\",\"prerequisites\":\"```toml\\nkey = 1\"}]", []string{"llm"}, nil},
+		{"empty unclosed code fence", "[{\"name\":\"llm\",\"prerequisites\":\"```\"}]", []string{"llm"}, nil},
+		{"import syntax", `[{"name":"llm","prerequisites":"import the report."}]`, []string{"llm"}, nil},
+		{"export syntax", `[{"name":"llm","prerequisites":"export the report."}]`, []string{"llm"}, nil},
 		{"unsafe prerequisites", `[{"name":"llm","prerequisites":"Set {env:API_KEY}."}]`, []string{"llm"}, nil},
 		{"unsafe guidance", `[{"name":"llm","guidance":"Use <token>."}]`, []string{"llm"}, nil},
 		{"unsafe setup", `[{"name":"llm","setup":"Set {env:API_KEY}."}]`, []string{"llm"}, nil},
@@ -135,10 +141,13 @@ func TestMetadataJSONRoundTripAndSharedNotice(t *testing.T) {
 	if err := json.Unmarshal(data, &restored); err != nil {
 		t.Fatal(err)
 	}
+	if !slices.Equal(entries, restored) {
+		t.Fatal("catalog fields changed during JSON round trip")
+	}
 	for _, name := range []string{"runbooks", "insights", "datainsight"} {
 		entry, _ := Lookup(restored, name)
 		notice := Notice(entry)
-		if entry.Lifecycle != Deprecated || !strings.Contains(Markdown(restored), notice) || !strings.Contains(notice, "Retained as an implementation reference for future replacement modules.") || !strings.Contains(notice, "No removal release is scheduled.") {
+		if entry.Lifecycle != Deprecated || !strings.Contains(Markdown(restored), entry.Guidance) || !strings.Contains(notice, "Retained as an implementation reference for future replacement modules.") || !strings.Contains(notice, "No removal release is scheduled.") {
 			t.Errorf("%s catalog entry lost shared deprecation guidance", name)
 		}
 	}
@@ -149,6 +158,12 @@ var catalogRunfilePath string
 func TestMDXSafeMarkdownPreservesExamples(t *testing.T) {
 	for _, value := range []string{
 		"Use `{env:API_KEY}` and **configure** [the service](https://example.org).",
+		"You can export the report or import a configuration.",
+		" export the report.",
+		"- export the report.",
+		"> export the report.",
+		"export\tthe report.",
+		"```\n```",
 		"```toml\nkey = \"{env:API_KEY}\"\n```",
 		`Set \{env:API_KEY\} and &lt;token&gt;.`,
 	} {
@@ -162,6 +177,22 @@ func TestMDXSafeMarkdownPreservesExamples(t *testing.T) {
 		}
 		if !strings.Contains(Markdown(entries), value) || !strings.Contains(Notice(entries[0]), value) {
 			t.Fatalf("lost Markdown: %s", value)
+		}
+	}
+}
+
+func TestCatalogHeadingDepthPreservesCodeExamples(t *testing.T) {
+	example := "```sh\n### Restart the service\n```"
+	entry := Entry{Name: "example", Lifecycle: Experimental, Prerequisites: example, Setup: "Configure the service."}
+	page := Markdown([]Entry{entry})
+	for _, want := range []string{"### example", "#### Prerequisites", "#### Setup", example} {
+		if !strings.Contains(page, want) {
+			t.Errorf("catalog missing %q", want)
+		}
+	}
+	for _, want := range []string{"### Prerequisites", "### Setup", example} {
+		if !strings.Contains(Notice(entry), want) {
+			t.Errorf("notice missing %q", want)
 		}
 	}
 }

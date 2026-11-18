@@ -120,7 +120,7 @@ jobs:
             Interfaces, configuration, and behavior may change incompatibly.
             Modules inherit Experimental unless they declare a lifecycle override.
             Review effective lifecycles and prerequisites in
-            [the module catalog](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/${{ steps.release.outputs.tag }}/MODULES.md).
+            [the module catalog](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/${{ steps.release.outputs.catalog_ref }}/MODULES.md).
             A stable release tag does not promote Experimental modules to Stable.
 
             ### Promotion

@@ -151,15 +151,29 @@ func Parse(data []byte, names, families []string) ([]Entry, error) {
 
 // validateMarkdown keeps shared Markdown literal in both MDX renderers.
 func validateMarkdown(value string) error {
-	source := []byte(value)
+	// Appended prose exposes fences that would consume the next generated section.
+	source := []byte(value + "\n\nmodule-catalog-field-boundary\n")
 	tree := goldmark.DefaultParser().Parse(text.NewReader(source))
 	return ast.Walk(tree, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
 		switch node := node.(type) {
-		case *ast.CodeSpan, *ast.CodeBlock, *ast.FencedCodeBlock:
+		case *ast.CodeSpan:
 			return ast.WalkSkipChildren, nil
+		case *ast.CodeBlock:
+			return ast.WalkStop, fmt.Errorf("use fenced code blocks instead of indented code for MDX")
+		case *ast.FencedCodeBlock:
+			if lines := node.Lines(); lines.Len() > 0 && lines.At(lines.Len()-1).Stop > len(value) {
+				return ast.WalkStop, fmt.Errorf("close code fences before the metadata field ends")
+			}
+			return ast.WalkSkipChildren, nil
+		case *ast.Paragraph:
+			start := node.Lines().At(0).Start
+			if (start == 0 || source[start-1] == '\n') &&
+				(strings.HasPrefix(string(source[start:]), "import ") || strings.HasPrefix(string(source[start:]), "export ")) {
+				return ast.WalkStop, fmt.Errorf("escape paragraph-leading import or export for MDX")
+			}
 		case *ast.RawHTML, *ast.HTMLBlock, *ast.AutoLink:
 			return ast.WalkStop, fmt.Errorf("use Markdown links and escape prose angle brackets for MDX")
 		case *ast.Text:
@@ -204,15 +218,19 @@ func lookup(entries []Entry, name string, exactRegistrations []string) (Entry, b
 }
 
 func Notice(entry Entry) string {
+	return notice(entry, "###")
+}
+
+func notice(entry Entry, heading string) string {
 	text := "**" + string(entry.Lifecycle) + ".** " + entry.Lifecycle.Description()
 	if entry.Guidance != "" {
 		text += "\n\n" + entry.Guidance
 	}
 	if entry.Prerequisites != "" {
-		text += "\n\n### Prerequisites\n\n" + entry.Prerequisites
+		text += "\n\n" + heading + " Prerequisites\n\n" + entry.Prerequisites
 	}
 	if entry.Setup != "" {
-		text += "\n\n### Setup\n\n" + entry.Setup
+		text += "\n\n" + heading + " Setup\n\n" + entry.Setup
 	}
 	return text + "\n\n"
 }
@@ -243,7 +261,7 @@ func Markdown(entries []Entry) string {
 		if entry.Family {
 			name += " (named instances)"
 		}
-		fmt.Fprintf(&b, "### %s\n\n%s", name, strings.ReplaceAll(Notice(entry), "\n### ", "\n#### "))
+		fmt.Fprintf(&b, "### %s\n\n%s", name, notice(entry, "####"))
 	}
 	return b.String()
 }

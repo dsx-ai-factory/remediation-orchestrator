@@ -196,11 +196,21 @@ def promote(api, tag, expected_sha):
     version, sha = selected["version"], selected["sha"]
     if not expected_sha or sha != expected_sha:
         raise ValueError("candidate changed after it was selected for promotion")
-    # Release notes link to the catalog at the approved revision.
-    git("cat-file", "-e", f"{sha}:MODULES.md")
     stable = "v" + version
+    catalog_ref = sha
+    entry = git("ls-tree", sha, "--", "MODULES.md").split()
+    if not entry or entry[0] not in {"100644", "100755"}:
+        if not api.ref("tags/" + stable):
+            raise ValueError("release candidate must contain a regular MODULES.md file")
+        # Old tags stay fixed; retry notes link to the trusted helper revision.
+        catalog_ref = git("rev-parse", "HEAD")
+        entry = git("ls-tree", catalog_ref, "--", "MODULES.md").split()
+        if not entry or entry[0] not in {"100644", "100755"}:
+            raise ValueError("trusted workflow revision must contain a regular MODULES.md file")
     api.ensure_ref("tags/" + stable, sha)
-    return prepare(api, stable)
+    result = prepare(api, stable)
+    result["catalog_ref"] = catalog_ref
+    return result
 
 
 def candidate(api, branch, sha):
