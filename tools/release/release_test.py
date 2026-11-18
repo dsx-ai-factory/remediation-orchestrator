@@ -158,6 +158,15 @@ class ReleaseNotesTest(unittest.TestCase):
             release.promote(self.api, tag, sha)
         self.assertEqual(self.api.requests, [])
 
+    def test_note_whitespace_is_preserved_in_loader_and_body(self):
+        release.git("config", "core.autocrlf", "false")
+        notes = "    example --command\r\n\r\nReviewed text with a hard break.  \r\n \t\r\n"
+        tag, sha = self.candidate(notes=notes)
+        self.assertEqual(release.custom_notes("1.2.0", sha), notes)
+        result = release.release_notes(self.api, tag, sha, "body.md")
+        body = Path(result["body_path"]).read_bytes()
+        self.assertTrue(body.endswith(b"\n\n" + notes.encode("utf-8") + b"\n"))
+
     def test_unreadable_revision_fails(self):
         self.candidate(notes=None)
         with self.assertRaises(subprocess.CalledProcessError):

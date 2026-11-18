@@ -191,8 +191,8 @@ def custom_notes(version, sha, *, required=True):
         return None
     if entry.split()[0] not in ("100644", "100755") or entry.split()[1] != "blob":
         raise ValueError(f"{path} must be a regular Markdown file")
-    notes = git("show", f"{sha}:{path}")
-    if not notes:
+    notes = subprocess.run(["git", "show", f"{sha}:{path}"], check=True, capture_output=True).stdout.decode("utf-8")
+    if not notes.strip():
         raise ValueError(f"{path} must not be empty")
     return notes
 
