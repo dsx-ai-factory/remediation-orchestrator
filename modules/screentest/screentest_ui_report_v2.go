@@ -20,6 +20,11 @@ func (m *Module) handleScreenTestReportV2(w http.ResponseWriter, r *http.Request
 		http.Error(w, "runID is required", http.StatusBadRequest)
 		return
 	}
+	scoped := router.RequestWithTenantQuery(r)
+	if scoped.URL.RawQuery != r.URL.RawQuery {
+		http.Redirect(w, r, scoped.URL.RequestURI(), http.StatusTemporaryRedirect)
+		return
+	}
 	run, err := m.screenTestRunInWorkflow(r.Context(), workflowID, runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		htmlutil.WriteNotFound(w, r, "Screen test execution not found")
@@ -28,11 +33,6 @@ func (m *Module) handleScreenTestReportV2(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		m.logger.ErrorContext(r.Context(), "failed to read screen test execution", "error", err, "workflow_id", workflowID, "run_id", runID)
 		htmlutil.WriteInternalServerError(w, r, "Failed to read screen test execution")
-		return
-	}
-	scoped := router.RequestWithTenantQuery(r)
-	if scoped.URL.RawQuery != r.URL.RawQuery {
-		http.Redirect(w, r, scoped.URL.RequestURI(), http.StatusTemporaryRedirect)
 		return
 	}
 	m.renderScreenTestReportV2(w, r, run)

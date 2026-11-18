@@ -14,8 +14,8 @@ export type StoredHeaderFacts = {
     sourceCount: number
     // Null when no group recorded a hostname, so the page never claims 0.
     nodeCount: number | null
-    // True when some group or source recorded no membership, so nodeCount is
-    // a floor.
+    // True when some group or source recorded no membership, or a phase of a
+    // finished execution recorded no groups, so nodeCount is a floor.
     partialNodes: boolean
     schemas: string[]
     verdict: StoredVerdict
@@ -59,6 +59,7 @@ export function storedHeaderFacts(overview: V2Overview): StoredHeaderFacts {
             return source.schema_version
         })
     )
+    const pending = ['NOT_STARTED', 'RUNNING'].includes(overview.status)
     return {
         passed,
         total,
@@ -68,7 +69,11 @@ export function storedHeaderFacts(overview: V2Overview): StoredHeaderFacts {
             members.partial ||
             overview.sources.some((source) => {
                 return source.group_key === null
-            }),
+            }) ||
+            (!pending &&
+                overview.phases.some((phase) => {
+                    return phase.groups.length === 0
+                })),
         schemas: [...schemas].sort(),
         verdict: storedVerdict(overview.sources.length, attention),
     }

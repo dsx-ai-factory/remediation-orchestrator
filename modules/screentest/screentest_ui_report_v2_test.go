@@ -75,8 +75,8 @@ func TestHandleScreenTestReportV2(t *testing.T) {
 			wantBody: []string{"Something went wrong.", "Failed to read screen test execution"}, notBody: []string{"screen-test-report-bootstrap"},
 		},
 		{
-			name: "missing tenant redirects to the tenant-scoped URL", workflowID: "report-v2-wf", query: "runID=" + runID,
-			tenantInContext: true, wantStatus: http.StatusTemporaryRedirect,
+			name: "missing tenant redirects to the tenant-scoped URL before the run is read", workflowID: "report-v2-wf", query: "runID=" + runID,
+			tenantInContext: true, cancelled: true, wantStatus: http.StatusTemporaryRedirect,
 			wantLocation: "/screen-test/report-v2/report-v2-wf?runID=" + runID + "&tenant=default",
 		},
 		{
