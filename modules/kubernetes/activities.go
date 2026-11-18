@@ -6,6 +6,9 @@ package kubernetes
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -193,6 +197,7 @@ func (a *Activities) executeOnNode(ctx context.Context, args executeOnNodeArgs) 
 
 	// Generate a deterministic pod name based on workflow run ID for idempotency.
 	// This ensures that retries find the same pod instead of creating duplicates.
+	// The prefix is live state: a retry must compute the name a running pod already has.
 	podName := fmt.Sprintf("maestro-exec-%s", activityInfo.WorkflowExecution.RunID)
 
 	// Check if user timeout has expired (based on when the activity was first scheduled, not this attempt)
@@ -309,11 +314,15 @@ var podEnvVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Names go into shell export lines unquoted, so a bad name could run code or change a command's
 // options. A NUL byte ends a C string, so the shell would silently cut the value short.
-// Same contract as prepareBashEnvironment in sdk/sshexec.
+// Same contract as prepareBashEnvironment in sdk/sshexec. The two exec bookkeeping names are
+// reserved: a caller overwriting the tag or the stored pid could redirect or disarm the kill.
 func validatePodEnv(env map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		if !podEnvVarName.MatchString(name) {
 			return fmt.Errorf("invalid environment variable name %q", name)
+		}
+		if name == execTagEnvName || name == execPidEnvName {
+			return fmt.Errorf("environment variable name %q is reserved for the exec transport", name)
 		}
 		if strings.IndexByte(env[name], 0) >= 0 {
 			return fmt.Errorf("environment variable %q contains NUL", name)
@@ -1962,13 +1971,199 @@ type (
 		Env       map[string]string
 		Container string
 		Timeout   time.Duration
+		// When true, every kill this call issues (the timeout kill, the retry sweep, the
+		// failure cleanup) signals only the command and spares what it spawned. A detached
+		// submit needs this so the run it started keeps going.
+		KeepDescendantsAlive bool
 	}
 	execInPodResult struct {
 		ExitCode int
 		Stdout   string
 		Stderr   string
+		// The stream was cut at the output cap; the tail is lost, not pending.
+		StdoutTruncated bool
+		StderrTruncated bool
 	}
 )
+
+// execAttemptTag returns a unique name for one attempt's command. It is computed from
+// Temporal ids alone, so a later attempt or the timeout path can compute the same name
+// without storing it. It is hashed so the raw ids do not appear in process listings.
+func execAttemptTag(info activity.Info) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%s|%d",
+		info.WorkflowExecution.RunID, info.ActivityID, info.Attempt))
+	return "nro-exec-" + hex.EncodeToString(sum[:8])
+}
+
+// The wrapper exports these two variables before the command starts, and every child
+// inherits them. EXEC_IN_POD_TAG marks a process as belonging to this attempt. EXEC_IN_POD_PID
+// holds the command's pid, so the kill can tell the command apart from its children and from
+// a run the command detached. Group leadership cannot do that, because a detached run also
+// leads its own group. validatePodEnv rejects caller env using these names.
+const (
+	execTagEnvName = "EXEC_IN_POD_TAG"
+	execPidEnvName = "EXEC_IN_POD_PID"
+)
+
+// killablePodStdin builds the script the inner shell runs. The shell stores its own pid in
+// EXEC_IN_POD_PID, then podEnvScript's exec replaces the shell with the command. exec keeps
+// the pid, so only in the command's environment does the stored pid equal the real pid.
+// Children inherit the stored value but have different pids, so the kill can pick out the
+// command with that one comparison and no file in the pod. Two known limits: the kill cannot
+// find a command that clears its own environment, and after the command dies the kernel can
+// assign its old pid to a new process under a spared descendant.
+func killablePodStdin(cmd []string, env map[string]string) string {
+	return "export " + execPidEnvName + "=$$\n" + podEnvScript(cmd, env)
+}
+
+// killablePodWrapper is the exec argv. It exports the attempt tag, so the command and every
+// child inherit it and a later kill can read it from /proc/<pid>/environ. The tag also sits
+// in this wrapper's own command line, which covers the time before the inner shell starts.
+// The wrapper then runs the stdin shell under setsid when the image has it, so the command
+// gets its own process group and one group kill takes the command and its children. The
+// wrapper itself must not read stdin: a shell reading a script from a pipe may read ahead
+// (dash does) and consume input meant for the inner shell.
+//
+// setsid must stay a waited child, never "exec setsid". setsid(1) forks and exits 0 when its
+// own process leads a group. As a child of the wrapper it is not a leader, so it does not
+// fork. With "exec setsid" it would replace the wrapper, which does lead a group (a container
+// exec always does), so it would fork, exit 0, and end the stream while the command keeps
+// running.
+func killablePodWrapper(tag string) []string {
+	return []string{
+		"/bin/sh", "-c",
+		fmt.Sprintf(`export %s=%s; if command -v setsid >/dev/null 2>&1; then setsid /bin/sh -s; exit $?; fi; exec /bin/sh -s`,
+			execTagEnvName, shellquote.Quote(tag)),
+	}
+}
+
+// execKillerMarker appears in the command line of every kill script and of every grep the
+// script runs. The kill skips processes whose command line contains it, so two kills running
+// at the same time never target each other.
+const execKillerMarker = "nro-exec-killer"
+
+// killTaggedProcessesScript finds our processes by reading /proc and matching the tag in
+// each process's environment or command line. It reads and writes no files in the pod. The
+// script's own comments explain each step.
+//
+//go:embed kill_tagged_processes.sh
+var killTaggedProcessesScript string
+
+// killPodCommand builds the exec argv for the kill. All variable input is passed as
+// arguments, never inserted into the script text, so the script stays one fixed, lintable
+// shell program. graceSeconds is the wait between TERM and KILL, a parameter so tests do not
+// wait the production ten seconds.
+func killPodCommand(tags []string, keepDescendantsAlive bool, graceSeconds int) []string {
+	return append([]string{
+		"/bin/sh", "-c", killTaggedProcessesScript, "sh",
+		strconv.FormatBool(keepDescendantsAlive), strconv.Itoa(graceSeconds), execPidEnvName,
+	}, tags...)
+}
+
+// execKillGraceSeconds is how long a TERM gets before the KILL escalation.
+const execKillGraceSeconds = 10
+
+// cappedBuffer stops keeping bytes past the result payload cap at write time, so a command
+// that streams gigabytes cannot grow the worker's memory before the cap applies. The flag is
+// the caller's only sign the tail is gone.
+type cappedBuffer struct {
+	buf       bytes.Buffer
+	truncated bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if room := defaultMaxLogBytes - b.buf.Len(); room < len(p) {
+		b.truncated = true
+		if room > 0 {
+			b.buf.Write(p[:room])
+		}
+		return len(p), nil
+	}
+	return b.buf.Write(p)
+}
+
+// expiredUserDeadline says the user timeout fired. After expiry, any stream error counts as
+// the timeout (the transport hides the real cause behind i/o timeouts); the clock check only
+// keeps the activity's own StartToClose deadline from being mislabelled a user timeout.
+func expiredUserDeadline(ctx context.Context, err error, userDeadline time.Time) bool {
+	if userDeadline.IsZero() || time.Now().Before(userDeadline) {
+		return false
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded)
+}
+
+// killPodExec runs the kill script with one short exec in the container. It is best effort:
+// if the pod is gone, nothing is running, so that counts as success. If the script ran and a
+// target survived, the script exits non-zero and the failure is logged. The heartbeat covers
+// the kill's one minute budget, which can otherwise exceed the heartbeat timeout when the
+// kill runs right after a lost stream.
+func (a *Activities) killPodExec(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, tags []string) {
+	activity.RecordHeartbeat(ctx, fmt.Sprintf("killing %d exec tag(s) in %s", len(tags), args.PodName))
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+
+	req := clientset.CoreV1().RESTClient().Post().
+		Resource("pods").
+		Name(args.PodName).
+		Namespace(args.Namespace).
+		SubResource("exec").
+		VersionedParams(&coreV1.PodExecOptions{
+			Container: args.Container,
+			Command:   killPodCommand(tags, args.KeepDescendantsAlive, execKillGraceSeconds),
+			Stdout:    true,
+			Stderr:    true,
+		}, scheme.ParameterCodec)
+
+	executor, err := remotecommand.NewSPDYExecutor(restCfg, "POST", req.URL())
+	var stderr bytes.Buffer
+	if err == nil {
+		var stdout bytes.Buffer
+		err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr})
+	}
+	// A pod that refuses the exec runs nothing, so there is nothing to report.
+	if err != nil && !commandNeverStarted(err) {
+		activity.GetLogger(ctx).Warn("kill in pod failed; could not confirm the command stopped",
+			"pod", args.PodName, "stderr", truncateFailureReason(stderr.String()), "error", err)
+	}
+}
+
+// maxSweptPriorAttempts caps how many earlier attempts one sweep names. The tags travel in
+// the exec URL, and the default retry policy allows hundreds of attempts. A command older
+// than this many attempts already survived that many sweeps, so the kill path is broken and
+// one more tag would not help.
+const maxSweptPriorAttempts = 16
+
+// killPriorAttempts kills commands that earlier attempts may have left running. A command
+// keeps running after its stream is lost, and only its own attempt would have killed it. The
+// recent attempts' tags are recomputed from Temporal state and sent in one exec. An attempt
+// that never started a command matches nothing, which is fine.
+func (a *Activities) killPriorAttempts(ctx context.Context, restCfg *rest.Config, clientset kubernetes.Interface, args execInPodArgs, info activity.Info) {
+	first := int32(1)
+	if info.Attempt-first > maxSweptPriorAttempts {
+		first = info.Attempt - maxSweptPriorAttempts
+	}
+	tags := make([]string, 0, info.Attempt-first)
+	for attempt := first; attempt < info.Attempt; attempt++ {
+		prior := info
+		prior.Attempt = attempt
+		tags = append(tags, execAttemptTag(prior))
+	}
+	if len(tags) == 0 {
+		return
+	}
+	a.killPodExec(ctx, restCfg, clientset, args, tags)
+}
+
+// commandNeverStarted reports that the exec failed before the connection upgraded, so no
+// command ran in the pod and there is nothing to kill. The SPDY round tripper returns a
+// refused upgrade as a plain "unable to upgrade connection" error with no error type to
+// check, so the string match is the only test available. Upstream's own IsHTTPSProxyError
+// does the same.
+func commandNeverStarted(err error) bool {
+	var status *k8serrors.StatusError
+	return errors.As(err, &status) ||
+		strings.Contains(err.Error(), "unable to upgrade connection")
+}
 
 // execInPod runs a command inside an existing running pod using the Kubernetes exec API.
 // Supports a user-specified timeout and sends heartbeats to Temporal for long-running commands.
@@ -1989,23 +2184,12 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 			nil)
 	}
 
-	// Check if user timeout has expired across retries
-	if args.Timeout > 0 && time.Since(activityInfo.ScheduledTime) > args.Timeout {
-		return nil, temporal.NewNonRetryableApplicationError(
-			"user timeout expired",
-			nonRetryableErrorTypeUserTimeout,
-			fmt.Errorf("exec timed out after %v", args.Timeout))
+	if args.Container == "" {
+		args.Container = defaultExecutorContainerName
 	}
 
-	// Apply remaining user timeout as context deadline
-	if args.Timeout > 0 {
-		remaining := args.Timeout - time.Since(activityInfo.ScheduledTime)
-		if remaining > 0 {
-			var cancel context.CancelFunc
-			ctx, cancel = context.WithTimeout(ctx, remaining)
-			defer cancel()
-		}
-	}
+	// The kill must outlive the deadline that triggers it, so it runs on the pre-timeout context.
+	killCtx := context.WithoutCancel(ctx)
 
 	restCfg, err := a.restConfigForContext(args.ClusterName)
 	if err != nil {
@@ -2016,6 +2200,33 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 	if err != nil {
 		return nil, fmt.Errorf("couldn't get clientset: %w", err)
 	}
+
+	// Check if user timeout has expired across retries
+	if args.Timeout > 0 && time.Since(activityInfo.ScheduledTime) > args.Timeout {
+		// Best effort: an earlier attempt's command may still run, and no later attempt comes.
+		a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
+		return nil, temporal.NewNonRetryableApplicationError(
+			"user timeout expired",
+			nonRetryableErrorTypeUserTimeout,
+			fmt.Errorf("exec timed out after %v", args.Timeout))
+	}
+
+	// Apply remaining user timeout as context deadline. The deadline is kept so the error path
+	// can tell the user timeout from the activity's own StartToClose deadline.
+	var userDeadline time.Time
+	if args.Timeout > 0 {
+		remaining := args.Timeout - time.Since(activityInfo.ScheduledTime)
+		if remaining > 0 {
+			userDeadline = time.Now().Add(remaining)
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, userDeadline)
+			defer cancel()
+		}
+	}
+
+	// A retry means the previous attempt lost its stream, not that its command stopped. An old
+	// copy never survives into a retry.
+	a.killPriorAttempts(killCtx, restCfg, clientset, args, activityInfo)
 
 	// Validate timeout against the pod's remaining lifetime (first attempt only)
 	if args.Timeout > 0 && activityInfo.Attempt == 1 {
@@ -2035,17 +2246,12 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		}
 	}
 
-	cmd := podShellCommand(args.Command, args.Args)
-	var stdin *strings.Reader
-	if len(env) > 0 {
-		stdin = strings.NewReader(podEnvScript(cmd, env))
-		cmd = []string{"/bin/sh", "-s"}
-	}
-
-	container := args.Container
-	if container == "" {
-		container = defaultExecutorContainerName
-	}
+	// The wrapper tags the command so the deadline and every retry can kill a copy left
+	// running after a lost stream. The env exports and the command travel on stdin, so secret
+	// values stay out of the exec URL.
+	tag := execAttemptTag(activityInfo)
+	stdin := strings.NewReader(killablePodStdin(podShellCommand(args.Command, args.Args), env))
+	cmd := killablePodWrapper(tag)
 
 	req := clientset.CoreV1().RESTClient().Post().
 		Resource("pods").
@@ -2053,9 +2259,9 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		Namespace(args.Namespace).
 		SubResource("exec").
 		VersionedParams(&coreV1.PodExecOptions{
-			Container: container,
+			Container: args.Container,
 			Command:   cmd,
-			Stdin:     stdin != nil,
+			Stdin:     true,
 			Stdout:    true,
 			Stderr:    true,
 		}, scheme.ParameterCodec)
@@ -2081,38 +2287,43 @@ func (a *Activities) execInPod(ctx context.Context, args execInPodArgs) (*execIn
 		}
 	}()
 
-	var stdout, stderr bytes.Buffer
-	streamOpts := remotecommand.StreamOptions{Stdout: &stdout, Stderr: &stderr}
-	if stdin != nil {
-		streamOpts.Stdin = stdin
-	}
-	err = executor.StreamWithContext(ctx, streamOpts)
-
-	stdoutStr := stdout.String()
-	if len(stdoutStr) > defaultMaxLogBytes {
-		stdoutStr = stdoutStr[:defaultMaxLogBytes]
-	}
-	stderrStr := stderr.String()
-	if len(stderrStr) > defaultMaxLogBytes {
-		stderrStr = stderrStr[:defaultMaxLogBytes]
-	}
+	var stdout, stderr cappedBuffer
+	err = executor.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: &stdout, Stderr: &stderr})
 
 	result := &execInPodResult{
-		Stdout: stdoutStr,
-		Stderr: stderrStr,
+		Stdout: stdout.buf.String(), StdoutTruncated: stdout.truncated,
+		Stderr: stderr.buf.String(), StderrTruncated: stderr.truncated,
 	}
 
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) && args.Timeout > 0 {
+		var codeErr executil.CodeExitError
+		switch {
+		case errors.As(err, &codeErr):
+			// A real exit code always wins over a deadline that raced the command's end.
+			result.ExitCode = codeErr.Code
+			return result, nil
+		case expiredUserDeadline(ctx, err, userDeadline):
+			if !commandNeverStarted(err) {
+				a.killPodExec(killCtx, restCfg, clientset, args, []string{tag})
+			}
+			if result.Stdout != "" || result.Stderr != "" {
+				// The output goes to the log, not the error. ssh.bash's timeout error carries
+				// no output, and error text lands in workflow history, which is kept.
+				activity.GetLogger(ctx).Warn("exec output at user timeout",
+					"pod", args.PodName,
+					"stdout", truncateFailureReason(result.Stdout),
+					"stderr", truncateFailureReason(result.Stderr))
+			}
 			return nil, temporal.NewNonRetryableApplicationError(
 				"user timeout expired during exec",
 				nonRetryableErrorTypeUserTimeout,
 				fmt.Errorf("exec timed out after %v", args.Timeout))
 		}
-		var codeErr executil.CodeExitError
-		if errors.As(err, &codeErr) {
-			result.ExitCode = codeErr.Code
-			return result, nil
+		// Any other failed stream may be terminal (bounded attempts, cancellation), so nothing
+		// may outlive this attempt on trust that a retry will sweep it — unless the stream
+		// never upgraded, in which case no command ran and there is nothing to kill.
+		if !commandNeverStarted(err) {
+			a.killPodExec(killCtx, restCfg, clientset, args, []string{tag})
 		}
 		return nil, fmt.Errorf("exec failed: %w", err)
 	}

@@ -16,3 +16,8 @@ sdk/htmlutil/templates/table.html
 
 # The NICo REST generator owns this catalog's deterministic JSON formatting.
 modules/nico/rest/gen/catalog_generated.json
+
+# The canonical sources and docsync own these generated Fern files.
+fern/pages/
+fern/index.yml
+fern/apis/rest/openapi/
