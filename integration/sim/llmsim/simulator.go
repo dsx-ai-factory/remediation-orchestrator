@@ -154,59 +154,9 @@ default_model = "test-model"`, address)
 	return address, nil
 }
 
-// Stop stops the simulator
-func (s *LLMSimulator) Stop() error {
-	if s.server != nil {
-		return s.server.Close()
-	}
-	return nil
-}
-
 // GetModuleConfig returns the module configuration for connecting to this simulator
 func (s *LLMSimulator) GetModuleConfig() string {
 	return s.moduleConfig
-}
-
-// SetModuleConfig allows customizing the module configuration
-func (s *LLMSimulator) SetModuleConfig(config string) {
-	s.moduleConfig = config
-}
-
-// Reset resets the provider state (only works for sequential provider)
-func (s *LLMSimulator) Reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.models = nil
-	if sp, ok := s.provider.(*sequentialProvider); ok {
-		sp.callIndex = 0
-	}
-}
-
-// GetCallCount returns how many times the LLM has been called (only works for sequential provider)
-func (s *LLMSimulator) GetCallCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if sp, ok := s.provider.(*sequentialProvider); ok {
-		return sp.callIndex
-	}
-	return 0
-}
-
-// GetModels returns observed model IDs without retaining request payloads.
-func (s *LLMSimulator) GetModels() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	return append([]string(nil), s.models...)
-}
-
-// AddResponse adds a new response to the sequence (only works for sequential provider)
-func (s *LLMSimulator) AddResponse(response string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if sp, ok := s.provider.(*sequentialProvider); ok {
-		sp.responses = append(sp.responses, response)
-	}
 }
 
 // --- Sequential Provider ---
@@ -299,30 +249,4 @@ func (p *labeledProvider) extractLabel(req LLMRequest) string {
 		}
 	}
 	return ""
-}
-
-// --- Response Helpers ---
-
-// WithChoiceResponse creates a response that will result in a valid choice
-func WithChoiceResponse(choice, description, reasoning string) string {
-	return fmt.Sprintf(`{"starlark_code": "choose('%s', '%s')", "reasoning": "%s"}`,
-		choice, description, reasoning)
-}
-
-// WithCodeResponse creates a response that will result in code execution (no choice)
-func WithCodeResponse(code, reasoning string) string {
-	return fmt.Sprintf(`{"starlark_code": "%s", "reasoning": "%s"}`,
-		code, reasoning)
-}
-
-// WithInvalidChoiceResponse creates a response with an invalid choice for testing
-func WithInvalidChoiceResponse(invalidChoice, reasoning string) string {
-	return fmt.Sprintf(`{"starlark_code": "choose('%s', 'Invalid choice test')", "reasoning": "%s"}`,
-		invalidChoice, reasoning)
-}
-
-// WithPythonSyntaxResponse creates a response with Python syntax for testing validation
-func WithPythonSyntaxResponse(pythonCode, reasoning string) string {
-	return fmt.Sprintf(`{"starlark_code": "%s", "reasoning": "%s"}`,
-		pythonCode, reasoning)
 }

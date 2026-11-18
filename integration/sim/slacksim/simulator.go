@@ -70,7 +70,3 @@ default = "http://%[1]v/ok"
 func (s *SlackSimulator) incrementMessageCount() {
 	s.messageCount.Add(1)
 }
-
-func (s *SlackSimulator) GetSlackSimMessageCount() int {
-	return int(s.messageCount.Load())
-}

@@ -6,8 +6,6 @@ package integration
 import (
 	"net/http"
 	"testing"
-
-	"github.com/dsx-ai-factory/remediation-orchestrator/testenv"
 )
 
 // LocalSimulator is the original interface, primarily for HTTP-based simulators.
@@ -38,18 +36,4 @@ type ManagedSimulator interface {
 	// - configSnippet: The TOML configuration string for that module.
 	// - error: If any error occurs.
 	GetModuleConfigSnippet(address string) (moduleBasename string, configSnippet string, err error)
-}
-
-// LaunchSimulator remains for backward compatibility with the old LocalSimulator interface.
-func LaunchSimulator(t *testing.T, local LocalSimulator) (string, error) {
-	address, closeServer, err := testenv.StartHTTP(t.Context(), local)
-	if err != nil {
-		return "", err
-	}
-	t.Cleanup(func() {
-		if closeErr := closeServer(); closeErr != nil {
-			t.Error(closeErr)
-		}
-	})
-	return address, nil
 }
