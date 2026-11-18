@@ -48,7 +48,6 @@ type TestEnvironment struct {
 	ctx              context.Context
 	logger           *slog.Logger
 	clusterID        string
-	datacenterID     string
 	runtimeBuilder   scriptworkflow.RuntimeBuilder
 	tenantConfigTOML string
 }
@@ -159,7 +158,6 @@ func NewTestEnvironment(t *testing.T, opts ...TestOption) *TestEnvironment {
 	// Test cleanup callbacks may still use the environment before env.Cleanup runs.
 	inner, err := testenv.New(context.Background(), env.logger, cfg,
 		testenv.WithClusterIDTestOption(env.clusterID),
-		testenv.WithDatacenterIDTestOption(env.datacenterID),
 	)
 	if err != nil {
 		t.Fatalf("initialize test environment: %v", err)
