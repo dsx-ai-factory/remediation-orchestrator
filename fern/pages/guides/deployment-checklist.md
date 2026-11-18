@@ -162,9 +162,10 @@ API in the selected namespace.
 
 ## 3. Set the runtime environment
 
-Module configuration lives in a TOML file set by `MAESTRO_CONFIG_FILE` (default
-`config_files/local_config.toml`). It is reloaded on every start and replaces
-edits made in the UI.
+Module configuration for the default tenant lives in a TOML file set by
+`--config` or `MAESTRO_CONFIG_FILE` (default `config_files/local_config.toml`);
+`--config` wins when both are set. On every start, a nonempty file replaces the
+default tenant's configuration, including edits made in the UI.
 
 Set these environment variables:
 
