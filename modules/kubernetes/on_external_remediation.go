@@ -216,12 +216,11 @@ func (a *Activities) triggerOnExternalRemediationWorkflow(ctx context.Context, a
 			},
 			true,
 		)
-		// ExtRR identity must remain tied to this request across polls. Copy the
-		// shared definition so other entrypoints retain their custom ID function.
+		// Replacing a custom ID would bypass retained executions under the old
+		// ID and allow duplicate remediation, including during mixed-version rollout.
 		if req.Workflow != nil && req.Workflow.IDFn != nil {
-			wf := *req.Workflow
-			wf.IDFn = nil
-			req.Workflow = &wf
+			errs = append(errs, fmt.Errorf("couldn't launch for ExtRR %s: custom workflow_id is not supported for on_external_remediation; stop old dispatchers and reconcile prior executions before removing workflow_id", extrr.Name))
+			continue
 		}
 		req.Options = append(req.Options,
 			core.WithWorkflowIDReusePolicy(enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE),

@@ -214,7 +214,7 @@ func TestExternalRemediationDispatchThroughCore(t *testing.T) {
 		startErr error
 	}{
 		{name: "generated IDs"},
-		{name: "custom ID overridden", customID: true},
+		{name: "custom ID cutover blocked", customID: true},
 		{name: "start failure", startErr: serviceerror.NewUnavailable("Temporal start unavailable")},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -248,7 +248,7 @@ func TestExternalRemediationDispatchThroughCore(t *testing.T) {
 				{"repeated poll", "tenant-a", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", true},
 				{"independent tenant", "tenant-b", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", false},
 			}
-			if scenario.startErr != nil {
+			if scenario.startErr != nil || scenario.customID {
 				polls = polls[:1]
 			}
 			var starts []client.StartWorkflowOptions
@@ -264,13 +264,20 @@ func TestExternalRemediationDispatchThroughCore(t *testing.T) {
 							}, nil).Once()
 							continue
 						}
-						tc.On("DescribeWorkflowExecution", mock.Anything, physicalID, "").Return(nil, serviceerror.NewNotFound("workflow not found")).Once()
+						describe := tc.On("DescribeWorkflowExecution", mock.Anything, physicalID, "").Return(nil, serviceerror.NewNotFound("workflow not found"))
 						var startErr error
 						if i == 0 {
 							startErr = scenario.startErr
 						}
-						tc.On("ExecuteWorkflow", mock.Anything, mock.MatchedBy(func(opts client.StartWorkflowOptions) bool { return opts.ID == physicalID }), core.ScriptWorkflowName, mock.Anything).
-							Run(func(args mock.Arguments) { starts = append(starts, args.Get(1).(client.StartWorkflowOptions)) }).Return(nil, startErr).Once()
+						start := tc.On("ExecuteWorkflow", mock.Anything, mock.MatchedBy(func(opts client.StartWorkflowOptions) bool { return opts.ID == physicalID }), core.ScriptWorkflowName, mock.Anything).
+							Run(func(args mock.Arguments) { starts = append(starts, args.Get(1).(client.StartWorkflowOptions)) }).Return(nil, startErr)
+						if scenario.customID {
+							describe.Maybe()
+							start.Maybe()
+							continue
+						}
+						describe.Once()
+						start.Once()
 						wantStarts = append(wantStarts, physicalID)
 						if startErr == nil {
 							wantLaunched = append(wantLaunched, id)
@@ -286,7 +293,17 @@ func TestExternalRemediationDispatchThroughCore(t *testing.T) {
 					if result.NumWorkflowsLaunched != len(wantLaunched) || !reflect.DeepEqual(result.WorkflowsLaunched, wantLaunched) || len(starts) != len(wantStarts) {
 						t.Fatalf("dispatch = %+v, want launches %v; Temporal attempts = %d, want %d", result, wantLaunched, len(starts), len(wantStarts))
 					}
-					if scenario.startErr != nil {
+					if scenario.customID {
+						if len(result.Errors) != 1 {
+							t.Fatalf("dispatch errors = %v, want visible custom-ID rejection", result.Errors)
+						}
+						for _, detail := range []string{"request-1", "request-2", "workflow_id", "reconcile"} {
+							if !strings.Contains(result.Errors[0], detail) {
+								t.Errorf("dispatch error %q missing %q", result.Errors[0], detail)
+							}
+						}
+						tc.AssertNotCalled(t, "DescribeWorkflowExecution", mock.Anything, mock.Anything, mock.Anything)
+					} else if scenario.startErr != nil {
 						if len(result.Errors) != 1 || !strings.Contains(result.Errors[0], "request-1") || !strings.Contains(result.Errors[0], scenario.startErr.Error()) {
 							t.Errorf("dispatch errors = %v, want failed request name and original Temporal error", result.Errors)
 						}
@@ -294,6 +311,9 @@ func TestExternalRemediationDispatchThroughCore(t *testing.T) {
 						t.Errorf("dispatch errors = %v, want none", result.Errors)
 					}
 				})
+			}
+			if len(starts) != len(wantStarts) {
+				t.Fatalf("Temporal attempts = %d, want %d", len(starts), len(wantStarts))
 			}
 			for i, opts := range starts {
 				if opts.ID != wantStarts[i] || opts.TaskQueue == "" || opts.TaskQueue != taskQueue {
