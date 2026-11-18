@@ -428,7 +428,7 @@ func TestUpsertNodesBulkLoadsLargeCluster(t *testing.T) {
 
 func TestSyncNodesToDBIncludesPendingExternalRemediation(t *testing.T) {
 	ctx := t.Context()
-	entrypoint := testExternalRemediationEntrypoint(t, false, DefaultExternalRemediationGVR(), false)
+	entrypoint := testExternalRemediationEntrypoint(t, "handoff", false, DefaultExternalRemediationGVR(), false)
 	st := mockstore.NewMockStore(mockstore.MockStoreData{Scripts: []scriptrt.Script{{ID: entrypoint.ScriptID(), Name: entrypoint.ScriptName()}}})
 	if err := st.AddOrUpdateEntrypoint(ctx, entrypoint); err != nil {
 		t.Fatal(err)

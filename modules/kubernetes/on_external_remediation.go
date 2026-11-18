@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/activity"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metaV1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/core"
@@ -142,8 +144,13 @@ func (a *Activities) triggerOnExternalRemediationWorkflow(ctx context.Context, a
 		return []string{}, nil
 	}
 
-	if opts.GVR == nil {
+	if opts.GVR == nil || len(args.PendingExtRRs) == 0 {
 		return []string{}, nil
+	}
+
+	dynamicClient, err := a.DynamicClientForContext(args.ClusterName)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't get dynamic client for ExtRR revalidation: %w", err)
 	}
 
 	workflowsLaunched := make([]string, 0)
@@ -154,6 +161,35 @@ func (a *Activities) triggerOnExternalRemediationWorkflow(ctx context.Context, a
 			continue
 		}
 		if opts.GVR.Group != extrr.GVR.Group || opts.GVR.Version != extrr.GVR.Version || opts.GVR.Resource != extrr.GVR.Resource {
+			continue
+		}
+
+		// Recorded candidates may outlive the request or its eligibility. Recheck
+		// each launch, including activity retries and subsequent entrypoints.
+		item, err := dynamicClient.Resource(opts.GVR.GroupVersionResource).Get(ctx, extrr.Name, metaV1.GetOptions{})
+		if k8serrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("couldn't revalidate ExtRR %s: %w", extrr.Name, err))
+			continue
+		}
+		if string(item.GetUID()) != extrr.UID || item.GetDeletionTimestamp() != nil {
+			continue
+		}
+		current, err := parseExtRR(item.Object)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("couldn't parse ExtRR %s during revalidation: %w", extrr.Name, err))
+			continue
+		}
+		if !isPendingExtRR(current) {
+			continue
+		}
+		nodeName, ok := extRRNodeName(current)
+		healthEvent, _ := healthEventToMap(current.GetSpec().GetHealthEvent())
+		// Do not retarget a saved candidate when its remediation payload changes.
+		// A later poll can evaluate the updated request.
+		if !ok || nodeName != extrr.NodeName || !reflect.DeepEqual(healthEvent, extrr.HealthEvent) {
 			continue
 		}
 
@@ -192,7 +228,7 @@ func (a *Activities) triggerOnExternalRemediationWorkflow(ctx context.Context, a
 			core.WithWorkflowIDConflictPolicy(enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL),
 		)
 
-		_, err := a.executeWorkflow(ctx, req)
+		_, err = a.executeWorkflow(ctx, req)
 		if err != nil {
 			if errors.Is(err, core.ErrWorkflowAlreadyExists) {
 				continue
