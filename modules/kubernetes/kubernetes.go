@@ -838,19 +838,23 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"delete_maintenance_request": scriptrt.MakeStarFn(
-			"Delete an NVSentinel MaintenanceRequest, signaling that externally initiated maintenance has ended. Can only be called from within a Temporal workflow.",
+			"Delete the inspected version of an NVSentinel MaintenanceRequest to end externally initiated maintenance. The UID and resource version must match. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "name", Doc: "The name of the MaintenanceRequest CR."},
+				{Name: "expected_uid", Doc: "The original request UID. Deletion requires this value.", Optional: true, Default: ""},
+				{Name: "expected_resource_version", Doc: "The metadata.resourceVersion from the inspected request. Deletion requires this value.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{},
-			func(ctx workflow.Context, cluster, name string) error {
+			func(ctx workflow.Context, cluster, name, expectedUID, expectedResourceVersion string) error {
 				if validationErr := m.config.validateClusterAllowedInWorkflow(ctx, cluster); validationErr != nil {
 					return validationErr
 				}
 				if _, err := m.deleteMaintenanceRequestFn(ctx, deleteMaintenanceRequestArgs{
-					ClusterName: cluster,
-					Name:        name,
+					ClusterName:             cluster,
+					Name:                    name,
+					ExpectedUID:             expectedUID,
+					ExpectedResourceVersion: expectedResourceVersion,
 				}).Get(ctx); err != nil {
 					return err
 				}

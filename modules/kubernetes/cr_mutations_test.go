@@ -251,32 +251,36 @@ func TestCRMutationBindingsCarryUID(t *testing.T) {
 			var suite testsuite.WorkflowTestSuite
 			env := suite.NewTestWorkflowEnvironment()
 			calls := map[string]map[string]any{}
-			for _, name := range []string{"mark_cr_complete", "update_cr_status", "set_cr_status_condition", "update_cr_metadata"} {
+			for _, name := range []string{"mark_cr_complete", "update_cr_status", "set_cr_status_condition", "update_cr_metadata", "delete_maintenance_request"} {
 				env.RegisterActivityWithOptions(func(_ context.Context, args map[string]any) (map[string]any, error) {
 					if _, exists := calls[name]; exists {
 						t.Errorf("duplicate activity %s", name)
 					}
 					calls[name] = args
-					return map[string]any{"success": true}, nil
+					return map[string]any{"success": true, "deleted": true}, nil
 				}, activity.RegisterOptions{Name: ModuleName + "/" + name})
 			}
 			module := &Module{
-				markCRCompleteFn:       temporalutil.NewExecuteActivityFunc[markCRCompleteArgs, markCRCompleteResult](ModuleName, "mark_cr_complete", nil, temporalutil.DefaultFastTimeout),
-				updateCRStatusFn:       temporalutil.NewExecuteActivityFunc[updateCRStatusArgs, updateCRStatusResult](ModuleName, "update_cr_status", nil, temporalutil.DefaultFastTimeout),
-				setCRStatusConditionFn: temporalutil.NewExecuteActivityFunc[setCRStatusConditionArgs, setCRStatusConditionResult](ModuleName, "set_cr_status_condition", nil, temporalutil.DefaultFastTimeout),
-				updateCRMetadataFn:     temporalutil.NewExecuteActivityFunc[updateCRMetadataArgs, updateCRMetadataResult](ModuleName, "update_cr_metadata", nil, temporalutil.DefaultFastTimeout),
+				markCRCompleteFn:           temporalutil.NewExecuteActivityFunc[markCRCompleteArgs, markCRCompleteResult](ModuleName, "mark_cr_complete", nil, temporalutil.DefaultFastTimeout),
+				updateCRStatusFn:           temporalutil.NewExecuteActivityFunc[updateCRStatusArgs, updateCRStatusResult](ModuleName, "update_cr_status", nil, temporalutil.DefaultFastTimeout),
+				setCRStatusConditionFn:     temporalutil.NewExecuteActivityFunc[setCRStatusConditionArgs, setCRStatusConditionResult](ModuleName, "set_cr_status_condition", nil, temporalutil.DefaultFastTimeout),
+				updateCRMetadataFn:         temporalutil.NewExecuteActivityFunc[updateCRMetadataArgs, updateCRMetadataResult](ModuleName, "update_cr_metadata", nil, temporalutil.DefaultFastTimeout),
+				deleteMaintenanceRequestFn: temporalutil.NewExecuteActivityFunc[deleteMaintenanceRequestArgs, deleteMaintenanceRequestResult](ModuleName, "delete_maintenance_request", nil, temporalutil.DefaultFastTimeout),
 			}
 			uidArg := ""
+			versionArg := ""
 			if expectedUID != "" {
 				uidArg = fmt.Sprintf(", expected_uid=%q", expectedUID)
+				versionArg = `, expected_resource_version="7"`
 			}
-			runtime, session := nodeMutationScript(t, module, strings.ReplaceAll(`
+			runtime, session := nodeMutationScript(t, module, strings.NewReplacer("UID_ARG", uidArg, "VERSION_ARG", versionArg).Replace(`
     gvr = kubernetes.external_remediation_gvr
     kubernetes.mark_cr_complete("alpha", "request", gvrUID_ARG)
     kubernetes.update_cr_status("alpha", "request", gvr, "phase", "Done"UID_ARG)
     kubernetes.set_cr_condition("alpha", "request", gvr, "Complete", "True", "Done", "finished"UID_ARG)
     kubernetes.update_cr_metadata("alpha", "request", gvr, add_finalizers=["keep.example/finalizer"], remove_finalizers=[], labels={"keep": "value"}, annotations={"keep": "note"}UID_ARG)
-`, "UID_ARG", uidArg))
+    kubernetes.delete_maintenance_request("alpha", "request"UID_ARG VERSION_ARG)
+`))
 			env.ExecuteWorkflow(func(ctx workflow.Context) error { return executeNodeMutationScript(ctx, runtime, session) })
 			if err := env.GetWorkflowError(); err != nil {
 				t.Fatal(err)
@@ -293,6 +297,11 @@ func TestCRMutationBindingsCarryUID(t *testing.T) {
 				if expectedUID != "" {
 					args["expected_uid"] = expectedUID
 				}
+			}
+			want["delete_maintenance_request"] = map[string]any{"cluster_name": "alpha", "name": "request"}
+			if expectedUID != "" {
+				want["delete_maintenance_request"]["expected_uid"] = expectedUID
+				want["delete_maintenance_request"]["expected_resource_version"] = "7"
 			}
 			if !reflect.DeepEqual(calls, want) {
 				t.Errorf("activity payloads = %#v, want %#v", calls, want)

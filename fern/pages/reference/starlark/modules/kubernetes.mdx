@@ -244,12 +244,14 @@ Delete the idle-blocker pod on a node and mark the intent released for the curre
 
 ## delete_maintenance_request
 
-<StarlarkMember signature="kubernetes.delete_maintenance_request(cluster, name)">
-Delete an NVSentinel MaintenanceRequest, signaling that externally initiated maintenance has ended. Can only be called from within a Temporal workflow.
+<StarlarkMember signature="kubernetes.delete_maintenance_request(cluster, name, expected_uid?, expected_resource_version?)">
+Delete the inspected version of an NVSentinel MaintenanceRequest to end externally initiated maintenance. The UID and resource version must match. Can only be called from within a Temporal workflow.
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="cluster" type="string">The name of the cluster.</StarlarkParam>
 <StarlarkParam name="name" type="string">The name of the MaintenanceRequest CR.</StarlarkParam>
+<StarlarkParam name="expected_uid" type="string" optional>The original request UID. Deletion requires this value.</StarlarkParam>
+<StarlarkParam name="expected_resource_version" type="string" optional>The metadata.resourceVersion from the inspected request. Deletion requires this value.</StarlarkParam>
 </StarlarkParams>
 
 </StarlarkMember>
