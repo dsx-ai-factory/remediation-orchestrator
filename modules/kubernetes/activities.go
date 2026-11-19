@@ -611,14 +611,14 @@ func (a *Activities) uncordon(ctx context.Context, args uncordonArgs) (*uncordon
 	}, nil
 }
 
-// getCRForMutation checks the original identity on every activity attempt.
-// Legacy activities lack that identity and must fail closed, never adopt a UID
-// from a later GET. Callers retain the fetched UID and resourceVersion on writes
-// so the API server also rejects replacement or concurrent changes after GET.
+// getCRForMutation checks a supplied original identity on every activity attempt.
+// Cluster-scoped calls can omit expectedUID while legacy scripts migrate.
+// Callers retain the fetched UID and resourceVersion on writes so the API server
+// also rejects replacement or concurrent changes after GET.
 func (a *Activities) getCRForMutation(ctx context.Context, clusterName, crName string, gvr *GVR, expectedUID, namespace string) (dynamic.ResourceInterface, *unstructured.Unstructured, error) {
-	if expectedUID == "" {
+	if namespace != "" && expectedUID == "" {
 		return nil, nil, temporal.NewNonRetryableApplicationError(
-			"expected_uid is required for CR mutations; pass the original request UID",
+			"expected_uid is required for namespaced CR mutations; pass the original request UID",
 			nonRetryableErrorTypeInvalidArgs, nil)
 	}
 	if gvr == nil {
@@ -634,7 +634,7 @@ func (a *Activities) getCRForMutation(ctx context.Context, clusterName, crName s
 	if err != nil {
 		return nil, nil, fmt.Errorf("couldn't get CR %s: %w", crName, err)
 	}
-	if string(cr.GetUID()) != expectedUID {
+	if expectedUID != "" && string(cr.GetUID()) != expectedUID {
 		return nil, nil, temporal.NewNonRetryableApplicationError(
 			fmt.Sprintf("CR %q in cluster %q has UID %q; expected %q", crName, clusterName, cr.GetUID(), expectedUID),
 			nonRetryableErrorTypeCRIdentity, nil)

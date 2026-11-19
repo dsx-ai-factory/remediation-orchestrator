@@ -92,7 +92,7 @@ func TestCRNamespaceReadAndGuardedConditionWrite(t *testing.T) {
 		{name: "namespace a", namespace: "team-a", expectedUID: "uid-team-a"},
 		{name: "namespace b", namespace: "team-b", expectedUID: "uid-team-b"},
 		{name: "cluster scoped guarded", expectedUID: "uid-"},
-		{name: "cluster scoped requires UID", wantErr: true},
+		{name: "legacy cluster scoped without UID"},
 		{name: "stale UID before read", namespace: "team-a", expectedUID: "old-uid", wantErr: true},
 		{name: "replacement after read", namespace: "team-a", expectedUID: "uid-team-a", change: "uid", wantErr: true},
 		{name: "version changed after read", namespace: "team-a", expectedUID: "uid-team-a", change: "resourceVersion", wantErr: true},

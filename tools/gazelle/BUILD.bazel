@@ -9,7 +9,6 @@ gazelle_binary(
         "//integration/gazelle_plugin",
         "//sdk/dbtest/gazelle_plugin",
         "//ui/gazelle_plugin",
-        "//ui-test/gazelle_plugin",
     ],
 )
 
