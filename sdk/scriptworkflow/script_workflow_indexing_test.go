@@ -91,11 +91,7 @@ func TestRestartWaitsForCleanupOfCancellationDuringFinalizer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var started, cleaned bool
 			var m *core.Maestro
-			hold := scriptrt.MakeStarFn("Hold until cancelled, then clean up.", []scriptrt.Param{}, []scriptrt.Return{}, func(thread *starlark.Thread) error {
-				ctx, ok := scriptrt.TemporalWorkflowContextFromThread(thread)
-				if !ok {
-					return errors.New("no workflow context")
-				}
+			hold := scriptrt.MakeStarFn("Hold until cancelled, then clean up.", []scriptrt.Param{}, []scriptrt.Return{}, func(ctx workflow.Context) error {
 				if tc.lateRootCancel {
 					if _, err := m.ExecuteChildWorkflow(ctx, core.WorkflowExecutionRequest{
 						ScriptName:   "child.star",

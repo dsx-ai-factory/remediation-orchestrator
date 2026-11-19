@@ -6,6 +6,7 @@ package signalstore
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -131,8 +132,11 @@ func TestCleanupWorkflowFencedInFlight(t *testing.T) {
 				wantRemote = 1
 			}
 			if tc.version == workflow.DefaultVersion {
-				if err == nil {
-					t.Error("the refused remote removals reported no error")
+				if !fenced.Load() {
+					t.Errorf("%s activity did not raise the fence", tc.during)
+				}
+				if err == nil || !strings.Contains(err.Error(), refused.Error()) {
+					t.Errorf("cleanup error = %v, want fence refusal %q", err, refused)
 				}
 				if localCleanups != 0 {
 					t.Errorf("local cleanups = %d, want 0", localCleanups)

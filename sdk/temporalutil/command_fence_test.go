@@ -143,6 +143,10 @@ func TestCommandFenceInterceptor(t *testing.T) {
 			compensated = true
 		})
 
+		startedChild := workflow.ExecuteChildWorkflow(ctx, fenceTestChild)
+		if err := startedChild.GetChildWorkflowExecution().Get(ctx, nil); err != nil {
+			return fmt.Errorf("child start before the fence refused: %w", err)
+		}
 		refusing = true
 		detached, _ := workflow.NewDisconnectedContext(ctx)
 		child := workflow.ExecuteChildWorkflow(detached, fenceTestChild)
@@ -158,6 +162,7 @@ func TestCommandFenceInterceptor(t *testing.T) {
 			{"child", child.Get(detached, nil)},
 			{"child start", child.GetChildWorkflowExecution().Get(detached, nil)},
 			{"child signal", child.SignalChildWorkflow(detached, "wake", nil).Get(detached, nil)},
+			{"started child signal", startedChild.SignalChildWorkflow(detached, "wake", nil).Get(detached, nil)},
 			{"signal", workflow.SignalExternalWorkflow(detached, "other", "", "wake", nil).Get(detached, nil)},
 			{"cancel", workflow.RequestCancelExternalWorkflow(detached, "other", "").Get(detached, nil)},
 		}
@@ -210,7 +215,7 @@ func TestCommandFenceInterceptor(t *testing.T) {
 	if runs != 3 {
 		t.Fatalf("the activity ran %d times, want 3", runs)
 	}
-	want := map[string]int{"activity": 3}
+	want := map[string]int{"activity": 3, "child": 1}
 	for _, command := range []string{"activity", "local activity", "child", "child signal", "signal", "cancel"} {
 		if recorder.calls[command] != want[command] {
 			t.Fatalf("%d %s commands reached the interceptor before the fence, want %d", recorder.calls[command], command, want[command])
