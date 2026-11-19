@@ -43,10 +43,24 @@
                     ],
                     "target_type": "NODE",
                     "firmware": [
-                        {"component": "BIOS", "version": "1.4.2"},
-                        {"component": "BMC", "version": "3.1.0"},
-                        {"component": "GPU_VBIOS", "version": "96.00.89.00.01", "component_identifier": {"target_id": "0000:1b:00.0", "target_id_type": "PCI_BUS_ID"}},
-                        {"component": "GPU_VBIOS", "version": "96.00.89.00.02", "component_identifier": {"target_id": "0000:1c:00.0", "target_id_type": "PCI_BUS_ID"}}
+                        { "component": "BIOS", "version": "1.4.2" },
+                        { "component": "BMC", "version": "3.1.0" },
+                        {
+                            "component": "GPU_VBIOS",
+                            "version": "96.00.89.00.01",
+                            "component_identifier": {
+                                "target_id": "0000:1b:00.0",
+                                "target_id_type": "PCI_BUS_ID"
+                            }
+                        },
+                        {
+                            "component": "GPU_VBIOS",
+                            "version": "96.00.89.00.02",
+                            "component_identifier": {
+                                "target_id": "0000:1c:00.0",
+                                "target_id_type": "PCI_BUS_ID"
+                            }
+                        }
                     ]
                 }
             ],
