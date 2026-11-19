@@ -201,6 +201,16 @@ func TestPhaseForEvent(t *testing.T) {
 		{"bare mnst", "MNST", "", pipeline.PhaseMNST},
 		{"bare mrst", "MRST", "", pipeline.PhaseMRST},
 		{"bare wlst", "WLST", "", pipeline.PhaseWLST},
+		{"dispatch snst", "screen_test_screen_contract_dispatch_phase", "snst", pipeline.PhaseSNST},
+		{"dispatch mnst", "screen_test_screen_contract_dispatch_phase", "mnst", pipeline.PhaseMNST},
+		{"dispatch mrst", "screen_test_screen_contract_dispatch_phase", "mrst", pipeline.PhaseMRST},
+		{"dispatch wlst", "screen_test_screen_contract_dispatch_phase", "wlst", pipeline.PhaseWLST},
+		{"dispatch fast_in_domain", "screen_test_screen_contract_dispatch_phase", "fast_in_domain", pipeline.PhaseFastInDomain},
+		{"dispatch fast_cross_domain", "screen_test_screen_contract_dispatch_phase", "fast_cross_domain", pipeline.PhaseFastCrossDomain},
+		{"dispatch mixed case", "screen_test_screen_contract_dispatch_phase", "SnSt", pipeline.PhaseSNST},
+		{"dispatch unknown suite", "screen_test_screen_contract_dispatch_phase", "custom_suite", pipeline.PhaseNone},
+		{"dispatch alias", "screen_test_screen_contract_dispatch_phase", "screen_snst_phase", pipeline.PhaseSNST},
+		{"mixed case dedicated kind", "Screen_Test_Screen_Snst_Phase", "wlst", pipeline.PhaseSNST},
 		{"dedicated kind takes precedence", "screen_test_snst_phase", "WLST", pipeline.PhaseSNST},
 		{"sequence snst", "screen_test_screentest_sequence", "SNST", pipeline.PhaseSNST},
 		{"sequence mnst", "screen_test_screentest_sequence", "MNST", pipeline.PhaseMNST},
@@ -928,12 +938,12 @@ func TestDomainSummaryPhaseColumnsUnionsSpecPhases(t *testing.T) {
 	}
 }
 
-func TestGetDomainsSummaryDataSpecViewRendersFastPhaseEvents(t *testing.T) {
+func TestGetDomainsSummaryDataSpecViewRendersFastAndDispatchPhaseEvents(t *testing.T) {
 	pool := dbtest.NewMaestroTestDB(t)
 	ctx := tenant.NewContext(t.Context(), &tenant.TenantContext{SelectedTenants: []uuid.UUID{tenant.DefaultTenantUUID}})
 
 	now := time.Now().UTC().Truncate(time.Second)
-	insert := func(t *testing.T, hostname, testKind string, eventType history.EventType, occurredAt time.Time, orchestrationID int64) {
+	insert := func(t *testing.T, hostname, testKind, phaseName string, eventType history.EventType, occurredAt time.Time, orchestrationID int64) {
 		t.Helper()
 		insertTaggedTestOrchestration(t, pool, ctx, orchestrationID, occurredAt, pipeline.E2ETouchlessSpecPipelineTag)
 		nodeID := "dcn-" + hostname
@@ -943,6 +953,7 @@ func TestGetDomainsSummaryDataSpecViewRendersFastPhaseEvents(t *testing.T) {
 			Hostname:         &hostname,
 			DatacenterNodeID: &nodeID,
 			TestKind:         testKind,
+			PhaseName:        &phaseName,
 			EventType:        eventType,
 			WorkflowID:       "wf",
 			RunID:            fmt.Sprintf("touchless-child-%d", orchestrationID),
@@ -952,7 +963,9 @@ func TestGetDomainsSummaryDataSpecViewRendersFastPhaseEvents(t *testing.T) {
 		}
 	}
 
-	insert(t, "n1", "screen_test_fast_cross_domain_phase", history.EventTypePassed, now.Add(-1*time.Hour), 1)
+	insert(t, "n1", "screen_test_fast_cross_domain_phase", "", history.EventTypePassed, now.Add(-1*time.Hour), 1)
+
+	insert(t, "n1", "screen_test_screen_contract_dispatch_phase", "snst", history.EventTypePassed, now, 2)
 
 	block := topology.NewBlock(0, "dom1", "", []string{"n1"})
 	block.DomainName = "dom1"
@@ -980,8 +993,11 @@ func TestGetDomainsSummaryDataSpecViewRendersFastPhaseEvents(t *testing.T) {
 	if !ok {
 		t.Fatalf("row is not a map: %T", data.Rows[0])
 	}
-	if got := row["snst"].(fmt.Stringer).String(); got != "-" {
-		t.Errorf("SNST = %q, want -", got)
+	if got := row["snst"].(fmt.Stringer).String(); got != "pass" {
+		t.Errorf("SNST = %q, want pass", got)
+	}
+	if got, ok := row["last_activity"].(time.Time); !ok || !got.Equal(now) {
+		t.Errorf("Last Activity = %v, want %v", got, now)
 	}
 	if got := row["fast_cross_domain"].(fmt.Stringer).String(); got != "pass" {
 		t.Errorf("FAST_CROSS_DOMAIN = %q, want pass", got)

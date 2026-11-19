@@ -223,20 +223,20 @@ func rollUpDomainProdReadiness(hostnames []string, readinessByHostname map[strin
 var screenTestPhaseAliases = map[string]pipeline.PhaseType{
 	"snst_phase":                     pipeline.PhaseSNST,
 	"screen_snst_phase":              pipeline.PhaseSNST,
-	string(pipeline.PhaseSNST):       pipeline.PhaseSNST,
+	"snst":                           pipeline.PhaseSNST,
 	"mnst_phase":                     pipeline.PhaseMNST,
 	"fast_in_domain_phase":           pipeline.PhaseFastInDomain,
 	"screen_fast_in_domain_phase":    pipeline.PhaseFastInDomain,
-	"FAST_IN_DOMAIN":                 pipeline.PhaseFastInDomain,
-	string(pipeline.PhaseMNST):       pipeline.PhaseMNST,
+	"fast_in_domain":                 pipeline.PhaseFastInDomain,
+	"mnst":                           pipeline.PhaseMNST,
 	"multi_rack_screen_test":         pipeline.PhaseMRST,
 	"fast_cross_domain_phase":        pipeline.PhaseFastCrossDomain,
 	"screen_fast_cross_domain_phase": pipeline.PhaseFastCrossDomain,
-	"FAST_CROSS_DOMAIN":              pipeline.PhaseFastCrossDomain,
-	string(pipeline.PhaseMRST):       pipeline.PhaseMRST,
+	"fast_cross_domain":              pipeline.PhaseFastCrossDomain,
+	"mrst":                           pipeline.PhaseMRST,
 	"wlst_phase":                     pipeline.PhaseWLST,
 	"screen_wlst_phase":              pipeline.PhaseWLST,
-	string(pipeline.PhaseWLST):       pipeline.PhaseWLST,
+	"wlst":                           pipeline.PhaseWLST,
 }
 
 // equivalentPhases pairs a spec's phase name with the screen.star test it
@@ -263,16 +263,17 @@ func phaseValueForColumn[V any](phase pipeline.PhaseType, columns []domainSummar
 }
 
 // Dedicated workflows identify their phase by test_kind; multi-phase sequence
-// workflows carry it in phase_name. Bookkeeping and unknown phases map to none.
+// workflows carry it in phase_name. Dispatch suites can use lowercase names.
+// Bookkeeping and unknown phases map to none.
 func phaseForEvent(testKind, phaseName string) pipeline.PhaseType {
-	workflowName := strings.TrimPrefix(testKind, ScreenTestEntrypointPrefix)
+	workflowName := strings.TrimPrefix(strings.ToLower(testKind), ScreenTestEntrypointPrefix)
 	if phase, ok := screenTestPhaseAliases[workflowName]; ok {
 		return phase
 	}
 	if strings.HasPrefix(workflowName, "workload_screen_test_") {
 		return pipeline.PhaseWLST
 	}
-	if phase, ok := screenTestPhaseAliases[phaseName]; ok {
+	if phase, ok := screenTestPhaseAliases[strings.ToLower(phaseName)]; ok {
 		return phase
 	}
 	return pipeline.PhaseNone
