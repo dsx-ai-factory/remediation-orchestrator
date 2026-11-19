@@ -6,16 +6,21 @@ package testenv
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/converter"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/dbtest"
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/tenant"
@@ -236,6 +241,98 @@ func TestHTTPSetupPreservesRegisteredCleanup(t *testing.T) {
 				t.Error("HTTP setup discarded a registered cleanup")
 			}
 		})
+	}
+}
+
+func TestCloseWaitsForActivityBeforeClosingSimulator(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	finishRequest := func() { releaseOnce.Do(func() { close(release) }) }
+	defer finishRequest()
+	stopping := make(chan (<-chan struct{}), 1)
+	activityDone := make(chan error, 1)
+	env, err := New(ctx, slogt.New(t), Config{
+		TestName: t.Name(), MockDB: true,
+		SetupEnvBeforeWorkerStartHook: func(env *Environment) error {
+			address, closeServer, err := StartHTTP(ctx, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				close(entered)
+				select {
+				case <-release:
+					w.WriteHeader(http.StatusNoContent)
+				case <-r.Context().Done():
+				}
+			}))
+			if err != nil {
+				return err
+			}
+			env.cleanups = append(env.cleanups, closeServer)
+			env.TemporalWorker.RegisterActivity("request_during_close", func(ctx context.Context) error {
+				stopping <- activity.GetWorkerStopChannel(ctx)
+				request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address, nil)
+				if err == nil {
+					var response *http.Response
+					response, err = http.DefaultClient.Do(request)
+					if err == nil {
+						_, err = io.Copy(io.Discard, response.Body)
+						response.Body.Close()
+					}
+				}
+				activityDone <- err
+				return err
+			})
+			env.TemporalWorker.RegisterWorkflow("wait_for_request", func(ctx workflow.Context) error {
+				ctx = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{StartToCloseTimeout: 20 * time.Second})
+				return workflow.ExecuteActivity(ctx, "request_during_close").Get(ctx, nil)
+			})
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := env.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := env.TemporalService.GetClient().ExecuteWorkflow(ctx, client.StartWorkflowOptions{ID: t.Name(), TaskQueue: env.TemporalWorker.TaskQueue()}, "wait_for_request"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	workerStopping := <-stopping
+	closed := make(chan error, 1)
+	go func() { closed <- env.Close() }()
+	select {
+	case <-workerStopping:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	// The request must survive shutdown until the controlled handler completes.
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case err := <-activityDone:
+		t.Fatalf("shutdown interrupted the in-flight simulator request: %v", err)
+	case err := <-closed:
+		t.Fatalf("environment closed before the activity finished: %v", err)
+	case <-timer.C:
+	}
+	finishRequest()
+	for _, done := range []<-chan error{activityDone, closed} {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
 	}
 }
 

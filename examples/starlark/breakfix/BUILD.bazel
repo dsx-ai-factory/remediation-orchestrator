@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+load("//rules/go:defs.bzl", "go_test")
+
 filegroup(
     name = "example_workflows",
     srcs = [
@@ -10,4 +12,70 @@ filegroup(
         "example_remediation.star",
     ],
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "breakfix_test",
+    size = "large",
+    srcs = [
+        "remediation_fixture_test.go",
+        "remediation_gate_test.go",
+        "remediation_history_checker_test.go",
+        "remediation_history_test.go",
+        "remediation_interruption_test.go",
+        "remediation_job_test.go",
+        "remediation_outcomes_test.go",
+        "remediation_simulators_test.go",
+    ],
+    data = ["//config_files:examples/workflows.toml"],
+    embedsrcs = [
+        "example_entrypoint.star",
+        "example_inventory.star",
+        "example_poller.star",
+        "example_remediation.star",
+    ],
+    tags = [
+        "cpu:4",
+        "manual",
+        "no-remote",
+        "requires-network",
+    ],
+    x_defs = {"exampleConfigPath": "$(rlocationpath //config_files:examples/workflows.toml)"},
+    deps = [
+        "//integration/sim/bcmsim",
+        "//moduleloader",
+        "//modules/all",
+        "//modules/bcm",
+        "//modules/kv",
+        "//modules/llm",
+        "//modules/noderegistry",
+        "//modules/slurm",
+        "//modules/temporal",
+        "//sdk/dbtest",
+        "//sdk/scriptworkflow",
+        "//sdk/temporalcodec",
+        "//sdk/temporaltest",
+        "//sdk/tenant",
+        "//testenv",
+        "//third_party/slurm",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_jackc_pgx_v5//:pgx",
+        "@com_github_neilotoole_slogt//:slogt",
+        "@io_temporal_go_api//common/v1:common",
+        "@io_temporal_go_api//enums/v1:enums",
+        "@io_temporal_go_api//history/v1:history",
+        "@io_temporal_go_sdk//activity",
+        "@io_temporal_go_sdk//client",
+        "@io_temporal_go_sdk//converter",
+        "@io_temporal_go_sdk//log",
+        "@io_temporal_go_sdk//temporal",
+        "@rules_go//go/runfiles",
+    ],
+)
+
+# A test suite keeps the public command stable while Gazelle owns the Go rule.
+test_suite(
+    name = "example_remediation_test",
+    tags = ["manual"],
+    tests = [":breakfix_test"],
 )

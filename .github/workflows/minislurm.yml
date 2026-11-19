@@ -35,7 +35,11 @@ jobs:
   smoke:
     name: MiniSlurm smoke test
     runs-on: linux-amd64-cpu16
-    timeout-minutes: 45
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     env:
       MINISLURM_IMAGE: minislurm:ci-${{ github.run_id }}-${{ github.run_attempt }}
       DOCKER_BUILD_RECORD_UPLOAD: "false"
@@ -46,47 +50,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Keep the job always reporting for branch protection and the merge queue.
-      # A cumulative branch diff also catches fixture edits in earlier commits.
-      - name: Select MiniSlurm run and cache policy
+      # Composition depends on runtime and module code across the repository.
+      - name: Select image cache policy
         id: policy
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          MERGE_BASE: ${{ github.event.merge_group.base_sha }}
           USE_CACHE: ${{ github.event_name != 'workflow_dispatch' || inputs['use-cache'] }}
         run: |
           set -euo pipefail
-          run=true
           cache_from=""
           cache_to=""
-          base=""
           default_ref="refs/heads/${DEFAULT_BRANCH}"
-
-          case "${EVENT_NAME}" in
-            push)
-              if [[ "${REF}" != "${default_ref}" ]]; then
-                base="$(git merge-base "refs/remotes/origin/${DEFAULT_BRANCH}" HEAD || true)"
-              fi
-              ;;
-            merge_group) base="${MERGE_BASE}" ;;
-          esac
-
-          if [[ "${EVENT_NAME}" == merge_group ||
-                ( "${EVENT_NAME}" == push && "${REF}" != "${default_ref}" ) ]]; then
-            if [[ -z "${base}" ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-              echo "::warning::No usable comparison base; running MiniSlurm rather than skipping it."
-            elif git diff --quiet "${base}" HEAD -- third_party/slurm .github/workflows/minislurm.yml; then
-              run=false
-            else
-              diff_status=$?
-              if (( diff_status > 1 )); then
-                echo "::warning::Change detection failed; running MiniSlurm rather than skipping it."
-              fi
-            fi
-          fi
 
           if [[ "${USE_CACHE}" == true ]]; then
             cache_from="type=gha,version=2,scope=minislurm-linux-amd64"
@@ -96,15 +73,10 @@ jobs:
               cache_to="type=gha,version=2,mode=max,scope=minislurm-linux-amd64"
             fi
           fi
-          printf 'run=%s\ncache_from=%s\ncache_to=%s\n' \
-            "${run}" "${cache_from}" "${cache_to}" >> "${GITHUB_OUTPUT}"
-
-      - name: Report unchanged fixture
-        if: steps.policy.outputs.run != 'true'
-        run: echo "MiniSlurm inputs are unchanged; no Docker build or runtime test is needed." >> "$GITHUB_STEP_SUMMARY"
+          printf 'cache_from=%s\ncache_to=%s\n' \
+            "${cache_from}" "${cache_to}" >> "${GITHUB_OUTPUT}"
 
       - name: Check Docker runner
-        if: steps.policy.outputs.run == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -120,7 +92,6 @@ jobs:
       # The Docker daemon pulls BuildKit before its registry config applies.
       - name: Pull BuildKit image
         id: buildkit
-        if: steps.policy.outputs.run == 'true'
         shell: bash
         env:
           BUILDKIT_IMAGE: moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
@@ -135,7 +106,6 @@ jobs:
           printf 'image=%s\n' "${image}" >> "${GITHUB_OUTPUT}"
 
       - name: Set up Docker Buildx
-        if: steps.policy.outputs.run == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           version: v0.37.2
@@ -148,7 +118,6 @@ jobs:
           cleanup: true
 
       - name: Build MiniSlurm image
-        if: steps.policy.outputs.run == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: third_party/slurm
@@ -161,15 +130,42 @@ jobs:
           cache-to: ${{ steps.policy.outputs.cache_to }}
 
       - name: Run MiniSlurm smoke test
-        if: steps.policy.outputs.run == 'true'
         shell: bash
         run: |
           set -euo pipefail
           bash third_party/slurm/source_image_smoke_test.sh "${MINISLURM_IMAGE}" \
             2>&1 | tee "${RUNNER_TEMP}/minislurm-smoke.log"
 
+      - name: Install Bazelisk
+        env:
+          BAZELISK_VERSION: 1.29.0
+          BAZELISK_SHA256: 5a408715e932c0250d28bd84555f12edbf70117de42f9181691c736eacc4a992
+        run: |
+          curl --fail --location --retry 3 \
+            --output "${RUNNER_TEMP}/bazelisk" \
+            "https://github.com/bazelbuild/bazelisk/releases/download/v${BAZELISK_VERSION}/bazelisk-linux-amd64"
+          echo "${BAZELISK_SHA256}  ${RUNNER_TEMP}/bazelisk" | sha256sum --check -
+          chmod +x "${RUNNER_TEMP}/bazelisk"
+
+      - name: Test public remediation outcomes
+        run: |
+          "${RUNNER_TEMP}/bazelisk" test --config=ci \
+            --test_env=MINISLURM_IMAGE --nocache_test_results --test_output=errors \
+            //examples/starlark/breakfix:example_remediation_test
+
+      - name: Upload remediation test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: remediation-outcomes-${{ github.run_attempt }}
+          path: |
+            out/testlogs/examples/starlark/breakfix/breakfix_test/test.xml
+            out/testlogs/examples/starlark/breakfix/breakfix_test/test.log
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Upload smoke-test log
-        if: ${{ !cancelled() && steps.policy.outputs.run == 'true' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: minislurm-smoke-${{ github.run_attempt }}
@@ -179,6 +175,6 @@ jobs:
 
       # Reused runners must not accumulate a differently tagged image every run.
       - name: Remove local MiniSlurm image
-        if: ${{ always() && steps.policy.outputs.run == 'true' }}
+        if: ${{ always() }}
         shell: bash
         run: docker image rm "${MINISLURM_IMAGE}" >/dev/null 2>&1 || true

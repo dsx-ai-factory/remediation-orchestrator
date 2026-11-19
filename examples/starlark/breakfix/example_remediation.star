@@ -101,7 +101,7 @@ def _get_request(hostname):
 def _prepare_node(hostname):
     request = _get_request(hostname)
     if request.get("status") == "resolved":
-        return RemediationStates.COMPLETE
+        return request
     if request.get("status") not in ["pending", "remediating", "failed", "needs_attention"]:
         fail("remediation request has unsupported status for node " + hostname)
 
@@ -257,8 +257,24 @@ def remediation_failure_handler(hostname, error = None, errors = None):
     updated["error"] = message
     kv.set(REQUESTS_COLLECTION, hostname, updated)
 
+def remediation_cancel_handler(hostname):
+    """Record cancellation while preserving completed requests.
+
+    Args:
+        hostname: string, MiniSlurm worker hostname being remediated.
+    """
+    stored = kv.get(REQUESTS_COLLECTION, hostname)
+    if not stored.found or stored.value.get("status") == "resolved":
+        return
+
+    updated = dict(stored.value)
+    updated["status"] = "failed"
+    updated["error"] = "remediation workflow canceled"
+    kv.set(REQUESTS_COLLECTION, hostname, updated)
+
 register_workflow(
     remediate_node,
+    on_cancel = remediation_cancel_handler,
     on_failure = remediation_failure_handler,
     circuit_breaker = {
         "threshold": 5,

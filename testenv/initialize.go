@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,6 +16,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/interceptor"
+	sdkworker "go.temporal.io/sdk/worker"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/moduleloader"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/agent"
@@ -168,7 +170,18 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	if env.Config.ShortRetries {
 		interceptors = append(interceptors, &shortRetries{})
 	}
-	env.TemporalWorker = worker.NewTemporalWorker(temporalInstance.GetClient(), core.ScriptWorkflowName, worker.WithEnableSessions(), worker.WithInterceptors(interceptors...))
+	env.restartableWorker = newRestartableWorker(func() worker.Worker {
+		return worker.NewTemporalWorker(temporalInstance.GetClient(), core.ScriptWorkflowName,
+			worker.WithEnableSessions(), worker.WithInterceptors(interceptors...),
+			func(options *sdkworker.Options) {
+				// The SDK default identity is shared by workers in the same process.
+				options.Identity = "testenv-" + uuid.NewString()
+				// Let activities finish using stores and simulators before cleanup.
+				options.WorkerStopTimeout = 30 * time.Second
+			},
+		)
+	})
+	env.TemporalWorker = env.restartableWorker
 
 	// Register integration activities
 	ia := &integrationActivities{store: env.Store}
@@ -385,12 +398,11 @@ func (env *Environment) initialize(clusterID, datacenterID string) error {
 	}
 
 	// Start temporal worker
-	shutdown, err := env.TemporalWorker.Start()
+	env.cleanups = append(env.cleanups, func() error { env.restartableWorker.Stop(); return nil })
+	_, err = env.TemporalWorker.Start()
 	if err != nil {
 		return fmt.Errorf("failed to start temporal worker: %w", err)
 	}
-
-	env.cleanups = append(env.cleanups, func() error { shutdown(); return nil })
 
 	// Trigger the reconciler once so module-provided schedules (e.g. slurm's
 	// SyncSlurmDB, nautobot's process_callbacks_schedule) are materialized

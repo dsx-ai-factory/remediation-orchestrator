@@ -67,6 +67,7 @@ go_test(
         "script_version_selection_test.go",
         "script_workflow_analysis_spool_test.go",
         "script_workflow_analysis_test.go",
+        "script_workflow_cancellation_test.go",
         "script_workflow_featureflags_test.go",
         "script_workflow_indexing_test.go",
         "temporal_namespace_test.go",
