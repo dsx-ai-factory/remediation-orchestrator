@@ -296,7 +296,7 @@
     {
         "name": "screentest",
         "prerequisites": "- Populated [noderegistry](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#noderegistry) and a configured topology provider.\n- Operator-supplied validator workflows, diagnostic assets and target-node access.",
-        "guidance": "Unavailable for public use because its required test runners have not been open sourced.",
+        "guidance": "Unavailable for public use because its required test runners have not yet been open sourced, though that may change in the future.",
         "setup": "- No complete public screening setup is supplied.\n- Existing installations: enable `[modules.screentest]` and register validators using the [operator guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/screentest/README.md)."
     },
     {
