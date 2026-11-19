@@ -42,7 +42,7 @@ type testBucket struct {
 }
 
 func isIntegrationBuildFile(f *rule.File) bool {
-	return strings.HasSuffix(filepath.ToSlash(f.Path), integrationBuildPath)
+	return f.Pkg == "integration"
 }
 
 func isIndividualScriptTest(r *rule.Rule) bool {
