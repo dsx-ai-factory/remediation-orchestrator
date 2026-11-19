@@ -71,6 +71,12 @@ classDiagram
         -string note
     }
 
+    class firmware {
+        +enum component
+        +string version
+        -target_identifier component_identifier
+    }
+
     class framework {
         +string name
         +string version
@@ -109,6 +115,7 @@ classDiagram
         +target_identifier[] target_identifiers
         +enum target_type
         -target_identifier parent_target_identifier
+        -firmware[] firmware
     }
 
     class target_identifier {
@@ -218,6 +225,7 @@ classDiagram
     evaluation "1" *-- "1" criterion : criterion
     evidence "1" *-- "*" buckets : buckets
     evidence "1" *-- "*" series : series
+    firmware "1" *-- "1" target_identifier : component_identifier
     location "1" *-- "1" pool : pool
     metric "1" *-- "1" evidence : evidence
     metric "1" *-- "1" stats : stats
@@ -227,6 +235,7 @@ classDiagram
     result "1" *-- "1" test_entry_point : test_entry_point
     result "1" *-- "1" test_execution_parameters : test_execution_parameters
     result "1" *-- "1" verdict : verdict
+    target "1" *-- "*" firmware : firmware
     target "1" *-- "*" target_identifier : target_identifiers, parent_target_identifier
     verdict "1" *-- "1" error : error
     verdict "1" *-- "*" evaluation : evaluations

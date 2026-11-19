@@ -337,6 +337,29 @@ func TestDefinitionErrors(t *testing.T) {
 			"an identifier type the schema does not define", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "hostname"}]}`,
 			[]string{"enum@/target_identifiers/0/target_id_type"},
 		},
+		{
+			"firmware for the target and per GPU", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [
+				{"component": "BIOS", "version": "1.4.2"},
+				{"component": "GPU_VBIOS", "version": "96.00.89.00.01", "component_identifier": {"target_id": "0000:1b:00.0", "target_id_type": "PCI_BUS_ID"}},
+				{"component": "GPU_VBIOS", "version": "96.00.89.00.02", "component_identifier": {"target_id": "0000:1c:00.0", "target_id_type": "PCI_BUS_ID"}}]}`,
+			nil,
+		},
+		{
+			"a multi-instance component with no identifier", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [{"component": "GPU_VBIOS", "version": "96.00.89.00.01"}]}`,
+			[]string{"condition_then@/firmware/0", "required@/firmware/0/component_identifier"},
+		},
+		{
+			"an unknown firmware component", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [{"component": "bios", "version": "1"}]}`,
+			[]string{"enum@/firmware/0/component"},
+		},
+		{
+			"a blank firmware version", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": [{"component": "BMC", "version": " "}]}`,
+			[]string{"pattern@/firmware/0/version"},
+		},
+		{
+			"an empty firmware list", `{"target_type": "NODE", "target_identifiers": [{"target_id": "n-01", "target_id_type": "HOSTNAME"}], "firmware": []}`,
+			[]string{"array_min_items@/firmware"},
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

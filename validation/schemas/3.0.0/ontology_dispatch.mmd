@@ -37,6 +37,12 @@ classDiagram
         -string version
     }
 
+    class firmware {
+        +enum component
+        +string version
+        -target_identifier component_identifier
+    }
+
     class framework {
         +string name
     }
@@ -53,6 +59,7 @@ classDiagram
         +target_identifier[] target_identifiers
         +enum target_type
         -target_identifier parent_target_identifier
+        -firmware[] firmware
     }
 
     class target_identifier {
@@ -82,9 +89,11 @@ classDiagram
     DispatchMessage "1" *-- "1" test_cancel_body : test_cancel
     DispatchMessage "1" *-- "1" test_invocation_body : test_invocation
     command_body "1" *-- "*" target : targets
+    firmware "1" *-- "1" target_identifier : component_identifier
     invocation "1" *-- "*" criterion : criteria
     invocation "1" *-- "*" target : targets
     invocation "1" *-- "1" test_entry_point : test_entry_point
+    target "1" *-- "*" firmware : firmware
     target "1" *-- "*" target_identifier : target_identifiers, parent_target_identifier
     test_invocation_body "1" *-- "1" capture : capture
     test_invocation_body "1" *-- "*" invocation : invocations

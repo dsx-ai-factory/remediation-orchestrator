@@ -34,6 +34,14 @@
         "parent_target_identifier": {
             "description": "One identifier of the unit this one belongs to, such as the node a GPU sits in. Present so failures can be rolled up without the consumer needing its own map of the hardware hierarchy. One identifier is enough to find the parent, and its type says where to look it up. The parent need not be among the targets itself.",
             "$ref": "target_identifier.json"
+        },
+        "firmware": {
+            "description": "The firmware this unit runs. Optional everywhere. In a dispatch the requester supplies it from its own inventory, so a test framework is not responsible for collecting it; in a record a test framework may report what it found on the unit. Each pair of component and component_identifier appears at most once in one target's list, with an absent identifier counting as its own value. JSON Schema cannot compare entries by part of their content, so validators enforce that rule outside the schema.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "$ref": "firmware.json"
+            }
         }
     }
 }
