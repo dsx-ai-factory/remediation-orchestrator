@@ -463,6 +463,8 @@ NOTICE AND DISCLAIMER: This software automatically retrieves, accesses or intera
 
 ## Reporting issues
 
+See [SUPPORT.md](SUPPORT.md) for the support scope and request routes.
+
 For general usage or evaluation questions, use
 [GitHub Discussions](https://github.com/dsx-ai-factory/remediation-orchestrator/discussions).
 Existing maintainers review questions and moderate Discussions under the

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -39,12 +40,14 @@ type fakeTemporalClient struct {
 	countQueries     []string
 	describeResponse *workflowservice.DescribeWorkflowExecutionResponse
 	describeErr      error
+	describeIDs      []string
 	executeCalls     int
 	startOptions     client.StartWorkflowOptions
 	executeErr       error
 }
 
-func (c *fakeTemporalClient) DescribeWorkflowExecution(context.Context, string, string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+func (c *fakeTemporalClient) DescribeWorkflowExecution(_ context.Context, workflowID, _ string) (*workflowservice.DescribeWorkflowExecutionResponse, error) {
+	c.describeIDs = append(c.describeIDs, workflowID)
 	return c.describeResponse, c.describeErr
 }
 
@@ -186,32 +189,7 @@ func TestExecuteWorkflowFailConflictMapsAlreadyStartedRace(t *testing.T) {
 		describeErr: serviceerror.NewNotFound("workflow not found"),
 		executeErr:  serviceerror.NewWorkflowExecutionAlreadyStarted("workflow already started", "", "run-id"),
 	}
-	ctx := temporalutil.WithTemporalRuntimeContext(t.Context(), temporalutil.TemporalRuntimeContext{Client: temporalClient})
-	workflowStore := mockstore.NewMockStore(mockstore.MockStoreData{})
-	if _, err := workflowStore.AddNewScript(ctx, "script.star", "def workflow(): pass\nregister_workflow(workflow)\n", "test-user"); err != nil {
-		t.Fatalf("AddNewScript() error = %v", err)
-	}
-	maestro := NewMinimal(
-		ctx,
-		workflowStore,
-		scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
-			scriptrt.WithBuiltin(scriptrt.ModuleFunc("workflow registration", func(session *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
-				return scriptrt.StarDict{
-					"register_workflow": scriptrt.MakeStarFn(
-						"Register a workflow.",
-						[]scriptrt.Param{{Name: "workflow_function", Doc: "The workflow function."}},
-						[]scriptrt.Return{},
-						func(_ *starlark.Thread, fn *starlark.Function) error {
-							_, err := session.RegisterWorkflow(fn, nil, nil, nil, nil, 0, nil)
-							return err
-						},
-					),
-				}
-			})),
-		)),
-		worker.NewMockWorker(),
-		workflowexec.NewTenantExecutor(workflowexec.ModeSingle),
-	)
+	maestro, ctx := newWorkflowExecutionTestMaestro(t, temporalClient)
 
 	_, err := maestro.ExecuteWorkflow(ctx, WorkflowExecutionRequest{
 		ScriptName:   "script.star",
@@ -219,6 +197,8 @@ func TestExecuteWorkflowFailConflictMapsAlreadyStartedRace(t *testing.T) {
 		WorkflowID:   "workflow-id",
 		Options: []ExecuteWorkflowOption{
 			WithWorkflowIDConflictPolicy(enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL),
+			WithWorkflowIDReusePolicy(enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE),
+			WithGlobalDedupe(),
 		},
 	})
 	if !errors.Is(err, ErrWorkflowAlreadyExists) {
@@ -229,6 +209,9 @@ func TestExecuteWorkflowFailConflictMapsAlreadyStartedRace(t *testing.T) {
 	}
 	if !temporalClient.startOptions.WorkflowExecutionErrorWhenAlreadyStarted {
 		t.Fatal("WorkflowExecutionErrorWhenAlreadyStarted = false, want true")
+	}
+	if got := temporalClient.startOptions.WorkflowIDReusePolicy; got != enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE {
+		t.Fatalf("WorkflowIDReusePolicy = %v, want REJECT_DUPLICATE", got)
 	}
 	if got := temporalClient.startOptions.WorkflowIDConflictPolicy; got != enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL {
 		t.Fatalf("WorkflowIDConflictPolicy = %v, want FAIL", got)
@@ -962,4 +945,105 @@ func TestExecuteWorkflowOptions_UnspecifiedFallsBackToAbandon(t *testing.T) {
 	if policy != enums.PARENT_CLOSE_POLICY_ABANDON {
 		t.Fatalf("fallback policy = %v, want ABANDON", policy)
 	}
+}
+
+func TestExecuteWorkflowGlobalDedupeHistory(t *testing.T) {
+	for _, status := range []enums.WorkflowExecutionStatus{
+		enums.WORKFLOW_EXECUTION_STATUS_RUNNING,
+		enums.WORKFLOW_EXECUTION_STATUS_COMPLETED,
+		enums.WORKFLOW_EXECUTION_STATUS_FAILED,
+		enums.WORKFLOW_EXECUTION_STATUS_CANCELED,
+	} {
+		t.Run(status.String(), func(t *testing.T) {
+			tc := &fakeTemporalClient{describeResponse: &workflowservice.DescribeWorkflowExecutionResponse{
+				WorkflowExecutionInfo: &workflowpb.WorkflowExecutionInfo{Status: status},
+			}}
+			maestro, ctx := newWorkflowExecutionTestMaestro(t, tc)
+			req := WorkflowExecutionRequest{ScriptName: "script.star", WorkflowName: "workflow", WorkflowID: "request-1", Options: []ExecuteWorkflowOption{WithGlobalDedupe()}}
+			for range 2 {
+				if _, err := maestro.ExecuteWorkflow(ctx, req); !errors.Is(err, ErrWorkflowAlreadyExists) {
+					t.Fatalf("ExecuteWorkflow() = %v, want duplicate", err)
+				}
+			}
+			if tc.executeCalls != 0 {
+				t.Fatalf("start calls = %d, want zero", tc.executeCalls)
+			}
+			if len(tc.describeIDs) != 2 || tc.describeIDs[0] != "request-1" || tc.describeIDs[1] != "request-1" {
+				t.Fatalf("lookup IDs = %v", tc.describeIDs)
+			}
+		})
+	}
+}
+
+func TestExecuteWorkflowGlobalDedupeLookupErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		lookupErr error
+		wantStart bool
+	}{
+		{name: "not found", lookupErr: serviceerror.NewNotFound("workflow not found"), wantStart: true},
+		{name: "wrapped not found", lookupErr: fmt.Errorf("lookup: %w", serviceerror.NewNotFound("workflow not found")), wantStart: true},
+		{name: "unavailable", lookupErr: serviceerror.NewUnavailable("service unavailable")},
+		{name: "permission denied", lookupErr: serviceerror.NewPermissionDenied("access denied", "")},
+		{name: "cancelled", lookupErr: context.Canceled},
+		{name: "deadline", lookupErr: context.DeadlineExceeded},
+		{name: "unexpected error", lookupErr: errors.New("lookup failed")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tc := &fakeTemporalClient{describeErr: tt.lookupErr}
+			maestro, ctx := newWorkflowExecutionTestMaestro(t, tc)
+			_, err := maestro.ExecuteWorkflow(ctx, WorkflowExecutionRequest{
+				ScriptName: "script.star", WorkflowName: "workflow", WorkflowID: "request-1", TaskQueue: "remediation",
+				Options: []ExecuteWorkflowOption{WithGlobalDedupe(), WithWorkflowIDReusePolicy(enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE), WithWorkflowIDConflictPolicy(enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL)},
+			})
+			if !tt.wantStart {
+				if !errors.Is(err, tt.lookupErr) {
+					t.Errorf("ExecuteWorkflow() error = %v, want original lookup error %v", err, tt.lookupErr)
+				}
+				if tc.executeCalls != 0 {
+					t.Errorf("start calls = %d, want zero", tc.executeCalls)
+				}
+				return
+			}
+			if err != nil || tc.executeCalls != 1 {
+				t.Fatalf("ExecuteWorkflow() error = %v, start calls = %d", err, tc.executeCalls)
+			}
+			opts := tc.startOptions
+			if opts.ID != "request-1" || opts.TaskQueue != "remediation" || opts.WorkflowIDReusePolicy != enums.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE || opts.WorkflowIDConflictPolicy != enums.WORKFLOW_ID_CONFLICT_POLICY_FAIL || !opts.WorkflowExecutionErrorWhenAlreadyStarted {
+				t.Errorf("start options = %+v", opts)
+			}
+		})
+	}
+}
+
+func newWorkflowExecutionTestMaestro(t *testing.T, temporalClient *fakeTemporalClient) (*Maestro, context.Context) {
+	t.Helper()
+	ctx := temporalutil.WithTemporalRuntimeContext(t.Context(), temporalutil.TemporalRuntimeContext{Client: temporalClient})
+	workflowStore := mockstore.NewMockStore(mockstore.MockStoreData{})
+	if _, err := workflowStore.AddNewScript(ctx, "script.star", "def workflow(): pass\nregister_workflow(workflow)\n", "test-user"); err != nil {
+		t.Fatalf("AddNewScript() error = %v", err)
+	}
+	maestro := NewMinimal(
+		ctx,
+		workflowStore,
+		scriptrt.NewRuntimeWithModules(slogt.New(t), scriptrt.NewModules(
+			scriptrt.WithBuiltin(scriptrt.ModuleFunc("workflow registration", func(session *scriptrt.Session, _ *slog.Logger) scriptrt.StarDict {
+				return scriptrt.StarDict{
+					"register_workflow": scriptrt.MakeStarFn(
+						"Register a workflow.",
+						[]scriptrt.Param{{Name: "workflow_function", Doc: "The workflow function."}},
+						[]scriptrt.Return{},
+						func(_ *starlark.Thread, fn *starlark.Function) error {
+							_, err := session.RegisterWorkflow(fn, nil, nil, nil, nil, 0, nil)
+							return err
+						},
+					),
+				}
+			})),
+		)),
+		worker.NewMockWorker(),
+		workflowexec.NewTenantExecutor(workflowexec.ModeSingle),
+	)
+
+	return maestro, ctx
 }
