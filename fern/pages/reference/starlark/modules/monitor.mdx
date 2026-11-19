@@ -9,7 +9,7 @@ title: "monitor"
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Provides breakfix and node investigation pages without collecting node state. UI actions change live state. Automatic breakfix after draining requires Slurm synchronization and an uploaded `slurm.on_drain_node` workflow with an eligibility policy.
+Provides breakfix overviews and node investigation pages. Actions taken through the UI change live infrastructure state.
 
 ### Prerequisites
 
@@ -23,6 +23,8 @@ Provides breakfix and node investigation pages without collecting node state. UI
 ```toml
 [modules.monitor]
 ```
+
+- [Module documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/monitor/README.md).
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

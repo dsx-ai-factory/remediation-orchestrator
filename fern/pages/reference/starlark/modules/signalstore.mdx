@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Stores tenant-scoped durable waiters. Arrange an integration or workflow to deliver matching signals. Starlark queries fail when a kind has more than 50 waiters. Cleanup removes at most 50 waiters per call.
+Stores durable workflow waiters for integrations that deliver asynchronous events.
 
 ### Prerequisites
 

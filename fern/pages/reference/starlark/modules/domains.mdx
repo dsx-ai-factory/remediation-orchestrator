@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Coordinates nodes sharing a topology domain. Slurm takes precedence over Kubernetes. Kubernetes alone cannot resolve deployment clusters or physical racks. Callbacks can be retried, so make them safe to repeat. Cancellation counts report accepted requests and do not guarantee workflow termination.
+Coordinates operations across nodes that share infrastructure domains. Available topology depends on the configured provider.
 
 ### Prerequisites
 

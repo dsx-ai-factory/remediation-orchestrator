@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Sends prompts and the configured API key to the selected endpoint. Requests validate connectivity, authentication and model availability. A single `default_model` is sufficient. Capability ladders are optional.
+Provides LLM responses for workflow prompts. Prompts and the configured API key are sent to the selected endpoint.
 
 ### Prerequisites
 
@@ -22,8 +22,7 @@ Sends prompts and the configured API key to the selected endpoint. Requests vali
 
 ### Setup
 
-- Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` in the worker environment.
-- Add tenant configuration:
+- Set `LLM_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` in the worker environment and add tenant configuration:
 
 ```toml
 [modules.llm]
@@ -31,6 +30,8 @@ base_url = "{env:LLM_BASE_URL}"
 api_key = "{env:LLM_API_KEY}"
 default_model = "{env:LLM_MODEL}"
 ```
+
+- [Module documentation](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/llm/README.md).
 
 <Note>
 This module must be enabled in your Remediation Orchestrator config before it is available to scripts.

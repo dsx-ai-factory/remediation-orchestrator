@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Synchronizes one Slurm cluster into PostgreSQL for node and reservation operations. Database-backed reads and waits require successful synchronization. Optional topology uses Slurm block records or `rack_naming` patterns. BCM, a scheduler REST service and `jq` are unnecessary.
+Synchronizes Slurm cluster state and supports node, reservation and topology operations.
 
 ### Prerequisites
 

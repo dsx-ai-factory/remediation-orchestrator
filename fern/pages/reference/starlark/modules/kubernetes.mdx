@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Synchronizes nodes and exposes node, pod and custom-resource operations. Cluster arguments name kubeconfig contexts. Node mutations use names and persistent identity uses UID. Custom-resource helpers use cluster-scoped paths. Workflows must supply draining and eviction. Opt-in idle blockers remain until explicitly released for that node UID.
+Synchronizes Kubernetes node inventory and supports node, pod and custom-resource operations. Workflows must supply their own draining and eviction integration.
 
 ### Prerequisites
 

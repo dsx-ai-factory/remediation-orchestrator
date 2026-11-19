@@ -13,7 +13,7 @@ import { StarlarkParam } from "../../../../components/StarlarkParam";
 
 **Experimental.** For evaluation. Interfaces, configuration, and behavior may change incompatibly.
 
-Runs a bounded LLM-driven Starlark tool loop. Prompts and tool output go to the configured provider. Decisions still require workflow execution and recovery checks. Approval is opt-in and requires both `require_approval` and the tool's `approval_required` setting. The approval UI requires `workflow:admin`. See the [agent guide](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/modules/agent/README.md) for tool and response requirements.
+Runs an LLM-driven tool loop to help workflows choose remediation actions. Prompts and tool output are sent to the configured LLM provider.
 
 ### Prerequisites
 
