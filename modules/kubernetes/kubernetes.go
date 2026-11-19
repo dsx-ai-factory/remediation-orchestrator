@@ -1047,20 +1047,32 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 			},
 		),
 		"set_node_label": scriptrt.MakeStarFn(
-			"Add or update a label on a Kubernetes Node. Can only be called from within a Temporal workflow.",
+			"Add or update a label on a Kubernetes Node. Pass both expected_uid and expected_value to require the same node UID and prior label value in the update. Can only be called from within a Temporal workflow.",
 			[]scriptrt.Param{
 				{Name: "cluster", Doc: "The name of the cluster."},
 				{Name: "node", Doc: "The name of the node."},
 				{Name: "key", Doc: "The label key."},
 				{Name: "value", Doc: "The label value."},
+				{Name: "expected_uid", Doc: "The expected Kubernetes Node UID. Requires expected_value.", Optional: true, Default: ""},
+				{Name: "expected_value", Doc: "The expected value of the existing label. An empty string matches an existing empty value. Requires expected_uid.", Optional: true, Default: starlark.None},
 			},
 			[]scriptrt.Return{},
-			func(ctx workflow.Context, cluster, node, key, value string) error {
+			func(ctx workflow.Context, cluster, node, key, value, expectedUID string, expectedValue starlark.Value) error {
+				var priorValue *string
+				if expectedValue != starlark.None {
+					prior, ok := starlark.AsString(expectedValue)
+					if !ok {
+						return fmt.Errorf("expected_value must be a string")
+					}
+					priorValue = &prior
+				}
 				_, err := m.setNodeLabelFn(ctx, setNodeLabelArgs{
-					ClusterName: cluster,
-					NodeName:    node,
-					Key:         key,
-					Value:       value,
+					ClusterName:   cluster,
+					NodeName:      node,
+					Key:           key,
+					Value:         value,
+					ExpectedUID:   expectedUID,
+					ExpectedValue: priorValue,
 				}).Get(ctx)
 				return err
 			},

@@ -281,6 +281,59 @@ func TestSetAndRemoveNodeLabel(t *testing.T) {
 	}
 }
 
+func TestSetNodeLabelChecksUIDAndPriorValueInPatch(t *testing.T) {
+	t.Parallel()
+	const key = "node.example.com/state"
+	const uid = "original-uid"
+	for _, tc := range []struct {
+		name, nodeUID, priorValue string
+		labels                    map[string]string
+		wantErr                   bool
+	}{
+		{name: "matching", nodeUID: uid, priorValue: "draining", labels: map[string]string{key: "draining"}},
+		{name: "replacement node", nodeUID: "replacement-uid", priorValue: "draining", labels: map[string]string{key: "draining"}, wantErr: true},
+		{name: "changed label", nodeUID: uid, priorValue: "draining", labels: map[string]string{key: "other"}, wantErr: true},
+		{name: "matching empty value", nodeUID: uid, labels: map[string]string{key: ""}},
+		{name: "absent label differs from an empty value", nodeUID: uid, labels: map[string]string{}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.labels["other"] = "preserved"
+			clientset := fake.NewSimpleClientset(&coreV1.Node{ObjectMeta: metaV1.ObjectMeta{
+				Name: "worker-1", UID: types.UID(tc.nodeUID), Labels: tc.labels,
+			}})
+			args := setNodeLabelArgs{NodeName: "worker-1", Key: key, Value: "ready", ExpectedUID: uid, ExpectedValue: &tc.priorValue}
+			result, err := activitiesWithNodeClient(clientset).setNodeLabel(t.Context(), args)
+			if tc.wantErr {
+				if err == nil || result != nil {
+					t.Fatalf("setNodeLabel() = %+v, %v, want a rejected patch", result, err)
+				}
+			} else if err != nil || result == nil || !result.Success {
+				t.Fatalf("setNodeLabel() = %+v, %v, want success", result, err)
+			}
+			actions := clientset.Actions()
+			if len(actions) != 1 {
+				t.Fatalf("got %d API calls, want a single patch", len(actions))
+			}
+			patch, ok := actions[0].(clienttesting.PatchAction)
+			if !ok || patch.GetPatchType() != types.JSONPatchType {
+				t.Fatalf("action = %#v, want JSON Patch", actions[0])
+			}
+			node, err := clientset.CoreV1().Nodes().Get(t.Context(), args.NodeName, metaV1.GetOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, present := tc.labels[key]
+			if !tc.wantErr {
+				want, present = args.Value, true
+			}
+			got, exists := node.Labels[key]
+			if got != want || exists != present || node.Labels["other"] != "preserved" {
+				t.Fatalf("labels after patch = %v, want %q present=%v and other label preserved", node.Labels, want, present)
+			}
+		})
+	}
+}
+
 func TestNodeMutationValidation(t *testing.T) {
 	t.Parallel()
 
@@ -311,6 +364,21 @@ func TestNodeMutationValidation(t *testing.T) {
 			name: "label requires key",
 			call: func() error {
 				_, err := activities.setNodeLabel(context.Background(), setNodeLabelArgs{NodeName: "worker-1"})
+				return err
+			},
+		},
+		{
+			name: "label guard with UID alone",
+			call: func() error {
+				_, err := activities.setNodeLabel(context.Background(), setNodeLabelArgs{NodeName: "worker-1", Key: "state", ExpectedUID: "original-uid"})
+				return err
+			},
+		},
+		{
+			name: "label guard with prior value alone",
+			call: func() error {
+				value := ""
+				_, err := activities.setNodeLabel(context.Background(), setNodeLabelArgs{NodeName: "worker-1", Key: "state", ExpectedValue: &value})
 				return err
 			},
 		},
@@ -418,7 +486,7 @@ func TestNodeMutationStarlarkBindings(t *testing.T) {
 	var (
 		setConditionArgs    setNodeStatusConditionArgs
 		removeConditionArgs removeNodeStatusConditionArgs
-		setLabelArgs        setNodeLabelArgs
+		setLabelArgs        []setNodeLabelArgs
 		removeLabelArgs     removeNodeLabelArgs
 	)
 
@@ -440,7 +508,7 @@ func TestNodeMutationStarlarkBindings(t *testing.T) {
 	)
 	env.RegisterActivityWithOptions(
 		func(_ context.Context, args setNodeLabelArgs) (*setNodeLabelResult, error) {
-			setLabelArgs = args
+			setLabelArgs = append(setLabelArgs, args)
 			return &setNodeLabelResult{Success: true}, nil
 		},
 		activity.RegisterOptions{Name: ModuleName + "/set_node_label"},
@@ -471,6 +539,7 @@ func TestNodeMutationStarlarkBindings(t *testing.T) {
     kubernetes.set_node_status_condition("cluster-a", "worker-1", "PhaseState", "True", reason="production-powerreset", message="reboot requested")
     kubernetes.remove_node_status_condition("cluster-a", "worker-1", "PendingPhaseState")
     kubernetes.set_node_label("cluster-a", "worker-1", "node.example.com/pending-state", "production-powerreset")
+    kubernetes.set_node_label("cluster-a", "worker-1", "node.example.com/state", "ready", expected_uid="original-uid", expected_value="")
     kubernetes.remove_node_label("cluster-a", "worker-1", "node.example.com/pending-state")
 `)
 
@@ -493,7 +562,19 @@ func TestNodeMutationStarlarkBindings(t *testing.T) {
 	if removeConditionArgs.ConditionType != "PendingPhaseState" {
 		t.Fatalf("remove condition args = %#v", removeConditionArgs)
 	}
-	if setLabelArgs.Key != "node.example.com/pending-state" || setLabelArgs.Value != "production-powerreset" {
+	if len(setLabelArgs) != 2 {
+		t.Fatalf("set label calls = %d, want 2", len(setLabelArgs))
+	}
+	legacy := setLabelArgs[0]
+	legacyJSON, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(legacyJSON) != `{"cluster_name":"cluster-a","node_name":"worker-1","key":"node.example.com/pending-state","value":"production-powerreset"}` {
+		t.Fatalf("legacy set label activity payload = %s", legacyJSON)
+	}
+	guarded := setLabelArgs[1]
+	if guarded.Key != "node.example.com/state" || guarded.Value != "ready" || guarded.ExpectedUID != "original-uid" || guarded.ExpectedValue == nil || *guarded.ExpectedValue != "" {
 		t.Fatalf("set label args = %#v", setLabelArgs)
 	}
 	if removeLabelArgs.Key != "node.example.com/pending-state" {
