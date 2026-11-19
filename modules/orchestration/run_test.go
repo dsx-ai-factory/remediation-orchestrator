@@ -498,7 +498,7 @@ func TestRunStore(t *testing.T) {
 		if err := pool.QueryRow(ctx, `SELECT to_regclass('orchestration_runs') IS NULL`).Scan(&absent); err != nil || !absent {
 			t.Fatalf("table remains after rollback: absent=%v error=%v", absent, err)
 		}
-		if err := schema.MigrateTo(ctx, slogt.New(t), pool.Config().ConnString(), 271); err != nil {
+		if err := schema.MigrateTo(ctx, slogt.New(t), pool.Config().ConnString(), 272); err != nil {
 			t.Fatal(err)
 		}
 
