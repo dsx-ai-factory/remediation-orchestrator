@@ -1,10 +1,5 @@
 # Screen Test Local Development
 
-Unavailable for public use. These contributor instructions assume existing
-operator-provided validators, tools, and services; they do not supply a complete
-public screening setup. See the [Fern module reference](https://github.com/dsx-ai-factory/remediation-orchestrator/blob/main/fern/pages/reference/starlark/catalog.mdx#screentest)
-for the effective lifecycle and prerequisites.
-
 Use a local Remediation Orchestrator instance to develop validators and inspect
 Screen Test workflows and reports. Inventory seeding and report-result ingestion
 are separate steps: the public startup flags do not generate rich Screen Test
