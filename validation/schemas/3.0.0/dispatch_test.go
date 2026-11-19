@@ -28,6 +28,18 @@ func TestDispatchInvocationMessageMatchesSchema(t *testing.T) {
 		}},
 	}
 	withOptions := invocation
+	withOptions.Targets = []v3.Target{{
+		TargetIdentifiers: invocation.Targets[0].TargetIdentifiers,
+		TargetType:        v3.TargetTypeNode,
+		Firmware: []v3.FirmwareEntry{
+			{Component: v3.FirmwareComponentBIOS, Version: "1.4.2"},
+			{
+				Component:           v3.FirmwareComponentGPUVBIOS,
+				Version:             "96.00.89.00.01",
+				ComponentIdentifier: &v3.TargetIdentifier{TargetID: "0000:1b:00.0", TargetIDType: v3.TargetIDTypePCIBusID},
+			},
+		},
+	}}
 	minimum, maximum := 0.0, 1.0
 	// Zero, false and empty-string thresholds are supplied values, not omissions.
 	withOptions.Criteria = []v3.Criterion{

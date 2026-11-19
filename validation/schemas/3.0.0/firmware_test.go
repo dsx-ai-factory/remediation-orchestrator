@@ -1,0 +1,76 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+package v3_test
+
+import (
+	"strings"
+	"testing"
+
+	v3 "github.com/dsx-ai-factory/remediation-orchestrator/validation/schemas/3.0.0"
+)
+
+func TestCheckFirmwareUnique(t *testing.T) {
+	pci := func(id string) *v3.TargetIdentifier {
+		return &v3.TargetIdentifier{TargetID: id, TargetIDType: v3.TargetIDTypePCIBusID}
+	}
+	tests := []struct {
+		name    string
+		entries []v3.FirmwareEntry
+		wantErr bool
+	}{
+		{name: "no firmware"},
+		{name: "one entry", entries: []v3.FirmwareEntry{{Component: v3.FirmwareComponentBIOS, Version: "1.4.2"}}},
+		{
+			name: "the target's own entry next to a named instance",
+			entries: []v3.FirmwareEntry{
+				{Component: v3.FirmwareComponentBIOS, Version: "1.4.2"},
+				{Component: v3.FirmwareComponentBIOS, Version: "1.4.2", ComponentIdentifier: &v3.TargetIdentifier{TargetID: "backup", TargetIDType: v3.TargetIDTypeName}},
+			},
+		},
+		{
+			name: "GPUs with distinct identifiers",
+			entries: []v3.FirmwareEntry{
+				{Component: v3.FirmwareComponentGPUVBIOS, Version: "96.00.89.00.01", ComponentIdentifier: pci("0000:1b:00.0")},
+				{Component: v3.FirmwareComponentGPUVBIOS, Version: "96.00.89.00.02", ComponentIdentifier: pci("0000:1c:00.0")},
+			},
+		},
+		{
+			name: "one identifier under two components",
+			entries: []v3.FirmwareEntry{
+				{Component: v3.FirmwareComponentGPUVBIOS, Version: "96.00.89.00.01", ComponentIdentifier: pci("0000:1b:00.0")},
+				{Component: v3.FirmwareComponentNIC, Version: "28.39.1002", ComponentIdentifier: pci("0000:1b:00.0")},
+			},
+		},
+		{
+			name: "the target's own entry twice",
+			entries: []v3.FirmwareEntry{
+				{Component: v3.FirmwareComponentBIOS, Version: "1.4.2"},
+				{Component: v3.FirmwareComponentBIOS, Version: "1.4.3"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "one GPU twice",
+			entries: []v3.FirmwareEntry{
+				{Component: v3.FirmwareComponentGPUVBIOS, Version: "96.00.89.00.01", ComponentIdentifier: pci("0000:1b:00.0")},
+				{Component: v3.FirmwareComponentGPUVBIOS, Version: "96.00.89.00.02", ComponentIdentifier: pci("0000:1b:00.0")},
+			},
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := v3.CheckFirmwareUnique(tt.entries)
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "appears twice") {
+					t.Errorf("CheckFirmwareUnique() = %v, want an error containing %q", err, "appears twice")
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("CheckFirmwareUnique() = %v, want nil", err)
+			}
+		})
+	}
+}

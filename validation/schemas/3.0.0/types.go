@@ -87,6 +87,18 @@ const (
 	TargetIDTypeInstanceID   = "INSTANCE_ID"
 	TargetIDTypeName         = "NAME"
 	TargetIDTypeOther        = "OTHER"
+
+	// FirmwareEntry.Component — closed so consumers can group units by component.
+	// GPU_VBIOS, NIC, DPU and NVSWITCH must name their instance, because a node
+	// carries several of each.
+	FirmwareComponentBIOS     = "BIOS"
+	FirmwareComponentBMC      = "BMC"
+	FirmwareComponentCPLD     = "CPLD"
+	FirmwareComponentGPUVBIOS = "GPU_VBIOS"
+	FirmwareComponentNIC      = "NIC"
+	FirmwareComponentDPU      = "DPU"
+	FirmwareComponentNVSwitch = "NVSWITCH"
+	FirmwareComponentOther    = "OTHER"
 )
 
 // Comparison operators a Criterion may apply. GE/LE/GT/LT/EQ/NE read Limit; IN/OUT read
@@ -287,6 +299,15 @@ type Target struct {
 	TargetIdentifiers      []TargetIdentifier `json:"target_identifiers"`
 	TargetType             string             `json:"target_type"`
 	ParentTargetIdentifier *TargetIdentifier  `json:"parent_target_identifier,omitempty"`
+	Firmware               []FirmwareEntry    `json:"firmware,omitempty"`
+}
+
+// FirmwareEntry is one firmware component of a Target and the version it runs. A nil
+// ComponentIdentifier means the entry describes the Target itself.
+type FirmwareEntry struct {
+	Component           string            `json:"component"`
+	Version             string            `json:"version"`
+	ComponentIdentifier *TargetIdentifier `json:"component_identifier,omitempty"`
 }
 
 // TargetIdentifier is one name a Target goes by, typed with the namespace it belongs to.
