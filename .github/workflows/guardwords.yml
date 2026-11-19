@@ -136,8 +136,11 @@ jobs:
           SCAN_REPORT: ${{ runner.temp }}/guardwords-report.json
           POLICY_REVISION: ${{ steps.policy.outputs.policy_revision }}
           POLICY_PUBLICATION_SHA: ${{ steps.policy.outputs.policy_publication_sha }}
+          POLICY_RELEASE_PR: ${{ steps.policy.outputs.policy_release_pr }}
+          POLICY_RELEASE_SHA: ${{ steps.policy.outputs.policy_release_sha }}
           POLICY_READ_TOKEN: ${{ github.token }}
           CANDIDATE_SHA: ${{ steps.request.outputs.candidate_sha }}
+          CANDIDATE_DIRECTORY: candidate
           DETAILED_REPORT: ${{ steps.request.outputs.detailed_report }}
         run: python3 -I controller/.github/guardwords/guardwords_github.py finish
 

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import hashlib
 import os
@@ -255,6 +256,51 @@ def policy_publication(repository: str, *, token: str | None = None) -> str:
     return sha
 
 
+def release_policy_base(repository: str, pr: dict, lock: dict, *, token: str | None = None) -> str:
+    """Trust only an unchanged lock on a live, protected release PR target."""
+    sha = os.environ["CANDIDATE_SHA"]
+    base = pr["base"]
+    branch = base["ref"]
+    if (
+        pr["state"] != "open"
+        or pr["head"]["sha"] != sha
+        or base["repo"]["full_name"] != repository
+        or not re.fullmatch(r"release/[0-9]+\.[0-9]+\.[0-9]+", branch)
+    ):
+        return ""
+    options = {"token": token, "timeout": 5}
+    target = request_data(repository, f"branches/{urllib.parse.quote(branch, safe='')}", sha, **options)
+    revision = target["commit"]["sha"]
+    if target["name"] != branch or target["protected"] is not True or not SHA.fullmatch(revision):
+        return ""
+    content = request_data(repository, f"contents/{POLICY_PATH}?ref={revision}", sha, **options)
+    if content["type"] != "file" or content["encoding"] != "base64":
+        raise ValueError("release target must contain a policy lock file")
+    trusted = parse_policy_lock(base64.b64decode("".join(content["content"].split()), validate=True))
+    return revision if trusted == lock else ""
+
+
+def release_policy(repository: str, lock: dict) -> tuple[str, str]:
+    sha = os.environ["CANDIDATE_SHA"]
+    # Only GitHub's live PR metadata can authorize an older release policy.
+    # The commit-to-PR endpoint can omit unmerged fork heads. Inspect open PRs
+    # and require the exact head instead, with a bounded, paginated lookup.
+    for page in range(1, 11):
+        pulls = request_data(repository, f"pulls?state=open&per_page=100&page={page}", sha)
+        if not isinstance(pulls, list) or len(pulls) > 100:
+            raise ValueError("invalid candidate pull requests")
+        for pr in pulls:
+            revision = release_policy_base(repository, pr, lock)
+            if revision:
+                number = pr["number"]
+                if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+                    raise ValueError("invalid release pull request")
+                return str(number), revision
+        if len(pulls) < 100:
+            return "", ""
+    raise ValueError("candidate pull request lookup exceeded its limit")
+
+
 def load_policy(repository: str) -> None:
     policy_repo = os.environ["POLICY_REPOSITORY"]
     if not REPOSITORY.fullmatch(policy_repo):
@@ -262,15 +308,26 @@ def load_policy(repository: str) -> None:
     baseline = policy_lock()
     lock = candidate_policy_lock()
     publication = ""
+    release_pr, release_sha = "", ""
     if lock == baseline:
         revision = f"refs/heads/snapshots/{lock['digest']}"
     else:
+        release_pr, release_sha = release_policy(repository, lock)
+        revision = f"refs/heads/snapshots/{lock['digest']}"
+    if lock != baseline and not release_sha:
         # Historical approvals are inert after the publication branch moves.
         # The publisher creates this ref only after its exact application push.
         publication = policy_publication(repository)
         revision = f"refs/heads/approvals/{repository}/{baseline['digest']}/{lock['digest']}/{publication}"
     owner, name = policy_repo.split("/")
-    output(policy_owner=owner, policy_name=name, policy_revision=revision, policy_publication_sha=publication)
+    output(
+        policy_owner=owner,
+        policy_name=name,
+        policy_revision=revision,
+        policy_publication_sha=publication,
+        policy_release_pr=release_pr,
+        policy_release_sha=release_sha,
+    )
 
 
 def load_publish_policy(repository: str) -> None:
@@ -378,8 +435,17 @@ def finish(repository: str) -> None:
         if conclusion == "success" and publication:
             if policy_publication(repository, token=os.environ["POLICY_READ_TOKEN"]) != publication:
                 raise ValueError("policy publication was superseded")
+        release_pr = os.environ.get("POLICY_RELEASE_PR", "")
+        if conclusion == "success" and release_pr:
+            if not re.fullmatch(r"[1-9][0-9]*", release_pr):
+                raise ValueError("invalid release pull request")
+            token = os.environ["POLICY_READ_TOKEN"]
+            pr = request_data(repository, f"pulls/{release_pr}", os.environ["CANDIDATE_SHA"], token=token, timeout=5)
+            current = release_policy_base(repository, pr, candidate_policy_lock(), token=token)
+            if not current or current != os.environ["POLICY_RELEASE_SHA"]:
+                raise ValueError("release policy authorization was superseded")
     except Exception:
-        publication_failed = bool(os.environ.get("POLICY_PUBLICATION_SHA"))
+        publication_failed = bool(os.environ.get("POLICY_PUBLICATION_SHA") or os.environ.get("POLICY_RELEASE_PR"))
         conclusion = "failure"
         report_output = {
             "title": "Guardwords scan could not complete",

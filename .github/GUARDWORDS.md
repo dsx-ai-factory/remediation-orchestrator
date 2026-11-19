@@ -78,6 +78,23 @@ bazel test //.github/guardwords:guardwords_git_test //.github/guardwords:guardwo
    Restrict updates, deletion, and recreation of the configured publication branch
    to trusted policy publishers and policy maintainers. Application contributors
    must not be able to reset it to an older approved commit.
+
+   Pull requests targeting a protected `release/MAJOR.MINOR.PATCH` branch may
+   retain that branch's policy snapshot when their lock exactly matches its live
+   lock. The controller resolves the open PR and target through GitHub metadata,
+   reads the target lock at its immutable commit, and verifies the downloaded
+   snapshot against the candidate lock. It rechecks the PR head, target protection,
+   target commit, and lock before reporting success. A closed or retargeted PR,
+   an updated head, or a moved target requires a fresh scan. Actual policy changes
+   still require the existing private transition approval.
+
+   Treat protected release branches as policy trust anchors. Restrict their
+   creation, updates, deletion, and protection changes to release maintainers;
+   contributors must not be able to create a protected release branch carrying
+   an arbitrary historical lock. Unprotected branches and other target names
+   never authorize a release snapshot. Native branch checks run before a PR is
+   opened may fail to resolve a release policy; rerun the controller after opening
+   the release PR. This exception does not change publication-time policy checks.
 2. Create a GitHub App installed on the application and policy repositories. Grant
    Contents read access for policy retrieval and Checks write access for application
    reporting. The controller mints separate repository-scoped installation tokens.

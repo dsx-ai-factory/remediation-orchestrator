@@ -5,6 +5,7 @@
 """Check immutable candidate selection and fail-closed public reporting."""
 
 import contextlib
+import base64
 import hashlib
 import io
 import json
@@ -334,7 +335,7 @@ class PolicySelection(unittest.TestCase):
         self.git("-c", "commit.gpgsign=false", "commit", "-qm", "Synthetic policy fixture")
         return self.git("rev-parse", "HEAD")
 
-    def selected(self, sha):
+    def selected(self, sha, release=("", "")):
         with (
             mock.patch.dict(
                 os.environ,
@@ -347,6 +348,7 @@ class PolicySelection(unittest.TestCase):
             ),
             mock.patch.object(gh, "policy_lock", return_value=self.baseline),
             mock.patch.object(gh, "policy_publication", return_value=self.publication),
+            mock.patch.object(gh, "release_policy", return_value=release),
             mock.patch.object(gh, "output") as output,
         ):
             gh.load_policy(REPO)
@@ -355,6 +357,10 @@ class PolicySelection(unittest.TestCase):
     def test_unchanged_candidate_uses_baseline_snapshot(self):
         sha = self.commit(self.baseline)
         self.assertEqual(self.selected(sha), f"refs/heads/snapshots/{self.baseline['digest']}")
+
+    def test_unchanged_release_policy_uses_its_own_snapshot(self):
+        sha = self.commit(self.updated)
+        self.assertEqual(self.selected(sha, ("17", "b" * 40)), f"refs/heads/snapshots/{self.updated['digest']}")
 
     def test_changed_policy_requires_repository_and_baseline_specific_approval(self):
         sha = self.commit(self.updated)
@@ -470,6 +476,124 @@ class PolicySelection(unittest.TestCase):
             True,
         )
         self.assertEqual(findings, [])
+
+
+class ReleasePolicy(unittest.TestCase):
+    def setUp(self):
+        self.lock = policy_lock({name: "a" * 64 for name in ("guardwords.json", "private-modules.json")})
+        self.pr = {
+            "number": 17,
+            "state": "open",
+            "head": {"sha": SHA},
+            "base": {"ref": "release/0.12.0", "repo": {"full_name": REPO}},
+        }
+        self.target = {"name": "release/0.12.0", "protected": True, "commit": {"sha": "b" * 40}}
+        self.content = {
+            "type": "file",
+            "encoding": "base64",
+            "content": base64.b64encode(json.dumps(self.lock).encode()).decode(),
+        }
+        self.environment = mock.patch.dict(os.environ, {"CANDIDATE_SHA": SHA})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+
+    def test_protected_release_target_authorizes_only_its_exact_lock(self):
+        with mock.patch.object(gh, "api", side_effect=[[self.pr], self.target, self.content]) as api:
+            self.assertEqual(gh.release_policy(REPO, self.lock), ("17", "b" * 40))
+        self.assertEqual(api.call_args_list[1].args[1], "branches/release%2F0.12.0")
+        self.assertEqual(api.call_args_list[2].args[1], f"contents/{gh.POLICY_PATH}?ref={'b' * 40}")
+        changed = policy_lock({name: "c" * 64 for name in self.lock["files"]})
+        with mock.patch.object(gh, "api", side_effect=[[self.pr], self.target, self.content]):
+            self.assertEqual(gh.release_policy(REPO, changed), ("", ""))
+
+    def test_unrelated_or_untrusted_targets_do_not_authorize_a_snapshot(self):
+        for pr in (
+            {**self.pr, "state": "closed"},
+            {**self.pr, "head": {"sha": "c" * 40}},
+            {**self.pr, "base": {**self.pr["base"], "ref": "main"}},
+            {**self.pr, "base": {**self.pr["base"], "ref": "feature/release/0.12.0"}},
+            {**self.pr, "base": {**self.pr["base"], "repo": {"full_name": "other/project"}}},
+        ):
+            with self.subTest(pr=pr), mock.patch.object(gh, "api", return_value=[pr]) as api:
+                self.assertEqual(gh.release_policy(REPO, self.lock), ("", ""))
+                self.assertEqual(api.call_count, 1)
+        for target in (
+            {**self.target, "protected": False},
+            {**self.target, "name": "other"},
+            {**self.target, "commit": {"sha": "invalid"}},
+        ):
+            with self.subTest(target=target), mock.patch.object(gh, "api", side_effect=[[self.pr], target]) as api:
+                self.assertEqual(gh.release_policy(REPO, self.lock), ("", ""))
+                self.assertEqual(api.call_count, 2)
+
+    def test_missing_metadata_and_invalid_locks_fail_closed(self):
+        for responses in (
+            [[self.pr], urllib.error.HTTPError("https://api.github.com/", 404, "missing", {}, None)],
+            [[self.pr], self.target, {**self.content, "type": "symlink"}],
+            [[self.pr], self.target, {**self.content, "content": "invalid!"}],
+            [[self.pr], self.target, {**self.content, "content": base64.b64encode(b"{}").decode()}],
+            [[self.pr] * 101],
+        ):
+            with self.subTest(responses=responses), mock.patch.object(gh, "api", side_effect=responses):
+                with self.assertRaises((ValueError, urllib.error.HTTPError)):
+                    gh.release_policy(REPO, self.lock)
+
+    def test_open_pr_lookup_is_paginated_and_bounded(self):
+        unrelated = {**self.pr, "head": {"sha": "c" * 40}}
+        with mock.patch.object(gh, "api", side_effect=[[unrelated] * 100, [self.pr], self.target, self.content]) as api:
+            self.assertEqual(gh.release_policy(REPO, self.lock), ("17", "b" * 40))
+            self.assertEqual(api.call_args_list[1].args[1], "pulls?state=open&per_page=100&page=2")
+        with mock.patch.object(gh, "api", return_value=[unrelated] * 100) as api, self.assertRaises(ValueError):
+            gh.release_policy(REPO, self.lock)
+        self.assertEqual(api.call_count, 10)
+
+    def test_release_authorization_is_rechecked_before_reporting_success(self):
+        for pr, target, available, expected in (
+            (self.pr, self.target, True, "success"),
+            ({**self.pr, "state": "closed"}, self.target, True, "failure"),
+            ({**self.pr, "base": {**self.pr["base"], "ref": "main"}}, self.target, True, "failure"),
+            ({**self.pr, "head": {"sha": "c" * 40}}, self.target, True, "failure"),
+            (self.pr, {**self.target, "protected": False}, True, "failure"),
+            (self.pr, {**self.target, "commit": {"sha": "c" * 40}}, True, "failure"),
+            (self.pr, self.target, False, "failure"),
+        ):
+            calls = []
+
+            def api(repository, resource, body=None, method=None, **kwargs):
+                if method == "PATCH":
+                    calls.append(body)
+                    return {}
+                self.assertEqual(kwargs["token"], "read-token")
+                if not available:
+                    raise urllib.error.HTTPError("https://api.github.com/", 404, "missing", {}, None)
+                if resource == "pulls/17":
+                    return pr
+                if resource.startswith("branches/"):
+                    return target
+                return self.content
+
+            with (
+                self.subTest(pr=pr, target=target, available=available),
+                mock.patch.dict(
+                    os.environ,
+                    {
+                        "CHECK_ID": "3",
+                        "POLICY_RELEASE_PR": "17",
+                        "POLICY_RELEASE_SHA": "b" * 40,
+                        "POLICY_READ_TOKEN": "read-token",
+                        "POLICY_PUBLICATION_SHA": "",
+                    },
+                ),
+                mock.patch.object(gh, "candidate_policy_lock", return_value=self.lock),
+                mock.patch.object(gh, "scan_output", return_value=("success", {"title": "Clean"})),
+                mock.patch.object(gh, "api", side_effect=api),
+            ):
+                if expected == "failure":
+                    with self.assertRaises(ValueError):
+                        gh.finish(REPO)
+                else:
+                    gh.finish(REPO)
+                self.assertEqual(calls[-1]["conclusion"], expected)
 
 
 class Reporting(unittest.TestCase):
